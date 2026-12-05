@@ -1,11 +1,16 @@
+import type { MyChannel } from '../api/types';
 import {
   accessOf,
+  accountOf,
+  byApp,
+  channelDetail,
   attachLine,
   canPause,
   canResume,
   lifeLine,
   lifePill,
   missingSecrets,
+  peopleOn,
   showsLinking,
   triggerProblem,
   triggersOf,
@@ -64,4 +69,79 @@ test('access ids split on commas, spaces and lines', () => {
 test('how a companion is called on a channel', () => {
   expect(attachLine({ default: true, words: ['/helper', '@Helper'] })).toBe('Default · /helper · @Helper');
   expect(attachLine({ default: false, words: [] })).toBe('');
+});
+
+test('a bot holds one companion, your own account several; a hub before the field says so by pairing', () => {
+  expect(accountOf({ pairing: 'bot' })).toBe('bot');
+  expect(accountOf({ pairing: 'device' })).toBe('self');
+  expect(accountOf({ pairing: 'bot', account: 'self' })).toBe('self');
+});
+
+const channel = (id: string, app: string, over: Partial<MyChannel> = {}): MyChannel => ({
+  id,
+  app,
+  label: id,
+  state: 'live',
+  reason: null,
+  retries: 0,
+  detail: '',
+  link: null,
+  attach: [],
+  secrets: [],
+  ...over,
+});
+
+test('a row says the tokens to set, else what is wrong, else who listens', () => {
+  const s = { file: 'f', label: 'l', how: '', required: true, set: false };
+  const leafy = { companion: 'leafy', display: 'Leafy', name: 'Leafy', default: true, triggers: [], words: [], access: [] };
+  expect(channelDetail(channel('a', 'slack', { secrets: [s, { ...s, file: 'g' }] }))).toBe('2 tokens to set');
+  expect(channelDetail(channel('a', 'slack', { state: 'offline', reason: 'token revoked' }))).toBe('token revoked');
+  expect(channelDetail(channel('a', 'slack', { attach: [leafy] }))).toBe('Leafy');
+  expect(channelDetail(channel('a', 'slack'))).toBe('No companion');
+});
+
+test('channels group by app in the registry order, an app it lost last', () => {
+  const app = (id: string) => ({ id, name: id.toUpperCase(), icon: '', about: '', pairing: 'bot' as const, secrets: [] });
+  const groups = byApp({
+    apps: [app('slack'), app('whatsapp')],
+    mine: [channel('fam', 'whatsapp'), channel('gone', 'irc'), channel('work', 'slack'), channel('team', 'slack')],
+  });
+  expect(groups.map((g) => [g.name, g.channels.map((c) => c.id)])).toEqual([
+    ['SLACK', ['work', 'team']],
+    ['WHATSAPP', ['fam']],
+    ['irc', ['gone']],
+  ]);
+});
+
+test('the people to pick are those its people settings list on that app, once each', () => {
+  const field = (key: string, options: { value: string; label: string }[], app_of: Record<string, string>) => ({
+    key,
+    label: key,
+    type: 'people' as const,
+    value: [],
+    options,
+    app_of,
+  });
+  const settings = [
+    field(
+      'allowed',
+      [
+        { value: 'U1', label: 'Mona Haddad' },
+        { value: '+491701', label: 'Jamie Rivera' },
+      ],
+      { U1: 'slack', '+491701': 'whatsapp' },
+    ),
+    field(
+      'reviewers',
+      [
+        { value: 'U1', label: 'Mona Haddad' },
+        { value: 'U2', label: 'Sam Lee' },
+      ],
+      {},
+    ),
+    { key: 'mode', label: 'Mode', type: 'choice' as const, value: 'a', options: [{ value: 'x', label: 'X' }] },
+  ];
+  expect(peopleOn({ settings }, 'slack').map((p) => p.label)).toEqual(['Mona Haddad', 'Sam Lee']);
+  expect(peopleOn({ settings }, 'whatsapp').map((p) => p.label)).toEqual(['Jamie Rivera', 'Mona Haddad', 'Sam Lee']);
+  expect(peopleOn(undefined, 'slack')).toEqual([]);
 });

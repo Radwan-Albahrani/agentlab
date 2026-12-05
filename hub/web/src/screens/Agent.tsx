@@ -1,308 +1,417 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
-import { useAgent, useDevices, useNav, useNowBoard, useNudges } from '../api/queries';
-import type { AgentPage } from '../api/types';
-import { agentState, ONLINE } from '../lib/agentState';
-import { Launch, readiness } from '../app/AgentCard';
-import { NowBoard } from '../app/NowBoard';
-import { Screen } from '../app/Screen';
-import { StackBlock } from '../app/stacks';
-import { useCanSee } from '../app/useCanSee';
+import { useRestart } from '../api/actions';
+import { useAgent, useDevices, useNowBoard } from '../api/queries';
+import type { AgentCard, AgentPage } from '../api/types';
+import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
-import { gb, gbFromMB, pct, plural } from '../lib/format';
-import { Devices } from './accounts/Devices';
-import { NudgeAll, Nudges } from './accounts/Nudges';
-import { LinkButton } from '../ui/Button';
-import { Card } from '../ui/Card';
-import { LinkList } from '../ui/chrome';
-import { ConvertProgress } from '../ui/ConvertProgress';
-import { Icon } from '../ui/Icon';
-import { Stack } from '../ui/layout';
-import { Callout, Empty, Hero, Section } from '../ui/page';
-import { Ring } from '../ui/Ring';
-import { StateLine } from '../ui/StateLine';
-import { Badge, CompanionAvatar, Count, HostTag, Pill, type Tone } from '../ui/status';
-import { HOST_AGENT, HOST_AGENT_ABOUT } from '../app/menu';
+import { capitalize, gb, gbFromMB, pct, plural } from '../lib/format';
+import { agentName, HOST_AGENT_ABOUT } from '../lib/hostAgent';
+import { useCanSee } from '../api/useCanSee';
+import {
+  AgentMark,
+  AppTile,
+  Count,
+  EmptyState,
+  GlyphTile,
+  Group,
+  Icon,
+  link,
+  LiveCard,
+  Meter,
+  page,
+  press,
+  QuickActions,
+  Row,
+  Screen,
+  SkeletonRows,
+  Status,
+  say,
+  sayError,
+  useAsk,
+} from '../ds';
+import { Devices, devicesLine, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
+import { ContainerRow, stackTitle } from './containers';
+import { Conversion } from './Storage';
 
-export function Agent() {
-  const { name = '' } = useParams();
-  const query = useAgent(name);
-  return (
-    <Screen title={query.data?.agent.host ? HOST_AGENT : name} query={query}>
-      {(d) => <AgentView name={name} d={d} />}
-    </Screen>
-  );
+/** "Ready · Claude + Codex · no GitHub", or why it isn't. */
+function readiness(a: AgentCard): string {
+  const signed = (k: string) => a.accounts?.find((x) => x.key === k)?.signedIn;
+  const ai = ['claude', 'codex'].filter(signed).map(capitalize);
+  return ai.length ? `Ready · ${ai.join(' + ')}${signed('github') ? '' : ' · no GitHub'}` : 'No AI account yet';
 }
 
-// the agent's own parts, each opened from its row (a #hash on this page) in place of the overview
-const PARTS = ['devices', 'restarts', 'containers', 'resources'] as const;
-type Part = (typeof PARTS)[number];
-const partOf = (hash: string) => PARTS.find((p) => `#${p}` === hash);
+// the agent's own parts, each opened from its row (a #hash on this page, as bookmarks have them)
+const PARTS = { devices: 'Devices', restarts: 'Usage-limit restarts', containers: 'Containers', resources: 'Memory and disk' };
+type Part = keyof typeof PARTS;
+const partOf = (hash: string) => (Object.keys(PARTS) as Part[]).find((p) => `#${p}` === hash);
 
-function AgentView({ name, d }: { name: string; d: AgentPage }) {
-  const live = useNowBoard().data?.agents.find((a) => a.name === name);
+export default function Agent() {
+  const { name = '' } = useParams();
   const { hash } = useLocation();
-  const own = d.mine && d.agent.online;
-  const parts: Record<Part, ReactNode> = {
-    devices: own && <Devices agent={name} />,
-    restarts: own && <Nudges agent={name} />,
-    containers: d.containers && <Containers d={d} />,
-    resources: (!!d.agent.resources || !!d.disk || !!d.convert) && <Resources d={d} />,
-  };
-  const opened = partOf(hash);
-  const part = opened && parts[opened];
+  const read = useAgent(name);
+  const d = read.data;
+  const title = d ? agentName({ name, host: d.agent.host }) : name;
+  const part = partOf(hash);
   useEffect(() => {
-    if (opened) window.scrollTo({ top: 0 });
-  }, [opened]);
+    if (part) window.scrollTo({ top: 0 });
+  }, [part]);
+
+  if (read.isError)
+    return (
+      <Screen title={name} back={{ label: 'Agents', to: '/agents' }}>
+        <EmptyState icon={<Icon name="alert" />} tone="warn" title="Can’t reach this agent">
+          {read.error.message}
+        </EmptyState>
+      </Screen>
+    );
   if (part)
     return (
-      <>
-        <div>
-          <LinkButton label={d.agent.host ? HOST_AGENT : name} icon="back" variant="quiet" small to={`/agents/${name}`} />
-        </div>
-        {part}
-      </>
+      <Screen title={PARTS[part]} back={{ label: title, to: `/agents/${name}` }}>
+        {!d ? <SkeletonRows count={5} /> : <PartView part={part} name={name} d={d} />}
+      </Screen>
     );
+  return <AgentView name={name} title={title} d={d} />;
+}
+
+function PartView({ part, name, d }: { part: Part; name: string; d: AgentPage }) {
+  if (part === 'devices') return <Devices agent={name} />;
+  if (part === 'restarts') return <Restarts agent={name} />;
+  if (part === 'containers')
+    return d.containers?.length ? (
+      <>
+        {d.containers.map((s) => (
+          <Group key={s.id} header={stackTitle(s)}>
+            {s.containers.map((c) => (
+              <ContainerRow key={c.name} stack={s} c={c} />
+            ))}
+          </Group>
+        ))}
+      </>
+    ) : (
+      <EmptyState icon={<Icon name="server" />} title="No containers found" />
+    );
+  const r = d.agent.resources;
   return (
     <>
-      <Head name={name} d={d} />
-      {own && d.agent.onboarded === false && (
-        <Callout
-          tone="info"
-          icon="bot"
-          title={`Finish setting up ${d.agent.host ? 'the host agent' : name}`}
-          action={<LinkButton label="Set up" icon="arrow" variant="primary" small to={`/agents/${name}/onboarding`} />}
+      {r && (
+        <Group
+          header="Memory"
+          footer={`${r.running.length ? `${plural(r.running.length, 'heavy job')} running. ` : ''}${d.agent.host ? 'Of this machine’s memory.' : 'Its share of the memory every agent shares.'}`}
         >
-          Sign in to Claude Code or Codex; the chat opens once that is done.
-        </Callout>
+          <Row
+            title={
+              <Meter value={pct(r.usedMB, r.limitMB || 1)} label={`${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB`} />
+            }
+          />
+        </Group>
       )}
-      {live && (
-        <Section
-          title="Right now"
-          sub={<StateLine {...agentState(live)} />}
-          right={own && live.limited > 0 && <NudgeAll agent={name} min={1} />}
-        >
-          <NowBoard agents={[live]} linked={false} />
-        </Section>
+      {d.disk && (
+        <Group header="Disk" footer={!d.convert && d.disk.fs ? (fsLine(d.disk) ?? undefined) : undefined}>
+          <Row
+            title={
+              <Meter
+                value={pct(d.disk.used, d.disk.size)}
+                label={`${gb(d.disk.used)} of ${gb(d.disk.size, 0)} · ${gb(d.disk.avail, 0)} free`}
+              />
+            }
+          />
+          {d.convert && <Conversion c={d.convert} retry={false} name="Its disk" />}
+        </Group>
       )}
-      <Companions name={name} d={d} />
-      <Manage name={name} d={d} parts={parts} />
     </>
   );
 }
 
-/** The agent, how it is ("● Ready"; what it is doing is Right now's state line) and, for its owner, the ways into it. */
-function Head({ name, d }: { name: string; d: AgentPage }) {
-  const off = d.agent.state && d.agent.state !== 'online' ? ONLINE[d.agent.state] : null;
-  const [state, tone]: [string, Tone] = off
-    ? [off.label, off.tone]
-    : !d.up
-      ? ['Offline', 'bad']
-      : !d.agent.online
-        ? ['Not answering', 'warn']
-        : d.agent.onboarded === false
-          ? ['Setting up', 'warn']
-          : ['Ready', 'ok'];
-  const host = d.agent.host;
-  // the people's agents are named a tier of their own only where there is a host agent to tell them from
-  const tiers = useNav().data?.agents.some((a) => a.host);
+function AgentView({ name, title, d }: { name: string; title: string; d?: AgentPage }) {
+  const now = useNowBoard().data?.agents.find((a) => a.name === name);
+  const a = d?.agent;
+  const own = !!d?.mine && !!a?.online;
+  const off = a?.state && a.state !== 'online' ? ONLINE[a.state] : null;
+  const [state, tone] = !d
+    ? ['', 'idle' as const]
+    : off
+      ? [off.label, off.tone]
+      : !d.up
+        ? ['Offline', 'bad' as const]
+        : !a?.online
+          ? ['Not answering', 'warn' as const]
+          : a.onboarded === false
+            ? ['Setting up', 'warn' as const]
+            : ['Ready', 'ok' as const];
+  const work = now && a?.online ? agentState(now) : null;
   return (
-    <Hero
-      profile={name}
-      avatar={<Badge name={name} size="xl" />}
-      eyebrow={host ? 'On the host, not in a container' : tiers && 'Container agent'}
-      title={
-        host ? (
+    <Screen
+      title={title}
+      back={{ label: 'Agents', to: '/agents' }}
+      status={
+        d && (
           <>
-            {HOST_AGENT}
-            <HostTag />
+            <Status tone={tone}>{state}</Status>
+            {!d.mine && d.owner && <span>{d.owner}</span>}
           </>
-        ) : (
-          name
         )
       }
-      sub={
+    >
+      {!d || !a ? (
+        <SkeletonRows count={6} />
+      ) : (
         <>
-          <Pill tone={tone} dot>
-            {state}
-          </Pill>
-          {host ? ` · ${HOST_AGENT_ABOUT}` : d.owner && !d.mine ? ` · ${d.owner}` : ''}
+          {a.host && (
+            <Group footer={`${HOST_AGENT_ABOUT} Only admins see it.`}>
+              <Row icon={<GlyphTile icon="shield" />} title="On the host, not in a container" />
+            </Group>
+          )}
+          {d.mine && a.links && (
+            <QuickActions
+              aria-label="Open"
+              actions={[
+                { label: 'Chat', icon: 'chat', href: a.links.chat },
+                { label: 'Terminal', icon: 'terminal', href: a.links.terminal, disabled: !a.links.terminal },
+                { label: 'Files', icon: 'folder', href: a.links.files, disabled: !a.links.files },
+                { label: 'Browser', icon: 'globe', href: a.links.browser ?? undefined, disabled: !a.links.browser },
+              ]}
+            />
+          )}
+          {own && a.onboarded === false && (
+            <Group footer="Sign in to Claude Code or Codex; the chat opens once that is done.">
+              <Row
+                icon={<GlyphTile icon="sparkle" tone="accent" />}
+                title={`Finish setting up ${a.host ? 'the host agent' : name}`}
+                chevron
+                render={page(`/agents/${name}/onboarding`)}
+              />
+            </Group>
+          )}
+          {work && work.state !== 'done' && (
+            <LiveCard
+              mark={<AgentMark name={name} />}
+              title={AGENT_STATES[work.state].label}
+              step={work.step}
+              waiting={work.state === 'you'}
+              to={`/agents/${name}`}
+            />
+          )}
+          {now && <RightNow name={name} chat={now.chat} line={nowLine(now)} own={own} limited={now.limited} />}
+          <Companions name={name} d={d} />
+          <Settings name={name} d={d} own={own} />
+          {!d.mine && a.accounts && a.accounts.length > 0 && (
+            <Group header="Accounts" footer="Whether it can work, never its sign-ins themselves.">
+              {a.accounts.map((acc) => (
+                <Row
+                  key={acc.key}
+                  icon={<GlyphTile icon="key" tone={acc.signedIn ? undefined : 'warn'} />}
+                  title={acc.label}
+                  trailing={<Status tone={acc.signedIn ? 'ok' : 'idle'}>{acc.signedIn ? 'Signed in' : 'Not signed in'}</Status>}
+                />
+              ))}
+            </Group>
+          )}
+          {d.mine && <Restart name={name} d={d} />}
         </>
-      }
-      actions={d.mine && d.agent.links && <Launch agent={name} links={d.agent.links} />}
+      )}
+    </Screen>
+  );
+}
+
+/** How busy it is, in counts only: never what its chats are about. */
+function RightNow({
+  name,
+  chat,
+  line,
+  own,
+  limited,
+}: {
+  name: string;
+  chat: string;
+  line: string;
+  own: boolean;
+  limited: number;
+}) {
+  return (
+    <Group header="Right now">
+      <Row icon={<GlyphTile icon="chat" />} title="Open the chat" detail={line} chevron render={link(chat)} />
+      {own && limited > 0 && <NudgeAllRow name={name} />}
+    </Group>
+  );
+}
+
+function NudgeAllRow({ name }: { name: string }) {
+  const nudgeAll = useNudgeAll(name);
+  if (!nudgeAll.open) return null;
+  return (
+    <Row
+      icon={<GlyphTile icon="send" />}
+      title={nudgeAll.open > 1 ? `Nudge all ${nudgeAll.open} paused chats` : 'Nudge the paused chat'}
+      variant="action"
+      render={press(() => void nudgeAll.run())}
     />
   );
 }
 
 function Companions({ name, d }: { name: string; d: AgentPage }) {
-  // one row per companion, its chat apps in it; adding an app is on the companion's own Channels page
-  const only = d.companions[0];
   // companions are the people's agents': the host agent has none to set up
-  if (!only && (!d.mine || d.agent.host)) return null;
+  if (!d.companions.length && (!d.mine || d.agent.host)) return null;
   return (
-    <Section title="Companions" sub="Who answers for this agent in your chat apps">
-      <LinkList
-        label={`${name}'s companions`}
-        rows={[
-          ...d.companions.map((c) => {
-            const [label, tone] = statePill(c.state);
-            const apps = c.apps.map((here) => {
-              const [where] = CHANNEL_STATE[here.state];
-              return here.state === 'live' ? chatApp(here.id).name : `${chatApp(here.id).name} (${where.toLowerCase()})`;
-            });
-            return {
-              to: `/agents/${name}/${c.name}`,
-              title: c.display,
-              icon: <CompanionAvatar profile={name} size="sm" />,
-              detail: [apps.join(', '), c.waiting ? `${c.waiting} need you` : '', `${c.working} working`]
-                .filter(Boolean)
-                .join(' · '),
-              end: (
-                <>
-                  {c.waiting > 0 && <Count n={c.waiting} />}
-                  <Pill tone={tone} dot>
-                    {label}
-                  </Pill>
-                </>
-              ),
-            };
-          }),
-          ...(d.mine && !only && d.agent.links?.chat
-            ? [
-                {
-                  to: d.agent.links.chat,
-                  title: 'Set up a companion',
-                  detail: 'Type /companion in the agent’s chat and it sets one up with you.',
-                  icon: <Icon name="plus" size={18} />,
-                },
-              ]
-            : []),
-        ]}
-      />
-    </Section>
+    <Group header="Companions" footer="Who answers for this agent in your chat apps.">
+      {d.companions.map((c) => {
+        const [word, tone] = statePill(c.state);
+        const apps = c.apps.map((here) =>
+          here.state === 'live'
+            ? chatApp(here.id).name
+            : `${chatApp(here.id).name} (${CHANNEL_STATE[here.state][0].toLowerCase()})`,
+        );
+        return (
+          <Row
+            key={c.name}
+            icon={<AppTile app={c.app ?? c.apps[0]?.id ?? ''} />}
+            title={c.display}
+            detail={[apps.join(', '), `${c.working} working`].filter(Boolean).join(' · ')}
+            trailing={
+              <>
+                {c.waiting > 0 && <Count n={c.waiting} label={`${c.waiting} need you`} />}
+                <Status tone={tone}>{word}</Status>
+              </>
+            }
+            chevron
+            render={page(`/companions/${c.name}`)}
+          />
+        );
+      })}
+      {d.mine && !d.companions.length && d.agent.links?.chat && (
+        <Row
+          icon={<GlyphTile icon="plus" />}
+          title="Set up a companion"
+          detail={`Type /companion in ${name}’s chat`}
+          chevron
+          render={link(d.agent.links.chat)}
+        />
+      )}
+    </Group>
   );
 }
 
 /** One row per part of the agent, as Settings lists its pages. */
-function Manage({ name, d, parts }: { name: string; d: AgentPage; parts: Record<Part, ReactNode> }) {
+function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }) {
   const canSee = useCanSee();
   const a = d.agent;
   const r = a.resources;
   const connectors = a.connectors?.filter((c) => c.signedIn).length ?? 0;
-  const down = d.containers?.flatMap((s) => s.containers).filter((c) => !c.healthy).length ?? 0;
-  const all = d.containers?.flatMap((s) => s.containers).length ?? 0;
-  const rows = [
-    d.mine && {
-      to: `/agents/${name}/accounts`,
-      title: 'Accounts & connectors',
-      icon: <Icon name="key" size={18} />,
-      tile: a.online && !readiness(a).startsWith('Ready') ? ('warn' as const) : true,
-      detail: a.online ? `${readiness(a)} · ${plural(connectors, 'connector')} signed in` : undefined,
-    },
-    parts.devices && {
-      to: `/agents/${name}#devices`,
-      title: 'Devices',
-      icon: <Icon name="phone" size={18} />,
-      tile: true,
-      detail: <DevicesNote agent={name} />,
-    },
-    parts.restarts && {
-      to: `/agents/${name}#restarts`,
-      title: 'Usage-limit restarts',
-      icon: <Icon name="clock" size={18} />,
-      tile: true,
-      detail: <RestartsNote agent={name} />,
-    },
-    d.mine &&
-      canSee('/jobs') && {
-        to: `/jobs?where=${encodeURIComponent(`agent:${name}`)}`,
-        title: 'Jobs',
-        icon: <Icon name="list" size={18} />,
-        tile: true,
-        detail: 'Reviews, Docket steps and restarts in the background',
-      },
-    parts.containers && {
-      to: `/agents/${name}#containers`,
-      title: 'Containers',
-      icon: <Icon name="layers" size={18} />,
-      tile: down ? ('bad' as const) : true,
-      detail: down ? `${down} of ${all} down` : `${all} · all healthy`,
-    },
-    parts.resources && {
-      to: `/agents/${name}#resources`,
-      title: d.disk ? 'Memory & disk' : 'Memory',
-      icon: <Icon name="disk" size={18} />,
-      tile: true,
-      detail: [
-        r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB memory${a.host ? ' on this machine' : ''}`,
-        d.disk && `${gb(d.disk.avail, 0)} disk free`,
-        fsLine(d.disk, d.convert),
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    },
-    // the host agent's settings are [host_agent] in cluster.toml, not a stack's config
-    canSee('/config') &&
-      !a.host && {
-        to: `/config/agentlab-agent-${name}`,
-        title: 'Config',
-        icon: <Icon name="sliders" size={18} />,
-        tile: true,
-      },
-  ].filter((row) => !!row);
-  return rows.length > 0 && <LinkList label={`${name}'s settings`} rows={rows} />;
-}
-
-function DevicesNote({ agent }: { agent: string }) {
-  const list = useDevices(agent).data?.devices;
-  if (!list?.length) return 'Pair the T3 app on your phone or computer';
-  const now = list.filter((x) => x.connected).length;
-  return `${plural(list.length, 'device')}${now ? ` · ${now} connected` : ''} · pair another`;
-}
-
-function RestartsNote({ agent }: { agent: string }) {
-  const paused = useNudges(agent).data?.nudges.filter((n) => n.state === 'scheduled' || n.state === 'failed').length;
-  return paused ? `${paused} paused, each continues once its limit resets` : 'Nothing paused';
-}
-
-function Containers({ d }: { d: AgentPage }) {
+  const all = d.containers?.flatMap((s) => s.containers) ?? [];
+  const down = all.filter((c) => !c.healthy).length;
   return (
-    <Section title="Containers" icon="layers" sub="Logs and restarts for the agent and its companions">
-      <Card>
-        {d.containers?.length ? (
-          d.containers.map((s) => <StackBlock key={s.id} stack={s} />)
-        ) : (
-          <Empty title="No containers found" icon="layers" />
-        )}
-      </Card>
-    </Section>
+    <Group header="Settings">
+      {d.mine && (
+        <Row
+          icon={<GlyphTile icon="key" tone={a.online && !readiness(a).startsWith('Ready') ? 'warn' : undefined} />}
+          title="Sign-ins and connectors"
+          detail={a.online ? `${readiness(a)} · ${plural(connectors, 'connector')}` : undefined}
+          chevron
+          render={page(`/agents/${name}/accounts`)}
+        />
+      )}
+      {own && <OwnRows name={name} />}
+      {d.mine && canSee('/jobs') && (
+        <Row
+          icon={<GlyphTile icon="bolt" />}
+          title="Jobs"
+          detail="Reviews, Docket steps and restarts"
+          chevron
+          render={page(`/jobs?where=${encodeURIComponent(`agent:${name}`)}`)}
+        />
+      )}
+      {d.containers && (
+        <Row
+          icon={<GlyphTile icon="server" tone={down ? 'bad' : undefined} />}
+          title="Containers"
+          detail={down ? `${down} of ${all.length} down` : `${all.length} · all healthy`}
+          chevron
+          render={page(`/agents/${name}#containers`)}
+        />
+      )}
+      {(!!r || !!d.disk || !!d.convert) && (
+        <Row
+          icon={<GlyphTile icon="disk" />}
+          title={d.disk ? 'Memory and disk' : 'Memory'}
+          detail={[
+            r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB memory`,
+            d.disk && `${gb(d.disk.avail, 0)} disk free`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          chevron
+          render={page(`/agents/${name}#resources`)}
+        />
+      )}
+      {/* the host agent's settings are [host_agent] in cluster.toml, not a stack's config */}
+      {canSee('/config') && !a.host && (
+        <Row icon={<GlyphTile icon="gear" />} title="Config" chevron render={page(`/config/agentlab-agent-${name}`)} />
+      )}
+    </Group>
   );
 }
 
-function Resources({ d }: { d: AgentPage }) {
-  const r = d.agent.resources;
+/** The parts only the agent's owner opens, read only for them. */
+function OwnRows({ name }: { name: string }) {
+  const devices = useDevices(name).data?.devices;
+  const restarts = useRestartsLine(name);
   return (
-    <Section title={d.disk ? 'Memory & disk' : 'Memory'} icon="disk">
-      <Stack gap="lg">
-        {r && (
-          <Ring
-            label="Memory"
-            pct={pct(r.usedMB, r.limitMB || 1)}
-            value={`${gbFromMB(r.usedMB)} GB`}
-            sub={`of ${gbFromMB(r.limitMB || 0, 0)} GB${d.agent.host ? ' on this machine' : ''}${r.running.length ? ` · ${r.running.length} heavy running` : ''}`}
-          />
-        )}
-        {d.disk && (
-          <Ring
-            label="Disk"
-            pct={pct(d.disk.used, d.disk.size)}
-            value={`${gb(d.disk.avail, 0)} free`}
-            sub={`${gb(d.disk.used)} of ${gb(d.disk.size, 0)} used${!d.convert && d.disk.fs ? ` · ${fsLine(d.disk)}` : ''}`}
-          />
-        )}
-        {d.convert && <ConvertProgress c={d.convert} />}
-      </Stack>
-    </Section>
+    <>
+      <Row
+        icon={<GlyphTile icon="person" />}
+        title="Devices"
+        detail={devicesLine(devices)}
+        chevron
+        render={page(`/agents/${name}#devices`)}
+      />
+      <Row
+        icon={<GlyphTile icon="clock" />}
+        title="Usage-limit restarts"
+        detail={restarts}
+        chevron
+        render={page(`/agents/${name}#restarts`)}
+      />
+    </>
+  );
+}
+
+function Restart({ name, d }: { name: string; d: AgentPage }) {
+  const restart = useRestart();
+  const ask = useAsk();
+  const [busy, setBusy] = useState(false);
+  const container =
+    d.containers?.find((s) => s.role === 'agent')?.containers.find((c) => c.service === 'agent') ??
+    d.containers?.[0]?.containers[0];
+  if (!container) return null;
+  const go = async () => {
+    if (
+      !(await ask({
+        title: `Restart ${name}?`,
+        text: 'It’s away for about a minute. Its chats pick up where they were.',
+        confirm: 'Restart',
+      }))
+    )
+      return;
+    setBusy(true);
+    try {
+      await restart(container.name);
+      say(`Restarting ${name}`);
+    } catch (e) {
+      sayError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Group footer="It’s away for about a minute. Its chats pick up where they were.">
+      <Row
+        icon={<GlyphTile icon="restart" />}
+        title="Restart agent"
+        variant="action"
+        loading={busy}
+        render={press(() => void go())}
+      />
+    </Group>
   );
 }

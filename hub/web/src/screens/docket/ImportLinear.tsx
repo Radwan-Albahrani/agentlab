@@ -1,30 +1,27 @@
-import * as stylex from '@stylexjs/stylex';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { useDocketImport } from '../../api/docket';
 import type { DocketBoardKind, DocketLinearTeam, JobView } from '../../api/types';
-import { useFeedback } from '../../lib/feedback';
 import { thousands } from '../../lib/format';
-import { colors, space, text } from '../../theme/tokens.stylex';
-import { Button, LinkButton } from '../../ui/Button';
-import { Dock, FullSheet } from '../../ui/Composer';
-import { RadioCards, Segments } from '../../ui/controls';
-import { Brand } from '../../ui/Icon';
-import { Field, TextInput } from '../../ui/inputs';
-import { LiveLine } from '../../ui/motion';
-import { Callout } from '../../ui/page';
-import { Meter } from '../../ui/status';
-
-const styles = stylex.create({
-  body: { display: 'grid', gap: space.xl, paddingBlockEnd: space.xl, minWidth: 0 },
-  lead: { display: 'flex', alignItems: 'center', gap: space.sm, margin: 0, fontSize: text.lg, fontWeight: 600 },
-  note: { margin: 0, fontSize: text.sm, color: colors.muted },
-  progress: { display: 'grid', gap: space.sm },
-  count: { margin: 0, fontSize: text.lg, fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
-  actions: { display: 'flex', alignItems: 'center', gap: space.sm, paddingBlockEnd: space.xs },
-  grow: { flexGrow: 1 },
-});
+import {
+  BrandTile,
+  choose,
+  Button,
+  GlyphTile,
+  Group,
+  Icon,
+  Inline,
+  LiveLine,
+  link,
+  PageSheet,
+  Progress,
+  Row,
+  say,
+  SegmentedControl,
+  SegmentedControlItem,
+  TextField,
+} from '../../ds';
 
 // where a person makes a personal API key in Linear
 export const LINEAR_KEYS = 'https://linear.app/settings/account/security';
@@ -50,8 +47,7 @@ export function importLine(job: JobView | undefined): string {
 }
 
 /** A board from a Linear team, in four steps: a personal API key (checked by Docket, kept for the board's sync and
- * never shown again), the team, the kind of board and its name, then the import's progress until the board opens.
- * The whole screen on a phone, a dialog on a desktop. */
+ * never shown again), the team, the kind of board and its name, then the import's progress until the board opens. */
 export function ImportLinear({ onClose }: { onClose: (board?: string) => void }) {
   const [step, setStep] = useState<Step>('key');
   const [key, setKey] = useState('');
@@ -95,180 +91,185 @@ export function ImportLinear({ onClose }: { onClose: (board?: string) => void })
       setBusy(false);
     }
   };
-  const back = (to: Step) => () => {
+  const back = (to: Step) => {
     setProblem('');
     setStep(to);
   };
+  const toBoard = () => {
+    // the name follows the team until the person writes their own
+    if (picked && !ownName) setName(picked.name);
+    setStep('board');
+  };
 
   return (
-    <FullSheet
+    <PageSheet
       open
-      onClose={() => {
-        onClose(made?.board);
+      onOpenChange={(o) => {
+        if (!o) onClose(made?.board);
       }}
-      label="Import from Linear"
-      initialFocus={step === 'key' ? 'input' : 'content'}
+      title="Import from Linear"
     >
-      <div {...stylex.props(styles.body)}>
-        {step === 'key' && (
-          <>
-            <p {...stylex.props(styles.lead)}>
-              <Brand name="linear" />
-              Bring a Linear team onto a board
-            </p>
-            <p {...stylex.props(styles.note)}>
-              Paste a personal API key. Docket checks it, keeps it for this board’s sync and never shows it again; changes it
-              makes in Linear show as you.
-            </p>
-            <Field label="Linear API key">
-              <TextInput
-                value={key}
-                onChange={setKey}
+      {step === 'key' && (
+        <Group
+          header="Bring a Linear team onto a board"
+          footer="Docket checks the key, keeps it for this board’s sync and never shows it again; changes it makes in Linear show as you."
+        >
+          <Row
+            icon={<BrandTile name="linear" />}
+            title="API key"
+            trailing={
+              <TextField
+                aria-label="Linear API key"
                 type="password"
-                label="Linear API key"
                 placeholder="lin_api_…"
-                onEnter={check}
-              />
-            </Field>
-            <div>
-              <LinkButton to={LINEAR_KEYS} label="Make a key in Linear’s settings" icon="ext" variant="quiet" small />
-            </div>
-          </>
-        )}
-        {step === 'team' && (
-          <>
-            <p {...stylex.props(styles.note)}>
-              {teams.length === 1 ? 'The key sees one team.' : `The key sees ${teams.length} teams.`} Its issues, workflow and
-              comments come in; changes go both ways from then on.
-            </p>
-            <RadioCards
-              label="Linear team"
-              value={team}
-              options={teams.map((t) => ({ value: t.id, title: t.name, help: `${t.key} · ${issues(t.issues)}` }))}
-              onChange={setTeam}
-            />
-          </>
-        )}
-        {step === 'board' && picked && (
-          <>
-            <Segments
-              label="Kind of board"
-              value={kind}
-              options={[
-                { value: 'team', label: 'Team' },
-                { value: 'private', label: 'Private' },
-              ]}
-              onChange={setKind}
-            />
-            <p {...stylex.props(styles.note)}>
-              {kind === 'team'
-                ? 'A team board: you own it and add people as owners, members or viewers.'
-                : 'A private board: only you ever see it. Admins see how many issues it has, never what.'}
-            </p>
-            <Field label="Board name">
-              <TextInput
-                value={name}
-                onChange={(v) => {
-                  setName(v);
-                  setOwnName(true);
+                value={key}
+                onChange={(e) => {
+                  setKey(e.target.value);
                 }}
-                label="Board name"
-                placeholder={picked.name}
-                onEnter={create}
+                onKeyDown={(e) => e.key === 'Enter' && void check()}
               />
-            </Field>
-            <p {...stylex.props(styles.note)}>
-              Linear’s workflow becomes its statuses. Each issue keeps its Linear key, and changes go both ways.
-            </p>
-          </>
-        )}
-        {step === 'import' && made && <Progress made={made} onClose={onClose} />}
-        {problem && (
-          <div role="alert">
-            <Callout tone="bad" icon="alert">
-              {problem}
-            </Callout>
-          </div>
-        )}
-      </div>
-      {step !== 'import' && (
-        <Dock label="Steps">
-          <div {...stylex.props(styles.actions)}>
-            {step !== 'key' && (
-              <Button label="Back" icon="back" variant="quiet" onClick={back(step === 'board' ? 'team' : 'key')} />
-            )}
-            <span {...stylex.props(styles.grow)} />
-            {step === 'key' && <Button label="Continue" variant="primary" busy={busy} disabled={!key.trim()} onClick={check} />}
-            {step === 'team' && (
-              <Button
-                label="Continue"
-                variant="primary"
-                disabled={!picked}
-                onClick={() => {
-                  // the name follows the team until the person writes their own
-                  if (picked && !ownName) setName(picked.name);
-                  setStep('board');
-                }}
-              />
-            )}
-            {step === 'board' && picked && (
-              <Button
-                label={picked.issues ? `Import ${issues(picked.issues)}` : 'Create board'}
-                variant="primary"
-                busy={busy}
-                disabled={!name.trim()}
-                onClick={create}
-              />
-            )}
-          </div>
-        </Dock>
+            }
+          />
+          <Row
+            variant="action"
+            icon={<Icon name="external" />}
+            title="Make a key in Linear’s settings"
+            render={link(LINEAR_KEYS)}
+          />
+        </Group>
       )}
-    </FullSheet>
+      {step === 'team' && (
+        <Group
+          header={teams.length === 1 ? 'The key sees one team' : `The key sees ${teams.length} teams`}
+          footer="Its issues, workflow and comments come in; changes go both ways from then on."
+        >
+          {teams.map((t) => (
+            <Row
+              key={t.id}
+              icon={<GlyphTile icon={t.id === team ? 'check' : 'people'} tone={t.id === team ? 'accent' : undefined} />}
+              title={t.name}
+              detail={`${t.key} · ${issues(t.issues)}`}
+              render={choose(t.id === team, () => {
+                setTeam(t.id);
+              })}
+            />
+          ))}
+        </Group>
+      )}
+      {step === 'board' && picked && (
+        <>
+          <SegmentedControl
+            aria-label="Kind of board"
+            value={kind}
+            onValueChange={(v) => {
+              setKind(v === 'private' ? 'private' : 'team');
+            }}
+          >
+            <SegmentedControlItem value="team">Team</SegmentedControlItem>
+            <SegmentedControlItem value="private">Private</SegmentedControlItem>
+          </SegmentedControl>
+          <Group
+            footer={`${kind === 'team' ? 'You own it and add people as owners, members or viewers.' : 'Only you ever see it; admins see how many issues it has, never what.'} Linear’s workflow becomes its statuses, and each issue keeps its Linear key.`}
+          >
+            <Row
+              title="Board name"
+              trailing={
+                <TextField
+                  aria-label="Board name"
+                  placeholder={picked.name}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setOwnName(true);
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && void create()}
+                />
+              }
+            />
+          </Group>
+        </>
+      )}
+      {step === 'import' && made && <Imported made={made} onClose={onClose} />}
+      {problem && (
+        <Group>
+          <Row icon={<GlyphTile icon="alert" tone="bad" />} title={<span role="alert">{problem}</span>} wrap />
+        </Group>
+      )}
+      {step !== 'import' && (
+        <Inline gap="sm" justify="between">
+          {step !== 'key' ? (
+            <Button
+              variant="plain"
+              onClick={() => {
+                back(step === 'board' ? 'team' : 'key');
+              }}
+            >
+              Back
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button
+            variant="filled"
+            disabled={step === 'key' ? !key.trim() || busy : step === 'team' ? !picked : !picked || !name.trim() || busy}
+            onClick={() => {
+              if (step === 'key') void check();
+              else if (step === 'team') toBoard();
+              else void create();
+            }}
+          >
+            {step !== 'board' ? 'Continue' : picked?.issues ? `Import ${issues(picked.issues)}` : 'Create board'}
+          </Button>
+        </Inline>
+      )}
+    </PageSheet>
   );
 }
 
 /** The import's job, followed until it ends: then the board opens, or what went wrong is said. */
-function Progress({ made, onClose }: { made: { board: string; job: string }; onClose: (board?: string) => void }) {
+function Imported({ made, onClose }: { made: { board: string; job: string }; onClose: (board?: string) => void }) {
   const navigate = useNavigate();
-  const { toast } = useFeedback();
   const job = useDocketImport(made.job).data?.job;
   const p = progressOf(job);
   const ended = job?.state === 'failed' || job?.state === 'cancelled';
   useEffect(() => {
     if (job?.state !== 'completed') return;
-    toast(importLine(job));
+    say(importLine(job));
     void navigate(`/docket/${made.board}`);
-  }, [job, toast, navigate, made.board]);
+  }, [job, navigate, made.board]);
   return (
     <>
-      <output {...stylex.props(styles.progress)}>
-        <p {...stylex.props(styles.count)}>{ended ? 'The import stopped' : importLine(job)}</p>
-        {!ended && <Meter pct={p?.total ? (100 * p.done) / p.total : 0} share label="Imported" />}
-        {!ended && !p?.total && <LiveLine inline />}
-      </output>
-      {job?.state === 'retrying' && (
-        <Callout tone="warn" icon="clock" title="Trying again shortly">
-          {job.failedReason}
-        </Callout>
-      )}
-      {ended ? (
-        <Callout tone="bad" icon="alert" title={job.failedReason ?? 'Linear stopped answering.'}>
-          {made.board} is made and syncs every 30 seconds from now on, so the rest comes in on its own.
-        </Callout>
-      ) : (
-        <p {...stylex.props(styles.note)}>
-          {made.board} is made. The import keeps going if you close this: issues show on the board as they come in.
-        </p>
-      )}
-      <div>
-        <Button
-          label={`Open ${made.board}`}
-          variant={ended ? 'primary' : 'default'}
-          onClick={() => {
-            onClose(made.board);
-          }}
+      <Group
+        footer={
+          ended
+            ? `${made.board} is made and syncs every 30 seconds from now on, so the rest comes in on its own.`
+            : `${made.board} is made. The import keeps going if you close this: issues show on the board as they come in.`
+        }
+      >
+        <Row
+          icon={<GlyphTile icon={ended ? 'alert' : 'restart'} tone={ended ? 'bad' : 'info'} />}
+          title={<output>{ended ? 'The import stopped' : importLine(job)}</output>}
+          detail={
+            ended
+              ? (job.failedReason ?? 'Linear stopped answering.')
+              : job?.state === 'retrying'
+                ? `Trying again shortly: ${job.failedReason ?? ''}`
+                : undefined
+          }
+          wrap
         />
-      </div>
+        {!ended && (
+          <Row title={p?.total ? <Progress value={(100 * p.done) / p.total} label="Imported" /> : <LiveLine inline />} />
+        )}
+      </Group>
+      <Button
+        variant={ended ? 'filled' : 'gray'}
+        onClick={() => {
+          onClose(made.board);
+        }}
+      >
+        {`Open ${made.board}`}
+      </Button>
     </>
   );
 }

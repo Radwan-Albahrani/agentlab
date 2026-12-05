@@ -103,21 +103,11 @@ export const useActivity = (show: T.ActivityFilter, page: number) =>
     refetchInterval: every(6000),
     placeholderData: keepPreviousData,
   });
-/** What the site search finds besides pages (two letters or more). */
-export const useFound = (q: string) =>
-  useQuery({
-    queryKey: ['search', q],
-    queryFn: () => api.search(q),
-    enabled: q.trim().length >= 2,
-    refetchInterval: false, // what it finds is looked up once per search
-    staleTime: 30_000,
-    placeholderData: keepPreviousData,
-  });
 export const useAgents = () => useQuery({ queryKey: ['agents'], queryFn: api.agents });
 export const useAgent = (name: string) =>
   useQuery({ queryKey: ['agent', name], queryFn: () => api.agent(name), refetchInterval: every(6000) });
 export const useCompanion = (name: string) =>
-  useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: every(5000) });
+  useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), enabled: !!name, refetchInterval: every(5000) });
 /** The viewer's channels: every 2 s while one is on its way somewhere or a WhatsApp code was `asked` for. */
 export function useChannels(asked = false) {
   const fast = every(2000);
@@ -152,16 +142,6 @@ export const useCompanionTask = (name: string, id: string) =>
     queryFn: () => api.companionTask(name, id),
     refetchInterval: every(15_000),
   });
-/** A task whole: a brief one's ledger and conversation, fetched only while it is shown (the page's own copy otherwise). */
-export function useWholeTask<K extends T.Task>(name: string, t: K): K {
-  const query = useQuery({
-    queryKey: ['companion-task', name, t.id],
-    queryFn: () => api.companionTask(name, t.id),
-    enabled: !!t.brief,
-    refetchInterval: every(15_000),
-  });
-  return t.brief && query.data ? { ...t, items: query.data.items, conversation: query.data.conversation, brief: false } : t;
-}
 export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
 export const useCompanionRouting = (name: string) =>
@@ -267,37 +247,6 @@ export const useLogsTail = (name: string | null, since: number) =>
     gcTime: 0,
   });
 
-/** Answers one of a companion's decisions: `sent` runs once the hub has it, then the companion's page refreshes;
- * rejects with the hub's reason. */
-export function useDecide(name: string) {
-  const qc = useQueryClient();
-  return useCallback(
-    async (id: string, approve: boolean, sent: () => void) => {
-      await post(`/api/companions/${name}/decide`, { id, approve });
-      sent();
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ['companion', name] }),
-        qc.invalidateQueries({ queryKey: ['overview'] }),
-      ]);
-    },
-    [qc, name],
-  );
-}
-
-/** Puts an inbox row off until `until` (epoch s), or brings it back (0); resolves to the hub's word. */
-export function useSnooze() {
-  const qc = useQueryClient();
-  return useCallback(
-    async (key: string, until: number) => {
-      const said = await post('/api/inbox/snooze', { key, until });
-      await qc.invalidateQueries({ queryKey: ['overview'] });
-      return said;
-    },
-    [qc],
-  );
-}
-
-/** Takes back an approval the hub still holds (UNDO_MS); resolves to the hub's word, rejects once it has gone. */
 /** Schedules a nudge cancelled with "Don't continue" again (its Undo); resolves to what the hub said. */
 export function useRestoreNudge(agent: string) {
   const qc = useQueryClient();
@@ -310,27 +259,6 @@ export function useRestoreNudge(agent: string) {
     [agent, qc],
   );
 }
-
-export function useUndo(name: string) {
-  return useCallback((id: string) => post(`/api/companions/${name}/undo`, { id }), [name]);
-}
-
-/** Sends a one-line "change it" back to the companion instead of a yes or no. */
-export function useChangeIt(name: string) {
-  const qc = useQueryClient();
-  return useCallback(
-    async (id: string, text: string) => {
-      const said = await post(`/api/companions/${name}/change`, { id, text });
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ['companion', name] }),
-        qc.invalidateQueries({ queryKey: ['overview'] }),
-      ]);
-      return said;
-    },
-    [qc, name],
-  );
-}
-
 /** Toggles presenting; resolves to whether the Display screen is still reachable. */
 export function useTogglePresenting() {
   const qc = useQueryClient();

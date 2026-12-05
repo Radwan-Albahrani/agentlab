@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Decision, NeedItem } from '../api/types';
-import { inbox, worthALook } from './inbox';
+import { inbox, samePerson, worthALook } from './inbox';
 
 const need = (title: string, over: Partial<NeedItem> = {}): NeedItem => ({
   tone: 'warn',
@@ -36,6 +36,23 @@ test('the inbox puts what keeps a colleague waiting first, then the oldest first
   ];
   const titles = inbox(needs).map((r) => r.d?.id ?? r.need.title);
   expect(titles).toEqual(['sara task', 'omar', 'chat asking', 'draft', 'disk']);
+});
+
+test('approve all takes what waits on the same person at the same companion, never a sign-in', () => {
+  const omar = (id: string, over: Partial<Decision> = {}) => ({ ...decision(id, 1, 'Omar'), ...over });
+  const scout = { name: 'scout', display: 'Scout', app: 'slack' as const };
+  const rows = inbox([
+    need('scout', {
+      companion: scout,
+      decisions: [omar('a'), omar('b'), omar('login', { kind: 'login' }), decision('sara', 2, 'Sara')],
+    }),
+    need('helper', { companion: { ...scout, name: 'helper' }, decisions: [omar('elsewhere')] }),
+  ]);
+  const first = rows.find((r) => r.d?.id === 'a');
+  if (!first) throw new Error('no row');
+  expect(samePerson(rows, first).map((r) => r.d?.id)).toEqual(['a', 'b']);
+  const own = rows.find((r) => r.d?.id === 'sara');
+  expect(own && samePerson(rows, { ...own, d: { ...own.d, who: '' } as Decision })).toEqual([]);
 });
 
 test('an item stands for its decisions, and only uncounted items without one are worth a look', () => {

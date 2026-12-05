@@ -1,7 +1,7 @@
 import { Machine } from './machine';
 
 /**
- * One decision as the owner works it in the new hub. A yes goes to the hub at once and waits there six seconds
+ * One decision as the owner works it. A yes goes to the hub at once and waits there six seconds
  * (HOLD_MS), so Undo takes it back; a no waits here four seconds first, so Undo never needs the hub. Change opens a
  * one-line field whose text goes back to the companion.
  *

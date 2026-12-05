@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { useFeedback } from './feedback';
 
 // A newer hub app: this page's build (index.html's hub-build meta) against the hub's (/api/events, X-Hub-Build).
 
@@ -120,9 +119,11 @@ if (typeof document !== 'undefined') {
   });
 }
 
+/** What shows the offer: `text` with one action (`label`), kept until pressed or dismissed; `id` shows it once. */
+export type Offer = (text: string, label: string, run: () => void, id: string) => void;
+
 /** The toast that offers the newer app (once per build), from the app shell. */
-export function useNewVersion() {
-  const { offer: show } = useFeedback();
+export function useNewVersion(show: Offer) {
   useEffect(() => {
     offer = (reload) => {
       show('A new version of the hub is ready', 'Reload', reload, `hub-build-${server}`);

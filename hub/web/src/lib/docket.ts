@@ -214,8 +214,6 @@ export function actorKey(a: DocketActor | null): string {
   return a.companion ? `agent:${a.agent}/${a.companion}` : `agent:${a.agent}`;
 }
 
-export const sameActor = (a: DocketActor | null, b: DocketActor | null) => actorKey(a) === actorKey(b);
-
 /** The viewer as the board's words need them: their address and their own agents. */
 export interface Me {
   email: string;
@@ -720,4 +718,34 @@ export function historyLine(
     default:
       return { icon: 'history', text: e.detail || e.kind };
   }
+}
+
+const TSHIRT: Record<number, string> = { 1: 'XS', 2: 'S', 3: 'M', 5: 'L', 8: 'XL' };
+/** An estimate as the board's scale says it: "3 points", or a T-shirt size. */
+export const estimateLabel = (d: Pick<DocketBoard, 'board'>, n: number) =>
+  d.board.estimates === 'tshirt' ? (TSHIRT[n] ?? String(n)) : `${n} point${n === 1 ? '' : 's'}`;
+
+/** What a new issue starts with: the column it was added from, its parent, a title typed in a quick add. */
+export interface IssuePreset {
+  status?: string;
+  parent?: string;
+  title?: string;
+  priority?: DocketPriority;
+  labels?: string[];
+  project?: string;
+  board?: string;
+}
+
+/** A board's key: a capital letter, then up to 9 capitals or digits. */
+export const BOARD_KEY = /^[A-Z][A-Z0-9]{0,9}$/;
+
+/** The key a name suggests: its words' first letters, else its first letters, in capitals. */
+export function keyFor(name: string): string {
+  const words = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]/g, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  const key = words.length > 1 ? words.map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 3);
+  return key.replace(/^[^A-Z]+/, '').slice(0, 10);
 }

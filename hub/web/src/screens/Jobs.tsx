@@ -1,20 +1,17 @@
-import * as stylex from '@stylexjs/stylex';
-import { useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useJob, useJobs } from '../api/queries';
 import type { HeldUpdate, HubJob, JobAction, JobQueue, JobSchedule, JobsPage } from '../api/types';
-import { useAct } from '../api/useAct';
-import { Screen } from '../app/Screen';
 import { plural } from '../lib/format';
 import {
   ACTION_LOOK,
-  DONE_SHOWN,
   actionsFor,
-  filtered,
-  GROUPS,
   clockAt,
-  groupOf,
+  DONE_SHOWN,
+  filtered,
   grouped,
+  groupOf,
+  GROUPS,
   jobKey,
   kindLabel,
   lastRun,
@@ -25,77 +22,63 @@ import {
   when,
   type JobGroup,
 } from '../lib/jobs';
-import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
-import { colors, font, space, text } from '../theme/tokens.stylex';
-import { Button, Pressable } from '../ui/Button';
-import { Card, CardBody } from '../ui/Card';
-import { Check } from '../ui/controls';
-import { Sheet } from '../ui/Dialog';
-import { FloatBar, FloatButton, WideOnly } from '../ui/FloatBar';
-import { Icon } from '../ui/Icon';
-import { Inline, Stack } from '../ui/layout';
-import { MoreMenu, PickMenu } from '../ui/Menu';
-import { Callout, Empty, EmptyCard, FoldSection, PageHead, Section } from '../ui/page';
-import { IconBox, List, Row } from '../ui/Row';
-import type { Tone } from '../ui/status';
-import { KeyValues } from '../ui/text';
-import { When } from '../ui/When';
+import {
+  BarButton,
+  Button,
+  check,
+  ChipMenu,
+  Console,
+  EmptyState,
+  GlyphTile,
+  Group,
+  Icon,
+  Inline,
+  KeyboardToolbar,
+  link,
+  page,
+  PageSheet,
+  press,
+  Row,
+  RowMenu,
+  Screen,
+  SkeletonRows,
+  Status,
+  type Question,
+} from '../ds';
+import { useShell } from '../shell/context';
+import { useAct } from './act';
 
-const styles = stylex.create({
-  open: {
-    display: 'block',
-    width: '100%',
-    padding: 0,
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    color: 'inherit',
-    font: 'inherit',
-    fontWeight: 500,
-    textAlign: 'start',
-    cursor: 'pointer',
-    overflowWrap: 'anywhere',
-  },
-  where: { color: colors.faint },
-  link: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 2,
-    color: colors.accent,
-    fontWeight: 500,
-    textDecoration: { default: 'none', ':hover': 'underline' },
-    // a finger-sized target on a phone, the line's height unchanged
-    paddingBlock: 6,
-    marginBlock: -6,
-  },
-  log: {
-    margin: 0,
-    maxHeight: 280,
-    overflow: 'auto',
-    fontFamily: font.mono,
-    fontSize: text.sm,
-    color: colors.muted,
-    whiteSpace: 'pre-wrap',
-    overflowWrap: 'anywhere',
-  },
-  longLog: { maxHeight: 'none' },
-  trail: { fontSize: text.sm, color: colors.faint },
-  filters: { paddingBlockEnd: space.md },
-});
+const back = { label: 'System', to: '/system' };
 
-const TONE: Record<JobGroup, Tone> = {
+const TONE: Record<JobGroup, 'info' | 'warn' | 'bad' | 'ok' | undefined> = {
   running: 'info',
-  waiting: 'idle',
+  waiting: undefined,
   delayed: 'warn',
   retrying: 'warn',
   failed: 'bad',
   done: 'ok',
 };
 
-// a state that looks unlike the rest of its group
-const ICON_OF: Partial<Record<HubJob['state'], string>> = { paused: 'pause', cancelling: 'x', cancelled: 'x' };
+// the kit's glyph for each action and group
+const ACTION_ICON: Record<JobAction, string> = {
+  cancel: 'close',
+  pause: 'pause',
+  resume: 'play',
+  'run-now': 'play',
+  retry: 'restart',
+  dismiss: 'trash',
+};
+const GROUP_ICON: Record<JobGroup, string> = {
+  running: 'play',
+  waiting: 'clock',
+  delayed: 'clock',
+  retrying: 'restart',
+  failed: 'alert',
+  done: 'check',
+};
 
-const GROUP_SUB: Partial<Record<JobGroup, string>> = {
+const GROUP_FOOT: Partial<Record<JobGroup, string>> = {
   waiting: 'Next in line, or held until someone resumes them.',
   delayed: 'Each waits on something (the usage limit, a set time) and starts by itself.',
   retrying: 'A try failed; the next one comes by itself.',
@@ -103,24 +86,14 @@ const GROUP_SUB: Partial<Record<JobGroup, string>> = {
   done: `The ${DONE_SHOWN} most recent.`,
 };
 
-interface Ref {
-  source: string;
-  queue: string;
-  id: string;
-}
-
-// the words of a cancel's confirm: what stops, and that it is not added again
-function cancelAsk(jobs: HubJob[]) {
+/** What a cancel asks: what stops, and that it never runs again. */
+function cancelAsk(jobs: HubJob[]): Question {
   const running = jobs.some((j) => j.state === 'active');
   const what = jobs.length === 1 ? `“${jobs[0]?.title ?? ''}”` : plural(jobs.length, 'job');
-  const stops = !running
-    ? ''
-    : jobs.length === 1
-      ? 'It is told to stop, with its chat or process, and shows Cancelling until it has. '
-      : 'A running one is told to stop, with its chat or process, and shows Cancelling until it has. ';
   return {
-    text: `Cancel ${what}? ${stops}A cancelled job is never run again.`,
-    action: jobs.length === 1 ? 'Cancel job' : `Cancel ${jobs.length}`,
+    title: `Cancel ${what}?`,
+    text: `${running ? 'A running job is told to stop, with its chat or process. ' : ''}A cancelled job never runs again.`,
+    confirm: jobs.length === 1 ? 'Cancel job' : `Cancel ${jobs.length}`,
     keep: 'Keep',
     danger: true,
   };
@@ -136,25 +109,54 @@ function useJobAct() {
     );
 }
 
-export function Jobs() {
-  const query = useJobs();
-  return (
-    <Screen title="Jobs" query={query}>
-      {(d) => <Page d={d} />}
-    </Screen>
-  );
+// a link into the hub itself (a Docket card) stays in the app
+function hubPath(href: string): string | null {
+  if (href.startsWith('/')) return href;
+  try {
+    const url = new URL(href);
+    return url.origin === window.location.origin ? `${url.pathname}${url.search}` : null;
+  } catch {
+    return null;
+  }
 }
 
-function Page({ d }: { d: JobsPage }) {
+/** What agentlab runs in the background, grouped by where each stands, with what runs by itself and its queues. */
+export default function Jobs() {
+  const read = useJobs();
   const [params, setParams] = useSearchParams();
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const { sheetUp } = useShell();
+  useEffect(() => {
+    sheetUp(picking);
+    return () => {
+      sheetUp(false);
+    };
+  }, [picking, sheetUp]);
+  const d = read.data;
   const set = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
-    setParams(next, { replace: k !== 'job' });
+    setParams(next, { replace: k !== 'job' && k !== 'held' });
   };
+  const stopPicking = () => {
+    setPicking(false);
+    setPicked(new Set());
+  };
+  const owned = !!d?.jobs.some((j) => j.owned && actionsFor(j).length > 0);
+  if (!d)
+    return (
+      <Screen title="Jobs" back={back}>
+        {read.isError ? (
+          <EmptyState icon={<Icon name="alert" />} tone="warn" title="Can’t read jobs">
+            {read.error.message}
+          </EmptyState>
+        ) : (
+          <SkeletonRows count={8} />
+        )}
+      </Screen>
+    );
   const f = {
     where: params.get('where') ?? '',
     kind: params.get('kind') ?? '',
@@ -162,102 +164,98 @@ function Page({ d }: { d: JobsPage }) {
   };
   const shown = filtered(d.jobs, f);
   const groups = grouped(shown);
-  const owned = d.jobs.some((j) => j.owned && actionsFor(j).length > 0);
+  const failed = d.jobs.filter((j) => groupOf(j) === 'failed').length;
+  const running = d.jobs.filter((j) => groupOf(j) === 'running').length;
   const toggle = (j: HubJob) => {
     const next = new Set(picked);
     if (next.has(jobKey(j))) next.delete(jobKey(j));
     else next.add(jobKey(j));
     setPicked(next);
   };
-  const stopPicking = () => {
-    setPicking(false);
-    setPicked(new Set());
-  };
-  const down = d.sources.filter((s) => !s.reachable);
-  const paused = d.queues.filter((q) => q.paused);
-  const filtering = !!(f.where || f.kind || f.group);
   return (
-    <>
-      <PageHead
-        title="Jobs"
-        sub="What agentlab runs in the background: reviews, Docket steps, chats waiting out the usage limit, updates and cleanups. Cancel, pause or retry any of yours."
-        right={
-          owned && (
-            <Button
-              label={picking ? 'Done' : 'Select'}
-              icon={picking ? undefined : 'multiple'}
-              small
-              variant={picking ? 'primary' : 'default'}
-              onClick={
-                picking
-                  ? stopPicking
-                  : () => {
-                      setPicking(true);
-                    }
-              }
-            />
-          )
-        }
-        beside
-      />
-      {down.map((s) => (
-        <Callout key={s.key} tone="warn" icon="alert" title={`${s.label} isn't answering`}>
-          Its jobs show once it is back.
-        </Callout>
-      ))}
-      {paused.map((q) => (
-        <PausedQueue key={`${q.source}|${q.name}`} q={q} />
-      ))}
-      {d.jobs.length > 0 && <Filters d={d} f={f} set={set} />}
-      {groups.map(([g, jobs]) => {
-        const look = GROUPS.find((x) => x.key === g);
-        return (
-          <Section key={g} title={`${look?.title ?? g} · ${jobs.length}`} icon={look?.icon} sub={GROUP_SUB[g]} named>
-            <Card>
-              <List>
-                {jobs.map((j) => (
-                  <JobRow
-                    key={jobKey(j)}
-                    j={j}
-                    picking={picking}
-                    picked={picked.has(jobKey(j))}
-                    onPick={() => {
-                      toggle(j);
-                    }}
-                    onOpen={() => {
-                      set('job', jobKey(j));
-                    }}
-                  />
-                ))}
-              </List>
-            </Card>
-          </Section>
-        );
-      })}
-      {!d.jobs.length && (
-        <EmptyCard
-          icon="check"
-          title="Nothing in the background"
-          text="Reviews, Docket steps, chats waiting out the usage limit, updates and cleanups show here while they wait, run or fail."
-        />
-      )}
-      {d.jobs.length > 0 && !shown.length && (
-        <Card>
-          <Empty
-            icon="filter"
-            title={filtering ? 'No jobs match' : 'No jobs'}
-            text="Nothing here fits these filters."
-            action={
-              <Button
-                label="Clear filters"
-                small
-                onClick={() => {
-                  setParams(new URLSearchParams(), { replace: true });
-                }}
-              />
+    <Screen
+      title="Jobs"
+      back={back}
+      actions={
+        owned ? (
+          <BarButton
+            icon={picking ? 'check' : 'edit'}
+            label={picking ? 'Done selecting' : 'Select'}
+            onClick={
+              picking
+                ? stopPicking
+                : () => {
+                    setPicking(true);
+                  }
             }
           />
-        </Card>
+        ) : undefined
+      }
+      status={
+        d.jobs.length > 0 && (
+          <Status tone={failed ? 'bad' : running ? 'info' : 'ok'} live={running > 0}>
+            {failed ? `${failed} failed` : running ? `${running} running` : 'Nothing running'}
+          </Status>
+        )
+      }
+    >
+      {d.sources
+        .filter((s) => !s.reachable)
+        .map((s) => (
+          <Group key={s.key}>
+            <Row
+              icon={<GlyphTile icon="alert" tone="warn" />}
+              title={`${s.label} isn’t answering`}
+              detail="Its jobs show once it’s back"
+            />
+          </Group>
+        ))}
+      {d.queues
+        .filter((q) => q.paused)
+        .map((q) => (
+          <PausedQueue key={`${q.source}|${q.name}`} q={q} />
+        ))}
+      {d.jobs.length > 0 && <Filters d={d} f={f} set={set} />}
+      {groups.map(([g, jobs]) => (
+        <Group key={g} header={`${GROUPS.find((x) => x.key === g)?.title ?? g} · ${jobs.length}`} footer={GROUP_FOOT[g]}>
+          {jobs.map((j) => (
+            <JobRow
+              key={jobKey(j)}
+              j={j}
+              picking={picking}
+              picked={picked.has(jobKey(j))}
+              onPick={() => {
+                toggle(j);
+              }}
+              onOpen={() => {
+                set('job', jobKey(j));
+              }}
+            />
+          ))}
+        </Group>
+      ))}
+      {!d.jobs.length && (
+        <EmptyState icon={<Icon name="check" />} tone="ok" title="Nothing in the background">
+          Reviews, Docket steps, chats waiting out the usage limit, updates and cleanups show here.
+        </EmptyState>
+      )}
+      {d.jobs.length > 0 && !shown.length && (
+        <EmptyState
+          icon={<Icon name="filter" />}
+          title="No jobs match"
+          action={
+            <Button
+              variant="gray"
+              onClick={() => {
+                setParams(new URLSearchParams(), { replace: true });
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        >
+          Nothing here fits these filters.
+        </EmptyState>
       )}
       {!!d.held?.length && (
         <Held
@@ -285,7 +283,7 @@ function Page({ d }: { d: JobsPage }) {
           }}
         />
       )}
-    </>
+    </Screen>
   );
 }
 
@@ -301,44 +299,40 @@ function Filters({
   const where = [...new Map(d.jobs.map((j) => [j.source, j.sourceLabel])).entries()];
   const kinds = [...new Set(d.jobs.map((j) => j.name))].toSorted();
   const groups = GROUPS.filter((g) => d.jobs.some((j) => groupOf(j) === g.key));
-  const whereLabel = where.find(([k]) => k === f.where)?.[1];
-  const groupLabel = GROUPS.find((g) => g.key === f.group)?.title;
   return (
-    <div {...stylex.props(styles.filters)}>
-      <Inline gap="xs">
-        {where.length > 1 && (
-          <PickMenu
-            label={whereLabel ?? 'Everywhere'}
-            icon="agents"
-            value={f.where}
-            options={[{ value: '', label: 'Everywhere' }, ...where.map(([value, label]) => ({ value, label }))]}
-            onChange={(v) => {
-              set('where', v);
-            }}
-          />
-        )}
-        {kinds.length > 1 && (
-          <PickMenu
-            label={f.kind ? kindLabel(f.kind) : 'Every kind'}
-            icon="tag"
-            value={f.kind}
-            options={[{ value: '', label: 'Every kind' }, ...kinds.map((k) => ({ value: k, label: kindLabel(k) }))]}
-            onChange={(v) => {
-              set('kind', v);
-            }}
-          />
-        )}
-        <PickMenu
-          label={groupLabel ?? 'Any state'}
-          icon="filter"
-          value={f.group}
-          options={[{ value: '', label: 'Any state' }, ...groups.map((g) => ({ value: g.key, label: g.title }))]}
+    <Inline gap="sm" wrap>
+      {where.length > 1 && (
+        <ChipMenu
+          label="Where"
+          icon="server"
+          value={f.where}
+          options={[{ value: '', label: 'Everywhere' }, ...where.map(([value, label]) => ({ value, label }))]}
           onChange={(v) => {
-            set('state', v);
+            set('where', v);
           }}
         />
-      </Inline>
-    </div>
+      )}
+      {kinds.length > 1 && (
+        <ChipMenu
+          label="Kind"
+          icon="hash"
+          value={f.kind}
+          options={[{ value: '', label: 'Every kind' }, ...kinds.map((k) => ({ value: k, label: kindLabel(k) }))]}
+          onChange={(v) => {
+            set('kind', v);
+          }}
+        />
+      )}
+      <ChipMenu
+        label="State"
+        icon="filter"
+        value={f.group}
+        options={[{ value: '', label: 'Any state' }, ...groups.map((g) => ({ value: g.key, label: g.title }))]}
+        onChange={(v) => {
+          set('state', v);
+        }}
+      />
+    </Inline>
   );
 }
 
@@ -358,119 +352,65 @@ function JobRow({
   const act = useJobAct();
   const now = useNow(30_000) * 1000;
   const g = groupOf(j);
-  const [first, ...rest] = actionsFor(j);
-  const look = GROUPS.find((x) => x.key === g);
-  const pickable = picking && actionsFor(j).length > 0;
+  const actions = actionsFor(j);
+  const pickable = picking && actions.length > 0;
   const kind = kindLabel(j.name);
+  const icon = j.state === 'paused' ? 'pause' : j.state === 'cancelling' || j.state === 'cancelled' ? 'close' : GROUP_ICON[g];
   return (
     <Row
-      lead={
-        pickable ? (
-          <Check on={picked} label={`Select ${j.title}`} onToggle={onPick} />
+      icon={
+        pickable && picked ? (
+          <GlyphTile icon="check" tone="accent" />
         ) : (
-          <IconBox icon={ICON_OF[j.state] ?? look?.icon ?? 'clock'} tone={j.state === 'cancelled' ? 'idle' : TONE[g]} />
+          <GlyphTile icon={icon} tone={j.state === 'cancelled' ? undefined : TONE[g]} />
         )
       }
-      title={
-        <Pressable look={styles.open} onClick={pickable ? onPick : onOpen}>
-          {j.title}
-        </Pressable>
+      title={j.title}
+      detail={[stateWords(j, now), timeline(j, now), j.sourceLabel, j.title !== kind && kind, !j.owned && 'status only']
+        .filter(Boolean)
+        .join(' · ')}
+      accessory={
+        !picking ? (
+          <RowMenu
+            label={`${j.title}: actions`}
+            actions={[
+              ...actions.map((a) => ({
+                label: ACTION_LOOK[a].label,
+                icon: ACTION_ICON[a],
+                danger: a === 'cancel',
+                onSelect: () => void act(j, a),
+              })),
+              { label: 'Details', icon: 'info', onSelect: onOpen },
+            ]}
+          />
+        ) : undefined
       }
-      detail={
-        <>
-          {stateWords(j, now)}
-          {' · '}
-          {timeline(j, now)}
-          <span {...stylex.props(styles.where)}>
-            {' · '}
-            {j.sourceLabel}
-            {j.title !== kind && ` · ${kind}`}
-            {!j.owned && ' · status only'}
-          </span>
-          {j.link && (
-            <>
-              {' · '}
-              <JobLinkTo link={j.link} />
-            </>
-          )}
-        </>
-      }
-      live={j.state === 'active'}
-      actions={
-        !picking &&
-        first && (
-          <Inline gap="xs" nowrap>
-            <Button
-              label={ACTION_LOOK[first].label}
-              icon={ACTION_LOOK[first].icon}
-              small
-              variant={first === 'cancel' ? 'danger' : 'default'}
-              onClick={() => act(j, first)}
-            />
-            <MoreMenu
-              label={`More for ${j.title}`}
-              entries={[
-                ...rest.map((a) => ({
-                  label: ACTION_LOOK[a].label,
-                  icon: ACTION_LOOK[a].icon,
-                  danger: a === 'cancel',
-                  onSelect: () => act(j, a),
-                })),
-                { label: 'Details', icon: 'info', onSelect: onOpen },
-              ]}
-            />
-          </Inline>
-        )
-      }
+      render={pickable ? check(picked, onPick) : press(onOpen)}
     />
   );
-}
-
-// what the job is for: its T3 chat (in the T3 app), its PR or its Docket card
-function JobLinkTo({ link }: { link: { label: string; href: string } }) {
-  const path = hubPath(link.href);
-  return path ? (
-    <Link to={path} {...stylex.props(styles.link)}>
-      {link.label}
-    </Link>
-  ) : (
-    <a href={link.href} target="_blank" rel="noopener" {...stylex.props(styles.link)}>
-      {link.label}
-      <Icon name="ext" size={12} />
-    </a>
-  );
-}
-
-// a link into the hub itself (a Docket card) stays in the app
-function hubPath(href: string): string | null {
-  if (href.startsWith('/')) return href;
-  try {
-    const url = new URL(href);
-    return url.origin === window.location.origin ? `${url.pathname}${url.search}` : null;
-  } catch {
-    return null;
-  }
 }
 
 function PausedQueue({ q }: { q: JobQueue }) {
   const act = useAct();
   const last = q.audit.at(-1);
   return (
-    <Callout
-      tone="info"
-      icon="pause"
-      title={`${q.sourceLabel}: its ${q.name} jobs are paused`}
-      action={
-        <Button
-          label="Resume"
-          icon="play"
-          small
-          onClick={() => act('/api/jobs/queue', { source: q.source, queue: q.name, action: 'resume' })}
-        />
-      }
-    >
-      Nothing new starts until it is resumed{last ? ` (paused by ${last.by})` : ''}. What runs now goes on.
-    </Callout>
+    <Group footer={`Nothing new starts until it’s resumed${last ? ` (paused by ${last.by})` : ''}. What runs now goes on.`}>
+      <Row
+        icon={<GlyphTile icon="pause" tone="info" />}
+        title={`${q.sourceLabel}: ${q.name} paused`}
+        trailing={
+          <Button
+            variant="gray"
+            size="sm"
+            onClick={() => {
+              void act('/api/jobs/queue', { source: q.source, queue: q.name, action: 'resume' });
+            }}
+          >
+            Resume
+          </Button>
+        }
+      />
+    </Group>
   );
 }
 
@@ -488,80 +428,50 @@ function heldWhy(h: HeldUpdate, now: number): string {
   return `${error} Tried again at the next dependency run${next} once agentlab is updated or a newer version is out.`;
 }
 
-// Updates the dependency job held back: why, in a sentence, and the check's whole log a tap away.
+/** Updates the dependency job held back: why, and the check's log a tap away. */
 function Held({ list, open, onOpen }: { list: HeldUpdate[]; open: string | null; onOpen: (name: string) => void }) {
-  const wide = useWide();
   const now = useNow(60_000) * 1000;
   const shown = list.find((h) => h.name === open);
   const [kept, setKept] = useState(shown);
   if (shown && shown !== kept) setKept(shown);
   return (
-    <Section title={`Held back · ${list.length}`} icon="alert" sub="Updates a check failed, so they were not taken." named>
-      <Card>
-        <List>
-          {list.map((h) => (
-            <Row
-              key={h.name}
-              icon={h.rolledBack ? 'alert' : 'refresh'}
-              tone={h.rolledBack ? 'warn' : 'idle'}
-              title={
-                <Pressable
-                  look={styles.open}
-                  onClick={() => {
-                    onOpen(h.name);
-                  }}
-                >
-                  {heldName(h)}
-                </Pressable>
-              }
-              detail={heldWhy(h, now)}
-              actions={
-                <Button
-                  label="Log"
-                  icon="log"
-                  small
-                  onClick={() => {
-                    onOpen(h.name);
-                  }}
-                />
-              }
-            />
-          ))}
-        </List>
-      </Card>
-      <Sheet
+    <>
+      <Group header={`Held back · ${list.length}`} footer="Updates a check failed, so they weren’t taken.">
+        {list.map((h) => (
+          <Row
+            key={h.name}
+            icon={<GlyphTile icon={h.rolledBack ? 'alert' : 'restart'} tone={h.rolledBack ? 'warn' : undefined} />}
+            title={heldName(h)}
+            detail={h.error ?? `Failed the ${h.check} check`}
+            chevron
+            render={press(() => {
+              onOpen(h.name);
+            })}
+          />
+        ))}
+      </Group>
+      <PageSheet
         open={!!shown}
         onOpenChange={(o) => {
           if (!o) onOpen('');
         }}
-        label={kept ? `${heldName(kept)} held back` : 'Held back'}
-        side={wide}
+        title={kept ? `${heldName(kept)} held back` : 'Held back'}
       >
         {kept && (
-          <Stack gap="lg">
-            <Callout tone={kept.rolledBack ? 'warn' : 'info'} icon="alert" title="Why it was not taken">
-              {heldWhy(kept, now)}
-            </Callout>
-            <KeyValues
-              items={[
-                ['Check', kept.check],
-                ['Held since', clockAt(kept.at, now)],
-                ...(kept.retryAt && !kept.rolledBack ? [['Next run', clockAt(kept.retryAt, now)] as [string, string]] : []),
-              ]}
-            />
-            {kept.log && (
-              <Section title="Log" icon="log">
-                <Card>
-                  <CardBody>
-                    <pre {...stylex.props(styles.log, styles.longLog)}>{kept.log}</pre>
-                  </CardBody>
-                </Card>
-              </Section>
-            )}
-          </Stack>
+          <>
+            <Group header="Why it wasn’t taken">
+              <Row icon={<GlyphTile icon="alert" tone={kept.rolledBack ? 'warn' : 'info'} />} title={heldWhy(kept, now)} wrap />
+            </Group>
+            <Group>
+              <Row title="Check" value={kept.check} />
+              <Row title="Held since" value={clockAt(kept.at, now)} />
+              {kept.retryAt && !kept.rolledBack && <Row title="Next run" value={clockAt(kept.retryAt, now)} />}
+            </Group>
+            {kept.log && <Console label="Log">{kept.log}</Console>}
+          </>
         )}
-      </Sheet>
-    </Section>
+      </PageSheet>
+    </>
   );
 }
 
@@ -571,48 +481,59 @@ function Schedules({ list }: { list: JobSchedule[] }) {
   const act = useAct();
   const now = useNow(60_000) * 1000;
   const post = (s: JobSchedule, action: string) =>
-    act('/api/jobs/schedule', { source: s.source, queue: s.queue, name: s.name, action });
+    void act('/api/jobs/schedule', { source: s.source, queue: s.queue, name: s.name, action });
   return (
-    <Section
-      title="Schedules"
-      icon="calendar"
-      sub="What runs by itself, when next, and how its last run went. A run shows above only while it runs or once it failed."
-      named
-    >
-      <Card>
-        <List>
-          {list.map((s) => (
-            <Row
-              key={`${s.source}|${s.queue}|${s.name}`}
-              icon={s.paused ? 'pause' : s.last?.ok === false ? 'alert' : 'calendar'}
-              tone={s.paused ? 'warn' : s.last?.ok === false ? 'bad' : 'idle'}
-              title={scheduleTitle(s)}
-              detail={
-                <>
-                  {repeats(s)}
-                  {s.paused ? ' · paused' : s.next ? ` · next ${when(s.next, now)}` : ''}
-                  {` · ${lastRun(s.last, now)}`}
-                  <span {...stylex.props(styles.where)}> · {s.sourceLabel}</span>
-                </>
-              }
-              actions={
-                <Inline gap="xs" nowrap>
-                  <Button label="Run now" icon="next" small onClick={() => post(s, 'run-now')} />
-                  <MoreMenu
-                    label={`More for ${scheduleTitle(s)}`}
-                    entries={[
-                      s.paused
-                        ? { label: 'Resume', icon: 'play', onSelect: () => post(s, 'resume') }
-                        : { label: 'Pause', icon: 'pause', onSelect: () => post(s, 'pause') },
-                    ]}
-                  />
-                </Inline>
-              }
+    <Group header="Schedules" footer="What runs by itself. A run shows above only while it runs or once it failed.">
+      {list.map((s) => (
+        <Row
+          key={`${s.source}|${s.queue}|${s.name}`}
+          icon={
+            <GlyphTile
+              icon={s.paused ? 'pause' : s.last?.ok === false ? 'alert' : 'clock'}
+              tone={s.paused ? 'warn' : s.last?.ok === false ? 'bad' : undefined}
             />
-          ))}
-        </List>
-      </Card>
-    </Section>
+          }
+          title={scheduleTitle(s)}
+          detail={[
+            repeats(s),
+            s.paused ? 'paused' : s.next ? `next ${when(s.next, now)}` : '',
+            lastRun(s.last, now),
+            s.sourceLabel,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          trailing={
+            <RowMenu
+              label={`${scheduleTitle(s)}: actions`}
+              actions={[
+                {
+                  label: 'Run now',
+                  icon: 'play',
+                  onSelect: () => {
+                    post(s, 'run-now');
+                  },
+                },
+                s.paused
+                  ? {
+                      label: 'Resume',
+                      icon: 'play',
+                      onSelect: () => {
+                        post(s, 'resume');
+                      },
+                    }
+                  : {
+                      label: 'Pause',
+                      icon: 'pause',
+                      onSelect: () => {
+                        post(s, 'pause');
+                      },
+                    },
+              ]}
+            />
+          }
+        />
+      ))}
+    </Group>
   );
 }
 
@@ -620,70 +541,69 @@ function Queues({ list }: { list: JobQueue[] }) {
   const act = useAct();
   const count = (q: JobQueue) => Object.entries(q.counts).filter(([, n]) => n > 0);
   return (
-    <FoldSection title="Queues" icon="layers" sub="Pause one to start nothing new in it." count={list.length}>
-      <List>
-        {list.map((q) => (
-          <Row
-            key={`${q.source}|${q.name}`}
-            icon={q.paused ? 'pause' : 'layers'}
-            tone={q.paused ? 'warn' : 'idle'}
-            title={`${q.sourceLabel} · ${q.name}`}
-            detail={
-              count(q)
-                .map(([s, n]) => `${n} ${s}`)
-                .join(' · ') || 'Empty'
-            }
-            actions={
-              <Button
-                label={q.paused ? 'Resume' : 'Pause'}
-                icon={q.paused ? 'play' : 'pause'}
-                small
-                onClick={() =>
-                  act(
-                    '/api/jobs/queue',
-                    { source: q.source, queue: q.name, action: q.paused ? 'resume' : 'pause' },
-                    q.paused
-                      ? {}
-                      : {
-                          confirm: {
-                            text: `Pause ${q.sourceLabel}'s ${q.name} jobs? Nothing new starts until you resume them; what runs now goes on.`,
-                            action: 'Pause',
-                          },
+    <Group header="Queues" footer="Pause one to start nothing new in it.">
+      {list.map((q) => (
+        <Row
+          key={`${q.source}|${q.name}`}
+          icon={<GlyphTile icon={q.paused ? 'pause' : 'server'} tone={q.paused ? 'warn' : undefined} />}
+          title={`${q.sourceLabel} · ${q.name}`}
+          detail={
+            count(q)
+              .map(([s, n]) => `${n} ${s}`)
+              .join(' · ') || 'Empty'
+          }
+          trailing={
+            <Button
+              variant="gray"
+              size="sm"
+              onClick={() => {
+                void act(
+                  '/api/jobs/queue',
+                  { source: q.source, queue: q.name, action: q.paused ? 'resume' : 'pause' },
+                  q.paused
+                    ? {}
+                    : {
+                        confirm: {
+                          title: `Pause ${q.sourceLabel}’s ${q.name} jobs?`,
+                          text: 'Nothing new starts until you resume them; what runs now goes on.',
+                          confirm: 'Pause',
                         },
-                  )
-                }
-              />
-            }
-          />
-        ))}
-      </List>
-    </FoldSection>
+                      },
+                );
+              }}
+            >
+              {q.paused ? 'Resume' : 'Pause'}
+            </Button>
+          }
+        />
+      ))}
+    </Group>
   );
 }
 
-function Detail({ at, onClose }: { at: Ref | null; onClose: () => void }) {
-  const wide = useWide();
-  const query = useJob(at);
+function Detail({ at, onClose }: { at: { source: string; queue: string; id: string } | null; onClose: () => void }) {
+  const read = useJob(at);
   // the last one stays on the sheet while it closes
-  const [kept, setKept] = useState(query.data);
-  if (query.data && query.data !== kept) setKept(query.data);
+  const [kept, setKept] = useState(read.data);
+  if (read.data && read.data !== kept) setKept(read.data);
   return (
-    <Sheet
+    <PageSheet
       open={at !== null}
       onOpenChange={(o) => {
         if (!o) onClose();
       }}
-      label={kept?.job.title ?? 'Job'}
-      side={wide}
+      title={kept?.job.title ?? 'Job'}
     >
       {kept ? (
         <DetailBody j={kept.job} log={kept.log} onClose={onClose} />
-      ) : query.error ? (
-        <Empty icon="alert" title="Could not load this job" text={query.error.message} />
+      ) : read.error ? (
+        <EmptyState icon={<Icon name="alert" />} tone="warn" title="Can’t load this job">
+          {read.error.message}
+        </EmptyState>
       ) : (
-        <Empty icon="clock" title="Loading…" />
+        <SkeletonRows count={5} />
       )}
-    </Sheet>
+    </PageSheet>
   );
 }
 
@@ -691,103 +611,103 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
   const act = useJobAct();
   const now = useNow(30_000) * 1000;
   const g = groupOf(j);
-  // in the viewer's own time, never "just now": when it was queued is set apart from when it starts
   const s = (ms: number) => clockAt(ms, now);
-  const items: [string, ReactNode][] = [
-    // a failure's reason is in its own box above
-    ['State', g === 'failed' ? `Failed after ${plural(j.attempt, 'try', 'tries')}` : stateWords(j, now)],
-  ];
-  if (j.link) items.push(['For', <JobLinkTo key="link" link={j.link} />]);
-  items.push(['Where', j.sourceLabel], ['Kind', kindLabel(j.name)], ['Tries', `${j.attempt} of ${j.attempts}`]);
-  items.push(['Queued', s(j.createdAt)]);
-  if (j.nextTryAt && (g === 'delayed' || g === 'retrying')) items.push([g === 'delayed' ? 'Starts' : 'Next try', s(j.nextTryAt)]);
-  if (j.startedAt) items.push(['Started', s(j.startedAt)]);
-  if (j.finishedAt) items.push(['Ended', s(j.finishedAt)]);
+  const target = j.link ? hubPath(j.link.href) : null;
   const audit = j.audit ?? [];
   return (
-    <Stack gap="lg">
+    <>
       {!j.owned && (
-        <Callout tone="info" icon="lock" title="Status only">
-          Someone else's job: what kind it is and where it stands, never what it is about.
-        </Callout>
+        <Group footer="Someone else’s job: what kind it is and where it stands, never what it’s about.">
+          <Row icon={<GlyphTile icon="shield" tone="info" />} title="Status only" />
+        </Group>
       )}
       {j.owned && g === 'failed' && j.failedReason && (
-        <Callout tone="bad" icon="alert" title="Why it failed">
-          {j.failedReason}
-        </Callout>
+        <Group header="Why it failed">
+          <Row icon={<GlyphTile icon="alert" tone="bad" />} title={j.failedReason} wrap />
+        </Group>
       )}
-      <KeyValues items={items} />
+      <Group>
+        <Row title="State" value={g === 'failed' ? `Failed after ${plural(j.attempt, 'try', 'tries')}` : stateWords(j, now)} />
+        {j.link && <Row title="For" value={j.link.label} chevron render={target ? page(target) : link(j.link.href)} />}
+        <Row title="Where" value={j.sourceLabel} />
+        <Row title="Kind" value={kindLabel(j.name)} />
+        <Row title="Tries" value={`${j.attempt} of ${j.attempts}`} />
+        <Row title="Queued" value={s(j.createdAt)} />
+        {j.nextTryAt && (g === 'delayed' || g === 'retrying') && (
+          <Row title={g === 'delayed' ? 'Starts' : 'Next try'} value={s(j.nextTryAt)} />
+        )}
+        {j.startedAt && <Row title="Started" value={s(j.startedAt)} />}
+        {j.finishedAt && <Row title="Ended" value={s(j.finishedAt)} />}
+      </Group>
       {actionsFor(j).length > 0 && (
-        <Inline gap="xs">
+        <Group>
           {actionsFor(j).map((a) => (
-            <Button
+            <Row
               key={a}
-              label={ACTION_LOOK[a].label}
-              icon={ACTION_LOOK[a].icon}
-              small
-              variant={a === 'cancel' ? 'danger' : 'default'}
-              onClick={async () => {
-                if ((await act(j, a)) && (a === 'dismiss' || a === 'cancel')) onClose();
-              }}
+              icon={<GlyphTile icon={ACTION_ICON[a]} tone={a === 'cancel' ? 'bad' : undefined} />}
+              title={ACTION_LOOK[a].label}
+              variant="action"
+              render={press(() => {
+                void act(j, a).then((ok) => {
+                  if (ok && (a === 'dismiss' || a === 'cancel')) onClose();
+                });
+              })}
             />
           ))}
-        </Inline>
+        </Group>
       )}
       {audit.length > 0 && (
-        <Section title="What was done" icon="history">
-          <Card>
-            <List>
-              {audit.toReversed().map((e) => (
-                <Row
-                  key={`${e.at}-${e.what}`}
-                  title={e.why ? `${e.what}: ${e.why}` : e.what}
-                  detail={<span {...stylex.props(styles.trail)}>{e.by === 'agentlab' ? 'agentlab itself' : e.by}</span>}
-                  meta={<When t={e.at / 1000} />}
-                />
-              ))}
-            </List>
-          </Card>
-        </Section>
+        <Group header="What was done">
+          {[...audit].toReversed().map((e) => (
+            <Row
+              key={`${e.at}-${e.what}`}
+              title={e.why ? `${e.what}: ${e.why}` : e.what}
+              detail={e.by === 'agentlab' ? 'agentlab itself' : e.by}
+              value={clockAt(e.at, now)}
+            />
+          ))}
+        </Group>
       )}
-      {log.length > 0 && (
-        <Section title="Log" icon="log">
-          <Card>
-            <CardBody>
-              <pre {...stylex.props(styles.log)}>{log.join('\n')}</pre>
-            </CardBody>
-          </Card>
-        </Section>
-      )}
-    </Stack>
+      {log.length > 0 && <Console label="Log">{log.join('\n')}</Console>}
+    </>
   );
 }
 
 const BULK: JobAction[] = ['cancel', 'pause', 'resume', 'run-now', 'retry'];
 
+/** The picked jobs' actions, on a bar along the foot: only what applies to one of them at least. */
 function Bulk({ jobs, onDone, onClear }: { jobs: HubJob[]; onDone: () => void; onClear: () => void }) {
   const act = useAct();
-  if (!jobs.length) return null;
-  // only what applies to at least one of them; the hub says which it could not do
   const can = BULK.filter((a) => jobs.some((j) => actionsFor(j).includes(a)));
   const run = async (action: JobAction) => {
     const body = { action, jobs: jobs.map((j) => ({ source: j.source, queue: j.queue, id: j.id })) };
-    const ok = await act('/api/jobs/bulk', body, action === 'cancel' ? { confirm: cancelAsk(jobs) } : {});
-    if (ok) onDone();
+    if (await act('/api/jobs/bulk', body, action === 'cancel' ? { confirm: cancelAsk(jobs) } : {})) onDone();
   };
   return (
-    <FloatBar
-      label="Selected jobs"
-      lead={
+    <KeyboardToolbar aria-label={`${plural(jobs.length, 'job')} selected`} always>
+      {jobs.length === 0 ? (
+        <Button variant="plain" size="sm" disabled>
+          Select jobs
+        </Button>
+      ) : (
         <>
-          {jobs.length}
-          <WideOnly>{jobs.length === 1 ? 'job' : 'jobs'} selected</WideOnly>
+          {can.map((a) => (
+            <Button
+              key={a}
+              variant="plain"
+              size="sm"
+              onClick={() => {
+                void run(a);
+              }}
+            >
+              {ACTION_LOOK[a].label}
+            </Button>
+          ))}
+          <Button variant="plain" size="sm" onClick={onClear}>
+            Clear
+          </Button>
         </>
-      }
-    >
-      {can.map((a) => (
-        <FloatButton key={a} label={ACTION_LOOK[a].label} icon={ACTION_LOOK[a].icon} onClick={() => run(a)} />
-      ))}
-      <FloatButton label="Clear" icon="minus" onClick={onClear} />
-    </FloatBar>
+      )}
+    </KeyboardToolbar>
   );
 }

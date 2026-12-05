@@ -40,20 +40,19 @@ export function laterChoices(now: number): { label: string; until: number }[] {
   ];
 }
 
-/** The decisions you can approve in one go with this one: the same person's at the same companion, still waiting, never
- * a login (each is private and asked on its own). */
-export const samePerson = (rows: InboxRow[], r: InboxRow): Decision[] =>
-  rows
-    .map((x) => x.d)
-    .filter(
-      (d): d is Decision =>
-        !!d &&
-        !!r.d?.who &&
-        d.who === r.d.who &&
-        d.state === 'waiting' &&
-        d.kind !== 'login' &&
-        rows.some((x) => x.d === d && x.need.companion?.name === r.need.companion?.name),
-    );
+/** The rows waiting on the same person as `r` at the same companion, `r` among them: what "Approve all" sends. A
+ * sign-in is never approved in bulk. */
+export const samePerson = <R extends InboxRow>(rows: R[], r: R): R[] =>
+  r.d?.who
+    ? rows.filter(
+        (x) =>
+          !!x.d &&
+          x.d.who === r.d?.who &&
+          x.d.state === 'waiting' &&
+          x.d.kind !== 'login' &&
+          x.need.companion?.name === r.need.companion?.name,
+      )
+    : [];
 
 /** What is worth a look but waits on no one: the uncounted items without a decision. */
 export const worthALook = (needs: NeedItem[]) => needs.filter((n) => n.count === 0 && !n.decisions?.length);

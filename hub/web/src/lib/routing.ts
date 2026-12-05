@@ -189,7 +189,7 @@ export function verdict(
   if (decider !== self) {
     const other = ruleRef(rules, decider);
     return other
-      ? { tone: 'warn', text: `${cap(other)} comes first, so this one never applies. Drag it higher.` }
+      ? { tone: 'warn', text: `${cap(other)} comes first, so this one never applies. Move it higher.` }
       : { tone: 'warn', text: 'This doesn’t apply to work like this.' };
   }
   const a = rule.action;

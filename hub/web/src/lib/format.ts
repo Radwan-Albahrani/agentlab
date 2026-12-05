@@ -103,3 +103,18 @@ export const toLocalInput = (t: number) => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
 export const fromLocalInput = (v: string) => new Date(v).getTime() / 1000;
+
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+/** A Docker size ("27285m", "8g") in the largest unit it fills: 27285m reads "26.6 GB". */
+export function dockerSize(v: string): string {
+  const m = /^([\d.]+)\s*([kmgt]?)/i.exec(v);
+  if (!m) return v;
+  let n = Number(m[1]);
+  let unit = UNITS.indexOf(m[2] ? `${m[2].toUpperCase()}B` : 'B');
+  while (n >= 1024 && unit < UNITS.length - 1) {
+    n /= 1024;
+    unit++;
+  }
+  return `${Number.isInteger(n) ? n : Number(n.toFixed(1))} ${UNITS[unit] ?? 'B'}`;
+}

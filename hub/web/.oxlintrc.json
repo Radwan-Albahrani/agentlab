@@ -242,7 +242,7 @@
               "liquid-glass-ui-sdk",
               "liquid-glass-ui-sdk/*"
             ],
-            "message": "Use the wrapper in src/ui/ (src/theme/ themes the liquid-glass-ui kit)."
+            "message": "Parts are in src/ds/, built on the liquid-glass-ui kit."
           },
           {
             "group": ["@tanstack/react-query"],
@@ -638,113 +638,6 @@
   },
   "overrides": [
     {
-      "files": ["src/ui/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["**/app", "**/app/*", "**/screens", "**/screens/**"],
-                "message": "src/ui/ wraps the UI SDK for the screens: it never imports them or the app shell."
-              },
-              {
-                "group": ["@tanstack/react-query"],
-                "allowTypeImports": true,
-                "message": "Queries and mutations are hooks in src/api/ (main.tsx sets up the client)."
-              },
-              {
-                "group": ["**/api/client", "**/api/queries", "**/api/useAct"],
-                "message": "src/ui/ shows things and does no IO; ActButton (ui/actions.tsx) alone runs src/api's useAct."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/ui/actions.tsx"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["**/app", "**/app/*", "**/screens", "**/screens/**"],
-                "message": "src/ui/ wraps the UI SDK for the screens: it never imports them or the app shell."
-              },
-              {
-                "group": ["@tanstack/react-query"],
-                "allowTypeImports": true,
-                "message": "Queries and mutations are hooks in src/api/ (main.tsx sets up the client)."
-              },
-              {
-                "group": ["**/api/client", "**/api/queries"],
-                "message": "ActButton runs src/api's useAct, and no other IO: src/ui/ shows things."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/lib/**", "src/theme/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": [
-                  "@ui-sdk/react",
-                  "@ui-sdk/react/*",
-                  "@ui-sdk/core",
-                  "@ui-sdk/core/*",
-                  "liquid-glass-ui-sdk",
-                  "liquid-glass-ui-sdk/*"
-                ],
-                "message": "Use the wrapper in src/ui/."
-              },
-              {
-                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
-                "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
-              },
-              {
-                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/useAct"],
-                "allowTypeImports": true,
-                "message": "lib and theme do no IO: queries and mutations are hooks in src/api/."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/theme/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
-                "message": "Use the wrapper in src/ui/ (theme/ only themes the liquid-glass-ui kit)."
-              },
-              {
-                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
-                "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
-              },
-              {
-                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/useAct"],
-                "allowTypeImports": true,
-                "message": "lib and theme do no IO: queries and mutations are hooks in src/api/."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/api/**"],
       "rules": {
         "eslint/no-restricted-imports": [
@@ -760,11 +653,11 @@
                   "liquid-glass-ui-sdk",
                   "liquid-glass-ui-sdk/*"
                 ],
-                "message": "Use the wrapper in src/ui/."
+                "message": "lib and api sit below the UI: parts are in src/ds/."
               },
               {
-                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
-                "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
+                "group": ["**/ds", "**/ds/*", "**/screens", "**/screens/**", "**/shell", "**/shell/*"],
+                "message": "lib and api sit below the UI: they import none of ds, screens or shell."
               }
             ]
           }
@@ -772,32 +665,7 @@
       }
     },
     {
-      "files": ["src/next/ds/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
-                "message": "next/ds builds on the liquid-glass-ui kit; a part the kit lacks goes into the kit (DESIGN.md)."
-              },
-              {
-                "group": ["**/screens", "**/screens/**", "**/shell", "**/shell/**", "**/ui", "**/ui/*", "**/app", "**/app/*"],
-                "message": "next/ds is the design system: it imports no screen, shell or classic UI."
-              },
-              {
-                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/next", "**/api/docket"],
-                "allowTypeImports": true,
-                "message": "next/ds shows things and does no IO: screens pass it data."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/next/screens/**", "src/next/shell/**"],
+      "files": ["src/lib/**"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
@@ -812,15 +680,68 @@
                   "liquid-glass-ui-sdk",
                   "liquid-glass-ui-sdk/*"
                 ],
-                "message": "Screens compose next/ds parts only (hub/web/DESIGN.md)."
+                "message": "lib and api sit below the UI: parts are in src/ds/."
+              },
+              {
+                "group": ["**/ds", "**/ds/*", "**/screens", "**/screens/**", "**/shell", "**/shell/*"],
+                "message": "lib and api sit below the UI: they import none of ds, screens or shell."
+              },
+              {
+                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/actions", "**/api/useAct"],
+                "allowTypeImports": true,
+                "message": "lib does no IO: queries and mutations are hooks in src/api/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/ds/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "message": "ds builds on the liquid-glass-ui kit; a part the kit lacks goes into the kit (DESIGN.md)."
+              },
+              {
+                "group": ["**/screens", "**/screens/**", "**/shell", "**/shell/**"],
+                "message": "ds is the design system: it imports no screen or shell."
+              },
+              {
+                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/actions", "**/api/docket"],
+                "allowTypeImports": true,
+                "message": "ds shows things and does no IO: screens pass it data."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/screens/**", "src/shell/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@ui-sdk/react",
+                  "@ui-sdk/react/*",
+                  "@ui-sdk/core",
+                  "@ui-sdk/core/*",
+                  "liquid-glass-ui-sdk",
+                  "liquid-glass-ui-sdk/*"
+                ],
+                "message": "Screens compose ds parts only (hub/web/DESIGN.md)."
               },
               {
                 "group": ["@stylexjs/stylex"],
-                "message": "No one-off styles in screens: add or extend a part in next/ds (hub/web/DESIGN.md)."
-              },
-              {
-                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "../../screens", "../../screens/**"],
-                "message": "The new hub never imports the classic UI."
+                "message": "No one-off styles in screens: add or extend a part in ds (hub/web/DESIGN.md)."
               },
               {
                 "group": ["@tanstack/react-query"],
@@ -833,7 +754,7 @@
       }
     },
     {
-      "files": ["src/classic.tsx", "src/next/boot.tsx"],
+      "files": ["src/boot.tsx"],
       "rules": {
         "eslint/no-restricted-imports": "off"
       }
@@ -854,7 +775,7 @@
                   "liquid-glass-ui-sdk",
                   "liquid-glass-ui-sdk/*"
                 ],
-                "message": "Use the wrapper in src/ui/."
+                "message": "main.tsx sets up queries and boots the shell; parts are in src/ds/."
               }
             ]
           }

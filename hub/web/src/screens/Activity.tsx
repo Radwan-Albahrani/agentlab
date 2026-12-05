@@ -1,20 +1,15 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useActivity } from '../api/queries';
 import type { ActivityFilter } from '../api/types';
-import { Screen } from '../app/Screen';
-import { useWide } from '../lib/useMedia';
-import { Card } from '../ui/Card';
-import { Segments } from '../ui/controls';
-import { Feed } from '../ui/Feed';
-import { Inline } from '../ui/layout';
-import { PageHead, Section } from '../ui/page';
-import { Pager } from '../ui/Pager';
-import { Select } from '../ui/Select';
+import { plural } from '../lib/format';
+import { ChipMenu, EmptyState, Group, Icon, Inline, press, Row, Screen, SkeletonRows, Status } from '../ds';
+import { EventRow } from './events';
 
-const PAGE = 25; // hub/screens.py ACTIVITY_PAGE
+const PAGE = 25; // the hub's activity page size
 
 const FILTERS: { value: ActivityFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
+  { value: 'all', label: 'Everything' },
   { value: 'storage', label: 'Storage' },
   { value: 'companions', label: 'Companions' },
   { value: 'agents', label: 'Agents' },
@@ -22,49 +17,70 @@ const FILTERS: { value: ActivityFilter; label: string }[] = [
   { value: 'failed', label: 'Failed only' },
 ];
 
-/** Everything that happened, newest first: the whole feed behind Home's Recent, a page at a time, by what it is about. */
-export function Activity() {
-  const wide = useWide();
-  const [show, setShow] = useState<ActivityFilter>('all');
+/** Everything the agents, companions and the machine did, newest first, a page at a time. */
+export default function Activity() {
+  // System links here with ?show=failed or ?show=storage
+  const [params] = useSearchParams();
+  const [show, setShow] = useState<ActivityFilter>(() => FILTERS.find((f) => f.value === params.get('show'))?.value ?? 'all');
   const [page, setPage] = useState(0);
-  const query = useActivity(show, page);
-  const pick = (v: string) => {
-    setShow(v as ActivityFilter);
-    setPage(0);
-  };
+  const read = useActivity(show, page);
+  const d = read.data;
+  const pages = d ? Math.max(1, Math.ceil(d.total / PAGE)) : 1;
   return (
-    <Screen title="Activity" query={query}>
-      {(d) => {
-        const options = FILTERS.map((f) => ({ ...f, count: d.counts[f.value] }));
-        return (
-          <>
-            <PageHead title="Activity" sub="Everything your agents, companions and the server did, newest first." />
-            <Section
-              title={FILTERS.find((f) => f.value === show)?.label ?? 'All'}
-              sub={`${d.total} event${d.total === 1 ? '' : 's'}`}
-              right={
-                <Inline gap="md">
-                  {wide ? (
-                    <Segments label="Show" value={show} options={options} onChange={pick} />
-                  ) : (
-                    <Select
-                      label="Show"
-                      value={show}
-                      options={options.map((o) => ({ value: o.value, label: `${o.label} · ${o.count}` }))}
-                      onChange={pick}
-                    />
-                  )}
-                  <Pager page={d.page} pages={Math.max(1, Math.ceil(d.total / PAGE))} setPage={setPage} />
-                </Inline>
-              }
-            >
-              <Card>
-                <Feed events={d.events} showSource empty={show === 'all' ? undefined : 'Nothing of this kind lately.'} />
-              </Card>
-            </Section>
-          </>
-        );
-      }}
+    <Screen
+      title="Activity"
+      back={{ label: 'System', to: '/system' }}
+      status={d && <Status tone="ok">{plural(d.total, 'event')}</Status>}
+    >
+      <Inline gap="sm" wrap>
+        <ChipMenu
+          label="Show"
+          icon="filter"
+          value={show}
+          options={FILTERS.map((f) => ({ value: f.value, label: d ? `${f.label} · ${d.counts[f.value]}` : f.label }))}
+          onChange={(v) => {
+            setShow(v);
+            setPage(0);
+          }}
+        />
+      </Inline>
+      {!d ? (
+        read.isError ? (
+          <EmptyState icon={<Icon name="alert" />} tone="warn" title="Can’t read activity">
+            {read.error.message}
+          </EmptyState>
+        ) : (
+          <SkeletonRows count={10} />
+        )
+      ) : d.events.length ? (
+        <Group footer={pages > 1 ? `Page ${d.page + 1} of ${pages}` : undefined}>
+          {d.events.map((e, i) => (
+            <EventRow key={`${e.at}-${i}`} e={e} source />
+          ))}
+          {d.page > 0 && (
+            <Row
+              title="Newer"
+              variant="action"
+              render={press(() => {
+                setPage(d.page - 1);
+              })}
+            />
+          )}
+          {d.page + 1 < pages && (
+            <Row
+              title="Older"
+              variant="action"
+              render={press(() => {
+                setPage(d.page + 1);
+              })}
+            />
+          )}
+        </Group>
+      ) : (
+        <EmptyState icon={<Icon name="clock" />} title="Nothing yet">
+          {show === 'all' ? 'What happens shows here as it happens.' : 'Nothing of this kind lately.'}
+        </EmptyState>
+      )}
     </Screen>
   );
 }

@@ -17,6 +17,3 @@ export function useMedia(query: string): boolean {
 
 /** The sidebar layout (the kit's desktop: 900px and up). */
 export const useWide = () => useMedia('(min-width: 900px)');
-
-/** Opened from the Home Screen rather than in a browser tab: only then is the foot of the screen the app's. */
-export const useInstalled = () => useMedia('(display-mode: standalone)');

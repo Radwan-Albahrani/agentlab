@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Convert } from '../api/types';
-import { btrfsSummary, convertLine, fsLine } from './convert';
+import { convertLine, fsLine } from './convert';
 
 const GB = 2 ** 30;
 const of = (c: Partial<Convert>): Convert => ({
@@ -58,11 +58,5 @@ describe('fsLine', () => {
     expect(fsLine({ ...disk, fs: 'btrfs' })).toBe('btrfs'); // made btrfs
     expect(fsLine({ ...disk, fs: 'btrfs', converted: 1_764_600_000 })).toMatch(/^btrfs ✓ converted \w+/);
     expect(fsLine(disk)).toBeNull(); // an older watcher: not known
-  });
-
-  it('sums the disks up', () => {
-    expect(btrfsSummary([{ fs: 'btrfs' }, { fs: 'btrfs' }, { fs: 'btrfs' }, { fs: 'ext4' }])).toBe('3 of 4 disks on btrfs');
-    expect(btrfsSummary([{ fs: 'btrfs' }])).toBe('on btrfs');
-    expect(btrfsSummary([{}])).toBeNull();
   });
 });

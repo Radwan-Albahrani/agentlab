@@ -1,0 +1,126 @@
+import * as stylex from '@stylexjs/stylex';
+import { LargeTitle } from 'liquid-glass-ui-sdk';
+import { colors, font, media, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+
+/** One of a screen's own items in the bar's ••• menu: what the page's primary action does, for phones too. */
+interface ScreenMenuItem {
+  label: string;
+  icon: string;
+  onSelect: () => void;
+}
+
+/** What a screen tells the bars: its title, where back goes, its actions (at most two, the first primary) and its
+ * own items for the ••• menu. */
+export interface BarConfig {
+  title: string;
+  back?: { label: string; to: string };
+  actions?: ReactNode;
+  menu?: ScreenMenuItem[];
+}
+
+interface BarSlot {
+  set: (bar: BarConfig) => void;
+  largeTitle: RefObject<HTMLHeadingElement | null>;
+}
+
+export const BarContext = createContext<BarSlot | null>(null);
+
+// the screen's actions and menu items as it last drew them, and the bars that show them
+let shownActions: ReactNode = null;
+let shownMenu: readonly ScreenMenuItem[] = [];
+const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
+const readActions = () => shownActions;
+const readMenu = () => shownMenu;
+const NO_MENU: ScreenMenuItem[] = [];
+
+/** The current screen's actions, in the bar. */
+function ScreenActions() {
+  return useSyncExternalStore(subscribe, readActions);
+}
+
+/** The current screen's own items, first in the bar's ••• menu (empty when it has none). */
+export function useScreenMenu() {
+  return useSyncExternalStore(subscribe, readMenu);
+}
+
+const styles = stylex.create({
+  screen: { display: 'grid', alignContent: 'start', gap: { default: 26, [media.desktop]: space.huge }, minWidth: 0 },
+  head: { display: 'grid', gap: space.sm, minWidth: 0 },
+  status: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.md,
+    flexWrap: 'wrap',
+    marginTop: -6,
+    color: colors.muted,
+    fontFamily: font.sans,
+    fontSize: type.subhead,
+  },
+});
+
+/**
+ * One screen: a large title the bar collapses as you scroll, one quiet status line under it (never a sentence), then
+ * its groups, spaced as Settings spaces them. `actions` go in the bar: one glass capsule, at most two buttons.
+ */
+export function Screen({
+  title,
+  status,
+  back,
+  actions,
+  menu = NO_MENU,
+  children,
+}: BarConfig & { status?: ReactNode; children: ReactNode }) {
+  const slot = useContext(BarContext);
+  const own = useRef<HTMLHeadingElement>(null);
+  const set = slot?.set;
+  const hasActions = actions !== undefined && actions !== null && actions !== false;
+  // the bar reads these from the store, so a screen drawing new ones never redraws the shell (and so itself)
+  useLayoutEffect(() => {
+    if (shownActions === actions && shownMenu === menu) return;
+    shownActions = actions;
+    shownMenu = menu;
+    for (const l of listeners) l();
+  });
+  // a screen gone takes its items with it
+  useLayoutEffect(
+    () => () => {
+      shownActions = null;
+      shownMenu = NO_MENU;
+      for (const l of listeners) l();
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    set?.({ title, back, actions: hasActions ? <ScreenActions /> : undefined });
+  }, [set, title, back?.label, back?.to, hasActions]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    document.title = `${title} · Agents`;
+  }, [title]);
+  return (
+    <article aria-labelledby="screen-title" {...stylex.props(styles.screen)}>
+      <header {...stylex.props(styles.head)}>
+        <LargeTitle ref={slot?.largeTitle ?? own} id="screen-title">
+          {title}
+        </LargeTitle>
+        {status && <div {...stylex.props(styles.status)}>{status}</div>}
+      </header>
+      {children}
+    </article>
+  );
+}

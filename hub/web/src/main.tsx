@@ -2,7 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api/client';
 import { every, startLive } from './api/live';
 import { registerWorker } from './api/push';
-import { inNext, nextChosen } from './lib/nextHub';
+import { boot } from './boot';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,16 +19,6 @@ const queryClient = new QueryClient({
 startLive(queryClient);
 registerWorker();
 
-const root = document.querySelector('#root');
+const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('index.html has no #root');
-
-// the new hub and the classic one load apart, so each first page downloads only its own code
-if (!inNext() && nextChosen() && location.pathname === '/') history.replaceState(null, '', '/next');
-if (inNext())
-  void import('./next/boot').then((m) => {
-    m.boot(root, queryClient);
-  });
-else
-  void import('./classic').then((m) => {
-    m.boot(root, queryClient);
-  });
+boot(root, queryClient);

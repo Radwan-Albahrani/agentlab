@@ -1,0 +1,373 @@
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { useLater } from '../api/actions';
+import { useNav, useOverview } from '../api/queries';
+import type { NeedItem } from '../api/types';
+import { Decide } from './decide';
+import { ago, plural, timeOfDay } from '../lib/format';
+import { askedBy, inbox, laterChoices, rowKey, samePerson, worthALook, type InboxRow } from '../lib/inbox';
+import { useWide } from '../lib/useMedia';
+import { useNow } from '../lib/useNow';
+import {
+  AgentMark,
+  Button,
+  ConfirmDialog,
+  Disclosure,
+  EmptyState,
+  GlyphTile,
+  Group,
+  Icon,
+  Inline,
+  Kbd,
+  link,
+  LiveCard,
+  page,
+  PersonMark,
+  press,
+  RowMenu,
+  Row,
+  Screen,
+  SectionHeader,
+  SkeletonRows,
+  SplitView,
+  Stack,
+  Status,
+  Text,
+  say,
+  sayError,
+} from '../ds';
+import { answered } from '../lib/decision';
+import { useShell } from '../shell/context';
+import { inHub } from '../shell/places';
+import { useLive } from './live';
+
+const toneIcon = (n: NeedItem) => (n.tone === 'bad' ? 'bad' : n.tone === 'warn' ? 'warn' : 'info');
+
+/** Where a row without a decision opens: its page here, else a link out. */
+const opens = (to: string) => {
+  const here = inHub(to);
+  return here ? page(here) : link(to);
+};
+
+type AskRow = InboxRow & { d: NonNullable<InboxRow['d']> };
+
+const asked = (r: AskRow) => ({ companion: r.need.companion?.name ?? '', d: r.d });
+
+/** Puts a row off till `until` (epoch s), with an Undo. */
+function usePutOff() {
+  const later = useLater();
+  return (row: InboxRow, until: number, label: string) => {
+    later(rowKey(row), until).then(
+      () => say(`Moved to ${label.toLowerCase()}`, { undo: () => later(rowKey(row), 0) }),
+      (e: unknown) => sayError(e),
+    );
+  };
+}
+
+/** A decision as its card; on a phone its ••• puts it off, as a desktop row's swipe and Later buttons do. */
+function DecideRow({ row, keys, now }: { row: AskRow; keys?: boolean; now?: number }) {
+  const putOff = usePutOff();
+  const c = row.need.companion;
+  const more = now ? (
+    <RowMenu
+      label={`More for ${row.d.title}`}
+      actions={laterChoices(now).map((l) => ({
+        label: `Later: ${l.label.toLowerCase()}`,
+        icon: 'clock',
+        onSelect: () => {
+          putOff(row, l.until, l.label);
+        },
+      }))}
+    />
+  ) : undefined;
+  return <Decide companion={c?.name ?? ''} display={c?.display ?? 'Companion'} app={c?.app} d={row.d} keys={keys} more={more} />;
+}
+
+/** "Approve all 3 from Sam": a confirm that lists what goes, then each held like one Send, with one Undo. */
+function ApproveAll({ rows }: { rows: AskRow[] }) {
+  const { decisions } = useShell();
+  const [asking, setAsking] = useState(false);
+  const who = rows[0]?.d.who ?? '';
+  const all = `Approve all ${rows.length} from ${who}`;
+  return (
+    <>
+      <Group>
+        <Row
+          variant="action"
+          icon={<GlyphTile icon="check" tone="ok" />}
+          title={`${all}…`}
+          render={press(() => {
+            setAsking(true);
+          })}
+        />
+      </Group>
+      <ConfirmDialog
+        open={asking}
+        title={`${all}?`}
+        text={`These go: ${rows.map((r) => r.d.title).join(' · ')}`}
+        confirmLabel={all}
+        onAnswer={(ok) => {
+          setAsking(false);
+          if (ok) void decisions.sendAll(rows.map(asked), `Approved ${rows.length} from ${who}`);
+        }}
+      />
+    </>
+  );
+}
+
+/** A row put off for later: when it comes back, and Back now. */
+function LaterRow({ row, until }: { row: InboxRow; until: number }) {
+  const later = useLater();
+  const { need, d } = row;
+  return (
+    <Row
+      icon={<GlyphTile icon="clock" />}
+      title={d ? d.title : need.title}
+      detail={[need.companion?.display, `back ${timeOfDay(until)}`].filter(Boolean).join(' · ')}
+      accessory={
+        <Button
+          variant="plain"
+          size="sm"
+          onClick={() => {
+            later(rowKey(row), 0).then(
+              () => say('Back in Needs you'),
+              (e: unknown) => sayError(e),
+            );
+          }}
+        >
+          Back now
+        </Button>
+      }
+    />
+  );
+}
+
+/** A counted item: a chat asking, a channel down. Put off by a swipe, or its Later buttons for a key, a mouse (on
+ * hover) and a screen reader. */
+function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number; selected?: boolean; onSelect?: () => void }) {
+  const putOff = usePutOff();
+  const { need, d } = row;
+  const [hour, , morning] = laterChoices(now);
+  return (
+    <Row
+      icon={
+        d ? (
+          <PersonMark name={d.who || need.companion?.display || '?'} src={d.avatar || undefined} />
+        ) : (
+          <GlyphTile icon={need.icon || 'bell'} tone={toneIcon(need)} />
+        )
+      }
+      title={d ? d.title : need.title}
+      detail={d ? [need.companion?.display, askedBy(d), ago(d.at)].filter(Boolean).join(' · ') : need.detail}
+      chevron={!d}
+      aria-current={selected ? 'true' : undefined}
+      render={d && onSelect ? press(onSelect) : need.to ? opens(need.to) : undefined}
+      swipe={
+        hour && morning
+          ? {
+              trailing: [
+                {
+                  label: 'Later',
+                  icon: <Icon name="clock" />,
+                  tone: 'warn',
+                  onAction: () => {
+                    putOff(row, hour.until, hour.label);
+                  },
+                },
+                {
+                  label: 'Tomorrow',
+                  icon: <Icon name="sun" />,
+                  tone: 'info',
+                  onAction: () => {
+                    putOff(row, morning.until, morning.label);
+                  },
+                },
+              ],
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+export default function NeedsYou() {
+  const overview = useOverview();
+  const nav = useNav().data;
+  const { decisions } = useShell();
+  const { live } = useLive();
+  const wide = useWide();
+  const now = useNow();
+  const needs = overview.data?.needs ?? [];
+  const snoozed = overview.data?.snoozed ?? {};
+  const until = (r: InboxRow) => snoozed[rowKey(r)] ?? 0;
+  const all = inbox(needs).filter(
+    (r) => !r.d || (r.d.state === 'waiting' && !answered(decisions.stateOf(r.d.id))) || decisions.stateOf(r.d.id) === 'failed',
+  );
+  // a link (a push notification) opens on its decision even when it was put off
+  const [params] = useSearchParams();
+  const linked = params.get('decision') ?? '';
+  const rows = all.filter((r) => until(r) <= now || rowKey(r) === linked);
+  const later = all.filter((r) => !rows.includes(r));
+  // picked on a desktop, first on a phone
+  const asks = rows
+    .filter((r): r is AskRow => !!r.d)
+    .toSorted((a, b) => Number(rowKey(b) === linked) - Number(rowKey(a) === linked));
+  // approve all sits under the first decision of each person with several
+  const bulk = (r: AskRow) => {
+    const same = samePerson(asks, r);
+    return same.length > 1 && same[0] === r ? same : [];
+  };
+  const others = rows.filter((r) => !r.d);
+  const look = worthALook(needs);
+  const [picked, setPicked] = useState(linked);
+  const current = asks.find((r) => rowKey(r) === picked) ?? asks[0];
+
+  // a desktop decides with keys: J and K move, A sends, D declines, C changes
+  useEffect(() => {
+    if (!wide) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
+      const i = current ? asks.indexOf(current) : -1;
+      const a = current && { companion: current.need.companion?.name ?? '', d: current.d };
+      const k = e.key.toLowerCase();
+      const next = asks[i + 1];
+      const before = asks[i - 1];
+      if (k === 'j' && next) setPicked(rowKey(next));
+      else if (k === 'k' && before) setPicked(rowKey(before));
+      else if (a && k === 'a') void decisions.send(a);
+      else if (a && k === 'd') decisions.decline(a);
+      else if (a && k === 'c' && a.d.change) decisions.startChange(a);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('keydown', key);
+    };
+  }, [wide, asks, current, decisions]);
+
+  const waiting = rows.length;
+  const status = overview.isPending ? undefined : waiting ? (
+    <Status tone="warn" toned>
+      {plural(waiting, 'thing')} waiting
+    </Status>
+  ) : (
+    <Status tone="ok">All caught up</Status>
+  );
+
+  return (
+    <Screen title="Needs you" status={status}>
+      {live.length > 0 && (
+        <Stack gap="section" label="Working now">
+          <SectionHeader title="Working now" count={live.length} />
+          {live.slice(0, wide ? 4 : 2).map((l) => (
+            <LiveCard
+              key={l.key}
+              mark={<AgentMark name={l.agent} hues={nav?.colors} />}
+              title={l.title}
+              step={l.step}
+              waiting={l.waiting}
+              elapsed={l.elapsed}
+              steps={l.steps}
+              at={l.at}
+              to={l.to}
+            />
+          ))}
+        </Stack>
+      )}
+      {overview.isPending ? (
+        <SkeletonRows count={5} />
+      ) : waiting === 0 ? (
+        <EmptyState icon={<Icon name="check" />} tone="ok" title="You're all caught up">
+          New asks from your companions show up here.
+        </EmptyState>
+      ) : (
+        <>
+          {asks.length > 0 &&
+            (wide ? (
+              <Stack gap="section" label="Decisions">
+                <SectionHeader title="To decide" count={asks.length} />
+                <SplitView
+                  aria-label="Decisions"
+                  open={!!current}
+                  list={
+                    <Group>
+                      {asks.map((r) => (
+                        <NeedRow
+                          key={rowKey(r)}
+                          row={r}
+                          now={now}
+                          selected={r === current}
+                          onSelect={() => {
+                            setPicked(rowKey(r));
+                          }}
+                        />
+                      ))}
+                    </Group>
+                  }
+                  detail={
+                    current && (
+                      <Stack gap="section">
+                        <DecideRow key={rowKey(current)} row={current} keys />
+                        {samePerson(asks, current).length > 1 && (
+                          <ApproveAll key={`all ${rowKey(current)}`} rows={samePerson(asks, current)} />
+                        )}
+                        <Inline gap="sm">
+                          <Text variant="footnote" tone="muted">
+                            <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>A</Kbd> send · <Kbd>C</Kbd> change · <Kbd>D</Kbd> decline
+                          </Text>
+                        </Inline>
+                      </Stack>
+                    )
+                  }
+                />
+              </Stack>
+            ) : (
+              <Stack gap="section" label="Decisions">
+                <SectionHeader title="To decide" count={asks.length} />
+                {asks.map((r) => (
+                  <Stack key={rowKey(r)} gap="section">
+                    <DecideRow row={r} now={now} />
+                    {bulk(r).length > 0 && <ApproveAll rows={bulk(r)} />}
+                  </Stack>
+                ))}
+              </Stack>
+            ))}
+          {others.length > 0 && (
+            <Stack gap="section" label="Also waiting">
+              <SectionHeader title="Also waiting" count={others.length} />
+              <Group>
+                {others.map((r) => (
+                  <NeedRow key={rowKey(r)} row={r} now={now} />
+                ))}
+              </Group>
+            </Stack>
+          )}
+        </>
+      )}
+      {later.length > 0 && (
+        <Disclosure summary={`Later · ${later.length}`}>
+          <Group>
+            {later.map((r) => (
+              <LaterRow key={rowKey(r)} row={r} until={until(r)} />
+            ))}
+          </Group>
+        </Disclosure>
+      )}
+      {look.length > 0 && (
+        <Group header="Worth a look">
+          {look.map((n) => (
+            <Row
+              key={n.title}
+              icon={<GlyphTile icon={n.icon || 'info'} tone={toneIcon(n)} />}
+              title={n.title}
+              detail={n.detail}
+              chevron={!!n.to}
+              render={n.to ? opens(n.to) : undefined}
+            />
+          ))}
+        </Group>
+      )}
+    </Screen>
+  );
+}

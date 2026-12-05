@@ -1,0 +1,404 @@
+import { useState } from 'react';
+import { api } from '../api/client';
+import { useDevices, useNudges, useRestoreNudge } from '../api/queries';
+import type { Device, Nudge, NudgeState, PairLink } from '../api/types';
+import { ago, clock, plural } from '../lib/format';
+import { useNow } from '../lib/useNow';
+import {
+  EmptyState,
+  FormSheet,
+  GlyphTile,
+  Group,
+  Icon,
+  PageSheet,
+  page,
+  press,
+  Qr,
+  Row,
+  RowMenu,
+  Inline,
+  Status,
+  TextField,
+  say,
+  sayError,
+  type Tone,
+} from '../ds';
+import { copyText, useAct } from './act';
+
+// An agent's own parts that open from its page: the devices signed in to its chat, and the chats a usage limit
+// stopped.
+
+/** "T3 app", "T3 desktop", "Chrome on a phone": what a device is, from its user-agent string. */
+export function deviceKind(ua: string): string {
+  if (ua.includes('T3Code/')) return 'T3 app';
+  if (/Electron|T3CodeBeta/.test(ua)) return 'T3 desktop';
+  const browser = ua.includes('Edg/')
+    ? 'Edge'
+    : ua.includes('Firefox/')
+      ? 'Firefox'
+      : ua.includes('Chrome/')
+        ? 'Chrome'
+        : ua.includes('Safari/')
+          ? 'Safari'
+          : '';
+  const where = /iPhone|iPad|Android/.test(ua) ? 'phone' : /Mac OS X|Windows|Linux/.test(ua) ? 'computer' : '';
+  return [browser, where && `on a ${where}`].filter(Boolean).join(' ') || 'A browser';
+}
+
+const seconds = (iso: string) => (iso ? Date.parse(iso) / 1000 : null);
+
+/** "2 devices · 1 connected", or how to add the first. */
+export function devicesLine(list: Device[] | undefined): string {
+  if (!list?.length) return 'Pair the T3 app on your phone or computer';
+  const now = list.filter((x) => x.connected).length;
+  return `${plural(list.length, 'device')}${now ? ` · ${now} connected` : ''}`;
+}
+
+/** The T3 app on your phone or computer, and the browsers signed in to this agent's chat. */
+export function Devices({ agent }: { agent: string }) {
+  const act = useAct();
+  const devices = useDevices(agent).data?.devices;
+  const [naming, setNaming] = useState(false);
+  const [label, setLabel] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<PairLink | null>(null);
+  const [all, setAll] = useState(false);
+  const connected = devices?.filter((d) => d.connected) ?? [];
+  // connected ones (else the latest) show; the rest fold away until asked for
+  const shown = all ? (devices ?? []) : connected.length ? connected : (devices ?? []).slice(0, 1);
+  const pair = () => {
+    setBusy(true);
+    api
+      .pair(agent, 'app', label.trim())
+      .then(
+        (l) => {
+          setNaming(false);
+          setLabel('');
+          if (l.available) setMade(l);
+          else sayError(l.reason);
+        },
+        (e: unknown) => sayError(e),
+      )
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+  return (
+    <>
+      <Group footer="Name it, then scan the code with the T3 app or paste the link.">
+        <Row
+          icon={<GlyphTile icon="plus" />}
+          title="Pair the T3 app"
+          variant="action"
+          render={press(() => {
+            setNaming(true);
+          })}
+        />
+      </Group>
+      {devices && devices.length === 0 ? (
+        <EmptyState icon={<Icon name="person" />} title="No devices yet">
+          Pair the T3 app, or open the chat once in a browser.
+        </EmptyState>
+      ) : (
+        <Group
+          header={devices ? `Signed in · ${devicesLine(devices)}` : 'Signed in'}
+          footer={devices && devices.length > shown.length ? undefined : 'Signing a device out ends its session at once.'}
+        >
+          {shown.map((d) => (
+            <Row
+              key={d.id}
+              icon={
+                <GlyphTile
+                  icon={/iphone|android|ios|mobile/i.test(`${d.label} ${d.userAgent}`) ? 'person' : 'globe'}
+                  tone={d.connected ? 'ok' : undefined}
+                />
+              }
+              title={d.label || 'Unnamed device'}
+              detail={[deviceKind(d.userAgent || ''), d.ip, ago(seconds(d.lastSeen) ?? seconds(d.created))]
+                .filter(Boolean)
+                .join(' · ')}
+              trailing={
+                <>
+                  {d.connected && <Status tone="ok">Connected</Status>}
+                  <RowMenu
+                    label={`${d.label || 'Device'} options`}
+                    actions={[
+                      {
+                        label: 'Sign out',
+                        icon: 'close',
+                        danger: true,
+                        onSelect: () =>
+                          void act(
+                            `/api/agents/${agent}/devices/revoke`,
+                            { id: d.id },
+                            {
+                              confirm: {
+                                title: `Sign ${d.label || 'this device'} out of ${agent}’s chat?`,
+                                confirm: 'Sign out',
+                                danger: true,
+                              },
+                            },
+                          ),
+                      },
+                    ]}
+                  />
+                </>
+              }
+            />
+          ))}
+          {devices && (shown.length < devices.length || all) && (
+            <Row
+              title={all ? 'Show fewer' : `Show all ${devices.length}`}
+              variant="action"
+              render={press(() => {
+                setAll((a) => !a);
+              })}
+            />
+          )}
+        </Group>
+      )}
+      <FormSheet
+        open={naming}
+        onOpenChange={setNaming}
+        title="Pair the T3 app"
+        submit="Make a code"
+        busy={busy}
+        canSubmit
+        onSubmit={pair}
+      >
+        <Group footer="A name to tell it apart later, like iPhone or Work laptop.">
+          <Row
+            title="Name"
+            trailing={
+              <TextField
+                aria-label="Device name"
+                placeholder="iPhone"
+                value={label}
+                onChange={(e) => {
+                  setLabel(e.target.value);
+                }}
+              />
+            }
+          />
+        </Group>
+      </FormSheet>
+      {made?.available && (
+        <PairCode
+          link={made}
+          onClose={() => {
+            setMade(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The new pairing link: its code to scan and the link to paste, until it is used or expires. */
+function PairCode({ link: l, onClose }: { link: Extract<PairLink, { available: true }>; onClose: () => void }) {
+  const [open, setOpen] = useState(true);
+  const now = useNow(1000);
+  const left = Date.parse(l.expires) / 1000 - now;
+  return (
+    <PageSheet
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) onClose();
+      }}
+      title="Pairing code"
+    >
+      <Inline justify="center">
+        <Qr text={l.url} size={200} label="Pairing code for the T3 app" />
+      </Inline>
+      <Group footer="Works once. Anyone with it can open this agent’s chat until it is used or expires.">
+        <Row
+          icon={<GlyphTile icon="person" />}
+          title="On a phone"
+          detail="In T3, Settings → Environments → Add, then scan"
+          wrap
+        />
+        <Row
+          icon={<GlyphTile icon="globe" />}
+          title="On a computer"
+          detail="Settings → Connections → Add environment, then paste"
+          wrap
+        />
+        <Row
+          icon={<GlyphTile icon="link" />}
+          title="Copy the link"
+          variant="action"
+          render={press(() => void copyText(l.url, 'Link copied'))}
+        />
+        <Row
+          icon={<GlyphTile icon="clock" tone={left > 0 ? 'warn' : 'bad'} />}
+          title={left > 0 ? `Expires in ${left < 60 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`}` : 'Expired'}
+        />
+      </Group>
+    </PageSheet>
+  );
+}
+
+// state -> (icon, tone, word); the agent's resumer moves them (apps/accounts/src/resumer.ts)
+const LOOK: Record<NudgeState, [string, Tone, string]> = {
+  scheduled: ['clock', 'info', 'Scheduled'],
+  failed: ['alert', 'warn', 'Retrying'],
+  sent: ['check', 'ok', 'Continued'],
+  dropped: ['close', 'idle', 'Started again'],
+  gave_up: ['alert', 'bad', 'Gave up'],
+  cancelled: ['close', 'idle', 'Cancelled'],
+};
+const OPEN: ReadonlySet<NudgeState> = new Set(['scheduled', 'failed']);
+const SETTLED = 'settled: '; // a dropped nudge's note when its chat was settled, before why
+
+const look = (n: Nudge): [string, Tone, string] =>
+  n.state === 'dropped' && n.note.startsWith(SETTLED) ? ['check', 'idle', 'Settled'] : LOOK[n.state];
+
+/** When it says "continue", or said it. */
+function when(n: Nudge): string {
+  if (n.state === 'scheduled') return `continues at ${clock(n.due)}`;
+  if (n.state === 'failed') return `T3 refused (${n.tries}×), trying again · ${n.note}`;
+  if (n.state === 'sent') return `said continue ${clock(n.at)}${n.by === 'hub' ? ' from the hub' : ''}`;
+  if (n.state === 'dropped' && n.note.startsWith(SETTLED)) return `left alone: ${n.note.slice(SETTLED.length)}`;
+  if (n.state === 'dropped') return `started again before ${clock(n.due)}`;
+  if (n.state === 'cancelled') return `you cancelled it ${clock(n.at)}`;
+  return `gave up after ${n.tries} tries · ${n.note}`;
+}
+
+/** How many chats a usage limit paused, for the agent's row. */
+export function useRestartsLine(agent: string): string {
+  const paused = useNudges(agent).data?.nudges.filter((n) => OPEN.has(n.state)).length;
+  return paused ? `${paused} paused, each continues once its limit resets` : 'Nothing paused';
+}
+
+/** "Continue" to every paused chat at once, after asking; resolves once sent. */
+export function useNudgeAll(agent: string) {
+  const act = useAct();
+  const open = (useNudges(agent).data?.nudges ?? []).filter((n) => OPEN.has(n.state)).length;
+  const what = open > 1 ? `all ${open} paused chats` : 'the paused chat';
+  return {
+    open,
+    run: () =>
+      act(
+        `/api/agents/${agent}/nudges/all`,
+        {},
+        {
+          confirm: {
+            title: `Say “continue” to ${what} now?`,
+            text: 'Any whose limit hasn’t reset stops again; settled chats are left alone.',
+            confirm: open > 1 ? `Nudge all ${open}` : 'Nudge now',
+          },
+        },
+      ),
+  };
+}
+
+/** The agent's chats a usage limit stopped, and the "continue" each gets a minute after the limit resets. */
+export function Restarts({ agent }: { agent: string }) {
+  const act = useAct();
+  const restore = useRestoreNudge(agent);
+  const all = useNudges(agent).data?.nudges ?? [];
+  const nudgeAll = useNudgeAll(agent);
+  const open = all.filter((n) => OPEN.has(n.state));
+  const past = all.filter((n) => !OPEN.has(n.state));
+  const [showPast, setShowPast] = useState(false);
+  const cancel = async (n: Nudge, title: string) => {
+    if (!(await act(`/api/agents/${agent}/nudges/cancel`, { run: n.run }, { quiet: true }))) return;
+    say(`Won’t continue “${title}”`, { undo: () => restore(n.run), for: 8000 });
+  };
+  const row = (n: Nudge) => {
+    const [icon, tone, word] = look(n);
+    const title = n.title || 'Untitled chat';
+    return (
+      <Row
+        key={n.run}
+        icon={<GlyphTile icon={icon} tone={tone === 'idle' ? undefined : tone} />}
+        title={title}
+        detail={`hit the limit ${clock(n.stopped)} · ${n.resets_at ? `resets ${clock(n.resets_at)}` : 'reset time unknown'} · ${when(n)}`}
+        wrap
+        trailing={
+          <>
+            <Status tone={tone}>{word}</Status>
+            <RowMenu
+              label={`${title} options`}
+              actions={[
+                ...(n.link
+                  ? [{ label: 'Open the chat', icon: 'chat', onSelect: () => window.open(n.link, '_blank', 'noopener') }]
+                  : []),
+                ...(OPEN.has(n.state)
+                  ? [
+                      {
+                        label: 'Nudge now',
+                        icon: 'send',
+                        onSelect: () =>
+                          void act(
+                            `/api/agents/${agent}/nudges/now`,
+                            { run: n.run },
+                            {
+                              confirm: {
+                                title: `Say “continue” to “${title}” now?`,
+                                text: 'If the limit hasn’t reset, it stops again.',
+                                confirm: 'Nudge now',
+                              },
+                            },
+                          ),
+                      },
+                      { label: 'Don’t continue', icon: 'close', danger: true, onSelect: () => void cancel(n, title) },
+                    ]
+                  : []),
+              ]}
+            />
+          </>
+        }
+      />
+    );
+  };
+  return (
+    <>
+      <Group
+        header={open.length ? `Paused · ${open.length}` : 'Paused'}
+        footer="A chat a usage limit stops gets “continue” a minute after the limit resets."
+      >
+        {open.length ? open.map(row) : <Row icon={<GlyphTile icon="check" tone="ok" />} title="Nothing paused now" />}
+        {nudgeAll.open > 1 && (
+          <Row
+            icon={<GlyphTile icon="send" />}
+            title={`Nudge all ${nudgeAll.open} now`}
+            variant="action"
+            render={press(() => void nudgeAll.run())}
+          />
+        )}
+      </Group>
+      {past.length > 0 && (
+        <Group header="Earlier">
+          {showPast && past.map(row)}
+          <Row
+            title={showPast ? 'Hide earlier' : `Show ${plural(past.length, 'earlier one')}`}
+            variant="action"
+            render={press(() => {
+              setShowPast((s) => !s);
+            })}
+          />
+        </Group>
+      )}
+      <Group footer="Each restart is a job: Jobs pauses, cancels or runs it now with every other one.">
+        <Row
+          icon={<GlyphTile icon="clock" />}
+          title="Its jobs"
+          chevron
+          render={page(`/jobs?where=${encodeURIComponent(`agent:${agent}`)}`)}
+        />
+      </Group>
+    </>
+  );
+}
+
+/** A count for the agent's Right now group: working, needing you, done. */
+export const nowLine = (n: { running: number; background: number; waiting: number; done: number; failed: number }) =>
+  [
+    `${n.running + n.background} working`,
+    n.waiting ? `${n.waiting} need you` : '',
+    n.failed ? `${n.done + n.failed} done, ${n.failed} failed` : `${n.done} done in 6 h`,
+  ]
+    .filter(Boolean)
+    .join(' · ');

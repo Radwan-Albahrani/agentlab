@@ -1552,6 +1552,9 @@ export interface ChannelApp {
   icon: string; // SVG path, 24×24, stroked
   about: string;
   pairing: 'bot' | 'device';
+  /** A bot holds one companion; your own account is shared, each companion on it called by its word. Absent from
+   * hubs before it: a device-paired app is your own. */
+  account?: 'bot' | 'self';
   secrets: ChannelSecret[];
 }
 

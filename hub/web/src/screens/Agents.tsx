@@ -1,77 +1,108 @@
-import { useAgents } from '../api/queries';
-import type { Agents as Data } from '../api/types';
-import { AgentCard } from '../app/AgentCard';
-import { HOST_AGENT_ABOUT, HOST_GROUP } from '../app/menu';
-import { Screen } from '../app/Screen';
-import { useCanSee } from '../app/useCanSee';
-import { LinkButton } from '../ui/Button';
-import { gbFromMB, pct } from '../lib/format';
-import { Grid2 } from '../ui/layout';
-import { Appear } from '../ui/motion';
-import { EmptyCard, PageHead, Section } from '../ui/page';
-import { Ring } from '../ui/Ring';
+import { Link } from 'react-router';
+import { useAgents, useNowBoard } from '../api/queries';
+import type { AgentCard, NowAgent } from '../api/types';
+import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
+import { gbFromMB, plural } from '../lib/format';
+import { agentName, HOST_AGENT_ABOUT } from '../lib/hostAgent';
+import { useCanSee } from '../api/useCanSee';
+import { AgentMark, Button, EmptyState, Group, Icon, page, Row, Screen, SkeletonRows, Status } from '../ds';
 
-export function Agents() {
-  const query = useAgents();
+function AgentRow({ a, now }: { a: AgentCard; now?: NowAgent }) {
+  const online = ONLINE[a.state ?? (a.online ? 'online' : 'offline')];
+  const work = now && a.online ? agentState(now) : null;
+  const shown = work && work.state !== 'done' ? AGENT_STATES[work.state] : null;
   return (
-    <Screen title="Agents" query={query}>
-      {(d) => <AgentsView d={d} />}
-    </Screen>
+    <Row
+      icon={<AgentMark name={a.name} />}
+      title={agentName(a)}
+      detail={work?.step ?? online.label}
+      trailing={
+        shown ? (
+          <Status tone={shown.tone} live={work?.state === 'working'}>
+            {shown.label}
+          </Status>
+        ) : (
+          <Status tone={online.tone}>{online.label}</Status>
+        )
+      }
+      chevron
+      render={page(`/agents/${a.name}`)}
+    />
   );
 }
 
-function AgentsView({ d }: { d: Data }) {
-  const host = d.agents.filter((a) => a.host);
-  const people = d.agents.filter((a) => !a.host);
-  return (
-    <>
-      <PageHead icon="agents" title="Agents" sub="Sign-ins, connectors and the ways into every agent." />
-      {host.length > 0 && (
-        <Section title={HOST_GROUP} icon="server" sub={`${HOST_AGENT_ABOUT} Only admins see it.`}>
-          {host.map((a) => (
-            <AgentCard key={a.name} a={a} />
-          ))}
-        </Section>
-      )}
-      {host.length > 0 ? (
-        <Section title="Container agents" icon="container" sub="One container per person.">
-          <People d={d} people={people} />
-        </Section>
-      ) : (
-        <People d={d} people={people} />
-      )}
-    </>
-  );
-}
-
-function People({ d, people }: { d: Data; people: Data['agents'] }) {
+export default function Agents() {
+  const agents = useAgents();
   const canSee = useCanSee();
-  if (!people.length)
-    return (
-      <EmptyCard
-        title="No container agents yet"
-        text="Each person gets an agent of their own, in its own container."
-        icon="container"
-        action={canSee('/manage') && <LinkButton label="Add an agent" icon="plus" small to="/manage" />}
-      />
-    );
+  const now = useNowBoard().data?.agents ?? [];
+  const all = agents.data?.agents ?? [];
+  const host = all.filter((a) => a.host);
+  const mine = all.filter((a) => !a.host && a.mine !== false);
+  const others = all.filter((a) => !a.host && a.mine === false);
+  const memory = agents.data?.memory;
+  const online = all.filter((a) => a.online).length;
+  const nowOf = (name: string) => now.find((n) => n.name === name);
   return (
-    <>
-      {d.memory && (
-        <Ring
-          label="Shared agent memory"
-          pct={pct(d.memory.usedMB, d.memory.poolMB)}
-          value={`${gbFromMB(d.memory.usedMB)} GB`}
-          sub={`of ${gbFromMB(d.memory.poolMB, 0)} GB for every agent together`}
-        />
+    <Screen
+      title="Agents"
+      status={
+        agents.data && (
+          <Status tone={online === all.length ? 'ok' : 'warn'}>{`${online} of ${plural(all.length, 'agent')} online`}</Status>
+        )
+      }
+    >
+      {agents.isPending ? (
+        <SkeletonRows count={3} />
+      ) : (
+        <>
+          {host.length > 0 && (
+            <Group header="Host" footer={`${HOST_AGENT_ABOUT} Only admins see it.`}>
+              {host.map((a) => (
+                <AgentRow key={a.name} a={a} now={nowOf(a.name)} />
+              ))}
+            </Group>
+          )}
+          {mine.length + others.length === 0 ? (
+            <EmptyState
+              icon={<Icon name="bot" />}
+              title="No agents yet"
+              action={
+                canSee('/manage') ? (
+                  <Button variant="tinted" render={<Link to="/manage" />}>
+                    Add an agent
+                  </Button>
+                ) : undefined
+              }
+            >
+              Each person gets an agent of their own, in its own container.
+            </EmptyState>
+          ) : (
+            <>
+              {mine.length > 0 && (
+                <Group
+                  header={others.length || host.length ? 'Yours' : undefined}
+                  footer={
+                    memory
+                      ? `Every agent together uses ${gbFromMB(memory.usedMB)} of ${gbFromMB(memory.poolMB, 0)} GB of memory.`
+                      : undefined
+                  }
+                >
+                  {mine.map((a) => (
+                    <AgentRow key={a.name} a={a} now={nowOf(a.name)} />
+                  ))}
+                </Group>
+              )}
+              {others.length > 0 && (
+                <Group header="Others" footer="You see whether they’re up, never their chats.">
+                  {others.map((a) => (
+                    <AgentRow key={a.name} a={a} now={nowOf(a.name)} />
+                  ))}
+                </Group>
+              )}
+            </>
+          )}
+        </>
       )}
-      <Grid2>
-        {people.map((a, i) => (
-          <Appear key={a.name} i={i}>
-            <AgentCard a={a} />
-          </Appear>
-        ))}
-      </Grid2>
-    </>
+    </Screen>
   );
 }

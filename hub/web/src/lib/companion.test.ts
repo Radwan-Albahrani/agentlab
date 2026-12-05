@@ -5,7 +5,6 @@ import {
   ITEM_PILL,
   PHASE_PILL,
   TASK_PILL,
-  itemHistory,
   lineOf,
   ledgerEvents,
   ledgerLines,
@@ -22,7 +21,6 @@ import {
   slackPlain,
   taskAge,
   taskWho,
-  weekStats,
 } from './companion';
 import { timeOfDay } from './format';
 
@@ -108,19 +106,8 @@ describe('cases', () => {
     expect(audienceLabel('elsewhere', 'Reem', '#incidents')).toBe('In #incidents');
   });
 
-  it('say how an item got to its state', () => {
-    const it = item({
-      kind: 'approval',
-      state: 'approved',
-      history: [
-        ['received', now],
-        ['awaiting_owner', now],
-        ['approved', now],
-      ],
-    });
-    const t = timeOfDay(now);
-    expect(itemHistory(it)).toBe(`received ${t} → needs you ${t} → approved ${t}`);
-    expect(ITEM_PILL[it.state]).toEqual(['Approved', 'ok']);
+  it('name each item state', () => {
+    expect(ITEM_PILL.approved).toEqual(['Approved', 'ok']);
     expect(ITEM_PILL.rejected).toEqual(['Declined', 'idle']);
   });
 });
@@ -132,15 +119,6 @@ describe('companion tasks', () => {
     task({ id: 'c', kind: 'errand', status: 'waiting', endedAt: null }),
     task({ id: 'd', kind: 'task', status: 'done', startedAt: now - 30 * 86_400 }),
   ];
-
-  it('counts the last 7 days', () => {
-    const sent: Event[] = [
-      { at: now - 60, kind: 'sent', title: 'm', to: 'Heba' },
-      { at: now - 90, kind: 'sent', title: 'm', to: 'Heba' },
-    ];
-    const s = weekStats(tasks, sent, now);
-    expect(s).toMatchObject({ waiting: 1, taken: 3, errands: 2, plainTasks: 1, done: 1, failed: 1, sent: 2, people: 1 });
-  });
 
   it('shows how long a task took, but not for old ones without an end time', () => {
     expect(taskAge(tasks[0]!, now)).toBe('30 min');

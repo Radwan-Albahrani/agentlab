@@ -66,10 +66,6 @@ export const ITEM_PILL: Record<ItemState, Pill> = {
   lost: ['Lost', 'bad'],
 };
 
-/** "received 9:58 AM → needs you 9:58 AM → approved 10:02 AM": how an item got where it is. */
-export const itemHistory = (it: CaseItem) =>
-  it.history.map(([s, at]) => `${ITEM_PILL[s][0].toLowerCase()} ${timeOfDay(at)}`).join(' → ');
-
 /** A case: a conversation someone other than you has with the companion (a colleague, or an errand's requester). */
 
 export const waitingOnYou = (t: Task) => t.items.filter((i) => i.state === 'awaiting_owner');
@@ -264,24 +260,6 @@ export function taskWho(t: Task): string {
   return `started by ${by}${via}${approved}${also}`;
 }
 
-const WEEK = 7 * 86_400;
-
-export function weekStats(tasks: Task[], sent: Event[], now = Date.now() / 1000) {
-  const week = tasks.filter((t) => now - t.startedAt < WEEK);
-  return {
-    waiting: tasks.filter((t) => t.status === 'waiting').length,
-    working: tasks.filter((t) => t.status === 'working').length,
-    paused: tasks.filter((t) => t.status === 'paused').length,
-    taken: week.length,
-    errands: week.filter((t) => t.kind === 'errand').length,
-    plainTasks: week.filter((t) => t.kind === 'task').length,
-    done: week.filter((t) => t.status === 'done').length,
-    failed: week.filter((t) => t.status === 'failed').length,
-    sent: sent.length,
-    people: new Set(sent.map((e) => e.to).filter(Boolean)).size,
-  };
-}
-
 export const WAITING: Record<string, { label: string; icon: string }> = {
   approval: { label: 'Approve a change', icon: 'alert' },
   send: { label: 'Send the reply', icon: 'send' },
@@ -342,6 +320,9 @@ export const CHAT_APPS: Readonly<Record<ChatAppId, ChatApp>> = Object.fromEntrie
 /** Is a conversation line written in Slack's own markup? Lines saved before they said: their app's. */
 export const inSlackMarkup = (l: ConversationLine) => (l.markup ?? chatApp(l.app).markup) === 'slack';
 
+/** Does this app write in Slack's own markup? */
+export const writesSlack = (app?: string) => chatApp(app).markup === 'slack';
+
 const FIRST = Object.values(CHAT_APPS)[0];
 if (!FIRST) throw new Error('api/chat-apps.json lists no chat app');
 
@@ -385,3 +366,31 @@ export function pollSummary(p: Poll): string {
       : `${p.open ? 'Leading' : 'Tie'}: ${top.join(', ')} · ${plural(best, 'vote')} each`;
   return `${lead} · ${plural(people, 'person', 'people')} voted · ${when}`;
 }
+
+/** How each app is set up from the hub, as Markdown steps; the secrets it needs follow them on the channel's page. */
+export const SETUP_STEPS: Record<ChatAppId, ((display: string) => string) | undefined> = {
+  telegram: (display) =>
+    [
+      `1. In Telegram, open [@BotFather](https://t.me/BotFather), send \`/newbot\` and pick a name for ${display}. Paste the token it gives you into **Bot token** below.`,
+      '2. Open [@userinfobot](https://t.me/userinfobot) and press **Start**: it replies with your user ID. Paste the number into **You (Telegram user ID)**.',
+      `3. ${display} restarts with them. Open your new bot and press **Start**: that private chat is where it works with you.`,
+    ].join('\n'),
+  discord: (display) =>
+    [
+      `1. In the [Developer Portal](https://discord.com/developers/applications), press **New Application** and name it ${display}. Under **Bot**, press **Reset Token** and paste the token into **Bot token** below.`,
+      '2. Same page, under **Privileged Gateway Intents**: turn on **Message Content Intent** (without it the bot reads no message text).',
+      '3. **OAuth2 → URL Generator**: tick the `bot` scope, then View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Add Reactions, Attach Files and Embed Links. Open the URL it makes and add the bot to your server.',
+      '4. In Discord, turn on **Settings → Advanced → Developer Mode**, then right-click yourself and **Copy User ID**. Paste the number into **You (Discord user ID)**.',
+      `5. ${display} restarts with them. Message it in a DM, or tag it in a server channel: each task gets its own thread.`,
+    ].join('\n'),
+  slack: (display) =>
+    [
+      `1. Slack needs an app made from ${display}'s manifest: type \`/companion\` in the agent's chat and ask it to add Slack; it hands you the manifest link.`,
+      '2. Install the app to your workspace, then paste its tokens and your member ID below.',
+    ].join('\n'),
+  whatsapp: (display) =>
+    [
+      `1. Nothing to create: agentctl gives ${display} its own WhatsApp bridge and writes the bridge's keys. They are missing, so the bridge isn't set up yet: ask an admin to run \`agentctl apply\`.`,
+      `2. Once it runs, link your phone here: ${display} becomes a linked device of your own number.`,
+    ].join('\n'),
+};

@@ -107,7 +107,7 @@ describe('rule tokens', () => {
     });
     expect(verdict(rule(), tried({ notify: 'a1' }), saved, (id) => id)).toEqual({
       tone: 'warn',
-      text: 'Rule “Reviews from Slack” comes first, so this one never applies. Drag it higher.',
+      text: 'Rule “Reviews from Slack” comes first, so this one never applies. Move it higher.',
     });
     const fallback = where({ why: 'fallback: telegram is not reachable' });
     expect(verdict(rule(), tried({ notify: 'b2' }, fallback), saved, (id) => id).text).toBe(

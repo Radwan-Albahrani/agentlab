@@ -22,19 +22,6 @@ export const ONLINE: Record<AgentOnline, { label: string; tone: 'ok' | 'warn' | 
   offline: { label: 'Offline', tone: 'bad' },
 };
 
-/** Working with no new step for this long reads "no update for …". */
-export const QUIET_S = 40;
-
-/** A task's state: the companion's phase (companion/bot/machine.py) first, its status for a companion too old to say. */
-export function taskState(t: Task): AgentState {
-  if (t.status === 'waiting' || t.phase === 'waiting_owner') return 'you';
-  if (t.phase === 'waiting_answer') return t.party === 'owner' ? 'you' : 'someone';
-  if (t.status === 'paused' || t.phase === 'paused') return 'someone'; // the usage limit, which lifts on its own
-  if (t.status === 'failed' || t.phase === 'failed') return 'stuck';
-  if (t.status === 'working') return 'working';
-  return 'done';
-}
-
 /** What it did last, from its newest ledger item. */
 function itemStep(it: CaseItem): string {
   const to = it.label || it.to || 'the thread';

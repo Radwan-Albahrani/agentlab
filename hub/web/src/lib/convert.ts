@@ -51,12 +51,4 @@ export function fsLine(disk: Partial<Pool> | null | undefined, c?: Convert | nul
 
 export const CONVERTING = 'ext4 → btrfs';
 
-/** "3 of 4 disks on btrfs", or null when no disk says its filesystem. */
-export function btrfsSummary(disks: Partial<Pool>[]): string | null {
-  const known = disks.flatMap((d) => (d.fs ? [d.fs] : []));
-  if (!known.length) return null;
-  const on = known.filter((fs) => fs === 'btrfs').length;
-  return known.length === 1 ? `on ${known[0]}` : `${on} of ${known.length} disks on btrfs`;
-}
-
 const minutes = (s: number) => (s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : `${(s / 3600).toFixed(0)} h`);
