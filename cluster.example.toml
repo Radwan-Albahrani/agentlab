@@ -86,6 +86,21 @@ owner = "sara@example.com"
 # terminal = 7104
 # files = 7105
 
+# Optional: folders on this host mounted into agents, like a Docker volume several containers share. The table name
+# is the volume's name. Read-only unless read_only = false; every agent gets it unless owners or agents narrow it.
+# [volumes.skills]
+# target = "~/.agents"              # where agents see it: "~/..." (the agent's home), or in /mnt, /srv, /data, /shared
+# source = "/mnt/nas/skills"        # the host folder (default: <data>/volumes/skills, which apply creates)
+# read_only = true
+#
+# [volumes.sara-notes]
+# target = "~/notes"
+# read_only = false
+# owners = ["sara@example.com"]     # only these people's agents (or agents = ["sara", "sara-mobile"])
+# Writable by agents of different people only with cross_owner = true: what one writes there (a skill, a script)
+# runs in the others, past the walls between them. agentctl never creates a source you name (an unmounted disk
+# would turn into an empty folder); doctor flags one that is missing.
+
 # [hub]
 # publish = 7190                   # one-person setups only, like [agents.publish]
 # extra_stacks = ["media"]         # other stacks on this host the hub should show (status, restart, logs): Compose

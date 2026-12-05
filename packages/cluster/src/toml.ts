@@ -37,6 +37,17 @@ export interface ClusterConfig extends ClusterJson {
   person_sizes: Record<string, string>; // owner email -> size
   host_agent: HostAgentCfg;
   wsl: WslCfg;
+  volumes: VolumeCfg[];
+}
+
+// [volumes.<name>]: a host folder mounted into some agents, like a Docker volume shared by containers.
+export interface VolumeCfg {
+  name: string; // its table name in cluster.toml
+  source: string; // the host folder
+  target: string; // where agents see it, ~ expanded to the agent's home
+  read_only: boolean;
+  agents: string[]; // the agents that mount it (from owners and agents; every agent when neither is set)
+  default_source: boolean; // source is agentlab's own <data>/volumes/<name>, so apply may create it
 }
 
 // On WSL: what agentlab's Windows boot task and freeze watchdog do (agentctl's wslhost.ts).
@@ -136,6 +147,7 @@ export const PRIVATE = [
   'bark',
   'host_agent',
   'wsl',
+  'volumes',
 ] as const;
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
@@ -261,6 +273,7 @@ const SECTIONS = new Set([
   'wsl',
   'agents',
   'companions',
+  'volumes',
 ]);
 
 const SIZE = /^(\d+(?:\.\d+)?)([kmgt]?)b?$/i;
@@ -963,6 +976,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
   const wsl = wslSection(raw['wsl'] ?? {}, problems);
+  const vols = volumes(raw['volumes'] ?? {}, data, agents, c['isolation'], problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1083,6 +1097,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     person_sizes: personSizes,
     host_agent: hostAgentCfg,
     wsl,
+    volumes: vols,
   };
 }
 
@@ -1107,6 +1122,138 @@ function wslSection(given: unknown, problems: string[]): WslCfg {
     retire_tasks: list('retire_tasks', WINDOWS_TASK, "'\\Homelab\\Homelab Boot'"),
     retire_files: list('retire_files', WINDOWS_PATH, "'D:\\homelab\\scripts\\boot-check.sh'"),
   };
+}
+
+export const AGENT_HOME = '/home/agent'; // the agent user's home in the image
+const VOLUME_KEYS = new Set(['target', 'source', 'read_only', 'owners', 'agents', 'cross_owner']);
+const MOUNT_PATH = /^(\/[\w.@+-]+)+$/; // no ':' or ',' (Compose's separators), no spaces
+// Where a volume may appear in an agent: its home, or folders the image leaves empty.
+const TARGET_ROOTS = [AGENT_HOME, '/mnt', '/srv', '/data', '/shared'];
+// In the home: the agent's own tools, sign-ins, settings, queue and logs, never covered by a volume.
+const AGENT_STATE = ['.claude', '.codex', '.t3', '.config', '.local', '.bun', '.cache', '.ssh', '.android', 'logs'];
+// Host folders a volume may never expose to a container.
+const SYSTEM_SOURCES = [
+  '/etc',
+  '/proc',
+  '/sys',
+  '/dev',
+  '/run',
+  '/var/run',
+  '/var/lib/docker',
+  '/boot',
+  '/root',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/lib',
+  '/lib64',
+  '/opt/agentlab',
+];
+
+export function within(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(folder === '/' ? '/' : `${folder}/`);
+}
+
+// '~/x' -> '/home/agent/x'; anything else as given, with no trailing slash
+function mountPath(value: string): string {
+  const p = value.startsWith('~/') ? `${AGENT_HOME}/${value.slice(2)}` : value;
+  return p.replace(/(.)\/+$/, '$1');
+}
+
+function badPath(p: string): boolean {
+  return !MOUNT_PATH.test(p) || p.split('/').some((seg) => seg === '.' || seg === '..');
+}
+
+// [volumes]: each [volumes.<name>] a folder on the host and where it appears in the agents it is given to.
+function volumes(
+  given: unknown,
+  data: string,
+  agents: readonly Agent[],
+  isolation: unknown,
+  problems: string[],
+): VolumeCfg[] {
+  if (!isTable(given)) {
+    problems.push('[volumes] must be tables, one [volumes.<name>] each');
+    return [];
+  }
+  const out: VolumeCfg[] = [];
+  for (const [name, entry] of Object.entries(given)) {
+    const where = `[volumes.${name}]`;
+    if (!ID.test(name)) problems.push(`${where}: the name must be lowercase letters, digits and dashes`);
+    if (!isTable(entry)) {
+      problems.push(`${where} must be a table with at least target`);
+      continue;
+    }
+    for (const k of Object.keys(entry)) if (!VOLUME_KEYS.has(k)) problems.push(`${where} unknown key ${repr(k)}`);
+    const rawTarget = str(entry['target']);
+    const target = mountPath(rawTarget);
+    if (!rawTarget) problems.push(`${where} target is required, e.g. "~/.agents"`);
+    else if (badPath(target) || !(rawTarget.startsWith('~/') || rawTarget.startsWith('/'))) {
+      problems.push(
+        `${where} target ${repr(rawTarget)} must be "~/..." or an absolute path (letters, digits, . _ - @ +)`,
+      );
+    } else if (target === AGENT_HOME || !TARGET_ROOTS.some((r) => within(target, r) && target !== r)) {
+      problems.push(`${where} target ${repr(rawTarget)} must be inside ~/, /mnt, /srv, /data or /shared`);
+    } else {
+      const state = AGENT_STATE.find((s) => within(target, `${AGENT_HOME}/${s}`));
+      if (state) problems.push(`${where} target ${repr(rawTarget)} would cover the agent's own ~/${state}`);
+    }
+    const own = 'source' in entry;
+    const source = own ? str(entry['source']).replace(/(.)\/+$/, '$1') : `${data}/volumes/${name}`;
+    if (own) {
+      if (badPath(source)) {
+        problems.push(`${where} source ${repr(source)} must be an absolute path (letters, digits, . _ - @ +)`);
+      } else if (source === '/' || SYSTEM_SOURCES.some((s) => within(source, s))) {
+        problems.push(`${where} source ${repr(source)} is a system folder`);
+      } else if (within(source, data) && !within(source, `${data}/volumes`) && !within(source, `${data}/shared`)) {
+        problems.push(`${where} source ${repr(source)}: inside ${data} only ${data}/volumes and ${data}/shared may be`);
+      }
+    }
+    let readOnly = true;
+    if ('read_only' in entry && typeof entry['read_only'] !== 'boolean') {
+      problems.push(`${where} read_only must be true or false`);
+    } else if (entry['read_only'] === false) readOnly = false;
+    if ('cross_owner' in entry && typeof entry['cross_owner'] !== 'boolean') {
+      problems.push(`${where} cross_owner must be true or false`);
+    }
+    const list = (key: string, valid: (x: string) => boolean, what: string): string[] => {
+      const v = entry[key] ?? [];
+      if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) {
+        problems.push(`${where} ${key} must be a list of ${what}`);
+        return [];
+      }
+      const items = v.map((x) => (key === 'owners' ? x.toLowerCase() : x));
+      for (const x of items) if (!valid(x)) problems.push(`${where} ${key}: ${repr(x)} is not ${what.slice(0, -1)}`);
+      return items;
+    };
+    const owners = list('owners', (o) => agents.some((a) => a.owner === o), 'owners of an agent');
+    const ids = list('agents', (i) => agents.some((a) => a.id === i), 'agent ids');
+    const chosen = agents
+      .filter((a) => (!owners.length && !ids.length) || owners.includes(a.owner) || ids.includes(a.id))
+      .map((a) => a.id);
+    const people = [...new Set(agents.filter((a) => chosen.includes(a.id)).map((a) => a.owner))].sort();
+    if (!readOnly && people.length > 1 && entry['cross_owner'] !== true) {
+      problems.push(
+        `${where} is writable by agents of ${people.length} people (${people.join(', ')}): what one writes there ` +
+          'the others run (skills, scripts); give each person their own volume, or set cross_owner = true',
+      );
+    }
+    if (!readOnly && people.length > 1 && isolation === 'unconfined') {
+      problems.push(`${where}: a volume several people write to needs isolation = "sysbox"`);
+    }
+    out.push({ name, source, target, read_only: readOnly, agents: chosen, default_source: !own });
+  }
+  for (const [i, x] of out.entries()) {
+    for (const y of out.slice(i + 1)) {
+      if (within(x.target, y.target) || within(y.target, x.target)) {
+        problems.push(`[volumes.${x.name}] and [volumes.${y.name}]: targets ${x.target} and ${y.target} overlap`);
+      }
+      if (within(x.source, y.source) || within(y.source, x.source)) {
+        problems.push(`[volumes.${x.name}] and [volumes.${y.name}]: sources ${x.source} and ${y.source} overlap`);
+      }
+    }
+  }
+  return out;
 }
 
 // cluster.json: the resolved config minus agentctl's own settings, read by the gate, hub, edge, host and Docket

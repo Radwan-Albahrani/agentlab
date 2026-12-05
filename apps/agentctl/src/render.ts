@@ -509,7 +509,15 @@ export function agent(cfg: Cluster, a: AgentCfg): Doc {
     const gid = host.kvmGid();
     if (cfg.isolation === 'unconfined' && gid !== null) svc['group_add'] = [String(gid)]; // Sysbox: a udev rule instead
   }
+  // Bind mounts, not Compose volumes: one name in every agent's stack, and writableMounts (the host agent's trust
+  // rule) sees the writable ones.
+  for (const v of volumesOf(cfg, a)) volumes.push(`${v.source}:${v.target}${v.read_only ? ':ro' : ''}`);
   return { services: { agent: svc, files: files(cfg, a) }, networks: external(network(aid)) };
+}
+
+// The [volumes.<name>] this agent mounts.
+export function volumesOf(cfg: Cluster, a: AgentCfg): Cluster['volumes'] {
+  return cfg.volumes.filter((v) => v.agents.includes(a.id));
 }
 
 // File Browser's config and database on the host, so the agent can't rewrite them.

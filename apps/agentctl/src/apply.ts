@@ -1,5 +1,6 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
+import { AGENT_HOME, within } from '@agentlab/cluster';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -140,6 +141,7 @@ export async function agentFiles(cfg: Cluster, a: AgentCfg, plan: Plan): Promise
         disks.nocow(folder);
       });
   }
+  await volumeFolders(cfg, a, plan);
   const folder = render.filesData(cfg, a);
   const text = render.filesConfig();
   if (differs(`${folder}/config.yaml`, text)) {
@@ -147,6 +149,28 @@ export async function agentFiles(cfg: Cluster, a: AgentCfg, plan: Plan): Promise
       owned(folder);
       secretFile(`${folder}/config.yaml`, text, AGENT_UID);
     });
+  }
+}
+
+// An agent's [volumes]: agentlab's own sources (<data>/volumes/<name>) and the mount points in its home, made before
+// deploy and owned by the agent user, or Docker creates them as root. A source the admin named is theirs: never
+// created here (an empty folder would hide a disk that isn't mounted yet), only reported.
+export async function volumeFolders(cfg: Cluster, a: AgentCfg, plan: Plan): Promise<void> {
+  for (const v of render.volumesOf(cfg, a)) {
+    if (!isDir(v.source)) {
+      if (!v.default_source) warn(`[volumes.${v.name}] source ${v.source} is missing: mount or create it`);
+      else
+        await plan.do(`create ${v.source} (volume ${v.name})`, null, () => {
+          mkdirSync(dirname(v.source), { recursive: true, mode: 0o755 });
+          owned(v.source);
+        });
+    }
+    if (!within(v.target, AGENT_HOME)) continue;
+    const point = `${a.path}/home${v.target.slice(AGENT_HOME.length)}`;
+    if (!isDir(point))
+      await plan.do(`create ${point} (where ${a.id} mounts volume ${v.name})`, null, () => {
+        owned(point);
+      });
   }
 }
 
