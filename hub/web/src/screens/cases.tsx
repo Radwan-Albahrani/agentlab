@@ -38,6 +38,7 @@ import {
   SkeletonRows,
   Stack,
   Status,
+  StatusSep,
   Text,
   Thread,
   ThreadDay,
@@ -473,6 +474,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Status tone={tone} live={running(t)}>
             {label}
           </Status>
+          <StatusSep />
           <span>{[who, where].join(' · ')}</span>
         </>
       }

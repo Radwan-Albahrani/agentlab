@@ -23,6 +23,7 @@ import {
   Screen,
   SkeletonRows,
   Status,
+  StatusSep,
   SwitchRow,
   TextField,
   say,
@@ -139,7 +140,12 @@ export default function Channel() {
           <Status tone={tone} live={a.state === 'connecting'} toned={a.state !== 'live'}>
             {label}
           </Status>
-          {a.since && <span>{`since ${ago(a.since)}`}</span>}
+          {a.since && (
+            <>
+              <StatusSep />
+              <span>{`since ${ago(a.since)}`}</span>
+            </>
+          )}
         </>
       }
     >

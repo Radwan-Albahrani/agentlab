@@ -22,6 +22,7 @@ import {
   Screen,
   SkeletonRows,
   Status,
+  StatusSep,
 } from '../ds';
 import { useAct } from './act';
 import { CaseList, CaseView } from './cases';
@@ -110,18 +111,23 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
       </Status>
     );
   if (restarting === 'down') return <Status tone="bad">Still down</Status>;
+  const rest =
+    d.state === 'offline'
+      ? d.seen
+        ? `last seen ${ago(d.seen, now)}`
+        : ''
+      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}`;
   return (
     <>
       <Status tone={tone} live={d.state === 'live'}>
         {word}
       </Status>
-      <span>
-        {d.state === 'offline'
-          ? d.seen
-            ? `last seen ${ago(d.seen, now)}`
-            : ''
-          : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}`}
-      </span>
+      {rest && (
+        <>
+          <StatusSep />
+          <span>{rest}</span>
+        </>
+      )}
     </>
   );
 }

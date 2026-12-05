@@ -16,6 +16,7 @@ import {
   Screen,
   SkeletonRows,
   Status,
+  StatusSep,
   TextField,
 } from '../ds';
 import { useAct } from './act';
@@ -135,8 +136,14 @@ function Channel({ page, c, onAsked }: { page: ChannelsPage; c: MyChannel; onAsk
           <Status tone={tone} live={c.state === 'connecting'} toned={c.state !== 'live'}>
             {word}
           </Status>
+          <StatusSep />
           <span>{app?.name ?? c.app}</span>
-          {c.retries > 0 && <span>{plural(c.retries, 'retry', 'retries')}</span>}
+          {c.retries > 0 && (
+            <>
+              <StatusSep />
+              <span>{plural(c.retries, 'retry', 'retries')}</span>
+            </>
+          )}
         </>
       }
       menu={companionAction ? [companionAction] : undefined}

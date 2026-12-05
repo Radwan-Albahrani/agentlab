@@ -27,6 +27,7 @@ import {
   Screen,
   SkeletonRows,
   Status,
+  StatusSep,
   say,
   sayError,
   useAsk,
@@ -149,7 +150,12 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
         d && (
           <>
             <Status tone={tone}>{state}</Status>
-            {!d.mine && d.owner && <span>{d.owner}</span>}
+            {!d.mine && d.owner && (
+              <>
+                <StatusSep />
+                <span>{d.owner}</span>
+              </>
+            )}
           </>
         )
       }

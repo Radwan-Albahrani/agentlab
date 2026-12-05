@@ -72,7 +72,16 @@ const styles = stylex.create({
     fontFamily: font.sans,
     fontSize: type.subhead,
   },
+  // the gap stays on both sides; pulled in so it reads like the lists' " · "
+  sep: { marginInline: `calc(${space.md} / -2)` },
 });
+
+/** The dot between the parts of a screen's status line: Live · Slack. */
+export const StatusSep = () => (
+  <span aria-hidden {...stylex.props(styles.sep)}>
+    ·
+  </span>
+);
 
 /**
  * One screen: a large title the bar collapses as you scroll, one quiet status line under it (never a sentence), then
