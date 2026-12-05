@@ -218,7 +218,7 @@ test('doctor checks each safeguard and the nightly backups', () => {
   writeFileSync(guards.files.script, guards.script(c));
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
   spyOn(doctor.host, 'active').mockImplementation(() => true);
-  spyOn(doctor.host, 'show').mockImplementation((unit, prop) => (prop === 'MemoryLow' ? '6442450944' : '30s'));
+  spyOn(doctor.host, 'show').mockImplementation((_unit, prop) => (prop === 'MemoryLow' ? '6442450944' : '30s'));
   const read = (path: string): string | undefined =>
     ({
       [earlyoom.files.config]: earlyoom.render(),

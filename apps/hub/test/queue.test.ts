@@ -76,6 +76,12 @@ async function stateOf(job: Job | undefined): Promise<string> {
   return job ? await job.getState() : 'gone';
 }
 
+// add answers null only for a job id a person cancelled, which these tests never use
+function added(job: Job | null): Job {
+  if (!job) throw new Error('the job was not added');
+  return job;
+}
+
 describe.skipIf(!conn)('the hub queue', () => {
   test(
     'an approval is held, Undo takes it back, and a kept one reaches the companion after the hold',
@@ -107,7 +113,7 @@ describe.skipIf(!conn)('the hub queue', () => {
     const queues = hubQueues();
     refuse = true;
     const ask: HubAsk = { type: 'pulls' };
-    const job = await add(queues.asks, askJob, { companion: 'scout', ask }, { attempts: 1 });
+    const job = added(await add(queues.asks, askJob, { companion: 'scout', ask }, { attempts: 1 }));
     await until(
       () => stateOf(job),
       (s) => s === 'failed',
@@ -132,7 +138,7 @@ describe.skipIf(!conn)('the hub queue', () => {
     expect(await queues.againAsk('scout', job.id ?? '', 'retry')).toBe(false); // it isn't failed any more
 
     refuse = true;
-    const other = await add(queues.asks, askJob, { companion: 'scout', ask }, { attempts: 1 });
+    const other = added(await add(queues.asks, askJob, { companion: 'scout', ask }, { attempts: 1 }));
     await until(
       () => stateOf(other),
       (s) => s === 'failed',
@@ -152,12 +158,14 @@ describe.skipIf(!conn)('the hub queue', () => {
     t.hub.webpush.subscribe('admin@example.com', sub);
     for (const w of running) await w.close();
     running = workers(conn as ConnectionOptions, senders(answering(410)));
-    const job = await add(queues.push, webPushJob, {
-      person: 'admin@example.com',
-      endpoint: sub.endpoint,
-      case: 'c1',
-      message: { title: 'x' },
-    });
+    const job = added(
+      await add(queues.push, webPushJob, {
+        person: 'admin@example.com',
+        endpoint: sub.endpoint,
+        case: 'c1',
+        message: { title: 'x' },
+      }),
+    );
     await until(
       () => stateOf(job),
       (s) => s === 'failed',
