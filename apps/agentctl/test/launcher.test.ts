@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -87,8 +86,8 @@ describe('Launcher', () => {
           run(['git', '-C', REPO, 'show', 'HEAD:bun.lock']).out,
         );
         // held after a rollback: current stays, the partial release isn't built again
-        symlinkSync(full, `${d}/rel/current.new`);
-        renameSync(`${d}/rel/current.new`, `${d}/rel/current`);
+        rmSync(`${d}/rel/current`);
+        symlinkSync(full, `${d}/rel/current`);
         writeFileSync(`${d}/rel/held`, `${name}\n`);
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(full);
