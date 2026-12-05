@@ -27,6 +27,7 @@ export function channelContext(app: ChatApp): ChannelContext {
       feature: (key) => config.feature(app, key),
       replaceChannel: (old, next) => config.replaceChannel(old, next),
       guestHold: () => config.GUEST_HOLD,
+      triggers: () => [],
     },
   };
 }

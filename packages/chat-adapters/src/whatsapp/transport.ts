@@ -747,19 +747,33 @@ export class WhatsappTransport implements Transport {
     for (const handler of this.handlers.slice()) await handler(msg);
   }
 
-  // The word that calls it (the owner's, on the hub), checked: a slash and 1-30 letters, digits or dashes.
+  // The words that call it, checked (a slash and 1-30 letters, digits or dashes): a shared channel's (the policy's),
+  // then the owner's own on the hub; its own default (/<id>) when none is valid. The first is the one it names.
+  triggers(): string[] {
+    const words = [...this.ctx.policy.triggers(), str(this.ctx.policy.feature('trigger')).trim()];
+    const valid = words.filter((w) => /^\/[\p{L}\p{N}_-]{1,30}$/u.test(w));
+    return valid.length ? [...new Set(valid)] : [`/${this.ctx.id}`];
+  }
+
   trigger(): string {
-    const word = str(this.ctx.policy.feature('trigger')).trim();
-    return /^\/[\p{L}\p{N}_-]{1,30}$/u.test(word) ? word : `/${this.ctx.id}`;
+    return this.triggers()[0] ?? `/${this.ctx.id}`;
+  }
+
+  // The trigger the text starts with, or ''.
+  private calledBy(text: string): string {
+    return this.triggers().find((w) => new RegExp(`^\\s*${escape(w)}(\\s|$)`, 'iu').test(text)) ?? '';
   }
 
   private triggered(text: string): boolean {
-    return new RegExp(`^\\s*${escape(this.trigger())}(\\s|$)`, 'iu').test(text);
+    return this.calledBy(text) !== '';
   }
 
   // The owner's words without the trigger that called it.
   ask(text: string | null | undefined): string {
-    return (text ?? '').replace(new RegExp(`^\\s*${escape(this.trigger())}(\\s+|$)`, 'iu'), '').trim();
+    const word = this.calledBy(text ?? '');
+    return word
+      ? (text ?? '').replace(new RegExp(`^\\s*${escape(word)}(\\s+|$)`, 'iu'), '').trim()
+      : (text ?? '').trim();
   }
 
   // WhatsApp markup is plain text with a few marks: read as written.

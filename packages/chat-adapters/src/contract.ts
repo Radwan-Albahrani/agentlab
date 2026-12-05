@@ -223,6 +223,7 @@ export interface ChannelPolicy {
   feature(key: string): unknown; // a feature's value (FEATURES), checked, else its default
   replaceChannel(old: string, next: string): string[]; // settings naming `old` now name `next` (a group's new id)
   guestHold(): number; // seconds a Telegram guest query is held for the answer itself
+  triggers(): string[]; // the words that call it on a shared channel, one per attachment ([] : its own alone)
 }
 
 // Who a transport is and what it may use.
