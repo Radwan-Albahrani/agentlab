@@ -313,6 +313,15 @@ describe('people', () => {
     expect(byHandle(w.ctx, 'lovelace')?.email).toBe(ADA);
     expect(setHandle(w.ctx, SARA, 'sara').handle).toBe('sara'); // her own agent's id is hers to take
   });
+
+  test('someone who left the cluster is found by no handle, and their handle stays theirs', () => {
+    const w = world();
+    expect(setHandle(w.ctx, ADA, 'lovelace').handle).toBe('lovelace');
+    w.cluster.value = { ...w.cluster.value, auth: { ...w.cluster.value.auth, admins: [] } };
+    expect(byHandle(w.ctx, 'lovelace')).toBeUndefined();
+    expect(personRow(w.ctx, ADA)?.handle).toBe('lovelace'); // their history still reads with their name
+    expect(() => setHandle(w.ctx, SARA, 'lovelace')).toThrow('@lovelace is taken.');
+  });
 });
 
 describe('a board as its viewer sees it', () => {
