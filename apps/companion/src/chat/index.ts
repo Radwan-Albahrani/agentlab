@@ -169,7 +169,7 @@ export function features(app: string): Field[] {
   if (!t) return [];
   return (Object.entries(config.FEATURES) as [keyof typeof config.FEATURES, Field][])
     .filter(([cap]) => t[cap])
-    .map(([, f]) => f);
+    .map(([, f]) => ({ ...f, default: config.defaultOf(f, app) }));
 }
 
 export function connectionError(app: string): string {
