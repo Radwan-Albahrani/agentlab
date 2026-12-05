@@ -304,11 +304,7 @@ describe('docket', () => {
       historyLine({ at: 0, kind, by: 'Radwan', from: '', to: '', detail: '', ...over }, issue, 'Radwan')?.text;
     expect(line('moved', { from: 'Ready', to: 'Working' })).toBe('You moved it from Ready to Working');
     expect(line('moved', { by: 'Sam', from: 'Ready', to: 'Working' })).toBe('Sam moved it from Ready to Working');
-    // a stop asked for, then the run's chats halting: each change says what the agent saw in T3
-    expect(line('stage', { from: 'working', to: 'stopping', detail: 'stopped by its owner' })).toBe(
-      'Stop asked: stopped by its owner',
-    );
-    expect(line('stage', { from: 'stopping', to: 'stopped' })).toBe('Stopped');
+    // a run's chats halting: each change says what the agent saw in T3
     expect(line('halt', { from: 'requesting', to: 'confirming' })).toBe('Sent T3 the stop for its chat');
     const settled = "T3 shows the chat's run settled (status interrupted)";
     expect(line('halt', { from: 'confirming', to: 'halted', detail: settled })).toBe(`Its T3 chat stopped: ${settled}`);

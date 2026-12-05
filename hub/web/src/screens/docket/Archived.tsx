@@ -37,7 +37,6 @@ export function Archived({ d, act }: { d: DocketBoard; act: DocketAct }) {
           {list.data.issues.map((i) => (
             <Row
               key={i.id}
-              icon="trash"
               title={
                 <>
                   <Mono>{i.identifier}</Mono> {i.title}
