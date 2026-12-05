@@ -302,10 +302,11 @@ export function guardPreview(): string[] {
   return out;
 }
 
-// Run this same command again on the code just pulled: the launcher builds its release first.
-export function rerun(argv: string[]): never {
+// Run this same command again on the code just pulled: the launcher builds its release first. `checked`: the heavy-work
+// guard already cleared it, so the new code doesn't look again.
+export function rerun(argv: string[], checked = true): never {
   lock.letGo();
-  return privileges.exec([LAUNCHER, ...argv, '--pulled']);
+  return privileges.exec([LAUNCHER, ...argv, ...(checked ? ['--pulled'] : [])]);
 }
 
 export interface UpdateOptions {
@@ -339,6 +340,15 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
   try {
     const held = process.env['AGENTLAB_HELD'];
     if (held && !opts.force) {
+      // the launcher judged the checkout as it was: a newer commit on the branch is a new release, so pull first
+      const [before, after] = pull(u.branch);
+      if (before !== after) {
+        say(`  agentlab ${before} -> ${after}: release ${held} stays held; continuing with the new code`);
+        delete process.env['AGENTLAB_HELD'];
+        process.env['AGENTLAB_UPDATE_FROM'] = before;
+        process.env['AGENTLAB_RELEASE_FROM'] = safe.currentRelease();
+        rerun(opts.argv ?? [], false);
+      }
       progress.send({ type: 'held' }, held);
       say(
         `  release ${held} was rolled back after it came up unhealthy: it waits for a newer commit or dependency change`,
