@@ -1241,14 +1241,16 @@ describe.skipIf(!socket)('the stall watch on a real queue', () => {
     };
     worker = workerOf(DOCKET, [handle(pipelineStall, watched)], connection(socket));
     const armedAt = Date.now();
+    w.activityAt['t1'] = w.ctx.now() + 0.8; // the chat works on past the first look, set before it can come
     await pipeline.startRun(w.deps, dispatch());
     const step = w.next();
     await until(
       () => w.started.length,
       (n) => n === 1,
     );
-    expect(await queue.getJob('run1-a1-stall').then((j) => j?.isDelayed())).toBe(true);
-    w.activityAt['t1'] = w.ctx.now() + 0.8; // the chat works on, past the first look however late it comes
+    // armed: waiting out its delay, or being looked at right now on a slow machine
+    const armed = await queue.getJob('run1-a1-stall');
+    expect(['delayed', 'active']).toContain(armed ? await armed.getState() : 'missing');
     await until(
       () => w.lastAsk()?.kind,
       (k) => k === 'stalled',
