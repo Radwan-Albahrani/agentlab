@@ -1,6 +1,9 @@
 // The hub's Accounts page: everything it shows (page) and its buttons (act).
 import type { Page } from '@agentlab/contracts/accounts';
+import type { Queue } from 'bullmq';
 import { browserUp, openCallback } from './callback.ts';
+import * as codeindex from './codeindex.ts';
+import { status as codeIndexStatus } from './codeindex-job.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
@@ -27,7 +30,7 @@ async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise
   return out;
 }
 
-export async function page(ctx: Ctx, signIns: signin.SignIns): Promise<Page> {
+export async function page(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Queue): Promise<Page> {
   const flow = (f: string) => signin.flowOf(ctx, signIns, f);
   const github = { ...(await flow('github')), mcpReady: 'github' in connectors.load(ctx) };
   return {
@@ -45,6 +48,7 @@ export async function page(ctx: Ctx, signIns: signin.SignIns): Promise<Page> {
     env: envfile.masked(ctx.paths.envFile),
     browserUp: await browserUp(),
     codeMode: codemode.on(ctx),
+    codeIndex: await codeIndexStatus(ctx, indexQueue),
   };
 }
 
@@ -57,6 +61,7 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
     return (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '').trim();
   };
   if (action === 'code-mode') return codemode.turn(ctx, Boolean(body['on']));
+  if (action === 'code-index') return codeindex.turn(ctx, Boolean(body['on']));
   if (action === 'token' && target === 'github') return signin.saveGithubToken(ctx, signIns, text('token'));
   try {
     if (action.startsWith('pool-')) return await pool.act(ctx, action, target, text);

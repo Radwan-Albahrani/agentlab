@@ -130,6 +130,20 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           />
         </Group>
       )}
+      {d.codeIndex && (
+        <Group footer="Chats ask an index of your T3 projects’ code where things are, instead of reading files to find out. It stays on this agent and never goes into a repository.">
+          <SwitchRow
+            icon={<GlyphTile icon="search" />}
+            title="Code index"
+            detail={d.codeIndex.detail}
+            checked={d.codeIndex.on}
+            onCheckedChange={(on) => void act({ action: 'code-index', on })}
+          />
+          {d.codeIndex.skipped.map((s) => (
+            <Row key={s.name} icon={<GlyphTile icon="alert" tone="warn" />} title={`Not indexed: ${s.name}`} detail={s.why} />
+          ))}
+        </Group>
+      )}
       {d.env && <EnvVars agent={agent} env={d.env} />}
     </>
   );

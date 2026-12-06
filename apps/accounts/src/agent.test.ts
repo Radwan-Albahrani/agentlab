@@ -26,6 +26,7 @@ function agent(): Agent {
     close,
     () => a.agentQueue.close(),
     () => a.docketQueue.close(),
+    () => a.indexQueue.close(),
   );
   return a;
 }

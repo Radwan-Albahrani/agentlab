@@ -48,8 +48,18 @@ describe('pins', () => {
 
   test('build pins as the Dockerfile takes them; a held one builds on the version before', () => {
     const args = pins.buildArgs(pins.builds(cfg));
-    expect(Object.keys(args)).toEqual(['NODE_IMAGE', 'GIT_VERSION', 'TTYD_VERSION', 'PCTX_VERSION', 'PCTX_SHA256']);
+    expect(Object.keys(args)).toEqual([
+      'NODE_IMAGE',
+      'GIT_VERSION',
+      'TTYD_VERSION',
+      'PCTX_VERSION',
+      'PCTX_SHA256',
+      'UV_VERSION',
+      'UV_SHA256',
+      'REPOWISE_VERSION',
+    ]);
     expect(args['PCTX_SHA256']).toMatch(/^[0-9a-f]{64}$/);
+    expect(args['UV_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
     expect(rollout.holdBuilds(cfg, before, 'build', 'apt failed')).toEqual([`node ${pins.versions().builds.node}`]);
     expect(pins.builds(cfg).node).toBe('node:26.12.0-bookworm');

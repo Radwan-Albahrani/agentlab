@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ApiProvider } from '../../api/provider';
 import type { DocketArchivedBoard } from '../../api/types';
 import { AskProvider } from '../../ds';
+import { Toasts } from '../../ds/chrome';
 import { deleteLines, namesBoard } from '../../lib/docket';
 import { FeedbackBridge } from '../../shell/feedback';
 import { ArchivedBoards, DeleteBoard } from './BoardEnds';
@@ -43,6 +44,7 @@ function show(page: React.ReactNode) {
             </Routes>
             <Where />
           </MemoryRouter>
+          <Toasts />
         </FeedbackBridge>
       </AskProvider>
     </ApiProvider>,
@@ -167,5 +169,7 @@ describe('archived boards', () => {
     await waitFor(() => {
       expect(posted).toEqual([{ path: '/api/docket/delete-board', body: { board: 'b1', confirm: 'Engineering' } }]);
     });
+    // its toast, shown by the hub's toaster (an earlier test's may still be up beside it)
+    await expect(screen.findAllByText('Done.')).resolves.not.toHaveLength(0);
   });
 });

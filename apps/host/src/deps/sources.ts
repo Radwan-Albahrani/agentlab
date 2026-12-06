@@ -12,6 +12,7 @@ import {
   npmVersions,
   parseImage,
   pick,
+  pypiVersions,
   registryDigest,
   shapeOf,
   tagFor,
@@ -38,6 +39,7 @@ export const IMAGE_FEEDS: Record<string, string> = {
   valkey: 'valkey-io/valkey',
 };
 export const PCTX_ASSET = 'pctx-x86_64-unknown-linux-gnu.tar.gz';
+export const UV_ASSET = 'uv-x86_64-unknown-linux-gnu.tar.gz';
 
 // The newest version of an npm package past `current` and older than the grace period, or undefined.
 export async function npmCandidate(
@@ -88,7 +90,8 @@ export async function imageCandidate(
   return undefined;
 }
 
-// The newest version of one of the agent image's build pins past `current` (pctx with its archive's checksum).
+// The newest version of one of the agent image's build pins past `current` (pctx and uv with their archive's checksum,
+// repowise from PyPI).
 export async function buildCandidate(
   src: Sources,
   name: string,
@@ -103,5 +106,11 @@ export async function buildCandidate(
     const got = pick(await githubReleases(src, 'portofcontext/pctx', { asset: PCTX_ASSET }), version, now);
     return got?.digest ? `${got.version}@${got.digest}` : undefined;
   }
+  if (name === 'uv') {
+    const [version = ''] = current.split('@');
+    const got = pick(await githubReleases(src, 'astral-sh/uv', { asset: UV_ASSET }), version, now);
+    return got?.digest ? `${got.version}@${got.digest}` : undefined;
+  }
+  if (name === 'repowise') return pick(await pypiVersions(src, 'repowise'), current, now)?.version;
   return undefined;
 }

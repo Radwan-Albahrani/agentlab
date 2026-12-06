@@ -16,7 +16,20 @@ import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import * as mentions from './docket/mentions.ts';
 import * as pipeline from './docket/pipeline.ts';
 import { realWorkspace, type Workspace } from './docket/repos.ts';
-import { AGENT, DOCKET, docketReport, mentionRun, pipelineStall, pipelineStep, release, resume } from './queue.ts';
+import { due, enqueue, runIndex } from './codeindex-job.ts';
+import {
+  AGENT,
+  CODE_INDEX,
+  codeIndex,
+  codeIndexNightly,
+  DOCKET,
+  docketReport,
+  mentionRun,
+  pipelineStall,
+  pipelineStep,
+  release,
+  resume,
+} from './queue.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
 
@@ -28,6 +41,7 @@ export interface Agent {
   link: DocketLink;
   agentQueue: Queue;
   docketQueue: Queue;
+  indexQueue: Queue;
   pipeline: pipeline.PipelineDeps;
   mentions: mentions.MentionDeps;
 }
@@ -54,6 +68,7 @@ export async function tellCompanions(
 export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, chats: Chats = realChats(ctx)): Agent {
   const agentQueue = queueOf(AGENT, connection);
   const docketQueue = queueOf(DOCKET, connection);
+  const indexQueue = queueOf(CODE_INDEX, connection);
   const grants = new Grants(db);
   const workspace = workspaceOf(ctx);
   const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client, workspace));
@@ -131,6 +146,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     link,
     agentQueue,
     docketQueue,
+    indexQueue,
     pipeline: pipe,
     mentions: ment,
   };
@@ -247,7 +263,19 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
     connection,
     { concurrency: 16 },
   );
-  for (const w of [agentWorker, docketWorker]) {
+  // one index at a time: each takes minutes of CPU and up to ~1.2 GB
+  const indexWorker = workerOf(
+    CODE_INDEX,
+    [
+      handle(codeIndex, (data, job, cancelled) => runIndex(ctx, data, job, cancelled)),
+      handle(codeIndexNightly, async () => {
+        await enqueue(a.indexQueue, await due(ctx, true));
+      }),
+    ],
+    connection,
+    { concurrency: 1 },
+  );
+  for (const w of [agentWorker, docketWorker, indexWorker]) {
     w.on('failed', (job, error) => {
       ctx.log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed (try ${job?.attemptsMade ?? 0}):`, error.message);
     });
@@ -255,7 +283,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
       ctx.log.error('queue worker:', error);
     });
   }
-  return [agentWorker, docketWorker];
+  return [agentWorker, docketWorker, indexWorker];
 }
 
 export function rolesOf(ctx: Ctx): pipeline.Roles {

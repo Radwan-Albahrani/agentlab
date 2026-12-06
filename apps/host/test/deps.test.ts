@@ -48,12 +48,16 @@ interface Release {
   assets?: { name: string; digest: string }[];
 }
 
-// Feeds answering from tables: npm packuments' `time`, GitHub releases per repo, and image registries that know the
-// `repo:tag`s listed (each behind an anonymous-token challenge, as Docker Hub and GHCR are).
+// A PyPI release's files: when each was uploaded and whether it was yanked.
+type PypiFiles = { upload_time_iso_8601: string; yanked: boolean }[];
+
+// Feeds answering from tables: npm packuments' `time`, GitHub releases per repo, image registries that know the
+// `repo:tag`s listed (each behind an anonymous-token challenge, as Docker Hub and GHCR are), and PyPI projects.
 function sources(
   npm: Record<string, Record<string, string>>,
   releases: Record<string, Release[]> = {},
   tags: string[] = [],
+  pypi: Record<string, Record<string, PypiFiles>> = {},
 ): Sources {
   const json = (body: unknown, headers: Record<string, string> = {}): Response =>
     Response.json(body, { status: 200, headers });
@@ -61,12 +65,15 @@ function sources(
     npm: 'https://npm.test',
     github: 'https://gh.test',
     node: 'https://node.test',
+    pypi: 'https://pypi.test',
     fetch: (url, init) => {
       if (url.startsWith('https://npm.test/')) {
         const name = decodeURIComponent(url.slice('https://npm.test/'.length));
         const time = npm[name];
         return Promise.resolve(time ? json({ time }) : new Response('not found', { status: 404 }));
       }
+      const project = /^https:\/\/pypi\.test\/([^/]+)\/json$/.exec(url)?.[1] ?? '';
+      if (pypi[project]) return Promise.resolve(json({ releases: pypi[project] }));
       const repo = /^https:\/\/gh\.test\/repos\/([^/]+\/[^/]+)\/releases/.exec(url)?.[1];
       if (repo) {
         const list = (releases[repo] ?? []).map((r) => ({ prerelease: false, draft: false, assets: [], ...r }));
@@ -209,6 +216,37 @@ describe('images and build pins', () => {
     expect(await buildCandidate(src, 'pctx', `1.0.0@sha256:${'a'.repeat(64)}`, NOW)).toBe(
       `1.1.0@sha256:${'c'.repeat(64)}`,
     );
+  });
+
+  test('uv comes with its archive checksum, from the release', async () => {
+    const asset = (sum: string) => [{ name: 'uv-x86_64-unknown-linux-gnu.tar.gz', digest: `sha256:${sum.repeat(64)}` }];
+    const src = sources(
+      {},
+      {
+        'astral-sh/uv': [
+          { tag_name: '0.13.12', published_at: daysAgo(2), assets: asset('e') },
+          { tag_name: '0.13.11', published_at: daysAgo(9), assets: asset('d') },
+        ],
+      },
+    );
+    expect(await buildCandidate(src, 'uv', `0.13.10@sha256:${'a'.repeat(64)}`, NOW)).toBe(
+      `0.13.11@sha256:${'d'.repeat(64)}`,
+    );
+  });
+
+  test('repowise: the newest PyPI release past the grace, never a yanked or pre-release one', async () => {
+    const file = (days: number, yanked = false) => [{ upload_time_iso_8601: daysAgo(days), yanked }];
+    const src = sources({}, {}, [], {
+      repowise: {
+        '0.62.0': file(14),
+        '0.63.0': file(10, true),
+        '0.63.1': file(9),
+        '0.64.0rc1': file(8),
+        '0.64.0': file(3),
+      },
+    });
+    expect(await buildCandidate(src, 'repowise', '0.62.0', NOW)).toBe('0.63.1');
+    expect(await buildCandidate(src, 'repowise', '0.63.1', NOW)).toBeUndefined();
   });
 });
 

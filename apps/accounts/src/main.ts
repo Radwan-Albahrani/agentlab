@@ -3,6 +3,8 @@
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { agentOf, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
+import * as codeindex from './codeindex.ts';
+import { indexLoop, scheduleNightly } from './codeindex-job.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import { realCtx, type Ctx } from './ctx.ts';
@@ -15,11 +17,12 @@ import { PORT } from '@agentlab/contracts/accounts';
 import { server } from './server.ts';
 import { FLOWS } from './signin.ts';
 
-// Both rewrite Codex's config, so one after the other.
+// Each rewrites Codex's config, so one after the other.
 async function setupTools(ctx: Ctx): Promise<void> {
   await connectors.migrate(ctx);
   const why = await register(ctx);
   if (why) ctx.log.warn(why);
+  await codeindex.follow(ctx);
 }
 
 async function accounts(ctx: Ctx): Promise<void> {
@@ -30,7 +33,7 @@ async function accounts(ctx: Ctx): Promise<void> {
   await resumer.carryOverCancelled(agent.agentQueue); // nudges cancelled before every job had a cancel stay cancelled
   ensureKey(ctx);
   const running = workers(agent, queue);
-  for (const q of [agent.agentQueue, agent.docketQueue]) {
+  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue]) {
     const ids = await recoverStalled(q); // their steps follow their checkpoints: the same chats go on
     if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
@@ -42,11 +45,13 @@ async function accounts(ctx: Ctx): Promise<void> {
   process.on('SIGINT', () => void stop());
   scanLoop(agent); // chats a usage limit stopped go on after the reset
   reposLoop(agent); // the workspace's repositories, for the board settings' Repository menu
+  indexLoop(ctx, agent.indexQueue); // the T3 projects' repositories indexed, and updated after chat turns change them
   const background = (label: string, work: Promise<unknown>) => {
     work.catch((error: unknown) => {
       ctx.log.error(`${label} failed:`, error);
     });
   };
+  background('scheduling the nightly code index update', scheduleNightly(agent.indexQueue));
   background('setting up the MCP tools', setupTools(ctx));
   background('the account pool sync', pool.sync(ctx));
   background('code mode', codemode.follow(ctx));

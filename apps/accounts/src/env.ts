@@ -47,7 +47,7 @@ export interface Paths {
   bridgeKeys: string; // each companion's own key, <name>.key
   docketLinkKey: string;
   docketMcpKey: string;
-  settings: string; // code_mode and the agent's own chats' Docket tools
+  settings: string; // code_mode, code_index and the agent's own chats' Docket tools
   companions: string;
   liveCompanions: string; // the host's list of this agent's companion bots
   bridgedSeed: string; // the host's list of the chats each bot started before bridged_threads, read once
@@ -74,6 +74,7 @@ export interface Paths {
   oldDocketSettings: string;
   oldPersonas: string;
   codeMode: string;
+  codeIndex: string; // what the code index job last indexed in each repository
   throttleStatus: string;
   t3Update: string;
   tools: string; // the tools updater's state: versions, and the releases it held back
@@ -118,6 +119,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     oldDocketSettings: join(config, 'docket.json'),
     oldPersonas: join(config, 'docket-personas.json'),
     codeMode: join(config, 'code-mode'),
+    codeIndex: join(state, 'code-index.json'),
     throttleStatus: join(home, '.local', 'state', 'agent-throttle', 'status.json'),
     t3Update: join(config, 't3-update.json'),
     tools: join(config, 'tools.json'),

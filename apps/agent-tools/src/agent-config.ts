@@ -75,14 +75,25 @@ function raw(path: string): string | null {
   }
 }
 
-// Whether the owner turned code mode on (the Sign-ins page).
-export function codeMode(home: string): boolean {
+function setting(home: string, key: string): unknown {
   try {
     const settings: unknown = JSON.parse(read(join(home, SETTINGS)) || '{}');
-    return typeof settings === 'object' && settings !== null && 'code_mode' in settings && settings.code_mode === true;
+    return typeof settings === 'object' && settings !== null && key in settings
+      ? (settings as Record<string, unknown>)[key]
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+// Whether the owner turned code mode on (the Sign-ins page).
+export function codeMode(home: string): boolean {
+  return setting(home, 'code_mode') === true;
+}
+
+// Whether the code index is on: unless the owner turned it off (the Sign-ins page).
+export function codeIndex(home: string): boolean {
+  return setting(home, 'code_index') !== false;
 }
 
 export interface NotesOptions {
@@ -101,6 +112,7 @@ export function writeNotes(agent: string, home: string, opts: NotesOptions = {})
     android: opts.android ?? false,
     companions: companions.length > 0,
     'code-mode': codeMode(home),
+    'code-index': codeIndex(home),
   });
   const own = read(join(home, '.config', 'agent', 'notes.md')).trim(); // the owner's: their tools, their rules
   if (own) text += `\n\n## From your owner\n\n${own}`;

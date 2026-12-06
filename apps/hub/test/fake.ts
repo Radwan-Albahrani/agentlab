@@ -340,6 +340,11 @@ export class Upstream {
       env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
       browserUp: agent === 'admin',
       codeMode: false,
+      codeIndex: {
+        on: true,
+        detail: agent === 'admin' ? 'Indexing agentlab · 40%' : 'Indexed: agentlab, liquid-glass-ui',
+        skipped: agent === 'admin' ? [] : [{ name: 'django', why: '7,105 files, over the 3,000-file limit' }],
+      },
     };
   }
 
