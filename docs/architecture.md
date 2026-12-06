@@ -665,6 +665,9 @@ minutes on a first start.
   `releases/held`, and the launcher doesn't build it again until the commit or the dependency overlay moves on.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
+- Its output is a line per step with a short result and a closing summary (`rollback armed` only when a last good
+  release was there to go back to); the running step has a spinner in a terminal. Warnings and failures print in
+  full; the details go to `<data>/state/update.log`, or to the terminal with `--verbose` (or `AGENTLAB_VERBOSE=1`).
 
 ### Linux and VM hosts
 
@@ -770,8 +773,11 @@ Two layers, both of which never cut off a running T3 turn by default:
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
   again. Config files a new version reads are agentctl's renders (`apply` writes them), so they change with the code
   that needs them.
-- **The agent image** is rebuilt by every `update` with its system packages (gh, Chrome, Docker, Debian's fixes)
-  fetched afresh once a week (`REFRESH`, the ISO week). The image before is kept as `agentlab/agent:previous`; when the
+- **Our images** carry what they were built from (`agentlab.source`: the release, i.e. commit and accepted overlay,
+  and the build arguments), so `update` builds only those that differ and, with nothing new, builds and deploys
+  nothing. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
+  (`REFRESH`, the ISO week, one of its build arguments). The agent image before is kept as `agentlab/agent:previous`
+  when a new one replaces it; when the
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
 - **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are decided
