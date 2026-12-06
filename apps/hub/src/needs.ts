@@ -7,6 +7,7 @@ import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';
 import { healthy, stackLabel, uptime } from './domains.ts';
 import { epoch, link, now, post, type Button } from './shapes.ts';
+import type { Reregister } from './notify/settings.ts';
 import type { Companion } from './store/companions.ts';
 import type { DocketNeeds } from './upstream/docket.ts';
 import type { Snapshot } from './upstream/host.ts';
@@ -515,6 +516,18 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   }
 }
 
+// The viewer's iPhone that Bark has no push token for: their pushes are held until they add the server again.
+function* phone(mark: Reregister | null): Generator<Need> {
+  if (!mark) return;
+  const why = 'Bark lost its push token. Allow notifications in Bark, then add this server again.';
+  const open = link('Notifications', '/notifications', 'arrow');
+  yield item('page.notifications', 'warn', 'bell', 'iPhone pushes on hold', why, [open], {
+    count: 1,
+    since: mark.at,
+    to: open.href,
+  });
+}
+
 export interface NeedSources {
   summaries: Map<string, Summary | null>;
   comps: Companion[];
@@ -522,6 +535,7 @@ export interface NeedSources {
   snapshot: Snapshot;
   docket: DocketNeeds | null;
   failed: FailedJobs;
+  phone: Reregister | null;
 }
 
 export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
@@ -538,6 +552,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...heldUpdates(s.snapshot),
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),
+    ...phone(s.phone),
   ];
   return all
     .filter(([about]) => shown(ctx, about))

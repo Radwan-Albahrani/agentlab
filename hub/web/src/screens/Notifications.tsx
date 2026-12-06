@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { canPush, installed, onIos, pushing, startPush, stopPush } from '../api/push';
 import { useNotifications } from '../api/queries';
 import type { AlertKind, Notifications as Data } from '../api/types';
-import { plural } from '../lib/format';
+import { exact, plural } from '../lib/format';
 import { useWide } from '../lib/useMedia';
 import {
   Button,
@@ -50,12 +50,14 @@ export default function Notifications() {
       width="readable"
       status={
         d?.configured && d.settings.deviceKey ? (
-          <Status tone={!d.barkUp ? 'bad' : d.settings.muted ? 'warn' : 'ok'}>
+          <Status tone={!d.barkUp ? 'bad' : d.settings.reregister || d.settings.muted ? 'warn' : 'ok'}>
             {!d.barkUp
               ? 'Push server down'
-              : d.settings.muted
-                ? 'Muted'
-                : `Watching ${d.watching} of ${plural(d.agents, 'agent')}`}
+              : d.settings.reregister
+                ? 'No push token'
+                : d.settings.muted
+                  ? 'Muted'
+                  : `Watching ${d.watching} of ${plural(d.agents, 'agent')}`}
           </Status>
         ) : undefined
       }
@@ -140,11 +142,21 @@ function Linked({ d }: { d: Data }) {
   const minutes = [...new Set([2, 5, 10, 15, 30, 60, s.minMinutes])].toSorted((a, b) => a - b);
   return (
     <>
-      <Group header="iPhone" footer={`Linked for ${d.person}: pings about your agents go to this phone only.`}>
+      <Group
+        header="iPhone"
+        footer={
+          s.reregister
+            ? `Open Bark, allow notifications, then add this server again and send a test. Pushes have been on hold since ${exact(s.reregister.at)}; they go again once a test arrives.`
+            : `Linked for ${d.person}: pings about your agents go to this phone only.`
+        }
+      >
         <Row
           icon={<GlyphTile icon={d.barkUp ? 'check' : 'alert'} tone={d.barkUp ? 'ok' : 'bad'} />}
           title={d.barkUp ? 'Push server running' : 'Push server not answering'}
         />
+        {s.reregister && (
+          <Row icon={<GlyphTile icon="alert" tone="warn" />} title="No push token" detail="Allow notifications in Bark" />
+        )}
         <SwitchRow
           icon={<GlyphTile icon="bell" />}
           title="Mute"

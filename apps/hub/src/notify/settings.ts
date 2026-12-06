@@ -16,6 +16,13 @@ export interface BarkSettings {
   enc_key: string;
   enc_iv: string;
   alerts: Record<AlertKind, boolean>; // an admin's homelab alerts, each kind on or off
+  reregister: Reregister | null; // Bark has no push token for the key: the phone must add the server again
+}
+
+// When Bark refused a push for want of the phone's push token, and what it said.
+export interface Reregister {
+  at: number;
+  reason: string;
 }
 
 export const ALERTS_ON: Readonly<Record<AlertKind, boolean>> = Object.fromEntries(
@@ -31,6 +38,7 @@ export const DEFAULTS: Readonly<BarkSettings> = {
   enc_key: '',
   enc_iv: '',
   alerts: ALERTS_ON,
+  reregister: null,
 };
 
 const ABC = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -61,6 +69,12 @@ export class PhoneSettings {
       this.save(person, s);
     }
     return s;
+  }
+
+  // Whether the person's linked phone must add the server again, read without making their settings file.
+  reregister(person: string): Reregister | null {
+    const kept = readObject(this.path(person)) as Partial<BarkSettings>;
+    return kept.device_key && kept.reregister ? kept.reregister : null;
   }
 
   save(person: string, s: BarkSettings): void {

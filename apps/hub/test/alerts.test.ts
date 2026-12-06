@@ -81,6 +81,15 @@ describe('the alert loop', () => {
     await later.round(now + 2);
     expect([...sent, ...more]).toEqual([]);
   });
+
+  test('a phone Bark has no push token for: nothing goes until it is fixed', async () => {
+    const reregister = { at: 1, reason: 'failed to get device token: device token invalid' };
+    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey', reregister });
+    const now = 10_000_000;
+    const [alerts, sent] = alertsWith([notice('a', now)]);
+    await alerts.round(now);
+    expect(sent).toEqual([]);
+  });
 });
 
 function said(a: Answer): unknown {

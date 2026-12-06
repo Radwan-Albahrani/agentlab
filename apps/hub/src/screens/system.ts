@@ -346,6 +346,7 @@ export async function notifications(v: View): Promise<Json> {
       muted: s.muted,
       encrypt: s.encrypt,
       encKey: s.enc_key,
+      reregister: s.device_key ? s.reregister : null, // Bark has no push token for this phone since then
     },
     alerts: v.ctx.viewer.admin ? s.alerts : null, // homelab alerts: admins only
     recent,

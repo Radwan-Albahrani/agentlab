@@ -7,13 +7,13 @@ import { mineCompanion, person, type Ctx } from './ctx.ts';
 import { containerNames } from './domains.ts';
 import { loadDisplay, setMode, setPresenting } from './display.ts';
 import type { Hub } from './hub.ts';
-import { ping } from './notify/bark.ts';
+import { ping, type Result } from './notify/bark.ts';
 import { Refusal } from './store/files.ts';
 import { APPS, checked, DMS, whatsappPerson } from './store/companions.ts';
 import type { HubAsk } from './upstream/asks.ts';
 import { NO_WATCHER } from './upstream/host.ts';
 import { HOLD_MS } from './queue.ts';
-import { text } from './shapes.ts';
+import { now, text } from './shapes.ts';
 
 type Json = Record<string, unknown>;
 
@@ -394,7 +394,7 @@ export async function notification(h: Hub, ctx: Ctx, act: string, b: Json): Prom
   if (!known.includes(act)) throw new Refusal('Unknown action.');
   if (!who) throw new Refusal('Sign in to set up notifications: they go to the phone of the person signed in.');
   const phones = h.phones;
-  const test = async (): Promise<[boolean, string]> => {
+  const test = async (): Promise<Result> => {
     const first = [...ctx.viewer.agents][0] ?? '';
     const url = first ? h.t3.newestChatLink(first) : '';
     const body = 'If you can read this, agent notifications work.';
@@ -450,17 +450,23 @@ export async function notification(h: Hub, ctx: Ctx, act: string, b: Json): Prom
       if (/^[0-9a-f]{64}$/.test(key)) {
         throw new Refusal("That is the phone's Apple push token. Paste the short key shown under the server in Bark.");
       }
-      if (!(await h.bark.registered(key))) {
+      const known = await h.bark.check(key);
+      if (known === 'unknown') {
         throw new Refusal(
           "This server doesn't know that key. Add the server in Bark first (step 2), then copy its key.",
         );
       }
-      phones.update(who, { device_key: key });
+      if (known === 'no-token') {
+        // linked all the same: the page then says what to fix, and a test push checks it
+        phones.update(who, { device_key: key, reregister: { at: now(), reason: 'device token invalid' } });
+        return 'iPhone linked, but Bark on it has no push token. Open Bark, allow notifications, then add this server again.';
+      }
+      phones.update(who, { device_key: key, reregister: null });
       const [ok, detail] = await test();
       return ok ? 'iPhone linked. A test push is on its way.' : `iPhone linked, but the test push failed: ${detail}`;
     }
     default:
-      phones.update(who, { device_key: '' });
+      phones.update(who, { device_key: '', reregister: null });
       return 'iPhone unlinked: nothing is sent until you link one again.';
   }
 }

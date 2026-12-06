@@ -11,7 +11,7 @@ import {
   owner,
   poolMb,
 } from '../cluster.ts';
-import { as, mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
+import { as, mine, mineCompanion, person, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import {
   AGENT_STACK,
   byDomain,
@@ -164,7 +164,9 @@ export async function overview(v: View): Promise<Json> {
   }
   if (shown(v.ctx, 'overview.needs')) {
     const [docket, failed] = await Promise.all([docketNeeds(v), failedJobs(v, comps)]);
-    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats: askingChats(v), snapshot, docket, failed });
+    const who = person(v.ctx);
+    const phone = who ? v.hub.phones.reregister(who) : null;
+    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats: askingChats(v), snapshot, docket, failed, phone });
     out['snoozed'] = v.hub.inbox.snoozed(v.ctx.viewer.email); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);
