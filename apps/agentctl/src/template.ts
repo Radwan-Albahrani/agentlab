@@ -111,10 +111,15 @@ export function prebuild(dst: string): void {
   if (rc) throw new Error(`the companion template's bun.lock: ${out.trim().slice(-300)}`);
 }
 
-// apps/companion at the root, the packages it imports under packages/, one workspace with the repo's install settings.
+// The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
+const TEST_GUARD = ['scripts/test-guard.ts', 'scripts/test-watch.ts'];
+
+// apps/companion at the root, the packages it imports under packages/, one workspace with the repo's install and test
+// settings.
 function assemble(dst: string): void {
   copyTree(APP, dst);
   cpSync(join(REPO, 'bunfig.toml'), join(dst, 'bunfig.toml'));
+  for (const f of TEST_GUARD) cpSync(join(REPO, f), join(dst, f));
   for (const dir of workspaceDeps(join(APP, 'package.json')))
     copyTree(join(REPO, 'packages', dir), join(dst, 'packages', dir));
   const manifest = join(dst, 'package.json');
