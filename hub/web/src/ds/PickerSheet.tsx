@@ -2,6 +2,8 @@ import * as stylex from '@stylexjs/stylex';
 import { Button, Group, Icon, Row, SearchField, Sheet, SheetContent, SheetTitle } from 'liquid-glass-ui-sdk';
 import { colors, font, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { useDeferredValue, useEffect, useState, type ReactNode } from 'react';
+import { useWide } from '../lib/useMedia';
+import { DeskDialog } from './DeskDialog';
 import { PersonMark } from './marks';
 import { check, press } from './targets';
 
@@ -76,6 +78,7 @@ export function PickerSheet({
   /** What was typed can be made: a new label. */
   onCreate?: (name: string) => void;
 }) {
+  const wide = useWide();
   const [query, setQuery] = useState('');
   const words = useDeferredValue(query.trim().toLowerCase());
   const multi = values !== undefined;
@@ -134,6 +137,85 @@ export function PickerSheet({
   const shown = found.slice(0, SHOWN);
   const groups = [...new Set(shown.map((i) => i.group ?? ''))];
   const making = !!onCreate && !!words && !exact;
+  const list = (
+    <>
+      <SearchField
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={query}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onChange={(e) => {
+          setQuery(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          // Enter picks the first match, or makes what was typed
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          const first = found[0];
+          if (first) pick(first.value);
+          else if (making) create();
+        }}
+      />
+      {(none && !words) || shown.length
+        ? (groups.length ? groups : ['']).map((g, n) => (
+            <Group key={g || 'all'} header={g || undefined}>
+              {n === 0 && none && !words && (
+                <Row
+                  title={none}
+                  trailing={!value ? <Icon name="check" {...stylex.props(styles.tick)} /> : undefined}
+                  render={press(() => {
+                    pick('');
+                  })}
+                />
+              )}
+              {shown.filter((i) => (i.group ?? '') === g).map(row)}
+            </Group>
+          ))
+        : null}
+      {((free && words && !exact) || making || !found.length || found.length > SHOWN) && (
+        <Group>
+          {free && words && !exact && (
+            <Row
+              icon={<Icon name="plus" />}
+              title={`${free} “${query.trim()}”`}
+              variant="action"
+              render={press(() => {
+                pick(query.trim().replace(/^@/, ''));
+              })}
+            />
+          )}
+          {making && (
+            <Row icon={<Icon name="plus" />} title={`Create “${query.trim()}”`} variant="action" render={press(create)} />
+          )}
+          {!found.length && !(free && words) && !making && <Row title={empty} disabled />}
+          {found.length > SHOWN && <Row title={`${found.length - SHOWN} more: type to narrow`} disabled />}
+        </Group>
+      )}
+    </>
+  );
+  if (wide)
+    return (
+      <DeskDialog
+        open={open}
+        onOpenChange={(o) => {
+          if (o) onOpenChange(true);
+          else close();
+        }}
+        title={title}
+        width="sm"
+        initialFocus="input"
+        foot={
+          multi && (
+            <Button variant="filled" onClick={close}>
+              Done
+            </Button>
+          )
+        }
+      >
+        {list}
+      </DeskDialog>
+    );
   return (
     <Sheet
       open={open}
@@ -151,59 +233,7 @@ export function PickerSheet({
               {multi ? 'Done' : 'Cancel'}
             </Button>
           </div>
-          <SearchField
-            aria-label={placeholder}
-            placeholder={placeholder}
-            value={query}
-            autoCapitalize="off"
-            autoCorrect="off"
-            onChange={(e) => {
-              setQuery(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              // Enter picks the first match, or makes what was typed
-              if (e.key !== 'Enter') return;
-              e.preventDefault();
-              const first = found[0];
-              if (first) pick(first.value);
-              else if (making) create();
-            }}
-          />
-          {(none && !words) || shown.length
-            ? (groups.length ? groups : ['']).map((g, n) => (
-                <Group key={g || 'all'} header={g || undefined}>
-                  {n === 0 && none && !words && (
-                    <Row
-                      title={none}
-                      trailing={!value ? <Icon name="check" {...stylex.props(styles.tick)} /> : undefined}
-                      render={press(() => {
-                        pick('');
-                      })}
-                    />
-                  )}
-                  {shown.filter((i) => (i.group ?? '') === g).map(row)}
-                </Group>
-              ))
-            : null}
-          {((free && words && !exact) || making || !found.length || found.length > SHOWN) && (
-            <Group>
-              {free && words && !exact && (
-                <Row
-                  icon={<Icon name="plus" />}
-                  title={`${free} “${query.trim()}”`}
-                  variant="action"
-                  render={press(() => {
-                    pick(query.trim().replace(/^@/, ''));
-                  })}
-                />
-              )}
-              {making && (
-                <Row icon={<Icon name="plus" />} title={`Create “${query.trim()}”`} variant="action" render={press(create)} />
-              )}
-              {!found.length && !(free && words) && !making && <Row title={empty} disabled />}
-              {found.length > SHOWN && <Row title={`${found.length - SHOWN} more: type to narrow`} disabled />}
-            </Group>
-          )}
+          {list}
         </div>
       </SheetContent>
     </Sheet>
