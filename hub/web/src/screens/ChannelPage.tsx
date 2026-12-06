@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useChannels } from '../api/queries';
 import type { ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '../api/types';
@@ -29,7 +29,13 @@ const BACK = { label: 'Channels', to: '/channels' };
 function NameRow({ c }: { c: MyChannel }) {
   const act = useAct();
   const [text, setText] = useState(c.label);
+  // Escape puts the name back and leaves the field; its blur must not save what was typed
+  const kept = useRef(false);
   const save = () => {
+    if (kept.current) {
+      kept.current = false;
+      return;
+    }
     const label = text.trim();
     if (!label || label === c.label) {
       setText(c.label);
@@ -55,6 +61,7 @@ function NameRow({ c }: { c: MyChannel }) {
             if (e.key === 'Enter') e.currentTarget.blur();
             if (e.key === 'Escape') {
               setText(c.label);
+              kept.current = true;
               e.currentTarget.blur();
             }
           }}

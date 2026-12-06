@@ -253,7 +253,8 @@ async function ready(page) {
 }
 
 async function center(page, sel) {
-  const box = await page.locator(sel).first().boundingBox();
+  // the one on screen: a layout can keep a hidden twin (the desktop bar's button) in the page
+  const box = await page.locator(sel).filter({ visible: true }).first().boundingBox();
   if (!box) throw new Error(`no box for ${sel}`);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }

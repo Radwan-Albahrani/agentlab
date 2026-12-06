@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 // polls, no filter over the whole page, and a scroll that keeps up on a slowed phone. Ceilings sit well clear of
 // today's numbers (agents share the machine) and well under what each regression looked like.
 
-const COMPANION = '/agents/admin/scout';
+const COMPANION = '/companions/scout';
 // layout reads a scroll frame may make: about 45 now, 1,600 before the glass measured text a line at a time
 const READS = 300;
 const IPHONE =

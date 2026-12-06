@@ -2,6 +2,7 @@
 header,
 header *,
 nav[aria-label='Places'],
+[data-live-pin],
 #root > div[aria-hidden] {
   visibility: hidden !important;
 }

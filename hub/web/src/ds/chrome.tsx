@@ -129,7 +129,7 @@ export interface Place {
   icon: string;
   to: string;
   badge?: number;
-  /** The perf harness's hook (e2e/next-perf): 'tab' unless said. */
+  /** The perf harness's hook (e2e/phone-perf): 'tab' unless said. */
   perf?: string;
 }
 

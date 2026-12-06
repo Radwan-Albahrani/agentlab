@@ -72,7 +72,7 @@ export function BoardSwitch({
       value: b.key,
       label: b.name,
       icon: <Icon name={b.kind === 'private' ? 'lock' : 'board'} />,
-      hint: plural(b.counts.open, 'open'),
+      hint: plural(b.counts.open, 'open issue'),
       keywords: [b.key],
       group: b.kind === 'private' ? 'Private' : 'Team',
     })),

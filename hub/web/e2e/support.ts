@@ -75,7 +75,8 @@ export async function openSearch(page: Page) {
 }
 
 /** A list (a Group) by its header. */
-export const group = (page: Page, name: string | RegExp) => page.getByRole('main').getByRole('list', { name });
+export const group = (page: Page, name: string | RegExp) =>
+  page.getByRole('main').getByRole('list', { name, exact: typeof name === 'string' });
 
 /** The toast that says `text`. */
 export const toast = (page: Page, text: string | RegExp) => page.locator('[data-slot="toast"]').filter({ hasText: text });

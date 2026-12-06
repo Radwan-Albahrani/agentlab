@@ -1,23 +1,22 @@
 # The hub's design system
 
-The new hub (`/next`) is built only from this system. Read this before you touch `src/next/`. The living gallery is
-`/next/design` (source: `src/next/screens/Design.tsx`); the kit's own rules are `DESIGN.md` in liquid-glass-ui
-(`node_modules/liquid-glass-ui-sdk/DESIGN.md`). The classic hub (`src/screens`, `src/ui`) keeps its own rules in
-`AGENTS.md` until it is retired.
+The hub is built only from this system. Read this before you touch `src/`. The living gallery is `/design` (source:
+`src/screens/Design.tsx`); the kit's own rules are `DESIGN.md` in liquid-glass-ui
+(`node_modules/liquid-glass-ui-sdk/DESIGN.md`).
 
 ## Where each piece lives
 
-| Layer              | Where                                  | What                                                                                                                                                                                                                                            |
-| ------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Foundations        | kit `src/tokens/tokens.stylex.ts`      | colour roles, glass, space, radius, type, motion, layers, media, sizes                                                                                                                                                                          |
-| Hub palette        | `src/next/ds/theme.ts`                 | the kit's colour roles filled with the hub's values (light, dark, Increase Contrast); agent hues, chat app colours                                                                                                                              |
-| Generic components | kit `src/components/`                  | Group, GroupHeader, Footnote, Row, SwitchRow, SwipeRow, Tile, Avatar, Status, Count, ChipGroup, SegmentedControl, Button, Sheet, Toaster, EmptyState, Skeleton, CommandPalette, TabBar, TopBar, KeyboardToolbar, SplitView, Menu, ConfirmDialog |
-| Hub patterns       | `src/next/ds/`                         | Screen and chrome (bars, tabs, sidebar), DecisionCard, LiveCard, QuickActions, ChipMenu, FormSheet, fields, marks (agent, person, app), layout (Stack, Inline, Text, Mono, Kbd), feedback (`say`), targets (`page`, `link`, `press`)            |
-| Screens            | `src/next/screens/`, `src/next/shell/` | compose `../ds` only: no StyleX, no kit imports, no classic `ui/`                                                                                                                                                                               |
+| Layer              | Where                             | What                                                                                                                                                                                                                                            |
+| ------------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foundations        | kit `src/tokens/tokens.stylex.ts` | colour roles, glass, space, radius, type, motion, layers, media, sizes                                                                                                                                                                          |
+| Hub palette        | `src/ds/theme.ts`                 | the kit's colour roles filled with the hub's values (light, dark, Increase Contrast); agent hues, chat app colours                                                                                                                              |
+| Generic components | kit `src/components/`             | Group, GroupHeader, Footnote, Row, SwitchRow, SwipeRow, Tile, Avatar, Status, Count, ChipGroup, SegmentedControl, Button, Sheet, Toaster, EmptyState, Skeleton, CommandPalette, TabBar, TopBar, KeyboardToolbar, SplitView, Menu, ConfirmDialog |
+| Hub patterns       | `src/ds/`                         | Screen and chrome (bars, tabs, sidebar), DecisionCard, LiveCard, QuickActions, ChipMenu, FormSheet, fields, marks (agent, person, app), layout (Stack, Inline, Text, Mono, Kbd), feedback (`say`), targets (`page`, `link`, `press`)            |
+| Screens            | `src/screens/`, `src/shell/`      | compose `../ds` only: no StyleX, no kit imports, no React Query                                                                                                                                                                                 |
 
 **Kit or hub?** A part goes in the kit when any app could use it unchanged and it names nothing of the hub (a row, a
-sheet, a palette, a swipe). It stays in `next/ds` when it knows hub words or data: decisions, runs, agents,
-companions, chat apps. `next/ds/index.ts` is the one door: screens import from `../ds`, nothing else.
+sheet, a palette, a swipe). It stays in `src/ds` when it knows hub words or data: decisions, runs, agents,
+companions, chat apps. `ds/index.ts` is the one door: screens import from `../ds`, nothing else.
 
 ## Foundations
 
@@ -55,18 +54,23 @@ variant`. Phone sizes are iOS's; desktop is denser. Mono (`<Mono>`) is for ident
   kept on screen. Keyboard open: the tab bar leaves, the field's sheet rides above the keyboard with a
   `KeyboardToolbar`.
 - **Optimistic, with undo.** A change shows at once and says so in a toast with Undo (`say(text, { undo })`); a failure
-  puts it back and says why.
+  puts it back and says why. A toast has one action: Undo when the change can be undone, otherwise the next step
+  ("Open").
+- **A closing sheet never eats a tap.** The moment a sheet, dialog or palette starts closing, a tap anywhere reaches the
+  page (the kit's `backdrop.dim`); `e2e/shell.spec.ts` checks it in Chromium and WebKit.
 - **Copy.** Plain words, sentence case, no jargon or internal names. Say what happened ("Moved to Done"), not that
   something succeeded. Buttons are verbs ("Send", "Decline", "Change…"); an ellipsis means more input follows.
 
 ## What enforces it
 
-- `bun run lint` (`.oxlintrc.json` overrides): screens and the shell import neither the kit, `@ui-sdk/*`, StyleX,
-  React Query nor the classic `ui/`; `next/ds` imports no screens, no shell and no API hooks.
-- `src/test/architecture.test.ts` ("the new hub's design system"): no inline styles, class names, px, font sizes or
-  families in screens; no raw colour outside `theme.ts`; no `<label>` or bare `<Switch>` and no control right after a
-  label; at most one filled button per screen; `<Mono>` only around identifiers; motion only in `next/ds`.
-- `src/next/ds/theme.test.ts`: every text role reaches 4.5:1 on every surface in light, dark and Increase Contrast;
+- `bun run lint` (`.oxlintrc.json` overrides): screens and the shell import neither the kit, `@ui-sdk/*`, StyleX nor
+  React Query; `ds/` imports no screens, no shell and no API hooks; `lib/` and `api/` import no UI.
+- `src/test/architecture.test.ts` ("the design system"): no inline styles, class names, px, font sizes or families in
+  screens; no raw colour outside `theme.ts`; no `<label>` or bare `<Switch>` and no control right after a label; at
+  most one filled button per screen; `<Mono>` only around identifiers; motion only in `ds/`; every `ds/` export used.
+- `src/ds/theme.test.ts`: every text role reaches 4.5:1 on every surface in light, dark and Increase Contrast;
   Increase Contrast is always stronger.
-- `e2e/next-design.spec.ts`: screenshots of `/next/design` at 390 and 1440, light and dark, compared on every run.
-- `e2e/next-perf/`: frame times, long tasks, tap latency, glass count and first-route size, before and after.
+- `e2e/design.spec.ts`: screenshots of `/design` at 390 and 1440, light and dark, compared on every run.
+- `e2e/<area>.spec.ts` (needs, docket, agents, companion, channels, system, shell, screens): every screen's flows, on
+  a phone and a desktop, Chromium and (`@webkit`, `@keyboard`) WebKit.
+- `e2e/phone-perf/`: frame times, long tasks, tap latency, glass count and first-route size, before and after.

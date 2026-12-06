@@ -23,8 +23,8 @@ export default defineConfig({
   projects: [
     { name: 'phone-dark', use: { ...phone, colorScheme: 'dark' }, grep: /@phone/ },
     { name: 'phone-light', use: { ...phone, colorScheme: 'light' }, grep: /@phone/, grepInvert: oneTheme },
-    // iOS's engine for what the keyboard moves: the sheets, their docks and the chrome that steps aside
-    { name: 'phone-webkit', use: { ...phone, browserName: 'webkit', colorScheme: 'light' }, grep: /@keyboard/ },
+    // iOS's engine for what the keyboard moves (the sheets, their docks, the chrome that steps aside) and for taps
+    { name: 'phone-webkit', use: { ...phone, browserName: 'webkit', colorScheme: 'light' }, grep: /@keyboard|@webkit/ },
     { name: 'dark', use: { ...desktop, colorScheme: 'dark' }, grepInvert: /@phone/ },
     { name: 'light', use: { ...desktop, colorScheme: 'light' }, grepInvert: [/@phone/, ...oneTheme] },
   ],

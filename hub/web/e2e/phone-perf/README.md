@@ -13,17 +13,18 @@ mkdir -p /tmp/pw && cd /tmp/pw && echo '{"type":"module","dependencies":{"playwr
   && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install
 sudo systemd-run --quiet --wait --collect --pipe -p MemoryMax=3G -p MemorySwapMax=0 -p RuntimeMaxSec=1800 \
   -E PATH=$(dirname $(which bun)):/usr/bin:/bin -E HOME=$HOME -E PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright \
-  --working-directory=/tmp/pw $(which bun) <repo>/hub/web/e2e/next-perf/measure.mjs \
-  --base http://127.0.0.1:7989 --config <repo>/hub/web/e2e/next-perf/next-config.json --out /tmp/pw/after-next \
-  [--dist <built dist folder>] [--runs 3] [--load-runs 3] [--browsers chromium,webkit] [--parts gestures,load] [--routes /next,/next/docket]
+  --working-directory=/tmp/pw $(which bun) <repo>/hub/web/e2e/phone-perf/measure.mjs \
+  --base http://127.0.0.1:7989 --config <repo>/hub/web/e2e/phone-perf/hub-config.json --out /tmp/pw/after \
+  [--dist <built dist folder>] [--runs 3] [--load-runs 3] [--browsers chromium,webkit] [--parts gestures,load] [--routes /,/docket]
 ```
 
 It writes `<out>.json` (every run) and `<out>.md` (medians). Node 18 is too old for Playwright; use Bun.
 
-Configs: `classic-config.json` (today's hub) and `next-config.json`, which expects these hooks in the new UI:
+Configs: `classic-config.json` (the classic hub, built from before it was replaced) and `hub-config.json`, which
+expects these hooks in the hub:
 `[data-perf=tab]` tab bar items, `[data-perf=open-sheet]` / `[data-perf=sheet]` / `[data-perf=close-sheet]`,
 `[data-perf=tap-target]` (tapped while the sheet closes; its effect counts once it gets `aria-selected=true` or
-`data-selected`, or the URL becomes `/next/agents`) and `[data-perf=list]` (the scroller; use `"window"` if the page
+`data-selected`, or the URL becomes `/agents`) and `[data-perf=list]` (the scroller; use `"window"` if the page
 itself scrolls). Gesture types: `sheet`, `tabs`, `scroll`, `tap` (`during`: `close` or `open`, `delayMs`, `effect`:
 any of `{url}`, `{selected:true}`, `{visible:sel}`, `{gone:sel}`). `close` is `{selector}` or `{key:"Escape"}`.
 Scroll-edge blur bands are found as backdrop-filter children of a fixed `aria-hidden` parent; set `"scrollEdge"` to a

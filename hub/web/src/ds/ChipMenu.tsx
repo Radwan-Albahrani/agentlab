@@ -33,7 +33,7 @@ export function ChipMenu<V extends string>({
           }}
         >
           {options.map((o) => (
-            <MenuRadioItem key={o.value} value={o.value}>
+            <MenuRadioItem key={o.value} value={o.value} closeOnSelect>
               {o.label}
             </MenuRadioItem>
           ))}

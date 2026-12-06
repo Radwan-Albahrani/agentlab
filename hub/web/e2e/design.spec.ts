@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// The design system's gallery (/next/design, DESIGN.md) as pictures: a change to any token or part shows up here.
+// The design system's gallery (/design, DESIGN.md) as pictures: a change to any token or part shows up here.
 // The clock stands still and motion is off, so a picture changes only when the design does.
 
 const SHOT = {
   animations: 'disabled',
   maxDiffPixelRatio: 0.01,
-  stylePath: new URL('next-design.css', import.meta.url).pathname,
+  stylePath: new URL('design.css', import.meta.url).pathname,
 } as const;
 
 async function gallery(page: Page) {
@@ -14,7 +14,7 @@ async function gallery(page: Page) {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.clock.install({ time: new Date('2026-06-01T09:00:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/next/design');
+  await page.goto('/design');
   await expect(page.getByRole('heading', { name: 'Design system', level: 1 })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   return errors;

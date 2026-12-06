@@ -601,6 +601,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
         if (a.kind === 'merge' && yes)
           undoable(`Merging ${card.pr ? `#${card.pr.number}` : card.title}`, Date.now() + 6000, async () => {
             const r = await act('undo', { issue: card.id }, { quiet: true, rethrow: true });
+            setState('waiting'); // the merge waits on them again
             return r?.message ?? 'Undone: nothing was merged.';
           });
       },

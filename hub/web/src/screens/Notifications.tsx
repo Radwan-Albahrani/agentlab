@@ -255,7 +255,7 @@ function Linking({ d }: { d: Data }) {
     <>
       <Group
         header="Link your iPhone"
-        footer={`It pings you when one of your ${plural(d.agents, 'agent')} asks something or finishes a longer chat. Only your agents, only your phone.`}
+        footer="It pings you when one of your agents asks something or finishes a longer chat. Only your agents, only your phone."
       >
         {!d.barkUp && (
           <Row

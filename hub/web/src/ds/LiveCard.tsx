@@ -189,7 +189,7 @@ const pin = stylex.create({
  * more run. */
 export function LivePin({ live, more, away }: { live: LiveCardProps & { to: string }; more: number; away?: boolean }) {
   return (
-    <div {...stylex.props(pin.dock, away && pin.away)}>
+    <div data-live-pin {...stylex.props(pin.dock, away && pin.away)}>
       <Link to={live.to} {...stylex.props(pin.pill)}>
         {live.mark}
         <span {...stylex.props(pin.text)}>
