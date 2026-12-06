@@ -79,6 +79,24 @@ describe('pairing', () => {
     expect(JSON.stringify(await pairing.pair(ctx, 'browser', '', 'homebox'))).toContain('https://agents.example.com/');
   });
 
+  test('on a tailnet, a link on the tailnet address or short name uses the MagicDNS name, so the app says Tailscale', async () => {
+    const ctx = t3();
+    ctx.sh.replies.set('t3 auth pairing create', made());
+    Object.assign(ctx.env, { published: 't3=7101', authMode: 'tailscale', domain: 'homebox.tailnet.ts.net' });
+    for (const host of ['100.100.1.2', 'homebox', 'HomeBox']) {
+      expect(await pairing.pair(ctx, 'app', 'phone', host)).toMatchObject({
+        url: 'http://homebox.tailnet.ts.net:7101/pair#token=tok123',
+      });
+    }
+    for (const host of ['192.168.1.20', '100.128.0.1', 'otherbox']) {
+      expect(JSON.stringify(await pairing.pair(ctx, 'app', 'phone', host))).toContain(`http://${host}:7101/`);
+    }
+    ctx.env.authMode = 'none';
+    expect(JSON.stringify(await pairing.pair(ctx, 'app', 'phone', '100.100.1.2'))).toContain(
+      'http://100.100.1.2:7101/',
+    );
+  });
+
   test('T3 failing to make a link says so', async () => {
     const ctx = t3();
     ctx.sh.replies.set('t3 auth pairing create', { code: 1, out: 'unknown' });
