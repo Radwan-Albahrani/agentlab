@@ -671,6 +671,27 @@ export class Upstream {
         ...this.docketNeeds[who],
       });
     });
+    // a file's bytes with the headers Docket sends one with; an upload's bytes, counted
+    app.get('/api/docket/attachment', (_req, reply) =>
+      reply
+        .code(200)
+        .headers({
+          'content-type': 'image/png',
+          'content-disposition': 'inline; filename="shot.png"',
+          'content-security-policy': "default-src 'none'; sandbox",
+          'cross-origin-resource-policy': 'same-origin',
+          'cache-control': 'private, max-age=31536000, immutable',
+          'x-docket-own': 'not forwarded',
+        })
+        .send(Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+    );
+    app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => {
+      done(null, body);
+    });
+    app.post('/api/docket/upload', { bodyLimit: 16 * 1024 * 1024 }, (req, reply) => {
+      const size = Buffer.isBuffer(req.body) ? req.body.length : -1;
+      return reply.code(200).send({ type: req.headers['content-type'], size });
+    });
     // anything else: echoes what reached it, so a test sees what the hub forwarded
     app.all('/api/docket/*', (req, reply) => {
       const headers: Record<string, string> = {};

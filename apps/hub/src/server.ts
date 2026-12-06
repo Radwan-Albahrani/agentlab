@@ -1,5 +1,6 @@
 // The hub's HTTP server (Fastify, port 8080 behind the edge): the web app and its JSON API, scoped to the signed-in
 // person; /api/events, the live change notices; /api/docket/*, forwarded to the Docket service.
+import { UPLOAD_MAX } from '@agentlab/contracts/docket';
 import { notify as docketNotify } from '@agentlab/contracts/docket-notify';
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { identify, keyBytes, type Viewer } from '@agentlab/scope';
@@ -175,14 +176,23 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   });
 
   // Docket's own API: the service finds the viewer from the same headers and the gate's proof itself
-  app.all('/api/docket/*', async (req, reply) => {
+  // (an upload's body is the file: Docket's own limit, plus room)
+  app.all('/api/docket/*', { bodyLimit: UPLOAD_MAX + 65536 }, async (req, reply) => {
     const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
     if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req))
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
     const body = Buffer.isBuffer(req.body) && req.body.length ? new Uint8Array(req.body) : undefined;
-    const out = await docket.forward(req.method, req.url, identityOf(header(req)), body, header(req)('if-none-match'));
-    if (!out.etag) return send(h, req, reply, out.status, out.body, out.type);
+    const out = await docket.forward(
+      req.method,
+      req.url,
+      identityOf(header(req)),
+      body,
+      header(req)('if-none-match'),
+      req.headers['content-type'],
+    );
+    reply.headers(out.headers);
+    if (!out.etag) return send(h, req, reply, out.status, out.body, out.type, out.cache || 'no-store');
     // a versioned answer: the browser keeps it and asks again with If-None-Match, a 304 while it is the same
     void reply.header('ETag', out.etag);
     if (out.status === 304)

@@ -84,6 +84,33 @@ describe('forwarding', () => {
     expect([other.headers['etag'], other.headers['cache-control']]).toEqual([undefined, 'no-store']);
   });
 
+  test('an upload reaches Docket as bytes with its type, and a file comes back with how Docket says to show it', async () => {
+    const file = Buffer.alloc(5 * 1024 * 1024, 1); // above the hub's 4 MB for everything else
+    const sent = await t.app.inject({
+      method: 'POST',
+      url: '/api/docket/upload?board=ENG&name=a.png',
+      headers: { host: 'hub.example.com', 'content-type': 'application/octet-stream', ...proved() },
+      payload: file,
+    });
+    expect([sent.statusCode, sent.json<Json>()]).toEqual([
+      200,
+      { type: 'application/octet-stream', size: file.length },
+    ]);
+    const r = await t.app.inject({ method: 'GET', url: '/api/docket/attachment?id=x', headers: proved() });
+    expect(r.statusCode).toBe(200);
+    expect([...r.rawPayload]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(r.headers['content-type']).toBe('image/png');
+    expect(r.headers['content-disposition']).toBe('inline; filename="shot.png"');
+    expect(r.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(r.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(r.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+    expect(r.headers['x-content-type-options']).toBe('nosniff');
+    expect(r.headers['x-docket-own']).toBeUndefined();
+    const plain = await get(t, '/api/docket/boards', proved());
+    expect(plain.headers['cache-control']).toBe('no-store');
+    expect(plain.headers['content-disposition']).toBeUndefined();
+  });
+
   test("only the published listener reaches Docket's listener for the published port's person", async () => {
     const hub = testHub({
       HUB_PUBLISHED_OWNER: 'sara@example.com',
