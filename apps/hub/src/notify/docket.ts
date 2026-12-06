@@ -12,6 +12,7 @@ const SAID: Record<Notice['kind'], string> = {
   assigned: 'An issue is yours now',
   ask: 'Your agent asks you about an issue',
   invite: 'You are invited to a board',
+  status: 'An issue you follow is closed',
 };
 
 export async function notifyDocket(h: Hub, n: Notice): Promise<void> {

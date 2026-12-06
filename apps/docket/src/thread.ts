@@ -6,8 +6,8 @@ import { newId } from './boards.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { comments, issues, type CommentAuthor } from './db/schema.ts';
 import { log } from './history.ts';
-import { addNotice } from './inbox.ts';
-import { followers, subscribe } from './issues.ts';
+import { addNotice, followers } from './inbox.ts';
+import { subscribe } from './issues.ts';
 
 export type CommentRow = typeof comments.$inferSelect;
 

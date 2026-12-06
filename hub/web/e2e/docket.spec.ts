@@ -191,6 +191,42 @@ test('decide a plan on its issue; a merge OK can be taken back within its 6 s @o
   await expect(merge().getByRole('button', { name: 'Merge' })).toBeVisible();
 });
 
+test('taking a working issue off your agent asks "Stop the run?": Cancel keeps it, Stop goes ahead @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const noAssignee = async () => {
+    await page
+      .getByRole('dialog', { name: 'Assignee' })
+      .getByRole('button', { name: /^No assignee/ })
+      .click();
+    return page.getByRole('alertdialog', { name: 'Stop the run?' });
+  };
+  // on the issue's page: Cancel keeps the agent on it
+  await open(page, undefined, '/docket/ENG-5');
+  await property(page, 'Assignee').click();
+  const asked = await noAssignee();
+  await expect(asked).toContainText('taking it off stops its run');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toBeHidden();
+  await expect(property(page, 'Assignee')).toContainText('admin');
+  // A on the board, over its card: asks too
+  await open(page, 'List');
+  await page.getByRole('main').getByText('Rate-limit the public API', { exact: true }).hover();
+  await page.keyboard.press('a');
+  await (await noAssignee()).getByRole('button', { name: 'Cancel' }).click();
+  // the picked issues' Assignee: Stop takes the agent off and stops its run
+  await page.getByRole('main').getByRole('checkbox', { name: 'Select “Rate-limit the public API”' }).check();
+  await page.getByRole('main').getByRole('checkbox', { name: 'Select “Dark mode for the settings page”' }).check();
+  await page.getByRole('toolbar', { name: '2 issues' }).getByRole('button', { name: 'Assignee' }).click();
+  const both = await noAssignee();
+  await both.getByRole('button', { name: 'Stop' }).click();
+  await expect(both).toBeHidden();
+  await open(page, undefined, '/docket/ENG-5');
+  await expect(property(page, 'Assignee')).not.toContainText('admin');
+  expect(errors).toEqual([]);
+});
+
 test('a failed call to the agent says why on its issue, and Retry sends it again @one-theme', async ({ page }) => {
   await fresh(page);
   await open(page, undefined, '/docket/ENG-6');

@@ -197,8 +197,10 @@ describe('a run’s reports', () => {
     await mergeOkRan(w.ctx, runId(w, issue.id), `person:${OMAR}`); // run twice: sent once
     expect(w.jobs.calls('decide')).toHaveLength(before + 1);
     await say(w, issue.id, 'merging');
+    w.jobs.notified.length = 0;
     await say(w, issue.id, 'merged');
     expect(get(w.ctx, issue.id).status).toBe(role('done'));
+    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[OMAR, 'status']]); // its follower, by the agent
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({ stage: 'merged', ask: null, waitsOn: '' });
   });
 

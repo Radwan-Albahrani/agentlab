@@ -79,7 +79,7 @@ import {
 import { useShell } from '../../shell/context';
 import IssuePage, { Decision } from './Issue';
 import { ImportLinear } from './ImportLinear';
-import { MoveIssues, moveTargets, PropSheet, type PickKind } from './picks';
+import { MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 import {
   BoardSwitch,
   CommandBar,
@@ -333,6 +333,7 @@ function BoardView({
   const key = d.board.key;
   const act = useDocketAct(key);
   const { undoable, confirm } = useFeedback();
+  const stopFirst = useStopFirst(d);
   const canEdit = roleAtLeast(d.board.role, 'member');
   const canOwn = d.board.role === 'owner';
   const unread = useDocketInbox().data?.unread ?? 0;
@@ -490,7 +491,14 @@ function BoardView({
         setPicking({ kind, ids });
       }, 300);
   };
-  const bulk = (ids: string[], values: BulkValues, quiet = false) => {
+  const bulk = async (ids: string[], values: BulkValues, quiet = false) => {
+    if (
+      !(await stopFirst(
+        d.issues.filter((c) => ids.includes(c.id)),
+        values,
+      ))
+    )
+      return false;
     // a new status moves the cards: they slide there
     if (values.status) captureFlip();
     return act(

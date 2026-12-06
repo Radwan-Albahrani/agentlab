@@ -494,6 +494,15 @@ export interface BulkValues {
   archive?: true;
 }
 
+/** The cards whose runs `values` would stop at once: it takes the viewer's own agent off an issue it works on. */
+export function stopsRuns(cards: DocketCard[], values: BulkValues, me: Pick<Me, 'agents'>): DocketCard[] {
+  if (!('assignee' in values)) return [];
+  const to = actorKey(values.assignee ?? null);
+  return cards.filter(
+    (c) => isRunning(c) && c.assignee?.kind === 'agent' && me.agents.includes(c.assignee.agent) && actorKey(c.assignee) !== to,
+  );
+}
+
 /** The board as it looks once `values` changed the cards `ids`: shown before Docket answers. A status change puts
  * each card at the end of its new status. `now` in milliseconds. */
 export function bulkShown(cards: DocketCard[], ids: string[], v: BulkValues, now: number): DocketCard[] {
