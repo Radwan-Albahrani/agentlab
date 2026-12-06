@@ -40,6 +40,7 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     link: '',
     release: '',
     asks: [],
+    seen: '',
     claims: [],
     verdict: '',
     monitors: [],
@@ -220,7 +221,7 @@ describe('a watch in words', () => {
       'None running',
     ]);
     // a watch held on a need with a fix waiting too is two asks, as Needs you lists them
-    const fix = { state: 'waiting_owner' as const, summary: '', pr: null, review: '' as const, reviewUrl: '', why: '' };
+    const fix = { state: 'waiting_owner' as const, summary: '', pr: null, review: '' as const, reviewUrl: '', why: '', sha: '' };
     const both = watch('needs_you', { need, hits: [hit({ fix })] });
     expect([watchesWaiting([both]), watchesLine([both])]).toEqual([2, '1 running · 2 need you']);
   });

@@ -177,22 +177,25 @@ describe('routes', () => {
     ]);
   });
 
-  test('the owner’s Merge, Undo and Allow on the hub carry the hub’s signed approval of that act; never the browser’s', async () => {
+  test('the owner’s Merge, Undo and Allow on the hub carry the hub’s signed approval of what the page showed; never the browser’s', async () => {
+    const before = t.up.acts.length;
+    const merge = { id: 'w-watching', action: 'merge', hit: 'h1', seen: 'c131', approval: 'forged' };
+    // no key yet: the owner is told what to do, the log says it, and nothing unsigned reaches the agent
+    expect(said(await post(t, '/api/agents/admin/watches/act', merge, ADMIN))).toBe(
+      "Couldn't do that: approval key not installed: run agentctl update.",
+    );
+    expect(t.logged.join('\n')).toContain('approval key not installed: run agentctl update');
+    expect(t.up.acts.length).toBe(before);
     const keys = generateKeyPairSync('ed25519');
     mkdirSync(dirname(t.env.approvalKey), { recursive: true });
     writeFileSync(t.env.approvalKey, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
     const pub = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    const before = t.up.acts.length;
-    await post(
-      t,
-      '/api/agents/admin/watches/act',
-      { id: 'w-watching', action: 'merge', hit: 'h1', approval: 'forged' },
-      ADMIN,
-    );
+    await post(t, '/api/agents/admin/watches/act', merge, ADMIN);
     await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'stop' }, ADMIN);
-    const [merge, stop] = t.up.acts.slice(before).map((a) => a.body as Record<string, unknown>);
-    const approved = readApproval(String(merge?.['approval']), (by) => (by === 'hub' ? pub : ''));
-    expect([approved?.by, approved?.action, approved?.value]).toEqual(['hub', 'watch_merge', 'w-watching|h1']);
+    const [merged, stop] = t.up.acts.slice(before).map((a) => a.body as Record<string, unknown>);
+    const approved = readApproval(String(merged?.['approval']), (by) => (by === 'hub' ? pub : ''));
+    expect([approved?.by, approved?.action, approved?.value]).toEqual(['hub', 'watch_merge', 'w-watching|h1|c131']);
+    expect(merged).not.toHaveProperty('seen');
     expect(stop).toEqual({ id: 'w-watching', action: 'stop', by: 'the owner on the hub' });
   });
 

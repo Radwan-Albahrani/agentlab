@@ -1852,6 +1852,7 @@ export interface WatchHit {
     review: '' | 'approve' | 'changes' | 'none';
     reviewUrl: string;
     why: string;
+    sha: string; // the reviewed commit: a Merge pressed here is signed with it, so it merges only what was shown
   } | null;
 }
 
@@ -1883,6 +1884,7 @@ export interface Watch {
   release: string; // how it knows the PR is live, in words
   // the calls its plan needs that aren't marked read-only, each with its arguments (JSON): the confirm asks for these
   asks: { server: string; tool: string; args: string }[];
+  seen: string; // the hash of those calls: an Allow pressed here is signed with it, so it allows only what was shown
   claims: WatchClaim[];
   verdict: Verdict | '';
   monitors: WatchMonitor[];

@@ -40,13 +40,17 @@ const AGENT = '([\\w-]+)';
 const OWN = (extra: string[] = []): string[] => ['profile.{0}', 'own.{0}', ...extra];
 const HUB_OWNER = 'the owner on the hub';
 
-// The hub's approval of a watch's act, '' when it has no key yet (the agent then refuses the act).
-function hubApproval(keyFile: string, act: { id: string; action: string; hit?: string }): string {
-  let pem = '';
+export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update';
+
+// The hub's approval of a watch's act, of what the owner saw (seen: the calls' hash, or the fix's commit). With no key
+// yet the owner is told so, and the log, instead of the agent refusing an unsigned act.
+function hubApproval(v: View, act: { id: string; action: string; hit?: string; seen: string }): string {
+  let pem: string;
   try {
-    pem = readFileSync(keyFile, 'utf8');
-  } catch {
-    return '';
+    pem = readFileSync(v.hub.env.approvalKey, 'utf8');
+  } catch (error) {
+    v.hub.log.error(`${NO_APPROVAL_KEY} (${v.hub.env.approvalKey}: ${error instanceof Error ? error.message : ''})`);
+    throw new Refusal(`Couldn't do that: ${NO_APPROVAL_KEY}.`);
   }
   return signApproval(pem, 'hub', buttonOf(act));
 }
@@ -322,13 +326,14 @@ export const POST: readonly Route[] = [
     return v.hub.agents.watch(m[0] ?? '', { start: { pr: str(b['pr']), hours, by: HUB_OWNER } });
   }),
   route('POST', `/api/agents/${AGENT}/watches/act`, OWN(), (v, m, b) => {
-    const { approval: _, ...asked } = b; // never the browser's: the hub signs
+    const { approval: _, seen, ...asked } = b; // never the browser's approval: the hub signs
     const input = ActInput.safeParse({ ...asked, by: HUB_OWNER });
     if (!input.success) throw new Refusal('That is not something a watch does.');
     const act = input.data;
-    // the owner's Allow, Merge and Undo here carry the hub's signed approval: the agent's own chats can't make one
+    // the owner's Allow, Merge and Undo here carry the hub's signed approval of what the page showed them (the agent
+    // refuses it when that changed since): the agent's own chats can't make one
     if (act.action === 'confirm' || act.action === 'merge' || act.action === 'undo')
-      act.approval = hubApproval(v.hub.env.approvalKey, act);
+      act.approval = hubApproval(v, { ...act, seen: str(seen) });
     return v.hub.agents.watch(m[0] ?? '', { act });
   }),
   route('POST', `/api/agents/${AGENT}/companions/delete`, OWN(), (v, m, b) =>

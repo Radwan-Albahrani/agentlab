@@ -482,6 +482,12 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await expect(finished).toContainText('Partly verified');
   await expect(finished).toContainText('Didn’t work · acme/shop · 1 new error since release, none before');
   if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
+  // what each press sends names what the page showed (the reviewed commit, the calls' hash), which the hub signs
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
   // the fix waits on the owner: a merge goes to the agent at once, with 6 s to take it back
   await card(page, 409)
     .getByRole('button', { name: /^Merge the fix/ })
@@ -490,6 +496,15 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await expect(undo).toBeVisible();
   await undo.getByRole('button', { name: 'Undo' }).click();
   await expect(toast(page, '(test) not sent')).toBeVisible();
+  await card(page, 403)
+    .getByRole('button', { name: /^Allow this call/ })
+    .click();
+  await expect.poll(() => acted.length).toBe(3);
+  expect(acted).toEqual([
+    expect.objectContaining({ action: 'merge', seen: 'c415' }),
+    expect.objectContaining({ action: 'undo', seen: 'c415' }),
+    expect.objectContaining({ action: 'confirm', seen: 'a403' }),
+  ]);
   expect(errors).toEqual([]);
 });
 

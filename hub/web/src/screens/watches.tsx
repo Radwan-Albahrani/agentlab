@@ -253,7 +253,7 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
           title={w.asks.length > 1 ? 'Allow these calls' : 'Allow this call'}
           detail="Only as shown above"
           variant="action"
-          render={press(() => void run({ action: 'confirm' }))}
+          render={press(() => void run({ action: 'confirm', seen: w.seen }))}
         />
         <Row
           icon={<GlyphTile icon="edit" />}
@@ -367,13 +367,13 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
   // merged after 6 s unless taken back, as Docket's merge is
   const merge = async () => {
     try {
-      await post(url, { id: w.id, action: 'merge', hit: hit.id });
+      await post(url, { id: w.id, action: 'merge', hit: hit.id, seen: fix.sha });
     } catch (e) {
       sayError(e);
       return;
     }
     undoable(`Merging #${fix.pr?.number ?? ''}`, undoBy(), async () => {
-      const said = await post(url, { id: w.id, action: 'undo', hit: hit.id });
+      const said = await post(url, { id: w.id, action: 'undo', hit: hit.id, seen: fix.sha });
       return said || 'Undone: nothing was merged.';
     });
   };

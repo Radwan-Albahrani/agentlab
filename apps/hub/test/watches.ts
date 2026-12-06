@@ -90,6 +90,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     thread: `watch-thread-${id}`,
     release: 'a “deploy.yml” run on main succeeds',
     asks: [],
+    seen: '',
     claims: [],
     verdict: '',
     monitors: [],
@@ -177,6 +178,7 @@ export function fakeWatches(now: number): WatchView[] {
             review: 'approve',
             reviewUrl: 'https://github.com/acme/shop/pull/415#pullrequestreview-1',
             why: '',
+            sha: 'c415',
           },
         }),
       ],
@@ -209,6 +211,7 @@ export function fakeWatches(now: number): WatchView[] {
           ),
         },
       ],
+      seen: 'a403',
       need: { kind: 'confirm', server: '', detail: '' },
       claims: [
         claim('coupon-api', 'feature', 'accepts coupon_code at checkout', { state: 'proposed' }),

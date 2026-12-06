@@ -83,6 +83,7 @@ export interface TestHub {
   hub: Hub;
   up: Upstream;
   background: MemoryBackground;
+  logged: string[]; // the hub's error lines
   app: FastifyInstance;
   internal: FastifyInstance;
 }
@@ -117,9 +118,16 @@ export function testHub(more: Record<string, string> = {}): TestHub {
   const env = testEnv(root, more);
   const up = new Upstream();
   const background = new MemoryBackground();
-  const silent: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+  const logged: string[] = [];
+  const silent: Logger = {
+    info: () => {},
+    warn: () => {},
+    error: (...parts) => {
+      logged.push(parts.map(String).join(' '));
+    },
+  };
   const hub = makeHub(env, { background, fetch: up.fetch, log: silent });
-  return { root, env, hub, up, background, app: buildServer(hub), internal: buildInternal(hub) };
+  return { root, env, hub, up, background, logged, app: buildServer(hub), internal: buildInternal(hub) };
 }
 
 // The headers the gate sends after a sign-in: who, and its proof over them (it lowercases the email).
