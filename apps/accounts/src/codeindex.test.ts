@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as codeindex from './codeindex.ts';
 import * as codemode from './codemode.ts';
+import { agentEnv } from './env.ts';
 import * as page from './page.ts';
 import { SignIns } from './signin.ts';
 import { dig, testCtx, type TestCtx } from './testing.ts';
@@ -63,6 +64,21 @@ describe('the code index switch', () => {
       ['config', 'set', 'ui_enabled', 'false'],
     ]);
     expect(set[0]?.opts.env?.['CBM_CACHE_DIR']).toBe(env(ctx).CBM_CACHE_DIR);
+  });
+
+  test("the host agent's cache (agentctl's CBM_CACHE_DIR) goes to its settings, its builds and both CLIs", async () => {
+    const cache = '/var/cache/agentlab/host-agent/codebase-memory-mcp';
+    const fromEnv = agentEnv({ HOME: '/opt/homelab/hostagent/home', CBM_CACHE_DIR: cache });
+    expect(fromEnv.codeIndexCache).toBe(cache);
+    expect(agentEnv({ HOME: '/home/agent' }).codeIndexCache).toBe('/home/agent/.cache/codebase-memory-mcp');
+    const ctx = testCtx({ codeIndexCache: cache });
+    mkdirSync(dirname(ctx.paths.codexConfig), { recursive: true });
+    await codeindex.follow(ctx);
+    expect(codeindex.serverEnv(ctx)).toEqual({ CBM_CACHE_DIR: cache, CBM_LOG_LEVEL: 'warn' });
+    const set = ctx.sh.execs.filter((e) => e.argv[1] === 'config');
+    expect(set.map((e) => e.opts.env?.['CBM_CACHE_DIR'])).toEqual([cache, cache, cache, cache]);
+    expect(dig(claudeServer(ctx), 'env', 'CBM_CACHE_DIR')).toBe(cache);
+    expect(dig(codex(ctx), 'mcp_servers', 'codebase-memory', 'env', 'CBM_CACHE_DIR')).toBe(cache);
   });
 
   test('a project is named by its path, the way its tools take it', () => {

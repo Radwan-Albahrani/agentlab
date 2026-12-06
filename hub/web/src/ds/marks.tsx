@@ -20,8 +20,6 @@ const styles = stylex.create({
   agent: { width: size.avatar, height: size.avatar, borderRadius: radius.sm, fontSize: text.subhead },
   small: { width: size.tile, height: size.tile, borderRadius: radius.tile, fontSize: text.footnote },
   large: { width: 64, height: 64, borderRadius: 16, fontSize: 26 },
-  // the head of the agent open on the Agents page
-  head: { width: 52, height: 52, borderRadius: 12, fontSize: 24 },
   person: {
     width: size.avatar,
     height: size.avatar,
@@ -37,8 +35,6 @@ const styles = stylex.create({
   // the host agent: the page's own colours swapped, so it never reads as one of the people's hues
   host: { backgroundColor: colors.fg, color: colors.bg },
   appGlyph: { width: '1.15em', height: '1.15em' },
-  chip: { width: 16, height: 16, borderRadius: 5 },
-  chipGlyph: { width: 10, height: 10 },
 });
 
 const HUES = Object.values(AGENT_HUES);
@@ -67,10 +63,10 @@ export function AgentMark({
   name: string;
   host?: boolean;
   hues?: Record<string, string>;
-  size?: 'tiny' | 'small' | 'regular' | 'head' | 'large';
+  size?: 'tiny' | 'small' | 'regular' | 'large';
 }) {
   const chosen = useContext(AgentHues);
-  const box = shape === 'regular' ? styles.agent : styles[shape];
+  const box = shape === 'tiny' ? styles.tiny : shape === 'small' ? styles.small : shape === 'large' ? styles.large : styles.agent;
   if (host)
     return (
       <span aria-hidden data-mark="host" {...stylex.props(styles.mark, box, styles.host)}>
@@ -95,30 +91,24 @@ export function PersonMark({ name, src, size: shape }: { name: string; src?: str
   );
 }
 
-/** A chat app's tile, in the app's own colour: the one tile that keeps an identity colour. `chip`: drawn small, in a
- * line of text. */
-export function AppTile({ app, size: shape }: { app: string; size?: 'chip' }) {
+/** A chat app's tile, in the app's own colour: the one tile that keeps an identity colour. */
+export function AppTile({ app }: { app: string }) {
   const a = chatApp(app);
-  const glyph = (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={shape ? 2.4 : 2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...stylex.props(styles.appGlyph, shape && styles.chipGlyph)}
-    >
-      <path d={a.path} />
-    </svg>
+  return (
+    <Tile color={APP_COLORS[a.id] ?? undefined}>
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        {...stylex.props(styles.appGlyph)}
+      >
+        <path d={a.path} />
+      </svg>
+    </Tile>
   );
-  if (shape)
-    return (
-      <span aria-hidden {...stylex.props(styles.mark, styles.chip, styles.hue(APP_COLORS[a.id] ?? colors.tileFill))}>
-        {glyph}
-      </span>
-    );
-  return <Tile color={APP_COLORS[a.id] ?? undefined}>{glyph}</Tile>;
 }
 
 // icon names the hub's data still sends, as the kit's glyphs

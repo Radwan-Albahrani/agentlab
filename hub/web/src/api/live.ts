@@ -12,10 +12,13 @@ export const every = (ms: number) => () => (open ? Math.max(ms, SAFETY_MS) : ms)
 function keysFor(changed: string): unknown[][] {
   const [screen, name] = changed.split(':');
   if (screen === 'companion' && name)
-    return [['companion', name], ['companion-cases', name], ['companion-tasks', name], ['companion-task', name], ['agentNow']];
+    return [
+      ['companion', name],
+      ['companion-cases', name],
+      ['companion-tasks', name],
+      ['companion-task', name],
+    ];
   if (screen === 'overview') return [['overview'], ['activity'], ['agents'], ['agent']];
-  // the open agent's panel on the Agents page: its chats and runs, and its companions above
-  if (screen === 'now' || screen === 'docket') return [[screen], ['agentNow']];
   return [[screen]];
 }
 

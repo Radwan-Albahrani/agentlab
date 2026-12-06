@@ -104,9 +104,6 @@ export const useActivity = (show: T.ActivityFilter, page: number) =>
     placeholderData: keepPreviousData,
   });
 export const useAgents = () => useQuery({ queryKey: ['agents'], queryFn: api.agents });
-/** The Agents page's panel on one of your own agents ('' : none open). */
-export const useAgentNow = (name: string) =>
-  useQuery({ queryKey: ['agentNow', name], queryFn: () => api.agentNow(name), enabled: !!name, refetchInterval: every(4000) });
 export const useAgent = (name: string) =>
   useQuery({ queryKey: ['agent', name], queryFn: () => api.agent(name), refetchInterval: every(6000) });
 export const useCompanion = (name: string) =>
