@@ -109,7 +109,7 @@ describe('auto pickup', () => {
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([blocked.id]);
   });
 
-  test('keeps to At once: the next starts when a run ends', async () => {
+  test('keeps to Runs at once: the next starts when a run ends', async () => {
     const { w, board, role } = await setup({ wip: 1 });
     const first = await ready(w, board, role, 'First', { assignee: null });
     const second = await ready(w, board, role, 'Second', { assignee: null });

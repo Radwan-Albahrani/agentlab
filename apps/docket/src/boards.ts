@@ -40,7 +40,7 @@ export const DEFAULT_PIPELINE: PipelineSettings = {
   plans: 'risky',
   merge: 'ask',
   rounds: 3,
-  wip: 1,
+  wip: 3,
   repo: '',
   agent: '',
   autoPickup: false,

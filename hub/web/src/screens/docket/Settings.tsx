@@ -568,9 +568,12 @@ function AgentsSection({ d, act, home }: { d: DocketBoard; act: DocketAct; home:
             detail="Review rounds before it asks you."
             trailing={<Stepper label="Fix rounds" value={p.rounds} min={0} onChange={(rounds) => set({ rounds })} />}
           />
+        </Group>
+      )}
+      {p.on && (
+        <Group footer="Per agent on this board. More runs at once use more of the agent's usage limit and memory.">
           <Row
-            title="At once"
-            detail="Runs per agent on this board."
+            title="Runs at once"
             trailing={<Stepper label="Runs at once" value={p.wip} min={1} onChange={(wip) => set({ wip })} />}
           />
         </Group>
