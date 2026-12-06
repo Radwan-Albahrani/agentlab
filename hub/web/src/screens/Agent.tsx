@@ -227,6 +227,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
               limited={now.limited}
               failed={now.failed}
               recovered={now.recovered}
+              stuck={work?.state === 'stuck'}
             />
           )}
           <Companions name={name} d={d} />
@@ -259,6 +260,7 @@ function RightNow({
   limited,
   failed,
   recovered,
+  stuck,
 }: {
   name: string;
   chat: string;
@@ -267,12 +269,14 @@ function RightNow({
   limited: number;
   failed: number;
   recovered: number;
+  stuck: boolean;
 }) {
   const failing = failed - recovered;
   return (
     <Group header="Right now">
       <Row icon={<GlyphTile icon="chat" />} title="Open the chat" detail={line} chevron render={link(chat)} />
-      {own && failed > 0 && (
+      {/* the Stuck card above says it already */}
+      {own && failed > 0 && !stuck && (
         <Row
           icon={<GlyphTile icon={failing ? 'alert' : 'check'} tone={failing ? 'bad' : 'ok'} />}
           title={failing ? `${plural(failing, 'chat')} still failing` : 'Every failed chat works again'}

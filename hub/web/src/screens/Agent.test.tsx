@@ -141,7 +141,15 @@ describe('failed chats', () => {
     const card = await screen.findByRole('link', { name: /Stuck/ });
     expect(card.getAttribute('href')).toBe('/agents/host#failed');
     expect(within(card).getByText('1 failing · 1 recovered')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /1 chat still failing/ }).getAttribute('href')).toBe('/agents/host#failed');
+    expect(screen.queryByRole('link', { name: /still failing/ })).toBeNull(); // said once, by the card
+  });
+
+  it('while it works, Right now says what still fails', async () => {
+    const busy = { agents: stuck.agents.map((a) => ({ ...a, running: 1 })) };
+    show('/agents/host', { '/api/now': busy });
+    const row = await screen.findByRole('link', { name: /1 chat still failing/ });
+    expect(row.getAttribute('href')).toBe('/agents/host#failed');
+    expect(screen.queryByRole('link', { name: /Stuck/ })).toBeNull();
   });
 
   it('lists each failed chat with why, apart from those that work again', async () => {
