@@ -55,7 +55,7 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   );
   await page.goto('/agents');
   await settled(page);
-  const card = page.getByRole('main').getByRole('link', { name: /^admin .*Waiting on someone/ });
+  const card = page.getByRole('main').getByRole('link', { name: /^admin · Paused/ });
   await expect(card).toHaveAttribute('href', '/agents/admin#restarts');
   await card.click();
   await expect(page).toHaveURL(/\/agents\/admin#restarts$/);
@@ -179,7 +179,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(page).toHaveURL('https://agents.example.com/pair#token=t');
 });
 
-test('the host agent: a card of its own above the people’s agents, never counted among them (intercepted) @one-theme', async ({
+test('the host agent: first among the agents with its chat, never counted among the people’s (intercepted) @one-theme', async ({
   page,
 }, info) => {
   await guard(page);
@@ -187,16 +187,14 @@ test('the host agent: a card of its own above the people’s agents, never count
   await page.goto('/agents');
   await settled(page);
   const main = page.getByRole('main');
-  const host = main.getByRole('region', { name: 'Host agent' });
-  await expect(host).toContainText('Root on this machine · manages agentlab');
+  const host = main.getByRole('link', { name: /^Host agent/ });
   await expect(host.locator('[data-mark="host"]')).toBeVisible();
-  await expect(host.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
-  // the people's agents below it, counted without it
+  await expect(main.getByRole('link', { name: 'Chat', exact: true })).toHaveAttribute('href', chat);
+  // the people's agents with it, counted without it
   await expect(main.getByText('3 of 3 agents online')).toBeVisible();
-  await expect(group(page, 'Agents').getByRole('link', { name: /^sara/ })).toBeVisible();
-  await expect(main.getByRole('list', { name: 'Host' })).toHaveCount(0);
+  await expect(main.getByRole('link', { name: /^sara/ })).toBeVisible();
   if (shots) await page.screenshot({ path: shotName(info, '/agents_host'), fullPage: true });
-  await host.getByRole('link', { name: /^Host agent/ }).click();
+  await host.click();
   await expect(page).toHaveURL(/\/agents\/host$/);
 });
 

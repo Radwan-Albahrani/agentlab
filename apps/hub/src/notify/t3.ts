@@ -18,7 +18,22 @@ import {
   TurnItem,
   type T3,
 } from '@agentlab/t3db';
-import { and, asc, countDistinct, desc, eq, gt, gte, inArray, isNull, like, not, notInArray, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  countDistinct,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  like,
+  max,
+  not,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import { limited, limitStops, settled, type Limited } from '@agentlab/t3db/stopped';
 import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
@@ -229,6 +244,7 @@ const NO_LIVE: Live = {
   recovered: 0,
   limited: 0,
   resumesAt: null,
+  lastAt: null,
 };
 export const LIVE_FRESH = 2_000; // ms
 
@@ -305,6 +321,13 @@ export function readLive(db: T3, at = Date.now() / 1000): LiveRead {
   const since = sinceFailing(db, failed);
   out.failed = failed.length;
   out.recovered = [...since.values()].filter((s) => s === 'recovered').length;
+  const last = db
+    .select({ started: max(Run.requestedAt), finished: max(Run.completedAt) })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(isNull(Thread.deletedAt), not(isSubagent())))
+    .get();
+  out.lastAt = Math.max(epoch(last?.started), epoch(last?.finished)) || null;
   const paused = pausedChats(db, at).map((p) => ({ run: p.run, resets_at: p.resets_at }));
   return { ...counted({ ...out, paused }, new Set()), paused };
 }
@@ -450,6 +473,7 @@ export interface Live {
   recovered: number; // of the failed, those that finished a run since
   limited: number; // paused by a usage limit until it resets
   resumesAt: number | null; // the soonest reset among them, when one says
+  lastAt: number | null; // when a chat last started or finished a run (epoch s), null before the first
 }
 
 // {run: its last assistant message}, for all of them in one query.

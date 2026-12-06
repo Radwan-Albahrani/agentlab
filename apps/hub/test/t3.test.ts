@@ -260,7 +260,9 @@ describe('T3 reads', () => {
   });
 
   test('live counts', () => {
-    expect(t.hub.t3.live('lab')).toEqual({
+    const { lastAt, ...counts } = t.hub.t3.live('lab');
+    expect(typeof lastAt).toBe('number');
+    expect(counts).toEqual({
       running: 3,
       background: 3,
       waiting: 2,
@@ -270,6 +272,12 @@ describe('T3 reads', () => {
       limited: 0,
       resumesAt: null,
     });
+  });
+
+  test('the last activity is the newest run start or finish, a deleted chat and a subagent not counted', () => {
+    // the newest runs finished 600 s ago; the deleted chat and the subagent started 100 s ago
+    const last = t.hub.t3.live('lab').lastAt ?? 0;
+    expect(Math.abs(Date.now() / 1000 - 600 - last)).toBeLessThan(5);
   });
 
   test('a chat a usage limit stopped is paused, not failed', () => {
