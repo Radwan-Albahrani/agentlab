@@ -200,3 +200,19 @@ test("a colleague's DM to the companion is its own without im:read", async () =>
   expect(await requests.ownDm('D_THEIRS')).toBe(true);
   expect(await requests.ownDm('D_OWNER_WITH_SOMEONE')).toBe(false);
 });
+
+test("a Slack hiccup while checking a colleague's DM is tried again, never taken as someone else's DM", async () => {
+  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  let calls = 0;
+  spyOn(bot.conversations, 'history').mockImplementation(() => {
+    calls++;
+    if (calls < 3) return Promise.reject(new Error('A request error occurred: internal error'));
+    return Promise.resolve({ ok: true, messages: [] });
+  });
+  expect(await requests.ownDm('D_THEIRS')).toBe(true);
+  expect(calls).toBe(3);
+  // a check that keeps failing gives up as not its own, and isn't remembered
+  calls = -10;
+  expect(await requests.ownDm('D_OTHER')).toBe(false);
+  expect(requests.known.has('D_OTHER')).toBe(false);
+});

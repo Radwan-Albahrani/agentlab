@@ -615,7 +615,9 @@ export class ChannelActor {
     if (why) return refused(why);
     const t = this.transport;
     const sent = await writingAs(a.name, () => this.deliver(t, a, send));
-    if (!sent.ts && !sent.refused && !QUIET.has(send.op)) return refused(t.lastError() || 'not sent');
+    // an upload that failed throws; one Slack took into a thread says no ts
+    const unsaid = QUIET.has(send.op) || send.op === 'upload';
+    if (!sent.ts && !sent.refused && !unsaid) return refused(t.lastError() || 'not sent');
     if (sent.ts && WRITES_THREAD.has(send.op)) {
       const thread = sent.thread ?? threadOf(send) ?? sent.ts;
       ownThread(this.deps.db, this.channel.id, send.conversation, thread, companion);

@@ -353,6 +353,38 @@ test("an upload sends only the companion's own spool files: a link it made to th
   rmSync(w.dir, { recursive: true, force: true });
 });
 
+test('an upload into a thread is sent though Slack names no message for it', async () => {
+  const [scriptedOpen, s] = scripted();
+  const w = world(async (ctx) => {
+    const t = await scriptedOpen(ctx);
+    // Slack's files.uploadV2 into a thread answers with no message ts
+    return {
+      ...t,
+      upload: async (...args: Parameters<Transport['upload']>) => {
+        await t.upload(...args);
+        return null;
+      },
+    };
+  });
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  const spool = join(w.dir, 'spool', 'leafy');
+  mkdirSync(spool, { recursive: true });
+  writeFileSync(join(spool, 'shot.png'), 'png');
+  const sent = await actor.send('leafy', {
+    op: 'upload',
+    conversation: 'D_OWNER',
+    thread: '1.0',
+    files: ['shot.png'],
+    comment: 'the draft',
+  });
+  expect(sent.refused).toBeNull();
+  expect(sent.ts).toBeNull();
+  expect(s.uploads).toEqual(['shot.png: png']);
+  rmSync(w.dir, { recursive: true, force: true });
+});
+
 test("an upload's file swapped for a link while the transport sends it still sends what was checked", async () => {
   const [scriptedOpen, s] = scripted();
   const w = world(async (ctx) => {
