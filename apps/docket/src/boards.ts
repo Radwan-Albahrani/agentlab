@@ -11,8 +11,8 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/docket';
-import { and, eq, inArray } from 'drizzle-orm';
-import { agentsOf, boardFor, findBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
+import { and, count, eq, inArray } from 'drizzle-orm';
+import { agentsOf, boardFor, findBoard, ownedBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import {
   boards,
@@ -160,6 +160,32 @@ export function archiveBoard(ctx: Ctx, who: PersonWho, ref: string): BoardRow {
   const board = boardFor(ctx, who, ref, 'owner');
   ctx.db.update(boards).set({ archived: true }).where(eq(boards.id, board.id)).run();
   return { ...board, archived: true };
+}
+
+export function restoreBoard(ctx: Ctx, who: PersonWho, ref: string): BoardRow {
+  const board = ownedBoard(ctx, who, ref);
+  if (!board.archived) throw new DocketError(`${board.key} is not archived.`);
+  ctx.db.update(boards).set({ archived: false }).where(eq(boards.id, board.id)).run();
+  return { ...board, archived: false };
+}
+
+// The archived boards a person owns, newest first, with how many issues each holds.
+export function archivedBoards(ctx: Ctx, email: string) {
+  return ctx.db
+    .select()
+    .from(boards)
+    .where(eq(boards.archived, true))
+    .all()
+    .filter((b) => roleOn(ctx, b, email) === 'owner')
+    .sort((a, b) => b.created - a.created)
+    .map((b) => ({
+      id: b.id,
+      key: b.key,
+      name: b.name,
+      kind: b.kind,
+      linear: b.linear.on,
+      issues: ctx.db.select({ n: count() }).from(issues).where(eq(issues.board, b.id)).get()?.n ?? 0,
+    }));
 }
 
 // --- members, invitations, grants --------------------------------------------------------------------------------

@@ -53,6 +53,7 @@ export { QuickActions } from './QuickActions';
 export { say, sayError } from './feedback';
 export { BodyField, FieldRow, TextField, TitleField } from './fields';
 export { FormSheet } from './FormSheet';
+export { TypedConfirm } from './TypedConfirm';
 export { Hidden, Inline, Kbd, Mono, SectionHeader, Stack, Text } from './layout';
 export { LiveCard, LivePin } from './LiveCard';
 export { HostCard } from './HostCard';

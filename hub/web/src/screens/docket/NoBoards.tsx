@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import type { DocketBoards } from '../../api/types';
 import { plural } from '../../lib/format';
 import { Button, EmptyState, GlyphTile, Group, Icon, Inline, Row, Screen } from '../../ds';
+import { ArchivedBoards } from './BoardEnds';
 import { NewBoard, type Kind } from './sheets';
 
 /** No board yet: what a board is, and the ways to start one: a team's, a private one, or one from Linear. */
@@ -43,6 +44,7 @@ export function NoBoards({ all, making, onMade }: { all: DocketBoards; making: b
         A team board is shared with the people you add; a private one is only yours. Agents work issues on either, and either can
         bring a team over from Linear.
       </EmptyState>
+      {all.archived.length > 0 && <ArchivedBoards archived={all.archived} header="Archived boards" />}
       <OtherBoards others={all.others} />
       <NewBoard
         kind={kind}

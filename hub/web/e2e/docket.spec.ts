@@ -371,6 +371,56 @@ test('archive: Undo brings it back at once @one-theme', async ({ page }) => {
   await expect(toast(page, 'ENG-8 is back.')).toBeVisible();
 });
 
+test('delete a board from its menu: it says what goes, and goes once its key is typed @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'List');
+  await more(page, 'Delete board…');
+  const asked = page.getByRole('dialog', { name: 'Delete ENG?' });
+  await expect(asked.getByText(/So do its members, invitations and agents’ access\./)).toBeVisible();
+  const go = asked.getByRole('button', { name: 'Delete', exact: true });
+  await expect(go).toBeDisabled();
+  await asked.getByRole('textbox', { name: 'Board key' }).fill('eng');
+  await go.click();
+  await expect(toast(page, 'Deleted Engineering.')).toBeVisible();
+  await expect(page).not.toHaveURL(/\/docket\/ENG/);
+  await page.goto('/docket/ENG');
+  await expect(page.getByRole('main').getByText('No board ENG for you')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('archive a board from its menu; Archived boards… brings it back, its settings keep both @one-theme', async ({
+  page,
+  browser,
+}) => {
+  const errors = await fresh(page);
+  await open(page, 'List');
+  await more(page, 'Archive board…');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(toast(page, 'Board archived.')).toBeVisible();
+  await more(page, 'Boards…');
+  await page
+    .getByRole('dialog', { name: 'Boards' })
+    .getByRole('button', { name: /^Archived boards…/ })
+    .click();
+  const archived = page.getByRole('dialog', { name: 'Archived boards' });
+  await archived.getByRole('button', { name: 'Engineering: actions' }).click();
+  await page.getByRole('menuitem', { name: 'Restore' }).click();
+  await expect(page).toHaveURL(/\/docket\/ENG$/);
+  await expect(toast(page, 'Engineering is back.')).toBeVisible();
+  await page.goto('/docket/ENG/settings/details');
+  const advanced = page.getByRole('main').getByRole('list', { name: 'Advanced' });
+  await expect(advanced.getByRole('button', { name: 'Archive board…' })).toBeVisible();
+  await expect(advanced.getByRole('button', { name: 'Delete board…' })).toBeVisible();
+  // a member has neither
+  const them = await asSara(browser);
+  await open(them.page, undefined, '/docket/ENG');
+  await them.page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More', exact: true }).click();
+  await expect(them.page.getByRole('menuitem', { name: 'Board settings' })).toBeVisible();
+  await expect(them.page.getByRole('menuitem', { name: /^(Archive|Delete) board…$/ })).toHaveCount(0);
+  await them.context.close();
+  expect(errors).toEqual([]);
+});
+
 for (const width of [390, 320])
   test(`a phone at ${width}: a new issue fills the screen with its chips on a bar, nothing sideways @phone @keyboard`, async ({
     page,

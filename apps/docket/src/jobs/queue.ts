@@ -1,5 +1,5 @@
 // The service's jobs on BullMQ (its own Valkey): what the rest of the service calls Jobs, and the worker that runs them.
-import { add, handle, queueOf, retryFailed, titleOf, viewOf, workerOf } from '@agentlab/queue';
+import { add, cancelJob, handle, queueOf, Refused, retryFailed, titleOf, viewOf, workerOf } from '@agentlab/queue';
 import { CallError } from '@agentlab/contracts';
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
@@ -171,6 +171,21 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     failedFor: async (agents) => {
       const failed = await list(['failed']);
       return failed.filter((j) => j.name === dispatch.name && agents.includes(about(j).agent ?? '')).length;
+    },
+    cancelFor: async (board, issues, by) => {
+      const of = new Set(issues);
+      let cancelled = 0;
+      for (const job of await list(['waiting', 'prioritized', 'delayed', 'active'])) {
+        const data = job.data as Record<string, unknown>;
+        if (!of.has(about(job).issue ?? '') && data['board'] !== board) continue;
+        try {
+          await cancelJob(queue, job.id ?? '', by, (j) => viewOf(queue, j, titleOf(DEFS, j)));
+          cancelled++;
+        } catch (error) {
+          if (!(error instanceof Refused)) throw error; // it ended meanwhile
+        }
+      }
+      return cancelled;
     },
   };
 }

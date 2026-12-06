@@ -4,7 +4,7 @@
 // waits its Undo window, Linear pushes collapse, and failed jobs are counted, retried and dismissed.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { CallError } from '@agentlab/contracts';
-import { connection } from '@agentlab/queue';
+import { cancelledJob, connection } from '@agentlab/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Jobs } from '../src/ctx.ts';
 import type { DispatchData } from '../src/jobs/defs.ts';
@@ -201,6 +201,22 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect([resync?.pattern, resync?.name]).toEqual(['0 */6 * * *', 'linear-resync']);
     await jobs.linearSchedule('b9', false);
     expect(await keys()).toEqual([]);
+  });
+
+  test('a deleted board’s jobs are cancelled as its owner, every other job stays', async () => {
+    await jobs.dispatch(stop('c1'));
+    await jobs.dispatch(stop('c2'));
+    await jobs.linearPush('b7', 'i7');
+    await until(
+      async () => (await jobs.find('stop-c1'))?.view.state,
+      (s) => s === 'retrying',
+    );
+    expect(await jobs.cancelFor('b7', ['issue-c1'], 'sara@example.com')).toBe(2);
+    expect(await jobs.find('stop-c1')).toBeUndefined();
+    expect((await cancelledJob(queue, 'stop-c1'))?.by).toBe('sara@example.com');
+    expect((await queue.getJobs(['delayed', 'waiting'])).filter((j) => j.name === 'linear-push')).toEqual([]);
+    expect((await jobs.find('stop-c2'))?.issue).toBe('issue-c2');
+    expect(await jobs.cancelFor('b7', ['issue-c1'], 'sara@example.com')).toBe(0);
   });
 
   test('a re-sync it queues is the board’s one repair job, never a second beside one waiting', async () => {

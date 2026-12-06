@@ -14,6 +14,7 @@ import {
   deleteView,
   editBoard,
   removeMember,
+  restoreBoard,
   saveView,
   setGrant,
   setLabels,
@@ -24,6 +25,7 @@ import {
 } from './boards.ts';
 import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
 import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
+import { deleteBoard } from './delete.ts';
 import { attachment, fileHeaders, linearFile, upload, type FileStore, type Served } from './files.ts';
 import { inbox, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
@@ -134,6 +136,18 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     guarded(() => {
       archiveBoard(ctx, viewerOf(ctx, deps, req), i.board);
       return { message: 'Board archived.', issue: null };
+    }),
+  );
+  serve(app, docket.restoreBoard, async (i, req) =>
+    guarded(() => {
+      const board = restoreBoard(ctx, viewerOf(ctx, deps, req), i.board);
+      return { message: `${board.name} is back.`, issue: null };
+    }),
+  );
+  serve(app, docket.deleteBoard, async (i, req) =>
+    guarded(async () => {
+      const board = await deleteBoard(ctx, deps, viewerOf(ctx, deps, req), i.board, i.confirm);
+      return { message: `Deleted ${board.name}.`, issue: null };
     }),
   );
   serve(app, docket.setMember, async (i, req) =>

@@ -717,6 +717,7 @@ function heldJobs(jobs: Jobs): { jobs: Jobs; send: () => Promise<void> } {
       retry: (id) => jobs.retry(id),
       dismiss: (id) => jobs.dismiss(id),
       failedFor: (agents) => jobs.failedFor(agents),
+      cancelFor: (board, ids, by) => jobs.cancelFor(board, ids, by),
     },
     send: async () => {
       for (const call of held) await call();

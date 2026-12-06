@@ -1097,9 +1097,21 @@ export interface DocketBoardSummary {
   members: number; // people on it (a private board: its owner)
 }
 
-/** A person's boards; an admin also gets how much is on the boards they are not on, never what. */
+/** A board the viewer owns that was archived: they restore it or delete it for good. */
+export interface DocketArchivedBoard {
+  id: string;
+  key: string;
+  name: string;
+  kind: DocketBoardKind;
+  linear: boolean;
+  issues: number;
+}
+
+/** A person's boards and the archived ones they own; an admin also gets how much is on the boards they are not on,
+ * never what. */
 export interface DocketBoards {
   boards: DocketBoardSummary[];
+  archived: DocketArchivedBoard[];
   others: { id: string; kind: DocketBoardKind; label: string; counts: DocketCounts }[];
   me: DocketPerson;
 }
