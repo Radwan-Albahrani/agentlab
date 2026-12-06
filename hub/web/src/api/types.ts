@@ -1742,6 +1742,7 @@ export interface WatchMonitor {
   state: MonitorState;
   note: string;
   maybeNotThisPr: boolean;
+  op: 'count' | 'sum' | 'value'; // what its number is: events counted, a sum over them, or a value (a p95)
   points: WatchPoint[];
 }
 

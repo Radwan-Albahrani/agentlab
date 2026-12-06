@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useWatches } from '../api/queries';
 import type { Watch, WatchHit, WatchMonitor } from '../api/types';
 import { capitalize, plural, upcoming } from '../lib/format';
-import { FIX_STATE, hitCounts, MONITOR_STATE, NEED, WATCH_STATE, watchLine, watchOver } from '../lib/watch';
+import { FIX_STATE, hitCounts, monitorLine, NEED, WATCH_STATE, watchLine, watchOver } from '../lib/watch';
 import {
   BodyField,
   ChipMenu,
@@ -20,6 +20,7 @@ import {
   Sparkline,
   Status,
   TextField,
+  Wraps,
 } from '../ds';
 import { useAct } from './act';
 
@@ -101,7 +102,7 @@ export function Watches({ agent }: { agent: string }) {
               key={w.id}
               icon={<GlyphTile icon={WATCH_STATE[w.state].icon} tone={w.state === 'done' ? 'ok' : undefined} />}
               title={w.title}
-              detail={`#${w.number} · ${watchLine(w)}`}
+              detail={<Wraps>{`#${w.number} · ${watchLine(w)}`}</Wraps>}
               chevron
               render={link(w.url)}
             />
@@ -131,14 +132,15 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
       <Row
         icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
         title={w.title}
+        wrap
         detail={
-          <>
+          <Wraps>
             <Status tone={pill.tone} live={pill.live} toned={w.state === 'needs_you'}>
               {pill.label}
             </Status>
             {/* a hit has rows of its own below (what rose, the fix): the line would only repeat them */}
             {!hit && ` · ${watchLine(w)}`}
-          </>
+          </Wraps>
         }
         accessory={
           <RowMenu
@@ -193,21 +195,12 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
   const words = NEED[need.kind];
   const accounts = page(`/agents/${agent}/accounts`);
   if (need.kind === 'signin' || need.kind === 'connect')
-    return (
-      <Row
-        icon={<GlyphTile icon="key" tone="warn" />}
-        title={words.action}
-        detail={need.detail}
-        variant="action"
-        render={accounts}
-      />
-    );
+    return <Row icon={<GlyphTile icon="key" tone="warn" />} title={words.action} variant="action" render={accounts} />;
   if (need.kind === 'confirm_setup')
     return (
       <Row
         icon={<GlyphTile icon="check" tone="accent" />}
         title={words.action}
-        detail={`Releases show as ${w.proposal}`}
         variant="action"
         render={press(() => void run({ action: 'confirm' }))}
       />
@@ -234,7 +227,6 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
     <Row
       icon={<GlyphTile icon="restart" tone="warn" />}
       title={words.action}
-      detail={need.detail}
       variant="action"
       render={press(() => void run({ action: 'retry' }))}
     />
@@ -257,7 +249,8 @@ function HitRows({ hit, run }: { hit: WatchHit; run: Run }) {
       <Row
         icon={<GlyphTile icon="alert" tone={hit.severe ? 'bad' : 'warn'} />}
         title={hit.title}
-        detail={hitCounts(hit)}
+        wrap
+        detail={<Wraps>{hitCounts(hit)}</Wraps>}
         chevron={!!hit.link}
         render={hit.link ? link(hit.link) : undefined}
       />
@@ -266,12 +259,12 @@ function HitRows({ hit, run }: { hit: WatchHit; run: Run }) {
           icon={<GlyphTile icon={fixPill.icon} tone={fixPill.tone === 'idle' ? undefined : fixPill.tone} />}
           title={fix.pr ? `Fix: #${fix.pr.number}` : fixPill.label}
           detail={
-            <>
+            <Wraps>
               <Status tone={fixPill.tone} live={fixPill.live}>
                 {fixPill.label}
               </Status>
               {[review, fix.why || fix.summary].filter(Boolean).map((s) => ` · ${s}`)}
-            </>
+            </Wraps>
           }
           chevron={!!fix.pr}
           render={fix.pr ? link(fix.pr.url) : undefined}
@@ -305,26 +298,15 @@ function HitRows({ hit, run }: { hit: WatchHit; run: Run }) {
 }
 
 function MonitorRow({ m }: { m: WatchMonitor }) {
-  const pill = MONITOR_STATE[m.state];
-  const last = m.points.at(-1);
-  const usual = last ? ` · usually ${Math.round(last.usual)}` : '';
+  const line = monitorLine(m);
   return (
     <Row
       title={m.title}
-      detail={[
-        `${pill.label}${m.state === 'quiet' || m.state === 'firing' ? usual : ''}`,
-        m.server,
-        m.note,
-        m.maybeNotThisPr && 'whole service',
-      ]
-        .filter(Boolean)
-        .join(' · ')}
+      wrap
+      detail={<Wraps>{line}</Wraps>}
       trailing={
         m.points.length > 0 ? (
-          <Sparkline
-            points={m.points}
-            label={`${m.title}: ${plural(m.points.length, 'check')}, latest ${Math.round(last?.value ?? 0)}${usual.replace(' · ', ', ')}`}
-          />
+          <Sparkline points={m.points} label={`${m.title}: ${line}, over the last ${plural(m.points.length, 'check')}`} />
         ) : undefined
       }
     />

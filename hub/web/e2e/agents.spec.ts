@@ -318,10 +318,14 @@ test('PR watches: a card for each state, its need, its fix and its monitors’ t
   const card = (n: number) => group(page, `acme/shop #${n}`);
   await expect(card(412)).toContainText('Something rose');
   await expect(card(412)).toContainText('41 in 15 min · usually 2');
-  await expect(card(412).getByRole('img', { name: /^Checkout errors: 48 checks, latest 41, usually 2$/ })).toBeVisible();
+  await expect(card(412)).toContainText('41 in the last 5 min · usually 2');
+  await expect(card(400)).toContainText('whole service · may not be this PR');
+  await expect(
+    card(412).getByRole('img', { name: /^Checkout errors: Fired · 41 in the last 5 min · usually 2, over/ }),
+  ).toBeVisible();
   await expect(card(400)).toContainText('Nothing unusual · until');
   await expect(card(405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute('href', '/agents/admin/accounts');
-  await expect(card(403)).toContainText('Releases show as a GitHub deployment to "production"');
+  await expect(card(403)).toContainText('Confirm how acme/shop’s releases show up: a GitHub deployment to "production"');
   await expect(card(402)).toContainText('I can’t see production for acme/shop');
   await expect(group(page, 'Finished')).toContainText('Watched 4 h after release: nothing unusual.');
   if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });

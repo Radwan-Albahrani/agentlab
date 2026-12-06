@@ -19,7 +19,7 @@ function ticks(now: number, usual: number, spike = 0, peak = 0): MonitorView['po
 }
 
 function monitor(id: string, title: string, server: string, extra: Partial<MonitorView> = {}): MonitorView {
-  return { id, title, why: '', server, state: 'quiet', note: '', maybeNotThisPr: false, points: [], ...extra };
+  return { id, title, why: '', server, state: 'quiet', note: '', maybeNotThisPr: false, op: 'count', points: [], ...extra };
 }
 
 function hit(id: string, extra: Partial<HitView> = {}): HitView {
@@ -79,7 +79,7 @@ export function fakeWatches(now: number): WatchView[] {
       points: ticks(now, 2),
       why: 'src/checkout/pay.ts:88 raises PaymentDeclined',
     }),
-    monitor('pay-latency', 'Payment p95 (ms)', 'logs', { state: 'quiet', points: ticks(now, 420) }),
+    monitor('pay-latency', 'Payment time, p95', 'logs', { state: 'quiet', op: 'value', points: ticks(now, 420) }),
     monitor('all-errors', 'All shop errors', 'errors', {
       state: 'quiet',
       points: ticks(now, 12),

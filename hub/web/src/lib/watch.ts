@@ -1,4 +1,14 @@
-import type { FixState, MonitorState, SigninState, Tone, Watch, WatchHit, WatchNeed, WatchState } from '../api/types';
+import type {
+  FixState,
+  MonitorState,
+  SigninState,
+  Tone,
+  Watch,
+  WatchHit,
+  WatchMonitor,
+  WatchNeed,
+  WatchState,
+} from '../api/types';
 import { ago, plural, upcoming } from './format';
 
 // A PR watch's words: every card state, need, monitor, fix and sign-in state has its copy here, keyed by the machines'
@@ -26,13 +36,22 @@ export const WATCH_STATE: Record<WatchState, Pill> = {
   expired: { label: 'Ended', tone: 'idle', icon: 'clock' },
 };
 
-// What the owner is asked, and the one thing that answers it.
-export const NEED: Record<WatchNeed, { title: (server: string, repo: string) => string; action: string }> = {
-  signin: { title: (s) => `Sign in to ${s} again`, action: 'Sign in…' },
-  connect: { title: (s) => `Connect ${s}`, action: 'Connect…' },
-  confirm_setup: { title: () => 'Confirm how releases show', action: 'Use this setup' },
-  no_signal: { title: (_s, repo) => `I can’t see production for ${repo}`, action: 'Tell me how…' },
-  error: { title: () => 'Stopped on an error', action: 'Retry' },
+// What the owner is asked, said whole, and the one thing that answers it.
+export const NEED: Record<WatchNeed, { line: (w: Watch) => string; action: string }> = {
+  signin: {
+    line: (w) => `Sign in to ${w.need?.server ?? 'it'} again: its sign-in ran out, so its checks are paused`,
+    action: 'Sign in…',
+  },
+  connect: { line: (w) => `Connect ${w.need?.server ?? 'it'}: its monitors need it to run`, action: 'Connect…' },
+  confirm_setup: {
+    line: (w) => `Confirm how ${w.repo}’s releases show up: ${w.proposal || 'as the watch proposes'}`,
+    action: 'Use this setup',
+  },
+  no_signal: {
+    line: (w) => `I can’t see production for ${w.repo}. Connect a log or error tool, or tell me how you check it.`,
+    action: 'Tell me how…',
+  },
+  error: { line: (w) => `Stopped on an error: ${w.need?.detail || 'it says no more'}`, action: 'Retry' },
 };
 
 export const MONITOR_STATE: Record<MonitorState, Pill> = {
@@ -75,6 +94,20 @@ export function hitCounts(h: Pick<WatchHit, 'value' | 'usual' | 'minutes'>): str
   return `${round(h.value)} in ${Math.round(h.minutes)} min · ${usual}`;
 }
 
+/** A monitor's line, saying what its number is: "0 in the last 15 min · usually 2", "420 now · usually 410". */
+export function monitorLine(m: WatchMonitor): string {
+  const [prev, last] = m.points.slice(-2);
+  const service = m.maybeNotThisPr ? ' · whole service · may not be this PR' : '';
+  if (m.state === 'disabled') return `Off: ${m.note || 'not running'}`;
+  if (m.state === 'proposed' || m.state === 'validating') return `Trying it once before it’s armed${service}`;
+  if (!last) return `Runs once it’s in production${service}`;
+  if (last.verdict === 'missed') return `Couldn’t read the last check${m.note ? `: ${m.note}` : ''}${service}`;
+  const usual = last.usual >= 1 ? `usually ${round(last.usual)}` : last.usual > 0 ? 'usually under 1' : 'usually none';
+  const minutes = prev ? Math.round((last.to - prev.to) / 60) : 5;
+  const now = m.op === 'value' ? `${round(last.value)} now` : `${round(last.value)} in the last ${minutes} min`;
+  return `${m.state === 'firing' ? `${MONITOR_STATE.firing.label} · ` : ''}${now} · ${usual}${service}`;
+}
+
 /** The card's one line under its state: what is happening now and what comes next. */
 export function watchLine(w: Watch, now = Date.now() / 1000): string {
   const hit = w.hits[0];
@@ -97,7 +130,7 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
     case 'paused_rollback':
       return `Rolled back ${ago(w.rollbackAt, now)} · resumes once it’s back in production`;
     case 'needs_you':
-      return w.need ? NEED[w.need.kind].title(w.need.server, w.repo) : 'Needs you';
+      return w.need ? NEED[w.need.kind].line(w) : 'Needs you';
     case 'done':
       return w.summary || 'Nothing unusual after release';
     case 'stopped':
