@@ -2,6 +2,7 @@
 import { adapter, type ClusterJson } from '@agentlab/cluster';
 import type { Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
+import type { NeedKind, WatchView } from '@agentlab/contracts/watch';
 import type { DecisionRow } from '@agentlab/companion-store';
 import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';
@@ -522,6 +523,43 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   }
 }
 
+// What each of the owner's PR watches asks of them (their agents' only): a need, or a fix ready to merge. The words
+// stay counts and the PR's own title: a watch's evidence is on its card.
+const WATCH_NEED: Record<NeedKind, (w: WatchView) => [title: string, detail: string]> = {
+  confirm: (w) => [
+    `Approve watching #${w.number} to production`,
+    `${w.title}: nothing runs until you approve its plan.`,
+  ],
+  signin: (w) => [
+    `Sign in to ${w.need?.server || 'a connector'} again`,
+    `#${w.number}’s checks are paused until you do.`,
+  ],
+  connect: (w) => [`Connect ${w.need?.server || 'a connector'}`, `#${w.number}’s checks need it.`],
+  no_signal: (w) => [
+    `Tell me how you check #${w.number} in production`,
+    `Nothing connected shows ${w.repo} in production.`,
+  ],
+  error: (w) => [`#${w.number}’s watch stopped on an error`, 'Open it to see why, and retry.'],
+};
+
+function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
+  for (const [agent, list] of watches) {
+    const open = link('Open', `/agents/${agent}#watches`, 'arrow');
+    for (const w of list) {
+      if (w.state === 'needs_you' && w.need) {
+        const [title, detail] = WATCH_NEED[w.need.kind](w);
+        yield item(`own.${agent}`, 'warn', 'eye', title, detail, [open], { count: 1, to: open.href, since: w.created });
+      }
+      for (const h of w.hits) {
+        if (h.fix?.state !== 'waiting_owner') continue;
+        const title = `Merge the fix for #${w.number}?`;
+        const detail = `${h.fix.pr ? `#${h.fix.pr.number}` : 'The fix'} is ready for ${w.title}.`;
+        yield item(`own.${agent}`, 'warn', 'branch', title, detail, [open], { count: 1, to: open.href, since: h.last });
+      }
+    }
+  }
+}
+
 // The viewer's iPhone that Bark has no push token for: their pushes are held until they add the server again.
 function* phone(mark: Reregister | null): Generator<Need> {
   if (!mark) return;
@@ -542,6 +580,7 @@ export interface NeedSources {
   docket: DocketNeeds | null;
   failed: FailedJobs;
   phone: Reregister | null;
+  watches: Map<string, WatchView[]>; // the viewer's own agents' PR watches
 }
 
 export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
@@ -558,6 +597,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...heldUpdates(s.snapshot),
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),
+    ...watchNeeds(s.watches),
     ...phone(s.phone),
   ];
   return all

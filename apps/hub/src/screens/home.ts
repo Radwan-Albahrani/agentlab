@@ -35,6 +35,7 @@ import {
   docketNeeds,
   failedJobs,
   myDisk,
+  ownWatches,
   shownCompanions,
   shownProfiles,
   type View,
@@ -163,10 +164,11 @@ export async function overview(v: View): Promise<Json> {
     out['converts'] = converts(v, snapshot.usage);
   }
   if (shown(v.ctx, 'overview.needs')) {
-    const [docket, failed] = await Promise.all([docketNeeds(v), failedJobs(v, comps)]);
+    const [docket, failed, watches] = await Promise.all([docketNeeds(v), failedJobs(v, comps), ownWatches(v)]);
     const who = person(v.ctx);
     const phone = who ? v.hub.phones.reregister(who) : null;
-    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats: askingChats(v), snapshot, docket, failed, phone });
+    const chats = askingChats(v);
+    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches });
     out['snoozed'] = v.hub.inbox.snoozed(v.ctx.viewer.email); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);

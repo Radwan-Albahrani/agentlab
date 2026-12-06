@@ -440,43 +440,66 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
 
-## Watching a PR after release
+## Watching a PR to production
 
-The owner asks their agent to watch a PR once it reaches production (`apps/accounts/src/watch`). One T3 turn maps the
-PR's footprint in production into monitors; code runs them with no model until something fires.
+The owner asks their agent to watch a pull request (`apps/accounts/src/watch`): it follows the PR from open to merged
+to in production, then checks it there for a few hours. It answers two questions: did the PR do what it said (its
+claims), and did it break anything (new errors against the usual before release). One T3 turn reads the PR and maps
+both into monitors; code runs them with no model, and wakes the model only when a claim fails or isn't confirmed, or
+something new rises. It ends with a verdict: verified, partly verified, or didn't work.
 
 - **Explicit state machines** (XState, each in its own file with a test of every transition, the refused ones too): the
   watch (`watch-machine.ts`: mapping, validating, armed, waiting for release, watching, hit, fixing, paused for a
-  rollback, needs you, done, stopped, expired), each monitor (proposed, validating, armed, quiet, firing, disabled with
-  a reason), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
+  rollback, needs you, done, stopped, expired), each claim (`claim-machine.ts`: proposed, watching, confirmed, not
+  confirmed, failing, not observable), each monitor (proposed, validating, armed, quiet, firing, disabled with a
+  reason), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
   drafting, PR open, reviewed, waiting for the owner, merging, merged, dismissed, declined, failed). Only events move
-  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (2 to 6 h after release, 4 by default)
-  and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_monitors`,
-  `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives a state.
+  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (2 to 6 h after release, 4 by default,
+  24 at most) and rollbacks; a watch held on the owner when its window ends is done, never held for ever. Their state
+  and context are columns of the agent's runs database (`watches`, `watch_claims`, `watch_monitors`, `watch_hits`,
+  `watch_signins`), restored on start. The hub and the notices read them; nothing derives a state.
 - **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
-  before the merge, 2 after it, 5 once released), baseline, tick (every 5 min in the first hour, then 15), wake, fix,
-  merge, end, and a sign-in check ahead of each OAuth token's expiry. At most 5 watches run at once.
-- **Monitors are calls of the agent's own connectors**: `{server, tool, args, read, rule}`, run from code through the
-  same mcp-remote sign-in the chats use (`mcp.ts`), never a separate API token. At arm time each is checked: the tool
-  exists, the arguments fit its input schema, a dry run answers and `read` (a declarative extractor over JSON or a CSV
-  table) yields a number; one that fails is not armed, and the owner is told which. A baseline (the same window a day
-  and a week earlier) decides a hit. A connector whose sign-in fails pauses the watch with a "sign in again" notice;
-  nothing able to see production asks the owner once how they check it.
-- **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, confirmed once by the owner): a
-  GitHub deployment, a workflow run, a release, a tag, or a connected tool's deploys, counted when its commit contains
-  the PR's merge commit; a newer deploy without it is a rollback and pauses the watch.
-- **The model wakes only on a hit**, in the watch's own T3 thread: it triages from evidence quoted as data, and "ours"
-  starts one draft fix PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
-  `handovers` review flow). Nothing merges, deploys or rolls back without the owner: a merge is their button, run as
-  them.
+  before the merge, 2 after it, 5 once released), baseline, tick (every 5 min in the first hour, then 15; none before
+  the baseline is in, none past the window), wake, fix, merge (held 6 s for the owner's Undo), investigate, end, and a
+  sign-in check ahead of each OAuth token's expiry. A job out of tries frees the watch, never strands it. At most 5
+  watches run at once.
+- **Claims** come from the PR's title, description, linked issues and diff: a performance claim (a p50/p95 drops by
+  its percentage, with enough samples, an hour in), a feature (its path is used and no errors show on it), a fix (its
+  error falls to near zero against before), or one nothing connected can show, said plainly. Each has monitors with a
+  role (measure, uses, errors); `claims.ts` decides from their readings so far. A failing claim wakes the model to
+  triage and draft a fix; one not confirmed at the end is investigated and reported, with a follow-up when there is a
+  clear one.
+- **Monitors are calls of the agent's own connectors**: `{server, tool, args, read, rule, claim, role}`, run from code
+  through the same mcp-remote sign-in the chats use (`mcp.ts`), never a separate API token. Code calls a tool only
+  when its MCP annotations mark it read-only (and not destructive), or the owner approved that server and tool on the
+  watch's confirm; a tool marked destructive is always refused, and nothing runs, dry runs included, before approval.
+  At arm time each is checked: the tool exists, the arguments fit its input schema, a monitor compared with the usual
+  has an absolute window, a dry run answers and `read` (a declarative extractor over JSON or a CSV table) yields a
+  number. The usual is read hour by hour (the same hours of day yesterday and a week earlier); before it is in only
+  absolute rules fire. A connector whose sign-in fails pauses the watch with a "sign in again" notice; nothing able to
+  see production asks the owner once how they check it.
+- **Release** is a signal the owner approved on a watch's confirm ("I'll know it's live when …"; remembered per
+  repository in `~/.config/agent/watch.json`, an internal cache): a GitHub deployment, a workflow run, a release, a tag
+  (newest by commit date), or a connected tool's deploys (the same tool rule as monitors), counted when its commit
+  contains the PR's merge commit. It is not polled until approved. A newer deploy without it is a rollback and pauses
+  the watch; GitHub not answering the compare is no rollback.
+- **The fix** is one draft PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
+  `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
+  started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
+  of the reviewed commit only (`--match-head-commit`), with 6 s to undo.
+- **Notices**: a watch started from a chat posts there (its companion only), with the PR's number, a monitor's own
+  title, counts against the usual and links on the connected tool's or GitHub's site, never a log's raw values. A watch
+  started in T3 or the hub posts to no chat app: it shows in the hub's Needs you and on its card.
 - **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
   companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
   for, and `act` for the owner's buttons only, on its own watches).
 - **The hub** passes the owner's calls on (`/api/agents/<id>/watches`, `…/start`, `…/act`, the owner's only, the
-  hub naming them as the actor) and shows each watch as a card on the agent page (PR watches): its state, what it
-  needs (sign in, connect, confirm the setup, say how production is checked, retry), the hit and its fix with Merge,
-  and each monitor's last ticks against its usual. A pull request's menu on a companion's Pull requests page starts
-  one ("Watch after release").
+  hub naming them as the actor) and shows each watch as a card on the agent page (PR watches), titled by the PR: its
+  way to production as a track (open with its review and checks, merged, in production, checking, the verdict), what
+  it needs (approve its plan or change it, sign in, connect, say how production is checked, retry), each claim before
+  → after with its evidence, what broke against before the release, the fix with Merge and Undo, and each monitor's
+  last ticks against its usual. What a watch asks of the owner is in Needs you. A pull request's menu on a companion's
+  Pull requests page starts one ("Watch to production").
 
 ## Your hub
 

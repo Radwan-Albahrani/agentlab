@@ -494,7 +494,12 @@ export class Upstream {
     serve(app, watchOwner.act, (input) => {
       did(watchOwner.act.path, input);
       if (!(this.watches[agent] ?? []).some((w) => w.id === input.id)) throw refuse(404, 'No such watch.');
-      return Promise.resolve({ message: input.action === 'stop' ? 'Stopped watching #400.' : 'Done.' });
+      const said: Partial<Record<string, string>> = {
+        stop: 'Stopped watching #400.',
+        merge: 'Merging #415 in 6 s.',
+        undo: 'Undone: nothing was merged.',
+      };
+      return Promise.resolve({ message: said[input.action] ?? 'Done.' });
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.agentJobs[agent] ?? [] }));
     this.jobControls(app, agent, () => this.agentJobs[agent] ?? []);

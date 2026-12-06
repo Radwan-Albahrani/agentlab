@@ -1721,8 +1721,11 @@ export type WatchState =
   | 'done'
   | 'stopped'
   | 'expired';
-export type WatchNeed = 'signin' | 'connect' | 'confirm_setup' | 'no_signal' | 'error';
+export type WatchNeed = 'signin' | 'connect' | 'confirm' | 'no_signal' | 'error';
 export type MonitorState = 'proposed' | 'validating' | 'armed' | 'quiet' | 'firing' | 'disabled';
+export type ClaimKind = 'performance' | 'feature' | 'fix';
+export type ClaimState = 'proposed' | 'watching' | 'confirmed' | 'not_confirmed' | 'failing' | 'not_observable';
+export type Verdict = 'verified' | 'partly' | 'failed';
 export type SigninState = 'not_connected' | 'ok' | 'refreshing' | 'expired' | 'needs_signin';
 export type FixState =
   'triage' | 'drafting' | 'pr_open' | 'reviewed' | 'waiting_owner' | 'merging' | 'merged' | 'dismissed' | 'declined' | 'failed';
@@ -1739,6 +1742,9 @@ export interface WatchMonitor {
   title: string;
   why: string;
   server: string;
+  tool: string;
+  asks: boolean; // its tool is neither marked read-only nor approved before: the confirm card names it
+  claim: string; // the claim it measures, '' for a "did it break anything" monitor
   state: MonitorState;
   note: string;
   maybeNotThisPr: boolean;
@@ -1746,9 +1752,22 @@ export interface WatchMonitor {
   points: WatchPoint[];
 }
 
+export interface WatchClaim {
+  id: string;
+  kind: ClaimKind;
+  text: string;
+  state: ClaimState;
+  measure: { before: number | null; after: number | null; unit: string; samples: number } | null;
+  detail: string;
+  link: string;
+  report: string; // the model's look into a claim not confirmed
+}
+
 export interface WatchHit {
   id: string;
   monitor: string;
+  claim: string; // the claim whose failure it is, '' for something new that broke
+  isNew: boolean; // never seen before release
   title: string;
   value: number;
   usual: number;
@@ -1780,14 +1799,23 @@ export interface Watch {
   need: { kind: WatchNeed; server: string; detail: string } | null;
   hours: number;
   created: number;
+  // the PR's way to production: when each stage was reached (epoch s, 0 not yet), and before the merge its review and CI
+  pr: {
+    openedAt: number;
+    mergedAt: number;
+    review: '' | 'pending' | 'approved' | 'changes';
+    checks: '' | 'pending' | 'passing' | 'failing';
+  };
   releasedAt: number;
   endsAt: number;
   rollbackAt: number;
   why: string;
   thread: string;
   link: string; // opens its T3 chat ('' when unknown)
-  release: string;
-  proposal: string;
+  release: string; // how it knows the PR is live, in words
+  releaseAsks: boolean; // that release signal is new: the confirm card asks for it
+  claims: WatchClaim[];
+  verdict: Verdict | '';
   monitors: WatchMonitor[];
   hits: WatchHit[];
   signins: { server: string; state: SigninState; why: string }[];

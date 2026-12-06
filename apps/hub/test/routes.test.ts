@@ -7,6 +7,7 @@ import type { Nudge } from '@agentlab/contracts/accounts';
 import type { Payload } from '@agentlab/t3db';
 import * as actions from '../src/actions.ts';
 import { addT3 } from '../src/db/testing.ts';
+import { overview } from '../src/screens/home.ts';
 import { accessSetup } from '../src/screens/system.ts';
 import { editCluster, get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from './harness.ts';
 
@@ -153,7 +154,7 @@ describe('routes', () => {
     const pr = 'https://github.com/acme/shop/pull/420';
     expect(
       said(await post(t, '/api/agents/admin/watches/start', { pr, hours: 3, called: { companion: 'x' } }, ADMIN)),
-    ).toBe('Watching acme/shop#420 once it’s in production (3 h).');
+    ).toBe('Watching acme/shop#420 to production, then 3 h of checks.');
     expect(
       said(await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'stop', by: 'me' }, ADMIN)),
     ).toBe('Stopped watching #400.');
@@ -172,6 +173,24 @@ describe('routes', () => {
       },
       { agent: 'admin', path: '/api/watches/start', body: { pr: 'the PR', by: 'the owner on the hub' } },
     ]);
+  });
+
+  test('what a watch asks of its owner is in their needs-you, counted, and nobody else’s', async () => {
+    const titles = async (email: string) =>
+      (
+        (await overview(viewAs(t, email))) as { needs: { title: string; count: number; to: string | null }[] }
+      ).needs.filter((n) => n.to === '/agents/admin#watches');
+    expect((await titles('admin@example.com')).map((n) => [n.title, n.count])).toEqual([
+      ['Merge the fix for #409?', 1],
+      ['Sign in to errors again', 1],
+      ['Connect logs', 1],
+      ['Approve watching #403 to production', 1],
+      ['Tell me how you check #402 in production', 1],
+      ['#401’s watch stopped on an error', 1],
+    ]);
+    expect(await titles('sara@example.com')).toEqual([]);
+    t.up.down.add('admin'); // an agent that doesn't answer: Home goes on without its watches
+    expect(await titles('admin@example.com')).toEqual([]);
   });
 
   test('a deploy is a job for the host', async () => {

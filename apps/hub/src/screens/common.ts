@@ -1,6 +1,7 @@
 // What several screens read the same way: the viewer's agents and companions, their states, chat links, disks.
 import type { Usage } from '@agentlab/contracts/host';
-import { companions, ids, links } from '../cluster.ts';
+import type { WatchView } from '@agentlab/contracts/watch';
+import { companions, ids, isHostAgent, links } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import { agentState, type AgentState } from '../domains.ts';
 import type { Hub } from '../hub.ts';
@@ -93,6 +94,19 @@ export function converts(v: View, usage: Usage | null, agent?: string): Record<s
 // Docket's Needs-you numbers for the viewer (counts only); null when Docket doesn't answer.
 export function docketNeeds(v: View): Promise<DocketNeeds | null> {
   return v.docket.needs(v.identity);
+}
+
+// The PR watches of the viewer's own agents (the host agent runs none); an agent that doesn't answer has none here.
+export async function ownWatches(v: View): Promise<Map<string, WatchView[]>> {
+  const own = shownProfiles(v).filter((p) => mine(v.ctx, p) && !isHostAgent(v.ctx.cluster, p));
+  const read = async (p: string): Promise<[string, WatchView[]]> => {
+    try {
+      return [p, (await v.hub.agents.watches(p)).watches];
+    } catch {
+      return [p, []];
+    }
+  };
+  return new Map(await Promise.all(own.map(read)));
 }
 
 // The background work of the viewer's own stacks that ran out of tries.

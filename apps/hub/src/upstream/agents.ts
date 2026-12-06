@@ -157,7 +157,7 @@ export class Agents {
       const r = await api.start(input.start);
       return r.again
         ? `Already watching ${r.repo}#${r.number}.`
-        : `Watching ${r.repo}#${r.number} once it’s in production (${r.hours} h).`;
+        : `Watching ${r.repo}#${r.number} to production, then ${r.hours} h of checks.`;
     } catch (error) {
       if (error instanceof CallError && error.status !== 0 && error.status !== 502) {
         throw new Refusal(error.message || 'That did not work.', { cause: error });

@@ -136,7 +136,7 @@ function PullRow({ p, name, agent, onOpen }: { p: Pull; name: string; agent: str
             ...(agent
               ? [
                   {
-                    label: 'Watch after release',
+                    label: 'Watch to production',
                     icon: 'eye',
                     onSelect: () => void act(`/api/agents/${agent}/watches/start`, { pr: p.url }),
                   },

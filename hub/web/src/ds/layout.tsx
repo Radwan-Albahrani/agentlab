@@ -69,7 +69,8 @@ const styles = stylex.create({
   long: { display: 'flex', minWidth: 0, userSelect: 'all', cursor: 'text' },
   longStart: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   longEnd: { flexShrink: 0, whiteSpace: 'pre' },
-  wraps: { whiteSpace: 'normal' },
+  // a word longer than the line (an error's name, a path) breaks rather than being cut
+  wraps: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
   // side by side on a desktop; on a phone its parts stand in the column it sits in
   split: {
     display: { default: 'contents', [media.desktop]: 'grid' },
