@@ -519,9 +519,10 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
 // The viewer's iPhone that Bark has no push token for: their pushes are held until they add the server again.
 function* phone(mark: Reregister | null): Generator<Need> {
   if (!mark) return;
-  const why = 'Bark on it has no push token. Open Bark, allow notifications, then add this server again.';
+  const why = 'Bark lost its push token. Allow notifications in Bark, then add this server again.';
   const open = link('Notifications', '/notifications', 'arrow');
   yield item('page.notifications', 'warn', 'bell', 'iPhone pushes on hold', why, [open], {
+    count: 1,
     since: mark.at,
     to: open.href,
   });

@@ -221,8 +221,8 @@ describe('Bark', () => {
 describe('an iPhone Bark has no push token for', () => {
   const marked = { at: 1_000_000, reason: 'failed to get device token: device token invalid' };
   const ROW = 'iPhone pushes on hold';
-  const needs = async (email: string): Promise<{ title: string; to: string | null }[]> =>
-    ((await overview(viewAs(t, email))) as { needs: { title: string; to: string | null }[] }).needs;
+  const needs = async (email: string): Promise<{ title: string; to: string | null; count: number }[]> =>
+    ((await overview(viewAs(t, email))) as { needs: { title: string; to: string | null; count: number }[] }).needs;
 
   test('the key check tells a key without a token from an unknown one', async () => {
     t.up.barkKeys.add('SaraKey');
@@ -236,7 +236,7 @@ describe('an iPhone Bark has no push token for', () => {
     const page = (await get(t, '/api/notifications', SARA)).json as { settings: { reregister: unknown } };
     expect(page.settings.reregister).toEqual(marked);
     const rows = (await needs('sara@example.com')).filter((n) => n.title === ROW);
-    expect(rows.map((n) => n.to)).toEqual(['/notifications']);
+    expect(rows.map((n) => [n.to, n.count])).toEqual([['/notifications', 1]]);
     expect((await needs('admin@example.com')).map((n) => n.title)).not.toContain(ROW);
     t.hub.phones.update('sara@example.com', { reregister: null });
     expect((await needs('sara@example.com')).map((n) => n.title)).not.toContain(ROW);
