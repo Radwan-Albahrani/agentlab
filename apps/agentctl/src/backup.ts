@@ -1,16 +1,27 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
 // WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
-import { SafeFolder } from '@agentlab/files/safe';
+import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
 import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as channels from './channels.ts';
 import * as config from './config.ts';
 import type { Cluster } from './config.ts';
-import { vacuumInto } from './db/sqlite.ts';
 import * as deploy from './deploy.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
-import { AGENT_UID, errorText, exists, Failed, isDir, Needs, needRoot, Plan, run, say } from './util.ts';
+import {
+  AGENT_UID,
+  errorText,
+  exists,
+  Failed,
+  isDir,
+  Needs,
+  needRoot,
+  Plan,
+  run,
+  say,
+  TimeoutExpired,
+} from './util.ts';
 
 export const DB_SUFFIXES = ['.sqlite', '.sqlite3', '.db'];
 export const BUSY_S = 30; // how long a locked database may hold up its copy before it's reported as failed
@@ -39,15 +50,20 @@ export function root(cfg: Cluster): string {
 // goes through open folders and skips links: an agent's link never makes root back up a file outside its folder.
 export function databases(base: string, sub = ''): string[] {
   const out: string[] = [];
-  const walk = (folder: SafeFolder, rel: string): void => {
+  const walk = (folder: SafeFolder, rel: string, depth: number): void => {
     for (const e of folder.entries()) {
       if (e.dir) {
-        if (['node_modules', '.git', 'cache', 'Cache'].includes(e.name)) continue;
+        if (depth <= 1 || ['node_modules', '.git', 'cache', 'Cache'].includes(e.name)) continue;
+        let child: SafeFolder;
         try {
-          using child = folder.folder(e.name);
-          walk(child, join(rel, e.name));
+          child = folder.folder(e.name);
         } catch {
-          continue;
+          continue; // gone, or a link by now
+        }
+        try {
+          walk(child, join(rel, e.name), depth - 1);
+        } finally {
+          child.close();
         }
         continue;
       }
@@ -65,7 +81,7 @@ export function databases(base: string, sub = ''): string[] {
     return [];
   }
   try {
-    walk(top, '');
+    walk(top, '', MAX_DEPTH);
   } finally {
     top.close();
   }
@@ -83,44 +99,31 @@ function parent(rel: string): string {
   return up === '.' ? '' : up;
 }
 
-// Throws unless every file this process opened since `before` (fd numbers) is the database `name` in `folder` or one
-// of its own sidecars there: SQLite opens them by path, so a part swapped for a link would show here as another file.
-function onlyOwnFiles(folder: SafeFolder, name: string, before: Set<string>): void {
-  const own = new Set<string>();
-  for (const n of [name, `${name}-wal`, `${name}-shm`, `${name}-journal`]) {
-    const st = folder.lstat(n);
-    if (st?.isFile()) own.add(`${st.dev}:${st.ino}`);
-  }
-  for (const fd of readdirSync('/proc/self/fd')) {
-    if (before.has(fd)) continue;
-    let st;
-    try {
-      st = statSync(`/proc/self/fd/${fd}`);
-    } catch {
-      continue;
-    }
-    if (st.isFile() && !own.has(`${st.dev}:${st.ino}`)) throw new Failed(`${name} opened a file outside its folder`);
-  }
-}
+const VACUUM = join(import.meta.dir, 'db', 'vacuum.ts');
+export const HANG_S = 30; // on top of busyS: a copy still running then is stuck (a FIFO swapped in) and is killed
 
 // A consistent copy of the database `rel` below `base` at `dst`, or an error saying why not; reached through open
-// folders, and never a link or a file it leads to.
+// folders, never a link or a file it leads to (db/vacuum.ts), in a child process killed when it hangs.
 export function copyDb(base: string, rel: string, dst: string, busyS: number = BUSY_S): void {
-  using folder = new SafeFolder(base, parent(rel));
-  const name = basename(rel);
-  if (!folder.lstat(name)?.isFile()) throw new Failed('not a plain file');
   mkdirSync(dirname(dst), { recursive: true });
   const tmp = `${dst}.tmp`;
   rmSync(tmp, { force: true });
-  const before = new Set(readdirSync('/proc/self/fd'));
+  let rc: number;
+  let out: string;
   try {
-    vacuumInto(folder.path(name), tmp, busyS, () => {
-      onlyOwnFiles(folder, name, before);
+    [rc, out] = run([process.execPath, VACUUM, base, rel, tmp, String(busyS)], {
+      check: false,
+      timeout: busyS + HANG_S,
     });
   } catch (error) {
     rmSync(tmp, { force: true });
-    if (/locked|busy/i.test(errorText(error))) throw new Failed(`database is locked (gave up after ${busyS} s)`);
+    if (error instanceof TimeoutExpired) throw new Failed(`its copy hung (stopped after ${busyS + HANG_S} s)`);
     throw error;
+  }
+  if (rc) {
+    rmSync(tmp, { force: true });
+    if (/locked|busy/i.test(out)) throw new Failed(`database is locked (gave up after ${busyS} s)`);
+    throw new Failed(out.split('\n').findLast(Boolean) ?? `its copy failed (${rc})`);
   }
   run(['mv', '-f', '--', tmp, dst]);
 }

@@ -6,7 +6,7 @@
 // containers, networks, volumes and temporary folders (leftovers.ts). Each run is kept in cleanup.json for the hub.
 import { existsSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import type { SafeFolder } from '@agentlab/files/safe';
+import { MAX_DEPTH, type SafeFolder } from '@agentlab/files/safe';
 import type { ClusterJson } from '@agentlab/cluster';
 import { CleanupLog, type CleanupItem, type CleanupRun } from '@agentlab/contracts/host';
 import type { Host } from '../context.ts';
@@ -131,12 +131,8 @@ function walkFolders(
   if (depth <= 0) return;
   for (const e of folder.entries()) {
     if (!e.dir || skip.includes(e.name)) continue;
-    try {
-      using sub = folder.folder(e.name);
-      walkFolders(sub, join(path, e.name), depth - 1, fn, skip);
-    } catch {
-      continue;
-    }
+    using sub = open(folder, e.name); // gone, or a link by now: skipped
+    if (sub) walkFolders(sub, join(path, e.name), depth - 1, fn, skip);
   }
 }
 
@@ -209,7 +205,7 @@ export function oldTranscripts(root: string, now = Date.now() / 1000, days = TRA
   for (const sub of TRANSCRIPTS) {
     using folder = open(root, sub);
     if (!folder) continue;
-    walkFolders(folder, join(root, sub), Infinity, (dir, path) => {
+    walkFolders(folder, join(root, sub), MAX_DEPTH, (dir, path) => {
       const files = dir.entries().filter((e) => !e.dir);
       const old = new Set(olderIn(dir, now, days));
       out.push(...files.filter((e) => old.has(e.name)).map((e) => join(path, e.name)));
