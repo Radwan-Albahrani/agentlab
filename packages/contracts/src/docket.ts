@@ -191,6 +191,28 @@ export const AskView = z.object({
   mergeAt: z.number(), // > now while a merge's yes can still be undone
 });
 
+// An issue an agent works on now (stage null: it waits on its owner's Start), as the Agents page shows it.
+export const RunNow = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  stage: Stage.nullable(),
+  note: z.string(), // where its run stands, in a line
+  pr: z.boolean(),
+  ask: z.object({ kind: Ask, text: z.string(), at: z.number() }).nullable(),
+  started: z.number(),
+});
+export type RunNow = z.infer<typeof RunNow>;
+
+export const RunEnded = z.object({ identifier: z.string(), title: z.string(), at: z.number() });
+
+export const AgentWork = z.object({
+  agent: z.string(),
+  runs: z.array(RunNow),
+  done: z.array(RunEnded), // merged in the last six hours, newest first
+  failed: z.array(RunEnded),
+});
+export type AgentWork = z.infer<typeof AgentWork>;
+
 export const IssueCard = z.object({
   id: Id,
   board: Id,
@@ -429,6 +451,13 @@ export const docket = {
       stuck: z.number().int().default(0), // their agents' runs queued with nothing holding them (QUEUED_STUCK_MS)
       version: z.string().default(''), // changes whenever anything in Docket does: the hub's live pages refetch on it
     }),
+  }),
+  // the Agents page: each of the viewer's own agents' runs going now and those it ended in the last six hours
+  work: call({
+    method: 'GET',
+    path: '/api/docket/work',
+    input: z.object({}),
+    output: z.object({ agents: z.array(AgentWork) }),
   }),
   // the MCP tools, and the sets the viewer's agents and companions have (each agent sends its own)
   tools: call({

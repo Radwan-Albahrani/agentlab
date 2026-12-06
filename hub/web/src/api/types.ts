@@ -135,6 +135,49 @@ export interface NowAgent {
   recovered: number; // of the failed, those that finished a run since
   limited: number; // paused by a usage limit; the resumer continues them once it resets
   resumesAt: number | null; // the soonest of their resets, when one says
+  docket?: AgentDocket | null; // its Docket runs (null: Docket didn't answer)
+}
+
+/** An issue an agent works on now; stage null: it waits on its owner's Start. Times in ms, as Docket keeps them. */
+export interface RunNow {
+  identifier: string;
+  title: string;
+  stage: DocketStage | null;
+  note: string;
+  pr: boolean;
+  ask: Pick<DocketAsk, 'kind' | 'text' | 'at'> | null;
+  started: number;
+}
+
+export interface RunEnded {
+  identifier: string;
+  title: string;
+  at: number; // ms
+}
+
+export interface AgentDocket {
+  runs: RunNow[];
+  done: RunEnded[]; // merged in the last 6 hours, newest first
+  failed: RunEnded[];
+}
+
+/** The Agents page's panel on one of your own agents (GET /api/agents/<name>/now). */
+export interface AgentNow {
+  live: Omit<NowAgent, 'name' | 'chat' | 'docket'>;
+  docket: AgentDocket | null;
+  working: { thread: string; title: string; since: number; background: boolean; link: string }[];
+  asking: { thread: string; title: string; kind: 'question' | 'approval'; text: string; at: number; link: string }[];
+  waiting: NeedItem[]; // its companions' decisions and troubles
+  companions: {
+    name: string;
+    display: string;
+    app: ChatAppId;
+    apps: { id: ChatAppId; name: string; state: string }[];
+    state: 'live' | 'disconnected' | 'offline' | 'unconfigured';
+    waiting: number;
+    url: string;
+  }[];
+  upSince: number | null; // epoch s; null for the host agent or when it is not up
 }
 
 export interface NowBoard {
@@ -161,8 +204,17 @@ export interface AgentCard {
   connectors?: { key: string; name: string; added: boolean; signedIn: boolean }[];
   // terminal, files, browser: absent when the agent has none (the host agent); browser null while none is open
   links?: { chat: string; terminal?: string; files?: string; browser?: string | null };
-  companions?: { name: string; display: string; app?: ChatAppId; apps: ChatAppId[]; live: boolean }[];
+  companions?: {
+    name: string;
+    display: string;
+    app?: ChatAppId;
+    apps: ChatAppId[];
+    live: boolean;
+    state?: 'live' | 'disconnected' | 'offline' | 'unconfigured';
+    waiting?: number; // what waits on you there (0 for someone else's)
+  }[];
   resources?: { usedMB: number; limitMB: number | null; running: string[]; waiting: string[]; paused: number };
+  since?: number | null; // while it is down: when it last answered (epoch s), null when not since the hub started
 }
 
 export type PairLink =
