@@ -24,7 +24,7 @@ import {
   TopBar,
 } from 'liquid-glass-ui-sdk';
 import { colors, font, layer, media, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
-import type { CSSProperties, MouseEvent, ReactNode, RefObject } from 'react';
+import { useEffect, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { page } from './page.stylex';
 import { MenuActions } from './RowMenu';
@@ -256,7 +256,53 @@ export function Bars({
   );
 }
 
-/** The phone's tab bar: the places, and Search last, which opens the palette. */
+// how far a finger may stray and still tap, as iOS allows
+const SLOP = 16;
+
+interface Press {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  at: number;
+}
+
+/**
+ * The last press that began on the bar, once let go. The kit's bar picks whatever tab a drag ends nearest, even after
+ * the finger has left the bar upward: a thumb's swipe up from the corner would open Search.
+ */
+function useBarPress(bar: RefObject<HTMLElement | null>) {
+  const press = useRef<Press | null>(null);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      const on = e.target instanceof Node && !!bar.current?.contains(e.target);
+      press.current = on ? { x: e.clientX, y: e.clientY, dx: 0, dy: 0, at: 0 } : null;
+    };
+    const up = (e: PointerEvent) => {
+      const p = press.current;
+      if (p && !p.at) press.current = { ...p, dx: e.clientX - p.x, dy: e.clientY - p.y, at: performance.now() };
+    };
+    // capturing, ahead of the kit's own listeners, which pick the tab as the finger lifts
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, [bar]);
+  /** What the press that just ended was: a tap, a sideways scrub along the bar, or a swipe off it (none: keys). */
+  return (): 'tap' | 'scrub' | 'swipe' | 'none' => {
+    const p = press.current;
+    press.current = null;
+    if (!p?.at || performance.now() - p.at > 500) return 'none';
+    if (Math.abs(p.dy) > SLOP) return 'swipe';
+    return Math.abs(p.dx) > SLOP ? 'scrub' : 'tap';
+  };
+}
+
+/** The phone's tab bar: the places, and Search last, which opens the palette only when tapped. */
 export function Tabs({
   places,
   value,
@@ -270,15 +316,21 @@ export function Tabs({
   onSearch: () => void;
   away: boolean;
 }) {
+  const bar = useRef<HTMLElement>(null);
+  const pressed = useBarPress(bar);
   return (
-    <nav aria-label="Places" {...stylex.props(styles.foot, away && styles.footAway)}>
+    <nav ref={bar} aria-label="Places" {...stylex.props(styles.foot, away && styles.footAway)}>
       <TabBar
         aria-label="Places"
         value={value}
         style={{ '--lg-tab-width': `min(76px, calc((100vw - 32px) / ${places.length + 1}))` } as CSSProperties}
         onValueChange={(v) => {
-          if (v === 'search') onSearch();
-          else if (typeof v === 'string') onChange(v);
+          // declined, the kit's lens settles back on the place shown
+          const how = pressed();
+          if (how === 'swipe') return;
+          if (v === 'search') {
+            if (how !== 'scrub') onSearch();
+          } else if (typeof v === 'string') onChange(v);
         }}
         {...stylex.props(styles.tabs)}
       >

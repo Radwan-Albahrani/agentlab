@@ -12,6 +12,7 @@ import {
   dmOf,
   everything,
   fresh,
+  got,
   ownerDm,
   say,
   sent,
@@ -45,10 +46,10 @@ const FRIEND_Q = `discord:${FRIEND.id}`;
 function onlyTask(): [string, Task] {
   const all = Object.entries(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
-function snap(status: string | null, answer: string | null = null, extra: Partial<t3.Snapshot> = {}): void {
+function snap(status: string, answer: string | null = null, extra: Partial<t3.Snapshot> = {}): void {
   spyOn(t3, 'snapshot').mockImplementation(snapshot(status, answer, extra));
 }
 

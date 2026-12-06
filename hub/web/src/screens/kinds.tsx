@@ -10,7 +10,8 @@ export function CompanionsOrChannels({ value }: { value: 'companions' | 'channel
       aria-label="Show"
       value={value}
       onValueChange={(v) => {
-        void navigate(v === 'channels' ? '/channels' : '/companions');
+        // a view of the same tab, as a segmented control is: it leaves no entry to go back through
+        void navigate(v === 'channels' ? '/channels' : '/companions', { replace: true });
       }}
     >
       <SegmentedControlItem value="companions">Companions</SegmentedControlItem>

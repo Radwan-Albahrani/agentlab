@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { argsFit, trustOf, type Mcp } from './mcp.ts';
-import { contains, deploys, prInfo, prRef, releaseSeen, type Gh } from './release.ts';
+import { argsFit, trustOf, type Mcp, type Tool } from './mcp.ts';
+import { contains, deploys, prInfo, prRef, releaseSeen, SignalRefused, type Approved, type Gh } from './release.ts';
+import type { ReleaseSignal } from './spec.ts';
+
+const none: Approved = () => false;
 
 // GitHub as the gh CLI answers: each call matched by a piece of its arguments.
 function fakeGh(routes: Record<string, unknown>): Gh & { asked: string[] } {
@@ -59,17 +62,15 @@ describe('release detection', () => {
         },
       },
     });
-    expect(await deploys(gh, noMcp, 'acme/api', { kind: 'github-deployment', environment: 'production' })).toEqual([
+    const signal = (s: ReleaseSignal) => deploys(gh, noMcp, 'acme/api', s, none);
+    expect(await signal({ kind: 'github-deployment', environment: 'production' })).toEqual([
       { sha: 'a', at: Date.parse('2027-01-15T08:00:00Z') / 1000, label: 'deployment 1 to production' },
     ]);
-    expect(
-      (await deploys(gh, noMcp, 'acme/api', { kind: 'workflow', workflow: 'deploy.yml', branch: 'main' }))[0]?.label,
-    ).toBe('deploy.yml run 40');
-    expect((await deploys(gh, noMcp, 'acme/api', { kind: 'github-release' })).map((d) => d.sha)).toEqual(['r']);
-    expect((await deploys(gh, noMcp, 'acme/api', { kind: 'tag', prefix: 'deploy-' })).map((d) => d.sha)).toEqual([
-      't10',
-      't9',
-    ]);
+    expect((await signal({ kind: 'workflow', workflow: 'deploy.yml', branch: 'main' }))[0]?.label).toBe(
+      'deploy.yml run 40',
+    );
+    expect((await signal({ kind: 'github-release' })).map((d) => d.sha)).toEqual(['r']);
+    expect((await signal({ kind: 'tag', prefix: 'deploy-' })).map((d) => d.sha)).toEqual(['t10', 't9']);
   });
 
   test('the PR as GitHub shows it: its stages, review and checks, author, draft and head', async () => {
@@ -100,17 +101,22 @@ describe('release detection', () => {
     });
   });
 
-  test('a connected tool that lists deploys counts too', async () => {
+  test('a connected tool that lists deploys counts too, when code may call it: looked at again on every poll', async () => {
+    let annotations: Tool['annotations'] = { readOnlyHint: true };
+    const called: string[] = [];
     const mcp: Mcp = {
       ...noMcp,
-      call: () =>
-        Promise.resolve({
+      tools: () => Promise.resolve([{ name: 'find_releases', annotations }]),
+      call: (_server, tool) => {
+        called.push(tool);
+        return Promise.resolve({
           content: [
             { type: 'text', text: JSON.stringify({ releases: [{ ref: 'abc', finished: '2027-01-15T08:00:00Z' }] }) },
           ],
-        }),
+        });
+      },
     };
-    const got = await deploys(fakeGh({}), mcp, 'acme/api', {
+    const signal: ReleaseSignal = {
       kind: 'mcp',
       server: 'errors',
       tool: 'find_releases',
@@ -118,8 +124,21 @@ describe('release detection', () => {
       rows: ['releases'],
       sha: ['ref'],
       at: ['finished'],
-    });
-    expect(got).toEqual([{ sha: 'abc', at: Date.parse('2027-01-15T08:00:00Z') / 1000, label: 'errors deploy' }]);
+    };
+    const poll = (approved: Approved) =>
+      deploys(fakeGh({}), mcp, 'acme/api', signal, approved).then(
+        (got) => got,
+        (e: unknown) => (e instanceof SignalRefused ? e.message : 'thrown'),
+      );
+    expect(await poll(none)).toEqual([
+      { sha: 'abc', at: Date.parse('2027-01-15T08:00:00Z') / 1000, label: 'errors deploy' },
+    ]);
+    annotations = undefined; // its server no longer says it is read-only: the owner's approval decides
+    expect(await poll(none)).toBe('errors/find_releases is not approved');
+    expect((await poll(() => true)).length).toBe(1);
+    annotations = { destructiveHint: true }; // marked as changing things: never, approved or not
+    expect(await poll(() => true)).toBe('errors marks find_releases as one that changes things');
+    expect(called).toEqual(['find_releases', 'find_releases']);
   });
 
   test('a deploy counts when it contains the merge commit; a newer one without it is a rollback', async () => {
@@ -135,11 +154,11 @@ describe('release detection', () => {
       await contains(gh, 'acme/api', 'm', 'm'),
     ]).toEqual([true, false, true]);
     const signal = { kind: 'github-deployment', environment: 'production' } as const;
-    expect(await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', false)).toEqual({
+    expect(await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', false, none)).toEqual({
       kind: 'waiting',
       saw: 'newest is deployment 5 to production (d0), without it',
     });
-    expect((await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true)).kind).toBe('rolled_back');
+    expect((await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true, none)).kind).toBe('rolled_back');
   });
 
   test('GitHub not answering the compare is no rollback: it throws, and the poll tries again', async () => {
@@ -154,7 +173,9 @@ describe('release detection', () => {
       );
     expect(await refused(contains(gh, 'acme/api', 'm', 'd2'))).toContain('GitHub did not compare');
     const signal = { kind: 'github-deployment', environment: 'production' } as const;
-    expect(await refused(releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true))).toContain('GitHub did not compare');
+    expect(await refused(releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true, none))).toContain(
+      'GitHub did not compare',
+    );
   });
 });
 

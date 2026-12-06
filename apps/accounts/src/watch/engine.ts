@@ -7,7 +7,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import type { ActInput, Called, NoticeButton } from '@agentlab/contracts/watch';
+import { getDomain } from 'tldts';
+import type { ActInput, Called, ClaimKind, NoticeButton } from '@agentlab/contracts/watch';
 import { repoFolder } from '@agentlab/docket';
 import { refuse } from '@agentlab/contracts/fastify';
 import * as connectors from '../connectors.ts';
@@ -16,13 +17,14 @@ import { handovers, watchClaims, watches, watchHits, watchMonitors, watchPoints 
 import type { Chats } from '../docket/chats.ts';
 import { handoverOver, moveHandover } from '../docket/handover-machine.ts';
 import type { Workspace } from '../docket/repos.ts';
+import { going, pause } from '../docket/stopping.ts';
 import { freshClaim } from './claim-machine.ts';
 import { brokeBy, decide, verdictOf } from './claims.ts';
 import { freshMonitor, monitorLive } from './monitor-machine.ts';
 import { argsFit, McpError, specOf, trustOf, type Mcp, type Tool } from './mcp.ts';
 import * as prompts from './prompts.ts';
 import { readAnswer, ReadError } from './read.ts';
-import { prDiff, prInfo, prRef, releaseSeen, signalWords, type Gh, type PrInfo } from './release.ts';
+import { prDiff, prInfo, prRef, releaseSeen, SignalRefused, signalWords, type Gh, type PrInfo } from './release.ts';
 import { baselineOf, judge, NO_BASELINE, tickEveryMs, tickWindow, usualAt, usualOverall } from './rules.ts';
 import { signinUsable, type SigninState } from './signin-machine.ts';
 import {
@@ -51,6 +53,7 @@ export const BASELINE_HOURS = 12; // hours of the window the baseline reads; lat
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 const PICKUP_S = 300; // the companion looks for hand-overs every minute
 const REVIEW_WAIT_S = 3 * 3600;
+export const REVIEW_POLL_MS = 60_000; // a fix's review is looked for this often, each look a job of its own
 const TICKING = new Set<WatchState>(['watching', 'hit', 'fixing']);
 
 export type JobName =
@@ -61,6 +64,7 @@ export type JobName =
   | 'watch-tick'
   | 'watch-wake'
   | 'watch-fix'
+  | 'watch-review'
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
@@ -84,6 +88,7 @@ export interface WatchDeps extends store.Store {
   hasBot: () => boolean;
   pausedUntil: () => Promise<number | undefined>; // a usage limit holds the model until then
   pollMs: number;
+  stopped: AbortSignal; // the service stops: a step waiting on its chat lets go (ReleasedError) and reads nothing more
 }
 
 export type Checkpoint = (patch: Record<string, unknown>) => Promise<void>;
@@ -97,7 +102,6 @@ export class Later extends Error {
   }
 }
 
-const idle = (ms: number) => Bun.sleep(ms);
 const safeId = (s: string) => s.replace(/[^\w.-]/g, '-');
 
 export function folder(d: store.Store, id: string): string {
@@ -115,6 +119,14 @@ function readJson(path: string): unknown {
 function why(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 500);
 }
+
+// The agent's watch cards on the hub, which chat notices point at for what they never carry; '' with no hub domain.
+export function hubOf(ctx: Ctx): string {
+  return ctx.env.hubDomain ? `https://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
+}
+
+// A PR's link built from its repository and number, never taken from a hand-over.
+const prLink = (pr: { repo: string; number: number }) => `https://github.com/${pr.repo}/pull/${pr.number}`;
 
 function must(d: store.Store, id: string): store.WatchRow {
   const row = store.watchRow(d, id);
@@ -151,7 +163,7 @@ export async function start(d: WatchDeps, input: StartIn) {
     throw refuse(502, why(error));
   });
   if (pr.state === 'CLOSED') throw refuse(409, `${ref.repo}#${ref.number} was closed without merging.`);
-  const config = store.memory(d.ctx).repos[ref.repo];
+  const config = store.repoConfig(d, ref.repo);
   const hours = input.hours ?? config?.hours ?? 4;
   const id = safeId(`${ref.repo.replace('/', '-')}-${ref.number}-${Math.round(d.ctx.now()).toString(36)}`);
   const fresh = freshWatch(hours);
@@ -206,12 +218,13 @@ async function awaitFile(
 ): Promise<unknown> {
   let reminded = o.reminded;
   for (;;) {
+    going(d.stopped);
     if (await d.chats.running(thread)) {
       if (d.ctx.now() - o.since > o.capS) {
         await d.chats.stop(thread).catch(() => undefined);
         return 'late';
       }
-      await idle(d.pollMs);
+      await pause(d.stopped, d.pollMs);
       continue;
     }
     if (existsSync(path)) return readJson(path) ?? { unreadable: true };
@@ -219,7 +232,7 @@ async function awaitFile(
     await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
     reminded = true;
     await o.checkpoint({ reminded: true });
-    await idle(d.pollMs);
+    await pause(d.stopped, d.pollMs);
   }
 }
 
@@ -259,7 +272,7 @@ export async function explore(
     const told = await tell(d, w, prompt);
     if ('error' in told) {
       store.move(d, w.id, { type: 'failed', detail: `Could not start the exploration chat: ${told.error}` });
-      store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), told.error));
+      store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), hubOf(d.ctx)));
       return;
     }
     thread = told.thread;
@@ -302,7 +315,7 @@ async function handOver(
         ? 'the exploration ran past 15 minutes and was stopped'
         : 'the exploration ended without handing over its monitors';
     store.move(d, id, { type: 'failed', detail });
-    store.notify(d, id, 'needs', prompts.say.error(must(d, id), detail));
+    store.notify(d, id, 'needs', prompts.say.error(must(d, id), hubOf(d.ctx)));
     return;
   }
   const parsed = Handover.safeParse(got);
@@ -383,11 +396,34 @@ async function toolOf(
   return list.find((t) => t.name === tool);
 }
 
+// What a claim of each kind reads: a performance claim one value (a p95), a fix claim its error counted, a feature
+// claim its uses and its errors counted; '' when the monitor reads that, else what it should.
+function readsWrong(kind: ClaimKind, m: Monitor): string {
+  const counted = m.read.op !== 'value';
+  if (kind === 'performance')
+    return m.role === 'measure' && !counted
+      ? ''
+      : 'a performance claim reads one value: "role": "measure", "op": "value"';
+  if (kind === 'fix')
+    return m.role === 'measure' && counted ? '' : 'a fix claim counts its error: "role": "measure", "op": "count"';
+  return m.role !== 'measure' && counted
+    ? ''
+    : 'a feature claim counts its uses and its errors: "role": "uses" or "errors", "op": "count"';
+}
+
 // One monitor checked: its window, its claim, its tool and arguments, whether code may call the tool, then a dry run.
-async function tryMonitor(d: WatchDeps, m: Monitor, claims: Set<string>, tools: Map<string, Tool[]>): Promise<Tried> {
+async function tryMonitor(
+  d: WatchDeps,
+  m: Monitor,
+  claims: Map<string, ClaimKind>,
+  tools: Map<string, Tool[]>,
+): Promise<Tried> {
   if (!windowed(m.args))
     return { failed: `${m.id}: its arguments carry no time window ({{start}}, {{end}}, {{minutes}}, ...)` };
-  if (m.claim && !claims.has(m.claim)) return { failed: `${m.id}: it names no claim of this watch (${m.claim})` };
+  const kind = m.claim ? claims.get(m.claim) : undefined;
+  if (m.claim && !kind) return { failed: `${m.id}: it names no claim of this watch (${m.claim})` };
+  const wrong = kind ? readsWrong(kind, m) : '';
+  if (wrong) return { failed: `${m.id}: ${wrong}` };
   const compared = m.claim ? m.role === 'measure' : m.rule?.type !== 'absolute';
   if (compared && !absolute(m.args))
     return {
@@ -397,7 +433,7 @@ async function tryMonitor(d: WatchDeps, m: Monitor, claims: Set<string>, tools: 
   if (!tool) return { failed: `${m.id}: ${m.server} has no tool ${m.tool}` };
   const fit = argsFit(tool, m.args);
   if (fit) return { failed: `${m.id}: ${fit}` };
-  const trust = trustOf(tool, store.approvedTool(d.ctx, m.server, m.tool));
+  const trust = trustOf(tool, store.approvedTool(d, m.server, m.tool));
   if (trust === 'refused')
     return { failed: `${m.id}: ${m.server} marks ${m.tool} as one that changes things; use a read-only tool` };
   if (trust === 'asks') return { asks: toolKey(m.server, m.tool) };
@@ -420,7 +456,7 @@ async function signalTrust(d: WatchDeps, config: RepoConfig | null, tools: Map<s
   if (s?.kind !== 'mcp') return '';
   const tool = await toolOf(d, s.server, s.tool, tools).catch(() => undefined);
   if (!tool) return `the release signal: ${s.server} has no tool ${s.tool}`;
-  const trust = trustOf(tool, config?.confirmed === true || store.approvedTool(d.ctx, s.server, s.tool));
+  const trust = trustOf(tool, store.approvedTool(d, s.server, s.tool)); // never 'approved' when marked destructive
   if (trust === 'refused') return `the release signal: ${s.server} marks ${s.tool} as one that changes things`;
   return trust === 'asks' ? 'asks' : '';
 }
@@ -429,7 +465,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const w = must(d, data.watchId);
   if (w.state !== 'validating') return;
   const tools = new Map<string, Tool[]>();
-  const claims = new Set(store.claimsOf(d, w.id).map((c) => c.spec.id));
+  const claims = new Map(store.claimsOf(d, w.id).map((c) => [c.spec.id, c.spec.kind]));
   const failures: string[] = [];
   const asks = new Set<string>();
   let repairable = 0; // failures the chat can fix (not a connector's sign-in)
@@ -487,6 +523,12 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
       return;
     }
   }
+  // a release signal still refused after the repair round is dropped, and the watch follows GitHub deployments
+  if (signal && signal !== 'asks' && w.config) {
+    const release = { kind: 'github-deployment' as const, environment: 'production' };
+    store.patchWatch(d, w.id, { config: { ...w.config, release, confirmed: false } });
+    store.log(d, w.id, 'agentlab', `${signal}: following GitHub deployments to production instead`);
+  }
   if (!usable) {
     const [server, e] = [...blocked.entries()][0] ?? [];
     if (server && e?.kind === 'auth') {
@@ -523,7 +565,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const confirm = !after.config?.confirmed || asks.size > 0;
   store.patchWatch(d, w.id, { asks: [...asks].sort() });
   const state = store.move(d, w.id, { type: 'validated', confirm });
-  const dropped = prompts.say.armed(must(d, w.id), usable, failures);
+  const dropped = prompts.say.armed(must(d, w.id), usable, failures.length, hubOf(d.ctx));
   if (dropped) store.notify(d, w.id, 'started', dropped);
   if (state === 'needs_you') {
     const now = must(d, w.id);
@@ -568,16 +610,27 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   await followFixes(d, w.id);
   const now = must(d, w.id);
   // only an approved release signal is polled: nothing runs before the owner says yes
-  if (now.context.merged && now.config?.confirmed) {
+  const approvedConfig = now.config?.confirmed ? now.config : null;
+  if (now.context.merged && approvedConfig) {
     const released = now.context.releasedAt > 0;
     const seen = await releaseSeen(
       d.gh,
       d.mcp,
       w.repo,
-      now.config.release,
+      approvedConfig.release,
       now.context.mergeSha || pr.mergeSha,
       released,
-    );
+      (server, tool) => store.approvedTool(d, server, tool),
+    ).catch((error: unknown) => {
+      if (!(error instanceof SignalRefused)) throw error;
+      // a tool code may no longer call: this watch and the repository's next ones follow GitHub deployments
+      const release = { kind: 'github-deployment' as const, environment: 'production' };
+      const config = { ...approvedConfig, release };
+      store.patchWatch(d, w.id, { config });
+      if (store.repoConfig(d, w.repo)) store.replaceSignal(d, w.repo, config);
+      store.log(d, w.id, 'agentlab', `the release signal: ${error.message}; following GitHub deployments instead`);
+      return { kind: 'waiting' as const, saw: 'switched to GitHub deployments' };
+    });
     if (seen.kind === 'released' && store.moveIf(d, w.id, { type: 'released', at: seen.at })) {
       store.log(d, w.id, 'agentlab', `in production: ${seen.label}`);
       store.notify(d, w.id, 'released', prompts.say.released(must(d, w.id)));
@@ -850,8 +903,7 @@ function judgeClaims(d: store.Store, watchId: string, over: boolean): string[] {
     if (!event) continue;
     store.moveClaimRow(d, c, event);
     const w = must(d, watchId);
-    if (event.type === 'confirm')
-      store.notify(d, watchId, 'claim', prompts.say.confirmed(w, c.spec.text, event.detail));
+    if (event.type === 'confirm') store.notify(d, watchId, 'claim', prompts.say.confirmed(w, c.spec.text));
     if (event.type !== 'fail' || over) continue;
     const m =
       monitors.find((x) => x.spec.claim === c.spec.id && x.spec.role === 'errors') ??
@@ -889,18 +941,21 @@ function chatHit(d: store.Store, hit: store.HitRow): prompts.ChatHit {
   const m = store.monitorsOf(d, hit.watchId).find((x) => x.spec.id === hit.monitorId)?.spec;
   const claim = hit.claim ? store.claimsOf(d, hit.watchId).find((c) => c.spec.id === hit.claim)?.spec : undefined;
   return {
-    title: claim ? `${claim.text} isn’t working` : (m?.title ?? 'A monitor'),
+    title: claim ? claim.text : (m?.title ?? 'A monitor'),
+    claim: Boolean(claim),
     value: hit.value,
     usual: hit.usual,
     minutes: hit.minutes,
     isNew: hit.isNew,
-    counted: !claim,
     link: m ? safeLink(d.ctx, m.server, hit.link) : '',
   };
 }
 
-// The site a host belongs to: its second-to-last label ("sentry" for mcp.sentry.dev and sentry.io).
-const site = (host: string) => host.split('.').at(-2) ?? host;
+// A host's registrable domain on the public suffix list ("logs.example.co.uk" -> "example.co.uk"), '' when it has none
+// (an IP address, a bare suffix like "github.io" or "co.uk").
+function domainOf(host: string): string {
+  return getDomain(host, { allowPrivateDomains: true }) ?? '';
+}
 
 export function safeLink(ctx: Ctx, server: string, link: string): string {
   let url: URL;
@@ -909,16 +964,15 @@ export function safeLink(ctx: Ctx, server: string, link: string): string {
   } catch {
     return '';
   }
-  if (url.protocol !== 'https:') return '';
-  const connector = connectors.load(ctx)[server]?.url;
+  if (url.protocol !== 'https:' || url.username || url.password) return '';
+  if (url.hostname === 'github.com') return url.toString();
   let own = '';
   try {
-    own = connector ? site(new URL(connector).hostname) : '';
+    own = domainOf(new URL(connectors.load(ctx)[server]?.url ?? '').hostname);
   } catch {
     own = '';
   }
-  const at = site(url.hostname);
-  return at === 'github' || (own !== '' && at === own) ? url.toString() : '';
+  return own !== '' && domainOf(url.hostname) === own ? url.toString() : '';
 }
 
 // A new signature, or a claim that failed: a severe one is told at once; the first wakes the model while wakes are left,
@@ -997,7 +1051,7 @@ export async function wake(
     }
     store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
   } else if (t.verdict === 'not_ours') {
-    store.notify(d, w.id, 'hit', prompts.say.notOurs(w, said, t.summary));
+    store.notify(d, w.id, 'hit', prompts.say.notOurs(w, said, hubOf(d.ctx)));
   } else if (state === 'fixing') {
     store.notify(d, w.id, 'hit', prompts.say.ours(w, said));
     await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
@@ -1021,7 +1075,7 @@ function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: str
   if (hit?.fixState && !['merged', 'dismissed', 'declined', 'failed'].includes(hit.fixState))
     store.moveFixRow(d, hitId, { type: 'failed', why: detail });
   store.moveIf(d, w.id, { type: 'fix_over' });
-  store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, detail));
+  store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, hubOf(d.ctx)));
 }
 
 // The owner's GitHub login, as the agent's own sign-in shows it.
@@ -1050,6 +1104,7 @@ export async function fixRefused(
   if (!login || info.author !== login) return { why: `#${pr.number} is not the owner’s PR` };
   if (info.openedAt < since - 60) return { why: `#${pr.number} was opened before the fix started` };
   if (!info.draft) return { why: `#${pr.number} is not a draft` };
+  if (!info.head) return { why: `GitHub showed no head commit for #${pr.number}` }; // a merge is always pinned to one
   return { head: info.head };
 }
 
@@ -1094,109 +1149,145 @@ export async function fix(
       fixFailed(d, w, hit.id, `the hand-over named a PR it may not use: ${checked.why}`);
       return;
     }
-    store.moveFixRow(d, hit.id, { type: 'pr_opened', pr: parsed.data.pr, sha: checked.head });
-    store.log(d, w.id, 'the agent', `opened the fix ${parsed.data.pr.url}`);
+    const pr = { repo: parsed.data.pr.repo, number: parsed.data.pr.number, url: prLink(parsed.data.pr) };
+    store.moveFixRow(d, hit.id, { type: 'pr_opened', pr, sha: checked.head });
+    store.log(d, w.id, 'the agent', `opened the fix ${pr.url}`);
     hit = store.hitRow(d, hit.id);
   }
   if (hit?.fixState === 'pr_open' && hit.fixContext?.pr) {
     const pr = hit.fixContext.pr;
     await d.gh(['pr', 'ready', String(pr.number), '-R', pr.repo]);
-    const review = d.hasBot()
-      ? await companionReview(d, w.id, hit.id, pr)
-      : { problem: 'no companion with a GitHub App' };
-    if ('verdict' in review)
-      store.moveFixRow(d, hit.id, { type: 'reviewed', verdict: review.verdict, url: review.url });
-    else store.moveFixRow(d, hit.id, { type: 'review_skipped', why: review.problem });
-    hit = store.hitRow(d, hit.id);
-  }
-  if (hit?.fixState === 'reviewed' && hit.fixContext?.pr) {
-    store.moveFixRow(d, hit.id, { type: 'offered' });
-    const c = hit.fixContext;
-    const words =
-      c.review === 'approve' ? 'review: approved' : c.review === 'changes' ? 'review: changes asked' : 'not reviewed';
-    const buttons: NoticeButton[] = [
-      { action: 'merge', label: 'Merge', hit: hit.id },
-      { action: 'decline', label: 'Not now', hit: hit.id },
-    ];
-    store.notify(d, w.id, 'fix', prompts.say.fixReady(must(d, w.id), chatHit(d, hit), c.pr?.url ?? '', words), buttons);
+    if (!d.hasBot()) {
+      store.moveFixRow(d, hit.id, { type: 'review_skipped', why: 'no companion with a GitHub App' });
+      offer(d, w.id, hit.id);
+      return;
+    }
+    // the companion reviews it as its GitHub App; the review job looks for its answer, so no job waits on it
+    d.db
+      .insert(handovers)
+      .values({
+        id: reviewId(hit.id),
+        runId: `watch-${w.id}`,
+        kind: 'review',
+        repo: pr.repo,
+        number: pr.number,
+        state: 'open',
+        created: d.ctx.now(),
+      })
+      .onConflictDoNothing()
+      .run();
+    await d.jobs.add('watch-review', { watchId: w.id, hitId: hit.id }, reviewJob(d, hit.id));
   }
 }
 
-// The fix PR handed to the owner's companion to review as its GitHub App (the bridge's hand-overs), and its answer.
-async function companionReview(
-  d: WatchDeps,
-  watchId: string,
-  hitId: string,
-  pr: { repo: string; number: number },
-): Promise<{ verdict: 'approve' | 'changes'; url: string } | { problem: string }> {
-  const id = `watch-${safeId(hitId)}-review`;
-  d.db
-    .insert(handovers)
-    .values({
-      id,
-      runId: `watch-${watchId}`,
-      kind: 'review',
-      repo: pr.repo,
-      number: pr.number,
-      state: 'open',
-      created: d.ctx.now(),
-    })
-    .onConflictDoNothing()
-    .run();
-  for (;;) {
-    const row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
-    if (!row) return { problem: 'the hand-over went missing' };
-    if (handoverOver(row.state)) {
-      if (row.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes'))
-        return { verdict: row.verdict, url: row.url };
-      return { problem: row.problem || 'the companion did not review it' };
-    }
+const reviewId = (hitId: string) => `watch-${safeId(hitId)}-review`;
+// each look at the review is its own delayed job, its id from the minute it runs in
+const reviewJob = (d: store.Store, hitId: string) => ({
+  id: `review-${safeId(hitId)}-${Math.floor(d.ctx.now() / 60)}`,
+  delayMs: REVIEW_POLL_MS,
+});
+
+// The fix offered to the owner: one card with Merge and Not now.
+function offer(d: store.Store, watchId: string, hitId: string): void {
+  const hit = store.hitRow(d, hitId);
+  if (hit?.fixState !== 'reviewed' || !hit.fixContext?.pr) return;
+  store.moveFixRow(d, hit.id, { type: 'offered' });
+  const c = hit.fixContext;
+  const words =
+    c.review === 'approve' ? 'review: approved' : c.review === 'changes' ? 'review: changes asked' : 'not reviewed';
+  const buttons: NoticeButton[] = [
+    { action: 'merge', label: 'Merge', hit: hit.id },
+    { action: 'decline', label: 'Not now', hit: hit.id },
+  ];
+  const w = must(d, watchId);
+  store.notify(d, w.id, 'fix', prompts.say.fixReady(w, chatHit(d, hit), prLink(hit.fixContext.pr), words), buttons);
+}
+
+// The commit a GitHub review saw (its `commit_id`), from the review's link ("…/pull/131#pullrequestreview-77"); ''
+// when GitHub doesn't show it.
+async function reviewedCommit(gh: Gh, pr: { repo: string; number: number }, url: string): Promise<string> {
+  const id = /#pullrequestreview-(\d+)$/.exec(url)?.[1];
+  if (!id) return '';
+  const r = await gh(['api', `repos/${pr.repo}/pulls/${pr.number}/reviews/${id}`, '--jq', '.commit_id']);
+  return r.code ? '' : r.out.trim();
+}
+
+// A look at the companion's review of a fix: its answer moves the fix on (with the commit the review saw, which the
+// merge is pinned to), a hand-over not picked up or not answered in time is skipped, else it looks again in a minute.
+export async function review(d: WatchDeps, data: { watchId: string; hitId: string }): Promise<void> {
+  const hit = store.hitRow(d, data.hitId);
+  const pr = hit?.fixContext?.pr;
+  if (hit?.fixState !== 'pr_open' || !pr) return;
+  const id = reviewId(hit.id);
+  let row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
+  if (row && !handoverOver(row.state)) {
     const late =
       row.state === 'open'
         ? d.ctx.now() - row.created >= PICKUP_S && 'the companion did not pick it up'
         : d.ctx.now() - (row.taken ?? row.created) >= REVIEW_WAIT_S && 'no answer from the companion';
-    if (late) {
-      d.db
-        .update(handovers)
-        .set({ state: moveHandover(row.state, { type: 'refuse' }), problem: late, answered: d.ctx.now() })
-        .where(eq(handovers.id, id))
-        .run();
-      continue;
+    const ended = watchOver(must(d, data.watchId).state) && 'the watch ended';
+    if (!late && !ended) {
+      await d.jobs.add('watch-review', data, reviewJob(d, hit.id));
+      return;
     }
-    if (watchOver(must(d, watchId).state)) return { problem: 'the watch ended' };
-    await idle(d.pollMs);
+    d.db
+      .update(handovers)
+      .set({ state: moveHandover(row.state, { type: 'refuse' }), problem: late || ended || '', answered: d.ctx.now() })
+      .where(eq(handovers.id, id))
+      .run();
+    row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
   }
+  const verdict = row?.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes') ? row.verdict : '';
+  const sha = verdict && row ? await reviewedCommit(d.gh, pr, row.url) : '';
+  if (store.hitRow(d, hit.id)?.fixState !== 'pr_open') return; // another look got there first
+  if (verdict && row && sha) store.moveFixRow(d, hit.id, { type: 'reviewed', verdict, url: row.url, sha });
+  else {
+    const problem = verdict ? 'GitHub did not show the commit the review saw' : row?.problem;
+    store.moveFixRow(d, hit.id, { type: 'review_skipped', why: problem || 'the companion did not review it' });
+  }
+  offer(d, data.watchId, hit.id);
 }
 
-// The owner's Merge, 6 s after their tap (an Undo takes it back): as the owner, through this agent's own GitHub sign-in,
-// and only the commit that was reviewed.
+// The owner's Merge, 6 s after their tap (an Undo takes it back until then): as the owner, through this agent's own
+// GitHub sign-in, and only the commit that was reviewed.
 export async function merge(d: WatchDeps, data: { watchId: string; hitId: string }): Promise<void> {
   const hit = store.hitRow(d, data.hitId);
   const pr = hit?.fixContext?.pr;
   if (hit?.fixState !== 'merging' || !pr) return;
   const sha = hit.fixContext?.sha ?? '';
   const w = must(d, data.watchId);
+  if (!sha) {
+    mergeFailed(d, w, hit.id, 'no reviewed commit to pin the merge to', false);
+    return;
+  }
+  store.moveFixRow(d, hit.id, { type: 'run' }); // from here an Undo is refused
   const r = await d
-    .gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash', ...(sha ? ['--match-head-commit', sha] : [])])
+    .gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash', '--match-head-commit', sha])
     .catch((error: unknown) => ({ code: 1, out: why(error) }));
   if (r.code) {
-    const said = /head|match/i.test(r.out) ? 'it changed since it was reviewed' : r.out || 'GitHub refused it';
-    mergeFailed(d, w, hit.id, said);
+    mergeFailed(d, w, hit.id, r.out || 'GitHub refused it', /head|match/i.test(r.out));
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'merged' });
   store.moveIf(d, w.id, { type: 'fix_over' });
-  store.notify(d, w.id, 'fix', prompts.say.merged(w, pr.url));
+  store.notify(d, w.id, 'fix', prompts.say.merged(w, prLink(pr)));
   await schedule(d, w.id);
 }
 
-function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: string): void {
-  if (store.hitRow(d, hitId)?.fixState !== 'merging') return;
-  store.moveFixRow(d, hitId, { type: 'merge_failed', why: said.slice(0, 300) });
-  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, said), [
-    { action: 'merge', label: 'Try again', hit: hitId },
-    { action: 'decline', label: 'Not now', hit: hitId },
-  ]);
+// A merge GitHub refused: back to the owner, why kept on the hub. A fix that changed since its review is not offered
+// again (another try would be refused the same way): the owner merges it on GitHub if they still want it.
+function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: string, changed: boolean): void {
+  const now = store.hitRow(d, hitId)?.fixState;
+  if (now !== 'merging' && now !== 'merge_running') return;
+  const detail = changed ? `it changed since it was reviewed (${said})` : said;
+  store.moveFixRow(d, hitId, { type: 'merge_failed', why: detail.slice(0, 300) });
+  const buttons: NoticeButton[] = changed
+    ? [{ action: 'decline', label: 'Not now', hit: hitId }]
+    : [
+        { action: 'merge', label: 'Try again', hit: hitId },
+        { action: 'decline', label: 'Not now', hit: hitId },
+      ];
+  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, hubOf(d.ctx)), buttons);
 }
 
 // --- the end ---------------------------------------------------------------------------------------------------------
@@ -1213,9 +1304,9 @@ export async function end(d: WatchDeps, data: { watchId: string }): Promise<void
 async function finish(d: WatchDeps, id: string): Promise<void> {
   judgeClaims(d, id, true);
   const w = must(d, id);
-  const summary = summaryOf(d, w);
-  store.patchWatch(d, id, { summary });
-  store.notify(d, id, 'summary', summary);
+  const facts = summaryFacts(d, w);
+  store.patchWatch(d, id, { summary: prompts.summaryText(facts) });
+  store.notify(d, id, 'summary', prompts.chatSummary(facts, hubOf(d.ctx)));
   const looks = store
     .claimsOf(d, id)
     .filter(
@@ -1235,7 +1326,8 @@ export function verdictFor(d: store.Store, w: store.WatchRow) {
   );
 }
 
-export function summaryOf(d: store.Store, w: store.WatchRow): string {
+// What the end's summary says, for the hub (with each claim's why) and for a chat app (without).
+export function summaryFacts(d: store.Store, w: store.WatchRow): prompts.Summary {
   const hours = w.context.releasedAt ? Math.round(((w.context.endsAt - w.context.releasedAt) / 3600) * 10) / 10 : 0;
   const claims = store.claimsOf(d, w.id).map((c) => ({ text: c.spec.text, state: c.state, detail: c.context.detail }));
   const broke = store
@@ -1245,9 +1337,9 @@ export function summaryOf(d: store.Store, w: store.WatchRow): string {
       const c = h.fixContext;
       const outcome =
         h.fixState === 'merged'
-          ? `fixed by ${c?.pr?.url ?? 'its PR'}`
+          ? `fixed by ${c?.pr ? prLink(c.pr) : 'its PR'}`
           : h.fixState === 'waiting_owner'
-            ? `fix waiting for you: ${c?.pr?.url ?? ''}`
+            ? `fix waiting for you${c?.pr ? `: ${prLink(c.pr)}` : ''}`
             : c?.verdict === 'not_ours'
               ? 'not this PR'
               : c?.verdict === 'noise'
@@ -1256,7 +1348,7 @@ export function summaryOf(d: store.Store, w: store.WatchRow): string {
       const m = store.monitorsOf(d, w.id).find((x) => x.spec.id === h.monitorId);
       return { title: m?.spec.title ?? 'a monitor', outcome, isNew: h.isNew };
     });
-  return prompts.summaryText({ number: w.number, hours, verdict: verdictFor(d, w), claims, broke });
+  return { number: w.number, hours, verdict: verdictFor(d, w), claims, broke };
 }
 
 // A claim that failed or wasn't confirmed, looked into by the model in the watch's chat: why, and a follow-up when
@@ -1311,7 +1403,7 @@ export async function investigate(
     : 'The look into it did not come back.';
   const now = store.claimsOf(d, w.id).find((c) => c.id === claim.id);
   if (now) store.moveClaimRow(d, now, { type: 'report', text });
-  if (parsed.success) store.notify(d, w.id, 'claim', prompts.say.looked(w, claim.spec.text, parsed.data.summary));
+  if (parsed.success) store.notify(d, w.id, 'claim', prompts.say.looked(w, claim.spec.text, hubOf(d.ctx)));
 }
 
 // --- a job out of tries ------------------------------------------------------------------------------------------------
@@ -1336,12 +1428,18 @@ export async function jobFailed(
       fixFailed(d, w, hitId, detail);
       break;
     case 'watch-merge':
-      mergeFailed(d, w, hitId, detail);
+      mergeFailed(d, w, hitId, detail, false);
+      break;
+    case 'watch-review':
+      if (store.hitRow(d, hitId)?.fixState === 'pr_open') {
+        store.moveFixRow(d, hitId, { type: 'review_skipped', why: `the review could not be read: ${detail}` });
+        offer(d, w.id, hitId);
+      }
       break;
     case 'watch-explore':
     case 'watch-validate':
       if (store.moveIf(d, w.id, { type: 'failed', detail }))
-        store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), detail));
+        store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), hubOf(d.ctx)));
       break;
     case 'watch-baseline':
       // no usual could be read: the rest runs on absolute rules and claims without a before
@@ -1456,6 +1554,17 @@ export async function signin(d: WatchDeps, data: { server: string }): Promise<vo
 
 // --- what the owner does ---------------------------------------------------------------------------------------------
 
+// How many asks the owner has waiting: one per watch held on them for a need, one per fix waiting for their Merge (the
+// hub's Needs you lists the same, one row each, from the watches the list route shows).
+export function asksOf(d: store.Store): number {
+  let n = 0;
+  for (const w of store.allWatches(d)) {
+    if (w.state === 'needs_you' && w.context.need) n += 1;
+    n += store.hitsOf(d, w.id).filter((h) => h.fixState === 'waiting_owner').length;
+  }
+  return n;
+}
+
 // The step a watch goes on with after its need is resolved.
 async function retryStep(d: WatchDeps, id: string): Promise<void> {
   const w = must(d, id);
@@ -1502,7 +1611,7 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'confirm': {
       const config = w.config;
       if (!config || !store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
-      store.remember(d.ctx, w.repo, config as RepoConfig, w.asks);
+      store.remember(d, w.repo, config as RepoConfig, w.asks, by);
       store.patchWatch(d, w.id, { config: { ...(config as RepoConfig), confirmed: true }, asks: [] });
       store.log(d, w.id, by, `approved watching #${w.number}`);
       await retryStep(d, w.id);

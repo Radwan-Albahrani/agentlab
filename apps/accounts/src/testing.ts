@@ -1,5 +1,5 @@
 // Fakes for the Accounts app's tests: a home of its own, the commands it runs, the sign-in sessions.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@agentlab/log';
@@ -65,7 +65,12 @@ export interface TestCtx extends Ctx {
 
 export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   const home = mkdtempSync(join(tmpdir(), 'agent-home-'));
-  const base = { ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com' }), ...env };
+  const repowise = join(home, 'repowise'); // installed, as in the image; a test of a missing one names another path
+  writeFileSync(repowise, '');
+  const base = {
+    ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_REPOWISE: repowise }),
+    ...env,
+  };
   const paths = { ...pathsOf(home, base.codexHome), ghWired: join(home, 'gh-post-done'), flash: join(home, 'flash') };
   const sessions = new FakeSessions();
   return {
@@ -78,6 +83,36 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
     now: () => Date.now() / 1000,
     fetch: () => Promise.reject(new Error('no network in tests')),
   };
+}
+
+export const LATE = Symbol('late');
+
+// What `work` settles to, or LATE when it takes longer than ms.
+export async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(LATE);
+    }, ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Stops what a test world started (pipeline steps, mention runs), waits for it to end, then closes its database; one
+// still going after the stop fails the test instead of reaching tests that run after it.
+export async function stopAll(
+  stopping: AbortController,
+  started: Promise<unknown>[],
+  close: () => void,
+): Promise<void> {
+  stopping.abort();
+  const ended = await within(Promise.allSettled(started), 2000);
+  close();
+  if (ended === LATE) throw new Error('a loop went on after its test stopped it');
 }
 
 export async function until<T>(read: () => Promise<T> | T, ok: (value: T) => boolean, ms = 15_000): Promise<T> {

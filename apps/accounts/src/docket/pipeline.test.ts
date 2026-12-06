@@ -6,16 +6,16 @@ import { join } from 'node:path';
 import type { Queue, Worker } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES, STALL_S, type WorkspaceRepo } from '@agentlab/docket';
-import { add, connection, handle, queueOf, workerOf } from '@agentlab/queue';
+import { add, connection, handle, queueOf, ReleasedError, workerOf } from '@agentlab/queue';
 import { handovers, openRuns } from '../db/index.ts';
 import { DOCKET, pipelineStall, pipelineStep } from '../queue.ts';
-import { testCtx, until, type TestCtx } from '../testing.ts';
+import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import * as pipeline from './pipeline.ts';
 
-const closers: (() => void)[] = [];
-afterEach(() => {
-  for (const close of closers.splice(0)) close();
+const closers: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
 });
 
 interface Queued {
@@ -54,11 +54,13 @@ class World implements Chats {
   answer = ''; // and what it answers
   readonly ctx: TestCtx;
   readonly deps: pipeline.PipelineDeps;
+  readonly stopping = new AbortController();
+  steps: Promise<void>[] = []; // every step next() started, ended before the database closes
 
   constructor() {
     this.ctx = testCtx();
     const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
-    closers.push(close);
+    closers.push(() => stopAll(this.stopping, this.steps, close));
     this.deps = {
       ctx: this.ctx,
       db,
@@ -103,6 +105,7 @@ class World implements Chats {
       pickupS: 3600,
       companionWaitS: 3600,
       stallS: STALL_S,
+      stopped: this.stopping.signal,
     };
   }
 
@@ -170,7 +173,10 @@ class World implements Chats {
       return Promise.resolve();
     };
     const roles = { role: () => undefined };
-    return pipeline.runStep(this.deps, roles, job.data, checkpoint);
+    const step = pipeline.runStep(this.deps, roles, job.data, checkpoint);
+    this.steps.push(step);
+    step.catch(() => undefined); // one a failed test never awaited ends at the stop, unreported; awaited, it still throws
+    return step;
   }
 
   stage(runId = 'run1') {
@@ -236,6 +242,41 @@ async function toReview(w: World, d = dispatch()): Promise<void> {
 }
 
 describe('the card pipeline', () => {
+  test('a stopped step lets go at its next wait and reads nothing more', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    ); // waiting on its planning chat, reading the run each pollMs
+    let reads = 0;
+    const db = w.deps.db;
+    w.deps.db = new Proxy(db, {
+      get: (target, key, receiver) => {
+        if (key === 'select') reads += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    await until(
+      () => reads,
+      (n) => n > 0,
+    );
+    w.stopping.abort();
+    const outcome = await within(
+      step.then(
+        () => 'ended',
+        (error: unknown) => error,
+      ),
+      1000,
+    );
+    expect(outcome).toBeInstanceOf(ReleasedError);
+    const atStop = reads;
+    await Bun.sleep(50); // 25 polls
+    expect(reads).toBe(atStop);
+    expect(w.stage()).toBe('planning'); // let go, not failed: its worker would put it back in line
+  });
+
   test('the whole run: plan, work, PR, review, fix, review, merge on the owner’s yes', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
@@ -902,7 +943,6 @@ describe('with a companion', () => {
   test('one it picked up is waited for past the pickup window, up to the answer cap', async () => {
     const w = world();
     w.bot = true;
-    w.deps.pickupS = 0.05;
     await toReview(w);
     const step = w.next();
     await until(
@@ -910,6 +950,7 @@ describe('with a companion', () => {
       (rows) => rows.length === 1,
     );
     w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    w.deps.pickupS = 0.05; // the window closes only once it is taken, however slow the machine
     await Bun.sleep(150);
     expect(w.started).toHaveLength(1); // no review chat of its own
     expect(w.deps.db.select().from(handovers).all()).toMatchObject([{ state: 'taken' }]);

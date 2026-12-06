@@ -37,9 +37,9 @@ describe('the code index switch', () => {
     expect(codeindex.on(ctx)).toBe(true);
     await codeindex.follow(ctx);
     const args = ['mcp', '--tools', 'search_codebase,get_context,get_symbol'];
-    expect(claudeServer(ctx)).toEqual({ type: 'stdio', command: codeindex.REPOWISE, args, env: OFFLINE });
+    expect(claudeServer(ctx)).toEqual({ type: 'stdio', command: ctx.env.repowise, args, env: OFFLINE });
     expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toEqual({
-      command: codeindex.REPOWISE,
+      command: ctx.env.repowise,
       args,
       env: OFFLINE,
       startup_timeout_sec: 30,
@@ -82,7 +82,7 @@ describe('the code index switch', () => {
       '[mcp_servers.repowise]\ncommand = "old"\n\n[mcp_servers.linear]\nurl = "x"\n',
     );
     await codeindex.follow(ctx);
-    expect(dig(codex(ctx), 'mcp_servers', 'repowise', 'command')).toBe(codeindex.REPOWISE);
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise', 'command')).toBe(ctx.env.repowise);
     expect(dig(codex(ctx), 'mcp_servers', 'linear', 'url')).toBe('x');
   });
 
@@ -101,5 +101,34 @@ describe('the code index switch', () => {
     });
     await codeindex.turn(ctx, false);
     expect((await page.page(ctx, new SignIns(ctx))).codeIndex.on).toBe(false);
+  });
+
+  test('a missing repowise is never registered, and one left from before is removed', async () => {
+    const ctx = home();
+    await codeindex.follow(ctx);
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toBeDefined();
+    ctx.env.repowise = `${ctx.env.home}/not-installed/repowise`;
+    ctx.sh.ran = [];
+    expect(await codeindex.register(ctx, true)).toContain('repowise is not installed');
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toBeUndefined();
+    expect(ctx.sh.ran).toEqual(['claude mcp remove repowise -s user']);
+    expect((await page.page(ctx, new SignIns(ctx))).codeIndex.detail).toBe('Waiting for repowise to be installed.');
+  });
+
+  test('installed after the app started (the host agent), the server is registered on the next check', async () => {
+    const ctx = home();
+    ctx.env.repowise = `${ctx.env.home}/later/repowise`;
+    await codeindex.follow(ctx);
+    const check = codeindex.followInstalled(ctx);
+    await check();
+    expect(claudeServer(ctx)).toBeUndefined();
+    mkdirSync(dirname(ctx.env.repowise), { recursive: true });
+    writeFileSync(ctx.env.repowise, '');
+    await check();
+    expect(dig(claudeServer(ctx), 'command')).toBe(ctx.env.repowise);
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise', 'command')).toBe(ctx.env.repowise);
+    ctx.sh.ran = [];
+    await check(); // nothing changed: nothing run
+    expect(ctx.sh.ran).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import { BarContext } from '../ds/Screen';
 import { useLive } from '../screens/live';
 import type { IssuePreset } from '../lib/docket';
 import { ShellContext, type PageFoot, type ShellApi } from './context';
+import { useBack, useBackLabel } from './history';
 import { LogsProvider } from './logs';
 import { MACHINE, PLACES, placeOf } from './places';
 
@@ -52,30 +53,6 @@ const Missing = lazy(() => import('../screens/Missing'));
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LOST_MS = 90_000;
-
-/** Pulling down past the top of a page on a phone opens the palette, as Spotlight does on the home screen. */
-function usePullToSearch(open: () => void) {
-  useEffect(() => {
-    let from: number | null = null;
-    const start = (e: TouchEvent) => {
-      from = window.scrollY <= 0 && e.touches.length === 1 ? (e.touches[0]?.clientY ?? null) : null;
-    };
-    const move = (e: TouchEvent) => {
-      if (from === null) return;
-      const pulled = (e.touches[0]?.clientY ?? from) - from;
-      if (pulled > 96) {
-        from = null;
-        open();
-      } else if (pulled < 0) from = null;
-    };
-    window.addEventListener('touchstart', start, { passive: true });
-    window.addEventListener('touchmove', move, { passive: true });
-    return () => {
-      window.removeEventListener('touchstart', start);
-      window.removeEventListener('touchmove', move);
-    };
-  }, [open]);
-}
 
 /** A new page fades up into place (a WAAPI animation on the compositor: it never holds a tap the way a view transition does). */
 function usePageEntry(page: React.RefObject<HTMLElement | null>) {
@@ -154,8 +131,9 @@ export function Shell() {
   );
   useNewVersion(useCallback<Offer>((text, label, run, id) => say(text, { action: { label, run }, id, for: Infinity }), []));
 
-  usePullToSearch(openPalette);
   usePageEntry(page);
+  const goBack = useBack();
+  const backLabel = useBackLabel(bar.title, bar.back?.label);
   // mounted from the first open on (they animate closed), fetched once the first page has painted
   const [used, setUsed] = useState({ palette: false, issue: false });
   if ((palette && !used.palette) || (issue.open && !used.issue))
@@ -222,8 +200,10 @@ export function Shell() {
               <BarContext.Provider value={slot}>
                 <Bars
                   title={bar.title}
-                  back={bar.back?.label}
-                  onBack={() => void navigate(bar.back?.to ?? '/')}
+                  back={backLabel}
+                  onBack={() => {
+                    goBack(bar.back?.to ?? '/');
+                  }}
                   actions={actions}
                   more={more}
                   largeTitle={largeTitle}
@@ -287,7 +267,7 @@ export function Shell() {
                   away={away || foot !== 'none'}
                   onChange={(v) => {
                     const to = PLACES.find((p) => p.value === v)?.to;
-                    if (to) void navigate(to);
+                    if (to && to !== pathname) void navigate(to);
                   }}
                   onSearch={openPalette}
                 />

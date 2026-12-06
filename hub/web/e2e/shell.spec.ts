@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { guard, menuItem, openSearch, settled, shots, withHostAgent } from './support';
+import { group, guard, menuItem, openSearch, settled, shots, withHostAgent } from './support';
 
 // The shell around every screen: installing, live updates and new builds, search, the phone's tab bar, the theme,
 // losing the hub, and taps while a sheet or a question closes.
@@ -190,12 +190,20 @@ test('search finds cases and people on the hub, and runs a decision (intercepted
   await expect.poll(() => decided).toEqual([{ id: 'item|t2|4', approve: true }]);
 });
 
-test('the live board never shows what chats are about, nor does search @one-theme', async ({ page }) => {
+test('the agents list never shows what chats are about, nor does search; the open agent shows its owner @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   await page.goto('/agents');
   await settled(page);
-  for (const title of ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'])
-    await expect(page.getByText(title)).toHaveCount(0);
+  const titles = ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'];
+  for (const title of titles) await expect(group(page, 'Yours').getByText(title)).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('region', { name: 'admin' })
+      .getByText(titles[0] ?? ''),
+  ).toBeVisible();
   await (await openSearch(page)).fill('billing');
   await expect(page.getByRole('dialog').getByRole('option', { name: /Migrate billing/ })).toHaveCount(0);
 });
@@ -289,3 +297,164 @@ for (const gap of [0, 80])
     await restart.tap({ force: true });
     await expect(confirm).toBeVisible({ timeout: 2000 });
   });
+
+// Back, three ways that agree: the bar's button, the browser's back and (on an iPhone) the edge swipe, which Safari
+// turns into the browser's back. Through the hub's own history when there is some, else up to the screen's parent.
+test.describe('back', () => {
+  // the phone's back is a circle named "Back to …"; the desktop's capsule shows the name itself
+  const backTo = (page: Page, label: string) =>
+    page.getByRole('button', { name: new RegExp(`^(Back to )?${label}$`) }).filter({ visible: true });
+  const idx = (page: Page) => page.evaluate(() => (history.state as { idx?: number } | null)?.idx);
+
+  test('returns where you came from: Needs you, an agent, its sign-ins, then back twice @webkit @one-theme', async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await page.goto('/');
+    await settled(page);
+    // a phone reaches the agent through the Agents tab, a desktop from Needs you's Working now
+    const phone = info.project.name.startsWith('phone');
+    if (phone) {
+      await page.getByRole('navigation', { name: 'Places' }).getByRole('tab').filter({ hasText: 'Agents' }).click();
+      await expect(page).toHaveURL(/\/agents$/);
+      await settled(page);
+      await page
+        .getByRole('main')
+        .getByRole('list', { name: 'Yours' })
+        .getByRole('link', { name: /^admin/ })
+        .click();
+    } else
+      await page
+        .getByRole('main')
+        .getByRole('group', { name: 'Working now' })
+        .getByRole('link', { name: /^admin\b/ })
+        .click();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+    await settled(page);
+    await group(page, 'Settings')
+      .getByRole('link', { name: /^Sign-ins and connectors/ })
+      .click();
+    await expect(page).toHaveURL(/\/agents\/admin\/accounts$/);
+    await settled(page);
+    await backTo(page, 'admin').click();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+    await settled(page);
+    if (phone) {
+      await backTo(page, 'Agents').click();
+      await expect(page).toHaveURL(/\/agents$/);
+      await page.goBack();
+    } else {
+      // the agent's parent is Agents, but it was opened from Needs you
+      await backTo(page, 'Needs you').click();
+    }
+    await expect(page).toHaveURL(/\/$/);
+    await settled(page);
+    expect(await idx(page)).toBe(0);
+    // the browser agrees: forward retraces the same steps
+    if (phone) await page.goForward();
+    await page.goForward();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/agents\/admin\/accounts$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+  });
+
+  test('a page opened directly goes up to its parent, in its place @webkit @one-theme', async ({ page }) => {
+    await guard(page);
+    await page.goto('/agents/admin/accounts');
+    await settled(page);
+    await backTo(page, 'admin').click();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+    await settled(page);
+    await backTo(page, 'Agents').click();
+    await expect(page).toHaveURL(/\/agents$/);
+    // each step took the deep link's place: nothing of the hub is left behind it
+    expect(await idx(page)).toBe(0);
+  });
+
+  test('back closes a sheet and stays on the page; the next back leaves it @webkit @one-theme', async ({ page }) => {
+    await guard(page);
+    await page.goto('/agents');
+    await settled(page);
+    await page.goto('/agents/admin');
+    await settled(page);
+    const field = await openSearch(page);
+    await page.goBack();
+    await expect(field).toBeHidden();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+    await expect(page.locator('main h1')).toBeVisible();
+    // a page opened from inside a sheet leaves the sheet behind: back from it returns to the page under the sheet
+    await (await openSearch(page)).fill('helper');
+    await expect(page.getByRole('dialog').getByRole('option').first()).toContainText('Open Helper');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/companions\/helper$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/agents\/admin$/);
+  });
+});
+
+// Search opens from its tab, ⌘K or a button, never from a swipe: a thumb's swipe up that starts on the tab bar scrolls.
+test('a swipe up from the tab bar, or along any page, changes nothing @phone @webkit @one-theme', async ({ page }) => {
+  await guard(page);
+  const palette = page.getByRole('combobox', { name: 'Search and run' });
+  const tabs = page.getByRole('navigation', { name: 'Places' }).getByRole('tab');
+  for (const path of ['/', '/agents', '/agents/admin', '/companions', '/docket', '/system']) {
+    await page.goto(path);
+    await settled(page);
+    const url = page.url();
+    for (const name of ['Search', 'Agents']) {
+      const at = await tabs.filter({ hasText: name }).boundingBox();
+      if (!at) throw new Error(`no ${name} tab`);
+      const x = at.x + at.width / 2;
+      const y = at.y + at.height / 2;
+      // a drag that leaves the bar: sideways a little at first, then up the page
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 20, y - 12, { steps: 4 });
+      await page.mouse.move(x - 50, y - 320, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+      expect(page.url()).toBe(url);
+      await expect(palette).toBeHidden();
+    }
+    // a finger's swipe down then up the page, from its top
+    await page.evaluate(async () => {
+      const main = document.querySelector('main');
+      if (!main) return;
+      // WebKit off iOS has no constructible Touch: the bar's drags cover it there
+      const touch = (y: number) => [new Touch({ identifier: 1, target: main, clientX: 180, clientY: y })];
+      try {
+        touch(0);
+      } catch {
+        return;
+      }
+      const send = (type: string, y: number) =>
+        main.dispatchEvent(
+          new TouchEvent(type, { touches: type === 'touchend' ? [] : touch(y), changedTouches: touch(y), bubbles: true }),
+        );
+      send('touchstart', 200);
+      for (const y of [260, 340, 420, 340, 200, 60]) {
+        send('touchmove', y);
+        await new Promise((resolve) => {
+          setTimeout(resolve, 16);
+        });
+      }
+      send('touchend', 60);
+    });
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(url);
+    await expect(palette).toBeHidden();
+  }
+  // a scrub along the bar still picks the tab it ends on, and a tap on Search still opens it
+  const agents = await tabs.filter({ hasText: 'Agents' }).boundingBox();
+  const docket = await tabs.filter({ hasText: 'Docket' }).boundingBox();
+  if (!agents || !docket) throw new Error('no tabs');
+  await page.mouse.move(agents.x + agents.width / 2, agents.y + agents.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(docket.x + docket.width / 2, docket.y + docket.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page).toHaveURL(/\/docket$/);
+  await tabs.filter({ hasText: 'Search' }).click();
+  await expect(palette).toBeFocused();
+});
