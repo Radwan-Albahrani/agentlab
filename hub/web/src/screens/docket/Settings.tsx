@@ -50,6 +50,7 @@ import {
   Screen,
   SegmentedControl,
   SegmentedControlItem,
+  SettingRow,
   SkeletonRows,
   Sortable,
   SortHandle,
@@ -193,25 +194,16 @@ function TextSetting({
   const typed = clean(v.trim());
   const wrong = typed === value ? '' : problem(typed);
   return (
-    <Group footer={wrong || footer}>
-      <Row
-        title={title}
-        trailing={
-          <Inline gap="sm">
-            <TextField
-              aria-label={title}
-              placeholder={placeholder}
-              value={v}
-              onChange={(e) => {
-                setV(clean(e.target.value));
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && typed !== value && !wrong && void onSave(typed)}
-            />
-            <Button variant="tinted" size="sm" disabled={typed === value || !!wrong} onClick={() => void onSave(typed)}>
-              Save
-            </Button>
-          </Inline>
-        }
+    <Group header={title} footer={wrong || footer}>
+      <SettingRow
+        label={title}
+        placeholder={placeholder}
+        value={v}
+        disabled={typed === value || !!wrong}
+        onChange={(text) => {
+          setV(clean(text));
+        }}
+        onSave={() => onSave(typed)}
       />
     </Group>
   );
@@ -372,7 +364,11 @@ function Details({ d, act }: { d: DocketBoard; act: DocketAct }) {
             <ChipMenu
               label="Estimates"
               value={d.board.estimates}
-              options={ESTIMATES.map((e) => ({ value: e.value, label: e.value === 'off' ? e.label : `${e.label} (${e.help})` }))}
+              options={ESTIMATES.map((e) => ({
+                value: e.value,
+                label: e.value === 'off' ? e.label : `${e.label} (${e.help})`,
+                short: e.label,
+              }))}
               onChange={(estimates) => void edit({ estimates })}
             />
           }
