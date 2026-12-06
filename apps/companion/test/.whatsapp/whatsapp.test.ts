@@ -18,7 +18,6 @@ import {
   wa,
 } from './harness.ts';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
 import * as chat from '../../src/chat/index.ts';
@@ -502,10 +501,8 @@ test('only the listed endpoints', async () => {
   expect(await refusal(wa.call('POST', '/send/poll', { body: { phone: OWNER } }))).toMatch(/not a route/);
   const refused = await wa.call('POST', '/message/{id}/read', { ids: { id: 'x' } }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(WhatsAppError);
-  const src = readFileSync(
-    join(import.meta.dir, '../../../../packages/chat-adapters/src/whatsapp/transport.ts'),
-    'utf8',
-  );
+  // by the package, not a path: in a companion's checkout the packages sit at its root, not four folders up
+  const src = readFileSync(Bun.resolveSync('@agentlab/chat-adapters/whatsapp/transport', import.meta.dir), 'utf8');
   const routes = [...src.matchAll(/'(\/send\/\w+)'/g)].map((m) => m[1] ?? '');
   const listed = new Set([...ENDPOINTS].map((e) => e.split(' ')[1]));
   expect(routes.length).toBeGreaterThan(0);

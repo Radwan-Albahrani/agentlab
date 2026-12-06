@@ -510,7 +510,7 @@ describe('AskAgent', () => {
       const read = Object.keys(files).find((f) => (cmd.at(-1) ?? '').includes(`cat "$HOME/.t3/userdata/${f}"`));
       return read ? [0, files[read] ?? ''] : [0, '{}'];
     });
-    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(true);
+    expect(template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(true);
     const start = calls.find((c) => c.includes('start')) ?? [];
     const at = start.indexOf('--provider');
     expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
@@ -524,7 +524,7 @@ describe('AskAgent', () => {
       calls.push(cmd);
       return (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [0, '{}'];
     });
-    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(false);
+    expect(template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(false);
     expect(calls.some((c) => c.includes('start'))).toBe(false);
     expect(OUT.warnings[0]).toContain('no enabled provider');
   });
@@ -584,11 +584,53 @@ describe('Seed', () => {
       if (!sara) throw new Error('no agent');
       sara.path = `${tmp}/agents/sara`;
       const co = `${sara.path}/workspace/companions/helper`;
+      mkdirSync(sara.path, { recursive: true }); // disks.ensure made it
       spyOn(util, 'run').mockReturnValue([0, '']);
       apply.seedCompanion(cfg, companion('helper'));
       expect(existsSync(`${co}/package.json`)).toBe(true);
       expect(existsSync(`${co}/node_modules`)).toBe(false);
       expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
+    } finally {
+      done();
+    }
+  });
+
+  test("never written through a link the agent put in the checkout's way", () => {
+    const [tmp, done] = tempDir();
+    try {
+      const cfg = resolve(undefined, { cluster__data: tmp });
+      const sara = cfg.agents[0];
+      if (!sara) throw new Error('no agent');
+      sara.path = `${tmp}/agents/sara`;
+      mkdirSync(`${sara.path}/workspace`, { recursive: true });
+      mkdirSync(`${tmp}/outside`);
+      symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
+      const run = spyOn(util, 'run').mockReturnValue([0, '']);
+      expect(() => {
+        apply.seedCompanion(cfg, companion('helper'));
+      }).toThrow(`${sara.path}/workspace/companions is a symlink`);
+      expect(readdirSync(`${tmp}/outside`)).toEqual([]);
+      expect(run).not.toHaveBeenCalled(); // no git, no chown -R
+    } finally {
+      done();
+    }
+  });
+});
+
+// A checkout runs `bun test` with the template's bunfig.toml: every file it preloads has to come with it, or no test
+// in the checkout can run.
+describe('the template tree', () => {
+  test('carries every file its bunfig.toml preloads', () => {
+    const [dst, done] = tempDir();
+    try {
+      template.writeTemplate(dst);
+      const bunfig = readFileSync(join(dst, 'bunfig.toml'), 'utf8');
+      const preloads = [...bunfig.matchAll(/^preload\s*=\s*\[([^\]]*)\]/gmu)].flatMap((m) =>
+        [...(m[1] ?? '').matchAll(/"([^"]+)"/gu)].map((p) => p[1] ?? ''),
+      );
+      expect(preloads.length).toBeGreaterThan(0);
+      for (const p of preloads) expect(existsSync(join(dst, p))).toBe(true);
+      expect(existsSync(join(dst, 'scripts', 'test-watch.ts'))).toBe(true); // the guard's watch thread
     } finally {
       done();
     }

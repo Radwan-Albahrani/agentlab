@@ -2,6 +2,7 @@
 // folder is opened O_NOFOLLOW and everything below it is reached through /proc/self/fd/<fd>/<name> (openat's
 // equivalent). @agentlab/files' safe module (the host's) takes this over once it lands.
 import { writeFileAtomic } from '@agentlab/files';
+import { SafeFolder } from '@agentlab/files/safe';
 import {
   closeSync,
   constants,
@@ -14,7 +15,8 @@ import {
   readSync,
   unlinkSync,
 } from 'node:fs';
-import { AGENT_UID } from './util.ts';
+import { join } from 'node:path';
+import { AGENT_UID, Failed, warn } from './util.ts';
 
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
@@ -133,6 +135,49 @@ export class AgentFolder {
       // gone already, a folder, or not ours to remove
     }
   }
+}
+
+// A part of an agent's files is a link or a file where agentctl needs a folder: that agent's step is skipped, not apply.
+export class NotAFolder extends Failed {}
+
+// `rel` below `base`, made where missing (each new part the agent's); a link or a file in the way throws NotAFolder.
+export function agentDir(base: string, rel: string, create = true, uid = AGENT_UID): SafeFolder {
+  try {
+    return new SafeFolder(base, rel, { create, uid });
+  } catch (error) {
+    throw notAFolder(base, rel, error);
+  }
+}
+
+// A step on one agent's files that met a link or a file where a folder belongs: warned, and apply goes on.
+export function refused<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch (error) {
+    if (!(error instanceof NotAFolder)) throw error;
+    warn(error.message);
+    return undefined;
+  }
+}
+
+// ENOTDIR (O_NOFOLLOW on a link, or a file) as NotAFolder naming the part in the way; other errors as they are.
+export function notAFolder(base: string, rel: string, error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code !== 'ENOTDIR' && code !== 'ELOOP') return error;
+  const want = join(base, rel);
+  let path = base;
+  for (const part of ['', ...rel.split('/').filter(Boolean)]) {
+    path = join(path, part);
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (st && !st.isDirectory()) {
+      const what = st.isSymbolicLink() ? 'a symlink' : 'a file, not a folder';
+      return new NotAFolder(
+        `${path} is ${what}, so agentctl won't make or change ${want} through it (root never follows links in an ` +
+          `agent's files): remove or rename ${path}, then run agentctl apply again`,
+      );
+    }
+  }
+  return new NotAFolder(`${want} changed while agentctl walked it (a part became a link or a file); run apply again`);
 }
 
 // The folder `rel` inside an agent's `home`, for the length of `fn`.

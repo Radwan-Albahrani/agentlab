@@ -15,12 +15,12 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { SafeFolder } from '@agentlab/files/safe';
+import { basename, dirname, join } from 'node:path';
+import { agentDir, notAFolder, refused } from './agentfolder.ts';
 import { person, type AgentCfg, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
 import {
-  AGENT_UID,
-  chown,
   clock,
   exists,
   Failed,
@@ -246,7 +246,9 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<Unit[]> {
       const path = sub ? join(a.path, sub) : a.path;
       if (!isDir(path))
         await plan.do(`create ${path}`, null, () => {
-          ownedDir(path);
+          refused(() => {
+            ownedDir(a.path, sub);
+          });
         });
     }
   }
@@ -611,38 +613,46 @@ export function mount(img: string, mnt: string): void {
   if (fsType(img) === 'btrfs') run(['btrfs', 'filesystem', 'resize', 'max', mnt]); // takes up an image grown unmounted
 }
 
-function ownedDir(path: string): void {
-  mkdirSync(path, { recursive: true });
-  chown(path, AGENT_UID);
+// The agent's folder (its parents root's) or `sub` in it, owned by the agent; never made through a link in its files.
+function ownedDir(agentPath: string, sub: string): void {
+  if (!sub) {
+    mkdirSync(dirname(agentPath), { recursive: true });
+    agentDir(dirname(agentPath), basename(agentPath)).close();
+  } else agentDir(agentPath, sub).close();
 }
 
 // An agent's busy databases (T3's SQLite, its Docker's volumes): copy-on-write would fragment them with every write.
 export const NOCOW = ['home/.t3/userdata', 'home/.local/share/docker'];
 
-function filesystemOf(path: string): string {
-  return run(['stat', '-f', '-c', '%T', existing(path)], { check: false })[1].trim();
+// The filesystem of an open folder; `stat` and `lsattr` run in it, so no path the agent can relink is resolved.
+function filesystemOf(dir: SafeFolder): string {
+  return run(['stat', '-f', '-c', '%T', '.'], { check: false, cwd: dir.proc })[1].trim();
 }
 
-// On btrfs, without the no-copy-on-write flag yet (a missing folder is made with it).
-export function wantsNocow(folder: string): boolean {
-  if (filesystemOf(folder) !== 'btrfs') return false;
-  if (!isDir(folder)) return true;
-  const [rc, out] = run(['lsattr', '-d', folder], { check: false });
-  return !rc && !(out.split(' ')[0] ?? '').includes('C');
+// `rel` below `base` (an agent's folder) on btrfs, without the no-copy-on-write flag yet (a missing folder is made
+// with it). A link or a file in the way throws NotAFolder.
+export function wantsNocow(base: string, rel: string): boolean {
+  let dir: SafeFolder;
+  try {
+    dir = new SafeFolder(base, rel);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw notAFolder(base, rel, error);
+    // not there yet: the filesystem of the agent's folder, or of what will hold it, which no agent can relink
+    return run(['stat', '-f', '-c', '%T', existing(base)], { check: false })[1].trim() === 'btrfs';
+  }
+  try {
+    if (filesystemOf(dir) !== 'btrfs') return false;
+    const [rc, out] = run(['lsattr', '-d', '.'], { check: false, cwd: dir.proc });
+    return !rc && !(out.split(' ')[0] ?? '').includes('C');
+  } finally {
+    dir.close();
+  }
 }
 
-export function nocow(folder: string): void {
-  const missing: string[] = [];
-  let p = folder;
-  while (!exists(p)) {
-    missing.push(p);
-    p = dirname(p);
-  }
-  for (const m of missing.toReversed()) {
-    mkdirSync(m, 0o755); // owned by the agent, as Docker would otherwise make them root's
-    chown(m, AGENT_UID);
-  }
-  run(['chattr', '+C', folder]);
+// Missing parts are made owned by the agent, as Docker would otherwise make them root's.
+export function nocow(base: string, rel: string): void {
+  using dir = agentDir(base, rel);
+  run(['chattr', '+C', '.'], { cwd: dir.proc });
 }
 
 // The filesystem mounted at path as it is in use ('btrfs', 'ext4'), '' when nothing is.

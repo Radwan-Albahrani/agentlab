@@ -389,6 +389,14 @@ export function android(cfg: Cluster, c: Checks): void {
   c.add('android-sdk', exists(`${sdk}/emulator/emulator`), `Android SDK in ${sdk}`, 'agentctl install');
 }
 
+// [volumes]: a source the admin named that isn't there (a disk not mounted) gives its agents an empty folder.
+export function volumes(cfg: Cluster, c: Checks): void {
+  for (const v of cfg.volumes) {
+    if (v.default_source) continue;
+    c.add(`volume-${v.name}`, isDir(v.source), `volume ${v.name}: ${v.source}`, `mount or create ${v.source}`);
+  }
+}
+
 export function domainLevels(cfg: Cluster, c: Checks): void {
   const zone = cfg.cloudflare.zone;
   if (!zone) return;
@@ -1185,6 +1193,7 @@ export async function runAll(cfg: Cluster): Promise<Check[]> {
     health.checks(cfg, c);
   }
   android(cfg, c);
+  volumes(cfg, c);
   await access(cfg, c);
   hostagent.checks(cfg, c);
   await coolifyCheck(cfg, c);

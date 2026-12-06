@@ -17,10 +17,11 @@ import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpe
 
 const OMARS = { kind: 'agent', agent: 'omar' } as const;
 
-async function setup(opts: { repo?: string } = {}) {
+async function setup(opts: { repo?: string; wip?: number } = {}) {
   const w = world();
   const made = await teamBoard(w);
-  const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: opts.repo ?? 'acme/app' }) };
+  const pipeline = setPipeline(w.ctx, person(SARA), made.id, { repo: opts.repo ?? 'acme/app', wip: opts.wip });
+  const board = { ...made, pipeline };
   const statuses = statusesOf(w.ctx, board.id);
   const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
   return { w, board, role };
@@ -124,8 +125,21 @@ describe('starting a run', () => {
     await refused(start(w.ctx, person(OMAR), get(w.ctx, b.id), off), 'The pipeline is off');
   });
 
-  test('runs wait for a free slot (WIP per agent) and the most urgent goes next', async () => {
+  test('by default an agent runs three of a board’s issues at once; a fourth waits for a free slot', async () => {
     const { w, board, role } = await setup();
+    const ready = (title: string) =>
+      createIssue(w.ctx, person(OMAR), board, { title, assignee: OMARS, status: role('ready') });
+    const running = [await ready('1'), await ready('2'), await ready('3')];
+    const fourth = await ready('4');
+    expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual(running.map((i) => i.id));
+    for (const i of running) expect(runOf(w.ctx, get(w.ctx, i.id))?.stage).toBe('queued');
+    expect(get(w.ctx, fourth.id).start).toMatchObject({ state: 'wip' });
+    await say(w, running[1]?.id ?? '', 'failed');
+    expect(runOf(w.ctx, get(w.ctx, fourth.id))?.stage).toBe('queued');
+  });
+
+  test('runs wait for a free slot (WIP per agent) and the most urgent goes next', async () => {
+    const { w, board, role } = await setup({ wip: 1 });
     const first = await createIssue(w.ctx, person(OMAR), board, { title: '1', assignee: OMARS, status: role('ready') });
     const low = await createIssue(w.ctx, person(OMAR), board, {
       title: 'low',
@@ -233,7 +247,7 @@ describe('a run’s reports', () => {
   });
 
   test('a chat gone quiet asks its owner: Nudge goes to the agent, Stop stops it here and frees the slot', async () => {
-    const { w, role, board } = await setup();
+    const { w, role, board } = await setup({ wip: 1 });
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     const next = await createIssue(w.ctx, person(OMAR), board, { title: 'N', assignee: OMARS, status: role('ready') });
     await say(w, issue.id, 'planning');
@@ -475,7 +489,7 @@ describe('whose words a run works on', () => {
   });
 
   test('one waiting for a free slot whose text a colleague changed asks instead of starting', async () => {
-    const { w, board, role } = await setup();
+    const { w, board, role } = await setup({ wip: 1 });
     const first = await createIssue(w.ctx, person(OMAR), board, { title: '1', assignee: OMARS, status: role('ready') });
     const next = await createIssue(w.ctx, person(OMAR), board, { title: '2', assignee: OMARS, status: role('ready') });
     expect(get(w.ctx, next.id).start).toMatchObject({ state: 'wip' });

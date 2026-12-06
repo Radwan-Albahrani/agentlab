@@ -600,11 +600,11 @@ describe('needs', () => {
   });
 
   test('a secret waiting for its container to start is pending, not a problem', async () => {
-    const added = 'companions/zubda/agent-key.txt added';
+    const added = 'companions/basil/agent-key.txt added';
     const at = Date.now() / 1000;
     const snapshot = async (events: Json[], status: string) => {
       const base = await t.hub.host.snapshot();
-      const row = { name: 'companion-ubyy', service: 'companion', stack: 'agentlab-companion-zubda', state: 'running' };
+      const row = { name: 'companion-k3fq', service: 'companion', stack: 'agentlab-companion-basil', state: 'running' };
       return {
         ...base,
         events: events as never,
@@ -613,8 +613,8 @@ describe('needs', () => {
     };
     // the watcher's words before and after it called this pending
     for (const e of [
-      { detail: '✓ installed for the agent (bridge-key) · ✗ no running agentlab-companion-zubda', ok: false },
-      { detail: '✓ installed for the agent (bridge-key) · ✓ applies when agentlab-companion-zubda starts', ok: true },
+      { detail: '✓ installed for the agent (bridge-key) · ✗ no running agentlab-companion-basil', ok: false },
+      { detail: '✓ installed for the agent (bridge-key) · ✓ applies when agentlab-companion-basil starts', ok: true },
     ]) {
       expect([...secretNeeds(await snapshot([{ at, kind: 'secret', title: added, ...e }], 'Up 2 hours'))]).toEqual([]);
     }
@@ -622,7 +622,7 @@ describe('needs', () => {
       at: at - 60,
       kind: 'secret',
       title: added,
-      detail: '✓ installed for the agent (bridge-key) · ✗ restarting agentlab-companion-zubda failed: Error',
+      detail: '✓ installed for the agent (bridge-key) · ✗ restarting agentlab-companion-basil failed: Error',
       ok: false,
     };
     // running since before the change: it has not read it
@@ -632,14 +632,14 @@ describe('needs', () => {
     const token = {
       at,
       kind: 'secret',
-      title: 'companions/zubda/bot-token.txt changed',
-      detail: '✓ restarted agentlab-companion-zubda', // a later change's restart loaded it too
+      title: 'companions/basil/bot-token.txt changed',
+      detail: '✓ restarted agentlab-companion-basil', // a later change's restart loaded it too
       ok: true,
     };
     expect([...secretNeeds(await snapshot([token, failed], 'Up 2 hours'))]).toEqual([]);
     const item = (found[0] as unknown as [unknown, Json])[1];
-    expect(item['title']).toBe('Secret not applied: companions/zubda/agent-key.txt');
-    expect(String(item['detail'])).toStartWith('restarting agentlab-companion-zubda failed: Error. Restart its');
+    expect(item['title']).toBe('Secret not applied: companions/basil/agent-key.txt');
+    expect(String(item['detail'])).toStartWith('restarting agentlab-companion-basil failed: Error. Restart its');
   });
 
   test('a companion not set up', async () => {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { shortHost } from '../src/actions.ts';
 import { accountsUrl } from '../src/cluster.ts';
-import { agent, nav, overview } from '../src/screens/home.ts';
+import { agent, agents, nav, overview } from '../src/screens/home.ts';
 import { manage } from '../src/screens/system.ts';
 import { buildServer } from '../src/server.ts';
 import { editCluster, GATE_KEY, get, post, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
@@ -31,6 +31,13 @@ async function who(headers: Record<string, string>): Promise<unknown> {
 describe('access', () => {
   test('an admin sees every agent', async () => {
     expect(await who(proved('admin@example.com', '1', 'admin'))).toEqual(['admin', 'sara', 'lab']);
+  });
+
+  test("an admin's list keeps another person's agent under Others while it starts or is down", async () => {
+    t.up.down.add('sara');
+    const cards = ((await agents(viewAs(t, 'admin@example.com'))) as { agents: Record<string, unknown>[] }).agents;
+    const mine = new Map(cards.map((a) => [a['name'], a['mine']]));
+    expect([mine.get('admin'), mine.get('sara')]).toEqual([true, false]);
   });
 
   test('an owner, by any case of their email, sees their own agents', async () => {

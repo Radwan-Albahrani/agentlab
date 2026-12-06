@@ -96,6 +96,10 @@ describe('entryOf', () => {
     expect(e.reason).toBeUndefined();
   });
 
+  it('takes an agent the hub does not call yours, a stopped one too, as someone else’s', () => {
+    expect(entryOf({ name: 'lab', online: false }, undefined, none, at)).toMatchObject({ mine: false, lane: 'attention' });
+  });
+
   it('calls the host agent by its role', () => {
     expect(entryOf({ ...sara, name: 'host', host: true }, undefined, none, at).title).toBe('Host agent');
   });
@@ -104,8 +108,8 @@ describe('entryOf', () => {
 describe('fleetOf and summaryOf', () => {
   const agents: AgentCard[] = [
     { name: 'basil', online: true, state: 'online', mine: false },
-    { name: 'lab', online: false, state: 'offline' },
-    { name: 'pepper', online: true, state: 'online' },
+    { name: 'lab', online: false, state: 'offline', mine: true },
+    { name: 'pepper', online: true, state: 'online', mine: true },
     sara,
     { name: 'host', online: true, state: 'online', host: true },
   ];

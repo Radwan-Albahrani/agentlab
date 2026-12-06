@@ -57,7 +57,7 @@ export function entryOf(
   at = Date.now() / 1000,
 ): FleetEntry {
   const there = a.state ?? (a.online ? 'online' : 'offline');
-  const mine = a.mine !== false;
+  const mine = !!a.host || a.mine === true; // yours only when the hub says so
   const live = there === 'online' && mine ? now : undefined;
   const work = live ? agentState(live) : undefined;
   const companions: FleetCompanion[] = (a.companions ?? []).map((c) => ({

@@ -98,9 +98,9 @@ test('a secret for a companion not created yet is pending, and a failed restart 
   ]);
   expect(fake.calls.map((c) => c.cmd)).toContainEqual(['docker', 'restart', `companion-${uuid}`]);
   // a new companion (waiting for its setup) has no container: it reads the key when it starts
-  expect(await secrets.apply(host, 'x', rule, { companion: 'zubda' })).toEqual([
+  expect(await secrets.apply(host, 'x', rule, { companion: 'basil' })).toEqual([
     true,
-    'applies when agentlab-companion-zubda starts',
+    'applies when agentlab-companion-basil starts',
   ]);
   rc = 1;
   expect(await secrets.apply(host, 'x', rule, { companion: 'helper' })).toEqual([

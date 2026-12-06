@@ -68,6 +68,11 @@ export class SafeFolder implements Disposable {
     return `/proc/self/fd/${this.fd}/${name}`;
   }
 
+  // The open folder itself as a path, for a command root runs in it (its cwd): the kernel resolves it from the fd.
+  get proc(): string {
+    return `/proc/${process.pid}/fd/${this.fd}`;
+  }
+
   close(): void {
     if (this.fd >= 0) closeSync(this.fd);
     this.fd = -1;

@@ -1,10 +1,12 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { companionThreads } from '@agentlab/companion-store';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
+import { AGENT_HOME, within } from '@agentlab/cluster';
+import { SafeFolder } from '@agentlab/files/safe';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { withAgentFolder } from './agentfolder.ts';
+import { basename, dirname, join, relative } from 'node:path';
+import { agentDir, NotAFolder, refused, withAgentFolder } from './agentfolder.ts';
 import * as channels from './channels.ts';
 import * as cloudflare from './cloudflare.ts';
 import {
@@ -33,7 +35,6 @@ import * as template from './template.ts';
 import {
   AGENT_UID,
   chown,
-  differs,
   exists,
   isDir,
   isObject,
@@ -84,6 +85,7 @@ export async function folders(cfg: Cluster, plan: Plan): Promise<void> {
     `${data}/hub/watch/requests`,
     `${data}/companions`,
     `${data}/queues`,
+    `${data}/files`,
   ];
   if (cfg.storage.mode === 'per-person') shared.push(`${data}/people`);
   else if (!cfg.storage.pool_size) shared.push(`${data}/agents`);
@@ -93,9 +95,16 @@ export async function folders(cfg: Cluster, plan: Plan): Promise<void> {
     const mode = priv.includes(path) ? 0o700 : 0o755;
     await plan.do(`create ${path}`, null, () => mkdirSync(path, { recursive: true, mode }));
   }
+  // earlier applies made it the agent user's; it holds every agent's File Browser folder, so it is root's
+  const files = lstatSync(`${data}/files`, { throwIfNoEntry: false });
+  if (files?.isDirectory() && files.uid !== 0)
+    await plan.do(`give ${data}/files back to root`, null, () => {
+      chownSync(`${data}/files`, 0, 0);
+    });
 }
 
-// Create path and missing parents owned by the agent user (else Docker creates them as root).
+// Create path and missing parents owned by the agent user (else Docker creates them as root). Only below folders
+// root alone writes: it follows links; in an agent's files, agentDir.
 export function owned(path: string, mode = 0o755, uid = AGENT_UID): void {
   const missing: string[] = [];
   let p = path;
@@ -127,24 +136,84 @@ export async function agentFiles(cfg: Cluster, a: AgentCfg, plan: Plan): Promise
     await plan.do(`create ${env} (the agent's extra environment, empty)`, null, () => {
       secretFile(env, '');
     });
-  const userdata = `${a.path}/home/.t3/userdata`; // must exist before deploy, or Docker creates it as root
-  if (!isDir(userdata))
-    await plan.do(`create ${userdata}`, null, () => {
-      owned(userdata);
+  // the agent's home is the agent's to change: nothing below is made or changed through a link it put there
+  const userdata = 'home/.t3/userdata'; // must exist before deploy, or Docker creates it as root
+  if (!isDir(`${a.path}/${userdata}`))
+    await plan.do(`create ${a.path}/${userdata}`, null, () => {
+      refused(() => {
+        agentDir(a.path, userdata).close();
+      });
     });
-  for (const folder of disks.NOCOW.map((sub) => `${a.path}/${sub}`)) {
-    if (disks.wantsNocow(folder))
-      await plan.do(`turn off copy-on-write for ${folder} (busy databases)`, null, () => {
-        disks.nocow(folder);
+  for (const sub of disks.NOCOW) {
+    if (refused(() => disks.wantsNocow(a.path, sub)))
+      await plan.do(`turn off copy-on-write for ${a.path}/${sub} (busy databases)`, null, () => {
+        refused(() => {
+          disks.nocow(a.path, sub);
+        });
       });
   }
+  await volumeFolders(cfg, a, plan);
+  // File Browser's folder, which its container (the agent's uid) writes; <data>/files itself is root's
   const folder = render.filesData(cfg, a);
   const text = render.filesConfig();
-  if (differs(`${folder}/config.yaml`, text)) {
+  if (filesConfig(folder) !== text) {
     await plan.do(`write the file manager config for ${a.id}`, null, () => {
-      owned(folder);
-      secretFile(`${folder}/config.yaml`, text, AGENT_UID);
+      refused(() => {
+        using f = agentDir(dirname(folder), basename(folder));
+        f.write('config.yaml', text, { mode: 0o600 });
+      });
     });
+  }
+}
+
+function filesConfig(folder: string): string | undefined {
+  try {
+    using f = new SafeFolder(dirname(folder), basename(folder));
+    return f.read('config.yaml');
+  } catch {
+    return undefined;
+  }
+}
+
+// An agent's [volumes]: agentlab's own sources (<data>/volumes/<name>) and the mount points in its home, made before
+// deploy and owned by the agent user, or Docker creates them as root. A source the admin named is theirs: never
+// created here (an empty folder would hide a disk that isn't mounted yet), only reported.
+export async function volumeFolders(cfg: Cluster, a: AgentCfg, plan: Plan): Promise<void> {
+  for (const v of render.volumesOf(cfg, a)) {
+    if (!isDir(v.source)) {
+      if (!v.default_source) warn(`[volumes.${v.name}] source ${v.source} is missing: mount or create it`);
+      else
+        await plan.do(`create ${v.source} (volume ${v.name})`, null, () => {
+          mkdirSync(dirname(v.source), { recursive: true, mode: 0o755 });
+          owned(v.source);
+        });
+    }
+    if (!within(v.target, AGENT_HOME)) continue;
+    // The home is the agent's to write: every part is opened without following links, so root never creates or
+    // chowns a folder through a link the agent planted.
+    const home = `${a.path}/home`;
+    const rel = v.target.slice(AGENT_HOME.length + 1);
+    const state = mountPoint(home, rel);
+    if (state === 'ok') continue;
+    if (state !== 'missing') {
+      warn(`volume ${v.name}: ~/${rel} in ${a.id}'s home is not a plain folder (${state}); left as it is`);
+      continue;
+    }
+    await plan.do(`create ${home}/${rel} (where ${a.id} mounts volume ${v.name})`, null, () => {
+      new SafeFolder(home, rel, { create: true }).close();
+    });
+  }
+}
+
+// 'ok' when ~/rel is a real folder all the way down, 'missing' when a part is absent, else why it was refused.
+export function mountPoint(home: string, rel: string): string {
+  try {
+    new SafeFolder(home, rel).close();
+    return 'ok';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return 'missing';
+    return code === 'ELOOP' || code === 'ENOTDIR' ? 'a link or a file is in its path' : String(error);
   }
 }
 
@@ -302,7 +371,7 @@ function agentKeyOf(home: string, rel: string): string {
 }
 
 function writeAgentKey(home: string, rel: string, key: string): void {
-  if (!isDir(home)) owned(home);
+  if (!isDir(home)) agentDir(dirname(home), basename(home)).close();
   withAgentFolder(home, dirname(rel), true, (f) => {
     f.write(basename(rel), `${key}\n`, AGENT_UID, 0o600);
   });
@@ -355,9 +424,16 @@ export function upstreamRef(): string {
 }
 
 // Seed the agent's companion checkout from the template once; later template changes arrive via template.ts.
+// It is made root's and filled through the open folder, so no link the agent puts in its way or in it is followed; the
+// agent's once whole (chown -R follows no links).
 export function seedCompanion(cfg: Cluster, comp: CompanionCfg): void {
-  const dst = render.companionCheckout(cfg, comp);
-  template.writeTemplate(dst);
+  const agent = render.agentOf(cfg, comp).path;
+  const rel = relative(agent, render.companionCheckout(cfg, comp));
+  using dir = agentDir(agent, rel, true, 0);
+  if (statSync(dir.proc).uid !== 0)
+    throw new NotAFolder(`${agent}/${rel} appeared while agentctl seeded it; remove it, then run agentctl apply again`);
+  const dst = dir.proc;
+  template.writeTemplate(`${dst}/.`); // cpSync takes the fd link itself for a file
   const git = ['git', '-C', dst, '-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost'];
   for (const cmd of [
     ['init', '-q', '-b', 'main'],
@@ -368,7 +444,7 @@ export function seedCompanion(cfg: Cluster, comp: CompanionCfg): void {
   ]) {
     run([...git, ...cmd]);
   }
-  run(['chown', '-R', `${AGENT_UID}:${AGENT_UID}`, dst]);
+  run(['chown', '-R', `${AGENT_UID}:${AGENT_UID}`, '.'], { cwd: dst });
 }
 
 export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Plan): Promise<void> {
@@ -376,23 +452,27 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
   const { name } = comp;
   const a = render.agentOf(cfg, comp);
   const home = a.path;
-  for (const path of [
-    `${data}/companions/${name}`,
-    `${home}/home/.t3/userdata`,
-    `${home}/workspace/.companion`,
-    `${home}/home/.config/agent`,
-    `${home}/workspace/companions`,
-    `${data}/secrets/companions/${name}`,
-  ]) {
+  for (const path of [`${data}/companions/${name}`, `${data}/secrets/companions/${name}`]) {
     if (!isDir(path))
       await plan.do(`create ${path}`, null, () => {
         owned(path, path.includes('/secrets/') ? 0o700 : 0o755);
       });
   }
+  // in the agent's files: never made through a link the agent put there
+  for (const rel of ['home/.t3/userdata', 'workspace/.companion', 'home/.config/agent', 'workspace/companions']) {
+    if (!isDir(`${home}/${rel}`))
+      await plan.do(`create ${home}/${rel}`, null, () => {
+        refused(() => {
+          agentDir(home, rel).close();
+        });
+      });
+  }
   const checkout = render.companionCheckout(cfg, comp);
   if (!exists(checkout)) {
     await plan.do(`seed ${checkout} from the companion template (once; the agent owns it after)`, null, () => {
-      seedCompanion(cfg, comp);
+      refused(() => {
+        seedCompanion(cfg, comp);
+      });
     });
   }
   // its own bridge key, which tells the agent which companion calls; one an earlier companion has too (they once
