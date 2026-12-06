@@ -15,6 +15,7 @@ import * as render from './render.ts';
 import {
   AGENT_UID,
   clock,
+  Failed,
   isDir,
   isObject,
   isRoot,
@@ -208,27 +209,38 @@ export class Checkout {
 
   // A new temp folder git can reach, root's (0700) until `own`: under the checkout's .git when git runs in the container
   // (it mounts only that), else in the host's temp folder.
+  // The folder itself is held open from right after it is made, and root writes only through that handle: the agent
+  // (who owns .git) may remove it and plant a link by its name, but nothing root writes follows that name.
   scratch(prefix: string): Scratch {
     const parent = this.inside ? new SafeFolder(this.base, join(this.rel, '.git')) : new SafeFolder(tmpdir(), '');
     const name = `${prefix}${randomBytes(6).toString('hex')}`;
+    let folder: SafeFolder;
     try {
       mkdirSync(parent.path(name), 0o700);
+      folder = parent.folder(name);
     } catch (error) {
       parent.close();
       throw error;
     }
+    const st = folder.stat();
+    if (st.uid !== (process.getuid?.() ?? 0) || (st.mode & 0o7777) !== 0o700) {
+      folder.close();
+      parent.close();
+      throw new Failed(`${join(this.path, '.git', name)} changed before agentctl could use it; run the update again`);
+    }
     return {
       path: join(this.inside ? join(this.path, '.git') : tmpdir(), name),
-      here: parent.path(name),
+      here: folder.proc,
       own: () => {
-        if (!this.forOwner()) return;
-        using folder = parent.folder(name);
-        folder.chownTree(this.uid);
+        if (this.forOwner()) folder.chownTree(this.uid);
       },
       drop: () => {
         try {
-          parent.removeTree(name);
+          for (const e of folder.entries()) folder.removeTree(e.name);
+          folder.close();
+          if (parent.lstat(name)?.isDirectory()) parent.removeTree(name); // emptied: only its own name, never a link
         } finally {
+          folder.close();
           parent.close();
         }
       },
@@ -306,13 +318,21 @@ export const VIEWS = '/run/agentlab-template'; // root's, world-traversable: whe
 
 // `path`, or, when root runs git as an owner who can't walk to it (people's folders sit under the root-only <data>),
 // a bind mount of it under VIEWS for as long as `fn` takes. git still runs as the owner, never root.
-export async function reachable<T>(path: string, uid: number, fn: (where: string) => Promise<T>): Promise<T> {
+// The mount is of the checkout as opened from `base` part by part (its /proc fd), so a part swapped for a link after
+// that check can't make root mount another folder.
+export async function reachable<T>(
+  path: string,
+  uid: number,
+  fn: (where: string) => Promise<T>,
+  base = dirname(path),
+): Promise<T> {
   if (!isRoot() || uid === 0 || reaches(path, uid)) return fn(path);
+  using checkout = new SafeFolder(base, relative(base, path));
   mkdirSync(host.views, { recursive: true, mode: 0o755 });
   chmodSync(host.views, 0o755);
   const view = mkdtempSync(join(host.views, 'checkout-'));
   chmodSync(view, 0o755);
-  run(['mount', '--bind', path, view]);
+  run(['mount', '--bind', checkout.proc, view]);
   try {
     return await fn(view);
   } finally {
@@ -403,11 +423,16 @@ export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): 
   }
   const inside = host.inside(cfg, comp, path);
   if (inside) return update(cfg, comp, new Checkout(path, inside, agentDir), path, out, dry);
-  return reachable(path, uid, (where) => {
-    const co = new Checkout(where);
-    const why = co.unreadable();
-    return why ? Promise.resolve({ ...out, detail: why }) : update(cfg, comp, co, path, out, dry);
-  });
+  return reachable(
+    path,
+    uid,
+    (where) => {
+      const co = new Checkout(where);
+      const why = co.unreadable();
+      return why ? Promise.resolve({ ...out, detail: why }) : update(cfg, comp, co, path, out, dry);
+    },
+    agentDir,
+  );
 }
 
 // The files under `paths` the checkout changed itself, since the template it last took (the seed when it never took
@@ -435,7 +460,7 @@ export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string
   }
   const inside = host.inside(cfg, comp, path);
   if (inside) return changed(new Checkout(path, inside, agentDir));
-  return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))));
+  return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))), agentDir);
 }
 
 // Where the agent's running container mounts each host path: the deepest bind holding it wins; null when none does.

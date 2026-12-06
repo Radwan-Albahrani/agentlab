@@ -2,7 +2,7 @@
 // Agents' folders are walked through open folder handles (SafeFolder), so a link an agent plants is never followed.
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { SafeFolder } from '@agentlab/files/safe';
+import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
 
 export interface Entry {
   name: string;
@@ -49,22 +49,18 @@ export function newest(top: string): number {
 
 export function newestIn(top: SafeFolder): number {
   let latest = top.stat().mtimeMs / 1000;
-  const visit = (folder: SafeFolder): void => {
+  const visit = (folder: SafeFolder, depth: number): void => {
     for (const e of folder.entries()) {
       if (e.dir) {
-        if (rebuildableIn(folder, e.name)) continue;
-        try {
-          using sub = folder.folder(e.name);
-          visit(sub);
-        } catch {
-          continue;
-        }
+        if (depth <= 1 || rebuildableIn(folder, e.name)) continue;
+        using sub = open(folder, e.name);
+        if (sub) visit(sub, depth - 1);
       } else {
         latest = Math.max(latest, folder.mtime(e.name));
       }
     }
   };
-  visit(top);
+  visit(top, MAX_DEPTH);
   return latest;
 }
 

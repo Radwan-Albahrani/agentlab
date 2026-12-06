@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -396,6 +397,23 @@ describe('Template', () => {
     expect(readFileSync(`${outside}/keep`, 'utf8')).toBe('keep');
   });
 
+  test('a scratch folder the agent swaps for a link before the template is written sends nothing outside', () => {
+    const outside = `${tmp}/outside`;
+    mkdirSync(outside);
+    const map = template.mountMap([{ Source: `${tmp}/agents/sara/workspace`, Destination: '/workspace' }]);
+    const checkout = new template.Checkout(co, { container: 'agent-c1', map }, `${tmp}/agents/sara`);
+    const write = template.host.writeTemplate;
+    template.host.writeTemplate = (dst) => {
+      // the agent owns .git: it removes the fresh folder and plants a link by its name
+      const name = readdirSync(`${co}/.git`).find((n) => n.startsWith('agentlab-template-')) ?? '';
+      rmdirSync(`${co}/.git/${name}`);
+      symlinkSync(outside, `${co}/.git/${name}`);
+      write(dst);
+    };
+    expect(() => checkout.snapshotTree()).toThrow();
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
   test('a symlinked checkout is refused', async () => {
     const real = `${tmp}/elsewhere`;
     replaceFile(co, real);
@@ -442,7 +460,8 @@ describe('Reachable', () => {
 
   test('an owner who cannot gets a bind mount for the update, and it goes after', async () => {
     fake(false);
-    const checkout = '/srv/agentlab/people/p/a/workspace/companions/digest';
+    const checkout = `${tmp}/people/p/a/workspace/companions/digest`;
+    mkdirSync(checkout, { recursive: true });
     let where = '';
     let error: unknown;
     try {
@@ -456,9 +475,26 @@ describe('Reachable', () => {
       error = e;
     }
     expect(error).toBeInstanceOf(Error);
-    expect(calls[1]).toEqual(['mount', '--bind', checkout, where]);
+    // the checkout as opened, by its fd: a part swapped for a link since can't change what is mounted
+    expect(calls[1]).toEqual(['mount', '--bind', expect.stringMatching(/^\/proc\/\d+\/fd\/\d+$/), where]);
     expect(calls[2]).toEqual(['umount', '--lazy', where]);
     expect(existsSync(where)).toBe(false);
+  });
+
+  test('a checkout reached through a link is never mounted', async () => {
+    fake(false);
+    mkdirSync(`${tmp}/elsewhere/digest`, { recursive: true });
+    mkdirSync(`${tmp}/people/p/a/workspace`, { recursive: true });
+    symlinkSync(`${tmp}/elsewhere`, `${tmp}/people/p/a/workspace/companions`);
+    const checkout = `${tmp}/people/p/a/workspace/companions/digest`;
+    let error: unknown;
+    try {
+      await template.reachable(checkout, 1000, (w) => Promise.resolve(w), `${tmp}/people/p/a`);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect(calls.some((c) => c[0] === 'mount')).toBe(false);
   });
 
   test('the update runs git in the view, as the checkout owner', () => {
