@@ -1,4 +1,4 @@
-// `watch <PR>` on WhatsApp: the owner's, only with the trigger word, answered where it was asked.
+// `watch <PR>` on WhatsApp: the owner's or someone with access's, only with the trigger word, answered where asked.
 import { agent, freshWa, hear, say, setSettings } from './harness.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Client } from '@agentlab/contracts';
@@ -52,8 +52,19 @@ test('with the trigger the owner starts one where they asked', async () => {
   expect(called?.thread).toMatch(/^\d+\.\d+$/); // the call's own message, its notices answered under it
 });
 
-test('someone the owner gave access cannot start one', async () => {
+test('someone the owner gave access starts one: their call approves a plan that only reads', async () => {
   setSettings({ access: [FRIEND] });
+  await hear(payload('/leafy watch acme/api#7', { chat: FRIEND, fromMe: false, sender: FRIEND }));
+  const by = started[0]?.by ?? '';
+  expect([started.length, started[0]?.pr, by.endsWith(' in WhatsApp'), by.startsWith('the owner')]).toEqual([
+    1,
+    'acme/api#7',
+    true,
+    false,
+  ]);
+});
+
+test('someone without access cannot start one', async () => {
   await hear(payload('/leafy watch acme/api#7', { chat: FRIEND, fromMe: false, sender: FRIEND }));
   expect(started).toEqual([]);
 });

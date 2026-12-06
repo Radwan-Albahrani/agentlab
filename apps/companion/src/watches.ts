@@ -5,7 +5,7 @@
 import { client, CallError, type Client } from '@agentlab/contracts';
 import { KEY_HEADER } from '@agentlab/contracts/bridge';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/contracts/watch';
-import type { Button } from '@agentlab/chat-adapters';
+import type { Action as ChatAction, Button } from '@agentlab/chat-adapters';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { BRIDGE, ID, log, secret } from './config.ts';
@@ -109,19 +109,27 @@ type Action = NoticeButton['action'] | 'undo';
 const DONE: Record<Action, string> = {
   merge: 'Merging the fix',
   decline: 'Left the fix unmerged',
-  confirm: 'Watching it to production',
+  confirm: 'Allowed: watching it to production',
   stop: 'Stopped watching',
   undo: 'Undone: nothing was merged',
 };
 
 // The owner pressed a notice's button: relayed to the agent (which refuses a second press), its answer said below.
-// A merge waits 6 s on the agent, so its answer carries an Undo.
-async function pressed(a: { action: string; value: string; channel: string; ts: string; thread: string | null }) {
+// Allow, Merge and Undo carry the approval their channels service signed for that press, as it came. A merge waits 6 s
+// on the agent, so its answer carries an Undo (its own press, signed again).
+export async function pressed(a: Pick<ChatAction, 'action' | 'value' | 'channel' | 'thread' | 'approval'>) {
   const action = a.action.replace(/^watch_/, '') as Action;
   const [id = '', hit = ''] = a.value.split('|');
   const by = `the owner in ${chat.appName(a.channel)}`;
+  const approval = a.approval ?? '';
   const input =
-    action === 'merge' || action === 'decline' || action === 'undo' ? { id, action, hit, by } : { id, action, by };
+    action === 'merge' || action === 'undo'
+      ? { id, action, hit, by, approval }
+      : action === 'decline'
+        ? { id, action, hit, by }
+        : action === 'confirm'
+          ? { id, action, by, approval }
+          : { id, action, by };
   let line: string;
   let undo: Button[] = [];
   try {

@@ -53,7 +53,7 @@ describe('the watch command', () => {
     ]);
   });
 
-  test('never approves a plan: that is the owner’s, on the hub or with a button in chat', async () => {
+  test('never allows a call: that is the owner’s, on the hub or with a button in chat', async () => {
     const api = fake([view('now', 'needs_you')]);
     let err = '';
     expect(
@@ -65,7 +65,7 @@ describe('the watch command', () => {
       ),
     ).toBe(1);
     expect([err, api.acted]).toEqual([
-      'watch: a watch’s plan is approved by the owner, on the hub or with its button in chat\n',
+      'watch: a watch’s call that isn’t read-only is allowed by the owner, on the hub or with its button in chat\n',
       [],
     ]);
   });

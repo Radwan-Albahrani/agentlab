@@ -84,6 +84,8 @@ export interface ActorDeps {
   log: Logger;
   hooks: Hooks;
   sink: Sink;
+  // signs the approval a press of a watch's button by the person carries (@agentlab/contracts/approval); '' when it can't
+  approve?: (button: { action: string; value: string }) => string;
   open?: Opener;
   watchMs?: number;
   connectMs?: number;
@@ -528,19 +530,22 @@ export class ChannelActor {
       threadOwner(this.deps.db, this.channel.id, a.channel, a.thread ?? a.ts) ??
       threadOwner(this.deps.db, this.channel.id, a.channel, a.ts);
     if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return null;
+    // the person's own press of a watch's button carries their approval of it; anyone else's carries none
+    const mine = a.user !== '' && a.user === this.owner() && a.action.startsWith('watch_');
+    const approval = mine ? (this.deps.approve?.({ action: a.action, value: a.value }) ?? '') : '';
     await this.deps.sink.deliver(
       owner,
       {
         kind: 'action',
         channel: this.channel.id,
-        action: { ...a },
+        action: { ...a, ...(approval ? { approval } : {}) },
         lookups: this.about([
           ...aboutPerson(a.user),
           ...aboutConversation(a.channel),
           ...aboutMessage(a.channel, a.ts),
         ]),
       },
-      jobKey(this.channel.id, a.channel, a.ts, a.action, a.value, String(Date.now())),
+      jobKey(this.channel.id, a.channel, a.ts, a.action, a.value, a.user, String(Date.now())),
     );
     return owner;
   }

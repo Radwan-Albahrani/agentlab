@@ -106,7 +106,7 @@ test('a watch already going is said so', async () => {
   expect(await say('watch acme/api#7')).toBe('Already watching acme/api#7.');
 });
 
-test('a colleague cannot start one', async () => {
+test('a colleague without access cannot start one', async () => {
   await say('watch acme/api#7', 'U_COLLEAGUE', 'C_TEAM');
   expect(started).toEqual([]);
 });
@@ -136,11 +136,25 @@ test('notices go where their watch was asked, with the owner buttons; only the o
   await click('watch_merge', 'U_COLLEAGUE');
   expect(acted).toEqual([]);
   await click('watch_merge');
-  expect(acted).toEqual([{ id: 'w1', action: 'merge', hit: 'h1', by: 'the owner in Slack' }]);
+  expect(acted).toEqual([{ id: 'w1', action: 'merge', hit: 'h1', by: 'the owner in Slack', approval: '' }]);
   expect(bot.messages.at(-1)?.['text']).toBe('Merging.');
   // the merge waits 6 s on the agent: its answer has an Undo, the owner's only
   expect(JSON.stringify(bot.messages.at(-1)?.['blocks'])).toContain('watch_undo');
   await click('watch_undo', 'U_COLLEAGUE');
   await click('watch_undo');
-  expect(acted.at(-1)).toEqual({ id: 'w1', action: 'undo', hit: 'h1', by: 'the owner in Slack' });
+  expect(acted.at(-1)).toEqual({ id: 'w1', action: 'undo', hit: 'h1', by: 'the owner in Slack', approval: '' });
+});
+
+test('Allow, Merge and Undo carry the approval their press came with; Not now and Stop need none', async () => {
+  const at = { channel: 'C_TEAM', thread: '50.1' };
+  await watches.pressed({ ...at, action: 'watch_confirm', value: 'w1|', approval: 'signed-1' });
+  await watches.pressed({ ...at, action: 'watch_merge', value: 'w1|h1', approval: 'signed-2' });
+  await watches.pressed({ ...at, action: 'watch_decline', value: 'w1|h1', approval: 'signed-3' });
+  await watches.pressed({ ...at, action: 'watch_stop', value: 'w1|' });
+  expect(acted).toEqual([
+    { id: 'w1', action: 'confirm', by: 'the owner in Slack', approval: 'signed-1' },
+    { id: 'w1', action: 'merge', hit: 'h1', by: 'the owner in Slack', approval: 'signed-2' },
+    { id: 'w1', action: 'decline', hit: 'h1', by: 'the owner in Slack' },
+    { id: 'w1', action: 'stop', by: 'the owner in Slack' },
+  ]);
 });
