@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
-import { HALT_CHECK_MS } from '@agentlab/docket';
+import { HALT_CHECK_MS, STALL_S } from '@agentlab/docket';
 import { add, handle, queueOf, workerOf } from '@agentlab/queue';
 import { releaseWorktrees, triage } from './bridge.ts';
 import * as companions from './companions.ts';
@@ -16,7 +16,7 @@ import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import * as mentions from './docket/mentions.ts';
 import * as pipeline from './docket/pipeline.ts';
 import { realWorkspace, type Workspace } from './docket/repos.ts';
-import { AGENT, DOCKET, docketReport, mentionRun, pipelineStep, release, resume } from './queue.ts';
+import { AGENT, DOCKET, docketReport, mentionRun, pipelineStall, pipelineStep, release, resume } from './queue.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
 
@@ -84,6 +84,9 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     enqueue: async (jobId, data, delayMs = 0) => {
       await add(docketQueue, pipelineStep, data, { jobId: safe(jobId), delay: delayMs });
     },
+    arm: async (jobId, data, delayMs) => {
+      await add(docketQueue, pipelineStall, data, { jobId: safe(jobId), delay: delayMs });
+    },
     report,
     hasBot: () => companions.hasBot(ctx),
     pausedUntil,
@@ -95,6 +98,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     pollMs: 5000,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
+    stallS: STALL_S,
   };
   const ment: mentions.MentionDeps = {
     ctx,
@@ -210,6 +214,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
           throw error;
         }
       }),
+      handle(pipelineStall, (data) => pipeline.stallJob(a.pipeline, data)),
       handle(mentionRun, (data, job, cancelled) => {
         stopChatOn(cancelled, ctx, a.mentions.chats, () => (job.data as { thread?: string }).thread);
         // cancelled by its owner: its machine stops the chat in a job of its own, which sees T3 settle it

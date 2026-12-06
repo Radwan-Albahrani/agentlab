@@ -229,6 +229,32 @@ describe('a run’s reports', () => {
     expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'question', text: 'The v2 one' } });
     await refused(decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, 'x'), 'Nothing waits on you here.');
   });
+
+  test('a chat gone quiet asks its owner: Nudge goes to the agent, Stop stops it here and frees the slot', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    const next = await createIssue(w.ctx, person(OMAR), board, { title: 'N', assignee: OMARS, status: role('ready') });
+    await say(w, issue.id, 'planning');
+    await say(w, issue.id, 'working');
+    w.jobs.notified.length = 0;
+    const stalled = { kind: 'stalled', text: 'No activity in the chat for 2 h.' } as const;
+    await say(w, issue.id, 'working', { ask: stalled });
+    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[OMAR, 'ask']]);
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({
+      stage: 'working',
+      ask: { kind: 'stalled', text: stalled.text, to: OMAR },
+      waitsOn: 'you',
+    });
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe('Nudged: it carries on.');
+    expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'stalled', yes: true, by: `person:${OMAR}` } });
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask).toBeNull();
+    await say(w, issue.id, 'working', { ask: stalled });
+    expect(runOf(w.ctx, get(w.ctx, next.id))).toBeUndefined(); // WIP 1: it waits
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, false, '')).toContain('Stopping');
+    expect(w.jobs.calls('stopRun')).toHaveLength(1);
+    expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('stopping');
+    expect(runOf(w.ctx, get(w.ctx, next.id))?.stage).toBe('queued');
+  });
 });
 
 describe('stopping a run', () => {

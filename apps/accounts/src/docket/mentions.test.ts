@@ -98,6 +98,10 @@ class World implements Chats {
     return Promise.resolve();
   }
 
+  activity() {
+    return Promise.resolve(0);
+  }
+
   // The chat ends, having written its reply (or nothing).
   end(thread: string, mentionId: string, reply?: string): void {
     if (reply !== undefined) {

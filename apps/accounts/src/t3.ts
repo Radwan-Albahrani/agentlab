@@ -5,8 +5,8 @@ import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { newestOwnerChat, parentOf, Run, SETTLED, Thread, readT3 } from '@agentlab/t3db';
-import { and, desc, eq, inArray, notInArray } from 'drizzle-orm';
+import { epoch, Message, newestOwnerChat, parentOf, Run, SETTLED, Thread, readT3 } from '@agentlab/t3db';
+import { and, desc, eq, inArray, max, notInArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
@@ -164,6 +164,36 @@ export function chatRuns(ctx: Ctx, threadId: string): ChatRuns {
       .limit(1)
       .get();
     return { going, last: last?.status ?? '' };
+  });
+}
+
+// When the chat, or a chat it started, last showed activity (a change, a run asked or ended, a message), in epoch
+// seconds; 0 when T3 shows none.
+export function chatActivity(ctx: Ctx, threadId: string): number {
+  return readT3(ctx.paths.t3Db, (db) => {
+    const kids = db
+      .select({ id: Thread.threadId })
+      .from(Thread)
+      .where(eq(parentOf(Thread.payload), threadId))
+      .all()
+      .map((t) => t.id);
+    const threads = [threadId, ...kids];
+    const changed = db
+      .select({ at: max(Thread.updatedAt) })
+      .from(Thread)
+      .where(inArray(Thread.threadId, threads))
+      .get();
+    const ran = db
+      .select({ asked: max(Run.requestedAt), ended: max(Run.completedAt) })
+      .from(Run)
+      .where(inArray(Run.threadId, threads))
+      .get();
+    const said = db
+      .select({ at: max(Message.createdAt) })
+      .from(Message)
+      .where(inArray(Message.threadId, threads))
+      .get();
+    return Math.max(epoch(changed?.at), epoch(ran?.asked), epoch(ran?.ended), epoch(said?.at));
   });
 }
 
