@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { group, guard, settled, shots, toast } from './support';
 
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
 // A companion's pages: its work, Tell, cases, tasks, polls, pull requests, and its settings.
 
 /** Records what reaches `path` (under /api/companions/<name>/) and answers it. */

@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { group, guard, settled, toast } from './support';
 
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
 // Needs you: one inbox across companions. Decisions are decided in place (with keys on a desktop), put off for later,
 // approved together; the rest open where they are handled.
 

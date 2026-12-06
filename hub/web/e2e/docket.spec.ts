@@ -326,6 +326,8 @@ test('a team board: made from Boards…, a person added as a viewer; they read i
   await page.getByRole('menuitemradio', { name: /^Viewer/ }).click();
   await expect(sara).toContainText('Viewer');
   await open(page, undefined, '/docket/PO');
+  // the board itself, not only its name from the list of boards: its keys are on once it is in
+  await expect(page.getByRole('main').getByText('No issues yet')).toBeVisible();
   await page.keyboard.press('c');
   await page.getByRole('dialog', { name: 'New issue' }).getByRole('textbox', { name: 'Title' }).fill('Rotate the keys');
   await page.getByRole('dialog', { name: 'New issue' }).getByRole('button', { name: 'Create', exact: true }).click();

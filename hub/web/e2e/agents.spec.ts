@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { group, guard, settled } from './support';
 
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
 // Agents: the list, an agent's page and its parts (devices, sign-ins), setting one up, and who sees what.
 
 test('the agents list: each with what it is doing, opening its page @one-theme', async ({ page }) => {
