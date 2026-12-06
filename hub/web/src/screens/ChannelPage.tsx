@@ -132,7 +132,7 @@ function Channel({ page, c, onAsked }: { page: ChannelsPage; c: MyChannel; onAsk
         },
       },
     ).then((ok) => {
-      if (ok) void navigate(BACK.to);
+      if (ok) void navigate(BACK.to, { replace: true });
     });
   };
   return (

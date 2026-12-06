@@ -95,7 +95,7 @@ function useRemove(d: Data) {
         },
       },
     ).then((ok) => {
-      if (ok) void navigate('/companions');
+      if (ok) void navigate('/companions', { replace: true });
     });
 }
 

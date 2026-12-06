@@ -5,6 +5,7 @@ import { ApiProvider } from './api/provider';
 import { BrowserRouter } from 'react-router';
 import { applyScheme } from './ds/mode';
 import { applyHubTheme } from './ds/theme';
+import { guardSheets } from './shell/history';
 import { Shell } from './shell/Shell';
 import './ds/hub.css';
 
@@ -19,6 +20,7 @@ export function boot(root: HTMLElement, queryClient: QueryClient) {
   applyHubTheme();
   applyScheme();
   paintBars();
+  guardSheets();
   createRoot(root).render(
     <StrictMode>
       <ApiProvider client={queryClient}>
