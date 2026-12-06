@@ -27,13 +27,13 @@ const card = (extra: Partial<Parameters<typeof AgentGlanceCard>[0]> = {}) =>
             to: '/companions/helper',
           },
           {
-            name: 'zaatar',
-            title: 'Zaatar',
+            name: 'pepper',
+            title: 'Pepper',
             app: 'whatsapp',
             detail: 'WhatsApp',
             live: true,
             waiting: 3,
-            to: '/companions/zaatar',
+            to: '/companions/pepper',
           },
         ]}
         noCompanions="No companion"
@@ -60,10 +60,10 @@ describe('AgentGlanceCard', () => {
   it('joins its companions under it, each opening its page, with what waits there or whether it is live', () => {
     card();
     const list = screen.getByRole('list', { name: 'sara’s companions' });
-    const [helper, zaatar] = within(list).getAllByRole('link');
-    expect([helper?.getAttribute('href'), zaatar?.getAttribute('href')]).toEqual(['/companions/helper', '/companions/zaatar']);
+    const [helper, pepper] = within(list).getAllByRole('link');
+    expect([helper?.getAttribute('href'), pepper?.getAttribute('href')]).toEqual(['/companions/helper', '/companions/pepper']);
     expect(helper?.textContent).toContain('Live');
-    expect(within(list).getByLabelText('3 waiting on you').closest('a')).toBe(zaatar);
+    expect(within(list).getByLabelText('3 waiting on you').closest('a')).toBe(pepper);
   });
 
   it('says so when it has no companion, and shows its notes', () => {

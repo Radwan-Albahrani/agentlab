@@ -69,7 +69,7 @@ describe('totalsOf', () => {
   it('adds the fleet up: chats, companions waiting, and who is up', () => {
     const agents: AgentCard[] = [
       { ...sara, companions: [{ name: 'scout', display: 'Scout', apps: [], live: true }] },
-      { name: 'lab', online: false, state: 'offline', companions: [{ name: 'zubda', display: 'Zubda', apps: [], live: false }] },
+      { name: 'lab', online: false, state: 'offline', companions: [{ name: 'basil', display: 'Basil', apps: [], live: false }] },
       { name: 'host', online: true, state: 'online', host: true },
     ];
     const t = totalsOf(agents, [{ ...idle, running: 1, waiting: 1, limited: 2, failed: 1 }], (c) => (c === 'scout' ? 2 : 0));
