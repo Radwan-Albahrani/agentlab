@@ -1,0 +1,80 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  FIX_STATES,
+  fixMachine,
+  fixOver,
+  fixState,
+  freshFix,
+  moveFix,
+  restoreFix,
+  type FixEvent,
+  type FixState,
+} from './fix-machine.ts';
+
+const PR = { repo: 'acme/api', number: 131, url: 'https://github.com/acme/api/pull/131' };
+
+const EVENTS: FixEvent[] = [
+  { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
+  { type: 'pr_opened', pr: PR },
+  { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review' },
+  { type: 'review_skipped', why: 'no companion with a GitHub App' },
+  { type: 'offered' },
+  { type: 'merge', by: 'the owner' },
+  { type: 'merged' },
+  { type: 'merge_failed', why: 'CI is failing' },
+  { type: 'decline', by: 'the owner' },
+  { type: 'failed', why: 'the chat ended without a PR' },
+];
+
+const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
+  ['triage', { verdict: 'drafting', failed: 'failed' }],
+  ['drafting', { pr_opened: 'pr_open', failed: 'failed' }],
+  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed' }],
+  ['reviewed', { offered: 'waiting_owner' }],
+  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged' }],
+  ['merging', { merged: 'merged', merge_failed: 'waiting_owner' }],
+  ['merged', {}],
+  ['dismissed', {}],
+  ['declined', {}],
+  ['failed', {}],
+];
+
+const at = (state: FixState) => restoreFix(state, freshFix().context);
+
+describe('the fix machine', () => {
+  test('it knows every state it keeps, and the matrix tries each', () => {
+    expect(new Set(Object.keys(fixMachine.config.states ?? {}))).toEqual(new Set(FIX_STATES));
+    expect(new Set(MATRIX.map(([s]) => s))).toEqual(new Set(FIX_STATES));
+  });
+
+  for (const [state, allowed] of MATRIX) {
+    test(`${state}: takes only its events, each to its state`, () => {
+      for (const event of EVENTS) {
+        const target = allowed[event.type];
+        if (target) expect([event.type, fixState(moveFix(at(state), event))]).toEqual([event.type, target]);
+        else expect(() => moveFix(at(state), event)).toThrow(`a fix ${state} cannot take ${event.type}`);
+      }
+    });
+  }
+
+  test('ours: drafted, opened, reviewed, offered, merged by the owner', () => {
+    const merged = EVENTS.filter((e) =>
+      ['verdict', 'pr_opened', 'reviewed', 'offered', 'merge', 'merged'].includes(e.type),
+    ).reduce(moveFix, freshFix());
+    expect([fixState(merged), merged.context.pr, merged.context.review, merged.context.by, fixOver('merged')]).toEqual([
+      'merged',
+      PR,
+      'approve',
+      'the owner',
+      true,
+    ]);
+  });
+
+  test('noise or not ours ends it dismissed; a refused merge goes back to the owner with why', () => {
+    const noise = moveFix(freshFix(), { type: 'verdict', verdict: 'noise', summary: 'deploy chatter' });
+    expect([fixState(noise), noise.context.verdict]).toEqual(['dismissed', 'noise']);
+    expect(fixState(moveFix(freshFix(), { type: 'verdict', verdict: 'not_ours', summary: '' }))).toBe('dismissed');
+    const back = moveFix(at('merging'), { type: 'merge_failed', why: 'CI is failing' });
+    expect([fixState(back), back.context.why]).toEqual(['waiting_owner', 'CI is failing']);
+  });
+});

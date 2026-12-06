@@ -440,6 +440,39 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
 
+## Watching a PR after release
+
+The owner asks their agent to watch a PR once it reaches production (`apps/accounts/src/watch`). One T3 turn maps the
+PR's footprint in production into monitors; code runs them with no model until something fires.
+
+- **Explicit state machines** (XState, each in its own file with a test of every transition, the refused ones too): the
+  watch (`watch-machine.ts`: mapping, validating, armed, waiting for release, watching, hit, fixing, paused for a
+  rollback, needs you, done, stopped, expired), each monitor (proposed, validating, armed, quiet, firing, disabled with
+  a reason), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
+  drafting, PR open, reviewed, waiting for the owner, merging, merged, dismissed, declined, failed). Only events move
+  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (2 to 6 h after release, 4 by default)
+  and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_monitors`,
+  `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives a state.
+- **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
+  before the merge, 2 after it, 5 once released), baseline, tick (every 5 min in the first hour, then 15), wake, fix,
+  merge, end, and a sign-in check ahead of each OAuth token's expiry. At most 5 watches run at once.
+- **Monitors are calls of the agent's own connectors**: `{server, tool, args, read, rule}`, run from code through the
+  same mcp-remote sign-in the chats use (`mcp.ts`), never a separate API token. At arm time each is checked: the tool
+  exists, the arguments fit its input schema, a dry run answers and `read` (a declarative extractor over JSON or a CSV
+  table) yields a number; one that fails is not armed, and the owner is told which. A baseline (the same window a day
+  and a week earlier) decides a hit. A connector whose sign-in fails pauses the watch with a "sign in again" notice;
+  nothing able to see production asks the owner once how they check it.
+- **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, confirmed once by the owner): a
+  GitHub deployment, a workflow run, a release, a tag, or a connected tool's deploys, counted when its commit contains
+  the PR's merge commit; a newer deploy without it is a rollback and pauses the watch.
+- **The model wakes only on a hit**, in the watch's own T3 thread: it triages from evidence quoted as data, and "ours"
+  starts one draft fix PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
+  `handovers` review flow). Nothing merges, deploys or rolls back without the owner: a merge is their button, run as
+  them.
+- **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
+  companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
+  for, and `act` for the owner's buttons only, on its own watches).
+
 ## Your hub
 
 The hub at `hub_domain` serves everyone with an agent, scoped to them:

@@ -17,7 +17,8 @@
     "./hub-companion": "./src/hub-companion.ts",
     "./accounts": "./src/accounts.ts",
     "./mcp": "./src/mcp.ts",
-    "./docket-steer": "./src/docket-steer.ts"
+    "./docket-steer": "./src/docket-steer.ts",
+    "./watch": "./src/watch.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",

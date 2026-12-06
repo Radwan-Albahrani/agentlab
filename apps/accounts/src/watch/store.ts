@@ -1,0 +1,168 @@
+// The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
+// it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
+import { join } from 'node:path';
+import { and, desc, eq, isNull } from 'drizzle-orm';
+import type { NoticeButton, NoticeKind } from '@agentlab/contracts/watch';
+import type { Ctx } from '../ctx.ts';
+import { watches, watchHits, watchMonitors, watchNotices, watchSignins, type RunsDb } from '../db/index.ts';
+import { readJsonLoose, writeText } from '../files.ts';
+import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from './fix-machine.ts';
+import { moveMonitor, restoreMonitor, type MonitorEvent, type MonitorState } from './monitor-machine.ts';
+import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from './signin-machine.ts';
+import { Repos, type RepoConfig } from './spec.ts';
+import {
+  moveWatch,
+  restoreWatch,
+  watchState,
+  type WatchEvent,
+  type WatchSnapshot,
+  type WatchState,
+} from './watch-machine.ts';
+
+export type WatchRow = typeof watches.$inferSelect;
+export type MonitorRow = typeof watchMonitors.$inferSelect;
+export type HitRow = typeof watchHits.$inferSelect;
+
+export interface Store {
+  ctx: Ctx;
+  db: RunsDb;
+}
+
+const LOG_KEPT = 50;
+
+export function watchRow(s: Store, id: string): WatchRow | undefined {
+  return s.db.select().from(watches).where(eq(watches.id, id)).get();
+}
+
+export function allWatches(s: Store, limit = 30): WatchRow[] {
+  return s.db.select().from(watches).orderBy(desc(watches.created)).limit(limit).all();
+}
+
+export function snapshotOf(row: WatchRow): WatchSnapshot {
+  return restoreWatch(row.state, row.context);
+}
+
+export function log(s: Store, id: string, by: string, what: string): void {
+  const row = watchRow(s, id);
+  if (!row) return;
+  const kept = [...row.log, { at: s.ctx.now(), by, what }].slice(-LOG_KEPT);
+  s.db.update(watches).set({ log: kept }).where(eq(watches.id, id)).run();
+}
+
+// The watch moved by `event`, saved; its new state. Throws when its state does not take the event.
+export function move(s: Store, id: string, event: WatchEvent): WatchState {
+  const row = watchRow(s, id);
+  if (!row) throw new Error(`no watch ${id}`);
+  const next = moveWatch(snapshotOf(row), event);
+  const state = watchState(next);
+  s.db.update(watches).set({ state, context: next.context, updated: s.ctx.now() }).where(eq(watches.id, id)).run();
+  return state;
+}
+
+// The same, when the watch's state takes the event; undefined (and nothing saved) when it does not.
+export function moveIf(s: Store, id: string, event: WatchEvent): WatchState | undefined {
+  const row = watchRow(s, id);
+  if (!row || !snapshotOf(row).can(event)) return undefined;
+  return move(s, id, event);
+}
+
+export function patchWatch(s: Store, id: string, change: Partial<WatchRow>): void {
+  s.db
+    .update(watches)
+    .set({ ...change, updated: s.ctx.now() })
+    .where(eq(watches.id, id))
+    .run();
+}
+
+export function monitorsOf(s: Store, watchId: string): MonitorRow[] {
+  return s.db.select().from(watchMonitors).where(eq(watchMonitors.watchId, watchId)).all();
+}
+
+export function moveMonitorRow(s: Store, row: MonitorRow, event: MonitorEvent): MonitorState {
+  const next = moveMonitor(restoreMonitor(row.state, row.context), event);
+  const state = next.value;
+  s.db.update(watchMonitors).set({ state, context: next.context }).where(eq(watchMonitors.id, row.id)).run();
+  return state;
+}
+
+export function hitsOf(s: Store, watchId: string): HitRow[] {
+  return s.db.select().from(watchHits).where(eq(watchHits.watchId, watchId)).all();
+}
+
+export function hitRow(s: Store, id: string): HitRow | undefined {
+  return s.db.select().from(watchHits).where(eq(watchHits.id, id)).get();
+}
+
+// The hit's fix moved (a fresh one, in triage, when it had none), saved; its new state.
+export function moveFixRow(s: Store, id: string, event: FixEvent): FixState {
+  const row = hitRow(s, id);
+  if (!row) throw new Error(`no hit ${id}`);
+  const from = row.fixState && row.fixContext ? restoreFix(row.fixState, row.fixContext) : freshFix();
+  const next = moveFix(from, event);
+  const state = next.value;
+  s.db.update(watchHits).set({ fixState: state, fixContext: next.context }).where(eq(watchHits.id, id)).run();
+  return state;
+}
+
+export function startFix(s: Store, id: string): void {
+  const fresh = freshFix();
+  s.db
+    .update(watchHits)
+    .set({ woken: true, fixState: fresh.value, fixContext: fresh.context })
+    .where(eq(watchHits.id, id))
+    .run();
+}
+
+export function signinOf(s: Store, server: string) {
+  const row = s.db.select().from(watchSignins).where(eq(watchSignins.server, server)).get();
+  return row ? restoreSignin(row.state, row.context) : freshSignin();
+}
+
+export function moveSigninRow(s: Store, server: string, event: SigninEvent): SigninState {
+  const next = moveSignin(signinOf(s, server), event);
+  const state = next.value;
+  const values = { server, state, context: next.context, updated: s.ctx.now() };
+  s.db.insert(watchSignins).values(values).onConflictDoUpdate({ target: watchSignins.server, set: values }).run();
+  return state;
+}
+
+export function signinRows(s: Store) {
+  return s.db.select().from(watchSignins).all();
+}
+
+// A notice for the owner: where the watch was asked from (the companion carries it), else the owner's routing.
+export function notify(s: Store, watchId: string, kind: NoticeKind, text: string, buttons: NoticeButton[] = []): void {
+  const row = watchRow(s, watchId);
+  if (!row) return;
+  const id = `${watchId}-${kind}-${Math.round(s.ctx.now() * 1000)}-${crypto.randomUUID().slice(0, 8)}`;
+  s.db
+    .insert(watchNotices)
+    .values({ id, watchId, kind, text, called: row.called, buttons, created: s.ctx.now() })
+    .run();
+}
+
+export function waitingNotices(s: Store) {
+  return s.db.select().from(watchNotices).where(isNull(watchNotices.taken)).orderBy(watchNotices.created).all();
+}
+
+export function noticeTaken(s: Store, id: string): void {
+  s.db
+    .update(watchNotices)
+    .set({ taken: s.ctx.now() })
+    .where(and(eq(watchNotices.id, id), isNull(watchNotices.taken)))
+    .run();
+}
+
+// ~/.config/agent/watch.json: each repository's setup, written only here.
+export function reposFile(ctx: Ctx): string {
+  return join(ctx.paths.config, 'watch.json');
+}
+
+export function repos(ctx: Ctx): Record<string, RepoConfig> {
+  const got = Repos.safeParse(readJsonLoose(reposFile(ctx)) ?? {});
+  return got.success ? got.data : {};
+}
+
+export function saveRepo(ctx: Ctx, repo: string, config: RepoConfig): void {
+  writeText(reposFile(ctx), `${JSON.stringify({ ...repos(ctx), [repo]: config }, null, 1)}\n`, 0o600);
+}

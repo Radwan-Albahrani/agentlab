@@ -1,0 +1,121 @@
+// A hit's way to a fix, as a machine: triage (the wake reads the evidence) -> drafting (the same chat, on the default
+// model, writes the fix in its own worktree) -> pr_open (a draft PR as the owner) -> reviewed (the companion's review as
+// its GitHub App, or the agent's own) -> waiting_owner (one card: Merge / Not now) -> merging -> merged. Triage may end
+// it at once (dismissed: noise or not this PR); the owner may decline; failed says why. Nothing merges without the
+// owner's tap, and the merge runs as the owner. Pure; the hit's row keeps the snapshot.
+import type { FixState } from '@agentlab/contracts/watch';
+import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
+
+export { FIX_STATES, type FixState } from '@agentlab/contracts/watch';
+
+export interface FixPr {
+  repo: string;
+  number: number;
+  url: string;
+}
+
+export interface FixContext {
+  verdict: '' | 'ours' | 'not_ours' | 'noise';
+  summary: string; // triage's words: what broke and why
+  pr: FixPr | null;
+  review: '' | 'approve' | 'changes' | 'none';
+  reviewUrl: string;
+  why: string; // why it failed, or the last merge refusal
+  by: string; // who merged or declined
+}
+
+export type FixEvent =
+  | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string }
+  | { type: 'pr_opened'; pr: FixPr }
+  | { type: 'reviewed'; verdict: 'approve' | 'changes'; url: string }
+  | { type: 'review_skipped'; why: string } // no companion could review it: the owner reads it themselves
+  | { type: 'offered' } // the owner's card is out
+  | { type: 'merge'; by: string }
+  | { type: 'merged' }
+  | { type: 'merge_failed'; why: string }
+  | { type: 'decline'; by: string }
+  | { type: 'failed'; why: string };
+
+export const fixMachine = setup({
+  types: { context: {} as FixContext, events: {} as FixEvent },
+  guards: { ours: ({ event }) => event.type === 'verdict' && event.verdict === 'ours' },
+  actions: {
+    verdict: assign(({ event }) =>
+      event.type === 'verdict' ? { verdict: event.verdict, summary: event.summary.slice(0, 2000) } : {},
+    ),
+    pr: assign(({ event }) => (event.type === 'pr_opened' ? { pr: event.pr } : {})),
+    reviewed: assign(({ event }) =>
+      event.type === 'reviewed'
+        ? { review: event.verdict, reviewUrl: event.url }
+        : event.type === 'review_skipped'
+          ? { review: 'none' as const, why: event.why.slice(0, 500) }
+          : {},
+    ),
+    by: assign(({ event }) => (event.type === 'merge' || event.type === 'decline' ? { by: event.by } : {})),
+    why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500) } : {})),
+  },
+}).createMachine({
+  id: 'fix',
+  initial: 'triage',
+  context: { verdict: '', summary: '', pr: null, review: '', reviewUrl: '', why: '', by: '' },
+  states: {
+    triage: {
+      on: {
+        verdict: [
+          { guard: 'ours', target: 'drafting', actions: 'verdict' },
+          { target: 'dismissed', actions: 'verdict' },
+        ],
+        failed: { target: 'failed', actions: 'why' },
+      },
+    },
+    drafting: {
+      on: { pr_opened: { target: 'pr_open', actions: 'pr' }, failed: { target: 'failed', actions: 'why' } },
+    },
+    pr_open: {
+      on: {
+        reviewed: { target: 'reviewed', actions: 'reviewed' },
+        review_skipped: { target: 'reviewed', actions: 'reviewed' },
+        failed: { target: 'failed', actions: 'why' },
+      },
+    },
+    reviewed: { on: { offered: { target: 'waiting_owner' } } },
+    waiting_owner: {
+      on: {
+        merge: { target: 'merging', actions: 'by' },
+        decline: { target: 'declined', actions: 'by' },
+        merged: { target: 'merged' }, // the owner merged it on GitHub
+      },
+    },
+    merging: {
+      on: { merged: { target: 'merged' }, merge_failed: { target: 'waiting_owner', actions: 'why' } },
+    },
+    merged: { type: 'final' },
+    dismissed: { type: 'final' },
+    declined: { type: 'final' },
+    failed: { type: 'final' },
+  },
+});
+
+export type FixSnapshot = SnapshotFrom<typeof fixMachine>;
+
+export function freshFix(): FixSnapshot {
+  return initialTransition(fixMachine)[0];
+}
+
+export function restoreFix(state: FixState, context: FixContext): FixSnapshot {
+  return fixMachine.resolveState({ value: state, context });
+}
+
+export function fixState(snapshot: FixSnapshot): FixState {
+  return snapshot.value;
+}
+
+// The next snapshot; an event its state does not take is a bug, so it throws.
+export function moveFix(snapshot: FixSnapshot, event: FixEvent): FixSnapshot {
+  if (!snapshot.can(event)) throw new Error(`a fix ${fixState(snapshot)} cannot take ${event.type}`);
+  return transition(fixMachine, snapshot, event)[0];
+}
+
+export function fixOver(state: FixState): boolean {
+  return state === 'merged' || state === 'dismissed' || state === 'declined' || state === 'failed';
+}

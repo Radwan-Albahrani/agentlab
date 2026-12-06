@@ -1,0 +1,165 @@
+// What a watch runs on, as Zod: the exploration's hand-over (watch.json), each monitor (one connected MCP server's
+// tool, its arguments with the time window as placeholders the code fills, and how to read a number out of the answer),
+// and a repository's setup (how its production deploys show, and notes for the next watch).
+import { MAX_HOURS } from '@agentlab/contracts/watch';
+import { z } from 'zod';
+
+export const MAX_MONITORS = 8;
+
+// Where a value is in a parsed answer: keys and list indexes, e.g. ["results", 0, "values", "count()"].
+export const Path = z
+  .array(z.union([z.string().min(1), z.number().int().min(0)]))
+  .min(1)
+  .max(8);
+export type Path = z.output<typeof Path>;
+
+// How a number comes out of a tool's answer: the rows (a list), then their count, the sum of a value in each, or a value
+// as it is; `by` splits it per group (a new group is a new signature). Without rows, `value` is read from the root.
+export const Read = z
+  .object({
+    format: z.enum(['json', 'csv']).default('json'), // csv: the first table in the answer's text
+    rows: Path.optional(),
+    value: Path.optional(),
+    by: Path.optional(),
+    op: z.enum(['count', 'sum', 'value']),
+    link: Path.optional(), // a link in the answer (to the query or the issue), for notices
+  })
+  .refine((r) => r.op === 'count' || r.value !== undefined, { message: 'sum and value need `value`' })
+  .refine((r) => r.by === undefined || r.rows !== undefined || r.format === 'csv', { message: '`by` needs `rows`' })
+  .refine((r) => r.op !== 'count' || r.rows !== undefined || r.format === 'csv', { message: 'count needs `rows`' });
+export type Read = z.output<typeof Read>;
+
+// When a reading is unusual: any (something where there usually is nothing), ratio (factor x the usual, and at least
+// `min`, so a quiet service doesn't fire on 1 against 0), absolute (above a number).
+export const Rule = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('any') }),
+  z.object({ type: z.literal('ratio'), factor: z.number().min(1.1).max(100), min: z.number().int().min(1).default(5) }),
+  z.object({ type: z.literal('absolute'), above: z.number().min(0) }),
+]);
+export type Rule = z.output<typeof Rule>;
+
+export const Monitor = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  title: z.string().min(1).max(120), // what it watches, in words: "payment_failed events"
+  why: z.string().max(500).default(''), // the part of the diff it covers
+  server: z.string().min(1), // a connector of this agent
+  tool: z.string().min(1),
+  args: z.record(z.string(), z.unknown()),
+  read: Read,
+  rule: Rule,
+  maybeNotThisPr: z.boolean().default(false), // a catch-all: the service's errors as a whole
+});
+export type Monitor = z.output<typeof Monitor>;
+
+// How production deploys of a repository show: through the agent's GitHub sign-in, or a connected tool that lists them.
+export const ReleaseSignal = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('github-deployment'), environment: z.string().min(1).default('production') }),
+  z.object({ kind: z.literal('workflow'), workflow: z.string().min(1), branch: z.string().min(1).default('main') }),
+  z.object({ kind: z.literal('github-release') }),
+  z.object({ kind: z.literal('tag'), prefix: z.string().default('') }),
+  z.object({
+    kind: z.literal('mcp'),
+    server: z.string().min(1),
+    tool: z.string().min(1),
+    args: z.record(z.string(), z.unknown()).default({}),
+    rows: Path, // the list of deploys, newest first
+    sha: Path, // in each: the commit it deployed
+    at: Path, // in each: when it finished (ISO or epoch)
+  }),
+]);
+export type ReleaseSignal = z.output<typeof ReleaseSignal>;
+
+export const RepoConfig = z.object({
+  release: ReleaseSignal,
+  hours: z.number().min(1).max(MAX_HOURS).default(4),
+  learned: z.string().max(4000).default(''), // the exploration's notes, read by the next watch on this repo
+  confirmed: z.boolean().default(false), // the owner said yes to it
+});
+export type RepoConfig = z.output<typeof RepoConfig>;
+
+export const Repos = z.record(z.string().regex(/^[\w.-]+\/[\w.-]+$/), RepoConfig);
+
+// watch.json, the exploration chat's hand-over.
+export const Handover = z.object({
+  monitors: z.array(Monitor).max(MAX_MONITORS).default([]),
+  no_signal: z.array(z.string().max(300)).max(20).default([]), // parts of the diff with no log or error signal
+  learned: z.string().max(4000).default(''),
+  release: ReleaseSignal.optional(), // how production deploys show, for a repository with no setup yet
+  cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
+});
+export type Handover = z.output<typeof Handover>;
+
+// triage.json, a wake's hand-over.
+export const Triage = z.object({
+  verdict: z.enum(['ours', 'not_ours', 'noise']),
+  summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+  tune: z.object({ factor: z.number().min(1.1).max(100).optional(), mute: z.boolean().optional() }).optional(), // noise: how to stop it firing again
+});
+export type Triage = z.output<typeof Triage>;
+
+// fix.json, the fix's hand-over: the draft PR it opened.
+export const FixHandover = z.object({
+  pr: z.object({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/), number: z.number().int().positive(), url: z.string() }),
+});
+
+// The time window, as the placeholders a monitor's arguments use.
+export interface Window {
+  from: number; // epoch s
+  to: number;
+}
+
+const PLACEHOLDER = /\{\{(start|end|start_s|end_s|start_ms|end_ms|minutes|hours)\}\}/g;
+const ABSOLUTE = /\{\{(start|end|start_s|end_s|start_ms|end_ms)\}\}/;
+const NUMERIC = new Set(['start_s', 'end_s', 'start_ms', 'end_ms', 'minutes', 'hours']);
+
+function value(name: string, w: Window): string | number {
+  const minutes = Math.max(1, Math.ceil((w.to - w.from) / 60));
+  switch (name) {
+    case 'start':
+      return new Date(w.from * 1000).toISOString();
+    case 'end':
+      return new Date(w.to * 1000).toISOString();
+    case 'start_s':
+      return Math.floor(w.from);
+    case 'end_s':
+      return Math.floor(w.to);
+    case 'start_ms':
+      return Math.floor(w.from * 1000);
+    case 'end_ms':
+      return Math.floor(w.to * 1000);
+    case 'minutes':
+      return minutes;
+    default:
+      return Math.max(1, Math.ceil(minutes / 60));
+  }
+}
+
+// The arguments with the window filled in; a string that is one numeric placeholder becomes the number.
+export function fill(args: unknown, w: Window): unknown {
+  if (typeof args === 'string') {
+    const whole = /^\{\{(\w+)\}\}$/.exec(args)?.[1];
+    if (whole && NUMERIC.has(whole)) return value(whole, w);
+    return args.replace(PLACEHOLDER, (_m, name: string) => String(value(name, w)));
+  }
+  if (Array.isArray(args)) return args.map((a) => fill(a, w));
+  if (args && typeof args === 'object')
+    return Object.fromEntries(Object.entries(args).map(([k, v]) => [k, fill(v, w)]));
+  return args;
+}
+
+function strings(args: unknown): string[] {
+  if (typeof args === 'string') return [args];
+  if (Array.isArray(args)) return args.flatMap(strings);
+  if (args && typeof args === 'object') return Object.values(args).flatMap(strings);
+  return [];
+}
+
+// Whether the arguments carry the window at all (a monitor that doesn't would read all time).
+export function windowed(args: unknown): boolean {
+  return strings(args).some((s) => new RegExp(PLACEHOLDER.source).test(s));
+}
+
+// Whether the window can be placed in the past ({{start}}, {{end}}, ...), not only "the last N minutes".
+export function absolute(args: unknown): boolean {
+  return strings(args).some((s) => ABSOLUTE.test(s));
+}

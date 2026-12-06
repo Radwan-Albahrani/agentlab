@@ -1,0 +1,261 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  freshWatch,
+  LIMITS,
+  MAX_HOURS,
+  moveWatch,
+  restoreWatch,
+  WATCH_STATES,
+  watchMachine,
+  watchState,
+  type WatchContext,
+  type WatchEvent,
+  type WatchState,
+} from './watch-machine.ts';
+
+const T0 = 1_000_000;
+const ENDS = T0 + 4 * 3600;
+
+// One of each event, with payloads the guards let through where the state allows them.
+const EVENTS: WatchEvent[] = [
+  { type: 'mapped' },
+  { type: 'repair' },
+  { type: 'validated', confirm: false },
+  { type: 'confirmed' },
+  { type: 'no_signal', detail: 'nothing sees production' },
+  { type: 'answered' },
+  { type: 'signin_lost', server: 'logs', detail: 'refused' },
+  { type: 'not_connected', server: 'logs', detail: 'gone' },
+  { type: 'signed_in' },
+  { type: 'failed', detail: 'a bug' },
+  { type: 'retry' },
+  { type: 'merged', sha: 'abc' },
+  { type: 'released', at: T0 },
+  { type: 'closed' },
+  { type: 'aged' },
+  { type: 'hit' },
+  { type: 'triaged', verdict: 'noise' },
+  { type: 'fix_over' },
+  { type: 'rolled_back', at: T0 + 60 },
+  { type: 'redeployed' },
+  { type: 'window_over', at: ENDS },
+  { type: 'extend', endsAt: ENDS + 3600 },
+  { type: 'stop', by: 'the owner' },
+];
+
+const HOLDS = { signin_lost: 'needs_you', not_connected: 'needs_you', failed: 'needs_you', stop: 'stopped' } as const;
+const RELEASED: Partial<WatchContext> = { merged: true, mergeSha: 'abc', releasedAt: T0, endsAt: ENDS };
+
+// Each state, the context it is tried in, and where each event it takes leads; every other event is refused.
+const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['type'], WatchState>>][] = [
+  [
+    'mapping',
+    {},
+    {
+      mapped: 'validating',
+      no_signal: 'needs_you',
+      merged: 'mapping',
+      released: 'mapping',
+      closed: 'expired',
+      ...HOLDS,
+    },
+  ],
+  [
+    'validating',
+    {},
+    {
+      repair: 'mapping',
+      validated: 'armed',
+      no_signal: 'needs_you',
+      merged: 'validating',
+      released: 'validating',
+      closed: 'expired',
+      ...HOLDS,
+    },
+  ],
+  ['armed', {}, { merged: 'waiting_release', released: 'watching', closed: 'expired', aged: 'expired', ...HOLDS }],
+  ['waiting_release', { merged: true }, { released: 'watching', aged: 'expired', ...HOLDS }],
+  [
+    'watching',
+    RELEASED,
+    { hit: 'hit', rolled_back: 'paused_rollback', window_over: 'done', extend: 'watching', ...HOLDS },
+  ],
+  ['hit', RELEASED, { triaged: 'watching', hit: 'hit', window_over: 'hit', extend: 'hit', ...HOLDS }],
+  ['fixing', RELEASED, { fix_over: 'watching', hit: 'fixing', window_over: 'fixing', extend: 'fixing', ...HOLDS }],
+  ['paused_rollback', RELEASED, { redeployed: 'watching', window_over: 'done', extend: 'paused_rollback', ...HOLDS }],
+  [
+    'needs_you',
+    { ...RELEASED, need: { kind: 'error', server: '', detail: 'x' }, resumeTo: 'watching' },
+    {
+      retry: 'watching',
+      merged: 'needs_you',
+      released: 'needs_you',
+      signin_lost: 'needs_you',
+      not_connected: 'needs_you',
+      failed: 'needs_you',
+      stop: 'stopped',
+    },
+  ],
+  ['done', RELEASED, {}],
+  ['stopped', {}, {}],
+  ['expired', {}, {}],
+];
+
+function at(state: WatchState, ctx: Partial<WatchContext> = {}) {
+  return restoreWatch(state, { ...freshWatch(4).context, ...ctx });
+}
+
+function run(events: WatchEvent[], from = freshWatch(4)) {
+  return events.reduce(moveWatch, from);
+}
+
+describe('the watch machine', () => {
+  test('it knows every state it keeps, and the matrix tries each', () => {
+    expect(new Set(Object.keys(watchMachine.config.states ?? {}))).toEqual(new Set(WATCH_STATES));
+    expect(new Set(MATRIX.map(([s]) => s))).toEqual(new Set(WATCH_STATES));
+  });
+
+  for (const [state, ctx, allowed] of MATRIX) {
+    test(`${state}: takes only its events, each to its state`, () => {
+      for (const event of EVENTS) {
+        const target = allowed[event.type];
+        if (target) expect([event.type, watchState(moveWatch(at(state, ctx), event))]).toEqual([event.type, target]);
+        else expect(() => moveWatch(at(state, ctx), event)).toThrow(`a watch ${state} cannot take ${event.type}`);
+      }
+    });
+  }
+
+  test('the happy path: mapped, validated, merged, released, the window ends: done', () => {
+    const watching = run([
+      { type: 'mapped' },
+      { type: 'validated', confirm: false },
+      { type: 'merged', sha: 'abc' },
+      { type: 'released', at: T0 },
+    ]);
+    expect([watchState(watching), watching.context.endsAt, watching.context.mergeSha]).toEqual([
+      'watching',
+      ENDS,
+      'abc',
+    ]);
+    expect(() => moveWatch(watching, { type: 'window_over', at: ENDS - 1 })).toThrow(); // not yet
+    const done = moveWatch(watching, { type: 'window_over', at: ENDS });
+    expect([watchState(done), done.status, done.context.why]).toEqual(['done', 'done', 'window over']);
+  });
+
+  test('a release seen while mapping or waiting on the owner goes straight to watching once armed', () => {
+    const early = run([{ type: 'merged', sha: 'abc' }, { type: 'released', at: T0 }, { type: 'mapped' }]);
+    expect(watchState(moveWatch(early, { type: 'validated', confirm: false }))).toBe('watching');
+    const merged = run([{ type: 'merged', sha: 'abc' }, { type: 'mapped' }]);
+    expect(watchState(moveWatch(merged, { type: 'validated', confirm: false }))).toBe('waiting_release');
+    const asked = moveWatch(run([{ type: 'mapped' }]), { type: 'validated', confirm: true });
+    expect([watchState(asked), asked.context.need?.kind]).toEqual(['needs_you', 'confirm_setup']);
+    const meanwhile = run(
+      [
+        { type: 'merged', sha: 'abc' },
+        { type: 'released', at: T0 },
+      ],
+      asked,
+    );
+    expect(watchState(moveWatch(meanwhile, { type: 'confirmed' }))).toBe('watching');
+    expect(watchState(run([{ type: 'merged', sha: 'abc' }, { type: 'confirmed' }], asked))).toBe('waiting_release');
+    expect(watchState(moveWatch(asked, { type: 'confirmed' }))).toBe('armed');
+    expect(() => moveWatch(asked, { type: 'retry' })).toThrow();
+  });
+
+  test('no way to monitor waits for the owner: an answer or a new connector explores again', () => {
+    const none = run([{ type: 'no_signal', detail: 'nothing connected sees production' }]);
+    expect([watchState(none), none.context.need]).toEqual([
+      'needs_you',
+      { kind: 'no_signal', server: '', detail: 'nothing connected sees production' },
+    ]);
+    expect(watchState(moveWatch(none, { type: 'answered' }))).toBe('mapping');
+    expect(watchState(moveWatch(none, { type: 'signed_in' }))).toBe('mapping');
+    expect(() => moveWatch(none, { type: 'confirmed' })).toThrow();
+  });
+
+  test('a lost sign-in holds it and the sign-in brings it back where it was, as far along as the PR is', () => {
+    const watching = at('watching', RELEASED);
+    const held = moveWatch(watching, { type: 'signin_lost', server: 'logs', detail: 'refresh refused' });
+    expect([watchState(held), held.context.need?.server, held.context.resumeTo]).toEqual([
+      'needs_you',
+      'logs',
+      'watching',
+    ]);
+    expect(watchState(moveWatch(held, { type: 'signed_in' }))).toBe('watching');
+    expect(() => moveWatch(held, { type: 'retry' })).toThrow(); // retry is for errors
+    const armed = moveWatch(at('armed'), { type: 'not_connected', server: 'errors', detail: '' });
+    expect(watchState(moveWatch(armed, { type: 'signed_in' }))).toBe('armed');
+    expect(watchState(run([{ type: 'merged', sha: 'a' }, { type: 'signed_in' }], armed))).toBe('waiting_release');
+    expect(
+      watchState(run([{ type: 'merged', sha: 'a' }, { type: 'released', at: T0 }, { type: 'signed_in' }], armed)),
+    ).toBe('watching');
+    const waiting = moveWatch(at('waiting_release', { merged: true }), { type: 'failed', detail: 'gh refused' });
+    expect(watchState(moveWatch(waiting, { type: 'retry' }))).toBe('waiting_release');
+    for (const from of ['mapping', 'validating', 'hit', 'fixing', 'paused_rollback'] as const) {
+      const need = moveWatch(at(from, RELEASED), { type: 'failed', detail: 'x' });
+      expect(watchState(moveWatch(need, { type: 'retry' }))).toBe(from);
+    }
+  });
+
+  test('wakes are capped: past the cap a hit is reported with no model', () => {
+    let s = at('watching', RELEASED);
+    for (let i = 0; i < LIMITS.wakes; i++) s = run([{ type: 'hit' }, { type: 'triaged', verdict: 'noise' }], s);
+    expect(s.context.wakes).toBe(LIMITS.wakes);
+    const capped = moveWatch(s, { type: 'hit' });
+    expect([watchState(capped), capped.context.reported]).toEqual(['watching', 1]);
+  });
+
+  test('one fix per watch: a second hit of ours is triaged but not fixed', () => {
+    const fixing = run([{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }], at('watching', RELEASED));
+    expect([watchState(fixing), fixing.context.fixes]).toEqual(['fixing', 1]);
+    const again = run([{ type: 'fix_over' }, { type: 'hit' }, { type: 'triaged', verdict: 'ours' }], fixing);
+    expect([watchState(again), again.context.fixes]).toEqual(['watching', LIMITS.fixes]);
+    expect(watchState(run([{ type: 'hit' }, { type: 'triaged', verdict: 'not_ours' }], at('watching', RELEASED)))).toBe(
+      'watching',
+    );
+  });
+
+  test('one repair round for monitors that failed validation', () => {
+    const repaired = run([{ type: 'mapped' }, { type: 'repair' }, { type: 'mapped' }]);
+    expect([watchState(repaired), repaired.context.repairs]).toEqual(['validating', 1]);
+    expect(() => moveWatch(repaired, { type: 'repair' })).toThrow();
+  });
+
+  test('the window: extended up to 24 h after release, and a window that ended during a fix ends the watch after it', () => {
+    const watching = at('watching', RELEASED);
+    expect(moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * 3600 }).context.endsAt).toBe(T0 + 24 * 3600);
+    expect(() => moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * 3600 + 1 })).toThrow();
+    expect(() => moveWatch(watching, { type: 'extend', endsAt: ENDS - 60 })).toThrow(); // shorter is not an extension
+    const fixing = run(
+      [{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }, { type: 'window_over', at: ENDS }],
+      watching,
+    );
+    expect([watchState(fixing), fixing.context.windowOver]).toEqual(['fixing', true]);
+    expect(watchState(moveWatch(fixing, { type: 'fix_over' }))).toBe('done');
+    const extended = run([{ type: 'extend', endsAt: ENDS + 3600 }, { type: 'fix_over' }], fixing);
+    expect(watchState(extended)).toBe('watching');
+  });
+
+  test('a rollback pauses it only after release, and a deploy with the PR again resumes it', () => {
+    const paused = moveWatch(at('watching', RELEASED), { type: 'rolled_back', at: T0 + 600 });
+    expect([watchState(paused), paused.context.rollbackAt]).toEqual(['paused_rollback', T0 + 600]);
+    expect(watchState(moveWatch(paused, { type: 'redeployed' }))).toBe('watching');
+    expect(() => moveWatch(at('watching', {}), { type: 'rolled_back', at: T0 })).toThrow();
+  });
+
+  test('closed without merging expires it; once merged, a close changes nothing', () => {
+    expect(run([{ type: 'closed' }]).context.why).toBe('closed without merging');
+    expect(() => moveWatch(at('armed', { merged: true }), { type: 'closed' })).toThrow();
+  });
+
+  test('a snapshot saved as state and context comes back the same', () => {
+    const s = run([{ type: 'mapped' }, { type: 'validated', confirm: false }, { type: 'released', at: T0 }]);
+    const kept = JSON.parse(JSON.stringify({ state: watchState(s), context: s.context })) as {
+      state: WatchState;
+      context: WatchContext;
+    };
+    const back = restoreWatch(kept.state, kept.context);
+    expect([watchState(back), back.context]).toEqual(['watching', s.context]);
+    expect(watchState(moveWatch(back, { type: 'hit' }))).toBe('hit');
+  });
+});

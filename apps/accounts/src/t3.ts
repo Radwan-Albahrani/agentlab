@@ -102,15 +102,15 @@ export function standardArgs(ctx: Ctx): string[] {
   return standard ? ['--provider', str(standard['instanceId']), '--model', SONNET] : [];
 }
 
-// A new chat (fast: on T3's quick model): its thread id, or why not.
+// A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude): its thread id, or why not.
 export async function startChat(
   ctx: Ctx,
   project: string,
   title: string,
   message: string,
-  fast = false,
+  fast: boolean | 'standard' = false,
 ): Promise<{ thread: string } | { error: string }> {
-  const model = fast ? fastArgs(ctx) : [];
+  const model = fast === 'standard' ? standardArgs(ctx) : fast ? fastArgs(ctx) : [];
   const r = await thread(ctx, ['start', '--json', '--title', title.slice(0, 120), ...model, project, '-'], message);
   const tid = str(r.out['threadId']);
   if (r.ok && tid) return { thread: tid };

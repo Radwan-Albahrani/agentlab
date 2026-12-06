@@ -33,6 +33,9 @@ import {
 import * as pool from './pool.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
+import type * as watchEngine from './watch/engine.ts';
+import { bullJobs, watchWorker, WATCH } from './watch/jobs.ts';
+import { McpPool, specOf } from './watch/mcp.ts';
 
 export interface Agent {
   ctx: Ctx;
@@ -43,6 +46,8 @@ export interface Agent {
   agentQueue: Queue;
   docketQueue: Queue;
   indexQueue: Queue;
+  watchQueue: Queue;
+  watch: watchEngine.WatchDeps;
   pipeline: pipeline.PipelineDeps;
   mentions: mentions.MentionDeps;
 }
@@ -73,6 +78,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const agentQueue = queueOf(AGENT, connection);
   const docketQueue = queueOf(DOCKET, connection);
   const indexQueue = queueOf(CODE_INDEX, connection);
+  const watchQueue = queueOf(WATCH, connection);
   const grants = new Grants(db);
   const workspace = workspaceOf(ctx);
   const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client, workspace));
@@ -166,6 +172,18 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     checkMs: HALT_CHECK_MS,
     retryMs: pipeline.HALT_RETRY_MS,
   };
+  const watch: watchEngine.WatchDeps = {
+    ctx,
+    db,
+    chats,
+    mcp: new McpPool((server) => specOf(ctx, server)),
+    gh: (args) => pipe.gh(args),
+    jobs: bullJobs(watchQueue),
+    workspace,
+    hasBot: () => companions.hasBot(ctx),
+    pausedUntil,
+    pollMs: 5000,
+  };
   const agent: Agent = {
     ctx,
     db,
@@ -175,6 +193,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     agentQueue,
     docketQueue,
     indexQueue,
+    watchQueue,
+    watch,
     pipeline: pipe,
     mentions: ment,
   };
@@ -311,7 +331,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
       ctx.log.error('queue worker:', error);
     });
   }
-  return [agentWorker, docketWorker, indexWorker];
+  return [agentWorker, docketWorker, indexWorker, watchWorker(ctx, a.watch, connection)];
 }
 
 export function rolesOf(ctx: Ctx): pipeline.Roles {

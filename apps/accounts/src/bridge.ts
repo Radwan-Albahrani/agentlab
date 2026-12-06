@@ -23,6 +23,8 @@ import { release } from './queue.ts';
 import { cancelledIn } from './resumer.ts';
 import { loginChangedAt } from './signin.ts';
 import * as t3 from './t3.ts';
+import type { WatchDeps } from './watch/engine.ts';
+import { serveWatchBridge } from './watch/routes.ts';
 
 const START_KEPT_S = 86_400; // a retried start gets its chat back for a day
 
@@ -31,6 +33,7 @@ export interface BridgeDeps {
   db: RunsDb;
   grants: Grants;
   agentQueue: Queue;
+  watch?: WatchDeps | undefined; // PR watches (watch/routes.ts)
 }
 
 // The companion whose key `key` is (constant time); '' when it is none of theirs.
@@ -292,6 +295,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       }
       return Promise.resolve({ ok: true as const });
     });
+    if (b.watch) serveWatchBridge(scope, b.watch, caller);
     done();
   });
 }
