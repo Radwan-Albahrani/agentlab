@@ -7,7 +7,7 @@ import {
   monitorLine,
   NBSP,
   NEED,
-  planLine,
+  askLine,
   stagesOf,
   watchesLine,
   watchesWaiting,
@@ -39,7 +39,7 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     thread: '',
     link: '',
     release: '',
-    releaseAsks: false,
+    asks: [],
     claims: [],
     verdict: '',
     monitors: [],
@@ -61,7 +61,6 @@ const monitor = (extra: Partial<WatchMonitor>): WatchMonitor => ({
   why: '',
   server: 'errors',
   tool: 'query',
-  asks: false,
   claim: '',
   state: 'quiet',
   note: '',
@@ -121,19 +120,15 @@ describe('a watch in words', () => {
     expect(watchLine(need('no_signal'), NOW)).toBe(
       'I can’t see production for acme/shop. Connect a log or error tool, or tell me how you check it.',
     );
-    const confirm = {
-      ...need('confirm'),
-      release: 'a GitHub deployment to production succeeds',
-      claims: [
-        claim({ state: 'proposed', measure: { before: 420, after: null, unit: 'ms', samples: 0 } }),
-        claim({ id: 'e', kind: 'feature', text: 'rewords the email', state: 'not_observable' }),
-      ],
-      monitors: [monitor({ claim: 'c', server: 'logs', tool: 'run_query', asks: true }), monitor({ title: 'errors on /board' })],
-    };
-    expect(planLine(confirm)).toBe(
-      'Watch #7 to production? I’ll know it’s live when a GitHub deployment to production succeeds, then check: speeds up the board query (now ~420 ms); no new issues (errors on /board). For 4 h after release. It would call logs/run_query, not marked read-only.',
+    const confirm = { ...need('confirm'), asks: [{ server: 'logs', tool: 'run_query', args: '{"q": "x"}' }] };
+    expect(askLine(confirm)).toBe(
+      '#7’s watch wants to call logs/run_query. It isn’t marked read-only, so it could change data. Allow it?',
     );
-    expect(watchLine(confirm, NOW)).toBe(planLine(confirm));
+    const two = { ...confirm, asks: [...confirm.asks, { server: 'errors', tool: 'search', args: '{}' }] };
+    expect(askLine(two)).toBe(
+      '#7’s watch wants to call logs/run_query, errors/search. They aren’t marked read-only, so they could change data. Allow them?',
+    );
+    expect([watchLine(confirm, NOW), NEED.confirm.action]).toEqual([askLine(confirm), 'Allow']);
     expect(Object.keys(NEED)).toHaveLength(5);
   });
 

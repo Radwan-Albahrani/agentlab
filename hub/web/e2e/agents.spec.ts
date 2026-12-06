@@ -469,10 +469,12 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await expect(card(page, 412).getByRole('list', { name: /on its way/ })).toContainText('New issues');
   await expect(card(page, 400)).toContainText('whole service · may not be this PR');
   await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute('href', '/agents/admin/accounts');
-  // the confirm is per watch, its plan in full, the tool it would call that isn't marked read-only named
+  // a confirm only for a call that isn't marked read-only: the tool and its exact arguments, allowed once
   await expect(card(page, 403)).toContainText(
-    'Watch #403 to production? I’ll know it’s live when a GitHub deployment to production succeeds, then check: accepts coupon_code at checkout; no new issues (Checkout errors, All shop errors). For 4 h after release. It would call logs/run_query, not marked read-only.',
+    '#403’s watch wants to call logs/run_query. It isn’t marked read-only, so it could change data. Allow it?',
   );
+  await expect(card(page, 403).locator('code')).toContainText("checkouts | where coupon_code != '' | count");
+  await expect(card(page, 403).getByRole('button', { name: /^Allow this call/ })).toBeVisible();
   await expect(card(page, 403)).toContainText('An email’s words can’t be checked from production logs');
   await expect(card(page, 402)).toContainText('I can’t see production for acme/shop');
   const finished = group(page, 'Finished');

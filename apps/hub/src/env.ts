@@ -28,6 +28,7 @@ export interface Env {
   publishedAddress: string;
   publishedPort: number;
   allowNone: boolean; // auth.mode "none" answers only with this set (local testing)
+  approvalKey: string; // its Ed25519 private key for the owner's Allow, Merge and Undo on a watch (@agentlab/contracts/approval)
   port: number;
   internalPort: number; // the Docket service's notices (network agentlab-docket only; the edge never routes there)
   queue: string; // the hub's own Valkey socket (AGENTLAB_QUEUE)
@@ -60,6 +61,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     publishedAddress: env['HUB_PUBLISHED_ADDRESS'] ?? '',
     publishedPort: Number(env['HUB_PUBLISHED_PORT'] ?? '8082'),
     allowNone: env['HUB_ALLOW_NONE'] === '1',
+    approvalKey: env['HUB_APPROVAL_KEY'] ?? join(env['SECRETS_DIR'] ?? '/secrets', 'approvals', 'hub.key'),
     port: Number(env['HUB_PORT'] ?? '8080'),
     internalPort: Number(env['HUB_INTERNAL_PORT'] ?? '8081'),
     queue: env['AGENTLAB_QUEUE'] ?? '',

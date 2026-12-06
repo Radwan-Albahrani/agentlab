@@ -1812,7 +1812,6 @@ export interface WatchMonitor {
   why: string;
   server: string;
   tool: string;
-  asks: boolean; // its tool is neither marked read-only nor approved before: the confirm card names it
   claim: string; // the claim it measures, '' for a "did it break anything" monitor
   state: MonitorState;
   note: string;
@@ -1882,7 +1881,8 @@ export interface Watch {
   thread: string;
   link: string; // opens its T3 chat ('' when unknown)
   release: string; // how it knows the PR is live, in words
-  releaseAsks: boolean; // that release signal is new: the confirm card asks for it
+  // the calls its plan needs that aren't marked read-only, each with its arguments (JSON): the confirm asks for these
+  asks: { server: string; tool: string; args: string }[];
   claims: WatchClaim[];
   verdict: Verdict | '';
   monitors: WatchMonitor[];

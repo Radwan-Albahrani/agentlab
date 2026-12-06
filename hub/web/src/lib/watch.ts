@@ -85,22 +85,12 @@ export function claimLine(c: WatchClaim): string {
   return `${before} · ${after}`;
 }
 
-/** The claims in one sentence for the confirm card: "board query gets faster (now ~420 ms); …". */
-function claimPlan(c: WatchClaim): string {
-  const now = c.measure?.before;
-  return now === null || now === undefined ? c.text : `${c.text} (now ~${withUnit(now, c.measure?.unit ?? '')})`;
-}
-
-/** The plan the owner approves: how it knows it's live, what it checks, and any tool it would call that isn't marked
- * read-only. */
-export function planLine(w: Watch): string {
-  const claims = w.claims.filter((c) => c.state !== 'not_observable').map(claimPlan);
-  const broke = w.monitors.filter((m) => !m.claim).map((m) => m.title);
-  const checks = [...claims, broke.length ? `no new issues (${broke.join(', ')})` : 'no new issues'];
-  const asks = w.monitors.filter((m) => m.asks).map((m) => `${m.server}/${m.tool}`);
-  const tools = asks.length ? ` It would call ${[...new Set(asks)].join(', ')}, not marked read-only.` : '';
-  const live = w.release ? `I’ll know it’s live when ${w.release}, then check: ` : 'I’ll check: ';
-  return `Watch #${w.number} to production? ${live}${checks.join('; ')}. For ${w.hours} h after release.${tools}`;
+/** What a confirm asks: the calls of its plan that aren't marked read-only (their arguments are shown under it). The
+ * rest of the plan only reads, and the call that started the watch approved that. */
+export function askLine(w: Watch): string {
+  const calls = w.asks.map((a) => `${a.server}/${a.tool}`);
+  const one = calls.length <= 1;
+  return `#${w.number}’s watch wants to call ${calls.join(', ') || 'a tool'}. ${one ? 'It isn’t' : 'They aren’t'} marked read-only, so ${one ? 'it' : 'they'} could change data. Allow ${one ? 'it' : 'them'}?`;
 }
 
 // What the owner is asked, said whole, and the one thing that answers it.
@@ -110,7 +100,7 @@ export const NEED: Record<WatchNeed, { line: (w: Watch) => string; action: strin
     action: 'Sign in…',
   },
   connect: { line: (w) => `Connect ${w.need?.server ?? 'it'}: its checks need it to run`, action: 'Connect…' },
-  confirm: { line: planLine, action: 'Approve' },
+  confirm: { line: askLine, action: 'Allow' },
   no_signal: {
     line: (w) => `I can’t see production for ${w.repo}. Connect a log or error tool, or tell me how you check it.`,
     action: 'Tell me how…',

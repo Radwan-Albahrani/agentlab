@@ -1,6 +1,8 @@
 // The hub's routes: what each answers and the display keys it needs. Agents' routes call their Accounts app (scoped to
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
+import { readFileSync } from 'node:fs';
+import { buttonOf, signApproval } from '@agentlab/contracts/approval';
 import { ActInput } from '@agentlab/contracts/watch';
 import * as actions from './actions.ts';
 import { chatApps, companions, displayName } from './cluster.ts';
@@ -37,6 +39,17 @@ import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './s
 const AGENT = '([\\w-]+)';
 const OWN = (extra: string[] = []): string[] => ['profile.{0}', 'own.{0}', ...extra];
 const HUB_OWNER = 'the owner on the hub';
+
+// The hub's approval of a watch's act, '' when it has no key yet (the agent then refuses the act).
+function hubApproval(keyFile: string, act: { id: string; action: string; hit?: string }): string {
+  let pem = '';
+  try {
+    pem = readFileSync(keyFile, 'utf8');
+  } catch {
+    return '';
+  }
+  return signApproval(pem, 'hub', buttonOf(act));
+}
 const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'owncompanion.{0}', ...extra];
 
 function str(v: unknown): string {
@@ -309,9 +322,14 @@ export const POST: readonly Route[] = [
     return v.hub.agents.watch(m[0] ?? '', { start: { pr: str(b['pr']), hours, by: HUB_OWNER } });
   }),
   route('POST', `/api/agents/${AGENT}/watches/act`, OWN(), (v, m, b) => {
-    const input = ActInput.safeParse({ ...b, by: HUB_OWNER });
+    const { approval: _, ...asked } = b; // never the browser's: the hub signs
+    const input = ActInput.safeParse({ ...asked, by: HUB_OWNER });
     if (!input.success) throw new Refusal('That is not something a watch does.');
-    return v.hub.agents.watch(m[0] ?? '', { act: input.data });
+    const act = input.data;
+    // the owner's Allow, Merge and Undo here carry the hub's signed approval: the agent's own chats can't make one
+    if (act.action === 'confirm' || act.action === 'merge' || act.action === 'undo')
+      act.approval = hubApproval(v.hub.env.approvalKey, act);
+    return v.hub.agents.watch(m[0] ?? '', { act });
   }),
   route('POST', `/api/agents/${AGENT}/companions/delete`, OWN(), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'deleteCompanion', { id: str(b['id']) }), 'Removed.'),

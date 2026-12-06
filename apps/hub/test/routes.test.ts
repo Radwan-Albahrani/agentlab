@@ -1,9 +1,11 @@
 // The hub's routes and the jobs they hand the host and the companions (hub/tests/test_hub.py Routes): unknown things
 // are 404, agents' pages come from their Accounts app, and every change goes out as a checked job, never a file.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Nudge } from '@agentlab/contracts/accounts';
+import { readApproval } from '@agentlab/contracts/approval';
 import type { Payload } from '@agentlab/t3db';
 import * as actions from '../src/actions.ts';
 import { addT3 } from '../src/db/testing.ts';
@@ -175,6 +177,25 @@ describe('routes', () => {
     ]);
   });
 
+  test('the owner’s Merge, Undo and Allow on the hub carry the hub’s signed approval of that act; never the browser’s', async () => {
+    const keys = generateKeyPairSync('ed25519');
+    mkdirSync(dirname(t.env.approvalKey), { recursive: true });
+    writeFileSync(t.env.approvalKey, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+    const pub = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const before = t.up.acts.length;
+    await post(
+      t,
+      '/api/agents/admin/watches/act',
+      { id: 'w-watching', action: 'merge', hit: 'h1', approval: 'forged' },
+      ADMIN,
+    );
+    await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'stop' }, ADMIN);
+    const [merge, stop] = t.up.acts.slice(before).map((a) => a.body as Record<string, unknown>);
+    const approved = readApproval(String(merge?.['approval']), (by) => (by === 'hub' ? pub : ''));
+    expect([approved?.by, approved?.action, approved?.value]).toEqual(['hub', 'watch_merge', 'w-watching|h1']);
+    expect(stop).toEqual({ id: 'w-watching', action: 'stop', by: 'the owner on the hub' });
+  });
+
   test('what a watch asks of its owner is in their needs-you, counted, and nobody else’s', async () => {
     const titles = async (email: string) =>
       (
@@ -184,7 +205,7 @@ describe('routes', () => {
       ['Merge the fix for #409?', 1],
       ['Sign in to errors again', 1],
       ['Connect logs', 1],
-      ['Approve watching #403 to production', 1],
+      ['Allow #403’s watch to call logs/run_query?', 1],
       ['Tell me how you check #402 in production', 1],
       ['#401’s watch stopped on an error', 1],
     ]);

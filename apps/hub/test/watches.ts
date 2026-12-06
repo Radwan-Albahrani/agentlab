@@ -35,7 +35,6 @@ function monitor(id: string, title: string, server: string, extra: Partial<Monit
     why: '',
     server,
     tool: 'query',
-    asks: false,
     claim: '',
     state: 'quiet',
     note: '',
@@ -90,7 +89,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     why: '',
     thread: `watch-thread-${id}`,
     release: 'a “deploy.yml” run on main succeeds',
-    releaseAsks: false,
+    asks: [],
     claims: [],
     verdict: '',
     monitors: [],
@@ -198,7 +197,18 @@ export function fakeWatches(now: number): WatchView[] {
       ...watch('w-confirm', 403, 'Rename the coupon field', 'needs_you', now),
       pr: { openedAt: now - 5 * H, mergedAt: 0, review: 'approved', checks: 'passing' },
       release: 'a GitHub deployment to production succeeds',
-      releaseAsks: true,
+      // the one call of its plan not marked read-only, with its arguments: the confirm asks for exactly this
+      asks: [
+        {
+          server: 'logs',
+          tool: 'run_query',
+          args: JSON.stringify(
+            { query: "checkouts | where coupon_code != '' | count", start: '{{start}}', end: '{{end}}' },
+            null,
+            1,
+          ),
+        },
+      ],
       need: { kind: 'confirm', server: '', detail: '' },
       claims: [
         claim('coupon-api', 'feature', 'accepts coupon_code at checkout', { state: 'proposed' }),
@@ -213,7 +223,6 @@ export function fakeWatches(now: number): WatchView[] {
           claim: 'coupon-api',
           state: 'armed',
           tool: 'run_query',
-          asks: true,
         }),
       ],
     },

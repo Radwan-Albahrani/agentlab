@@ -19,6 +19,7 @@ import {
 import {
   BodyField,
   ChipMenu,
+  CodeText,
   EmptyState,
   FormSheet,
   GlyphTile,
@@ -238,10 +239,19 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
   if (need.kind === 'confirm')
     return (
       <>
+        {w.asks.map((a) => (
+          <Row
+            key={`${a.server}/${a.tool}/${a.args}`}
+            icon={<GlyphTile icon="alert" tone="warn" />}
+            title={`${a.server}/${a.tool}`}
+            detail={<CodeText text={a.args} />}
+            wrap
+          />
+        ))}
         <Row
           icon={<GlyphTile icon="check" tone="accent" />}
-          title={words.action}
-          detail="Nothing runs until you do"
+          title={w.asks.length > 1 ? 'Allow these calls' : 'Allow this call'}
+          detail="Only as shown above"
           variant="action"
           render={press(() => void run({ action: 'confirm' }))}
         />
@@ -293,6 +303,14 @@ function ClaimRows({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClai
   const line = claimLine(c);
   const measured = w.monitors.find((m) => m.claim === c.id && m.points.length > 0);
   const hit = w.hits.find((h) => h.claim === c.id);
+  const spark = (at: 'below' | 'trailing') =>
+    measured ? (
+      <Sparkline
+        at={at}
+        points={measured.points}
+        label={`${c.text}: ${line}, over the last ${plural(measured.points.length, 'check')}`}
+      />
+    ) : undefined;
   return (
     <>
       <Row
@@ -300,21 +318,17 @@ function ClaimRows({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClai
         title={capitalize(c.text)}
         wrap
         detail={
-          <Wraps>
-            <Status tone={pill.tone} live={pill.live}>
-              {pill.label}
-            </Status>
-            {` · ${line}`}
-          </Wraps>
+          <>
+            <Wraps>
+              <Status tone={pill.tone} live={pill.live}>
+                {pill.label}
+              </Status>
+              {` · ${line}`}
+            </Wraps>
+            {spark('below')}
+          </>
         }
-        trailing={
-          measured ? (
-            <Sparkline
-              points={measured.points}
-              label={`${c.text}: ${line}, over the last ${plural(measured.points.length, 'check')}`}
-            />
-          ) : undefined
-        }
+        trailing={spark('trailing')}
         chevron={!!c.link}
         render={c.link ? link(c.link) : undefined}
       />
@@ -403,16 +417,21 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
 
 function MonitorRow({ m }: { m: WatchMonitor }) {
   const line = monitorLine(m);
+  const spark = (at: 'below' | 'trailing') =>
+    m.points.length > 0 ? (
+      <Sparkline at={at} points={m.points} label={`${m.title}: ${line}, over the last ${plural(m.points.length, 'check')}`} />
+    ) : undefined;
   return (
     <Row
       title={m.title}
       wrap
-      detail={<Wraps>{line}</Wraps>}
-      trailing={
-        m.points.length > 0 ? (
-          <Sparkline points={m.points} label={`${m.title}: ${line}, over the last ${plural(m.points.length, 'check')}`} />
-        ) : undefined
+      detail={
+        <>
+          <Wraps>{line}</Wraps>
+          {spark('below')}
+        </>
       }
+      trailing={spark('trailing')}
     />
   );
 }
