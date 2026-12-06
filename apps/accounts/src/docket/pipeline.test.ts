@@ -907,9 +907,9 @@ describe('with a companion', () => {
 // The owner's workspace as the problem showed it: four repositories and a board that names none.
 const FOUR: WorkspaceRepo[] = [
   { folder: 'companions', github: '' },
-  { folder: 'kaset-app', github: 'acme/kaset' },
-  { folder: 'netzero-platform', github: 'netzerosa/platform' },
-  { folder: 'raqeeb', github: 'acme/raqeeb' },
+  { folder: 'shop-app', github: 'example/shop' },
+  { folder: 'acme-app', github: 'example/app' },
+  { folder: 'tracker', github: 'example/tracker' },
 ];
 
 function four(): World {
@@ -917,9 +917,9 @@ function four(): World {
   w.repos = FOUR;
   w.files = {
     companions: ['README.md', 'leafy/prompt.md'],
-    'kaset-app': ['README.md', 'src/app.tsx', 'src/table.tsx'],
-    'netzero-platform': ['README.md', 'apps/web/src/account-manager/account-managers.tsx', 'apps/web/src/table.tsx'],
-    raqeeb: ['README.md', 'lib/main.dart'],
+    'shop-app': ['README.md', 'src/app.tsx', 'src/table.tsx'],
+    'acme-app': ['README.md', 'apps/web/src/account-manager/account-managers.tsx', 'apps/web/src/table.tsx'],
+    tracker: ['README.md', 'lib/main.dart'],
   };
   return w;
 }
@@ -1158,75 +1158,78 @@ describe('the repository a run works in', () => {
 
   test('the setting names it by folder, path or GitHub owner/name; one not in the workspace fails the run', async () => {
     for (const [repo, folder] of [
-      ['raqeeb', 'raqeeb'],
-      ['/workspace/netzero-platform', 'netzero-platform'],
-      ['netzerosa/platform', 'netzero-platform'],
-      ['https://github.com/acme/kaset', 'kaset-app'],
+      ['tracker', 'tracker'],
+      ['/workspace/acme-app', 'acme-app'],
+      ['example/app', 'acme-app'],
+      ['https://github.com/example/shop', 'shop-app'],
     ]) {
       expect(await picked(four(), dispatch({}, { repo }))).toEqual({ project: folder ?? '', picked: '' });
     }
     const w = four();
-    expect(await picked(w, dispatch({}, { repo: 'netzerosa/other' }))).toBe(
-      `The repository set for it, netzerosa/other, is not in ${w.ctx.env.workspace} (there: companions, kaset-app, ` +
-        'netzero-platform, raqeeb). Clone it there or change the setting.',
+    expect(await picked(w, dispatch({}, { repo: 'example/other' }))).toBe(
+      `The repository set for it, example/other, is not in ${w.ctx.env.workspace} (there: companions, shop-app, ` +
+        'acme-app, tracker). Clone it there or change the setting.',
     );
   });
 
   test('a file the issue names that is in one repository', async () => {
     const w = four();
     const d = issue('The table in .../account-manager/account-managers.tsx shows the wrong totals.');
-    const why = 'Picked netzero-platform: the issue names .../account-manager/account-managers.tsx, which is there';
-    expect(await picked(w, d)).toEqual({ project: 'netzero-platform', picked: why });
+    const why = 'Picked acme-app: the issue names .../account-manager/account-managers.tsx, which is there';
+    expect(await picked(w, d)).toEqual({ project: 'acme-app', picked: why });
     expect(w.reports.find((r) => r.stage === 'planning')?.report.picked).toBe(why);
     expect(w.asked).toEqual([]);
   });
 
   test('a GitHub link on the issue (a PR, a branch), or a repository it names in a comment', async () => {
-    const linked = { ...issue('Fix it'), hints: { comments: [], links: ['https://github.com/acme/raqeeb/pull/3'] } };
+    const linked = {
+      ...issue('Fix it'),
+      hints: { comments: [], links: ['https://github.com/example/tracker/pull/3'] },
+    };
     expect(await picked(four(), linked)).toEqual({
-      project: 'raqeeb',
-      picked: 'Picked raqeeb: the issue links github.com/acme/raqeeb',
+      project: 'tracker',
+      picked: 'Picked tracker: the issue links github.com/example/tracker',
     });
-    const said = { ...issue('Fix it'), hints: { comments: ['This one is for kaset-app.'], links: [] } };
+    const said = { ...issue('Fix it'), hints: { comments: ['This one is for shop-app.'], links: [] } };
     expect(await picked(four(), said)).toEqual({
-      project: 'kaset-app',
-      picked: 'Picked kaset-app: the issue names it',
+      project: 'shop-app',
+      picked: 'Picked shop-app: the issue names it',
     });
   });
 
   test('clues that point two ways are no answer: the board’s earlier runs say', async () => {
     const w = four();
-    expect(await picked(w, dispatch({ runId: 'run0' }, { repo: 'raqeeb' }))).toMatchObject({ project: 'raqeeb' });
+    expect(await picked(w, dispatch({ runId: 'run0' }, { repo: 'tracker' }))).toMatchObject({ project: 'tracker' });
     expect(await picked(w, issue('The src/table.tsx and apps/web/src/table.tsx headers'))).toEqual({
-      project: 'raqeeb',
-      picked: "Picked raqeeb: the board's last run worked there",
+      project: 'tracker',
+      picked: "Picked tracker: the board's last run worked there",
     });
   });
 
   test('the board’s name, when nothing else says', async () => {
     const w = four();
-    const d = issue('Make it faster', { board: { id: 'b1', key: 'ENG', name: 'Netzero Tasks' } });
+    const d = issue('Make it faster', { board: { id: 'b1', key: 'ENG', name: 'Acme Tasks' } });
     expect(await picked(w, d)).toEqual({
-      project: 'netzero-platform',
-      picked: "Picked netzero-platform: its name is closest to the board's, Netzero Tasks",
+      project: 'acme-app',
+      picked: "Picked acme-app: its name is closest to the board's, Acme Tasks",
     });
   });
 
   test('last, the model picks one of them; any other answer fails the run, listing them', async () => {
     const w = four();
-    w.answer = '`raqeeb`';
+    w.answer = '`tracker`';
     expect(await picked(w, issue('The prayer times are off by a minute', { labels: ['bug'] }))).toEqual({
-      project: 'raqeeb',
-      picked: "Picked raqeeb: asked the model, which read the issue and each repository's README",
+      project: 'tracker',
+      picked: "Picked tracker: asked the model, which read the issue and each repository's README",
     });
     expect(w.asked[0]).toContain('Title: Fix login\nLabels: bug\n> The prayer times are off by a minute');
-    expect(w.asked[0]).toContain('- raqeeb (github.com/acme/raqeeb)\n  Top level: README.md, lib/main.dart');
+    expect(w.asked[0]).toContain('- tracker (github.com/example/tracker)\n  Top level: README.md, lib/main.dart');
 
     const lost = four();
     lost.answer = 'the-website';
     expect(await picked(lost, issue('Make it faster'))).toBe(
-      `Couldn't tell which repository this is for (in ${lost.ctx.env.workspace}: companions, kaset-app, ` +
-        "netzero-platform, raqeeb). Name a file or the repository in the issue, or set the board's repository.",
+      `Couldn't tell which repository this is for (in ${lost.ctx.env.workspace}: companions, shop-app, ` +
+        "acme-app, tracker). Name a file or the repository in the issue, or set the board's repository.",
     );
     expect(lost.asked).toHaveLength(1);
   });
@@ -1236,8 +1239,8 @@ describe('the repository a run works in', () => {
     expect(await picked(w, issue('Make it faster'))).toContain("Couldn't tell which repository");
     const now = { ...issue('Make it faster'), hints: { comments: ['See lib/main.dart'], links: [] } };
     expect(await picked(w, now)).toEqual({
-      project: 'raqeeb',
-      picked: 'Picked raqeeb: the issue names lib/main.dart, which is there',
+      project: 'tracker',
+      picked: 'Picked tracker: the issue names lib/main.dart, which is there',
     });
   });
 });

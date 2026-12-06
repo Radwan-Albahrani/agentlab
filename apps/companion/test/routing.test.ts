@@ -59,14 +59,14 @@ test('each message is handled once', async () => {
 });
 
 test('a colleague tagging the owner is ignored in restricted mode', async () => {
-  await receive(route, { channel: 'C1', ts: '104.1', user: 'U_SALAH', text: `<@${OWNER}> send the invoices?` }, false);
+  await receive(route, { channel: 'C1', ts: '104.1', user: 'U_ALEX', text: `<@${OWNER}> send the invoices?` }, false);
   expect(started).toEqual([]);
   expect(requests.pending()).toEqual({});
 });
 
 test('anyone else addressing the companion gets one refusal', async () => {
-  await receive(route, tag('105.1', '<@BCOMPANION> hi', 'U_SALAH', 'C1', null), true);
-  await receive(route, tag('105.2', '<@BCOMPANION> hello?', 'U_SALAH', 'C1', '105.1'), true);
+  await receive(route, tag('105.1', '<@BCOMPANION> hi', 'U_ALEX', 'C1', null), true);
+  await receive(route, tag('105.2', '<@BCOMPANION> hello?', 'U_ALEX', 'C1', '105.1'), true);
   expect(started).toEqual([]);
   expect(bot.messages).toHaveLength(1);
   expect(String(bot.messages[0]?.['text'])).toContain('I only take tasks from');
@@ -96,10 +96,10 @@ test("a tag in a channel the companion isn't in waits for the invite, and starts
 });
 
 function inTheirDm(ts: string, text: string): Json {
-  return { channel: 'D_SALAH', channel_type: 'im', ts, user: OWNER, text };
+  return { channel: 'D_ALEX', channel_type: 'im', ts, user: OWNER, text };
 }
 
-const THEIRS: Json[] = [{ user: 'U_SALAH', ts: '108.9', text: 'I cannot log in' }];
+const THEIRS: Json[] = [{ user: 'U_ALEX', ts: '108.9', text: 'I cannot log in' }];
 
 test('a bare tag in their DM is an errand', async () => {
   await receive(route, inTheirDm('108.1', '<@BCOMPANION>'), true);
@@ -114,7 +114,7 @@ test("a tag with instructions in their DM is a task in the owner's companion DM"
     }),
   );
   spyOn(user.conversations, 'info').mockImplementation(() =>
-    Promise.resolve({ ok: true, channel: { is_im: true, user: 'U_SALAH' } }),
+    Promise.resolve({ ok: true, channel: { is_im: true, user: 'U_ALEX' } }),
   );
   await receive(route, inTheirDm('109.1', '<@BCOMPANION> check his login'), true);
   expect(started).toHaveLength(1);
@@ -123,60 +123,60 @@ test("a tag with instructions in their DM is a task in the owner's companion DM"
   expect(bot.messages[0]?.channel).toBe('D_OWNER');
   expect(head).toBe('1.0');
   const [where, msgs] = elsewhere as [string, ThreadMessage[]];
-  expect(where).toBe('their Slack DM with Salah');
+  expect(where).toBe('their Slack DM with Alex');
   expect(msgs.map((m) => m.ts)).toEqual(['108.9', '109.1']);
 });
 
 test('someone given access can tag it with work', async () => {
-  setSettings({ access: ['U_SALAH'] });
-  await receive(route, tag('120.1', '<@BCOMPANION> make the logo bigger', 'U_SALAH', 'C1', null), true);
-  expect(started).toEqual([['task', '120.1', null, 'U_SALAH']]);
+  setSettings({ access: ['U_ALEX'] });
+  await receive(route, tag('120.1', '<@BCOMPANION> make the logo bigger', 'U_ALEX', 'C1', null), true);
+  expect(started).toEqual([['task', '120.1', null, 'U_ALEX']]);
 });
 
 test('their follow-ups reach their task', async () => {
-  setSettings({ access: ['U_SALAH'] });
+  setSettings({ access: ['U_ALEX'] });
   state.tasks['C1:121.1'] = { channel: 'C1', thread_ts: '121.1' } as Task;
-  await receive(route, tag('121.2', '<@BCOMPANION> also on mobile', 'U_SALAH', 'C1', '121.1'), true);
-  expect(started).toEqual([['follow', '121.2', 'U_SALAH']]);
+  await receive(route, tag('121.2', '<@BCOMPANION> also on mobile', 'U_ALEX', 'C1', '121.1'), true);
+  expect(started).toEqual([['follow', '121.2', 'U_ALEX']]);
 });
 
 test('access is off in dry run', async () => {
-  setSettings({ access: ['U_SALAH'], mode: 'owner' });
-  await receive(route, tag('122.1', '<@BCOMPANION> hi', 'U_SALAH', 'C1', null), true);
+  setSettings({ access: ['U_ALEX'], mode: 'owner' });
+  await receive(route, tag('122.1', '<@BCOMPANION> hi', 'U_ALEX', 'C1', null), true);
   expect(started).toEqual([]);
   expect(String(bot.messages[0]?.['text'])).toContain('I only take tasks from');
 });
 
 test('someone given access can DM it', async () => {
-  setSettings({ access: ['U_SALAH'] });
+  setSettings({ access: ['U_ALEX'] });
   spyOn(requests, 'ownDm').mockResolvedValue(true);
-  await receive(route, { channel: 'D_SALAHBOT', ts: '123.1', user: 'U_SALAH', text: 'resize the logo' }, false);
-  expect(started).toEqual([['task', '123.1', null, 'U_SALAH']]);
+  await receive(route, { channel: 'D_ALEXBOT', ts: '123.1', user: 'U_ALEX', text: 'resize the logo' }, false);
+  expect(started).toEqual([['task', '123.1', null, 'U_ALEX']]);
 });
 
 test('a colleague tagging it in their DM with the owner works in their own DM', async () => {
-  setSettings({ access: ['U_SALAH'] });
+  setSettings({ access: ['U_ALEX'] });
   spyOn(requests, 'ownDm').mockResolvedValue(false);
   const asked = {
-    channel: 'D_SALAH',
+    channel: 'D_ALEX',
     channel_type: 'im',
     ts: '124.1',
-    user: 'U_SALAH',
+    user: 'U_ALEX',
     text: '<@BCOMPANION> handle it',
   };
   spyOn(user.conversations, 'history').mockImplementation(() =>
     Promise.resolve({ ok: true, messages: [asked, ...THEIRS] }),
   );
   spyOn(user.conversations, 'info').mockImplementation(() =>
-    Promise.resolve({ ok: true, channel: { is_im: true, user: 'U_SALAH' } }),
+    Promise.resolve({ ok: true, channel: { is_im: true, user: 'U_ALEX' } }),
   );
   await receive(route, asked, true);
   expect(started).toHaveLength(1);
   const [kind, , elsewhere, guest] = started[0] ?? [];
-  expect([kind, guest]).toEqual(['task', 'U_SALAH']);
+  expect([kind, guest]).toEqual(['task', 'U_ALEX']);
   expect(String(bot.messages[0]?.['text'])).toContain('From your DM with');
   const [where, msgs] = elsewhere as [string, ThreadMessage[]];
-  expect(where.startsWith("Salah's Slack DM with")).toBe(true);
+  expect(where.startsWith("Alex's Slack DM with")).toBe(true);
   expect(msgs.map((m) => m.ts)).toEqual(['108.9', '124.1']);
 });
 

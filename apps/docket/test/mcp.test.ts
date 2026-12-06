@@ -411,13 +411,13 @@ describe('get_issue: the whole issue in one call', () => {
       .update(issues)
       .set({
         assignee: null,
-        linearAssignee: { id: 'lin-basel', name: 'Basel', email: 'basel@elsewhere.com', avatar: '' },
+        linearAssignee: { id: 'lin-jordan', name: 'Jordan', email: 'jordan@elsewhere.com', avatar: '' },
       })
       .where(eq(issues.id, made.id))
       .run();
     const issue = await chat.ok('get_issue', { issue: 'ENG-1' });
-    expect(issue['assignee']).toEqual({ kind: 'linear', name: 'Basel', note: 'in Linear only, read-only' });
-    expect(JSON.stringify(issue)).not.toContain('basel@');
+    expect(issue['assignee']).toEqual({ kind: 'linear', name: 'Jordan', note: 'in Linear only, read-only' });
+    expect(JSON.stringify(issue)).not.toContain('jordan@');
   });
 });
 

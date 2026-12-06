@@ -80,7 +80,7 @@ test('unsent outbox items of the Python companion are delivered once', async () 
   const items = [
     pyItem('1', 'message', 'received', { to: 'thread', label: 'this thread', text: 'First, recorded', files: [] }),
     pyItem('2', 'message', 'awaiting_owner', { to: 'channel', label: '#random', text: 'Waits for you', files: [] }),
-    pyItem('3', 'message', 'received', { to: 'requester', label: 'Salah', text: 'After the turn', after: 'turn' }),
+    pyItem('3', 'message', 'received', { to: 'requester', label: 'Alex', text: 'After the turn', after: 'turn' }),
   ];
   COMP.storePut({ 'task:C_TECH:300.1': pythonTask({ items, items_rev: 3 }) });
   reload();
@@ -133,10 +133,10 @@ test('a message that waited for a turn that had ended goes on as a turn job, onc
   };
   COMP.storePut({
     'task:C_TECH:300.1': pythonTask({
-      party: { kind: 'colleague', user: 'U_SALAH' },
+      party: { kind: 'colleague', user: 'U_ALEX' },
       turn: ended,
       phase: 'answered',
-      queue: [{ by: 'U_SALAH', text: 'and the logo?', files: null, ts: '300.9' }],
+      queue: [{ by: 'U_ALEX', text: 'and the logo?', files: null, ts: '300.9' }],
     }),
     'task:D_OWNER:50.1': pythonTask({
       channel: 'D_OWNER',
@@ -158,7 +158,7 @@ test('a message that waited for a turn that had ended goes on as a turn job, onc
 
 test('a running turn of the Python companion is left to the sensing pass', async () => {
   COMP.storePut({
-    'task:C_TECH:300.1': pythonTask({ queue: [{ by: 'U_SALAH', text: 'later', files: null, ts: '9' }] }),
+    'task:C_TECH:300.1': pythonTask({ queue: [{ by: 'U_ALEX', text: 'later', files: null, ts: '9' }] }),
   });
   reload();
   expect(await tasks.migrateTurns()).toEqual([]); // its turn's end sends what waited

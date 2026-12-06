@@ -72,6 +72,6 @@ test('the agent is told to write times with am and pm', () => {
   const p = prompts.task(base);
   expect(p).toContain(when.RULE);
   expect(prompts.sideAnswer('status?', 'record')).toContain(when.RULE);
-  expect(prompts.task({ ...base, guest: 'Salah' })).toContain(when.RULE);
+  expect(prompts.task({ ...base, guest: 'Alex' })).toContain(when.RULE);
   expect(prompts.errand('Ali', 'asked you', 'Sam', 'x', [], [], 'f')).toContain(when.RULE);
 });

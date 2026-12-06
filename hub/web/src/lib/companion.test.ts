@@ -82,29 +82,29 @@ describe('cases', () => {
 
   it('read an errand as it ran: only its ask and what went to them are theirs, its thread is in your DM', () => {
     const items = [
-      item({ seq: 1, label: 'Reem', text: 'Could you grant me access to Treeflow?' }),
-      item({ seq: 2, kind: 'final', to: 'thread', text: 'Reem asks for Treeflow access. Add her?', question: true }),
-      item({ seq: 3, label: 'Radwan', text: 'Yes, add her' }),
-      item({ seq: 4, kind: 'final', to: 't3', text: 'Added Reem to the Hala team.' }),
-      item({ seq: 5, kind: 'message', to: 'requester', label: 'Reem', state: 'sent', text: 'Done: you have access.' }),
-      item({ seq: 6, kind: 'message', to: 'thread', state: 'sent', text: 'Told Reem.' }),
+      item({ seq: 1, label: 'Riley', text: 'Could you grant me access to Treeflow?' }),
+      item({ seq: 2, kind: 'final', to: 'thread', text: 'Riley asks for Treeflow access. Add her?', question: true }),
+      item({ seq: 3, label: 'Casey', text: 'Yes, add her' }),
+      item({ seq: 4, kind: 'final', to: 't3', text: 'Added Riley to the Hala team.' }),
+      item({ seq: 5, kind: 'message', to: 'requester', label: 'Riley', state: 'sent', text: 'Done: you have access.' }),
+      item({ seq: 6, kind: 'message', to: 'thread', state: 'sent', text: 'Told Riley.' }),
       item({ seq: 7, kind: 'message', to: 'owner', state: 'sent', side: true, text: 'Still waiting on Treeflow.' }),
     ];
-    const errand = task({ party: 'errand', requester: 'Reem', items });
-    const seen = items.map((it) => lineOf(it, errand, 'Reem', 'Leafy')?.audience);
+    const errand = task({ party: 'errand', requester: 'Riley', items });
+    const seen = items.map((it) => lineOf(it, errand, 'Riley', 'Leafy')?.audience);
     expect(seen).toEqual(['thread', 'you', 'you', 't3', 'thread', 'you', 'you']);
-    expect(items.map((it) => lineOf(it, errand, 'Reem', 'Leafy')?.from)[2]).toBe('You'); // your word in its thread
-    const lines = ledgerLines(errand, 'Reem', 'Leafy', 'slack');
+    expect(items.map((it) => lineOf(it, errand, 'Riley', 'Leafy')?.from)[2]).toBe('You'); // your word in its thread
+    const lines = ledgerLines(errand, 'Riley', 'Leafy', 'slack');
     expect(lines.thread.map((l) => l.text)).toEqual(['Could you grant me access to Treeflow?', 'Done: you have access.']);
-    expect(lines.you.map((l) => l.text)).toEqual(['Reem asks for Treeflow access. Add her?', 'Yes, add her', 'Told Reem.']);
-    expect(lines.t3.map((l) => l.text)).toEqual(['Added Reem to the Hala team.']);
-    expect(ledgerEvents(errand, 'Reem', 'Leafy').map((i) => i.seq)).toEqual([7]); // the side answer, as an event
-    expect(['thread', 'you', 't3'].map((a) => audienceLabel(a as Audience, 'Reem'))).toEqual([
-      'In the thread with Reem',
+    expect(lines.you.map((l) => l.text)).toEqual(['Riley asks for Treeflow access. Add her?', 'Yes, add her', 'Told Riley.']);
+    expect(lines.t3.map((l) => l.text)).toEqual(['Added Riley to the Hala team.']);
+    expect(ledgerEvents(errand, 'Riley', 'Leafy').map((i) => i.seq)).toEqual([7]); // the side answer, as an event
+    expect(['thread', 'you', 't3'].map((a) => audienceLabel(a as Audience, 'Riley'))).toEqual([
+      'In the thread with Riley',
       'Only you',
       'In T3 · you and the agent',
     ]);
-    expect(audienceLabel('elsewhere', 'Reem', '#incidents')).toBe('In #incidents');
+    expect(audienceLabel('elsewhere', 'Riley', '#incidents')).toBe('In #incidents');
   });
 
   it('name each item state', () => {
@@ -142,8 +142,8 @@ describe('companion tasks', () => {
 
 describe('taskWho', () => {
   it('says who an errand is for and who started a task', () => {
-    expect(taskWho(task({ kind: 'errand', requester: 'Salah' }))).toBe('for Salah');
-    expect(taskWho(task({ kind: 'task', requester: 'Salah' }))).toBe('started by Salah');
+    expect(taskWho(task({ kind: 'errand', requester: 'Alex' }))).toBe('for Alex');
+    expect(taskWho(task({ kind: 'task', requester: 'Alex' }))).toBe('started by Alex');
     expect(taskWho(task({ kind: 'task' }))).toBe('started by you');
   });
 
@@ -153,18 +153,18 @@ describe('taskWho', () => {
       taskWho(
         task({
           kind: 'task',
-          startedBy: 'Salah',
-          requester: 'Salah',
+          startedBy: 'Alex',
+          requester: 'Alex',
           via: 'in the requests channel #leafy-requests',
-          approvedBy: 'Radwan',
+          approvedBy: 'Casey',
         }),
       ),
-    ).toBe('started by Salah in the requests channel #leafy-requests · approved by Radwan');
+    ).toBe('started by Alex in the requests channel #leafy-requests · approved by Casey');
     expect(taskWho(task({ kind: 'review', startedBy: '', via: 'from the hub', requester: 'Ali' }))).toBe(
       'started by you from the hub · for Ali',
     );
-    expect(taskWho(task({ kind: 'errand', requester: 'Salah', via: 'by your tag on their message' }))).toBe(
-      'for Salah · by your tag on their message',
+    expect(taskWho(task({ kind: 'errand', requester: 'Alex', via: 'by your tag on their message' }))).toBe(
+      'for Alex · by your tag on their message',
     );
   });
 });
@@ -197,11 +197,9 @@ describe('pollSummary', () => {
 
 describe('where a chat started', () => {
   it('names the project under the workspace and why it was chosen', () => {
-    const r = { project: '/workspace/netzero-platform/apps/node-api', by: 'named' as const, why: 'the ask names "node-api"' };
-    expect(routeLine(r)).toBe('netzero-platform/apps/node-api · named in the ask');
-    expect(routeLine({ ...r, project: '/workspace/netzero-platform', by: 'default' })).toBe(
-      'netzero-platform · the default project',
-    );
+    const r = { project: '/workspace/acme-app/apps/node-api', by: 'named' as const, why: 'the ask names "node-api"' };
+    expect(routeLine(r)).toBe('acme-app/apps/node-api · named in the ask');
+    expect(routeLine({ ...r, project: '/workspace/acme-app', by: 'default' })).toBe('acme-app · the default project');
   });
 });
 
@@ -260,16 +258,16 @@ describe('deliveries', () => {
   it('tells DMs to people from channels and pull requests', () => {
     expect(sentTo(e('Sara Ali'))).toBe('person');
     expect(sentTo(e('#general'))).toBe('channel');
-    expect(sentTo(e('netzerosa/platform#6182'))).toBe('github');
+    expect(sentTo(e('example/app#12'))).toBe('github');
     expect(sentTo(e('app#12'))).toBe('github');
   });
 
   it('says where once and what it was, without repeating the destination', () => {
     const d = (title: string, to: string, detail = '') => delivery({ at: 0, kind: 'sent', title, to, detail });
-    expect(d('Review of netzerosa/platform#6111: no findings · QA verified', 'netzerosa/platform#6111')).toEqual({
+    expect(d('Review of example/app#11: no findings · QA verified', 'example/app#11')).toEqual({
       where: 'github',
-      to: 'platform#6111',
-      link: 'https://github.com/netzerosa/platform/pull/6111',
+      to: 'app#11',
+      link: 'https://github.com/example/app/pull/11',
       what: 'Review',
       note: 'no findings · QA verified',
     });
@@ -284,8 +282,8 @@ describe('deliveries', () => {
       what: 'Product update posted',
       note: 'revision 2',
     });
-    expect(d('Review result for platform#6111', 'Sara', '<https://x|Approved> · clean')).toMatchObject({
-      what: 'Review result for platform#6111',
+    expect(d('Review result for app#11', 'Sara', '<https://x|Approved> · clean')).toMatchObject({
+      what: 'Review result for app#11',
       note: 'Approved · clean',
     });
   });

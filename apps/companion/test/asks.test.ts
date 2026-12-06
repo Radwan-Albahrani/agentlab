@@ -191,7 +191,7 @@ test("a post waits for the owner's tap and only the owner can give it", async ()
   const it = got(pending[0], 'pending item');
   expect(it.state).toBe('awaiting_owner');
   expect(publish.card('k', task).waiting).toBe('post');
-  await click('post_send', 'U_SALAH');
+  await click('post_send', 'U_ALEX');
   expect(channelPosts('C_TECH')).toEqual([]);
   expect(it.state).toBe('awaiting_owner');
   await click('post_send');
@@ -327,7 +327,7 @@ test('only the owner can close a poll early', async () => {
     channel: { id: 'D_OWNER' },
     container: { message_ts: '1.0' },
   };
-  await press({ ...body, user: { id: 'U_SALAH' } });
+  await press({ ...body, user: { id: 'U_ALEX' } });
   expect(p.state).toBe('open');
   await press({ ...body, user: { id: OWNER } });
   expect(p.state).toBe('closed');
@@ -457,17 +457,17 @@ test('multiple choice lets people pick several and take one back', async () => {
 
 test('votes are public with pictures and names', async () => {
   const [, p] = await aPoll();
-  await vote(p, 'U_SALAH', 'Shawarma');
+  await vote(p, 'U_ALEX', 'Shawarma');
   await vote(p, OWNER, 'Shawarma');
   const blocks = (bot.updates.at(-1)?.['blocks'] ?? []) as Json[];
   const row = blocks.find((b) => b['type'] === 'context' && (b['elements'] as Json[])[0]?.['type'] === 'image');
   const elements = (row?.['elements'] ?? []) as Json[];
   expect(elements.slice(0, -1).map((e) => e['image_url'])).toEqual([
-    'https://img/U_SALAH.png',
+    'https://img/U_ALEX.png',
     `https://img/${OWNER}.png`,
   ]);
-  expect(elements.at(-1)?.['text']).toBe('Salah, Sam');
-  expect(polls.result(p)).toContain('- Shawarma: 2 (Salah, Sam)');
+  expect(elements.at(-1)?.['text']).toBe('Alex, Sam');
+  expect(polls.result(p)).toContain('- Shawarma: 2 (Alex, Sam)');
 });
 
 async function change(task: Task, fields: Json) {
@@ -502,7 +502,7 @@ test('the page can change the closing time and close a poll', async () => {
 
 test('polls are published for the page with their voters', async () => {
   const [, p] = await aPoll();
-  await vote(p, 'U_SALAH', 'Sushi');
+  await vote(p, 'U_ALEX', 'Sushi');
   publish.reset();
   await publish.tick();
   const row = COMP.db.select().from(pollsTable).where(eq(pollsTable.id, p.id)).get();
@@ -511,7 +511,7 @@ test('polls are published for the page with their voters', async () => {
   expect((row?.data['options'] as Json[] | undefined)?.[2]).toEqual({
     label: 'Sushi',
     votes: 1,
-    voters: [{ name: 'Salah', avatar: 'https://img/U_SALAH.png' }],
+    voters: [{ name: 'Alex', avatar: 'https://img/U_ALEX.png' }],
   });
 });
 

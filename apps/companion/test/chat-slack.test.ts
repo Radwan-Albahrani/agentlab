@@ -166,7 +166,7 @@ test.each([
 // --- what comes in ------------------------------------------------------------------------------------------------
 
 function event(more: Json = {}): Json {
-  return { channel: 'C1', ts: '10.1', user: 'U_SALAH', text: '<@BCOMPANION> fix <https://x.io|the bug>', ...more };
+  return { channel: 'C1', ts: '10.1', user: 'U_ALEX', text: '<@BCOMPANION> fix <https://x.io|the bug>', ...more };
 }
 
 async function incoming(handler: (m: Message) => void, ev: Json, mentioned: boolean): Promise<void> {
@@ -188,7 +188,7 @@ test('a message is normalised for the core', async () => {
     channel: 'C1',
     ts: '10.1',
     thread: '9.0',
-    user: 'U_SALAH',
+    user: 'U_ALEX',
     text: 'fix the bug (https://x.io)',
     raw_text: String(event()['text']),
     files: [{ id: 'F1' }],
@@ -218,8 +218,8 @@ test('an edit that adds the tag arrives once as a new tagged message', async () 
   const edit = {
     channel: 'C1',
     subtype: 'message_changed',
-    message: { ts: '14.1', user: 'U_SALAH', text: '<@BCOMPANION> do it' },
-    previous_message: { ts: '14.1', user: 'U_SALAH', text: 'do it' },
+    message: { ts: '14.1', user: 'U_ALEX', text: '<@BCOMPANION> do it' },
+    previous_message: { ts: '14.1', user: 'U_ALEX', text: 'do it' },
   };
   await incoming((m) => got.push(m), edit, false);
   await incoming((m) => got.push(m), { ...edit }, false);
@@ -290,13 +290,13 @@ test('a missed DM is replayed through the handler', async () => {
     return Promise.resolve();
   });
   const history = [
-    { ts: '3.0', user: 'U_SALAH', text: 'and this' },
-    { ts: '2.0', user: 'U_SALAH', text: '<@BCOMPANION> this' },
+    { ts: '3.0', user: 'U_ALEX', text: 'and this' },
+    { ts: '2.0', user: 'U_ALEX', text: '<@BCOMPANION> this' },
     { ts: '1.0', user: 'BCOMPANION', bot_id: 'B', text: 'earlier reply' },
   ];
   spyOn(bot.conversations, 'history').mockResolvedValue({ ok: true, messages: history });
   try {
-    await chat.replay('D_SALAHBOT');
+    await chat.replay('D_ALEXBOT');
     await settled();
   } finally {
     handlers.splice(0, handlers.length, ...kept);
@@ -310,17 +310,17 @@ test('a missed DM is replayed through the handler', async () => {
 // --- what is read back --------------------------------------------------------------------------------------------
 
 test("thread messages are normalised with Slack's own kept", async () => {
-  bot.say('C1', '1.0', '1.0', 'U_SALAH', '<@BCOMPANION> look', [{ id: 'F1', name: 'a.png' }]);
-  bot.say('C1', '1.0', '2.0', 'U_SALAH', 'and <@U9>');
+  bot.say('C1', '1.0', '1.0', 'U_ALEX', '<@BCOMPANION> look', [{ id: 'F1', name: 'a.png' }]);
+  bot.say('C1', '1.0', '2.0', 'U_ALEX', 'and <@U9>');
   await chat.post('C1', '1.0', 'On it', { md: 'On it' });
   const msgs = (await chat.replies('C1', '1.0')) ?? [];
   expect(msgs.map((m) => [m.ts, m.user, m.me, m.bot, m.mentioned])).toEqual([
-    ['1.0', 'U_SALAH', false, false, true],
-    ['2.0', 'U_SALAH', false, false, false],
+    ['1.0', 'U_ALEX', false, false, true],
+    ['2.0', 'U_ALEX', false, false, false],
     ['1.0', 'BCOMPANION', true, true, false], // FakeSlack numbers its own posts from 1.0
   ]);
   const first = got(msgs[0], 'reply');
-  expect([first.name, first.text, first.raw_text]).toEqual(['Salah', 'look', '<@BCOMPANION> look']);
+  expect([first.name, first.text, first.raw_text]).toEqual(['Alex', 'look', '<@BCOMPANION> look']);
   expect(first.files).toEqual([{ id: 'F1', name: 'a.png' }]);
   expect(first.native?.['ts']).toBe('1.0');
   expect(msgs[1]?.text).toBe('and @U9'); // mentions read as names (FakeSlack names a stranger by id)
@@ -334,15 +334,15 @@ test("the lead-up is the asker's own untagged run before the tag", () => {
   const m = (ts: string, who: string, text: string, more: Json = {}) =>
     s().threadMessage({ ts, user: who, text, ...more });
   const msgs = [
-    m('1.0', 'U_SALAH', 'old words'),
+    m('1.0', 'U_ALEX', 'old words'),
     m('2.0', 'U_ALI', 'someone else'),
-    m('3.0', 'U_SALAH', 'readme is too long'),
-    m('4.0', 'U_SALAH', 'compare them'),
-    m('5.0', 'U_SALAH', '<@BCOMPANION>'),
+    m('3.0', 'U_ALEX', 'readme is too long'),
+    m('4.0', 'U_ALEX', 'compare them'),
+    m('5.0', 'U_ALEX', '<@BCOMPANION>'),
   ];
-  expect(chat.leadUp(msgs, 'U_SALAH', '5.0').map((x) => x.ts)).toEqual(['3.0', '4.0']);
-  msgs.splice(4, 0, m('4.5', 'U_SALAH', 'hi', { subtype: 'channel_join' }));
-  expect(chat.leadUp(msgs, 'U_SALAH', '5.0')).toEqual([]);
+  expect(chat.leadUp(msgs, 'U_ALEX', '5.0').map((x) => x.ts)).toEqual(['3.0', '4.0']);
+  msgs.splice(4, 0, m('4.5', 'U_ALEX', 'hi', { subtype: 'channel_join' }));
+  expect(chat.leadUp(msgs, 'U_ALEX', '5.0')).toEqual([]);
 });
 
 test('since last fetches the replies after the last one acted on', async () => {
@@ -352,8 +352,8 @@ test('since last fetches the replies after the last one acted on', async () => {
     return Promise.resolve({
       ok: true,
       messages: [
-        { ts: '10.0', user: 'U_SALAH', text: 'old' },
-        { ts: '11.0', user: 'U_SALAH', text: 'new' },
+        { ts: '10.0', user: 'U_ALEX', text: 'old' },
+        { ts: '11.0', user: 'U_ALEX', text: 'new' },
       ],
     });
   });
@@ -361,7 +361,7 @@ test('since last fetches the replies after the last one acted on', async () => {
   const [lines] = await tasks.sinceLast(task, '12.0', 'f');
   expect([seen['oldest'], seen['limit'], seen['ts']]).toEqual(['10.0', 200, '9.0']);
   expect(lines).toHaveLength(1);
-  expect(lines[0]?.endsWith('Salah: new')).toBe(true);
+  expect(lines[0]?.endsWith('Alex: new')).toBe(true);
   for (const k of Object.keys(seen)) delete seen[k];
   await chat.threadMessages('C1', '9.0', '12.0'); // no cursor: no `oldest`
   expect('oldest' in seen).toBe(false);
@@ -469,8 +469,8 @@ test("updateCaption rewrites the comment of a file's message", async () => {
 });
 
 const TEAM: Json[] = [
-  { id: 'U_REEM', real_name: 'Reem AlWesmi', profile: { display_name: 'reemw' } },
-  { id: 'U_REEMA', real_name: 'Reema Saleh', profile: {} },
+  { id: 'U_RILEY', real_name: 'Riley Stone', profile: { display_name: 'rileys' } },
+  { id: 'U_RILEYS', real_name: 'Rileyann Shaw', profile: {} },
   { id: 'U_SARA1', real_name: 'Sara Ali', profile: {} },
   { id: 'U_SARA2', real_name: 'Sara Omar', profile: {} },
   { id: 'U_NOURA', real_name: 'نورة الحربي', profile: {} },
@@ -483,19 +483,19 @@ async function team(): Promise<void> {
 }
 
 test.each([
-  ['@Reem AlWesmi, do you have it?', '<@U_REEM>, do you have it?'], // full name, comma after
-  ['ask @reemw please', 'ask <@U_REEM> please'], // display name, any case
-  ['thanks @Reem.', 'thanks <@U_REEM>.'], // unique first name, full stop after
-  ['@Reema Saleh and @Reem AlWesmi', '<@U_REEMA> and <@U_REEM>'], // longest match, not "@Reem" + "a Saleh"
+  ['@Riley Stone, do you have it?', '<@U_RILEY>, do you have it?'], // full name, comma after
+  ['ask @rileys please', 'ask <@U_RILEY> please'], // display name, any case
+  ['thanks @Riley.', 'thanks <@U_RILEY>.'], // unique first name, full stop after
+  ['@Rileyann Shaw and @Riley Stone', '<@U_RILEYS> and <@U_RILEY>'], // longest match, not "@Riley" + "ann Shaw"
   ['@Sara can you check?', '@Sara can you check?'], // two Saras: ambiguous, left as text
   ['@Sara Omar can you check?', '<@U_SARA2> can you check?'],
   ['مرحبا @نورة الحربي، شكرا', 'مرحبا <@U_NOURA>، شكرا'], // Arabic name
   ['@نورة?', '<@U_NOURA>?'], // Arabic first name
-  ['run `@Reem AlWesmi` and\n```\n@Reem\n```', 'run `@Reem AlWesmi` and\n```\n@Reem\n```'], // code
-  ['mail ali@reemw.com or https://x.com/@reemw', 'mail ali@reemw.com or https://x.com/@reemw'], // email and URL
-  ['<@U_REEM> and <!here>', '<@U_REEM> and <!here>'], // already Slack tokens
+  ['run `@Riley Stone` and\n```\n@Riley\n```', 'run `@Riley Stone` and\n```\n@Riley\n```'], // code
+  ['mail ali@rileys.com or https://x.com/@rileys', 'mail ali@rileys.com or https://x.com/@rileys'], // email and URL
+  ['<@U_RILEY> and <!here>', '<@U_RILEY> and <!here>'], // already Slack tokens
   ['@here @channel @everyone', '@here @channel @everyone'], // never a broadcast, even a member named so
-  ['@Reemx and @Nobody', '@Reemx and @Nobody'], // no member by that name
+  ['@Rileyx and @Nobody', '@Rileyx and @Nobody'], // no member by that name
 ])('a plain @name becomes a real mention on Slack: %s', async (said, sent) => {
   await team();
   expect(s().tagNames(said)).toBe(sent);
@@ -503,20 +503,20 @@ test.each([
 
 test('every Slack send tags names, and other apps do not', async () => {
   await team();
-  await chat.post('C1', null, 'hi @Reem AlWesmi', { md: '@Reem AlWesmi, do you?', note: 'for @reemw' });
+  await chat.post('C1', null, 'hi @Riley Stone', { md: '@Riley Stone, do you?', note: 'for @rileys' });
   const m = bot.messages.at(-1) as Json;
   const blocks = m['blocks'] as Json[];
-  expect(m['text']).toBe('hi <@U_REEM>');
-  expect(blocks[0]?.['text']).toBe('<@U_REEM>, do you?');
-  expect((blocks[1]?.['elements'] as Json[] | undefined)?.[0]?.['text']).toBe('for <@U_REEM>');
-  await chat.update('C1', '1.0', '@Reem AlWesmi', { md: '@Reem AlWesmi' });
-  expect((bot.updates.at(-1)?.['blocks'] as Json[] | undefined)?.[0]?.['text']).toBe('<@U_REEM>');
-  await chat.updateCaption('C1', '3.0', 'see @Reem AlWesmi');
-  expect(bot.updates.at(-1)?.['text']).toBe('see <@U_REEM>');
+  expect(m['text']).toBe('hi <@U_RILEY>');
+  expect(blocks[0]?.['text']).toBe('<@U_RILEY>, do you?');
+  expect((blocks[1]?.['elements'] as Json[] | undefined)?.[0]?.['text']).toBe('for <@U_RILEY>');
+  await chat.update('C1', '1.0', '@Riley Stone', { md: '@Riley Stone' });
+  expect((bot.updates.at(-1)?.['blocks'] as Json[] | undefined)?.[0]?.['text']).toBe('<@U_RILEY>');
+  await chat.updateCaption('C1', '3.0', 'see @Riley Stone');
+  expect(bot.updates.at(-1)?.['text']).toBe('see <@U_RILEY>');
   const file = join(COMPANION_DIR, 'a.png');
   writeFileSync(file, 'x');
-  await chat.upload('C1', null, [file], 'for @Reem AlWesmi');
-  expect(bot.uploads.at(-1)?.['initial_comment']).toBe('for <@U_REEM>');
+  await chat.upload('C1', null, [file], 'for @Riley Stone');
+  expect(bot.uploads.at(-1)?.['initial_comment']).toBe('for <@U_RILEY>');
   expect('tagNames' in TelegramTransport.prototype).toBe(false); // their own mention formats
   expect('tagNames' in WhatsappTransport.prototype).toBe(false);
 });
@@ -609,7 +609,7 @@ test('without the owner token, the owner-acting branches are skipped', async () 
     return Promise.resolve();
   });
   try {
-    await receive(route, { channel: 'C9', ts: '1.1', user: 'U_SALAH', text: 'lunch?' }); // not for the bot: no notice()
+    await receive(route, { channel: 'C9', ts: '1.1', user: 'U_ALEX', text: 'lunch?' }); // not for the bot: no notice()
     await receive(route, { channel: 'D_OWNER', ts: '2.1', user: OWNER, text: 'check the queue' });
   } finally {
     Object.defineProperty(t, 'ACTS_AS_OWNER', { value: was, configurable: true });

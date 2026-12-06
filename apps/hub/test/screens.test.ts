@@ -308,22 +308,22 @@ describe('storage', () => {
   test("an unused disk image is an admin's to look into and remove", async () => {
     t.up.usage.images = [
       { person: 'sara-example-com', real: 20 * GB, size: 60 * GB, changed: 1, used: true },
-      { person: 'albaraa-netzero-sa', real: 9 * GB, size: 60 * GB, changed: 1, used: false },
+      { person: 'alex-example-org', real: 9 * GB, size: 60 * GB, changed: 1, used: false },
     ];
     t.up.usage.at = Date.now() / 1000;
     const images = new Map(
       ((await storage(as('admin@example.com'))) as { images: Json[] }).images.map((i) => [i['person'], i]),
     );
-    expect(images.get('albaraa-netzero-sa')?.['peek']).toBeNull(); // not looked into yet
+    expect(images.get('alex-example-org')?.['peek']).toBeNull(); // not looked into yet
     const used = await post(t, '/api/storage/disk/sara-example-com/delete', {}, ADMIN);
     expect((used.json as { error: string }).error).toContain('in use by an agent');
-    const unused = await post(t, '/api/storage/disk/albaraa-netzero-sa/delete', {}, ADMIN);
+    const unused = await post(t, '/api/storage/disk/alex-example-org/delete', {}, ADMIN);
     expect((unused.json as { message: string }).message).toContain('Deleting the disk');
     expect(t.up.manageAsked).toEqual([
-      { by: 'admin@example.com', job: { op: 'disk.remove', disk: 'albaraa-netzero-sa' } },
+      { by: 'admin@example.com', job: { op: 'disk.remove', disk: 'alex-example-org' } },
     ]);
     expect(((await storage(as('sara@example.com'))) as { images: unknown[] }).images).toEqual([]);
-    expect((await post(t, '/api/storage/disk/albaraa-netzero-sa/delete', {}, SARA)).status).toBe(403);
+    expect((await post(t, '/api/storage/disk/alex-example-org/delete', {}, SARA)).status).toBe(403);
   });
 
   test('disk conversions show to admins all, and to a person their own', async () => {

@@ -24,7 +24,7 @@ import { agentSends } from './helpers-decisions.ts';
 import { knowPeople } from './helpers-routing.ts';
 import { slackError } from '@agentlab/chat-adapters/slack/fake';
 
-const SALAH_DM = 'D_U_SALAH';
+const ALEX_DM = 'D_U_ALEX';
 const route = (m: Parameters<typeof routing.route>[0]) => routing.route(m);
 
 let now = Date.now();
@@ -41,14 +41,14 @@ async function settle(task: Task): Promise<void> {
   await mirror.sync(task);
 }
 
-// Salah messaged the bot in his DM: his task, with its case head in the owner's DM.
+// Alex messaged the bot in his DM: his task, with its case head in the owner's DM.
 async function aCase(): Promise<Task> {
-  const first: Json = { ts: '60.1', user: 'U_SALAH', text: 'Hi, how many trees offset 1 MW?' };
-  bot.thread(SALAH_DM, '60.1').push(first);
+  const first: Json = { ts: '60.1', user: 'U_ALEX', text: 'Hi, how many trees offset 1 MW?' };
+  bot.thread(ALEX_DM, '60.1').push(first);
   if (slack) spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(first)]);
-  await tasks.start(SALAH_DM, '60.1', '60.1', String(first['text']), null, 'U_SALAH');
+  await tasks.start(ALEX_DM, '60.1', '60.1', String(first['text']), null, 'U_ALEX');
   await settled();
-  return taskAt(SALAH_DM, '60.1');
+  return taskAt(ALEX_DM, '60.1');
 }
 
 beforeEach(async () => {
@@ -76,7 +76,7 @@ beforeEach(async () => {
     const channel = typeof id === 'string' ? id : (up?.channel ?? '');
     return Promise.resolve({ ok: true, file: { shares: { private: { [channel]: [{ ts: `${n}.5` }] } } } });
   });
-  setSettings({ access: ['U_SALAH', 'U_ALI'] });
+  setSettings({ access: ['U_ALEX', 'U_ALI'] });
 });
 
 afterEach(() => {
@@ -102,11 +102,11 @@ function copies(t: Task): [string, string, Json][] {
 }
 
 async function say(ts: string, who: string, text: string, files?: Json[]): Promise<void> {
-  await receive(route, bot.say(SALAH_DM, '60.1', ts, who, text, files), text.includes('<@BCOMPANION>'));
+  await receive(route, bot.say(ALEX_DM, '60.1', ts, who, text, files), text.includes('<@BCOMPANION>'));
 }
 
 function inThread(ts: string): Json {
-  const msg = bot.thread(SALAH_DM, '60.1').find((m) => m['ts'] === ts);
+  const msg = bot.thread(ALEX_DM, '60.1').find((m) => m['ts'] === ts);
   if (!msg) throw new Error(`no message ${ts}`);
   return msg;
 }
@@ -127,31 +127,31 @@ test('the case opens with a copy of the first message: who, where and when', asy
   const [[head, body, m], [line, progress]] = all as [[string, string, Json], [string, string, Json]];
   expect(line.startsWith('*Leafy*')).toBe(true);
   expect(progress).toContain('thinking'); // its progress line there, copied too
-  expect(
-    head.startsWith('*Salah*  ·  <https://x.slack.com/archives/D_U_SALAH/p601|DM with Leafy>  ·  <!date^60^'),
-  ).toBe(true);
+  expect(head.startsWith('*Alex*  ·  <https://x.slack.com/archives/D_U_ALEX/p601|DM with Leafy>  ·  <!date^60^')).toBe(
+    true,
+  );
   expect(body).toContain('Hi, how many trees offset 1 MW?');
   expect(((m['blocks'] as Json[])[0]?.['elements'] as Json[] | undefined)?.[0]).toEqual({
     type: 'image',
-    image_url: 'https://img/U_SALAH.png',
-    alt_text: 'Salah',
+    image_url: 'https://img/U_ALEX.png',
+    alt_text: 'Alex',
   });
   expect(c.mirror?.copies['60.1']?.state).toBe('copied');
 });
 
 test('everything said in the thread is copied in order, files too', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'fyi <@BCOMPANION>', [{ id: 'F9', name: 'TDF.xlsx', url_private: 'u' }]);
+  await say('60.5', 'U_ALEX', 'fyi <@BCOMPANION>', [{ id: 'F9', name: 'TDF.xlsx', url_private: 'u' }]);
   await say('60.6', 'U_ALI', 'looks right to me');
-  await agentSends(c, [{ type: 'message', to: 'Salah', text: 'About 3,000 trees a year.' }]);
+  await agentSends(c, [{ type: 'message', to: 'Alex', text: 'About 3,000 trees a year.' }]);
   await mirror.sync(c);
   const marks = ['trees offset', 'fyi', 'looks right', '3,000'];
   const said = copies(c)
     .map(([h, b]): [string, string | undefined] => [h.split('  ·  ')[0] ?? '', marks.find((s) => b.includes(s))])
     .filter(([, s]) => s);
   expect(said).toEqual([
-    ['*Salah*', 'trees offset'],
-    ['*Salah*', 'fyi'],
+    ['*Alex*', 'trees offset'],
+    ['*Alex*', 'fyi'],
     ['*Ali*', 'looks right'],
     ['*Leafy*', '3,000'],
   ]);
@@ -181,7 +181,7 @@ test('a mention in a copy is plain text and buttons stay behind', async () => {
     },
     { type: 'actions', elements: [{ type: 'button', action_id: 'x' }] },
   ];
-  bot.thread(SALAH_DM, '60.1').push({ ts: '60.7', user: 'U_SALAH', text: '<@U_OWNER> look', blocks: rich });
+  bot.thread(ALEX_DM, '60.1').push({ ts: '60.7', user: 'U_ALEX', text: '<@U_OWNER> look', blocks: rich });
   await mirror.sync(c);
   const [, body] = copies(c).at(-1) ?? ['', ''];
   expect(body).toContain('"text":"@Sam"');
@@ -191,32 +191,32 @@ test('a mention in a copy is plain text and buttons stay behind', async () => {
 
 test('an edit updates the copy and a deletion says so', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   const copyTs = c.mirror?.copies['60.5']?.copy;
   const msg = inThread('60.5');
-  Object.assign(msg, { text: 'its 2 MW', edited: { user: 'U_SALAH', ts: '61.0' } });
-  await receive(route, { channel: SALAH_DM, subtype: 'message_changed', message: { ...msg } });
+  Object.assign(msg, { text: 'its 2 MW', edited: { user: 'U_ALEX', ts: '61.0' } });
+  await receive(route, { channel: ALEX_DM, subtype: 'message_changed', message: { ...msg } });
   await settle(c);
   const edit = bot.updates.findLast((u) => u['ts'] === copyTs);
   expect(JSON.stringify(edit)).toContain('its 2 MW');
   expect(JSON.stringify(edit)).toContain('_edited_');
   expect(c.mirror?.copies['60.5']?.state).toBe('edited');
-  const list = bot.thread(SALAH_DM, '60.1');
+  const list = bot.thread(ALEX_DM, '60.1');
   list.splice(list.indexOf(msg), 1);
   await receive(route, {
-    channel: SALAH_DM,
+    channel: ALEX_DM,
     subtype: 'message_deleted',
     deleted_ts: '60.5',
     previous_message: { ...msg },
   });
   const gone = bot.updates.findLast((u) => u['ts'] === copyTs);
-  expect(JSON.stringify(gone)).toContain('Salah* deleted this message');
+  expect(JSON.stringify(gone)).toContain('Alex* deleted this message');
   expect(c.mirror?.copies['60.5']?.state).toBe('deleted');
 });
 
 test('syncing again changes nothing', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'hello');
+  await say('60.5', 'U_ALEX', 'hello');
   const [n, u] = [bot.messages.length, bot.updates.length];
   await mirror.sync(c);
   await mirror.sweep();
@@ -231,8 +231,8 @@ test('a copy Slack refuses is retried and the order kept', async () => {
     if (kw.channel === 'D_OWNER') throw slackError('ratelimited');
     return post(kw);
   });
-  bot.say(SALAH_DM, '60.1', '60.5', 'U_SALAH', 'one');
-  bot.say(SALAH_DM, '60.1', '60.6', 'U_SALAH', 'two');
+  bot.say(ALEX_DM, '60.1', '60.5', 'U_ALEX', 'one');
+  bot.say(ALEX_DM, '60.1', '60.6', 'U_ALEX', 'two');
   await mirror.sync(c);
   const now = c.mirror?.copies ?? {};
   expect(now['60.5']?.state).toBe('failed');
@@ -247,7 +247,7 @@ test('a copy Slack refuses is retried and the order kept', async () => {
 
 test('a file that cannot be passed on is named with why', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'see this', [{ id: 'F8', name: 'broken.pdf' }]);
+  await say('60.5', 'U_ALEX', 'see this', [{ id: 'F8', name: 'broken.pdf' }]);
   const body = copies(c).find(([, b]) => b.includes('see this'))?.[1] ?? '';
   expect(bot.uploads).toEqual([]);
   expect(body).toContain("broken.pdf held (couldn't download it: 403)");
@@ -256,9 +256,9 @@ test('a file that cannot be passed on is named with why', async () => {
 test('a case from before the mirror copies only what comes next', async () => {
   const c = await aCase();
   delete c.mirror;
-  bot.say(SALAH_DM, '60.1', '60.5', 'U_SALAH', 'old news');
+  bot.say(ALEX_DM, '60.1', '60.5', 'U_ALEX', 'old news');
   await mirror.sync(c);
-  await say('60.6', 'U_SALAH', 'new news');
+  await say('60.6', 'U_ALEX', 'new news');
   const bodies = copies(c).map(([, b]) => b);
   expect(bodies.some((b) => b.includes('old news'))).toBe(false);
   expect(bodies.some((b) => b.includes('new news'))).toBe(true);
@@ -285,20 +285,20 @@ test("an upload Slack won't take blocks for carries the copy as a comment", asyn
     return upload(kw);
   };
   try {
-    await say('60.5', 'U_SALAH', 'the sheet', [{ id: 'F9', name: 'TDF.xlsx', url_private: 'u' }]);
+    await say('60.5', 'U_ALEX', 'the sheet', [{ id: 'F9', name: 'TDF.xlsx', url_private: 'u' }]);
   } finally {
     bot.filesUploadV2 = upload;
   }
   expect(bot.uploads).toHaveLength(1);
   const comment = String(bot.uploads[0]?.['initial_comment']);
-  expect(comment.startsWith('*Salah*  ·  ')).toBe(true);
+  expect(comment.startsWith('*Alex*  ·  ')).toBe(true);
   expect(comment.endsWith('the sheet')).toBe(true);
   expect(c.mirror?.copies['60.5']?.files[0]?.state).toBe('sent');
 });
 
 test('a link preview Slack adds later is not an edit', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'see https://example.com');
+  await say('60.5', 'U_ALEX', 'see https://example.com');
   inThread('60.5')['attachments'] = [{ from_url: 'https://example.com', text: 'Example Domain' }];
   const n = bot.updates.length;
   await mirror.sync(c);
@@ -311,12 +311,12 @@ test('a link preview Slack adds later is not an edit', async () => {
 async function stream(ts: string, text: string): Promise<void> {
   const msg = inThread(ts);
   msg['text'] = text;
-  await receive(route, { channel: SALAH_DM, subtype: 'message_changed', message: { ...msg } });
+  await receive(route, { channel: ALEX_DM, subtype: 'message_changed', message: { ...msg } });
 }
 
 test('a streamed answer is copied once whole, not at every word', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'The');
+  await say('60.5', 'U_ALEX', 'The');
   const copyTs = c.mirror?.copies['60.5']?.copy;
   const [posted, updated] = [bot.messages.length, bot.updates.length];
   for (const [i, words] of ['The letter', 'The letter reads', 'The letter reads well.'].entries()) {
@@ -335,7 +335,7 @@ test('a streamed answer is copied once whole, not at every word', async () => {
 
 test('an edit Slack refuses is retried in place, never posted again', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   const copyTs = c.mirror?.copies['60.5']?.copy;
   const posted = bot.messages.length;
   const real = bot.chat.update;
@@ -353,7 +353,7 @@ test('an edit Slack refuses is retried in place, never posted again', async () =
 
 test('a copy that is gone is posted again once', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   const posted = bot.messages.length;
   spyOn(bot.chat, 'update').mockImplementation(() => Promise.reject(slackError('message_not_found')));
   await stream('60.5', 'its 2 MW');
@@ -366,9 +366,7 @@ test('a runaway thread is held instead of flooding the owner', async () => {
   const c = await aCase();
   const posted = bot.messages.length;
   for (let n = 0; n < mirror.RUNAWAY_POSTS + 6; n++) {
-    bot
-      .thread(SALAH_DM, '60.1')
-      .push({ ts: `70.${String(n + 1).padStart(3, '0')}`, user: 'U_SALAH', text: `msg ${n}` });
+    bot.thread(ALEX_DM, '60.1').push({ ts: `70.${String(n + 1).padStart(3, '0')}`, user: 'U_ALEX', text: `msg ${n}` });
   }
   await mirror.sync(c);
   await mirror.sync(c);
@@ -380,7 +378,7 @@ test('a runaway thread is held instead of flooding the owner', async () => {
 
 test('a case can be copied again under a new head, from the first message', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   const old = c.case?.copy?.ts;
   const before = bot.messages.length;
   expect(await cases.rebuildCopy(c)).toBe(true);
@@ -396,13 +394,13 @@ test('a case can be copied again under a new head, from the first message', asyn
 
 test('the hub gets the whole thread as it stands, edits and deletions too', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   await say('60.6', 'U_ALI', 'looks right to me');
   let rows = Object.fromEntries(hubLines(c).map((r) => [r.data.ts, r.data]));
-  expect([rows['60.1']?.who, rows['60.1']?.kind]).toEqual(['Salah', 'person']);
+  expect([rows['60.1']?.who, rows['60.1']?.kind]).toEqual(['Alex', 'person']);
   expect([rows['60.6']?.text, rows['60.6']?.app]).toEqual(['looks right to me', 'slack']);
-  expect(rows['60.1']?.avatar).toBe('https://img/U_SALAH.png');
-  Object.assign(inThread('60.5'), { text: 'its 2 MW', edited: { user: 'U_SALAH', ts: '61.0' } });
+  expect(rows['60.1']?.avatar).toBe('https://img/U_ALEX.png');
+  Object.assign(inThread('60.5'), { text: 'its 2 MW', edited: { user: 'U_ALEX', ts: '61.0' } });
   await mirror.sync(c);
   rows = Object.fromEntries(hubLines(c).map((r) => [r.data.ts, r.data]));
   expect([rows['60.5']?.text, rows['60.5']?.state]).toEqual(['its 2 MW', 'edited']);
@@ -413,23 +411,21 @@ test('a long case gets a summary on its head and card', async () => {
   const asked: string[] = [];
   spyOn(t3, 'triage').mockImplementation((prompt: string) => {
     asked.push(prompt);
-    return Promise.resolve({ ok: true, text: '- Salah asked about trees\n- Nothing waits on you', error: '' });
+    return Promise.resolve({ ok: true, text: '- Alex asked about trees\n- Nothing waits on you', error: '' });
   });
   for (let n = 0; n < 25; n++) {
-    bot
-      .thread(SALAH_DM, '60.1')
-      .push({ ts: `70.${String(n + 1).padStart(2, '0')}`, user: 'U_SALAH', text: `and ${n}?` });
+    bot.thread(ALEX_DM, '60.1').push({ ts: `70.${String(n + 1).padStart(2, '0')}`, user: 'U_ALEX', text: `and ${n}?` });
   }
   await mirror.sync(c);
   await settled();
-  expect(asked[0]).toContain('Salah (');
+  expect(asked[0]).toContain('Alex (');
   expect(asked[0]).toContain('and 24?');
-  expect(c.summary?.text.startsWith('- Salah asked')).toBe(true);
+  expect(c.summary?.text.startsWith('- Alex asked')).toBe(true);
   expect(c.summary?.count).toBeGreaterThanOrEqual(25);
   const head = bot.updates.findLast((u) => u['ts'] === c.case?.copy?.ts);
   expect(JSON.stringify(head)).toContain('So far');
   expect(JSON.stringify(head)).toContain('Nothing waits on you');
-  expect(publish.card(keyOf(c), c).summary.startsWith('- Salah asked')).toBe(true);
+  expect(publish.card(keyOf(c), c).summary.startsWith('- Alex asked')).toBe(true);
   await mirror.sync(c);
   await settled();
   expect(asked).toHaveLength(2); // the summary and the title; written again only after SUMMARY_EVERY new messages
@@ -438,7 +434,7 @@ test('a long case gets a summary on its head and card', async () => {
 
 test('copying again deletes the old copy thread and reports progress', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   const ch = c.case?.copy?.ch ?? '';
   const old = c.case?.copy?.ts ?? '';
   const mine = bot
@@ -460,7 +456,7 @@ test('copying again deletes the old copy thread and reports progress', async () 
 
 test('deleting an old copy resumes after a restart and counts as it goes', async () => {
   const c = await aCase();
-  await say('60.5', 'U_SALAH', 'its 1 MW');
+  await say('60.5', 'U_ALEX', 'its 1 MW');
   const ch = c.case?.copy?.ch ?? '';
   const head = c.case?.copy?.ts ?? '';
   const left = bot
@@ -538,7 +534,7 @@ test('Slack rich text reads as Markdown, whole, not its preview', () => {
             elements: [
               { type: 'link', url: 'https://p.io', text: 'pulse' },
               { type: 'text', text: ' for ' },
-              { type: 'user', user_id: 'U_SALAH' },
+              { type: 'user', user_id: 'U_ALEX' },
             ],
           },
         ],
@@ -550,7 +546,7 @@ test('Slack rich text reads as Markdown, whole, not its preview', () => {
   expect(markup).toBe('markdown');
   expect(text).toBe(
     "QA is done on Client Pulse. Here's where it stands:\n\n_What's already good_\n\n" +
-      '- Brand **colors** :white_check_mark:\n\n1. [pulse](https://p.io) for @Salah\n\n```\nx = 1\n```',
+      '- Brand **colors** :white_check_mark:\n\n1. [pulse](https://p.io) for @Alex\n\n```\nx = 1\n```',
   );
 });
 

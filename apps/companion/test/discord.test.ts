@@ -228,16 +228,16 @@ test('the bots, itself, system messages and repeats are dropped', async () => {
 
 test('people are remembered with their names and avatars; colleagues are those seen in the owner server', async () => {
   await dc.handlePacket(api.human(GENERAL, `${BOT} hi`, { by: FRIEND }));
-  expect(dc.name(`discord:${FRIEND.id}`)).toBe('Salah');
+  expect(dc.name(`discord:${FRIEND.id}`)).toBe('Alex');
   expect(dc.avatar(`discord:${FRIEND.id}`)).toContain(`/avatars/${FRIEND.id}/`);
-  expect(dc.colleagues().map((c) => [c.id, c.name])).toEqual([[`discord:${FRIEND.id}`, 'Salah (@salah)']]);
-  expect(dc.findUser('salah')).toEqual([`discord:${FRIEND.id}`, '']);
+  expect(dc.colleagues().map((c) => [c.id, c.name])).toEqual([[`discord:${FRIEND.id}`, 'Alex (@alex)']]);
+  expect(dc.findUser('alex')).toEqual([`discord:${FRIEND.id}`, '']);
   expect(dc.findUser(`<@${FRIEND.id}>`)).toEqual([`discord:${FRIEND.id}`, '']);
   expect(dc.findUser('Nobody')[0]).toBeNull();
   // a new process knows them again
   const again = transport(new FakeDiscord(), store);
   await again.connect();
-  expect(again.name(`discord:${FRIEND.id}`)).toBe('Salah');
+  expect(again.name(`discord:${FRIEND.id}`)).toBe('Alex');
 });
 
 test('a DM is a DM; strangers in a DM are delivered for the routing to refuse', async () => {
@@ -253,9 +253,9 @@ test('a DM is a DM; strangers in a DM are delivered for the routing to refuse', 
 test('readable and ask turn Discord markup into plain text', async () => {
   await dc.handlePacket(api.human(GENERAL, `${BOT} hi`, { by: FRIEND }));
   expect(dc.readable(`ask <@${FRIEND.id}> in <#${GENERAL}> about <:ok:123456789012345678> <https://x.dev/a>`)).toBe(
-    'ask @Salah in #general about :ok: https://x.dev/a',
+    'ask @Alex in #general about :ok: https://x.dev/a',
   );
-  expect(dc.ask(`<@!${BOT_ID}> summarise <@${FRIEND.id}>'s PR`)).toBe("summarise @Salah's PR");
+  expect(dc.ask(`<@!${BOT_ID}> summarise <@${FRIEND.id}>'s PR`)).toBe("summarise @Alex's PR");
 });
 
 // --- threads and reply chains --------------------------------------------------------------------------------------
@@ -368,7 +368,7 @@ test('replies reads a thread, its root first, without the starter stub', async (
   expect(msgs.map((m) => m.me)).toEqual([false, true, false]);
   expect(msgs[2]).toMatchObject({
     user: `discord:${FRIEND.id}`,
-    name: 'Salah',
+    name: 'Alex',
     bot: false,
     deleted: false,
     notice: false,
@@ -722,7 +722,7 @@ test('transcript lines name who wrote what, skip the bot and download attachment
     String(api.in(GENERAL)[0]?.['id']),
   );
   const [lines, files] = await dc.transcript(msgs, 'tr');
-  expect(lines[0]).toMatch(/^\[.+\] Salah: .*look @Salah/);
+  expect(lines[0]).toMatch(/^\[.+\] Alex: .*look @Alex/);
   expect(lines[1]).toBe('    attached: n.txt');
   expect(lines).toHaveLength(2);
   expect(files).toEqual([`${AGENT_FILES}/tr/n.txt`]);

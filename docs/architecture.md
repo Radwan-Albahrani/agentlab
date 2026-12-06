@@ -597,7 +597,7 @@ chat's worktree (and, outside any worktree, no chat is running); when the agent'
 nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped). Each run, with every thing
 cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
 and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
-runs, its job's progress names the step it is on ("Checking netzero's processes…") and the page shows it.
+runs, its job's progress names the step it is on ("Checking demo's processes…") and the page shows it.
 
 ## Reliability
 

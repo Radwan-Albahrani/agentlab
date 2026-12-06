@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 const STRANGER = user(2002, 'Mallory');
-const FRIEND = user(3003, 'Salah');
+const FRIEND = user(3003, 'Alex');
 const BOT = '@companion_bot';
 const FOOTER = 'local · jaicome-apps · 3 min';
 
@@ -77,18 +77,18 @@ test("native: a teammate's name in an answer becomes a mention, once", async () 
   agent();
   setFeatures('telegram', { native: true });
   await joinGroup(GROUP);
-  await say('I will send the chart of accounts', { chat: GROUP, frm: user(4004, 'M Khoraidah', '', 'khoraidah') });
-  await say('hello', { chat: GROUP, frm: FRIEND }); // Salah has no @username
+  await say('I will send the chart of accounts', { chat: GROUP, frm: user(4004, 'M Rivera', '', 'mrivera') });
+  await say('hello', { chat: GROUP, frm: FRIEND }); // Alex has no @username
   await say(`${BOT} what is left?`, { chat: GROUP });
   const task = onlyTask();
   api.calls.length = 0;
-  await tasks.reply(task, 'M Khoraidah still owes the file. Ask M Khoraidah, not `M Khoraidah.csv`. Salah agreed.');
+  await tasks.reply(task, 'M Rivera still owes the file. Ask M Rivera, not `M Rivera.csv`. Alex agreed.');
   const [[, p]] = sent(api) as [[string, Record<string, unknown>]];
   const md = body(p);
-  expect(md.split('@khoraidah')).toHaveLength(2); // once, as a teammate would
-  expect(md.startsWith('@khoraidah still owes')).toBe(true);
-  expect(md).toContain('`M Khoraidah.csv`');
-  expect(md).toContain('[Salah](tg://user?id=3003) agreed');
+  expect(md.split('@mrivera')).toHaveLength(2); // once, as a teammate would
+  expect(md.startsWith('@mrivera still owes')).toBe(true);
+  expect(md).toContain('`M Rivera.csv`');
+  expect(md).toContain('[Alex](tg://user?id=3003) agreed');
 });
 
 test('native: a private answer keeps names as they are', async () => {
@@ -99,7 +99,7 @@ test('native: a private answer keeps names as they are', async () => {
   await say('what is left?');
   const task = onlyTask();
   api.calls.length = 0;
-  await tasks.reply(task, 'Salah still owes the file.');
+  await tasks.reply(task, 'Alex still owes the file.');
   expect(JSON.stringify(sent(api))).not.toContain('tg://user');
 });
 

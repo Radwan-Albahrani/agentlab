@@ -233,15 +233,15 @@ test('a button poll in a group counts votes and closes', async () => {
   // two people vote; counts are edited in place
   api.calls.length = 0;
   await votes(poll, user(2002, 'Mallory'), 0);
-  await votes(poll, user(3003, 'Salah'), 0);
-  await votes(poll, user(3003, 'Salah'), 1);
+  await votes(poll, user(3003, 'Alex'), 0);
+  await votes(poll, user(3003, 'Alex'), 1);
   const edit = api.of('editMessageText').at(-1) ?? {};
   expect(edit['chat_id']).toBe(GROUP.id);
   expect(edit['message_id']).toBe(Number(poll.ts));
   const text = body(edit);
-  for (const w of ['Thai', '1 vote', 'Mallory', 'Salah']) expect(text).toContain(w);
+  for (const w of ['Thai', '1 vote', 'Mallory', 'Alex']) expect(text).toContain(w);
   expect(keyboard(edit)).toHaveLength(3); // still open: buttons stay
-  expect(polls.counts(poll)).toEqual([1, 1, 0]); // single choice: Salah's second tap moved his vote
+  expect(polls.counts(poll)).toEqual([1, 1, 0]); // single choice: Alex's second tap moved his vote
   // only the owner closes it, from the button in their chat
   api.calls.length = 0;
   await feed(callback(`poll_close|${poll.id}`, { mid: closeId, frm: user(2002, 'Mallory') }));

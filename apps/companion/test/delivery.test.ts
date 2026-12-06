@@ -126,7 +126,7 @@ test('files of a message the owner turns down are withheld', async () => {
 });
 
 test('a failed upload marks its files failed and the message still sent', async () => {
-  const t = taskIn('C_TECH', '300.1', 'U_SALAH');
+  const t = taskIn('C_TECH', '300.1', 'U_ALEX');
   put(t, 'a.pdf');
   spyOn(bot, 'filesUploadV2').mockRejectedValue(new Error('file_upload_failed'));
   await agentSends(t, [{ type: 'message', to: 'colleague', text: 'Here', files: ['a.pdf'] }]);
@@ -162,7 +162,7 @@ test('a message to its own channel is a new message there at once', async () => 
 });
 
 test("a colleague's approval goes to the case and nothing to them", async () => {
-  const t = taskIn('C_TECH', '300.1', 'U_SALAH');
+  const t = taskIn('C_TECH', '300.1', 'U_ALEX');
   await agentSends(t, [{ type: 'approval', action: 'Change the live logo setting', details: 'x' }]);
   const ask = bot.messages.find((m) => String(m['text']).startsWith('Approve?'));
   expect([ask?.['channel'], ask?.['thread_ts']]).toEqual(['D_OWNER', '900.1']);
@@ -172,7 +172,7 @@ test("a colleague's approval goes to the case and nothing to them", async () => 
 });
 
 test("a colleague's post elsewhere is previewed in the case", async () => {
-  const t = taskIn('C_TECH', '300.1', 'U_SALAH');
+  const t = taskIn('C_TECH', '300.1', 'U_ALEX');
   await agentSends(t, [{ type: 'message', to: '#random', text: 'Logo is bigger now' }]);
   const preview = bot.messages.find((m) => m['text'] === 'Post this?');
   expect([preview?.['channel'], preview?.['thread_ts']]).toEqual(['D_OWNER', '900.1']);
@@ -180,7 +180,7 @@ test("a colleague's post elsewhere is previewed in the case", async () => {
 });
 
 test("in a colleague's case thread means nothing: name them", async () => {
-  const t = taskIn('C_TECH', '300.1', 'U_SALAH');
+  const t = taskIn('C_TECH', '300.1', 'U_ALEX');
   await agentSends(t, [{ type: 'message', to: 'thread', text: 'x' }]);
   const items = ledger.items(t);
   expect(items).toHaveLength(1);
@@ -231,7 +231,7 @@ for (const to of ['thread', 'here', '@here', 'this thread', 'This Thread', 'the 
 
 for (const to of ['this thread', '', null]) {
   test(`in a colleague's case no word or silence guesses where to send: ${String(to)}`, async () => {
-    const t = taskIn('C_TECH', '300.1', 'U_SALAH');
+    const t = taskIn('C_TECH', '300.1', 'U_ALEX');
     await agentSends(t, [{ type: 'message', text: 'x', ...(to === null ? {} : { to }) }]);
     const items = ledger.items(t);
     expect(items.map((i) => [i.state, i.to])).toEqual([['refused', '']]);
@@ -285,7 +285,7 @@ test('refusals reach the owner alone and once per task', async () => {
 function taskPrompt(openPolls: string, guest: string | null = null, extra: Partial<prompts.TaskPrompt> = {}): string {
   return prompts.task({
     ask: 'x',
-    owner: 'Radwan',
+    owner: 'Sam',
     where: 'Slack channel C1',
     lines: [],
     files: [],
@@ -301,9 +301,9 @@ function taskPrompt(openPolls: string, guest: string | null = null, extra: Parti
 test('the prompts name only types and thread words the outbox takes', () => {
   const texts = [
     taskPrompt('p1: Lunch?'),
-    taskPrompt('', 'Salah'),
-    prompts.errand('Salah', 'Slack', 'Radwan', 'send the invoice', [], [], 'f'),
-    prompts.hubAsk('x', 'Radwan', 'C1', [], 'f', true, 'p1: Lunch?'),
+    taskPrompt('', 'Alex'),
+    prompts.errand('Alex', 'Slack', 'Sam', 'send the invoice', [], [], 'f'),
+    prompts.hubAsk('x', 'Sam', 'C1', [], 'f', true, 'p1: Lunch?'),
   ];
   texts[0] += prompts.standardStart('f'); // a chat started on the standard model
   const named = new Set(texts.flatMap((p) => [...p.matchAll(/"type": "(\w+)"/g)].map((m) => m[1] ?? '')));
@@ -318,16 +318,16 @@ test('the prompts name only types and thread words the outbox takes', () => {
 });
 
 test("a colleague's task says who hears what and what needs approval", () => {
-  const p = taskPrompt('', 'Salah', { ask: 'make it bigger' });
-  expect(p).toContain('Salah asked in');
-  expect(p).toContain("Needs Radwan's OK first");
+  const p = taskPrompt('', 'Alex', { ask: 'make it bigger' });
+  expect(p).toContain('Alex asked in');
+  expect(p).toContain("Needs Sam's OK first");
   expect(p).toContain('"type": "approval"');
-  expect(p).toContain('Salah** hears only the messages you send them ("to": "Salah")');
-  expect(p).toContain('Radwan** gets your final message');
+  expect(p).toContain('Alex** hears only the messages you send them ("to": "Alex")');
+  expect(p).toContain('Sam** gets your final message');
   expect(p).toContain('receipts.json');
   expect(p).not.toContain('work accounts'); // neither is theirs to use
   expect(p).not.toContain('poll');
-  expect(taskPrompt('')).not.toContain('Salah');
+  expect(taskPrompt('')).not.toContain('Alex');
   expect(p).not.toContain('approved this request');
 });
 
@@ -357,12 +357,12 @@ test('new work carries the instructions for its app and its rule', () => {
   const task = tasks.instructionsFor('C1', notices.about('C1', 'task'));
   expect(task).toContain('Be brief.');
   expect(task).not.toContain('Cc me.');
-  expect(tasks.instructionsFor('C1', notices.about('C1', 'errand', 'U_SALAH'))).toContain('Cc me.');
+  expect(tasks.instructionsFor('C1', notices.about('C1', 'errand', 'U_ALEX'))).toContain('Cc me.');
 });
 
 test('an approved ask checks back when a follow-up leaves it or wants sensitive data', () => {
-  const p = taskPrompt('', 'Salah', { ask: 'make it bigger', approved: true });
-  expect(p).toContain('Radwan approved this request as Salah asked it above, and only that');
+  const p = taskPrompt('', 'Alex', { ask: 'make it bigger', approved: true });
+  expect(p).toContain('Sam approved this request as Alex asked it above, and only that');
   expect(p).toContain('clearly bigger job');
   expect(p).toContain('sensitive or confidential information');
   expect(p).toContain('"approval"');
@@ -379,7 +379,7 @@ test('a new message gets only recent context and is not called a thread', async 
   const m = got(msgs[0], 'message');
   expect([m.ts, m.text, m.native]).toEqual(['1000.0', 'hello', { ts: '1000.0', text: 'hello' }]);
   expect(Number(seen['oldest'])).toBe(1000 - 15 * 60);
-  const p = taskPrompt('', 'Salah', { ask: 'hello', lines: ['hello'], fresh: true });
+  const p = taskPrompt('', 'Alex', { ask: 'hello', lines: ['hello'], fresh: true });
   expect(p).toContain('new message');
   expect(p).not.toContain('whole thread');
   expect(taskPrompt('')).toContain('whole thread');

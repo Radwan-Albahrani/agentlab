@@ -263,7 +263,7 @@ describe('DoctorHost', () => {
     };
     const [proc, done] = tempDir();
     const c = new Checks();
-    const run = spyOn(util, 'run').mockReturnValue([0, `${cid} agent-netzero\n`]);
+    const run = spyOn(util, 'run').mockReturnValue([0, `${cid} agent-demo\n`]);
     try {
       for (const [pid, threads] of Object.entries(tasks)) {
         for (const [tid, state, flags, wchan] of threads) {
@@ -288,7 +288,7 @@ describe('DoctorHost', () => {
     expect(c.items.length).toBe(1);
     const got = c.items[0];
     expect([got?.id, got?.severity]).toEqual(['stuck-tasks', 'warning']);
-    expect(got?.message).toBe('stuck in the kernel, unkillable: pid 100 qemu-system-x86 (dumping core, agent-netzero)');
+    expect(got?.message).toBe('stuck in the kernel, unkillable: pid 100 qemu-system-x86 (dumping core, agent-demo)');
     expect(got?.fix).toContain('forced reset');
   });
 

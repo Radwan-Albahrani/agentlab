@@ -15,7 +15,7 @@ let settings: string;
 beforeEach(() => {
   t = testHub();
   settings = join(t.hub.companions.folder('scout'), 'settings.json');
-  writeFileSync(settings, JSON.stringify({ access: ['U_SALAH'] }));
+  writeFileSync(settings, JSON.stringify({ access: ['U_ALEX'] }));
   onApps(['slack', 'whatsapp']);
 });
 
@@ -41,9 +41,9 @@ describe('WhatsApp people', () => {
   test('the owner adds by number and removes, keeping everyone else', async () => {
     expect(said(await ask('whatsapp-allow', { phone: '+49 (170) 123-4567' }))).toContain('+491701234567 can call');
     await ask('whatsapp-allow', { phone: '0049 170 1234567' }); // the same person, once
-    expect(access()).toEqual(['U_SALAH', FRIEND]);
+    expect(access()).toEqual(['U_ALEX', FRIEND]);
     await ask('whatsapp-deny', { person: FRIEND });
-    expect(access()).toEqual(['U_SALAH']);
+    expect(access()).toEqual(['U_ALEX']);
   });
 
   test('a number needs its country code', async () => {
@@ -52,22 +52,22 @@ describe('WhatsApp people', () => {
       expect([phone, a.status, said(a).includes('country code')]).toEqual([phone, 400, true]);
     }
     // Slack's people are Slack's to change
-    expect(said(await ask('whatsapp-deny', { person: 'U_SALAH' }))).toContain('not a WhatsApp person');
-    expect(access()).toEqual(['U_SALAH']);
+    expect(said(await ask('whatsapp-deny', { person: 'U_ALEX' }))).toContain('not a WhatsApp person');
+    expect(access()).toEqual(['U_ALEX']);
   });
 
   test('a page shown before a change on the phone brings nobody back', async () => {
     await ask('whatsapp-allow', { phone: '+491701234567' });
-    writeFileSync(settings, JSON.stringify({ access: ['U_SALAH'] })); // "/deny" in their chat meanwhile
+    writeFileSync(settings, JSON.stringify({ access: ['U_ALEX'] })); // "/deny" in their chat meanwhile
     await ask('whatsapp-allow', { phone: '+447700900123' });
-    expect(access()).toEqual(['U_SALAH', '447700900123@s.whatsapp.net']);
+    expect(access()).toEqual(['U_ALEX', '447700900123@s.whatsapp.net']);
   });
 
   test("each chat app's group changes one person, leaving the others as the file has them", async () => {
-    writeFileSync(settings, JSON.stringify({ access: ['U_SALAH', '3003', FRIEND] }));
+    writeFileSync(settings, JSON.stringify({ access: ['U_ALEX', '3003', FRIEND] }));
     await ask('settings', { key: 'access', person: 'U_ALI', on: true }); // the Slack group's picker
     await ask('settings', { key: 'access', person: '3003', on: false }); // the Telegram group's Remove
-    expect(access()).toEqual(['U_SALAH', FRIEND, 'U_ALI']);
+    expect(access()).toEqual(['U_ALEX', FRIEND, 'U_ALI']);
     expect(said(await ask('settings', { key: 'access', person: 'bad id', on: true }))).toContain('Not a Slack person');
   });
 
@@ -81,6 +81,6 @@ describe('WhatsApp people', () => {
     }
     onApps(['slack']);
     expect(said(await ask('whatsapp-allow', { phone: '+491701234567' }))).toContain('not on');
-    expect(access()).toEqual(['U_SALAH']);
+    expect(access()).toEqual(['U_ALEX']);
   });
 });

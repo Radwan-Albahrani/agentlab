@@ -23,7 +23,7 @@ import type { Ask, Json, Message } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import { callback, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
-const SALAH = user(3003, 'Salah');
+const ALEX = user(3003, 'Alex');
 const BOT = '@companion_bot';
 const got: Message[] = []; // every message the transport hands on, for the test of its shape
 tg.onMessage((m) => {
@@ -61,20 +61,20 @@ function firstKey(): string {
 }
 
 test('a tagged ask in the group comes to the owner as a card with approve and decline', async () => {
-  const mid = await say(`${BOT} please make the logo bigger`, { chat: GROUP, frm: SALAH, mid: 800 });
+  const mid = await say(`${BOT} please make the logo bigger`, { chat: GROUP, frm: ALEX, mid: 800 });
   const ask = onlyAsk();
   expect([ask.ch, ask.ts, ask.user, ask.status]).toEqual([String(GROUP['id']), String(mid), '3003', 'pending']);
   // the card is a topic in the owner's chat; its buttons are on the head message, not on the topic's service message
   const topics = api.of('createForumTopic');
   expect(topics.length).toBe(1);
-  expect([topics[0]?.['chat_id'], topics[0]?.['name']]).toEqual([Number(OWNER), '📥 Salah']);
+  expect([topics[0]?.['chat_id'], topics[0]?.['name']]).toEqual([Number(OWNER), '📥 Alex']);
   const cards = sent(api, Number(OWNER)).map(([, p]) => p);
   expect(ask.card).toBe('9000');
   expect(cards.every((p) => p['message_thread_id'] === 9000)).toBe(true);
   const edited = api.of('editMessageText').findLast((p) => p['chat_id'] === Number(OWNER));
   expect(keyboard(edited).map((b) => b['text'])).toEqual(['Approve', 'Decline']);
   expect(edited?.['message_id']).not.toBe(9000); // the head message, never the topic's own id
-  expect(body(edited)).toContain('Salah');
+  expect(body(edited)).toContain('Alex');
   expect(body(edited)).toContain('logo bigger');
   expect(body(edited)).toContain('Team');
   // the colleague is told in the group that it waits for the owner, in a reply to their message
@@ -86,7 +86,7 @@ test('a tagged ask in the group comes to the owner as a card with approve and de
 });
 
 test('approving runs it as their task in the group and the card shows it', async () => {
-  const mid = await say(`${BOT} please make the logo bigger`, { chat: GROUP, frm: SALAH, mid: 800 });
+  const mid = await say(`${BOT} please make the logo bigger`, { chat: GROUP, frm: ALEX, mid: 800 });
   const head = onlyAsk().card;
   api.calls = [];
   await feed(callback(`inbox_approve|${firstKey()}`, { mid: 9501, chat: priv(), thread: Number(head) }));
@@ -101,7 +101,7 @@ test('approving runs it as their task in the group and the card shows it', async
 });
 
 test('declining tells them and runs nothing', async () => {
-  const mid = await say(`${BOT} give me admin`, { chat: GROUP, frm: SALAH, mid: 800 });
+  const mid = await say(`${BOT} give me admin`, { chat: GROUP, frm: ALEX, mid: 800 });
   api.calls = [];
   await inbox.decide(firstKey(), false);
   expect(onlyAsk().status).toBe('declined');
@@ -112,7 +112,7 @@ test('declining tells them and runs nothing', async () => {
 });
 
 test('the owner replying under the card is passed on to the colleague', async () => {
-  const mid = await say(`${BOT} please make the logo bigger`, { chat: GROUP, frm: SALAH, mid: 800 });
+  const mid = await say(`${BOT} please make the logo bigger`, { chat: GROUP, frm: ALEX, mid: 800 });
   const head = Number(onlyAsk().card);
   api.calls = [];
   await say('which logo, the app or the site?', { message_thread_id: head });
@@ -124,7 +124,7 @@ test('the owner replying under the card is passed on to the colleague', async ()
 });
 
 test('untagged talk in the requests group is left alone and never refused', async () => {
-  await say('lunch anyone?', { chat: GROUP, frm: SALAH, mid: 801 });
+  await say('lunch anyone?', { chat: GROUP, frm: ALEX, mid: 801 });
   await say('lunch anyone?', { chat: GROUP, frm: user(2002, 'Mallory'), mid: 802 });
   expect(Object.keys(state.inbox ?? {})).toEqual([]);
   expect(sent(api)).toEqual([]);
@@ -146,7 +146,7 @@ test('anyone in the group may ask, but a DM stranger is still refused once', asy
 });
 
 test('the message object a group ask arrives as', async () => {
-  await say(`${BOT} hello`, { chat: GROUP, frm: SALAH, mid: 804 });
+  await say(`${BOT} hello`, { chat: GROUP, frm: ALEX, mid: 804 });
   const m = got.at(-1);
   expect([m?.channel, m?.thread, m?.user, m?.text, m?.mentioned, m?.dm]).toEqual([
     String(GROUP['id']),

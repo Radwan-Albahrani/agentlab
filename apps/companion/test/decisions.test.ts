@@ -19,9 +19,9 @@ import type { Json, Task } from '../src/shapes.ts';
 import { key, keyOf, newTask, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { agentSends, errand, toSalah, type Errand } from './helpers-decisions.ts';
+import { agentSends, errand, toAlex, type Errand } from './helpers-decisions.ts';
 
-const APPROVAL = { type: 'approval', action: 'Give Salah access', details: 'To the invoices folder.', reply: 'Done' };
+const APPROVAL = { type: 'approval', action: 'Give Alex access', details: 'To the invoices folder.', reply: 'Done' };
 
 beforeEach(async () => {
   mock.restore();
@@ -63,7 +63,7 @@ test('what waits on the owner is listed with the cards words', async () => {
   const { task } = await errand();
   await agentSends(task, [APPROVAL]);
   const row = only(task);
-  expect([row.kind, row.state, row.title, row.who]).toEqual(['approval', 'waiting', 'Give Salah access', 'Salah']);
+  expect([row.kind, row.state, row.title, row.who]).toEqual(['approval', 'waiting', 'Give Alex access', 'Alex']);
   expect([row.yes, row.no]).toEqual(['Approve', 'Reject']);
   expect(row.body).toContain('To the invoices folder.');
   expect(row.body).not.toContain(':raised_hand:'); // the hub draws its own marks
@@ -105,12 +105,12 @@ test('one decided in the chat app first is stale and nothing more happens', asyn
 
 test('a reply waiting to go out is sent from the hub', async () => {
   const { task } = await errand();
-  await agentSends(task, [toSalah('Here are the invoices.')]);
+  await agentSends(task, [toAlex('Here are the invoices.')]);
   const row = only(task);
-  expect([row.kind, row.title, row.yes]).toEqual(['reply', 'Send to Salah?', 'Send to Salah']);
+  expect([row.kind, row.title, row.yes]).toEqual(['reply', 'Send to Alex?', 'Send to Alex']);
   await answer(row.id, true);
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
-  expect(bot.messages.some((m) => m.channel === 'D_U_SALAH')).toBe(true);
+  expect(bot.messages.some((m) => m.channel === 'D_U_ALEX')).toBe(true);
 });
 
 test('an answer that fails waits again saying why and can be retried', async () => {
@@ -135,12 +135,12 @@ test('a decision moves only along its machine', () => {
 });
 
 // --- one table of every decision on the owner: the hub's row, the card's buttons, the task's waiting word -----------
-// The hub's words and the card's differ on purpose in places (Send login / Send login to Salah): pinned, not merged.
+// The hub's words and the card's differ on purpose in places (Send login / Send login to Alex): pinned, not merged.
 
 type Kind = 'approval' | 'credential' | 'reply' | 'post' | 'post to people' | 'edit' | 'ask' | 'draft';
 const ROWS: Record<Kind, [[string, string, string, string], [string, string][], string | null]> = {
   approval: [
-    ['approval', 'Give Salah access', 'Approve', 'Reject'],
+    ['approval', 'Give Alex access', 'Approve', 'Reject'],
     [
       ['errand_approve', 'Approve'],
       ['errand_reject', 'Reject'],
@@ -148,17 +148,17 @@ const ROWS: Record<Kind, [[string, string, string, string], [string, string][], 
     'approval',
   ],
   credential: [
-    ['login', 'Send Salah their login?', 'Send login', "Don't send"],
+    ['login', 'Send Alex their login?', 'Send login', "Don't send"],
     [
-      ['cred_send', 'Send login to Salah'],
+      ['cred_send', 'Send login to Alex'],
       ['cred_skip', "Don't send"],
     ],
     'login',
   ],
   reply: [
-    ['reply', 'Send to Salah?', 'Send to Salah', "Don't send"],
+    ['reply', 'Send to Alex?', 'Send to Alex', "Don't send"],
     [
-      ['reply_send', 'Send to Salah'],
+      ['reply_send', 'Send to Alex'],
       ['reply_skip', "Don't send"],
     ],
     'send',
@@ -188,7 +188,7 @@ const ROWS: Record<Kind, [[string, string, string, string], [string, string][], 
     'post',
   ],
   ask: [
-    ['request', 'Salah asks', 'Approve', 'Decline'],
+    ['request', 'Alex asks', 'Approve', 'Decline'],
     [
       ['inbox_approve', 'Approve'],
       ['inbox_decline', 'Decline'],
@@ -238,8 +238,8 @@ async function waiting(kind: Kind, given?: Errand): Promise<[string, string, Tas
   if (kind === 'approval' || kind === 'credential' || kind === 'reply') {
     const raw = {
       approval: APPROVAL,
-      credential: { type: 'credential', service: 'ExampleApp', username: 'salah', password: 'x'.repeat(12) },
-      reply: toSalah('Here are the invoices.'),
+      credential: { type: 'credential', service: 'ExampleApp', username: 'alex', password: 'x'.repeat(12) },
+      reply: toAlex('Here are the invoices.'),
     }[kind];
     await agentSends(e.task, [raw]);
     const it = ledger.pending(e.task).at(-1);
@@ -262,7 +262,7 @@ async function waiting(kind: Kind, given?: Errand): Promise<[string, string, Tas
     spyOn(reviews, 'fromSlack').mockResolvedValue(false);
     await receive(
       routing.route,
-      { channel: 'C_REQ', ts: '90.1', user: 'U_SALAH', text: '<@BCOMPANION> a bigger logo' },
+      { channel: 'C_REQ', ts: '90.1', user: 'U_ALEX', text: '<@BCOMPANION> a bigger logo' },
       true,
     );
     const k = key('C_REQ', '90.1');
@@ -348,7 +348,7 @@ test('a change to a reply tells the agent and replaces the item', async () => {
   const told = e.followed.at(-1) ?? '';
   expect(told).toStartWith('CHANGE');
   expect(told).toContain('Mention the March invoice too');
-  expect(told).toContain('your reply to Salah');
+  expect(told).toContain('your reply to Alex');
   expect(cardButtons(card)).toEqual([]);
   expect([rowOf(id).state, rowOf(id).result]).toEqual(['declined', 'Changed: Mention the March invoice too']);
   expect(decisions.waiting().filter((r) => r.id === id)).toEqual([]);
@@ -424,7 +424,7 @@ async function watchedPress(action: string, user: string): Promise<string[]> {
 
 for (const action of OWNER_BUTTONS) {
   test(`an owner button pressed by anyone else changes nothing: ${action}`, async () => {
-    expect(await watchedPress(action, 'U_SALAH')).toEqual([]);
+    expect(await watchedPress(action, 'U_ALEX')).toEqual([]);
     expect(bot.messages).toEqual([]);
     expect(bot.updates).toEqual([]);
     expect((await watchedPress(action, OWNER)).length).toBeGreaterThan(0); // the owner's press is let through
