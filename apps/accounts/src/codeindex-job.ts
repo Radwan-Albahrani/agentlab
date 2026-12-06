@@ -62,8 +62,15 @@ const INIT = [
 // the graph and git facts only: 27 s on agentlab, where the full update took 37 s
 const UPDATE = ['update', '--index-only', '--no-agents', '--no-workspace', '--working-tree'];
 const STAGES = ['ingestion', 'analysis', 'generation', 'persistence'];
-// one parse and one git worker: the peaks above; more workers took agentlab to 1652 MB
-const INDEX_ENV = { ...ENV, REPOWISE_PARSE_WORKERS: '1', REPOWISE_GIT_WORKERS: '1' };
+// one parse and one git worker: the peaks above; more workers took agentlab to 1652 MB. Commit history is scanned
+// inside the run (the next update takes what is left) instead of by a detached drain in a session of its own, which
+// the memory ceiling and the job's kill could not reach (seen holding 165 MB after the run ended).
+const INDEX_ENV = {
+  ...ENV,
+  REPOWISE_PARSE_WORKERS: '1',
+  REPOWISE_GIT_WORKERS: '1',
+  REPOWISE_COMMIT_HEALTH_BACKGROUND: '0',
+};
 
 // oom: its last build was killed at the memory ceiling, so only the nightly run tries it again
 const Indexed = z.record(
@@ -103,7 +110,8 @@ export function groupMemoryMb(pgid: number, proc = '/proc'): number {
       // after the command's closing parenthesis: state, parent, process group
       if (Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]) !== pgid) continue;
       const rollup = readFileSync(join(proc, pid, 'smaps_rollup'), 'utf8');
-      for (const kind of ['Anon', 'Shmem']) kb += Number(new RegExp(`^Pss_${kind}:\\s+(\\d+)`, 'm').exec(rollup)?.[1] ?? 0);
+      for (const kind of ['Anon', 'Shmem'])
+        kb += Number(new RegExp(`^Pss_${kind}:\\s+(\\d+)`, 'm').exec(rollup)?.[1] ?? 0);
     } catch {
       // ended meanwhile, or not ours to read
     }

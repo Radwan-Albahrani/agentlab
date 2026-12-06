@@ -17,6 +17,10 @@ export const ENV: Record<string, string> = {
   REPOWISE_OFFLINE: '1',
   REPOWISE_SKIP_EDITOR_SETUP: '1',
 };
+// Only the tools that answer where-is and who-calls from the index: ~1k tokens of definitions in every chat, where
+// Claude Code's default ten took ~3.6k. get_answer is left out: the index is built without a model, so it only guesses
+// files; the health, risk and dead-code tools don't find code.
+export const ARGS = ['mcp', '--tools', 'search_codebase,get_context,get_symbol'];
 const CODEX_BEGIN = '# BEGIN agent-code-index (managed by the Accounts page; edits are overwritten)';
 // our block, and any [mcp_servers.repowise] table left after `codex mcp` rewrote the file without our markers
 const CODEX_OURS = [
@@ -34,7 +38,7 @@ export async function register(ctx: Ctx, want: boolean): Promise<string> {
   writeCodex(ctx, want);
   await ctx.sh.run(`claude mcp remove ${NAME} -s user`);
   if (!want) return '';
-  const server = { type: 'stdio', command: REPOWISE, args: ['mcp'], env: ENV };
+  const server = { type: 'stdio', command: REPOWISE, args: ARGS, env: ENV };
   const r = await ctx.sh.run(`claude mcp add-json ${NAME} ${shQuote(JSON.stringify(server))} -s user`);
   return r.code ? `Claude Code did not take the code index: ${r.out.slice(0, 200)}` : '';
 }
@@ -66,7 +70,7 @@ export function writeCodex(ctx: Ctx, want: boolean): void {
       CODEX_BEGIN,
       `[mcp_servers.${NAME}]`,
       `command = ${JSON.stringify(REPOWISE)}`,
-      'args = ["mcp"]',
+      `args = ${JSON.stringify(ARGS)}`,
       `env = { ${env.join(', ')} }`,
       'startup_timeout_sec = 30',
       '# END agent-code-index',

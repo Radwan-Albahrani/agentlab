@@ -88,7 +88,7 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 
 <!-- code-index -->
 ### Code index
-- In a repo, ask `repowise` (get_answer / get_context / get_symbol) where-is, how-does and who-calls questions before grepping; grep and read to confirm.
+- In a repo, find code with `repowise` before Grep, Glob or reading files to look: `search_codebase` for a name, path or concept; `get_context` with `include: ["callers"]` (or callees, references) for who calls or uses it; then Read only the lines it points to.
 <!-- /code-index -->
 
 ### Disk space (one disk for all your work: keep it lean)

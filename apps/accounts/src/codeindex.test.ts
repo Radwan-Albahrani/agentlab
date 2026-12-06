@@ -36,10 +36,11 @@ describe('the code index switch', () => {
     writeFileSync(ctx.paths.codexConfig, 'model = "gpt"\n');
     expect(codeindex.on(ctx)).toBe(true);
     await codeindex.follow(ctx);
-    expect(claudeServer(ctx)).toEqual({ type: 'stdio', command: codeindex.REPOWISE, args: ['mcp'], env: OFFLINE });
+    const args = ['mcp', '--tools', 'search_codebase,get_context,get_symbol'];
+    expect(claudeServer(ctx)).toEqual({ type: 'stdio', command: codeindex.REPOWISE, args, env: OFFLINE });
     expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toEqual({
       command: codeindex.REPOWISE,
-      args: ['mcp'],
+      args,
       env: OFFLINE,
       startup_timeout_sec: 30,
     });

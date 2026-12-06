@@ -78,8 +78,8 @@ adds the MCP server `repowise` to Claude Code and Codex: [repowise](https://gith
 in the image with uv into `/opt/repowise` (both pinned in `versions.json`; its dependencies held to the 7-day rule with
 `--exclude-newer`), offline (no telemetry, no update check) and keyless (no model is ever called). Its answers come
 from an index of each T3 project's repository. `apps/accounts/src/codeindex.ts` owns the switch: the setting
-(`code_index` in `~/.config/agent/settings.json`), the two registrations (stdio, started in the chat's folder) and the
-notes (`<!-- code-index -->`). `apps/accounts/src/codeindex-job.ts` builds and updates the indexes on the agent's queue
+(`code_index` in `~/.config/agent/settings.json`), the two registrations (stdio, started in the chat's folder, listing
+only `search_codebase`, `get_context` and `get_symbol`: ~1k tokens of definitions per chat) and the notes (`<!-- code-index -->`). `apps/accounts/src/codeindex-job.ts` builds and updates the indexes on the agent's queue
 `code-index`, one repository at a time with one parse worker, through `agent-throttle-run` and `ionice -c3`: the first
 time, after a chat turn ends with the repository changed (at most every 10 minutes), and nightly, each run stopped
 after 45 minutes. Every repository is indexed; a build whose processes use more than 2.5 GB (or 40% of the agent's
