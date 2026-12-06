@@ -4,8 +4,9 @@
 // too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
 // agent transcripts, shared package files, and caches when storage is full. On the host: agentlab's own leftover
 // containers, networks, volumes and temporary folders (leftovers.ts). Each run is kept in cleanup.json for the hub.
-import { existsSync, lstatSync, readFileSync, rmSync, statfsSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync, statfsSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import type { SafeFolder } from '@agentlab/files/safe';
 import type { ClusterJson } from '@agentlab/cluster';
 import { CleanupLog, type CleanupItem, type CleanupRun } from '@agentlab/contracts/host';
 import type { Host } from '../context.ts';
@@ -14,7 +15,7 @@ import { isMount } from '../watch/storage.ts';
 import { dedupe } from './dedupe.ts';
 import { leftovers } from './leftovers.ts';
 import { sweepProcesses } from './procs.ts';
-import { entries, mtime, newest, rebuildable, size } from './walk.ts';
+import { entries, newestIn, open, rebuildableIn, removeTree } from './walk.ts';
 
 export const SETTLED_HOURS = 6;
 export const ORPHAN_DAYS = 2;
@@ -115,103 +116,142 @@ export async function idleWorktrees(
   return out;
 }
 
+// The agent's folders below are walked through open folder handles: a link it planted (a symlinked .claude, a
+// .turbo/cache pointing at /etc) is never followed, and `clear` reopens each path the same way before removing it.
+
+// `fn` on each folder below `folder` (itself at `path`) down to `depth`, not into those `skip` names; a link is skipped.
+function walkFolders(
+  folder: SafeFolder,
+  path: string,
+  depth: number,
+  fn: (f: SafeFolder, path: string) => void,
+  skip: readonly string[] = [],
+): void {
+  fn(folder, path);
+  if (depth <= 0) return;
+  for (const e of folder.entries()) {
+    if (!e.dir || skip.includes(e.name)) continue;
+    try {
+      using sub = folder.folder(e.name);
+      walkFolders(sub, join(path, e.name), depth - 1, fn, skip);
+    } catch {
+      continue;
+    }
+  }
+}
+
 // Rebuildable folders (node_modules, Python environments) in the agent's home scratch projects nobody touched for `days`.
 export function staleBuilds(root: string, now = Date.now() / 1000, days = SCRATCH_DAYS, depth = 4): string[] {
+  using home = open(root, 'home');
+  if (!home) return [];
   const out: string[] = [];
-  for (const project of entries(`${root}/home`)) {
+  for (const project of home.entries()) {
     if (project.name.startsWith('.') || !project.dir) continue;
+    using folder = open(home, project.name);
+    if (!folder) continue;
     const found: string[] = [];
-    const visit = (dir: string, level: number): void => {
+    const visit = (dir: SafeFolder, path: string, level: number): void => {
       if (level >= depth) return;
-      for (const e of entries(dir)) {
+      for (const e of dir.entries()) {
         if (!e.dir) continue;
-        if (rebuildable(e)) found.push(e.path);
-        else if (e.name !== '.git') visit(e.path, level + 1);
+        if (rebuildableIn(dir, e.name)) found.push(join(path, e.name));
+        else if (e.name !== '.git') {
+          try {
+            using sub = dir.folder(e.name);
+            visit(sub, join(path, e.name), level + 1);
+          } catch {
+            continue;
+          }
+        }
       }
     };
-    visit(project.path, 0);
-    if (found.length && now - newest(project.path) > days * DAY) out.push(...found);
+    visit(folder, join(root, 'home', project.name), 0);
+    if (found.length && now - newestIn(folder) > days * DAY) out.push(...found);
   }
   return out;
 }
 
-function older(path: string, now: number, days: number): boolean {
-  try {
-    return now - mtime(path) >= days * DAY;
-  } catch {
-    return false;
-  }
+// Names in `folder` (files or folders) last changed `days` ago or more.
+function olderIn(folder: SafeFolder, now: number, days: number): string[] {
+  return folder
+    .entries()
+    .map((e) => e.name)
+    .filter((name) => {
+      const st = folder.lstat(name);
+      return st !== undefined && now - st.mtimeMs / 1000 >= days * DAY;
+    });
 }
 
 // Turborepo cache entries (.turbo/cache) written `days` ago or more, in the agent's repos, worktrees and copies
 // (workspace and home): Turborepo never prunes its own cache.
 export function turboEntries(root: string, now = Date.now() / 1000, days = TURBO_DAYS, depth = 6): string[] {
   const out: string[] = [];
-  const visit = (dir: string, level: number): void => {
-    if (level >= depth) return;
-    const here = entries(dir);
-    const turbo = here.find((e) => e.name === '.turbo');
-    const cache = `${dir}/.turbo/cache`;
-    if (turbo?.dir && existsSync(cache) && statSync(cache).isDirectory()) {
-      out.push(
-        ...entries(cache)
-          .filter((e) => older(e.path, now, days))
-          .map((e) => e.path),
-      );
-    }
-    for (const e of here) {
-      if (e.dir && !['node_modules', '.git', '.turbo'].includes(e.name)) visit(e.path, level + 1);
-    }
-  };
-  for (const top of [`${root}/workspace`, `${root}/home`]) visit(top, 0);
+  for (const top of ['workspace', 'home']) {
+    using folder = open(root, top);
+    if (!folder) continue;
+    walkFolders(
+      folder,
+      join(root, top),
+      depth - 1,
+      (dir, path) => {
+        using cache = open(dir, '.turbo/cache');
+        if (cache) out.push(...olderIn(cache, now, days).map((name) => join(path, '.turbo/cache', name)));
+      },
+      ['node_modules', '.git', '.turbo'],
+    );
+  }
   return out;
 }
 
 // Claude's and Codex's session files not written for `days`.
 export function oldTranscripts(root: string, now = Date.now() / 1000, days = TRANSCRIPT_DAYS): string[] {
   const out: string[] = [];
-  const visit = (dir: string): void => {
-    for (const e of entries(dir)) {
-      if (e.dir) visit(e.path);
-      else if (older(e.path, now, days)) out.push(e.path);
-    }
-  };
-  for (const sub of TRANSCRIPTS) visit(`${root}/${sub}`);
+  for (const sub of TRANSCRIPTS) {
+    using folder = open(root, sub);
+    if (!folder) continue;
+    walkFolders(folder, join(root, sub), Infinity, (dir, path) => {
+      const files = dir.entries().filter((e) => !e.dir);
+      const old = new Set(olderIn(dir, now, days));
+      out.push(...files.filter((e) => old.has(e.name)).map((e) => join(path, e.name)));
+    });
+  }
   return out;
 }
 
-// [paths, bytes freed] removing each (a folder with what is in it). `dry` only counts, and never walks a folder: its
-// size is the storage page's last measure of it (`known`), or 0 when that didn't list it.
+// [paths, bytes freed] removing each (a folder with what is in it); every path is under the agent's folder `root`, and
+// is reopened from there part by part, never through a link. `dry` only counts, and never walks a folder: its size is
+// the storage page's last measure of it (`known`), or 0 when that didn't list it.
 export function clear(
+  root: string,
   paths: readonly string[],
   dry: boolean,
   known: (path: string) => number | undefined = () => undefined,
 ): [string[], number] {
   let freed = 0;
   for (const p of paths) {
-    let st;
-    try {
-      st = lstatSync(p);
-    } catch {
-      continue;
-    }
+    const rel = relative(root, p);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+    const up = dirname(rel);
+    using parent = open(root, up === '.' ? '' : up);
+    const name = basename(rel);
+    const st = parent?.lstat(name);
+    if (!parent || !st) continue;
     if (!st.isDirectory()) {
       if (st.nlink === 1) freed += st.blocks * 512;
-      if (!dry) rmSync(p, { force: true });
+      if (!dry) parent.remove(name);
       continue;
     }
     if (dry) {
       freed += known(p) ?? 0;
       continue;
     }
-    freed += size(p);
-    rmSync(p, { recursive: true, force: true });
+    freed += removeTree(parent, name);
   }
   return [[...paths], freed];
 }
 
 export function clearBuilds(root: string, days = SCRATCH_DAYS, dry = false): [string[], number] {
-  return clear(staleBuilds(root, Date.now() / 1000, days), dry);
+  return clear(root, staleBuilds(root, Date.now() / 1000, days), dry);
 }
 
 // The storage page's last breakdown of the agent's folders (only those of SCAN_MIN_BYTES or more), by full path.
@@ -356,7 +396,7 @@ export async function tidy(
   const known = dry ? scannedSizes(host.store, id, root) : undefined;
   let days = full ? SCRATCH_FULL_DAYS : SCRATCH_DAYS;
   step(`Looking for old builds and caches in ${id}…`);
-  const [gone, freedBuilds] = clear(staleBuilds(root, Date.now() / 1000, days), dry, known);
+  const [gone, freedBuilds] = clear(root, staleBuilds(root, Date.now() / 1000, days), dry, known);
   if (gone.length) {
     const folders = [...new Set(gone.map((g) => relative(`${root}/home`, g).split('/')[0] ?? ''))].sort();
     lines.push(
@@ -366,14 +406,14 @@ export async function tidy(
     const name = `${gone.length} node_modules and Python environments`;
     items.push(files(name, 'cleaned', `in scratch folders untouched ${days} days`, freedBuilds));
   }
-  const [turbo, freedTurbo] = clear(turboEntries(root, Date.now() / 1000, full ? 0 : TURBO_DAYS), dry, known);
+  const [turbo, freedTurbo] = clear(root, turboEntries(root, Date.now() / 1000, full ? 0 : TURBO_DAYS), dry, known);
   if (turbo.length) {
     const kept = full ? 'all of them while storage fills' : `${TURBO_DAYS} days old or more`;
     lines.push(`${id}: ${verb} ${turbo.length} Turborepo cache entries (${gb(freedTurbo)} GB, ${kept})`);
     items.push(files(`${turbo.length} Turborepo cache entries`, 'cleaned', kept, freedTurbo));
   }
   days = full ? TRANSCRIPT_FULL_DAYS : TRANSCRIPT_DAYS;
-  const [talk, freedTalk] = clear(oldTranscripts(root, Date.now() / 1000, days), dry, known);
+  const [talk, freedTalk] = clear(root, oldTranscripts(root, Date.now() / 1000, days), dry, known);
   if (talk.length) {
     lines.push(`${id}: ${verb} ${talk.length} Claude/Codex session files untouched ${days} days (${gb(freedTalk)} GB)`);
     items.push(files(`${talk.length} Claude and Codex session files`, 'cleaned', `untouched ${days} days`, freedTalk));
