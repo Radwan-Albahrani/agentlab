@@ -185,6 +185,8 @@ export function IssueList({ group, sort, ...p }: BoardProps & { group: GroupBy; 
                       <li key={card.id} data-card={card.id} data-flip={card.id} {...stylex.props(styles.item)}>
                         {p.onStatus ? (
                           <SwipeRow
+                            // a mouse has the row's own status mark
+                            hover={false}
                             trailing={[
                               {
                                 label: 'Status',

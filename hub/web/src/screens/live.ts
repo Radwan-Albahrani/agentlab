@@ -2,7 +2,7 @@ import { useDocketBoard, useDocketBoards } from '../api/docket';
 import { useNav, useNowBoard } from '../api/queries';
 import { agentName, hostNames } from '../lib/hostAgent';
 import type { DocketCard } from '../api/types';
-import { isRunning, runLabel, STEPS, stepOf } from '../lib/docket';
+import { isRunning, runLabel, runNote, STEPS, stepOf } from '../lib/docket';
 import { plural, span } from '../lib/format';
 import { useNow } from '../lib/useNow';
 
@@ -28,7 +28,7 @@ function fromIssue(c: DocketCard, now: number): Live {
     key: c.id,
     agent: agentOf(c),
     title: `${c.identifier} ${c.title}`,
-    step: c.waitsOn === 'you' ? (c.ask?.text ?? 'Waiting on you') : c.note || runLabel(c),
+    step: c.waitsOn === 'you' ? (c.ask?.text ?? 'Waiting on you') : runNote(c) || runLabel(c),
     waiting: c.waitsOn === 'you',
     elapsed: span(Math.max(0, now - c.entered / 1000))
       .split(' ')

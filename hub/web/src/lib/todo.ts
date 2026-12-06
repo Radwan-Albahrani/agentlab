@@ -10,6 +10,7 @@ import {
   isRunning,
   myAgent,
   priorityRank,
+  runNote,
   sec,
   stageLabel,
   STILL_RUNNING,
@@ -104,7 +105,7 @@ export function todoLine(
   if (card.waitsOn === 'someone') return { ring: 'started', lead: '', rest: join('Waiting on someone', pr), tone: '' };
   if (isHalting(card)) return { ring: 'working', lead: 'Stopping…', rest: haltLine(card), tone: '' };
   if (isRunning(card))
-    return { ring: 'working', lead: '', rest: firstLine(card.note) || join(stageLabel(card.stage), pr), tone: '' };
+    return { ring: 'working', lead: '', rest: firstLine(runNote(card)) || join(stageLabel(card.stage), pr), tone: '' };
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
   // handed to an agent in Ready: its run is starting, or waits for a free slot (the note says why)
   if (agent && status?.role === 'ready')
