@@ -4,8 +4,10 @@ import type { ThreadMessage, Transport } from '@agentlab/chat-adapters';
 import { lookupKey, type Directory, type Flags, type Lookup, type LookupCall } from '@agentlab/contracts/channels';
 import type { Logger } from '@agentlab/log';
 
-// The transport's answer to one call; a call it can't answer is left out (the companion falls back).
-function answer(t: Transport, call: LookupCall): unknown {
+// The transport's answer to one call; a call it can't answer is left out (the companion falls back). `access` is the
+// asking companion's attachment list: on a bot channel the service routes everything to it and leaves who may give work
+// to the companion, which asks accessIn, so whom the person admitted there must be part of the answer.
+function answer(t: Transport, call: LookupCall, access: readonly string[]): unknown {
   const [fn, a = '', b = ''] = call;
   switch (fn) {
     case 'name':
@@ -29,7 +31,7 @@ function answer(t: Transport, call: LookupCall): unknown {
     case 'guestPrivate':
       return t.guestPrivate(a);
     case 'accessIn':
-      return t.accessIn(a, b);
+      return t.accessIn(a, b) || access.includes(b);
     case 'link':
       return t.link(a, b);
     case 'permalink':
@@ -41,7 +43,12 @@ function answer(t: Transport, call: LookupCall): unknown {
   }
 }
 
-export function answers(t: Transport, calls: readonly LookupCall[], log: Logger): Lookup[] {
+export function answers(
+  t: Transport,
+  calls: readonly LookupCall[],
+  log: Logger,
+  access: readonly string[] = [],
+): Lookup[] {
   const out: Lookup[] = [];
   const seen = new Set<string>();
   for (const call of calls) {
@@ -49,7 +56,7 @@ export function answers(t: Transport, calls: readonly LookupCall[], log: Logger)
     if (seen.has(key)) continue;
     seen.add(key);
     try {
-      const value = answer(t, call);
+      const value = answer(t, call, access);
       if (value !== undefined) out.push([key, value]);
     } catch (error) {
       log.info(`lookup ${call[0]} failed:`, String(error));

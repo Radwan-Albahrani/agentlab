@@ -377,15 +377,16 @@ export class ChannelActor {
   // --- what companions are told besides events ---------------------------------------------------------------------
 
   // The transport's answers to these calls; none while it isn't running.
-  private about(calls: Parameters<typeof answers>[1]): Lookup[] {
+  // The transport's answers, for `companion` when one asks: its attachment's access list counts in accessIn.
+  private about(calls: Parameters<typeof answers>[1], companion = ''): Lookup[] {
     const t = this.transport;
-    return t ? answers(t, calls, this.log) : [];
+    return t ? answers(t, calls, this.log, this.attachment(companion)?.access) : [];
   }
 
   // A companion's sync calls the transport answers now (the `lookup` query).
   lookup(companion: string, calls: LookupCall[]): Lookup[] {
     if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
-    return this.about(calls);
+    return this.about(calls, companion);
   }
 
   // The directory, or null when the transport has none to give (not running, or it can't answer yet).
@@ -509,7 +510,12 @@ export class ChannelActor {
     ownThread(this.deps.db, this.channel.id, m.channel, m.thread ?? m.ts, routed.companion);
     await this.deps.sink.deliver(
       routed.companion,
-      { kind: 'message', channel: this.channel.id, message: routed.message, lookups: this.about(aboutHeard(m)) },
+      {
+        kind: 'message',
+        channel: this.channel.id,
+        message: routed.message,
+        lookups: this.about(aboutHeard(m), routed.companion),
+      },
       jobKey(this.channel.id, m.channel, m.ts),
     );
     return routed.companion;
