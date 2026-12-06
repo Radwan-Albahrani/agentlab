@@ -1,6 +1,8 @@
 // Folder walks the cleanup shares: what is in a folder, when anything in it last changed, and what removing it frees.
-import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
+// Agents' folders are walked through open folder handles (SafeFolder), so a link an agent plants is never followed.
+import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { SafeFolder } from '@agentlab/files/safe';
 
 export interface Entry {
   name: string;
@@ -19,29 +21,46 @@ export function entries(dir: string): Entry[] {
   }
 }
 
-export const mtime = (path: string): number => lstatSync(path).mtimeMs / 1000;
-
 // A folder an install brings back: node_modules, or a Python environment by any name (its pyvenv.cfg says so).
-export function rebuildable(e: Entry): boolean {
-  return (
-    !e.link &&
-    (e.name === 'node_modules' || (existsSync(`${e.path}/pyvenv.cfg`) && statSync(`${e.path}/pyvenv.cfg`).isFile()))
-  );
+export function rebuildableIn(parent: SafeFolder, name: string): boolean {
+  if (name === 'node_modules') return true;
+  try {
+    using sub = parent.folder(name);
+    return sub.isFile('pyvenv.cfg');
+  } catch {
+    return false;
+  }
+}
+
+// The folder `rel` below `base` opened without following links, or undefined when it isn't a real folder there.
+export function open(base: string | SafeFolder, rel: string): SafeFolder | undefined {
+  try {
+    return new SafeFolder(base, rel);
+  } catch {
+    return undefined;
+  }
 }
 
 // The newest modification time under `top`, not looking inside rebuildable folders.
 export function newest(top: string): number {
-  let latest = statSync(top).mtimeMs / 1000;
-  const visit = (dir: string): void => {
-    for (const e of entries(dir)) {
+  using folder = new SafeFolder(top, '');
+  return newestIn(folder);
+}
+
+export function newestIn(top: SafeFolder): number {
+  let latest = top.stat().mtimeMs / 1000;
+  const visit = (folder: SafeFolder): void => {
+    for (const e of folder.entries()) {
       if (e.dir) {
-        if (!rebuildable(e)) visit(e.path);
-      } else {
+        if (rebuildableIn(folder, e.name)) continue;
         try {
-          latest = Math.max(latest, mtime(e.path));
+          using sub = folder.folder(e.name);
+          visit(sub);
         } catch {
           continue;
         }
+      } else {
+        latest = Math.max(latest, folder.mtime(e.name));
       }
     }
   };
@@ -67,4 +86,9 @@ export function size(path: string): number {
   };
   visit(path);
   return total;
+}
+
+// `name` in an open folder removed with all it holds, never through a link; -> the space it gave back.
+export function removeTree(parent: SafeFolder, name: string): number {
+  return parent.removeTree(name);
 }

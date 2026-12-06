@@ -2,9 +2,9 @@
 // and pnpm do when their cache shares a mount with the project: every worktree's, and every copied checkout's,
 // node_modules then costs about one copy.
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, linkSync, openSync, readSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { replaceFile } from '@agentlab/files/safe';
+import { closeSync, existsSync, fstatSync, linkSync, readSync, type Stats } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { replaceFile, SafeFolder } from '@agentlab/files/safe';
 
 // bun's and pnpm's caches: where the agent image points them (under the workspace), and bun's own default (home)
 const CACHES = ['.cache/bun-install', '.cache/pnpm-store', '.bun/install/cache'];
@@ -82,10 +82,31 @@ async function* packageFiles(tops: readonly string[]): AsyncGenerator<PackageFil
 
 const BUFFER = Buffer.alloc(1 << 20); // one for every file: tens of thousands are hashed in a run
 
-function digest(path: string): string {
-  const hash = createHash('sha256');
-  const fd = openSync(path, 'r');
+// A file find listed, reached again from its top folder part by part (never through a link the agent planted since).
+export interface Spot {
+  folder: SafeFolder;
+  name: string;
+}
+
+export function spot(tops: readonly string[], path: string): Spot | undefined {
+  const top = tops.find((t) => path.startsWith(`${t}/`));
+  if (top === undefined) return undefined;
+  const rel = path.slice(top.length + 1);
+  const up = dirname(rel);
   try {
+    return { folder: new SafeFolder(top, up === '.' ? '' : up), name: basename(rel) };
+  } catch {
+    return undefined;
+  }
+}
+
+// The content hash of the regular file at `at`, only while it is still the inode find saw.
+function digest(at: Spot, inode: string): string | undefined {
+  const fd = at.folder.openFile(at.name);
+  if (fd === undefined) return undefined;
+  const hash = createHash('sha256');
+  try {
+    if (String(fstatSync(fd).ino) !== inode) return undefined;
     for (;;) {
       const n = readSync(fd, BUFFER, 0, BUFFER.length, null);
       if (!n) break;
@@ -95,6 +116,43 @@ function digest(path: string): string {
     closeSync(fd);
   }
   return hash.digest('hex');
+}
+
+// The file at `path` (inode `inode`) replaced by a hard link to `kept` (inode `keptInode`), both reached from `tops`
+// through open folders and checked to still be those inodes, so a folder swapped for a link since find listed them
+// never makes root link or replace a file outside the agent's own; false when it wasn't done.
+export function share(tops: readonly string[], kept: string, keptInode: string, path: string, inode: string): boolean {
+  const from = spot(tops, kept);
+  const to = spot(tops, path);
+  try {
+    if (!from || !to || inodeOf(from.folder.lstat(from.name)) !== keptInode) return false;
+    if (inodeOf(to.folder.lstat(to.name)) !== inode) return false;
+    const tmp = `${to.name}.agentlab-link`;
+    try {
+      linkSync(from.folder.path(from.name), to.folder.path(tmp));
+    } catch {
+      return false;
+    }
+    if (inodeOf(to.folder.lstat(tmp)) !== keptInode) {
+      to.folder.remove(tmp); // link() hard-links a symlink itself: not the file that was checked
+      return false;
+    }
+    try {
+      replaceFile(to.folder.path(tmp), to.folder.path(to.name));
+    } catch {
+      to.folder.remove(tmp);
+      return false;
+    }
+    return true;
+  } finally {
+    from?.folder.close();
+    to?.folder.close();
+  }
+}
+
+// A regular file's inode as find prints it; undefined for anything else.
+function inodeOf(st: Stats | undefined): string | undefined {
+  return st?.isFile() ? String(st.ino) : undefined;
 }
 
 // [files linked, bytes freed] across `tops` (an agent's workspace and home: one disk). Only files with the same size,
@@ -113,32 +171,27 @@ export async function dedupe(tops: readonly string[], dry = false, now = Date.no
   let freed = 0;
   for (const { size, inodes } of byShape.values()) {
     if (inodes.size < 2) continue;
-    const keep = new Map<string, string>(); // content -> path of the inode everyone else will share
-    for (const { nlink, paths } of inodes.values()) {
+    const keep = new Map<string, [string, string]>(); // content -> path and inode everyone else will share
+    for (const [inode, { nlink, paths }] of inodes) {
       const first = paths[0] ?? '';
-      let key: string;
+      const at = spot(tops, first);
+      let key: string | undefined;
       try {
-        key = digest(first);
+        key = at && digest(at, inode);
       } catch {
-        continue;
+        key = undefined;
+      } finally {
+        at?.folder.close();
       }
+      if (key === undefined) continue;
       const kept = keep.get(key);
       if (kept === undefined) {
-        keep.set(key, first);
+        keep.set(key, [first, inode]);
         continue;
       }
       let done = 0;
       for (const p of paths) {
-        if (!dry) {
-          const tmp = `${p}.agentlab-link`;
-          try {
-            linkSync(kept, tmp);
-            replaceFile(tmp, p);
-          } catch {
-            if (existsSync(tmp)) rmSync(tmp, { force: true });
-            continue;
-          }
-        }
+        if (!dry && !share(tops, kept[0], kept[1], p, inode)) continue;
         done += 1;
       }
       linked += done;

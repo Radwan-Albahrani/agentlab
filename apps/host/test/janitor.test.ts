@@ -1,6 +1,6 @@
 // Ported from host/tests/test_host.py: Dedupe, BuildCachesAndTranscripts, Janitor, Trim, CleanupEvent, ScratchBuilds,
 // WorktreeNotice (the agent image's agent-worktree-remove, which the janitor feeds).
-import { describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -10,11 +10,13 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { replaceFile } from '@agentlab/files/safe';
 import * as dedupeModule from '../src/janitor/dedupe.ts';
 import * as janitor from '../src/janitor/janitor.ts';
 import * as walk from '../src/janitor/walk.ts';
@@ -88,7 +90,7 @@ describe('build caches and transcripts', () => {
     putAged(root, 'workspace/platform/.turbo/daemon/log.txt', 9); // only the cache
     expect(janitor.turboEntries(root, now).sort()).toEqual([old, copy].sort());
     expect(janitor.turboEntries(root, now, 0)).toContain(fresh); // storage filling: every entry
-    const [gone, freed] = janitor.clear(janitor.turboEntries(root, now), false);
+    const [gone, freed] = janitor.clear(root, janitor.turboEntries(root, now), false);
     expect(gone).toHaveLength(2);
     expect(freed).toBeGreaterThan(0);
     expect(existsSync(old)).toBe(false);
@@ -215,7 +217,7 @@ describe('the preview', () => {
       if (line.includes('agent-worktree-remove')) return { code: 0, out: 'would remove 0 worktrees: none' };
       return { code: 0, out: '' };
     };
-    const sized = spyOn(walk, 'size');
+    const sized = spyOn(walk, 'removeTree');
     const shared = spyOn(dedupeModule, 'dedupe');
     const steps: string[] = [];
     try {
@@ -229,7 +231,7 @@ describe('the preview', () => {
       expect(steps).toContain("Checking sara's processes…");
       expect(steps).toContain("Checking sara's worktrees…");
       expect(existsSync(big)).toBe(true);
-      janitor.clear([join(sara.path, 'workspace/a')], false); // the spy sees a real run's walk
+      janitor.clear(sara.path, [join(sara.path, 'workspace/a')], false); // the spy sees a real run's walk
       expect(sized).toHaveBeenCalledTimes(1);
       // nothing real happened: no prune, no cache clearing
       expect(fake.calls.some((c) => c.cmd.join(' ').includes('prune'))).toBe(false);
@@ -430,5 +432,90 @@ describe.skipIf(!hasGit)('worktree notice (image/agent-worktree-remove)', () => 
     expect(existsSync(wt)).toBe(false);
     expect(out).toContain('removed 1 worktrees:');
     expect(git(['for-each-ref', 'refs/agentlab'], repo)).toBe('');
+  });
+});
+
+describe('links an agent planted', () => {
+  const now = Date.now() / 1000;
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  // An agent's folder and a folder outside it (a host's or another agent's), each with an old file.
+  const setup = (): { root: string; outside: string; bait: string } => {
+    const top = mkdtempSync(join(tmpdir(), 'links-'));
+    made.push(top);
+    const outside = join(top, 'outside');
+    const bait = put(outside, 'projects/-x/keep.jsonl', 'x'.repeat(4096), 90 * DAY);
+    put(outside, 'node_modules/x/keep.js', 'x'.repeat(4096), 90 * DAY);
+    const root = join(top, 'agent');
+    mkdirSync(join(root, 'home'), { recursive: true });
+    mkdirSync(join(root, 'workspace'), { recursive: true });
+    return { root, outside, bait };
+  };
+
+  test('a symlinked .claude is not walked, and nothing through it is removed', () => {
+    const { root, outside, bait } = setup();
+    symlinkSync(outside, join(root, 'home/.claude'));
+    expect(janitor.oldTranscripts(root, now)).toEqual([]);
+    janitor.clear(root, [join(root, 'home/.claude/projects/-x/keep.jsonl')], false);
+    expect(existsSync(bait)).toBe(true);
+  });
+
+  test('a symlinked .turbo/cache is not walked, and nothing through it is removed', () => {
+    const { root, outside } = setup();
+    mkdirSync(join(root, 'workspace/app/.turbo'), { recursive: true });
+    symlinkSync(outside, join(root, 'workspace/app/.turbo/cache'));
+    expect(janitor.turboEntries(root, now, 0)).toEqual([]);
+    janitor.clear(root, [join(root, 'workspace/app/.turbo/cache/node_modules')], false);
+    expect(readdirSync(outside).sort()).toEqual(['node_modules', 'projects']);
+  });
+
+  test('a folder swapped for a link after the scratch builds were found is not removed through', () => {
+    const { root, outside } = setup();
+    put(root, 'home/old/node_modules/x/big.js', 'x'.repeat(8192), 30 * DAY);
+    for (const d of ['home/old/node_modules/x', 'home/old/node_modules', 'home/old'])
+      utimesSync(join(root, d), now - 30 * DAY, now - 30 * DAY);
+    const found = janitor.staleBuilds(root, now);
+    expect(found).toEqual([join(root, 'home/old/node_modules')]);
+    replaceFile(join(root, 'home/old'), join(root, 'home/moved'));
+    symlinkSync(outside, join(root, 'home/old'));
+    expect(janitor.clear(root, found, false)[1]).toBe(0);
+    expect(existsSync(join(outside, 'node_modules/x/keep.js'))).toBe(true);
+  });
+
+  test('a link inside a folder being removed is removed, not followed', () => {
+    const { root, outside } = setup();
+    put(root, 'home/old/node_modules/x/big.js', 'x'.repeat(8192), 30 * DAY);
+    symlinkSync(outside, join(root, 'home/old/node_modules/x/out'));
+    janitor.clear(root, [join(root, 'home/old/node_modules')], false);
+    expect(existsSync(join(root, 'home/old/node_modules'))).toBe(false);
+    expect(existsSync(join(outside, 'node_modules/x/keep.js'))).toBe(true);
+  });
+
+  test("dedupe never replaces a file it reaches through a link (another agent's)", () => {
+    const { root, outside } = setup();
+    const tops = [join(root, 'workspace')];
+    const kept = put(root, 'workspace/a/node_modules/x/big.js', 'x'.repeat(8192), 2 * DAY);
+    const theirs = put(outside, 'b/node_modules/x/big.js', 'x'.repeat(8192), 2 * DAY);
+    const before = ino(theirs);
+    // find listed workspace/b/node_modules/x/big.js; since then `b` became a link to the other agent's folder
+    symlinkSync(join(outside, 'b'), join(root, 'workspace/b'));
+    const via = join(root, 'workspace/b/node_modules/x/big.js');
+    expect(dedupeModule.share(tops, kept, String(ino(kept)), via, String(before))).toBe(false);
+    expect(ino(theirs)).toBe(before);
+    expect(readdirSync(join(outside, 'b/node_modules/x'))).toEqual(['big.js']);
+  });
+
+  test('dedupe never links a file it reaches through a link into the agent', () => {
+    const { root, outside } = setup();
+    const tops = [join(root, 'workspace')];
+    const host = put(outside, 'secret/big.js', 'x'.repeat(8192), 2 * DAY);
+    const mine = put(root, 'workspace/a/node_modules/x/big.js', 'x'.repeat(8192), 2 * DAY);
+    symlinkSync(join(outside, 'secret'), join(root, 'workspace/s'));
+    const via = join(root, 'workspace/s/big.js');
+    expect(dedupeModule.share(tops, via, String(ino(host)), mine, String(ino(mine)))).toBe(false);
+    expect(ino(mine)).not.toBe(ino(host));
+    expect(statSync(host).nlink).toBe(1);
   });
 });

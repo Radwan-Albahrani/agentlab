@@ -1,5 +1,8 @@
 // A person's channels stack and the companions on it, as agentctl renders them.
 import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as channels from '../src/channels.ts';
 import * as config from '../src/config.ts';
 import * as render from '../src/render.ts';
@@ -280,5 +283,31 @@ describe("The channels queue's users", () => {
     expect(label(cfg)).not.toBe(label(cluster()));
     const service = rec(rec(channels.stack(cfg, SARA)['services'])['channels']);
     expect(at(service, 'environment', 'CHANNELS_QUEUE_KEY')).toBe('/keys/queue/channels.key');
+  });
+});
+
+describe("A person's channel folders", () => {
+  const me = process.getuid?.() ?? 0;
+
+  test('are made and owned through open folders, never through a link swapped in', () => {
+    const data = mkdtempSync(join(tmpdir(), 'channels-data-'));
+    try {
+      mkdirSync(`${data}/outside`);
+      mkdirSync(`${data}/channels`);
+      symlinkSync(`${data}/outside`, `${data}/channels/${SARA}`);
+      expect(() => {
+        channels.folder(data, `${data}/channels/${SARA}/spool`, me, me, 0o2770);
+      }).toThrow();
+      symlinkSync(`${data}/outside`, `${data}/channels/spool`);
+      expect(() => {
+        channels.folder(data, `${data}/channels/spool`, me, me, 0o2770);
+      }).toThrow();
+      expect(readdirSync(`${data}/outside`)).toEqual([]);
+      expect(statSync(`${data}/outside`).mode & 0o7777).toBe(0o755);
+      channels.folder(data, `${data}/secrets/channels/x`, me, me, 0o700); // root's folders above it as needed
+      expect(statSync(`${data}/secrets/channels/x`).mode & 0o7777).toBe(0o700);
+    } finally {
+      rmSync(data, { recursive: true, force: true });
+    }
   });
 });

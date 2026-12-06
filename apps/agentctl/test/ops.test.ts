@@ -1,11 +1,11 @@
 // Ported from cli/tests/test_cli.py: Migration's operational cases (isolation, Coolify, backups, the change lock,
 // adopting signed-in agents) and DoctorHost.
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
 import * as backup from '../src/backup.ts';
 import * as coolify from '../src/coolify.ts';
-import { columnValues, holdLock, makeDatabase } from '../src/db/sqlite.ts';
+import { columnValues, holdLock, makeDatabase, walWriter } from '../src/db/sqlite.ts';
 import * as deploy from '../src/deploy.ts';
 import * as doctor from '../src/doctor.ts';
 import { type Check, Checks } from '../src/health.ts';
@@ -144,13 +144,92 @@ describe('Migration (operations)', () => {
       const release = holdLock(`${d}/a.db`, 't');
       const started = performance.now();
       expect(() => {
-        backup.copyDb(`${d}/a.db`, `${d}/out/a.db`, 0.2);
+        backup.copyDb(d, 'a.db', `${d}/out/a.db`, 0.2);
       }).toThrow('gave up after 0.2 s');
       expect(performance.now() - started).toBeLessThan(5000);
       expect(readdirSync(`${d}/out`)).toEqual([]); // no half copy left behind
       release();
-      backup.copyDb(`${d}/a.db`, `${d}/out/a.db`);
+      backup.copyDb(d, 'a.db', `${d}/out/a.db`);
       expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1]);
+    } finally {
+      done();
+    }
+  });
+
+  test("a backup never copies a database an agent's link points to", async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = resolve(ONE, { cluster__data: d });
+      const agent = cfg.agents[0]?.path ?? '';
+      mkdirSync(`${d}/outside/userdata`, { recursive: true });
+      makeDatabase(`${d}/outside/userdata/other.sqlite`, 't', [7]); // a host's or another agent's
+      makeDatabase(`${d}/outside/lone.sqlite`, 't', [8]);
+      mkdirSync(`${agent}/home/.t3`, { recursive: true });
+      symlinkSync(`${d}/outside/userdata`, `${agent}/home/.t3/userdata`); // a linked folder
+      symlinkSync(`${d}/outside/lone.sqlite`, `${agent}/home/.t3/state.sqlite`); // a linked file
+      expect(backup.databases(agent, backup.T3_DIR)).toEqual([]);
+      expect(() => {
+        backup.copyDb(agent, `${backup.T3_DIR}/state.sqlite`, `${d}/out/state.sqlite`);
+      }).toThrow('not a plain file');
+      expect(() => {
+        backup.copyDb(agent, `${backup.T3_DIR}/userdata/other.sqlite`, `${d}/out/other.sqlite`);
+      }).toThrow();
+      expect(existsSync(`${d}/out`)).toBe(false);
+      // the whole .t3 a link: nothing is backed up from it
+      rmSync(`${agent}/home/.t3`, { recursive: true });
+      symlinkSync(`${d}/outside`, `${agent}/home/.t3`);
+      writeFileSync(`${d}/cluster.toml`, ONE);
+      const out = await backup.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2));
+      expect(out.databases).toBe(0);
+      expect(existsSync(`${d}/backups/2026-01-02/agents`)).toBe(false);
+    } finally {
+      done();
+    }
+  });
+
+  test('a live database in WAL mode is copied with what its WAL holds', () => {
+    const [d, done] = tempDir();
+    try {
+      makeDatabase(`${d}/a.db`, 't', [1]);
+      const close = walWriter(`${d}/a.db`, 't', 2);
+      try {
+        expect(existsSync(`${d}/a.db-wal`)).toBe(true);
+        backup.copyDb(d, 'a.db', `${d}/out/a.db`);
+      } finally {
+        close();
+      }
+      expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1, 2]);
+    } finally {
+      done();
+    }
+  });
+
+  test("a restore never writes through a link in the agent's folder", () => {
+    const [d, done] = tempDir();
+    try {
+      const agent = `${d}/agent`;
+      mkdirSync(`${d}/outside`, { recursive: true });
+      writeFileSync(`${d}/outside/statev2.sqlite`, 'host');
+      writeFileSync(`${d}/outside/dump.rdb`, 'host');
+      writeFileSync(`${d}/saved.sqlite`, 'restored');
+      writeFileSync(`${d}/saved.rdb`, 'snapshot');
+      mkdirSync(`${agent}/home/.t3`, { recursive: true });
+      symlinkSync(`${d}/outside`, `${agent}/home/.t3/userdata`);
+      expect(() => {
+        backup.putBack(agent, 'userdata/statev2.sqlite', `${d}/saved.sqlite`);
+      }).toThrow();
+      // a link where the file goes is replaced, never written through
+      symlinkSync(`${d}/outside/statev2.sqlite`, `${agent}/home/.t3/state.sqlite`);
+      backup.putBack(agent, 'state.sqlite', `${d}/saved.sqlite`);
+      expect(readFileSync(`${agent}/home/.t3/state.sqlite`, 'utf8')).toBe('restored');
+      mkdirSync(`${agent}/home/.local/state/agent`, { recursive: true });
+      symlinkSync(`${d}/outside`, `${agent}/home/${backup.AGENT_QUEUE_DIR}`);
+      expect(() => {
+        backup.putBackQueue(agent, `${d}/saved.rdb`, '2026-01-02');
+      }).toThrow();
+      expect(readFileSync(`${d}/outside/statev2.sqlite`, 'utf8')).toBe('host');
+      expect(readFileSync(`${d}/outside/dump.rdb`, 'utf8')).toBe('host');
+      expect(readdirSync(`${d}/outside`).sort()).toEqual(['dump.rdb', 'statev2.sqlite']);
     } finally {
       done();
     }

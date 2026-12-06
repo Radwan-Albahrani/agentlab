@@ -3,21 +3,11 @@
 //
 // The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
 // makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
-import {
-  chmodSync,
-  cpSync,
-  lchownSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { SafeFolder } from '@agentlab/files/safe';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { withAgentFolder } from './agentfolder.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
 import * as deploy from './deploy.ts';
@@ -144,20 +134,43 @@ export interface Inside {
   map: (hostPath: string) => string | null; // a host path as the container sees it, null when it doesn't mount it
 }
 
-// git in one companion checkout as its owner (in the agent's container when `inside`); refuses a symlinked checkout
-// or .git.
+// A temp folder root made for git: `path` is where git reaches it, `here` where root itself writes in it (through the
+// open folder above it, so a part of the path swapped for a link since can't send root's writes elsewhere).
+export interface Scratch {
+  path: string;
+  here: string;
+  own: () => void; // handed to the checkout's owner, deepest first and never through a link
+  drop: () => void; // removed through the open folder above it
+}
+
+// git in one companion checkout as its owner (in the agent's container when `inside`); refuses a checkout or .git
+// reached through a symlink anywhere below `base` (the agent's folder, or the folder holding it).
 export class Checkout {
   readonly path: string;
   readonly uid: number;
   readonly inside: Inside | null;
+  private readonly base: string;
+  private readonly rel: string;
 
-  constructor(path: string, inside: Inside | null = null) {
-    for (const p of [path, join(path, '.git')]) {
-      if (!lstatSync(p).isDirectory()) throw new NotPlain(`${p} is not a plain folder`);
+  constructor(path: string, inside: Inside | null = null, base = dirname(path)) {
+    const rel = relative(base, path);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${path} is not below ${base}`);
+    let uid = 0;
+    for (const sub of [rel, join(rel, '.git')]) {
+      try {
+        using folder = new SafeFolder(base, sub);
+        if (sub === rel) uid = folder.stat().uid;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOTDIR' && code !== 'ELOOP') throw error;
+        throw new NotPlain(`${join(base, sub)} is not a plain folder (a part of it is a link or a file)`);
+      }
     }
     this.path = path;
-    this.uid = lstatSync(path).uid;
+    this.uid = uid;
     this.inside = inside;
+    this.base = base;
+    this.rel = rel;
   }
 
   // Root runs this for an owner who isn't root: what root makes for git to use is handed to the owner.
@@ -193,11 +206,33 @@ export class Checkout {
     return mapped;
   }
 
-  // A temp folder git can reach: under the checkout's .git when git runs in the container (it mounts only that).
-  scratch(prefix: string): string {
-    const tmp = mkdtempSync(join(this.inside ? join(this.path, '.git') : tmpdir(), prefix));
-    if (this.forOwner()) chownTree(tmp, this.uid);
-    return tmp;
+  // A new temp folder git can reach, root's (0700) until `own`: under the checkout's .git when git runs in the container
+  // (it mounts only that), else in the host's temp folder.
+  scratch(prefix: string): Scratch {
+    const parent = this.inside ? new SafeFolder(this.base, join(this.rel, '.git')) : new SafeFolder(tmpdir(), '');
+    const name = `${prefix}${randomBytes(6).toString('hex')}`;
+    try {
+      mkdirSync(parent.path(name), 0o700);
+    } catch (error) {
+      parent.close();
+      throw error;
+    }
+    return {
+      path: join(this.inside ? join(this.path, '.git') : tmpdir(), name),
+      here: parent.path(name),
+      own: () => {
+        if (!this.forOwner()) return;
+        using folder = parent.folder(name);
+        folder.chownTree(this.uid);
+      },
+      drop: () => {
+        try {
+          parent.removeTree(name);
+        } finally {
+          parent.close();
+        }
+      },
+    };
   }
 
   // Why host git can't read the checkout at all (a repository extension newer than it), or ''.
@@ -233,18 +268,18 @@ export class Checkout {
   snapshotTree(objects?: string): string {
     const tmp = this.scratch('agentlab-template-');
     try {
-      const work = join(tmp, 'tree');
-      host.writeTemplate(work);
-      const env: Record<string, string> = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_WORK_TREE: work };
+      host.writeTemplate(join(tmp.here, 'tree'));
+      const work = join(tmp.path, 'tree');
+      const env: Record<string, string> = { GIT_INDEX_FILE: join(tmp.path, 'index'), GIT_WORK_TREE: work };
       if (objects) {
         env['GIT_OBJECT_DIRECTORY'] = objects;
         env['GIT_ALTERNATE_OBJECT_DIRECTORIES'] = join(this.path, '.git', 'objects');
       }
-      if (this.forOwner()) chownTree(tmp, this.uid); // the owner must be able to read the copy and write the index
+      tmp.own(); // the owner must be able to read the copy and write the index
       this.git(['add', '-A'], true, env);
       return this.git(['write-tree'], true, env)[1].trim();
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      tmp.drop();
     }
   }
 
@@ -297,13 +332,6 @@ function reaches(path: string, uid: number): boolean {
       check: false,
     })[0] === 0
   );
-}
-
-// Hand a temp folder root made to the checkout's owner, who runs git on it.
-function chownTree(path: string, uid: number): void {
-  lchownSync(path, uid, uid);
-  if (!lstatSync(path).isDirectory()) return;
-  for (const name of readdirSync(path)) chownTree(join(path, name), uid);
 }
 
 export function version(): string {
@@ -363,17 +391,18 @@ export async function cameUp(cfg: Cluster, comp: CompanionCfg, since: number): P
 // One companion's update; result: up-to-date, merged, conflict, skipped, reverted or would-update.
 export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): Promise<Result> {
   const path = render.companionCheckout(cfg, comp);
+  const agentDir = render.agentOf(cfg, comp).path;
   const out: Result = { template_from: '', template_to: '', result: 'skipped', detail: '' };
   let uid: number;
   try {
-    uid = new Checkout(path).uid; // refuses a symlinked checkout before anything is mounted
+    uid = new Checkout(path, null, agentDir).uid; // refuses a symlinked checkout before anything is mounted
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...out, detail: 'no checkout yet' };
     if (error instanceof NotPlain) return { ...out, detail: error.message };
     throw error;
   }
   const inside = host.inside(cfg, comp, path);
-  if (inside) return update(cfg, comp, new Checkout(path, inside), path, out, dry);
+  if (inside) return update(cfg, comp, new Checkout(path, inside, agentDir), path, out, dry);
   return reachable(path, uid, (where) => {
     const co = new Checkout(where);
     const why = co.unreadable();
@@ -385,6 +414,7 @@ export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): 
 // one); a string when its git can't be read.
 export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string[]): Promise<string[] | string> {
   const path = render.companionCheckout(cfg, comp);
+  const agentDir = render.agentOf(cfg, comp).path;
   const changed = (co: Checkout): string[] | string => {
     const why = co.inside ? '' : co.unreadable();
     if (why) return why;
@@ -397,14 +427,14 @@ export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string
   };
   let uid: number;
   try {
-    uid = new Checkout(path).uid;
+    uid = new Checkout(path, null, agentDir).uid;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'no checkout yet';
     if (error instanceof NotPlain) return error.message;
     throw error;
   }
   const inside = host.inside(cfg, comp, path);
-  if (inside) return changed(new Checkout(path, inside));
+  if (inside) return changed(new Checkout(path, inside, agentDir));
   return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))));
 }
 
@@ -452,9 +482,10 @@ async function update(
     const objects = co.scratch('agentlab-objects-');
     let tree: string;
     try {
-      tree = co.snapshotTree(objects);
+      objects.own();
+      tree = co.snapshotTree(objects.path);
     } finally {
-      rmSync(objects, { recursive: true, force: true });
+      objects.drop();
     }
     const tip = co.rev(`refs/heads/${BRANCH}`) || co.root();
     const behind = co.rev(`${tip}^{tree}`) !== tree || !contains(co, tip);
