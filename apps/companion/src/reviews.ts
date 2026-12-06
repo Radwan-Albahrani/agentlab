@@ -995,6 +995,7 @@ async function runBatch(_data: z.output<typeof BatchData>, job: Job): Promise<vo
     return;
   }
   await wrapUp(b);
+  keepEnded(b);
   delete state.review_batch;
   save();
 }
@@ -1033,6 +1034,7 @@ export async function tick(): Promise<void> {
   await tidy();
   await requeueLost();
   await settle();
+  await followEnded();
   await followReruns();
   await keepPosted();
 }
@@ -1177,7 +1179,8 @@ function finished(b: ReviewBatch): boolean {
 // [text, md, note] of the batch card. Exported for tests.
 export function cardOf(b: ReviewBatch): [string, string, string] {
   const prs = b.prs ?? [];
-  const done = prs.every((e) => verdictOf(e)) && !stacksNow().length;
+  const stacks = b === batch() ? stacksNow() : []; // the stacks under review belong to the live batch
+  const done = prs.every((e) => verdictOf(e)) && !stacks.length;
   const head = `${done ? 'Reviewed' : 'Reviewing'} ${plural(prs.length, 'pull request')}`;
   const n = new Map<Look, number>();
   for (const e of prs) n.set(look(e), (n.get(look(e)) ?? 0) + 1);
@@ -1196,13 +1199,12 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   let md = `${done ? ':checkered_flag:' : ':mag:'} **${head}**${bits.map((x) => ` · ${x}`).join('')}`;
   const ordered = [...prs].sort((x, y) => LOOK_ORDER.indexOf(look(x)) - LOOK_ORDER.indexOf(look(y)));
   md += `\n${ordered.map(line).join('\n')}`;
-  md += stacksNow()
-    .map((s) => `\n${stackLine(s)}`)
-    .join('');
+  md += stacks.map((s) => `\n${stackLine(s)}`).join('');
   let note: string;
   if (done) note = `Finished ${say(null, 'day')}`;
   else if (count('paused'))
     note = 'Paused for the usage limit · the agent says "continue" to each a minute after it resets';
+  else if (b !== batch()) note = 'Continued in T3 · results follow in the thread';
   else note = `Up to ${config.reviewSlots()} run at a time · questions and results follow in the thread`;
   return [[head, ...bits].join(' · '), md, note];
 }
@@ -1210,9 +1212,9 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
 let showing: Promise<void> = Promise.resolve();
 
 // Post the batch card, or edit it in place (edits don't notify); one at a time, so a card is posted once.
-async function show(): Promise<void> {
+async function show(of: ReviewBatch | null = batch()): Promise<void> {
   const next = showing.then(async () => {
-    const b = batch();
+    const b = of;
     if (!b?.prs?.length) return;
     const [text, md, note] = cardOf(b);
     if (b.card) await chat.update(b.channel ?? '', b.card, text, { md, note });
@@ -1265,18 +1267,20 @@ async function finish(
       await tellAsker(e, a);
     }
   }
-  const b = batch();
+  const b = batchOf(e);
   let where = thread;
   if (where === null && b) {
-    await show();
-    where = (b.prs ?? []).length > 1 ? [b.channel ?? '', threadOf(b)] : null;
+    await show(b);
+    // a live batch of one says it in its done message; an ended batch's wrap-up is already out
+    if ((b.prs ?? []).length > 1 || b !== batch()) where = [b.channel ?? '', threadOf(b)];
   }
   if (where && verdict !== 'asked') {
     // a question is its own message
-    const done = run().filter((x) => verdictOf(x)).length;
+    const prs = b?.prs ?? [];
+    const done = prs.filter((x) => verdictOf(x)).length;
     await chat.post(where[0], where[1], `${e.id}: ${VERDICTS[verdict as Verdict][1].toLowerCase()}`, {
       md: doneMd(e),
-      note: run().includes(e) ? `${done} of ${run().length} reviews done` : null,
+      note: prs.length > 1 ? `${done} of ${prs.length} reviews done` : null,
     });
   }
   save();
@@ -1358,7 +1362,8 @@ function rerunEnded(task: Task, _outcome: Outcome, _completed: boolean): void {
   const k = keyOf(task);
   state.review_reruns ??= [];
   const reruns = state.review_reruns;
-  const followed = new Set([...run().filter((e) => !verdictOf(e)), ...reruns].map((e) => e.task));
+  const open = [batch(), ...endedBatches()].flatMap((b) => (b?.prs ?? []).filter((e) => !verdictOf(e)));
+  const followed = new Set([...open, ...reruns].map((e) => e.task));
   if (r.id && !r.published && !followed.has(k))
     reruns.push({ id: r.id, url: r.url ?? '', title: r.title ?? '', task: k });
 }
@@ -1400,14 +1405,48 @@ async function finishPublished(e: ReviewEntry, t: Task): Promise<void> {
 async function settle(): Promise<void> {
   const b = batch();
   if (!b) return;
+  if (await followBatch(b)) await show(b);
+  const prs = b.prs ?? [];
+  if (prs.some((e) => REVIEW.is(e.state, 'paused')) && !b.limit_told) {
+    b.limit_told = true;
+    const reset = resetOf(prs);
+    const when = reset ? `at ${say(reset, 'near')}` : 'when the limit resets';
+    await chat.post(b.channel ?? '', threadOf(b), 'Paused for the usage limit', {
+      md: `:double_vertical_bar: Paused for the usage limit; reviews resume ${when}.`,
+    });
+    save();
+  }
+  if (batch() === b && finished(b)) await jobs.enqueue(batchJob, { first: batchIdOf(b) }, { jobId: batchIdOf(b) });
+}
+
+// A failed or stopped review whose chat runs again (the owner continued it in T3): the card shows it reviewing and its
+// thread hears it is back on.
+async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
+  const was = REVIEW.of(e.state);
+  e.state = REVIEW.to(e.state, 'reviewing');
+  delete e.detail;
+  delete e.link;
+  delete e.ended;
+  if (was === 'asked') return; // the owner answered its question: the run goes on as before
+  const [repo = '', number = ''] = (e.id ?? '').split('#');
+  const pr = `[${e.id}](${e.url || `https://github.com/${repo}/pull/${number}`})`;
+  await chat.post(b.channel ?? '', threadOf(b), `Back on it: ${e.id}`, {
+    md: `:mag: **Back on it:** ${pr}${e.title ? ` ${clip(e.title, 60)}` : ''} runs again`,
+  });
+  for (const a of askers(e)) await statusLine(e, a);
+  log.info('review runs again:', e.id);
+  COMP.event('started', `Back on the review of ${e.id}`, { task: e.task ?? '', detail: 'it runs again in T3' });
+  save();
+}
+
+// Follow batch b's reviews: reopen the ones that run again, keep the running ones' states current, and end the ones
+// whose chat stopped; true when the card changed.
+async function followBatch(b: ReviewBatch): Promise<boolean> {
   let changed = false;
   for (const e of b.prs ?? []) {
     const t = state.tasks[e.task ?? ''];
     if (REVIEW.is(e.state, 'asked', 'failed', 'stopped') && t && machine.running(t)) {
-      // it runs again
-      e.state = REVIEW.to(e.state, 'reviewing');
-      delete e.detail;
-      delete e.link;
+      await reopen(b, e);
       changed = true;
     }
     const stopped = REVIEW.is(e.state, 'stopped');
@@ -1435,18 +1474,76 @@ async function settle(): Promise<void> {
     if (t && (await remind(e, t))) continue;
     await finish(e, ...ended(t, Boolean(e.nudged)));
   }
-  if (changed) await show();
-  const prs = b.prs ?? [];
-  if (prs.some((e) => REVIEW.is(e.state, 'paused')) && !b.limit_told) {
-    b.limit_told = true;
-    const reset = resetOf(prs);
-    const when = reset ? `at ${say(reset, 'near')}` : 'when the limit resets';
-    await chat.post(b.channel ?? '', threadOf(b), 'Paused for the usage limit', {
-      md: `:double_vertical_bar: Paused for the usage limit; reviews resume ${when}.`,
-    });
-    save();
+  return changed;
+}
+
+// --- reviews that run again after their batch ended -------------------------------------------------------------
+
+export const ENDED_KEPT = 3 * 86400; // seconds an ended batch is kept (tasks.FOLLOW_FOR: a chat is followed that long)
+
+function endedBatches(): ReviewBatch[] {
+  return state.review_ended ?? [];
+}
+
+function endedAt(b: ReviewBatch): number {
+  return Math.max(0, ...(b.prs ?? []).map((e) => e.ended ?? 0));
+}
+
+// Keep ended batch b, its card and entries, for reviews continued in T3; batches older than ENDED_KEPT go.
+function keepEnded(b: ReviewBatch): void {
+  const at = now();
+  const kept = endedBatches().filter((x) => x.card !== b.card && at - endedAt(x) < ENDED_KEPT);
+  state.review_ended = [...kept, b];
+}
+
+// The batch entry e is in: the live batch, or one that ended.
+function batchOf(e: ReviewEntry): ReviewBatch | null {
+  const b = batch();
+  if (b?.prs?.includes(e)) return b;
+  return endedBatches().find((x) => x.prs?.includes(e)) ?? null;
+}
+
+// The newest entry of review task k, in the live batch or one that ended.
+function entryOfTask(k: string): ReviewEntry | null {
+  for (const b of [batch(), ...endedBatches().toReversed()]) {
+    const e = b?.prs?.findLast((x) => x.task === k);
+    if (e) return e;
   }
-  if (batch() === b && finished(b)) await jobs.enqueue(batchJob, { first: batchIdOf(b) }, { jobId: batchIdOf(b) });
+  return null;
+}
+
+// A batch that ended before ended batches were kept, rebuilt from its review tasks (they share its card's thread and
+// message), so a review continued in T3 still updates the card that said it failed; null for a review without one.
+function recoverBatch(k: string, t: Task): ReviewBatch | null {
+  const card = t.trigger_ts;
+  if (!card || !t.thread_ts) return null;
+  const tasks = Object.entries(state.tasks).filter(
+    ([, x]) => reviewOf(x).id && x.channel === t.channel && x.thread_ts === t.thread_ts && x.trigger_ts === card,
+  );
+  if (!tasks.some(([key]) => key === k)) return null;
+  const prs = tasks
+    .sort(([, x], [, y]) => x.start.localeCompare(y.start))
+    .map(([key, x]): ReviewEntry => {
+      const r = reviewOf(x);
+      const [verdict, detail] = r.published ? [verdictFrom(r.counts ?? NO_COUNTS), r.summary ?? ''] : ended(x);
+      return { id: r.id, url: r.url, title: r.title, task: key, state: verdict, detail, link: r.url, ended: now() };
+    });
+  const b: ReviewBatch = { channel: t.channel, thread: t.thread_ts === card ? null : t.thread_ts, card, prs };
+  keepEnded(b);
+  log.info('rebuilt an ended review batch for', reviewOf(t).id);
+  return b;
+}
+
+// Reviews of ended batches whose chat runs again: each reopens on its batch's card and is followed to its end like a
+// live one (published as usual, the card edited, the result in the thread).
+async function followEnded(): Promise<void> {
+  const live = new Set((batch()?.prs ?? []).map((e) => e.task));
+  for (const [k, t] of Object.entries(state.tasks)) {
+    if (!reviewOf(t).id || live.has(k) || !machine.running(t) || entryOfTask(k)) continue;
+    if ((state.review_reruns ?? []).some((e) => e.task === k)) continue; // followed as a re-run from its thread
+    recoverBatch(k, t);
+  }
+  for (const b of endedBatches()) if (await followBatch(b)) await show(b);
 }
 
 // The batch's one notifying end: top level in the DM for the hub, in the asking thread for a chat.
@@ -1645,15 +1742,15 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const k = keyOf(task);
   Object.assign(r, { published: head, summary, url: link, counts, detail });
   task.closed = note;
-  const e = run().findLast((x) => x.task === k) ?? null;
+  const e = entryOfTask(k);
+  const rerun = rerunOf(k); // a re-run from the thread after its batch ended: closed here either way
   const asked = new Set(askers(e ?? {}).map((x) => x.user));
   if (e) {
     e.counts = counts;
     await finish(e, verdict, said, link);
   } else {
-    // a re-run from the thread after its batch ended
-    const rerun = rerunOf(k) ?? { id: r.id ?? '', url: r.url ?? '', title: r.title ?? '', task: k };
-    await finish(rerun, verdict, said, link, [ch, tts]);
+    const own = rerun ?? { id: r.id ?? '', url: r.url ?? '', title: r.title ?? '', task: k };
+    await finish(own, verdict, said, link, [ch, tts]);
   }
   COMP.event('sent', `Review of ${r.id}: ${summary}`, { task: k, to: r.id ?? '', ok: !problems.length });
   await tellAuthor(r, verdict, link, asked);

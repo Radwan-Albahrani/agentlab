@@ -471,6 +471,7 @@ export const State = z.strictObject({
   refused: z.array(z.string()),
   inbox: z.record(z.string(), Ask).optional(),
   review_batch: ReviewBatch.nullable().optional(),
+  review_ended: z.array(ReviewBatch).optional(), // batches that ended lately: a review continued in T3 updates its card
   review_reruns: z.array(ReviewEntry).optional(),
   review_stacks: z.array(ReviewStack).optional(),
   pulls: z.array(OpenPullZ).optional(),

@@ -53,6 +53,7 @@ beforeEach(async () => {
     'github_repos',
     'pulls',
     'review_batch',
+    'review_ended',
     'review_reruns',
     'review_stacks',
   ] as const) {
@@ -979,6 +980,49 @@ describe('reminders', () => {
     expect(state.review_reruns).toEqual([]);
     expect(messages().at(-1)?.['text']).toBe(`${REPO}#5922: approved`);
   });
+
+  // A review whose T3 run failed, its batch over and its card saying so, that the owner then continued in T3.
+  async function continuedInT3(rebuilt: boolean): Promise<[Task, string]> {
+    const task = await started();
+    const card = cardTs();
+    task.latest = 'Failed to authenticate.';
+    ended(task, 'failed');
+    await poll();
+    expect(state.review_batch).toBeUndefined();
+    expect(cardNow(card)).toContain(':x:');
+    if (rebuilt) delete state.review_ended; // its batch ended before ended batches were kept
+    machine.beginTurn(task, 't3', 't3'); // tasks.resumeIfRunning: its chat runs again
+    await poll();
+    return [task, card];
+  }
+
+  for (const rebuilt of [false, true]) {
+    test(`a failed review continued in T3 is back on its card and posts as usual${rebuilt ? ' (batch rebuilt)' : ''}`, async () => {
+      t3QuietSends();
+      const [task, card] = await continuedInT3(rebuilt);
+      const back = messages().filter((m) => m['text'] === `Back on it: ${REPO}#5922`);
+      expect(back).toHaveLength(1);
+      expect(threadOf(back[0])).toBe(task.thread_ts);
+      expect(cardNow(card)).toContain(':arrows_counterclockwise:');
+      expect(cardNow(card)).not.toContain(':x:');
+      await poll();
+      expect(messages().filter((m) => m['text'] === `Back on it: ${REPO}#5922`)).toHaveLength(1); // said once
+      leadChat(false);
+      await finish(task, CLEAN);
+      await idleTick(task);
+      await poll();
+      expect(machine.running(task)).toBe(false);
+      const last = messages().at(-1);
+      expect(last?.['text']).toBe(`${REPO}#5922: approved`);
+      expect(threadOf(last)).toBe(task.thread_ts);
+      expect(cardNow(card)).toContain(':white_check_mark:');
+      expect(cardNow(card)).toContain('Reviewed 1 pull request');
+      expect(gh.calls.filter((c) => c[0] === 'POST').map((c) => c[1])).toContain(
+        `/repos/${REPO}/issues/5922/reactions`,
+      );
+      expect(state.review_reruns).toEqual([]);
+    });
+  }
 
   test('a review that ends without posting is reminded once and then posts as usual', async () => {
     const sent = t3QuietSends();
