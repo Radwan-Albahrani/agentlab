@@ -8,7 +8,7 @@ import { links, requestHost } from '../src/cluster.ts';
 import { agentState, containerNames, domainOf } from '../src/domains.ts';
 import { secretNeeds } from '../src/needs.ts';
 import { askedIn, companionPage, health, outcome } from '../src/screens/companion.ts';
-import { activity, agent, agentNow, agents, changes, nav, now, overview, search } from '../src/screens/home.ts';
+import { activity, agent, agents, changes, nav, now, overview, search } from '../src/screens/home.ts';
 import {
   biggest,
   cleanup,
@@ -160,68 +160,19 @@ describe('home', () => {
     }
   });
 
-  test('Now counts chats without saying what they are', async () => {
-    const listed = ((await now(local())) as { agents: Json[] }).agents;
+  test('Now counts chats without saying what they are', () => {
+    const listed = (now(local()) as { agents: Json[] }).agents;
     const admin = listed.find((a) => a['name'] === 'admin') ?? {};
     // one owner chat (its two subagents fold into it) and one background review
     const counts = Object.fromEntries(['running', 'background', 'waiting', 'done', 'failed'].map((k) => [k, admin[k]]));
     expect(counts).toEqual({ running: 1, background: 1, waiting: 1, done: 2, failed: 1 });
-    expect(JSON.stringify(await now(local()))).not.toContain('Migrate billing');
+    expect(JSON.stringify(now(local()))).not.toContain('Migrate billing');
   });
 
-  test("Now shows only the viewer's own agents, even to an admin", async () => {
+  test("Now shows only the viewer's own agents, even to an admin", () => {
     const v = as('admin@example.com');
     expect(v.ctx.viewer.admin).toBe(true);
-    expect(((await now(v)) as { agents: Json[] }).agents.map((a) => a['name'])).toEqual(['admin']);
-  });
-
-  test('Now carries each own agent’s Docket runs as Docket gives them for the viewer', async () => {
-    const run = {
-      identifier: 'ENG-42',
-      title: 'Rate-limit the API',
-      stage: 'working' as const,
-      note: 'Running the tests',
-    };
-    t.up.docketWork['sara@example.com'] = [
-      { agent: 'sara', runs: [{ ...run, pr: false, ask: null, started: 1 }], done: [], failed: [] },
-    ];
-    const listed = ((await now(as('sara@example.com'))) as { agents: { name: string; docket: Json }[] }).agents;
-    expect(listed.find((a) => a.name === 'sara')?.docket).toMatchObject({ runs: [run], done: [], failed: [] });
-    expect(listed.find((a) => a.name === 'lab')?.docket).toEqual({ runs: [], done: [], failed: [] });
-    expect(t.up.docketAsked.at(-1)?.headers['x-agentlab-user']).toBeUndefined(); // the typed call, not a forward
-  });
-
-  test('the Agents panel tells its owner what waits on them and what runs, by name', async () => {
-    const panel = (await agentNow(local(), 'admin')) as {
-      working: { title: string; background: boolean; link: string }[];
-      asking: { title: string; kind: string; link: string }[];
-      companions: { name: string; state: string }[];
-      waiting: Json[];
-      live: Json;
-    };
-    expect(panel.working.map((c) => [c.title, c.background])).toEqual([
-      ['Migrate billing to the new API', false],
-      ['Review app#11: refactor(general)', true],
-    ]);
-    expect(panel.asking.map((c) => [c.title, c.kind])).toEqual([['Which region should staging use?', 'question']]);
-    expect(panel.asking[0]?.link).toBeTruthy(); // the chat page until the T3 app is paired
-    expect(panel.companions.map((c) => c.name)).toEqual(['scout']);
-    expect(panel.live).toMatchObject({ running: 1, waiting: 1 });
-  });
-
-  test('the Agents panel keeps what chats are about to itself while Display hides it', async () => {
-    const v = local();
-    const presenting = { ...v, ctx: { ...v.ctx, display: { presenting: true, items: { 'overview.now': 'hide' } } } };
-    const panel = (await agentNow(presenting, 'admin')) as { working: Json[]; asking: Json[] };
-    expect(panel.working.map((c) => c['title'])).toEqual(['', '']);
-    expect(panel.asking.map((c) => [c['title'], c['text']])).toEqual([['', '']]);
-    expect(JSON.stringify(panel)).not.toContain('Migrate billing');
-  });
-
-  test('an admin is refused another person’s Agents panel; the owner gets it', async () => {
-    expect((await get(t, '/api/agents/sara/now', ADMIN)).status).toBe(403);
-    expect((await get(t, '/api/agents/sara/now', SARA)).status).toBe(200);
-    expect((await get(t, '/api/agents/admin/now', SARA)).status).toBe(403);
+    expect((now(v) as { agents: Json[] }).agents.map((a) => a['name'])).toEqual(['admin']);
   });
 
   test('search finds cases, people and pull requests of your own companions', () => {
@@ -540,7 +491,7 @@ describe('agents', () => {
     writeFileSync(join(t.hub.t3.userdata('admin'), 'environment-id'), 'env-1');
     const card = ((await agents(local())) as { agents: { links: { chat: string } }[] }).agents[0];
     expect(card?.links.chat).toStartWith('t3code://threads/env-1/');
-    expect(((await now(local())) as { agents: { chat: string }[] }).agents[0]?.chat ?? '').toStartWith(
+    expect((now(local()) as { agents: { chat: string }[] }).agents[0]?.chat ?? '').toStartWith(
       't3code://threads/env-1/',
     );
   });

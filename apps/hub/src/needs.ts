@@ -578,14 +578,6 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     .sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone]);
 }
 
-// What these companions need of the viewer (their part of `needs`), most urgent first.
-export function companionItems(ctx: Ctx, comps: Companion[]): NeedItem[] {
-  return [...companionNeeds(ctx, comps)]
-    .filter(([about]) => shown(ctx, about))
-    .map(([, i]) => i)
-    .sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone]);
-}
-
 // The one "needs you" number (menu, phone title, Overview headline): companion tasks and requests waiting on the owner,
 // T3 chats asking them, companions down, disks filling and Docket issues waiting on them: the counted items `needs`
 // lists, from the cheap sources only.

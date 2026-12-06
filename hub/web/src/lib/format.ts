@@ -3,7 +3,6 @@ const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-di
 const DAY_TIME = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const MONTH_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-const LONG_WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
 const DATE_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const at = (t: number) => new Date(t * 1000);
@@ -86,10 +85,6 @@ export function upcoming(t: number, now = Date.now() / 1000): string {
 /** "Thu, Oct 28" in the reader's locale. */
 export const dateLabel = (t: number) =>
   new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-
-/** "Tuesday" and "Dec 1" of a time, in the reader's locale. */
-export const weekdayOf = (t: number) => LONG_WEEKDAY.format(at(t));
-export const monthDayOf = (t: number) => MONTH_DAY.format(at(t));
 
 /** A day without a time (YYYY-MM-DD, a due date) as "Dec 5" in the reader's locale. */
 export function dayMonth(day: string): string {
