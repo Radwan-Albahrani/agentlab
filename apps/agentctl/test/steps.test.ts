@@ -1,11 +1,13 @@
 // agentctl update's quiet output: a line per step, the details in a log, warnings and failures always in full.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Cluster } from '../src/config.ts';
+import { hubUrls } from '@agentlab/cluster';
+import * as deps from '../src/deps.ts';
 import * as health from '../src/health.ts';
 import { line, Steps, verbose, WIDTH, type Sink } from '../src/steps.ts';
 import * as update from '../src/update.ts';
 import { OUT, say, warn } from '../src/util.ts';
-import { quiet, resolve } from './helpers.ts';
+import { BASE, quiet, resolve } from './helpers.ts';
 
 function sink(tty = false): Sink & { text: () => string } {
   const out: string[] = [];
@@ -129,5 +131,24 @@ describe('Lines', () => {
       }),
     ).toBe('1 agent asked, 1 merged');
     expect(update.templatesLine({ leafy: { ...r, result: 'up-to-date' } })).toBe('');
+  });
+});
+
+describe('Next', () => {
+  test('nothing when all is well; else each thing left with its command or link', () => {
+    const cfg: Cluster = resolve(`${BASE}\n[[companions]]\nname = "pepper"\nagent = "sara"\n`);
+    spyOn(deps, 'read').mockReturnValue({ checked_at: 1, upgraded: 0, held: [] });
+    expect(update.nextSteps(cfg, { result: 'ok', agents_deferred: [] })).toEqual([]);
+    const r = { template_from: 'a', template_to: 'b', detail: '' };
+    const next = update.nextSteps(cfg, {
+      result: 'deferred',
+      agents_deferred: ['omar'],
+      companion_templates: { pepper: { ...r, result: 'conflict', asked_agent: 'b' } },
+    });
+    expect(next.map((n) => n.run)).toEqual([`${hubUrls(cfg).url}/companions/pepper`, 'agentctl update --resume']);
+    expect(next[0]?.what).toBe('sara was asked to merge its new template for pepper: check it went in');
+    expect(update.nextSteps(cfg, { result: 'held', release: 'abc-none' }).map((n) => n.run)).toEqual([
+      'agentctl update --force',
+    ]);
   });
 });

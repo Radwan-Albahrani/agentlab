@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SafeFolder } from './safe.ts';
+import { MAX_DEPTH, SafeFolder } from './safe.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'safe-'));
 const me = process.getuid?.() ?? 0;
@@ -147,4 +147,17 @@ test('copyFrom replaces a planted link instead of writing through it', () => {
   expect(readFileSync(join(h, 'secret'), 'utf8')).toBe('keep');
   expect(lstatSync(join(h, 'box', 'state.sqlite')).isFile()).toBe(true);
   expect(readFileSync(join(h, 'box', 'state.sqlite'), 'utf8')).toBe('restored');
+});
+
+test('walks stop at MAX_DEPTH: a deep tree is removed down to there, without running out of folders', () => {
+  const h = home();
+  let deep = join(h, 'box', 'tree');
+  for (let i = 0; i < MAX_DEPTH + 5; i++) deep = join(deep, 'd');
+  mkdirSync(deep, { recursive: true });
+  writeFileSync(join(h, 'box', 'tree', 'top'), 'x'.repeat(5000));
+  using f = new SafeFolder(h, 'box');
+  expect(f.removeTree('tree')).toBeGreaterThan(0);
+  expect(existsSync(join(h, 'box', 'tree', 'top'))).toBe(false);
+  expect(existsSync(join(h, 'box', 'tree', 'd'))).toBe(true); // what lies past the limit is left
+  expect(f.chownTree(me)).toBe(MAX_DEPTH);
 });

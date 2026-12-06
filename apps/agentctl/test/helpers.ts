@@ -96,6 +96,7 @@ export function quiet(): void {
   OUT.quiet = false;
   OUT.log = [];
   OUT.pause = writeNow;
+  OUT.warnLine = null;
   OUT.messages = [];
   OUT.warnings = [];
   OUT.changes = [];
