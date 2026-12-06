@@ -902,7 +902,6 @@ describe('with a companion', () => {
   test('one it picked up is waited for past the pickup window, up to the answer cap', async () => {
     const w = world();
     w.bot = true;
-    w.deps.pickupS = 0.05;
     await toReview(w);
     const step = w.next();
     await until(
@@ -910,6 +909,7 @@ describe('with a companion', () => {
       (rows) => rows.length === 1,
     );
     w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    w.deps.pickupS = 0.05; // the window closes only once it is taken, however slow the machine
     await Bun.sleep(150);
     expect(w.started).toHaveLength(1); // no review chat of its own
     expect(w.deps.db.select().from(handovers).all()).toMatchObject([{ state: 'taken' }]);
