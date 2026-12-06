@@ -3,7 +3,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import type { Summary } from '@agentlab/contracts/accounts';
+import type { Queue } from 'bullmq';
 import { browserUp } from './callback.ts';
+import { health } from './codeindex-job.ts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
@@ -100,7 +102,7 @@ export function toolsHeld(ctx: Ctx): Summary['toolsHeld'] {
   return out.sort((a, b) => b.at - a.at);
 }
 
-export async function summary(ctx: Ctx, signIns: signin.SignIns): Promise<Summary> {
+export async function summary(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Queue): Promise<Summary> {
   const accounts: Summary['accounts'] = {};
   for (const flow of Object.keys(signin.FLOWS)) {
     const s = await signIns.status(flow);
@@ -120,5 +122,6 @@ export async function summary(ctx: Ctx, signIns: signin.SignIns): Promise<Summar
     browserUp: await browserUp(),
     t3Update: t3Update(ctx),
     toolsHeld: toolsHeld(ctx),
+    codeIndex: await health(ctx, indexQueue),
   };
 }

@@ -307,6 +307,55 @@ describe('the watch machine', () => {
     expect(() => moveWatch(at('armed', { merged: true }), { type: 'closed' })).toThrow();
   });
 
+  // Every running state held by every hold, with the step it ran ending before or after the owner resolves the hold:
+  // the watch always gets to done (no dead end where a triage or fix that ended while held is lost).
+  const RUNNING: [WatchState, Partial<WatchContext>, WatchEvent | null][] = [
+    ['mapping', {}, null],
+    ['validating', {}, null],
+    ['armed', {}, null],
+    ['waiting_release', { merged: true }, null],
+    ['watching', RELEASED, null],
+    ['hit', RELEASED, { type: 'triaged', verdict: 'ours' }],
+    ['hit', RELEASED, { type: 'triaged', verdict: 'noise' }],
+    ['fixing', RELEASED, { type: 'fix_over' }],
+    ['paused_rollback', { ...RELEASED, rollbackAt: T0 + 60 }, null],
+  ];
+  const HELD: WatchEvent[] = [
+    { type: 'signin_lost', server: 'logs', detail: 'refused' },
+    { type: 'not_connected', server: 'logs', detail: 'gone' },
+    { type: 'failed', detail: 'a bug' },
+  ];
+  // what the rest of the way sends, each when the state takes it
+  const ONWARD: WatchEvent[] = [
+    { type: 'mapped' },
+    { type: 'validated', confirm: false },
+    { type: 'merged', sha: 'abc' },
+    { type: 'released', at: T0 },
+    { type: 'triaged', verdict: 'noise' },
+    { type: 'fix_over' },
+    { type: 'redeployed' },
+    { type: 'window_over', at: ENDS },
+  ];
+  const onward = (s: ReturnType<typeof at>) => ONWARD.reduce((x, e) => (x.can(e) ? moveWatch(x, e) : x), s);
+  for (const [state, ctx, step] of RUNNING)
+    for (const hold of HELD)
+      for (const when of step ? (['while held', 'after'] as const) : (['after'] as const))
+        test(`${state} held by ${hold.type}${step ? `, its ${step.type} ending ${when}` : ''}: it gets to done`, () => {
+          let s = moveWatch(at(state, ctx), hold);
+          expect(watchState(s)).toBe('needs_you');
+          if (step && when === 'while held') s = moveWatch(s, step);
+          s = moveWatch(s, hold.type === 'failed' ? { type: 'retry' } : { type: 'signed_in' });
+          if (step && when === 'after') s = moveWatch(s, step);
+          expect(watchState(onward(s))).toBe('done');
+        });
+
+  test('a triage of ours that ended while held goes on to the fix once the hold is resolved', () => {
+    let s = moveWatch(at('hit', RELEASED), { type: 'signin_lost', server: 'logs', detail: '' });
+    s = moveWatch(s, { type: 'triaged', verdict: 'ours' });
+    expect([s.context.resumeTo, s.context.fixes]).toEqual(['fixing', 1]);
+    expect(watchState(moveWatch(s, { type: 'signed_in' }))).toBe('fixing');
+  });
+
   test('a snapshot saved as state and context comes back the same', () => {
     const s = run([{ type: 'mapped' }, { type: 'validated', confirm: false }, { type: 'released', at: T0 }]);
     const kept = JSON.parse(JSON.stringify({ state: watchState(s), context: s.context })) as {

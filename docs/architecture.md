@@ -460,9 +460,12 @@ something new rises. It ends with a verdict: verified, partly verified, or didn'
   `watch_signins`), restored on start. The hub and the notices read them; nothing derives a state.
 - **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
   before the merge, 2 after it, 5 once released), baseline, tick (every 5 min in the first hour, then 15; none before
-  the baseline is in, none past the window), wake, fix, merge (held 6 s for the owner's Undo), investigate, end, and a
-  sign-in check ahead of each OAuth token's expiry. A job out of tries frees the watch, never strands it. At most 5
-  watches run at once.
+  the baseline is in, none past the window), wake, fix, merge (held 6 s for the owner's Undo), end, and a sign-in
+  check ahead of each OAuth token's expiry. A job out of tries frees the watch, never strands it, and a hold on the
+  owner (a sign-in, say) keeps what happens meanwhile and runs a cut-short step again after it. At most 5 watches run
+  at once. The looks into claims (investigate) run on their own queue `watch-look`, one at a time, so they never hold
+  a tick, a release poll or a merge; a step never sends to the watch's chat while it runs (it waits a minute and tries
+  again), and the owner's Stop ends the steps waiting on it and its fixes.
 - **Claims** come from the PR's title, description, linked issues and diff: a performance claim (a p50/p95 drops by
   its percentage, with enough samples, an hour in), a feature (its path is used and no errors show on it), a fix (its
   error falls to near zero against before), or one nothing connected can show, said plainly. Each has monitors with a
@@ -471,18 +474,28 @@ something new rises. It ends with a verdict: verified, partly verified, or didn'
   clear one.
 - **Monitors are calls of the agent's own connectors**: `{server, tool, args, read, rule, claim, role}`, run from code
   through the same mcp-remote sign-in the chats use (`mcp.ts`), never a separate API token. Code calls a tool only
-  when its MCP annotations mark it read-only (and not destructive), or the owner approved that server and tool on the
-  watch's confirm; a tool marked destructive is always refused, and nothing runs, dry runs included, before approval.
+  when its MCP annotations mark it read-only (and not destructive), or the owner allowed that exact call on the
+  watch's confirm; a tool marked destructive is always refused, and nothing runs, dry runs included, before that.
+  Ticks and the baseline read the marks again and turn off a monitor whose tool is no longer read-only.
   At arm time each is checked: the tool exists, the arguments fit its input schema, a monitor compared with the usual
   has an absolute window, a dry run answers and `read` (a declarative extractor over JSON or a CSV table) yields a
   number. The usual is read hour by hour (the same hours of day yesterday and a week earlier); before it is in only
   absolute rules fire. A connector whose sign-in fails pauses the watch with a "sign in again" notice; nothing able to
   see production asks the owner once how they check it.
-- **Release** is a signal the owner approved on a watch's confirm ("I'll know it's live when …"; remembered per
-  repository in `~/.config/agent/watch.json`, an internal cache): a GitHub deployment, a workflow run, a release, a tag
-  (newest by commit date), or a connected tool's deploys (the same tool rule as monitors), counted when its commit
-  contains the PR's merge commit. It is not polled until approved. A newer deploy without it is a rollback and pauses
-  the watch; GitHub not answering the compare is no rollback.
+- **The call is the approval**: a watch the owner (or someone with access, through a companion) starts arms with no
+  confirm when its plan calls only tools marked read-only and GitHub. A tool that isn't is called only after the owner
+  allows that exact call (repository, server, tool, a hash of its arguments), shown with its arguments.
+- **Signed approvals**: confirm, merge and undo carry the owner's Ed25519 approval (`@agentlab/contracts/approval`),
+  one use, for that act, 10 minutes, signed by the hub or by the person's channels service for the owner's own button
+  press; the network address proves nothing. `apply` keeps the private keys in the hub's secrets
+  (`secrets/approvals/hub.key`) and the channels keys (`approval.key`), and gives each agent only the public keys,
+  read-only (`<data>/approvers/<id>` at `/etc/agentlab-approvers`), so nothing in the agent, its chats or its
+  companions can sign one.
+- **Release** is a signal from the watch's plan ("I'll know it's live when …"; kept per repository in
+  `~/.config/agent/watch.json`, an internal cache): a GitHub deployment, a workflow run, a release, a tag (newest by
+  commit date), or a connected tool's deploys (the same tool rule as monitors), counted from the oldest deploy whose
+  commit contains the PR's merge commit. It is not polled while the plan waits for the owner. A newer deploy without
+  it is a rollback and pauses the watch; GitHub not answering the compare is no rollback.
 - **The fix** is one draft PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
   `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
   started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
@@ -494,9 +507,9 @@ something new rises. It ends with a verdict: verified, partly verified, or didn'
   companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
   for, and `act` for the owner's buttons only, on its own watches).
 - **The hub** passes the owner's calls on (`/api/agents/<id>/watches`, `…/start`, `…/act`, the owner's only, the
-  hub naming them as the actor) and shows each watch as a card on the agent page (PR watches), titled by the PR: its
+  hub naming them as the actor and signing their Allow, Merge and Undo with its approval key) and shows each watch as a card on the agent page (PR watches), titled by the PR: its
   way to production as a track (open with its review and checks, merged, in production, checking, the verdict), what
-  it needs (approve its plan or change it, sign in, connect, say how production is checked, retry), each claim before
+  it needs (allow a call that isn't read-only, shown with its arguments, sign in, connect, say how production is checked, retry), each claim before
   → after with its evidence, what broke against before the release, the fix with Merge and Undo, and each monitor's
   last ticks against its usual. What a watch asks of the owner is in Needs you. A pull request's menu on a companion's
   Pull requests page starts one ("Watch to production").

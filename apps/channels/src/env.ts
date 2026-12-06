@@ -11,6 +11,7 @@ export interface Env {
   keys: string; // control.key, and companions/<name>.key for each companion that may attach
   queueKey: string; // the password of the service's own Valkey user on the person's channels queue
   config: string; // the person's channels as agentctl renders them (config.ts)
+  approvalKey: string; // its Ed25519 private key for the person's own presses of a watch's buttons
 }
 
 export function readEnv(env: Record<string, string | undefined> = process.env): Env {
@@ -21,6 +22,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     keys: env['CHANNELS_KEYS'] ?? '/keys',
     queueKey: env['CHANNELS_QUEUE_KEY'] ?? '/keys/queue/channels.key',
     config: env['CHANNELS_CONFIG'] ?? '/config/channels.json',
+    approvalKey: env['CHANNELS_APPROVAL_KEY'] ?? '/keys/approval.key',
   };
 }
 

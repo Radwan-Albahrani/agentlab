@@ -79,6 +79,13 @@ export function keysDir(cfg: Cluster, who: string): string {
   return `${cfg.data}/secrets/channels-keys/${who}`;
 }
 
+// The service's private key for the person's own button presses on a watch (approvals): only it reads it.
+export const APPROVAL_KEY = 'approval.key';
+
+export function approvalKey(cfg: Cluster, who: string): string {
+  return `${keysDir(cfg, who)}/${APPROVAL_KEY}`;
+}
+
 export function companionKey(cfg: Cluster, who: string, companion: string): string {
   return `${keysDir(cfg, who)}/companions/${companion}.key`;
 }
@@ -227,6 +234,7 @@ export function stack(cfg: Cluster, who: string): Doc {
       CHANNELS_SECRETS: '/secrets',
       CHANNELS_KEYS: '/keys',
       CHANNELS_QUEUE_KEY: `/keys/queue/${SERVICE_QUEUE_USER}.key`,
+      CHANNELS_APPROVAL_KEY: `/keys/${APPROVAL_KEY}`,
       CHANNELS_CONFIG: '/config/channels.json',
       AGENTLAB_QUEUE: compose.QUEUE_SOCKET,
       TZ: cfg.timezone,

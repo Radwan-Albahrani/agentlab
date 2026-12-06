@@ -6,6 +6,7 @@ import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import {
   accounts,
   KEY_HEADER as ACCOUNTS_KEY_HEADER,
+  type CodeIndexHealth,
   type Flow,
   type Nudge,
   type Page,
@@ -28,6 +29,11 @@ import { watchOwner, type WatchView } from '@agentlab/contracts/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 import { fakeWatches } from './watches.ts';
+
+// a code index paused by a missing program, in the Accounts app's words
+const MISSING = 'The code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp';
+const FIX =
+  'agentctl update on the host reinstalls it, or agentctl doctor says what is wrong; indexing then starts again on its own.';
 
 export const AGENT_URL = 'http://agents/{id}';
 export const HOST_URL = 'http://host';
@@ -284,6 +290,35 @@ export class Upstream {
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
       toolsHeld: [],
+      codeIndex: this.codeIndex[agent] ?? null,
+    };
+  }
+
+  // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
+  codeIndex: Record<string, CodeIndexHealth> = {};
+
+  // admin: its program missing, so indexing is paused; lab and sara: one project ran out of memory each
+  codeIndexTrouble(): void {
+    const base = { on: true, projects: 3, building: 0, queued: 0 };
+    const oom: CodeIndexHealth = {
+      ...base,
+      version: '0.12.1',
+      indexed: 2,
+      notIndexed: 1,
+      paused: null,
+      attention: { title: '1 project not indexed', detail: 'Open Sign-ins to see which and why' },
+    };
+    this.codeIndex = {
+      admin: {
+        ...base,
+        version: null,
+        indexed: 0,
+        notIndexed: 0,
+        paused: 'the code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp',
+        attention: { title: 'code index paused', detail: 'the code index is missing; agentctl update reinstalls it' },
+      },
+      lab: oom,
+      sara: oom,
     };
   }
 
@@ -349,13 +384,15 @@ export class Upstream {
       env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
       browserUp: agent === 'admin',
       codeMode: false,
-      codeIndex: {
-        on: true,
-        detail: agent === 'admin' ? 'Indexing agentlab · 40%' : '2 projects indexed',
-        notIndexed:
-          agent === 'admin' ? [] : [{ name: 'django', why: 'Ran out of memory while indexing; tries again tonight' }],
-        ...(agent === 'admin' ? {} : { updated: Date.now() / 1000 - 240 }),
-      },
+      codeIndex:
+        agent === 'admin'
+          ? { on: true, detail: 'Indexing is paused', paused: `${MISSING}. ${FIX}`, notIndexed: [] }
+          : {
+              on: true,
+              detail: '2 projects indexed',
+              notIndexed: [{ name: 'django', why: 'Ran out of memory while indexing; tries again tonight' }],
+              updated: Date.now() / 1000 - 240,
+            },
     };
   }
 
@@ -540,7 +577,10 @@ export class Upstream {
       if (!found) throw refuse(404, 'That job is gone.');
       return found;
     };
-    serve(app, jobs.get, (input) => Promise.resolve({ job: known(input.id), log: [`log of ${input.id}`] }));
+    // what a job wrote with job.log(): a review its steps, most jobs (the code index's) nothing
+    const logOf = (j: JobView): string[] =>
+      j.name === 'review' ? ['Opened a chat for the review', 'Waiting for the chat to finish'] : [];
+    serve(app, jobs.get, (input) => Promise.resolve({ job: known(input.id), log: logOf(known(input.id)) }));
     serve(app, jobs.queues, () =>
       Promise.resolve({
         queues: [...new Set(list().map((j) => j.queue))].map((name) => ({
@@ -654,7 +694,9 @@ export class Upstream {
       return Promise.resolve({ ok: true as const });
     });
     serve(app, host.peek, () => Promise.resolve({ peek: null }));
-    serve(app, host.jobLog, (input) => Promise.resolve({ text: `log of ${input.id}\n` }));
+    serve(app, host.jobLog, () =>
+      Promise.resolve({ text: 'Pulling the new images\nRecreating the hub\nThe hub is healthy\n' }),
+    );
     serve(app, host.schedules, () =>
       Promise.resolve({ schedules: [{ name: 'janitor' as const, pattern: '0 4,16 * * *', next: null }] }),
     );

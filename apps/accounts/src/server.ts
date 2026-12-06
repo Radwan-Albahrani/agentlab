@@ -86,7 +86,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
       if (!owners(req) && !companionOf(ctx, header(req, BRIDGE_KEY_HEADER)))
         return reply.code(403).send({ error: 'only the hub, the gate and its companions call this' });
     });
-    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue], [...DEFS, ...WATCH_DEFS]);
+    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
   serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue, watch: a.watch });
@@ -107,7 +107,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
     if (name && Object.hasOwn(connectors.load(ctx), name)) return connectors.loginState(ctx, name);
     throw refuse(404, 'no such sign-in');
   });
-  serve(app, accounts.summary, () => summary(ctx, signIns));
+  serve(app, accounts.summary, () => summary(ctx, signIns, a.indexQueue));
   serve(app, accounts.t3App, () => Promise.resolve(appIds(ctx)));
   serve(app, accounts.onboarding, () => onboarding.state(ctx, signIns));
   serve(app, accounts.finishOnboarding, async () => {

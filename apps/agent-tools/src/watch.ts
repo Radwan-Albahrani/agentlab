@@ -1,6 +1,7 @@
 // The `watch` command: the owner's PR watches from T3, through the Accounts app on loopback with the agent's Accounts
-// key (the same owner routes the hub uses). A watch started here posts to no chat app; its plan is approved by the owner
-// on the hub, never from here.
+// key (the same owner routes the hub uses). A watch started here posts to no chat app. A plan that only reads needs no
+// approval; a call that isn't read-only, a merge or an undo needs the owner's, signed by the hub or their chat app, so
+// never from here.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +78,9 @@ export async function watch(args: string[], api: WatchCalls, now = Date.now() / 
     return watches.length ? watches.map((w) => line(w, now)).join('\n') : 'No watches yet.';
   }
   if (verb === 'confirm')
-    throw new Error('a watch’s plan is approved by the owner, on the hub or with its button in chat');
+    throw new Error(
+      'a watch’s call that isn’t read-only is allowed by the owner, on the hub or with its button in chat',
+    );
   const simple = ['stop', 'check', 'retry'] as const;
   if ((simple as readonly string[]).includes(verb) || verb === 'extend' || verb === 'answer') {
     if (!target) throw new Error(`watch ${verb} needs a watch\n${USAGE}`);

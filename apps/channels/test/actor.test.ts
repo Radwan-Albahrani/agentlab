@@ -3,6 +3,8 @@
 // triggers, each answer signed with its companion's name, the floor and hooks applied to sends, and live attach and
 // detach through the service and its HTTP API.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { generateKeyPairSync } from 'node:crypto';
+import { readApproval, signApproval } from '@agentlab/contracts/approval';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -713,6 +715,29 @@ describe('a shared WhatsApp channel: Leafy and Sage on their own triggers', () =
       native: null,
     });
     expect(w.sink.messages().at(-1)).toEqual({ companion: 'sage', text: 'thanks' });
+  });
+
+  test("the owner's own press of a watch's button carries their signed approval; anyone else's, or another button, none", async () => {
+    const keys = generateKeyPairSync('ed25519');
+    const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const pub = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const [actor, w, wa] = await open();
+    w.deps.approve = (button) => signApproval(pem, 'chat', button);
+    await ownerSays(wa, '/leafy watch acme/api#123');
+    const card = await actor.send('leafy', { op: 'post', conversation: OWNER, thread: null, text: 'Merge it?' });
+    const press = (user: string, action: string) =>
+      actor.pressed({ action, value: 'w1|h1', user, channel: OWNER, ts: card.ts ?? '', thread: null });
+    await press(wa.ctx.policy.owner(), 'watch_merge');
+    await press('966500000000@s.whatsapp.net', 'watch_merge'); // someone else in the chat
+    await press(wa.ctx.policy.owner(), 'help_more');
+    const actions = [...w.sink.jobs.values()].flatMap(([, i]) => (i.kind === 'action' ? [i.action] : []));
+    expect(actions.map((a) => [a.user === wa.ctx.policy.owner(), a.action, Boolean(a.approval)])).toEqual([
+      [true, 'watch_merge', true],
+      [false, 'watch_merge', false],
+      [true, 'help_more', false],
+    ]);
+    const approved = readApproval(actions[0]?.approval ?? '', () => pub);
+    expect([approved?.by, approved?.action, approved?.value]).toEqual(['chat', 'watch_merge', 'w1|h1']);
   });
 
   test('the floor holds whatever a companion asks: no chat that never wrote', async () => {

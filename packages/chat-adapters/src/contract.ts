@@ -52,6 +52,7 @@ export interface Action {
   channel: string;
   ts: string; // the message holding the button
   thread: string | null;
+  approval?: string | undefined; // the person's own press of a watch's button, signed by their channels service
 }
 
 // A message read back from the app, anyone's, the bot's own too.

@@ -40,9 +40,11 @@ companion's message.
   monitors as a JSON hand-over. Each monitor is checked before it is armed: the tool exists, it is marked read-only
   (or the person approved it), the arguments fit, a dry run answers, the reading gives a number. If nothing connected
   can see production it asks the person how they check it (`watch answer`).
-- **Approval**: the person approves the plan ("I'll know it's live when …, then check …") before anything runs, and
-  again whenever it would use a tool they haven't approved. Only they approve it, on the hub's watch card or with its
-  button in their chat app; you can't, and never try to.
+- **Approval**: the person's call started the watch, and that approves a plan that only reads (tools marked read-only,
+  GitHub reads): it runs with no confirm. A tool that isn't marked read-only (it could change data) waits until the
+  person allows that exact call, shown with its arguments, on the hub's watch card or with its button in their chat
+  app. Their merge and undo are theirs the same way. You can't approve any of it, and never try to: Accounts takes
+  only the hub's or their chat app's signed approval.
 - **A failing claim or something new broken**: a chat is told, triages it and, if this PR caused it, opens a draft fix
   PR. A claim not confirmed is looked into and reported. Nothing is merged, deployed or rolled back without the person.
 

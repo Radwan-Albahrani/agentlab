@@ -88,7 +88,7 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 
 <!-- code-index -->
 ### Code index
-- In a repo, find code with `repowise` before Grep, Glob or reading files to look: `search_codebase` for a name, path or concept; `get_context` with `include: ["callers"]` (or callees, references) for who calls or uses it; then Read only the lines it points to.
+- In a repo, find code with `codebase-memory` before Grep, Glob or reading files to look: `search_graph` (`name_pattern` or a `query`) finds it, `trace_path` who calls it, `get_file_outline` a file's symbols, `get_code_snippet` one's source; then Read only those lines. `project` is the main checkout's path without its first `/`, each `/` a `-` (`/workspace/shop`: `workspace-shop`).
 <!-- /code-index -->
 
 ### Disk space (one disk for all your work: keep it lean)

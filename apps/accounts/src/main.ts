@@ -4,7 +4,7 @@ import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { agentOf, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
 import * as codeindex from './codeindex.ts';
-import { indexLoop, scheduleNightly } from './codeindex-job.ts';
+import { clearIndexQueue, indexLoop, scheduleNightly } from './codeindex-job.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import { realCtx, type Ctx } from './ctx.ts';
@@ -32,8 +32,9 @@ async function accounts(ctx: Ctx): Promise<void> {
   await migrate(ctx, agent.agentQueue, db);
   await resumer.carryOverCancelled(agent.agentQueue); // nudges cancelled before every job had a cancel stay cancelled
   ensureKey(ctx);
+  await clearIndexQueue(agent.indexQueue); // the index loop queues every build that is due again right away
   const running = workers(agent, queue);
-  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue, agent.watchQueue]) {
+  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue, agent.watchQueue, agent.lookQueue]) {
     const ids = await recoverStalled(q); // their steps follow their checkpoints: the same chats go on
     if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }

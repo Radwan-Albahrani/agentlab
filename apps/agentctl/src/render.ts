@@ -46,6 +46,11 @@ export const ACCOUNTS_KEYS_DIR = `secrets/${ACCOUNTS_KEYS}`;
 export const ACCOUNTS_KEY = '.config/agent/accounts-key';
 export const GATE_ACCOUNTS_KEYS = '/run/agentlab-accounts-keys';
 export const BRIDGE_KEYS = '.config/agent/bridge-keys'; // in the agent's home: each companion's own bridge key
+// The owner's approvals of a watch's risky acts (@agentlab/contracts/approval): the hub signs with its private key, the
+// person's channels service with theirs; each agent gets only the public keys, read-only (approvers/<id>/{hub,chat}.pub).
+export const HUB_APPROVAL_KEY = 'secrets/approvals/hub.key';
+export const APPROVERS_DIR = 'approvers';
+export const APPROVERS_MOUNT = '/etc/agentlab-approvers';
 export const ACME_TOKEN = '/run/secrets/cloudflare-dns-token';
 export const AGENTLAB_NET = '10.207.0.0/16';
 
@@ -340,6 +345,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     TZ: cfg.timezone,
     AGENTLAB_QUEUE: QUEUE_SOCKET,
     HUB_DOCKET_URL: 'http://docket:8080',
+    HUB_APPROVAL_KEY: `/${HUB_APPROVAL_KEY}`, // in its /secrets
     ...(none ? { HUB_ALLOW_NONE: '1' } : {}),
   };
   const hubVolumes = [
@@ -509,7 +515,12 @@ export function agent(cfg: Cluster, a: AgentCfg): Doc {
     TZ: cfg.timezone,
   };
   const devices = ['/dev/fuse', '/dev/net/tun'];
-  const volumes = [`${home}/home:/home/agent`, `${home}/workspace:/workspace`, `${home}/linuxbrew:/home/linuxbrew`];
+  const volumes = [
+    `${home}/home:/home/agent`,
+    `${home}/workspace:/workspace`,
+    `${home}/linuxbrew:/home/linuxbrew`,
+    `${data}/${APPROVERS_DIR}/${aid}:${APPROVERS_MOUNT}:ro`,
+  ];
   const svc: Doc = {
     ...(a.image ? { image: a.image } : image(cfg, 'agent')),
     restart: 'unless-stopped',

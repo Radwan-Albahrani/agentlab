@@ -142,9 +142,23 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           {/* the status and each repository not indexed get rows of their own so their lines wrap instead of being cut */}
           {d.codeIndex.on && (
             <Row
-              icon={d.codeIndex.updated ? <GlyphTile icon="check" tone="ok" /> : <GlyphTile icon="clock" />}
+              icon={
+                d.codeIndex.paused ? (
+                  <GlyphTile icon="pause" tone="warn" />
+                ) : d.codeIndex.updated ? (
+                  <GlyphTile icon="check" tone="ok" />
+                ) : (
+                  <GlyphTile icon="clock" />
+                )
+              }
               title={d.codeIndex.detail}
-              detail={d.codeIndex.updated ? `Updated ${ago(d.codeIndex.updated)}` : undefined}
+              detail={
+                d.codeIndex.paused ? (
+                  <Wraps>{d.codeIndex.paused}</Wraps>
+                ) : d.codeIndex.updated ? (
+                  `Updated ${ago(d.codeIndex.updated)}`
+                ) : undefined
+              }
               wrap
             />
           )}

@@ -48,16 +48,12 @@ interface Release {
   assets?: { name: string; digest: string }[];
 }
 
-// A PyPI release's files: when each was uploaded and whether it was yanked.
-type PypiFiles = { upload_time_iso_8601: string; yanked: boolean }[];
-
-// Feeds answering from tables: npm packuments' `time`, GitHub releases per repo, image registries that know the
-// `repo:tag`s listed (each behind an anonymous-token challenge, as Docker Hub and GHCR are), and PyPI projects.
+// Feeds answering from tables: npm packuments' `time`, GitHub releases per repo, and image registries that know the
+// `repo:tag`s listed (each behind an anonymous-token challenge, as Docker Hub and GHCR are).
 function sources(
   npm: Record<string, Record<string, string>>,
   releases: Record<string, Release[]> = {},
   tags: string[] = [],
-  pypi: Record<string, Record<string, PypiFiles>> = {},
 ): Sources {
   const json = (body: unknown, headers: Record<string, string> = {}): Response =>
     Response.json(body, { status: 200, headers });
@@ -72,8 +68,6 @@ function sources(
         const time = npm[name];
         return Promise.resolve(time ? json({ time }) : new Response('not found', { status: 404 }));
       }
-      const project = /^https:\/\/pypi\.test\/([^/]+)\/json$/.exec(url)?.[1] ?? '';
-      if (pypi[project]) return Promise.resolve(json({ releases: pypi[project] }));
       const repo = /^https:\/\/gh\.test\/repos\/([^/]+\/[^/]+)\/releases/.exec(url)?.[1];
       if (repo) {
         const list = (releases[repo] ?? []).map((r) => ({ prerelease: false, draft: false, assets: [], ...r }));
@@ -218,35 +212,44 @@ describe('images and build pins', () => {
     );
   });
 
-  test('uv comes with its archive checksum, from the release', async () => {
-    const asset = (sum: string) => [{ name: 'uv-x86_64-unknown-linux-gnu.tar.gz', digest: `sha256:${sum.repeat(64)}` }];
+  test('codebase-memory-mcp moves on by itself: its newest release past the grace, with its static build’s checksum', async () => {
+    const asset = (sum: string) => [
+      { name: 'codebase-memory-mcp-linux-amd64.tar.gz', digest: `sha256:${'f'.repeat(64)}` },
+      { name: 'codebase-memory-mcp-linux-amd64-portable.tar.gz', digest: `sha256:${sum.repeat(64)}` },
+    ];
     const src = sources(
       {},
       {
-        'astral-sh/uv': [
-          { tag_name: '0.13.12', published_at: daysAgo(2), assets: asset('e') },
-          { tag_name: '0.13.11', published_at: daysAgo(9), assets: asset('d') },
+        'DeusData/codebase-memory-mcp': [
+          { tag_name: 'v0.14.0', published_at: daysAgo(3), assets: asset('e') },
+          { tag_name: 'v0.13.1-rc1', published_at: daysAgo(8), prerelease: true, assets: asset('c') },
+          { tag_name: 'v0.13.0', published_at: daysAgo(9), assets: asset('d') },
+          { tag_name: 'v0.12.1', published_at: daysAgo(50), assets: asset('a') },
         ],
       },
     );
-    expect(await buildCandidate(src, 'uv', `0.13.10@sha256:${'a'.repeat(64)}`, NOW)).toBe(
-      `0.13.11@sha256:${'d'.repeat(64)}`,
-    );
+    const pinned = `0.12.1@sha256:${'a'.repeat(64)}`;
+    expect(await buildCandidate(src, 'codebase-memory-mcp', pinned, NOW)).toBe(`0.13.0@sha256:${'d'.repeat(64)}`);
+    expect(await buildCandidate(src, 'codebase-memory-mcp', `0.13.0@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
   });
 
-  test('repowise: the newest PyPI release past the grace, never a yanked or pre-release one', async () => {
-    const file = (days: number, yanked = false) => [{ upload_time_iso_8601: daysAgo(days), yanked }];
-    const src = sources({}, {}, [], {
-      repowise: {
-        '0.62.0': file(14),
-        '0.63.0': file(10, true),
-        '0.63.1': file(9),
-        '0.64.0rc1': file(8),
-        '0.64.0': file(3),
+  test('every build pin in versions.json has a source that moves it on', async () => {
+    const pinned = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', '..', 'versions.json'), 'utf8')) as {
+      builds: Record<string, string>;
+    };
+    const asked: string[] = [];
+    const src: Sources = {
+      ...sources({}),
+      fetch: (url) => {
+        asked.push(url);
+        return Promise.resolve(Response.json([]));
       },
-    });
-    expect(await buildCandidate(src, 'repowise', '0.62.0', NOW)).toBe('0.63.1');
-    expect(await buildCandidate(src, 'repowise', '0.63.1', NOW)).toBeUndefined();
+    };
+    for (const [name, current] of Object.entries(pinned.builds)) {
+      asked.length = 0;
+      await buildCandidate(src, name, current, NOW).catch(() => undefined);
+      expect({ name, asked: asked.length > 0 }).toEqual({ name, asked: true });
+    }
   });
 });
 

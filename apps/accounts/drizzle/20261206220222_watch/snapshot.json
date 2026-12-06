@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ffcbc53b-7e2d-4a3e-b1ce-7dd32d7b54a2",
+  "id": "0f9e192e-8970-4b19-9faf-b04e19a30f8e",
   "prevIds": ["2ac6b321-4694-4abe-b1c9-51be5f47b222"],
   "ddl": [
     {
@@ -26,6 +26,10 @@
     },
     {
       "name": "starts",
+      "entityType": "tables"
+    },
+    {
+      "name": "watch_approvals",
       "entityType": "tables"
     },
     {
@@ -426,6 +430,26 @@
     },
     {
       "table": "starts",
+      "name": "at",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_approvals",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_approvals",
       "name": "at",
       "type": "real",
       "notNull": true,
@@ -1016,6 +1040,46 @@
     },
     {
       "table": "watch_tools",
+      "name": "repo",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_tools",
+      "name": "server",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_tools",
+      "name": "tool",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_tools",
+      "name": "args",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_tools",
       "name": "by",
       "type": "text",
       "notNull": true,
@@ -1263,6 +1327,13 @@
       "table": "starts",
       "name": "starts_pk",
       "columns": ["request_id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "watch_approvals",
+      "name": "watch_approvals_pk",
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },

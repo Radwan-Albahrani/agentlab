@@ -1,3 +1,8 @@
+CREATE TABLE `watch_approvals` (
+	`id` text PRIMARY KEY,
+	`at` real NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `watch_claims` (
 	`id` text PRIMARY KEY,
 	`watch_id` text NOT NULL,
@@ -78,6 +83,10 @@ CREATE TABLE `watch_signins` (
 --> statement-breakpoint
 CREATE TABLE `watch_tools` (
 	`key` text PRIMARY KEY,
+	`repo` text NOT NULL,
+	`server` text NOT NULL,
+	`tool` text NOT NULL,
+	`args` text NOT NULL,
 	`by` text NOT NULL,
 	`at` real NOT NULL
 );

@@ -93,6 +93,7 @@ const beforeRelease = {
 } as const;
 
 const needIs = (kind: NeedKind[]) => ({ type: 'needIs' as const, params: { kind } });
+const resumeIs = (to: Resumable) => ({ type: 'resumeIs' as const, params: { to } });
 
 // The owner stops any watch that is not over.
 const STOP = { stop: { target: 'stopped', actions: 'stoppedBy' } } as const;
@@ -264,6 +265,15 @@ export const watchMachine = setup({
         answered: { guard: needIs(['no_signal', 'confirm']), target: 'mapping', actions: 'clearNeed' },
         signed_in: resume(['signin', 'connect', 'no_signal']),
         retry: resume(['error']),
+        // a triage or fix that was running when it was held ends meanwhile: it goes back to where that one leads
+        triaged: [
+          {
+            guard: and([resumeIs('hit'), 'fixesLeft']),
+            actions: ['fixed', { type: 'resumeTo', params: { to: 'fixing' } }],
+          },
+          { guard: resumeIs('hit'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
+        ],
+        fix_over: { guard: resumeIs('fixing'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
         // what happens meanwhile is kept for when it goes on
         merged: { actions: 'merged' },
         released: { actions: 'released' },

@@ -3,7 +3,7 @@ import { companionThreads } from '@agentlab/companion-store';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { AGENT_HOME, within } from '@agentlab/cluster';
 import { SafeFolder } from '@agentlab/files/safe';
-import { randomBytes } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentDir, NotAFolder, refused, withAgentFolder } from './agentfolder.ts';
@@ -11,6 +11,7 @@ import * as channels from './channels.ts';
 import * as cloudflare from './cloudflare.ts';
 import {
   HOST_AGENT_ID,
+  person,
   persistSeeds,
   privateHttps,
   privateNetwork,
@@ -293,6 +294,53 @@ export async function accountsKeys(cfg: Cluster, plan: Plan): Promise<void> {
       await plan.do(`remove the Accounts key of ${name.slice(0, -4)}`, null, () => {
         unlinkSync(join(dir, name));
       });
+  }
+}
+
+// A private Ed25519 key (PKCS#8 PEM) made at `path`, readable by its owner alone.
+function signingKey(path: string, owner: { uid: number; gid: number }): void {
+  const pem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  writeAtomic(path, pem, 0o600, owner);
+}
+
+// The public key (SPKI PEM) of the private key at `path`, '' while there is none.
+function publicOf(path: string): string {
+  const pem = read(path);
+  return pem ? createPublicKey(pem).export({ type: 'spki', format: 'pem' }).toString() : '';
+}
+
+// The keys of the owner's approvals (render.HUB_APPROVAL_KEY): the hub's private key in its secrets, each person's
+// channels service's in its keys, and each agent's approvers folder with only the public keys (hub.pub, chat.pub when
+// its owner has a channels service), mounted read-only, so nothing in the agent can sign one.
+export async function approvalKeys(cfg: Cluster, plan: Plan): Promise<void> {
+  const hubKey = `${cfg.data}/${render.HUB_APPROVAL_KEY}`;
+  if (!read(hubKey))
+    await plan.do("create the hub's approval key", null, () => {
+      signingKey(hubKey, { uid: 0, gid: 0 });
+    });
+  const people = new Set(channels.people(cfg));
+  for (const who of people) {
+    const key = channels.approvalKey(cfg, who);
+    if (!read(key))
+      await plan.do(`create ${who}'s channels approval key`, null, () => {
+        signingKey(key, { uid: channels.CHANNELS_UID, gid: channels.CHANNELS_UID });
+      });
+  }
+  const root = `${cfg.data}/${render.APPROVERS_DIR}`;
+  for (const a of cfg.agents) {
+    const who = person(a.owner);
+    const want: Record<string, string> = {
+      'hub.pub': publicOf(hubKey),
+      'chat.pub': people.has(who) ? publicOf(channels.approvalKey(cfg, who)) : '',
+    };
+    const dir = `${root}/${a.id}`;
+    for (const [name, text] of Object.entries(want)) {
+      if (read(`${dir}/${name}`) === text.trim()) continue;
+      await plan.do(`${text ? 'write' : 'remove'} ${name} for agent ${a.id}'s approvals`, null, () => {
+        if (text) writeAtomic(`${dir}/${name}`, text, 0o644, { uid: 0, gid: 0 });
+        else unlinkSync(`${dir}/${name}`);
+      });
+    }
   }
 }
 
@@ -674,6 +722,7 @@ export async function apply(
   await staleBridgeKeys(cfg, plan);
   await bridgedSeeds(cfg, plan); // before the agents' stacks deploy: their Accounts app reads it on start
   await channels.files(cfg, plan);
+  await approvalKeys(cfg, plan); // after its channels keys folder
   await deploy.ensureNetworks(cfg, plan);
   const files = render.allFiles(cfg);
   const changed = await render.writeRendered(cfg, plan);
