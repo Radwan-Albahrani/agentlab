@@ -59,6 +59,7 @@ export async function fresh(): Promise<FakeSlack> {
   delete state.awaiting_invite;
   delete state.inbox;
   delete state.review_batch;
+  delete state.review_ended;
   delete state.review_reruns;
   delete state.review_stacks;
   delete state.pulls;
