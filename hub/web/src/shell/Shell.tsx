@@ -13,7 +13,7 @@ import { BarButton, Bars, Edges, Page, Reconnecting, SideNav, Tabs, Toasts, type
 import { BarContext } from '../ds/Screen';
 import { useLive } from '../screens/live';
 import type { IssuePreset } from '../lib/docket';
-import { ShellContext, type ShellApi } from './context';
+import { ShellContext, type PageFoot, type ShellApi } from './context';
 import { LogsProvider } from './logs';
 import { MACHINE, PLACES, placeOf } from './places';
 
@@ -132,6 +132,7 @@ export function Shell() {
   const [palette, setPalette] = useState(false);
   const [issue, setIssue] = useState<{ open: boolean; preset: IssuePreset }>({ open: false, preset: {} });
   const [ownSheet, setOwnSheet] = useState(false);
+  const [foot, setFoot] = useState<PageFoot>('none');
   const keyboard = useKeyboardUp();
   const now = useNow();
   const { live } = useLive();
@@ -148,7 +149,7 @@ export function Shell() {
     setIssue({ open: true, preset });
   }, []);
   const shell = useMemo<ShellApi>(
-    () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet }),
+    () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet, pageFoot: setFoot }),
     [openPalette, newIssue, decisions],
   );
   useNewVersion(useCallback<Offer>((text, label, run, id) => say(text, { action: { label, run }, id, for: Infinity }), []));
@@ -276,13 +277,13 @@ export function Shell() {
                   <LivePin
                     live={{ ...pinned, mark: <AgentMark name={pinned.agent} host={pinned.host} size="small" /> }}
                     more={live.length - 1}
-                    away={away}
+                    away={away || foot === 'open'}
                   />
                 )}
                 <Tabs
                   places={places}
                   value={placeOf(pathname)}
-                  away={away}
+                  away={away || foot !== 'none'}
                   onChange={(v) => {
                     const to = PLACES.find((p) => p.value === v)?.to;
                     if (to) void navigate(to);

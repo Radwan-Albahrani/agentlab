@@ -105,6 +105,8 @@ describe('the To do ring and line', () => {
       ask: { kind: 'question', text: 'Which repo?\nmore', at: 1, to: '', mergeAt: 0 },
     });
     expect(todoLine(question, S.working, NOW).rest).toBe('Which repo?');
+    const stalled = card({ waitsOn: 'you', stage: 'working', ask: { kind: 'stalled', text: '', at: 1, to: '', mergeAt: 0 } });
+    expect(todoLine(stalled, S.working, NOW).rest).toBe('its chat went quiet');
     expect(todoLine(card({ waitsOn: 'you', stage: 'merge_ok', pr }), S.review, NOW).rest).toBe('merge it on GitHub · PR #42');
   });
 

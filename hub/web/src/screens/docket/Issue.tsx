@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
-import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, useDocketIssue, type DocketAct } from '../../api/docket';
+import {
+  useDocketAct,
+  useDocketBoard,
+  useDocketBoards,
+  useDocketInbox,
+  useDocketIssue,
+  useDocketUpload,
+  type DocketAct,
+} from '../../api/docket';
 import type { DocketAsk, DocketBoard, DocketCard, DocketComment, DocketIssue, DocketMentionRun } from '../../api/types';
 import {
   bulkShown,
@@ -23,9 +31,10 @@ import {
   type IssuePreset,
   estimateLabel,
 } from '../../lib/docket';
-import { toggleTask } from '../../lib/editing';
+import { isUploading, toggleTask } from '../../lib/editing';
 import { useFeedback } from '../../lib/feedback';
 import { ago, dayMonth, plural } from '../../lib/format';
+import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import {
   AgentMark,
@@ -71,8 +80,10 @@ import {
   Waits,
   FieldRow,
   ChipMenu,
+  PinnedComposer,
   say,
   type RowAction,
+  type Upload,
 } from '../../ds';
 import { useShell } from '../../shell/context';
 import { IssuePick, MoveIssues, moveTargets, PropSheet, type PickKind } from './picks';
@@ -87,6 +98,7 @@ const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }>
   start: { title: 'Start it?', yes: 'Start', no: 'Not now' },
   stop: { title: 'Stop the run?', yes: 'Stop it', no: 'Keep going' },
   question: { title: 'A question for you', yes: 'Answer', no: 'Skip' },
+  stalled: { title: 'Its chat went quiet', yes: 'Nudge', no: 'Stop' },
 };
 
 // S, P, A and L change the issue, as on the board; E edits its description
@@ -105,6 +117,12 @@ const openStatus = (d: DocketBoard, card: DocketCard) =>
   isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog') ? undefined : card.status;
 
 const linkTo = (card: DocketCard) => `${window.location.origin}/docket/${card.identifier}`;
+
+/** A file put on the issue's board from one of its editors, and linked to the issue (on a board synced with Linear). */
+function useIssueUpload(d: DocketBoard, card: DocketCard): Upload {
+  const up = useDocketUpload(d.board.key);
+  return useCallback<Upload>((file, onProgress) => up(file, card.id, onProgress), [up, card.id]);
+}
 
 export default function IssuePage() {
   const { ref = '' } = useParams();
@@ -149,6 +167,7 @@ function Body({
   back: { label: string; to: string };
 }) {
   const act = useDocketAct(d.board.key);
+  const upload = useIssueUpload(d, card);
   const navigate = useNavigate();
   const { confirm, undoable } = useFeedback();
   const { newIssue } = useShell();
@@ -327,6 +346,7 @@ function Body({
             <Description
               d={d}
               body={whole.issue.body}
+              upload={upload}
               onDone={() => {
                 setEditing(false);
               }}
@@ -335,6 +355,7 @@ function Body({
           ) : (
             <Prose
               text={whole.issue.body}
+              board={d.board.id}
               empty="Add a description…"
               onEdit={
                 canEdit
@@ -525,11 +546,13 @@ function EditTitle({ title, onSave }: { title: string; onSave: (title: string) =
 function Description({
   d,
   body,
+  upload,
   onDone,
   onSave,
 }: {
   d: DocketBoard;
   body: string;
+  upload: Upload;
   onDone: () => void;
   onSave: (body: string) => unknown;
 }) {
@@ -543,6 +566,7 @@ function Description({
       d={d}
       value={value}
       onChange={setValue}
+      upload={upload}
       label="Description"
       placeholder="What it is, and what done looks like"
       hint="Saved when you leave it · Esc drops the change"
@@ -574,7 +598,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
         <Row icon={<GlyphTile icon="alert" tone="warn" />} title={words.title} wrap />
         {a.text && (
           <Disclosure summary="What it asks">
-            <Markdown text={a.text} />
+            <Markdown text={a.text} board={d.board.id} />
           </Disclosure>
         )}
       </Group>
@@ -974,10 +998,12 @@ function timeline(whole: DocketIssue, d: DocketBoard): Entry[] {
   return out.toSorted((a, b) => a.at - b.at);
 }
 
-/** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. */
+/** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. When the refusal
+ * is an @mentioned agent that can't read the board, its toast gives the agent access in one tap and sends the comment
+ * again; `later` then clears the composer. */
 function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
   const issueRef = card.identifier;
-  const send = async (body: string, parent = '') => {
+  const send = async (body: string, parent = '', later?: () => void): Promise<boolean> => {
     const c: DocketComment = {
       id: crypto.randomUUID(),
       parent,
@@ -993,13 +1019,38 @@ function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
       resolved: 0,
       resolvedBy: '',
     };
-    const reply = await act(
-      'comment',
-      { issue: card.id, body: c.body, id: c.id, ...(parent ? { parent } : {}) },
-      { issue: { ref: issueRef, shown: (i) => ({ ...i, comments: [...i.comments, c] }) }, quiet: true },
-    );
-    if (reply?.message.startsWith('Asked')) say(reply.message);
-    return !!reply;
+    try {
+      const reply = await act(
+        'comment',
+        { issue: card.id, body: c.body, id: c.id, ...(parent ? { parent } : {}) },
+        { issue: { ref: issueRef, shown: (i) => ({ ...i, comments: [...i.comments, c] }) }, quiet: true, rethrow: true },
+      );
+      if (reply?.message.startsWith('Asked')) say(reply.message);
+      return !!reply;
+    } catch (e) {
+      const offer = e instanceof ApiError ? e.offer : undefined;
+      const why = e instanceof Error ? e.message : String(e);
+      say(
+        why,
+        offer
+          ? {
+              bad: true,
+              action: {
+                label: `Give ${offer.name} access`,
+                run: async () => {
+                  const granted = await act(
+                    'set-grant',
+                    { board: offer.board, agent: offer.agent, level: offer.level },
+                    { quiet: true },
+                  );
+                  if (granted && (await send(body, parent, later))) later?.();
+                },
+              },
+            }
+          : { bad: true },
+      );
+      return false;
+    }
   };
   const patch = (id: string, change: (c: DocketComment) => DocketComment) => ({
     ref: issueRef,
@@ -1025,15 +1076,61 @@ function Activity({
   onSubscribe?: () => unknown;
 }) {
   const comments = useComments(act, card, d);
+  const upload = useIssueUpload(d, card);
   const now = useNow(60_000);
+  const wide = useWide();
   const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
   const [draft, setDraft] = useState('');
+  // a phone's composer, pinned at the foot, opens up while it has the focus
+  const [opened, setOpened] = useState(false);
+  const { pageFoot } = useShell();
+  useEffect(() => {
+    if (wide) return;
+    pageFoot(opened ? 'open' : 'shut');
+    return () => {
+      pageFoot('none');
+    };
+  }, [wide, opened, pageFoot]);
   const send = async () => {
     const body = draft;
-    if (!body.trim()) return;
+    if (!body.trim() || isUploading(body)) return;
     setDraft('');
-    if (!(await comments.send(body))) setDraft(body);
+    const sent = await comments.send(body, '', () => {
+      setDraft((kept) => (kept === body ? '' : kept));
+    });
+    if (!sent) setDraft(body);
   };
+  const editor = (pinned: boolean) => (
+    <Editor
+      d={d}
+      value={draft}
+      onChange={setDraft}
+      upload={upload}
+      label="Comment"
+      placeholder="Leave a comment…"
+      // a phone's pinned box has room for its keys and Comment on one line, not the hint
+      hint={pinned ? undefined : '@ to mention someone'}
+      onSubmit={send}
+      {...(pinned
+        ? {
+            bare: true,
+            size: opened ? ('short' as const) : ('line' as const),
+            plain: !opened,
+            onFocus: () => {
+              setOpened(true);
+            },
+            onBlur: () => {
+              setOpened(false);
+            },
+          }
+        : {})}
+      actions={
+        <Button variant="filled" size="sm" disabled={!draft.trim() || isUploading(draft)} onClick={() => void send()}>
+          Comment
+        </Button>
+      }
+    />
+  );
   return (
     <Stack gap="tight" label="Activity">
       <Inline justify="between">
@@ -1057,20 +1154,22 @@ function Activity({
           )}
         </Thread>
       )}
-      <Editor
-        d={d}
-        value={draft}
-        onChange={setDraft}
-        label="Comment"
-        placeholder="Leave a comment…"
-        hint="@ to mention someone"
-        onSubmit={send}
-        actions={
-          <Button variant="filled" size="sm" disabled={!draft.trim()} onClick={() => void send()}>
-            Comment
-          </Button>
-        }
-      />
+      {wide ? (
+        editor(false)
+      ) : (
+        <PinnedComposer
+          label="Comment on the issue"
+          trailing={
+            !opened && draft.trim() && !isUploading(draft) ? (
+              <Button variant="circle" aria-label="Send the comment" onClick={() => void send()}>
+                <Icon name="send" />
+              </Button>
+            ) : undefined
+          }
+        >
+          {editor(true)}
+        </PinnedComposer>
+      )}
     </Stack>
   );
 }
@@ -1119,15 +1218,20 @@ function CommentThread({
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
+  const upload = useIssueUpload(d, card);
   // a resolved thread folds to one line, as in Linear; a tap opens it
   const [opened, setOpened] = useState(false);
   const { root } = entry;
   const resolved = root.resolved > 0;
   const send = async () => {
     const body = draft;
-    if (!body.trim()) return;
+    if (!body.trim() || isUploading(body)) return;
     setDraft('');
-    if (!(await comments.send(body, root.id))) setDraft(body);
+    const sent = await comments.send(body, root.id, () => {
+      setDraft((kept) => (kept === body ? '' : kept));
+      setReplying(false);
+    });
+    if (!sent) setDraft(body);
     else setReplying(false);
   };
   const resolve = async (on: boolean) => {
@@ -1195,6 +1299,7 @@ function CommentThread({
             d={d}
             value={draft}
             onChange={setDraft}
+            upload={upload}
             label="Reply"
             placeholder="Reply…"
             focusOnMount
@@ -1213,7 +1318,7 @@ function CommentThread({
                 >
                   Cancel
                 </Button>
-                <Button variant="tinted" size="sm" disabled={!draft.trim()} onClick={() => void send()}>
+                <Button variant="tinted" size="sm" disabled={!draft.trim() || isUploading(draft)} onClick={() => void send()}>
                   Reply
                 </Button>
               </>
@@ -1278,6 +1383,7 @@ function OneComment({
   const { confirm } = useFeedback();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(c.body);
+  const upload = useIssueUpload(d, card);
   const a = c.author;
   const mine = a.kind === 'person' && a.email === d.me.email;
   const name = authorName(d, c);
@@ -1349,6 +1455,7 @@ function OneComment({
           d={d}
           value={value}
           onChange={setValue}
+          upload={upload}
           label="Edit the comment"
           focusOnMount
           onSubmit={save}
@@ -1373,7 +1480,7 @@ function OneComment({
           }
         />
       ) : (
-        <Markdown text={c.body} />
+        <Markdown text={c.body} board={d.board.id} />
       )}
       {!c.deleted && !editing && (
         <ThreadFoot>

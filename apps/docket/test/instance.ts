@@ -3,7 +3,7 @@
 // seeded with team and private boards, issues with every property, runs and a failed call. Its agents are not there:
 // what it would send them stays in its queue. POST /test/reset puts the seed back ({ empty: true }: no boards).
 // Linear is a fake (lin_api_test… keys), POST /test/import moves an import's job along, and POST /test/report a run
-// as its agent would.
+// as its agent would; POST /test/old-closed adds issues closed a month ago.
 // Usage: DOCKET_PORT=<port> bun apps/docket/test/instance.ts
 import type { JobView } from '@agentlab/contracts/jobs';
 import { logger } from '@agentlab/log';
@@ -433,6 +433,27 @@ app.post('/test/many', async (req) => {
     });
     if (at === 'Done') await act(ADMIN, 'move-issue', { issue: id, status: status['Done'] });
   }
+  return { ok: true };
+});
+
+// { count } issues on ENG closed { days } ago (default 60, 30): older than the board's window, so it pages them.
+app.post('/test/old-closed', async (req) => {
+  const b = (req.body ?? {}) as { count?: number; days?: number };
+  const done = await idOf(ADMIN, 'ENG', 'statuses', 'Done');
+  const ids: string[] = [];
+  for (let n = 0; n < (b.count ?? 60); n++) {
+    const id = await issue(ADMIN, { board: 'ENG', title: `Old closed issue ${n + 1}` });
+    await act(ADMIN, 'move-issue', { issue: id, status: done });
+    ids.push(id);
+  }
+  // closed one minute apart, the first the newest
+  const at = Date.now() - (b.days ?? 30) * DAY;
+  for (const [n, id] of ids.entries())
+    ctx.db
+      .update(issues)
+      .set({ entered: at - n * 60_000 })
+      .where(eq(issues.id, id))
+      .run();
   return { ok: true };
 });
 

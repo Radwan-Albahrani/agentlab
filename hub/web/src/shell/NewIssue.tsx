@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useDocketAct, useDocketBoard, useDocketBoards } from '../api/docket';
+import { useDocketAct, useDocketBoard, useDocketBoards, useDocketUpload } from '../api/docket';
 import type { DocketActor, DocketBoard, DocketCard, DocketPriority } from '../api/types';
 import {
   actorKey,
@@ -12,6 +12,7 @@ import {
   type BulkValues,
   type IssuePreset,
 } from '../lib/docket';
+import { isUploading } from '../lib/editing';
 import { dayMonth } from '../lib/format';
 import {
   BarButton,
@@ -31,6 +32,7 @@ import {
   TitleField,
   ToggleChip,
   type EditorHandle,
+  type Upload,
 } from '../ds';
 import { actorMark, IssuePick, PropSheet, type PickKind } from '../screens/docket/picks';
 
@@ -136,6 +138,9 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
   const key = boardKey || boards[0]?.key || '';
   const d = useDocketBoard(open ? key : '').data;
   const act = useDocketAct(key);
+  const up = useDocketUpload(key);
+  // a file for the new issue goes on its board; the issue it is in comes with the create
+  const upload = useCallback<Upload>((file, onProgress) => up(file, undefined, onProgress), [up]);
   const [title, setTitle] = useState(preset.title ?? '');
   const [body, setBody] = useState('');
   const [draft, setDraft] = useState<Draft>(() => startDraft(d, preset));
@@ -189,7 +194,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
     else onOpenChange(false);
   };
   const submit = async () => {
-    if (!d || !title.trim() || busy || switching) return;
+    if (!d || !title.trim() || busy || switching || isUploading(body)) return;
     setBusy(true);
     const reply = await act(
       'create-issue',
@@ -236,7 +241,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
         }}
         title="New issue"
         submit="Create"
-        canSubmit={!!title.trim() && !switching}
+        canSubmit={!!title.trim() && !switching && !isUploading(body)}
         busy={busy}
         onSubmit={() => void submit()}
         onCancel={close}
@@ -269,11 +274,13 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
             bare
             plain
             handle={editor}
+            upload={upload}
             onSubmit={() => void submit()}
           />
         )}
         <KeyboardToolbar aria-label="Properties and formatting" always>
-          <Inline gap="sm" wrap>
+          {/* one line of chips and keys, the bar scrolling sideways, as Linear's does */}
+          <Inline gap="sm">
             {boards.length > 0 && (
               <ChipMenu
                 label="Board"
@@ -391,8 +398,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
             <ToggleChip icon="plus" on={more} onChange={setMore}>
               Create more
             </ToggleChip>
-          </Inline>
-          <Inline gap="sm">
+            {d && <BarButton icon="photo" label="Attach an image or a PDF" onClick={() => editor.current?.attach()} />}
             {FORMAT_KEYS.map((f) => (
               <BarButton key={f.value} icon={f.icon} label={f.label} onClick={() => editor.current?.format(f.value)} />
             ))}

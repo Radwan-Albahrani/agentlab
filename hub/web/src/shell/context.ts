@@ -9,7 +9,12 @@ export interface ShellApi {
   decisions: Decisions;
   /** A sheet of a screen's own is up: the tab bar steps aside. */
   sheetUp: (up: boolean) => void;
+  /** A screen's own foot (a pinned composer) on a phone: the tab bar gives it its place, and the live pin steps aside
+   * too while it is opened up. */
+  pageFoot: (foot: PageFoot) => void;
 }
+
+export type PageFoot = 'none' | 'shut' | 'open';
 
 export const ShellContext = createContext<ShellApi | null>(null);
 

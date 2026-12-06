@@ -395,6 +395,194 @@ for (const width of [390, 320])
     expect(errors).toEqual([]);
   });
 
+// an 8×8 PNG, the file the upload tests attach
+const PIXEL = {
+  name: 'pixel.png',
+  mimeType: 'image/png',
+  buffer: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGOIy7qEFTEMLQkA8BFmgbrTX8QAAAAASUVORK5CYII=',
+    'base64',
+  ),
+};
+const ATTACHED = /!\[pixel\.png\]\(\/api\/docket\/attachment\?id=[0-9a-f]{32}\)/;
+
+test('attach an image to a comment: it uploads into the text and shows in the comment; a text file is refused @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await open(page, undefined, '/docket/ENG-1');
+  const main = page.getByRole('main');
+  const box = main.getByRole('textbox', { name: 'Comment' });
+  await box.fill('The sign-in sheet on an iPad:');
+  const picker = main.locator('input[type="file"]');
+  await picker.setInputFiles(PIXEL);
+  await expect(box).toHaveValue(ATTACHED);
+  await expect(main.getByRole('button', { name: 'Comment', exact: true })).toBeEnabled();
+  await main.getByRole('button', { name: 'Comment', exact: true }).click();
+  const image = main.getByRole('article', { name: 'Comment by You' }).getByRole('img', { name: 'pixel.png' });
+  await expect(image).toBeVisible();
+  // it loaded: the hub hands Docket's file on
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8);
+  await picker.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') });
+  await expect(main.getByRole('alert')).toContainText('Couldn’t attach notes.txt: Only images');
+  await expect(box).toHaveValue('');
+  expect(errors).toEqual([]);
+});
+
+test('a new issue takes an image from its keyboard bar @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'List');
+  await page.keyboard.press('c');
+  const dialog = page.getByRole('dialog', { name: 'New issue' });
+  await dialog.getByRole('textbox', { name: 'Title' }).fill('The login page on an iPad');
+  const chooser = page.waitForEvent('filechooser');
+  await dialog
+    .getByRole('toolbar', { name: 'Properties and formatting' })
+    .getByRole('button', { name: 'Attach an image or a PDF' })
+    .click();
+  await (await chooser).setFiles(PIXEL);
+  await expect(dialog.getByRole('textbox', { name: 'Description' })).toHaveValue(ATTACHED);
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await card(page, 'The login page on an iPad').click();
+  await expect(
+    page.getByRole('main').getByRole('group', { name: 'Description' }).getByRole('img', { name: 'pixel.png' }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a board shows two weeks of closed issues: the older ones page in, 50 at a time @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  const made = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/old-closed`, {
+    data: { count: 60 },
+  });
+  expect(made.ok()).toBe(true);
+  await open(page, 'List');
+  const main = page.getByRole('main');
+  const older = main.getByRole('listitem').filter({ hasText: '60 older closed issues' });
+  await expect(older).toContainText('Closed over two weeks ago');
+  await expect(main.getByText('Old closed issue 1', { exact: true })).toHaveCount(0);
+  await older.getByRole('button', { name: 'Show 50' }).click();
+  await expect(older).toContainText('50 shown, 10 more');
+  await expect(card(page, 'Old closed issue 1')).toBeVisible();
+  await expect(card(page, 'Old closed issue 51')).toHaveCount(0);
+  await older.getByRole('button', { name: 'Show 10 more' }).click();
+  await expect(older).toContainText('All shown');
+  await expect(card(page, 'Old closed issue 60')).toBeVisible();
+  // the status line counts the open ones only, with a dot between each part
+  await expect(main.locator('header')).toContainText(/Team · 2 members\s*·\s*\d+ open · \d+ in progress/);
+  expect(errors).toEqual([]);
+});
+
+test('a run whose chat went quiet asks its owner: Nudge or Stop @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  const said = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/report`, {
+    data: {
+      issue: 'ENG-5',
+      stage: 'reviewing',
+      detail: 'Review passed',
+      ask: { kind: 'stalled', text: 'Its T3 chat showed nothing for 20 minutes.' },
+    },
+  });
+  expect(said.ok()).toBe(true);
+  await open(page, undefined, '/docket/ENG-5');
+  const quiet = page.getByRole('main').getByRole('region', { name: /^Its chat went quiet/ });
+  await expect(quiet.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await quiet.getByRole('button', { name: 'Nudge' }).click();
+  await expect(toast(page, 'Nudged: it carries on.')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('@mention a companion that can’t read the board: one tap gives it access and sends the comment @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await open(page, undefined, '/docket/DES-1');
+  const main = page.getByRole('main');
+  const box = main.getByRole('textbox', { name: 'Comment' });
+  await box.fill('@qa which sizes do we ship?');
+  await main.getByRole('button', { name: 'Comment', exact: true }).click();
+  const refused = toast(page, /can’t read this board/);
+  await expect(box).toHaveValue('@qa which sizes do we ship?');
+  await refused.getByRole('button', { name: 'Give QA access' }).click();
+  await expect(
+    main.getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'which sizes do we ship?' }),
+  ).toBeVisible();
+  await expect(box).toHaveValue('');
+  expect(errors).toEqual([]);
+});
+
+// A keyboard as iOS opens one: the visible viewport shrinks under it while the layout viewport stays. The page's
+// visualViewport is a stand-in that `testKeyboard(px)` raises or lowers.
+async function fakeKeyboard(page: Page) {
+  await page.addInitScript(() => {
+    let up = 0;
+    const fake = new EventTarget();
+    Object.defineProperties(fake, {
+      height: { get: () => window.innerHeight - up },
+      width: { get: () => window.innerWidth },
+      offsetTop: { value: 0 },
+      offsetLeft: { value: 0 },
+      pageTop: { get: () => window.scrollY },
+      pageLeft: { value: 0 },
+      scale: { value: 1 },
+    });
+    Object.defineProperty(window, 'visualViewport', { value: fake, configurable: true });
+    Object.assign(window, {
+      testKeyboard: (px: number) => {
+        up = px;
+        fake.dispatchEvent(new Event('resize'));
+      },
+    });
+  });
+}
+const keyboard = (page: Page, px: number) =>
+  page.evaluate((n) => {
+    (window as unknown as { testKeyboard: (px: number) => void }).testKeyboard(n);
+  }, px);
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: an issue’s comment box is pinned in the tab bar’s place, opens up and rides the keyboard @phone @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    const errors = await fresh(page);
+    await fakeKeyboard(page);
+    await page.setViewportSize({ width, height: 700 });
+    await open(page, undefined, '/docket/ENG-1');
+    const composer = page.getByRole('region', { name: 'Comment on the issue' });
+    await expect(composer).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
+    const shut = await composer.boundingBox();
+    expect(shut && shut.y + shut.height).toBeGreaterThan(700 - 40);
+    expect(shut?.height).toBeLessThan(72);
+    const box = composer.getByRole('textbox', { name: 'Comment' });
+    await box.tap();
+    await keyboard(page, 300);
+    // opened: its foot and Comment show, its bottom on the keyboard
+    await expect(composer.getByRole('button', { name: 'Comment', exact: true })).toBeVisible();
+    await expect(composer.getByRole('button', { name: 'Attach an image or a PDF' })).toBeVisible();
+    await expect
+      .poll(async () => Math.round(((await composer.boundingBox())?.y ?? 0) + ((await composer.boundingBox())?.height ?? 0)))
+      .toBe(700 - 300 - 6);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await box.fill('Checked on an iPhone: fine.');
+    await composer.getByRole('button', { name: 'Comment', exact: true }).tap();
+    await expect(
+      page.getByRole('main').getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'Checked on an iPhone' }),
+    ).toBeVisible();
+    // the keyboard down and the box left: it shuts back to one line in the tab bar's place
+    await keyboard(page, 0);
+    await page.getByRole('main').getByRole('heading', { level: 1 }).tap();
+    await expect(composer.getByRole('button', { name: 'Comment', exact: true })).toBeHidden();
+    await expect.poll(async () => (await composer.boundingBox())?.height ?? 0).toBeLessThan(72);
+    // leaving the issue brings the tab bar back
+    await page.getByRole('button', { name: 'Back to Engineering' }).tap();
+    await expect(page).toHaveURL(/\/docket\/ENG$/);
+    await expect(page.getByRole('navigation', { name: 'Places' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
 test('a phone’s To do: what is yours first, a tap opens an issue @phone', async ({ page }) => {
   await fresh(page, false, true);
   await open(page); // a phone opens on its To do

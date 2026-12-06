@@ -91,7 +91,8 @@ export { cardActions, IssueCard, IssueRow, RunLine, RunSteps, SpokenOnly, Waits,
 export { DeskBoard, PhoneBoard, quickAdds, type BoardProps } from './IssueBoard';
 export { IssueList } from './IssueList';
 export { TodoList } from './TodoList';
-export { Editor, FORMAT_KEYS, Prose, type EditorHandle } from './Editor';
+export { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from './Editor';
+export { PinnedComposer } from './PinnedComposer';
 export { ThreadFoot, ThreadReaction } from './Thread';
 export { ContextActions } from './RowMenu';
 export { revealRow } from 'liquid-glass-ui-sdk';
