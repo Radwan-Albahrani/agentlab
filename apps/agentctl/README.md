@@ -40,7 +40,8 @@ wants a password the command exits 2 with `result: {needs: "sudo", command}` ins
 `/usr/local/bin/agentctl` links to `cli/agentctl`, a sh script. It installs the Bun `.bun-version` asks for under
 `/opt/agentlab/bun` (the checksum list's signature checked with `cli/bun-release-key.asc`, Bun's release key, and the
 checksums read from the signed text only), builds `/opt/agentlab/releases/<commit>-<overlay>` from `git archive HEAD`
-plus the dependency upgrades' accepted overlay (its packages only when it was made against HEAD's lock; otherwise
+with this install's own image, build and Bun pins (`<data>/state/deps/pins.json`: a pull never changes them) plus the
+dependency upgrades' accepted overlay (its packages only when it was made against HEAD's lock; otherwise
 `<commit>-<overlay>-partial` takes its image, build and Bun pins alone), installs its production
 dependencies from the frozen lock, builds the companion template (`dist/companion-template`, with its own `bun.lock`),
 keeps the current release and the two used before it (never pruning through the `current` link), and runs
