@@ -58,6 +58,7 @@ import {
   Text,
   TextField,
 } from '../../ds';
+import { DeleteBoard, doomedOf, useArchiveBoard } from './BoardEnds';
 import { Companions, PersonaPage } from './Companions';
 
 // A board's settings as pages, Linear's way: Board, Agents and Linear, with Board's people, archive and Customize's
@@ -334,21 +335,12 @@ function BoardSection({ d, act, home }: { d: DocketBoard; act: DocketAct; home: 
   );
 }
 
-/** The board's key, description and estimates, and archiving it: its owners'. */
+/** The board's key, description and estimates, and archiving or deleting it: its owners'. */
 function Details({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const navigate = useNavigate();
-  const { confirm } = useFeedback();
+  const archive = useArchiveBoard();
+  const [deleting, setDeleting] = useState(false);
   const edit = (values: Record<string, unknown>) => act('edit-board', { board: d.board.id, ...values });
-  const archive = async () => {
-    const ok = await confirm(
-      `Archive ${d.board.name}? It leaves everyone's boards, its issues with it. Nothing in Linear changes.`,
-      {
-        action: 'Archive',
-        danger: true,
-      },
-    );
-    if (ok && (await act('archive-board', { board: d.board.id }))) void navigate('/docket');
-  };
   return (
     <>
       <TextSetting
@@ -386,14 +378,25 @@ function Details({ d, act }: { d: DocketBoard; act: DocketAct }) {
           }
         />
       </Group>
-      <Group footer="Only an admin brings it back.">
+      <Group
+        header="Advanced"
+        footer="Archived, it leaves everyone’s boards until an owner restores it. Deleted, it goes for good with everything on it."
+      >
+        <Row variant="destructive" title="Archive board…" render={press(() => void archive(d.board))} />
         <Row
           variant="destructive"
-          icon={<Icon name="archive" />}
-          title="Archive the board"
-          render={press(() => void archive())}
+          title="Delete board…"
+          render={press(() => {
+            setDeleting(true);
+          })}
         />
       </Group>
+      <DeleteBoard
+        board={deleting ? doomedOf(d) : null}
+        onClose={() => {
+          setDeleting(false);
+        }}
+      />
     </>
   );
 }

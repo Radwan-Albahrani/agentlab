@@ -78,6 +78,11 @@ export function keyOf(deps: LinearDeps, board: string): string {
   }
 }
 
+// A deleted board's Linear key, gone with it.
+export function dropKey(deps: LinearDeps, board: string): void {
+  rmSync(keyPath(deps, board), { force: true });
+}
+
 function apiFor(deps: LinearDeps, board: BoardRow): LinearApi {
   const key = keyOf(deps, board.id);
   if (!key) throw new DocketError('No Linear key: paste one in the board’s settings.');

@@ -13,7 +13,16 @@ import {
   type IssueRow,
   type PersonWho,
 } from './access.ts';
-import { labelsOf, otherBoards, projectsOf, statusesOf, statusLookup, viewsFor, type StatusOf } from './boards.ts';
+import {
+  archivedBoards,
+  labelsOf,
+  otherBoards,
+  projectsOf,
+  statusesOf,
+  statusLookup,
+  viewsFor,
+  type StatusOf,
+} from './boards.ts';
 import { commentCounts, commentsOf } from './comments.ts';
 import { agentSets, companionsOf, reposOf } from './companions.ts';
 import type { Ctx } from './ctx.ts';
@@ -412,7 +421,12 @@ export function boardsView(ctx: Ctx, who: PersonWho) {
         counts: countsOf(ctx, b),
       }))
     : [];
-  return { boards, others, me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email } };
+  return {
+    boards,
+    archived: archivedBoards(ctx, who.email),
+    others,
+    me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email },
+  };
 }
 
 export function toolsView(

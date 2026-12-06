@@ -58,12 +58,15 @@ export function BoardSwitch({
   all,
   current,
   onNew,
+  onArchived,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   all: DocketBoards;
   current: string;
   onNew?: (kind: Kind) => void;
+  /** Opens the archived boards the viewer owns (offered while there are any). */
+  onArchived?: () => void;
 }) {
   const navigate = useNavigate();
   const ordered = [...all.boards].toSorted((a, b) => Number(a.kind === 'private') - Number(b.kind === 'private'));
@@ -84,6 +87,17 @@ export function BoardSwitch({
           { value: '+linear', label: 'Import from Linear…', icon: <Icon name="link" />, group: 'New' },
         ]
       : []),
+    ...(onArchived && all.archived.length
+      ? [
+          {
+            value: '+archived',
+            label: 'Archived boards…',
+            icon: <Icon name="archive" />,
+            hint: String(all.archived.length),
+            group: 'Archived',
+          },
+        ]
+      : []),
   ];
   return (
     <PickerSheet
@@ -96,6 +110,7 @@ export function BoardSwitch({
       onPick={(v) => {
         if (v === '+team' || v === '+private') setTimeout(() => onNew?.(v === '+team' ? 'team' : 'private'), 0);
         else if (v === '+linear') void navigate(IMPORT_LINEAR);
+        else if (v === '+archived') setTimeout(() => onArchived?.(), 0);
         else if (v !== current) void navigate(`/docket/${v}`);
       }}
     />

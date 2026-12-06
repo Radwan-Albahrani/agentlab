@@ -116,6 +116,15 @@ export function boardFor(ctx: Ctx, who: PersonWho, ref: string, needed: BoardRol
   return board;
 }
 
+// A board, archived or not, for one of its owners: archiving, restoring and deleting it are theirs alone.
+export function ownedBoard(ctx: Ctx, who: PersonWho, ref: string): BoardRow {
+  const board = findBoard(ctx, ref);
+  const role = board ? roleOn(ctx, board, who.email) : undefined;
+  if (!board || !role) throw new DocketError('No such board.', 404);
+  if (role !== 'owner') throw new DocketError('Only the board’s owners change that.', 403);
+  return board;
+}
+
 export function boardOf(ctx: Ctx, issue: IssueRow): BoardRow {
   const board = ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
   if (!board) throw new DocketError('No such issue.', 404);

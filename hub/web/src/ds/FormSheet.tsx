@@ -28,6 +28,7 @@ export function FormSheet({
   submit,
   canSubmit,
   busy,
+  danger,
   onSubmit,
   onCancel,
   children,
@@ -38,6 +39,8 @@ export function FormSheet({
   submit: string;
   canSubmit: boolean;
   busy?: boolean;
+  /** The submit removes something for good: red. */
+  danger?: boolean;
   onSubmit: () => void;
   /** Asked before closing with something typed: resolve false to stay. */
   onCancel?: () => void;
@@ -68,7 +71,7 @@ export function FormSheet({
             </span>
             <SheetTitle {...stylex.props(styles.title)}>{title}</SheetTitle>
             <span {...stylex.props(styles.end)}>
-              <Button type="submit" variant="filled" size="sm" disabled={!canSubmit} loading={busy}>
+              <Button type="submit" variant={danger ? 'danger' : 'filled'} size="sm" disabled={!canSubmit} loading={busy}>
                 {submit}
               </Button>
             </span>

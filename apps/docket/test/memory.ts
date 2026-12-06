@@ -95,6 +95,7 @@ export class RecordedJobs implements Jobs {
   readonly repairs: string[] = [];
   readonly failed: JobInfo[] = [];
   readonly retried: string[] = [];
+  readonly cancelled: { board: string; issues: string[]; by: string }[] = [];
 
   dispatch(data: DispatchData): Promise<void> {
     this.dispatched.push(data);
@@ -148,6 +149,10 @@ export class RecordedJobs implements Jobs {
   }
   failedFor(agents: string[]): Promise<number> {
     return Promise.resolve(this.failed.filter((j) => agents.includes(j.agent)).length);
+  }
+  cancelFor(board: string, issues: string[], by: string): Promise<number> {
+    this.cancelled.push({ board, issues: [...issues].sort(), by });
+    return Promise.resolve(0);
   }
 
   calls(call: DispatchData['call']): DispatchData[] {

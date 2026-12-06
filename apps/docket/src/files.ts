@@ -154,6 +154,31 @@ export class FileStore {
     if (bytes) this.evict();
   }
 
+  // A deleted board's uploads and the Linear copies it fetched, off the disk; how many files went.
+  forgetBoard(board: string): number {
+    let gone = 0;
+    const drop = (dir: string, name: string) => {
+      rmSync(join(dir, name), { force: true });
+      rmSync(join(dir, `${name}.json`), { force: true });
+      gone++;
+    };
+    const names = (dir: string) => {
+      try {
+        return readdirSync(dir).filter((n) => n.endsWith('.json'));
+      } catch {
+        return [];
+      }
+    };
+    for (const n of names(this.dir)) {
+      if (readMeta(join(this.dir, n), Upload)?.board === board) drop(this.dir, n.slice(0, -'.json'.length));
+    }
+    const cache = this.cacheDir();
+    for (const n of names(cache)) {
+      if (readMeta(join(cache, n), Cached)?.board === board) drop(cache, n.slice(0, -'.json'.length));
+    }
+    return gone;
+  }
+
   // The cache's own copies, oldest first, until they fit its cap; uploads stay.
   private evict(): void {
     const dir = this.cacheDir();

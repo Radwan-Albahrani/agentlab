@@ -449,7 +449,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   never the message itself.
 - **Docket** is its own service (`apps/docket`, stack `agentlab-docket`): team boards their members share and each
   person's private boards. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
-  request itself; admins get counts, never a private board's contents.
+  request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
+  or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
+  the board and everything on it in one transaction, its uploads and its Linear key with it (nothing in Linear).
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.

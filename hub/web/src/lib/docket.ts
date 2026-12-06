@@ -1,6 +1,7 @@
 import type {
   DocketActor,
   DocketBoard,
+  DocketBoardKind,
   DocketBoardRole,
   DocketBoardSummary,
   DocketCard,
@@ -237,6 +238,30 @@ const ROLE_RANK: Record<DocketBoardRole, number> = { owner: 0, member: 1, viewer
 export const roleAtLeast = (role: DocketBoardRole, needed: DocketBoardRole) => ROLE_RANK[role] <= ROLE_RANK[needed];
 
 export const ROLE_LABEL: Record<DocketBoardRole, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
+
+/** What deleting a board takes with it, a sentence each (`issues` unknown: every issue on it). */
+export function deleteLines(b: { name: string; kind: DocketBoardKind; linear: boolean; issues?: number }): string[] {
+  const what =
+    b.issues === undefined
+      ? 'every issue, comment and attachment on it'
+      : b.issues === 0
+        ? 'its statuses, labels and views'
+        : b.issues === 1
+          ? 'its 1 issue and all its comments and attachments'
+          : `its ${thousands(b.issues)} issues and all their comments and attachments`;
+  return [
+    `${b.name} goes for good, and with it ${what}.`,
+    b.kind === 'team' ? 'So do its members, invitations and agents’ access.' : 'So does its agents’ access.',
+    ...(b.linear ? ['Nothing is deleted in Linear: the board’s sync link is dropped.'] : []),
+    'This can’t be undone.',
+  ];
+}
+
+/** Whether `typed` names the board, as Docket checks it: its key in any case, or its name. */
+export function namesBoard(b: { key: string; name: string }, typed: string): boolean {
+  const t = typed.trim().replace(/\s+/g, ' ');
+  return t.toUpperCase() === b.key || t.toLowerCase() === b.name.toLowerCase();
+}
 export const ROLE_HELP: Record<DocketBoardRole, string> = {
   owner: 'Changes the board, its members and settings',
   member: 'Creates, edits and moves issues',

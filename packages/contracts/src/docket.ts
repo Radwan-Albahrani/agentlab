@@ -53,6 +53,16 @@ export const BoardSummary = z.object({
   members: z.number().int(), // people on it (a private board: its owner)
 });
 
+// A board the viewer owns that was archived: they restore it or delete it for good.
+export const ArchivedBoard = z.object({
+  id: Id,
+  key: z.string(),
+  name: z.string(),
+  kind: BoardKind,
+  linear: z.boolean(),
+  issues: z.number().int(),
+});
+
 // A board an admin is not on: how much is on it, never what (a private board is named by its person only).
 export const BoardCounts = z.object({ id: Id, kind: BoardKind, label: z.string(), counts: Counts });
 
@@ -373,7 +383,12 @@ export const docket = {
     method: 'GET',
     path: '/api/docket/boards',
     input: z.object({}),
-    output: z.object({ boards: z.array(BoardSummary), others: z.array(BoardCounts), me: Person }),
+    output: z.object({
+      boards: z.array(BoardSummary),
+      archived: z.array(ArchivedBoard),
+      others: z.array(BoardCounts),
+      me: Person,
+    }),
   }),
   board: call({ method: 'GET', path: '/api/docket/board', input: z.object({ board: BoardRef }), output: Board }),
   // the board's closed issues closed before `before` (a board's `closed.next`; '' : its window's start), newest first
@@ -437,6 +452,9 @@ export const docket = {
     }),
   ),
   archiveBoard: act('archive-board', z.object({ board: BoardRef })),
+  restoreBoard: act('restore-board', z.object({ board: BoardRef })),
+  // for good, by an owner who typed its key or name: its issues and all on them, its people and grants, its files
+  deleteBoard: act('delete-board', z.object({ board: BoardRef, confirm: z.string().max(100) })),
   setMember: act('set-member', z.object({ board: BoardRef, email: z.string(), role: BoardRole })),
   removeMember: act('remove-member', z.object({ board: BoardRef, email: z.string() })),
   answerInvite: act(

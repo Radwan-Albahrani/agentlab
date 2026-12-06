@@ -99,6 +99,7 @@ import {
   type Kind,
 } from './sheets';
 import { NoBoards, OtherBoards } from './NoBoards';
+import { ArchivedSheet, DeleteBoard, doomedOf, useArchiveBoard, type Doomed } from './BoardEnds';
 
 // Docket's board: its issues as To do, a board or a list, filtered by a view, with Linear's keys on a desktop and a
 // selection bar for the picked ones. An issue opens as its own page; the board's settings are pages too.
@@ -390,6 +391,9 @@ function BoardView({
   const [inboxOpen, setInboxOpen] = useState(inbox);
   const [helping, setHelping] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [doomed, setDoomed] = useState<Doomed | null>(null);
+  const archiveBoard = useArchiveBoard();
   const [newBoard, setNewBoard] = useState<Kind | null>(making ? 'team' : null);
   const [options, setOptions] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -751,6 +755,24 @@ function BoardView({
               void act('delete-view', { board: key, view: own.id }).then((r) => {
                 if (r) pickView(MY_ISSUES);
               }),
+          },
+        ]
+      : []),
+    ...(canOwn
+      ? [
+          {
+            label: 'Archive board…',
+            icon: 'archive',
+            danger: true,
+            onSelect: () => void archiveBoard(d.board),
+          },
+          {
+            label: 'Delete board…',
+            icon: 'trash',
+            danger: true,
+            onSelect: () => {
+              setDoomed(doomedOf(d));
+            },
           },
         ]
       : []),
@@ -1130,7 +1152,23 @@ function BoardView({
           else void navigate(`/docket/${b}`);
         }}
       />
-      <BoardSwitch open={switching} onOpenChange={setSwitching} all={all} current={key} onNew={setNewBoard} />
+      <BoardSwitch
+        open={switching}
+        onOpenChange={setSwitching}
+        all={all}
+        current={key}
+        onNew={setNewBoard}
+        onArchived={() => {
+          setArchivedOpen(true);
+        }}
+      />
+      <ArchivedSheet open={archivedOpen} onOpenChange={setArchivedOpen} archived={all.archived} />
+      <DeleteBoard
+        board={doomed}
+        onClose={() => {
+          setDoomed(null);
+        }}
+      />
       <NewBoard
         kind={newBoard}
         onClose={() => {
