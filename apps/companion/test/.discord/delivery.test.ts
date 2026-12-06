@@ -12,6 +12,7 @@ import {
   dmOf,
   everything,
   fresh,
+  got,
   ownerDm,
   press,
   say,
@@ -41,7 +42,7 @@ const raw = (id: string): string => id.replace(/^discord:/, '');
 function onlyTask(): [string, Task] {
   const all = Object.entries(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 // The owner's task, started in the server channel: its thread is the message that started it.
@@ -176,7 +177,7 @@ async function startPoll(task: Task, extra: Json = {}): Promise<Poll> {
   await press(`post_send|${keyOf(task)}`, task.thread_ts, cardTs(task));
   const ids = Object.keys(state.polls);
   expect(ids).toHaveLength(1);
-  return state.polls[ids[0] ?? ''];
+  return got(state.polls[ids[0] ?? ''], 'poll');
 }
 
 async function votes(poll: Poll, who: typeof FRIEND, i: number): Promise<void> {
@@ -242,8 +243,9 @@ test('a long poll button value survives the 100 character limit', async () => {
   const before = polls.voters(poll);
   api.calls.length = 0;
   await press(data[1] ?? '', OTHER, poll.ts, STRANGER);
-  expect(polls.counts(state.polls[poll.id])).toEqual([0, 1]);
-  expect(polls.voters(state.polls[poll.id])).toBe(before + 1);
+  const after = got(state.polls[poll.id], 'poll');
+  expect(polls.counts(after)).toEqual([0, 1]);
+  expect(polls.voters(after)).toBe(before + 1);
 });
 
 // --- hub asks ------------------------------------------------------------------------------------------------------
@@ -357,7 +359,7 @@ test('a draft is previewed in the owner DM, posted, and then revised in place', 
   let [promptMsg, lastId] = prompt();
   expect(labels(promptMsg)).toEqual(['Post to the channel', 'Discard']);
   expect(body(promptMsg)).toContain(`Draft for <#${OTHER}>`);
-  const st = (): NonNullable<(typeof state.drafts)[string]> => state.drafts[KEY];
+  const st = (): NonNullable<(typeof state.drafts)[string]> => got(state.drafts[KEY], 'draft');
   expect(st().status).toBe('pending');
   // Post: the same file with the same words goes to the product updates channel
   api.calls.length = 0;
@@ -397,7 +399,7 @@ test('a lost posted message id is looked up with findUpload', async () => {
   const dm = raw(ownerDm());
   let [, lastId] = prompt();
   await press(`draft_post|${KEY}`, dm, lastId);
-  const st = state.drafts[KEY];
+  const st = got(state.drafts[KEY], 'draft');
   if (!st.posted) throw new Error('not posted');
   const real = st.posted.ts;
   st.posted.ts = null;
