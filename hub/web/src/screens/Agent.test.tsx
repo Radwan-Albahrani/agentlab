@@ -163,6 +163,91 @@ describe('failed chats', () => {
   });
 });
 
+describe('paused chats', () => {
+  const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  const waiting = {
+    agents: [
+      { ...idle, name: 'host', limited: 3, resumesAt: 1_790_003_600 },
+      { ...idle, name: 'sara', limited: 1, resumesAt: 1_790_003_600 },
+    ],
+  };
+  const chat = { stopped: 1_790_000_000, resets_at: 1_790_003_600, background: false, companion: '', nudge: null };
+  const paused = {
+    chats: [
+      {
+        ...chat,
+        thread: 't1',
+        title: 'Migrate the billing tables',
+        run: 'r1',
+        by: 'restart',
+        link: 't3code://threads/e/t1',
+        nudge: {
+          run: 'r1',
+          thread: 't1',
+          title: 'Migrate the billing tables',
+          stopped: 1_790_000_000,
+          resets_at: 1_790_003_600,
+          due: 1_790_003_660,
+          state: 'scheduled',
+          at: 1_790_000_000,
+          tries: 0,
+          note: '',
+          by: 'schedule',
+        },
+      },
+      {
+        ...chat,
+        thread: 'mcp:t2',
+        title: 'Review example/app#12',
+        run: 'r2',
+        by: 'companion',
+        companion: 'Leafy',
+        background: true,
+        link: '',
+      },
+      { ...chat, thread: 't3', title: 'Tidy the release notes', run: 'r3', by: 'you', link: 't3code://threads/e/t3' },
+    ],
+  };
+
+  it('the Waiting on someone card opens the paused chats', async () => {
+    show('/agents/host', { '/api/now': waiting });
+    const card = await screen.findByRole('link', { name: /Waiting on someone/ });
+    expect(card.getAttribute('href')).toBe('/agents/host#restarts');
+    expect(within(card).getByText(/^3 chats paused for the usage limit/)).toBeTruthy();
+  });
+
+  it('on Agents, a paused agent of your own opens its paused chats', async () => {
+    show('/agents', { '/api/now': waiting });
+    const sara = await screen.findByRole('link', { name: /sara/ });
+    await vi.waitFor(() => {
+      expect(sara.getAttribute('href')).toBe('/agents/sara#restarts');
+    });
+    const host = screen.getByRole('region', { name: 'Host agent' });
+    expect(
+      within(host)
+        .getAllByRole('link')
+        .map((l) => l.getAttribute('href')),
+    ).toContain('/agents/host#restarts');
+  });
+
+  it('lists each paused chat with when it resets and who continues it', async () => {
+    show('/agents/host#restarts', { '/api/now': waiting, '/api/agents/host/paused': paused });
+    await expect(screen.findByText('Paused · 3')).resolves.toBeTruthy();
+    expect(screen.queryByText('Nothing paused now')).toBeNull();
+    expect(screen.getByText(/^Continues at/)).toBeTruthy();
+    expect(screen.getByText('Leafy continues it')).toBeTruthy();
+    expect(screen.getByText('Nobody continues it: continue it yourself')).toBeTruthy();
+    expect(screen.getAllByText(/^hit the limit .* · resets /)).toHaveLength(3);
+    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('t3code://threads/e/t3');
+    expect(screen.getByRole('button', { name: 'Migrate the billing tables options' })).toBeTruthy();
+  });
+
+  it('says nothing is paused when nothing is', async () => {
+    show('/agents/host#restarts', { '/api/agents/host/paused': { chats: [] } });
+    await expect(screen.findByText('Nothing paused now')).resolves.toBeTruthy();
+  });
+});
+
 describe('the host agent', () => {
   it('has a page of its own: chat and pair, admins only, and none of a container agent’s parts', async () => {
     show('/agents/host');

@@ -182,6 +182,7 @@ describe('screens and routes', () => {
       ['GET', '/api/agents/sara/devices'],
       ['GET', '/api/agents/sara/nudges'],
       ['GET', '/api/agents/sara/failed'],
+      ['GET', '/api/agents/sara/paused'],
       ['GET', '/api/agents/sara/jobs'],
       ['POST', '/api/agents/sara/pair'],
       ['POST', '/api/agents/sara/devices/revoke'],

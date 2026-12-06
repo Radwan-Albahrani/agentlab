@@ -18,6 +18,54 @@ test('the agents list: each with what it is doing, opening its page @one-theme',
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('sara');
 });
 
+test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
+  await guard(page);
+  const at = Math.trunc(Date.now() / 1000);
+  const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  await page.route(/\/api\/now$/, (route) =>
+    route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3600 }], at } }),
+  );
+  const chat = { stopped: at - 600, resets_at: at + 3600, background: false, nudge: null };
+  await page.route(/\/api\/agents\/admin\/paused$/, (route) =>
+    route.fulfill({
+      json: {
+        chats: [
+          {
+            ...chat,
+            thread: 'mcp:r1',
+            title: 'Review example/app#12',
+            run: 'r1',
+            by: 'companion',
+            companion: 'Scout',
+            background: true,
+            link: '',
+          },
+          {
+            ...chat,
+            thread: 't2',
+            title: 'Tidy the release notes',
+            run: 'r2',
+            by: 'you',
+            companion: '',
+            link: 't3code://threads/e/t2',
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/agents');
+  await settled(page);
+  const card = page.getByRole('main').getByRole('link', { name: /^admin .*Waiting on someone/ });
+  await expect(card).toHaveAttribute('href', '/agents/admin#restarts');
+  await card.click();
+  await expect(page).toHaveURL(/\/agents\/admin#restarts$/);
+  const paused = group(page, 'Paused · 2');
+  await expect(paused).toContainText('Scout continues it');
+  await expect(paused).toContainText('Nobody continues it: continue it yourself');
+  await expect(paused.getByRole('link', { name: 'Open' })).toHaveAttribute('href', 't3code://threads/e/t2');
+  await expect(page.getByText('Nothing paused now')).toHaveCount(0);
+});
+
 test('an agent page opens its chat, terminal, files and browser through the hub, and its companions @one-theme', async ({
   page,
 }) => {

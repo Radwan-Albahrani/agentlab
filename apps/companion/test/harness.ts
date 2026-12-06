@@ -65,6 +65,7 @@ export async function fresh(): Promise<FakeSlack> {
   delete state.pulls;
   featured = {};
   spyOn(t3, 'agentUp').mockResolvedValue(true);
+  spyOn(t3, 'pauseClosed').mockResolvedValue('');
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
   spyOn(t3, 'release').mockImplementation((tid: string) => {
     bot.released.push(tid);

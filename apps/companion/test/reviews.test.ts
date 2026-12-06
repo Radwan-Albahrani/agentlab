@@ -1343,6 +1343,46 @@ describe('batches', () => {
     expect(shown.get(5922)?.resumes_at).toBe(a.paused?.resumes_at ?? null);
   });
 
+  test('a paused review whose restart the owner cancelled reads cancelled, not a resume time', async () => {
+    spyOn(t3, 'snapshot').mockImplementation(() => ({
+      running: false,
+      last_status: 'failed',
+      last_done: '2026-11-16T20:00:00.000Z',
+      messages: [],
+      requests: [],
+      asked: [],
+      workers: [],
+      prs: [],
+      interrupted_at: null,
+      typed: null,
+    }));
+    pullsListed(5922);
+    await reviews.request(REPO, 5922);
+    await poll();
+    const a = review(5922);
+    a.latest = `Claude AI usage limit reached|${Math.trunc(Date.now() / 1000) + 3600}`; // resets in an hour
+    await tasks.tick(a); // hits the limit
+    await poll();
+    await tasks.tick(a); // still waiting: nothing cancelled yet
+    expect(a.paused).toBeTruthy();
+    const told = state.review_batch?.limit_msg ?? '';
+    expect(cardNow(told)).toContain('reviews resume at');
+    const closed = spyOn(t3, 'pauseClosed').mockResolvedValue('its restart was cancelled');
+    closed.mockClear(); // the harness's spy, already asked once
+    await tasks.tick(a); // looked at most once a minute
+    expect(closed).not.toHaveBeenCalled();
+    if (a.paused) a.paused.checked = 0;
+    await tasks.tick(a);
+    expect(closed).toHaveBeenCalledWith(a.thread);
+    expect([machine.running(a), machine.outcome(a), a.paused]).toEqual([false, 'stopped', undefined]);
+    await poll();
+    expect(cardNow(told)).toBe(
+      ":black_square_for_stop: Cancelled: The review of example-org/app#5922 won't resume after the usage limit (its restart was cancelled).",
+    );
+    expect(cardNow(cardTs() || told)).not.toContain('paused');
+    expect(reviews.rows(publish.card).find((p) => p.number === 5922)?.review?.status).not.toBe('paused');
+  });
+
   test('a question goes to the batch thread and the answer to its own review', async () => {
     const chats: string[] = [];
     const answered: [string, string][] = [];

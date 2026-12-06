@@ -15,6 +15,7 @@ import {
   textOf,
   type T3,
 } from '@agentlab/t3db';
+import { settled } from '@agentlab/t3db/stopped';
 import { and, asc, desc, eq, gt, inArray, not, sql } from 'drizzle-orm';
 import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
 import { batchKey, openChatsIn, runErrorIn, snapshotIn, type Batch, type Snapshot } from './t3reads.ts';
@@ -110,6 +111,34 @@ export async function loginChangedAt(): Promise<number | null> {
   }
   login = [performance.now(), at];
   return at;
+}
+
+// Why a chat waiting out the usage limit will not be started again: its chat settled in T3 (marked settled, archived,
+// deleted) or the owner cancelled its restart; '' while it still waits or nobody can say.
+export async function pauseClosed(tid: string): Promise<string> {
+  let run: string;
+  let why: string;
+  try {
+    [run, why] = read((db): [string, string] => {
+      const last = db
+        .select({ run: Run.runId })
+        .from(Run)
+        .where(and(eq(Run.threadId, tid), not(isOpen())))
+        .orderBy(desc(Run.completedAt))
+        .limit(1)
+        .get();
+      return last ? [last.run, settled(db, [last.run])[last.run] ?? ''] : ['', ''];
+    });
+  } catch {
+    return '';
+  }
+  if (why) return why;
+  if (!run) return '';
+  try {
+    return (await api().restarts({ thread: tid })).cancelled.includes(run) ? 'its restart was cancelled' : '';
+  } catch {
+    return '';
+  }
 }
 
 // Start a chat (standard: on Sonnet, which hands bigger work to the default model) -> [threadId, error]. requestId
