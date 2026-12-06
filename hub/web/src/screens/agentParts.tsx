@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import { useDevices, useFailedChats, useNudges, useRestoreNudge } from '../api/queries';
-import type { Device, FailedChat, Nudge, NudgeState, PairLink } from '../api/types';
-import { ago, clock, plural } from '../lib/format';
+import { useDevices, useFailedChats, useNowBoard, useNudges, usePausedChats, useRestoreNudge } from '../api/queries';
+import type { Device, FailedChat, Nudge, NudgeState, PairLink, PausedChat } from '../api/types';
+import { ago, capitalize, clock, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {
   Button,
@@ -280,10 +280,26 @@ function when(n: Nudge): string {
   return `gave up after ${n.tries} tries · ${n.note}`;
 }
 
-/** How many chats a usage limit paused, for the agent's row. */
+/** How many chats a usage limit paused, for the agent's row: the count its card shows. */
 export function useRestartsLine(agent: string): string {
-  const paused = useNudges(agent).data?.nudges.filter((n) => OPEN.has(n.state)).length;
-  return paused ? `${paused} paused, each continues once its limit resets` : 'Nothing paused';
+  const paused = useNowBoard().data?.agents.find((a) => a.name === agent)?.limited;
+  return paused ? `${plural(paused, 'chat')} paused for the usage limit` : 'Nothing paused';
+}
+
+// who continues a paused chat -> (icon, tone)
+const BY: Record<PausedChat['by'], [string, Tone]> = {
+  restart: ['clock', 'info'],
+  companion: ['bot', 'ok'],
+  you: ['alert', 'warn'],
+  unknown: ['clock', 'idle'],
+};
+
+/** Who continues a paused chat, in words. */
+function continues(c: PausedChat): string {
+  if (c.by === 'restart' && c.nudge) return capitalize(when({ ...c.nudge, link: c.link }));
+  if (c.by === 'companion') return `${c.companion} continues it`;
+  if (c.by === 'you') return 'Nobody continues it: continue it yourself';
+  return 'Who continues it is unknown right now';
 }
 
 /** "Continue" to every paused chat at once, after asking; resolves once sent. */
@@ -308,19 +324,49 @@ export function useNudgeAll(agent: string) {
   };
 }
 
-/** The agent's chats a usage limit stopped, and the "continue" each gets a minute after the limit resets. */
+/** The agent's chats a usage limit stopped, who continues each, and the "continue" its restart says a minute after the
+ * limit resets. */
 export function Restarts({ agent }: { agent: string }) {
   const act = useAct();
   const restore = useRestoreNudge(agent);
   const all = useNudges(agent).data?.nudges ?? [];
+  const chats = usePausedChats(agent).data?.chats ?? [];
   const nudgeAll = useNudgeAll(agent);
+  const listed = new Set(chats.map((c) => c.run));
   const open = all.filter((n) => OPEN.has(n.state));
+  const others = open.filter((n) => !listed.has(n.run)); // a subagent's, or a chat that went on since
   const past = all.filter((n) => !OPEN.has(n.state));
   const [showPast, setShowPast] = useState(false);
-  const cancel = async (n: Nudge, title: string) => {
-    if (!(await act(`/api/agents/${agent}/nudges/cancel`, { run: n.run }, { quiet: true }))) return;
-    say(`Won’t continue “${title}”`, { undo: () => restore(n.run), for: 8000 });
+  const cancel = async (run: string, title: string) => {
+    if (!(await act(`/api/agents/${agent}/nudges/cancel`, { run }, { quiet: true }))) return;
+    say(`Won’t continue “${title}”`, { undo: () => restore(run), for: 8000 });
   };
+  const actions = (n: { run: string; state: NudgeState } | null, title: string, chat: string) => [
+    ...(chat ? [{ label: 'Open the chat', icon: 'chat', onSelect: () => window.open(chat, '_blank', 'noopener') }] : []),
+    ...(n && OPEN.has(n.state)
+      ? [
+          {
+            label: 'Nudge now',
+            icon: 'send',
+            onSelect: () =>
+              void act(
+                `/api/agents/${agent}/nudges/now`,
+                { run: n.run },
+                {
+                  confirm: {
+                    title: `Say “continue” to “${title}” now?`,
+                    text: 'If the limit hasn’t reset, it stops again.',
+                    confirm: 'Nudge now',
+                  },
+                },
+              ),
+          },
+          { label: 'Don’t continue', icon: 'close', danger: true, onSelect: () => void cancel(n.run, title) },
+        ]
+      : []),
+  ];
+  const limits = (n: { stopped: number; resets_at: number | null }) =>
+    `hit the limit ${clock(n.stopped)} · ${n.resets_at ? `resets ${clock(n.resets_at)}` : 'reset time unknown'}`;
   const row = (n: Nudge) => {
     const [icon, tone, word] = look(n);
     const title = n.title || 'Untitled chat';
@@ -329,52 +375,62 @@ export function Restarts({ agent }: { agent: string }) {
         key={n.run}
         icon={<GlyphTile icon={icon} tone={tone === 'idle' ? undefined : tone} />}
         title={title}
-        detail={`hit the limit ${clock(n.stopped)} · ${n.resets_at ? `resets ${clock(n.resets_at)}` : 'reset time unknown'} · ${when(n)}`}
+        detail={`${limits(n)} · ${when(n)}`}
         wrap
         trailing={
           <>
             <Status tone={tone}>{word}</Status>
-            <RowMenu
-              label={`${title} options`}
-              actions={[
-                ...(n.link
-                  ? [{ label: 'Open the chat', icon: 'chat', onSelect: () => window.open(n.link, '_blank', 'noopener') }]
-                  : []),
-                ...(OPEN.has(n.state)
-                  ? [
-                      {
-                        label: 'Nudge now',
-                        icon: 'send',
-                        onSelect: () =>
-                          void act(
-                            `/api/agents/${agent}/nudges/now`,
-                            { run: n.run },
-                            {
-                              confirm: {
-                                title: `Say “continue” to “${title}” now?`,
-                                text: 'If the limit hasn’t reset, it stops again.',
-                                confirm: 'Nudge now',
-                              },
-                            },
-                          ),
-                      },
-                      { label: 'Don’t continue', icon: 'close', danger: true, onSelect: () => void cancel(n, title) },
-                    ]
-                  : []),
-              ]}
-            />
+            <RowMenu label={`${title} options`} actions={actions(n, title, n.link)} />
           </>
         }
       />
     );
   };
+  const chatRow = (c: PausedChat) => {
+    const [icon, tone] = BY[c.by];
+    const title = c.title || 'Untitled chat';
+    return (
+      <Row
+        key={c.run}
+        icon={<GlyphTile icon={icon} tone={tone === 'idle' ? undefined : tone} />}
+        title={
+          <>
+            {title}
+            <Text as="div" variant="footnote" tone={c.by === 'you' ? 'warn' : 'muted'}>
+              {continues(c)}
+            </Text>
+            <Text as="div" variant="footnote" tone="muted">
+              {[limits(c), c.background && c.by !== 'companion' ? 'background' : ''].filter(Boolean).join(' · ')}
+            </Text>
+          </>
+        }
+        wrap
+        trailing={
+          c.by === 'you' && c.link ? (
+            <Button variant="tinted" size="sm" render={link(c.link)}>
+              Open
+            </Button>
+          ) : (
+            <RowMenu label={`${title} options`} actions={actions(c.by === 'restart' ? c.nudge : null, title, c.link)} />
+          )
+        }
+      />
+    );
+  };
+  const count = chats.length || open.length;
   return (
     <>
       <Group
-        header={open.length ? `Paused · ${open.length}` : 'Paused'}
-        footer="A chat a usage limit stops gets “continue” a minute after the limit resets."
+        header={count ? `Paused · ${count}` : 'Paused'}
+        footer="A chat a usage limit stops gets “continue” a minute after the limit resets, unless you cancel it."
       >
-        {open.length ? open.map(row) : <Row icon={<GlyphTile icon="check" tone="ok" />} title="Nothing paused now" />}
+        {chats.length ? (
+          chats.map(chatRow)
+        ) : open.length ? (
+          open.map(row)
+        ) : (
+          <Row icon={<GlyphTile icon="check" tone="ok" />} title="Nothing paused now" />
+        )}
         {nudgeAll.open > 1 && (
           <Row
             icon={<GlyphTile icon="send" />}
@@ -384,6 +440,14 @@ export function Restarts({ agent }: { agent: string }) {
           />
         )}
       </Group>
+      {chats.length > 0 && others.length > 0 && (
+        <Group
+          header={`Also scheduled · ${others.length}`}
+          footer="Chats the card doesn’t count, such as a subagent’s: each is checked again before it gets “continue”."
+        >
+          {others.map(row)}
+        </Group>
+      )}
       {past.length > 0 && (
         <Group header="Earlier">
           {showPast && past.map(row)}

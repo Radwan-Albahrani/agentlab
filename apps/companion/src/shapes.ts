@@ -77,6 +77,7 @@ export const Pause = z.strictObject({
   run: z.string().nullable(),
   why: z.enum(['limit', 'signin']).default('limit'),
   told: z.number().optional(),
+  checked: z.number().optional(), // when the companion last looked whether a limit wait was cancelled or settled
 });
 export type Pause = z.infer<typeof Pause>;
 
@@ -296,6 +297,7 @@ export const Task = z.strictObject({
   headline: z.string().optional(),
   model: z.enum(['standard', 'default']).optional(),
   escalated: z.string().optional(),
+  pause_closed: z.string().optional(), // why its last usage-limit wait ended cancelled: restart cancelled or settled
 });
 export type Task = z.infer<typeof Task>;
 
@@ -415,6 +417,8 @@ export const ReviewBatch = z.strictObject({
   card: z.string().nullable().optional(),
   prs: z.array(ReviewEntry).optional(),
   limit_told: z.boolean().optional(),
+  limit_msg: z.string().optional(), // the "paused for the usage limit" message, until it says cancelled
+
   signin_told: z.boolean().optional(),
 });
 export type ReviewBatch = z.infer<typeof ReviewBatch>;

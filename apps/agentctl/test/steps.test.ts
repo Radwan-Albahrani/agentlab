@@ -1,0 +1,133 @@
+// agentctl update's quiet output: a line per step, the details in a log, warnings and failures always in full.
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import type { Cluster } from '../src/config.ts';
+import * as health from '../src/health.ts';
+import { line, Steps, verbose, WIDTH, type Sink } from '../src/steps.ts';
+import * as update from '../src/update.ts';
+import { OUT, say, warn } from '../src/util.ts';
+import { quiet, resolve } from './helpers.ts';
+
+function sink(tty = false): Sink & { text: () => string } {
+  const out: string[] = [];
+  return { tty, write: (t) => out.push(t), text: () => out.join('') };
+}
+
+afterEach(() => {
+  quiet();
+});
+
+describe('Steps', () => {
+  test('quiet: one line per step with its result, the details only in the log, then the summary', async () => {
+    OUT.json = false;
+    const s = sink();
+    const steps = new Steps(true, s);
+    const got = await steps.run(
+      'build images',
+      () => {
+        say('  build agentlab/hub:latest from apps/hub/Dockerfile');
+        return ['hub'];
+      },
+      (b) => `${b.length}/6 built`,
+    );
+    expect(got).toEqual(['hub']);
+    steps.mark('dependencies', 'up to date');
+    steps.done('rolled out in 41s');
+    expect(s.text()).toBe('✓ build images         1/6 built\n✓ dependencies         up to date\n  rolled out in 41s\n');
+    expect(OUT.log).toEqual(['  build agentlab/hub:latest from apps/hub/Dockerfile']);
+    expect(OUT.quiet).toBe(false); // the detailed output is back on after the summary
+  });
+
+  test('a failing step is marked and its error goes on up, to be printed in full', async () => {
+    OUT.json = false;
+    const s = sink();
+    const steps = new Steps(true, s);
+    let thrown = '';
+    try {
+      await steps.run(
+        'apply',
+        () => {
+          throw new Error('coolify said no');
+        },
+        () => '',
+      );
+    } catch (error) {
+      thrown = (error as Error).message;
+    }
+    expect(thrown).toBe('coolify said no');
+    expect(s.text()).toBe('✗ apply                failed\n');
+  });
+
+  test('warnings print in full while the steps are quiet', async () => {
+    OUT.json = false;
+    const written: string[] = [];
+    spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      written.push(String(t));
+      return true;
+    });
+    const steps = new Steps(true, sink());
+    const long = `zaatar: could not ask the salah agent to merge the template ${'x'.repeat(120)}`;
+    await steps.run(
+      'apply',
+      () => {
+        warn(long);
+      },
+      () => 'done',
+    );
+    expect(written).toEqual([`! ${long}\n`]);
+  });
+
+  test('verbose, or --json, prints no step lines and keeps every detail', async () => {
+    const s = sink();
+    OUT.json = true;
+    const steps = new Steps(true, s);
+    expect(steps.on).toBe(false);
+    await steps.run(
+      'apply',
+      () => {
+        say('  deploy agentlab-core');
+      },
+      () => 'done',
+    );
+    expect(s.text()).toBe('');
+    expect(OUT.messages).toEqual(['deploy agentlab-core']);
+    OUT.json = false;
+    expect(new Steps(false, s).on).toBe(false);
+  });
+
+  test('--verbose or AGENTLAB_VERBOSE turns it on', () => {
+    expect(verbose(true, {})).toBe(true);
+    expect(verbose(false, { AGENTLAB_VERBOSE: '1' })).toBe(true);
+    expect(verbose(false, { AGENTLAB_VERBOSE: 'no' })).toBe(false);
+    expect(verbose(false, {})).toBe(false);
+  });
+
+  test('every line fits 80 columns', () => {
+    const l = line('✓', 'companion templates', `2 merged, ${'1 agent asked, '.repeat(10)}`);
+    expect(l.length).toBeLessThanOrEqual(WIDTH); // ✓ and … are one unit each
+    expect(l.endsWith('…')).toBe(true);
+  });
+});
+
+describe('Lines', () => {
+  test('the summary claims a rollback only when one was armed, and says when nothing changed', () => {
+    expect(update.summaryLine(41, true, true)).toBe('rolled out in 41s · rollback armed');
+    expect(update.summaryLine(150, true, false)).toBe('rolled out in 3 min');
+    expect(update.summaryLine(12, false, false)).toBe('nothing changed, checked in 12s');
+  });
+
+  test('agents and templates', () => {
+    const cfg: Cluster = resolve();
+    spyOn(health, 'state').mockImplementation((_c, a) => [a.id === 'sara' ? 'healthy' : 'starting', '']);
+    const waited = { updated: [], deferred: ['omar'], resumed: {} };
+    expect(update.agentsLine(cfg, waited)).toBe(`1/${cfg.agents.length} healthy, 1 waits (busy)`);
+    const r = { template_from: 'a', template_to: 'b', detail: '' };
+    expect(
+      update.templatesLine({
+        leafy: { ...r, result: 'up-to-date' },
+        zaatar: { ...r, result: 'conflict', asked_agent: 'b' },
+        zubda: { ...r, result: 'merged' },
+      }),
+    ).toBe('1 agent asked, 1 merged');
+    expect(update.templatesLine({ leafy: { ...r, result: 'up-to-date' } })).toBe('');
+  });
+});

@@ -61,7 +61,7 @@ export class Alerts {
     for (const n of fresh) {
       for (const person of this.admins()) {
         const s = this.settings.load(person);
-        if (!s.device_key || s.muted || !s.alerts[n.kind]) continue;
+        if (!s.device_key || s.reregister || s.muted || !s.alerts[n.kind]) continue;
         await this.deliver(this.ping(person, n));
         sent += 1;
       }

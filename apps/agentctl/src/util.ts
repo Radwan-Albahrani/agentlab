@@ -43,9 +43,19 @@ export interface Change {
   done: boolean;
 }
 
-// With --json, messages, warnings and changes are collected and printed once as JSON at the end.
+// A terminal write as it is (Output.pause when nothing draws on the terminal).
+export function writeNow(write: () => void): void {
+  write();
+}
+
+// With --json, messages, warnings and changes are collected and printed once as JSON at the end. quiet (steps.ts): the
+// detailed messages go to `log` only, warnings still print; `pause` wraps every terminal write so a spinner never draws
+// over it.
 export class Output {
   json = false;
+  quiet = false;
+  log: string[] = [];
+  pause: (write: () => void) => void = writeNow;
   messages: string[] = [];
   warnings: string[] = [];
   changes: Change[] = [];
@@ -56,12 +66,17 @@ export const OUT = new Output();
 export function say(...parts: unknown[]): void {
   const text = parts.map((p) => (typeof p === 'string' ? p : String(p))).join(' ');
   if (OUT.json) OUT.messages.push(text.trim());
-  else process.stdout.write(`${text}\n`);
+  else if (OUT.quiet) OUT.log.push(text);
+  else OUT.pause(() => process.stdout.write(`${text}\n`));
 }
 
 export function warn(msg: string): void {
-  if (OUT.json) OUT.warnings.push(msg);
-  else process.stderr.write(`! ${msg}\n`);
+  if (OUT.json) {
+    OUT.warnings.push(msg);
+    return;
+  }
+  if (OUT.quiet) OUT.log.push(`! ${msg}`);
+  OUT.pause(() => process.stderr.write(`! ${msg}\n`));
 }
 
 export interface RunOptions {

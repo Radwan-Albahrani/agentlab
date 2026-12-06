@@ -986,7 +986,7 @@ export class WhatsappTransport implements WebhookTransport {
     await this.postBody(this.dmOwner(), null, fmt.render(line));
   }
 
-  // 'Salah (+491700000002)', or the number alone.
+  // 'Alex (+491700000002)', or the number alone.
   private who(uid: string): string {
     const number = this.number(uid);
     return this.name(uid) === number ? number : `${this.name(uid)} (${number})`;
@@ -1245,7 +1245,7 @@ export class WhatsappTransport implements WebhookTransport {
     return `#${this.channelName(channel) || channel}`;
   }
 
-  // Where a person's 1:1 chat is, as the owner reads it: 'in your WhatsApp chat with Salah (+491700000002)'; '' for
+  // Where a person's 1:1 chat is, as the owner reads it: 'in your WhatsApp chat with Alex (+491700000002)'; '' for
   // any other.
   via(channel: string): string {
     return this.personChat(String(channel)) ? `in your ${this.APP} chat with ${this.who(channel)}` : '';

@@ -82,7 +82,7 @@ test('a copied secret never follows a link the agent planted in its home', async
 test('a secret for a companion not created yet is pending, and a failed restart is not', async () => {
   const fake = fakeHost();
   const { host } = fake;
-  const uuid = 'ubyyrvuyar5mwgwhnwfyl4ls';
+  const uuid = 'k3jx9q2mzv8wpl4ytc6rnb0d';
   // Coolify names the container <service>-<uuid>; the inventory tags it with its stack by its Compose project
   host.store.dump('containers.json', {
     at: 1,

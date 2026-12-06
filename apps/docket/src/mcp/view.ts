@@ -7,8 +7,8 @@ import { commentsOf } from '../comments.ts';
 import { hubLink, type Ctx } from '../ctx.ts';
 import { issues } from '../db/schema.ts';
 import { actorName, historyOf, nameOf } from '../history.ts';
-import { identifier } from '../inbox.ts';
-import { followers, linkRows, refView, relationsOf } from '../issues.ts';
+import { followers, identifier } from '../inbox.ts';
+import { linkRows, refView, relationsOf } from '../issues.ts';
 import { person } from '../people.ts';
 import { closed, runOf, startWhy, waitingOn } from '../runs.ts';
 

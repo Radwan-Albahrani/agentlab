@@ -34,7 +34,7 @@ const access: SettingField = {
   value: ['U_ALI', '3003', '491701234567@s.whatsapp.net', 'discord:1093456789012345678'],
   options: [
     { value: 'U_ALI', label: 'Ali' },
-    { value: '3003', label: 'Salah (Telegram)' },
+    { value: '3003', label: 'Alex (Telegram)' },
     { value: 'discord:1093456789012345678', label: 'Omar (Discord)' },
   ],
   app_of: {

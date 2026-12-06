@@ -597,7 +597,7 @@ chat's worktree (and, outside any worktree, no chat is running); when the agent'
 nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped). Each run, with every thing
 cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
 and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
-runs, its job's progress names the step it is on ("Checking netzero's processes…") and the page shows it.
+runs, its job's progress names the step it is on ("Checking demo's processes…") and the page shows it.
 
 ## Reliability
 
@@ -665,6 +665,9 @@ minutes on a first start.
   `releases/held`, and the launcher doesn't build it again until the commit or the dependency overlay moves on.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
+- Its output is a line per step with a short result and a closing summary (`rollback armed` only when a last good
+  release was there to go back to); the running step has a spinner in a terminal. Warnings and failures print in
+  full; the details go to `<data>/state/update.log`, or to the terminal with `--verbose` (or `AGENTLAB_VERBOSE=1`).
 
 ### Linux and VM hosts
 
@@ -770,8 +773,11 @@ Two layers, both of which never cut off a running T3 turn by default:
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
   again. Config files a new version reads are agentctl's renders (`apply` writes them), so they change with the code
   that needs them.
-- **The agent image** is rebuilt by every `update` with its system packages (gh, Chrome, Docker, Debian's fixes)
-  fetched afresh once a week (`REFRESH`, the ISO week). The image before is kept as `agentlab/agent:previous`; when the
+- **Our images** carry what they were built from (`agentlab.source`: the release, i.e. commit and accepted overlay,
+  and the build arguments), so `update` builds only those that differ and, with nothing new, builds and deploys
+  nothing. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
+  (`REFRESH`, the ISO week, one of its build arguments). The agent image before is kept as `agentlab/agent:previous`
+  when a new one replaces it; when the
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
 - **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are decided
@@ -833,6 +839,13 @@ Two layers, both of which never cut off a running T3 turn by default:
     on), the release (`-partial`) still takes the image, build and Bun pins (the health-checked rollout holds a failing
     one) and leaves the packages out, naming them; `update` then asks the watcher to run `deps-upgrade`, which makes
     them again on the new main (or joins the run in flight). `update --dry-run` says the same.
+  - **A pull brings code, never versions.** The `versions.json` pins and Bun are each install's own state
+    (`<data>/state/deps/pins.json`, seeded from the release it ran before, rewritten with each release the launcher
+    builds): a release takes the commit's list of pins (one it adds starts at the commit's version, one it drops
+    goes), each at the install's version, the accepted overlay over them, and Bun never below the commit's. So pulling
+    main changes no image or tool version; only `deps-upgrade` does, and its base is main with these pins, so its
+    7-day rule holds for every version an install runs. Packages follow the commit's `bun.lock`, which its code needs.
+    The launcher prints a `deps:` line only for what changes against the release the install ran before.
   - **One calm card.** Each run ends with one event (taken N, held M, flaky K) and `status.json`; the hub's Overview
     shows one card for the dependency job's holds and the last run's flakes ("Dependencies: 1 update held back, 1 flaky
     check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. Every branch is

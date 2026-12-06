@@ -7,7 +7,7 @@ import { key, state } from '../src/state.ts';
 import type * as t3 from '../src/t3.ts';
 import { OWNER, ROUTE } from './harness.ts';
 
-export { agentSends, errand, receipts, toSalah } from './helpers-decisions.ts';
+export { agentSends, errand, receipts, toAlex } from './helpers-decisions.ts';
 export { noT3Rows, t3Rows } from './helpers-routing.ts';
 
 export interface TaskOptions {

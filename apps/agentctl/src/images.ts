@@ -1,6 +1,10 @@
 // The agentlab images: built locally (agentlab/<name>:latest, never pulled) or pulled from the [images] registry. Every
-// image builds with the repo root as its context, on the Bun the release names (.bun-version).
-import { join } from 'node:path';
+// image builds with the repo root as its context, on the Bun the release names (.bun-version). Each built image is
+// labelled with what it was built from (the release and its build arguments), so an update with nothing new builds
+// nothing and so deploys nothing.
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { Failed, isDir, isFile, readText, REPO, run, say, type Plan } from './util.ts';
@@ -90,10 +94,73 @@ export function keepPrevious(cfg: Cluster): Record<string, string> | null {
   return builtFrom(PREVIOUS_AGENT) ?? {};
 }
 
+export const SOURCE_LABEL = 'agentlab.source';
+const RELEASE_NAME = /^[0-9a-f]{40}-[\w-]+$/; // <commit>-<overlay sum or none>, as the launcher names a release
+
+// The release this code runs from by name (the commit and the accepted dependency overlay); a checkout run from source
+// is named by its commit while it has no changes, else null and its images always build.
+export function releaseName(repo: string = REPO): string | null {
+  let real: string;
+  try {
+    real = realpathSync(repo);
+  } catch {
+    return null;
+  }
+  if (RELEASE_NAME.test(basename(real))) return basename(real);
+  const [rc, commit] = run(['git', '-C', repo, 'rev-parse', 'HEAD'], { check: false });
+  const [dirtyRc, dirty] = run(['git', '-C', repo, 'status', '--porcelain'], { check: false });
+  return rc === 0 && dirtyRc === 0 && !dirty ? commit.trim() : null;
+}
+
+// The label value for an image built from `release` with these build arguments.
+export function sourceKey(release: string, name: ImageName, args: readonly string[]): string {
+  return createHash('sha256')
+    .update(JSON.stringify([release, DOCKERFILES[name], args]))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function labelOf(image: string, label: string): string {
+  const [rc, out] = run(['docker', 'image', 'inspect', '-f', `{{index .Config.Labels "${label}"}}`, image], {
+    check: false,
+  });
+  return rc === 0 ? out.trim() : '';
+}
+
+// agentlab/valkey:<version>, the Valkey the agent image copies.
+function valkeyImage(cfg: Cluster): string {
+  return `agentlab/valkey:${valkeyVersion(cfg)}`;
+}
+
+// The build arguments an image builds with now (the agent's name the Valkey image, built only when it builds).
+function buildArgs(cfg: Cluster, name: ImageName): string[] {
+  const args = ['--build-arg', `BUN_VERSION=${bunVersion()}`];
+  if (name === 'agent') {
+    const b = pins.builds(cfg);
+    args.push('--build-arg', `VALKEY_IMAGE=${valkeyImage(cfg)}`, '--build-arg', `REFRESH=${refreshWeek()}`);
+    for (const [k, v] of Object.entries(pins.buildArgs(b))) args.push('--build-arg', `${k}=${v}`);
+    args.push('--label', `${BUILDS_LABEL}=${JSON.stringify(b)}`);
+  }
+  return args;
+}
+
+// Whether the image on the host was built from this release with today's build arguments (the agent image's weekly
+// REFRESH among them, so its system packages still renew once a week).
+export function current(cfg: Cluster, name: ImageName, release: string | null = releaseName()): boolean {
+  if (!release) return false;
+  return labelOf(ref(cfg, name), SOURCE_LABEL) === sourceKey(release, name, buildArgs(cfg, name));
+}
+
+// The images the cluster needs that aren't built from this release yet.
+export function stale(cfg: Cluster, names?: ImageName[]): ImageName[] {
+  const release = releaseName();
+  return (names ?? needed(cfg)).filter((n) => !current(cfg, n, release));
+}
+
 // agentlab/valkey:<version>: Valkey built from source, static (host/valkey/Dockerfile); the agent image copies it.
 export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
   const version = valkeyVersion(cfg);
-  const image = `agentlab/valkey:${version}`;
+  const image = valkeyImage(cfg);
   if (present(image)) return image;
   await plan.do(`build ${image} from host/valkey/Dockerfile`, [
     'docker',
@@ -119,24 +186,25 @@ async function companionTemplate(plan: Plan): Promise<void> {
   ]);
 }
 
-export async function build(cfg: Cluster, plan: Plan, names?: ImageName[], force = false): Promise<void> {
+// Build the images: those missing (force false), every one (true), or those not built from this release ('stale').
+// The images it built.
+export async function build(
+  cfg: Cluster,
+  plan: Plan,
+  names?: ImageName[],
+  force: boolean | 'stale' = false,
+): Promise<ImageName[]> {
+  const release = releaseName();
+  const built: ImageName[] = [];
   for (const name of names ?? needed(cfg)) {
     const image = ref(cfg, name);
-    if (!force && present(image)) continue;
+    if (force === false && present(image)) continue;
+    if (force === 'stale' && current(cfg, name, release)) continue;
     const dockerfile = join(REPO, DOCKERFILES[name]);
     if (!isFile(dockerfile)) throw new Failed(`${dockerfile} missing: cannot build ${image}`);
-    const args = ['--build-arg', `BUN_VERSION=${bunVersion()}`];
-    if (name === 'agent') {
-      const b = pins.builds(cfg);
-      args.push(
-        '--build-arg',
-        `VALKEY_IMAGE=${await buildValkey(cfg, plan)}`,
-        '--build-arg',
-        `REFRESH=${refreshWeek()}`,
-      );
-      for (const [k, v] of Object.entries(pins.buildArgs(b))) args.push('--build-arg', `${k}=${v}`);
-      args.push('--label', `${BUILDS_LABEL}=${JSON.stringify(b)}`);
-    }
+    const args = buildArgs(cfg, name);
+    if (release) args.push('--label', `${SOURCE_LABEL}=${sourceKey(release, name, buildArgs(cfg, name))}`);
+    if (name === 'agent') await buildValkey(cfg, plan);
     if (name === 'companion') await companionTemplate(plan);
     await plan.do(`build ${image} from ${DOCKERFILES[name]}`, [
       'docker',
@@ -150,7 +218,9 @@ export async function build(cfg: Cluster, plan: Plan, names?: ImageName[], force
       ...args,
       REPO,
     ]);
+    built.push(name);
   }
+  return built;
 }
 
 export async function pull(cfg: Cluster, plan: Plan, names?: ImageName[]): Promise<void> {

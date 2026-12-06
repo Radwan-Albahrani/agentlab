@@ -430,6 +430,9 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(await delays()).toEqual({ r2: 660_000 });
     const n = (await resumer.listing(queue)).find((x) => x.run === 'r1');
     expect([n?.state, n?.at, n?.title, n?.due]).toEqual(['cancelled', NOW, 'Chat r1', NOW + 660]);
+    // a companion waiting out the limit in that chat hears it was cancelled; the other chat's is not
+    expect(await resumer.cancelledIn(queue, 't-r1', NOW)).toEqual(['r1']);
+    expect(await resumer.cancelledIn(queue, 't-r2', NOW)).toEqual([]);
     expect(await resumer.cancel(ctx, queue, 'r1')).toBe('nothing is waiting to be nudged there');
     expect(await resumer.nudgeNow(ctx, queue, 'r1')).toBe('nothing is waiting to be nudged there');
     // the same chat stopped again later: its new run is nudged

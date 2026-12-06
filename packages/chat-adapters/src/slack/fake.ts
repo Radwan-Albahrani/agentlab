@@ -7,7 +7,7 @@ import { str } from '../text.ts';
 import { SlackTransport } from './transport.ts';
 
 export const OWNER = 'U_OWNER';
-export const NAMES: Record<string, string> = { [OWNER]: 'Sam', U_SALAH: 'Salah', U_ALI: 'Ali Example' };
+export const NAMES: Record<string, string> = { [OWNER]: 'Sam', U_ALEX: 'Alex', U_ALI: 'Ali Example' };
 
 type Call = Json & { channel: string };
 
@@ -139,7 +139,7 @@ export class FakeSlack {
       channel: { id: users === OWNER ? 'D_OWNER' : `D_${users}` },
     })),
     history: answer((kw: Json) => {
-      if (kw['channel'] === 'D_SALAH') throw slackError('channel_not_found'); // the owner's DM with Salah
+      if (kw['channel'] === 'D_ALEX') throw slackError('channel_not_found'); // the owner's DM with Alex
       return { ok: true, messages: [{ text: 'head', blocks: [{ type: 'actions' }] }] };
     }),
     replies: answer((kw: Json) => ({
@@ -185,7 +185,7 @@ export class FakeSlack {
 
 // The owner's user-token client: reads others' conversations.
 export class FakeUserClient extends FakeSlack {
-  rootUser = 'U_SALAH';
+  rootUser = 'U_ALEX';
 
   constructor() {
     super();

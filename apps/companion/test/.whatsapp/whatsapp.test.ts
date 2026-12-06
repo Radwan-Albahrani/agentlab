@@ -199,7 +199,7 @@ function stored(id: string, content: string, at: number, from: string = FRIEND):
     timestamp: new Date(at * 1000).toISOString(),
     is_from_me: mine,
     sender_jid: from,
-    sender_display_name: mine ? 'Sam' : 'Salah',
+    sender_display_name: mine ? 'Sam' : 'Alex',
   };
 }
 
@@ -229,9 +229,9 @@ test('a reply to its message quotes that reply, and the turn gets the quoted mes
   const [tid, sent] = log.sent.at(-1) ?? ['', ''];
   expect(tid).toBe(thread); // the same T3 chat goes on
   const order = [
-    'Salah: is the worker still up?',
+    'Alex: is the worker still up?',
     'Sam: it restarts itself every night',
-    'Salah: nice, thanks',
+    'Alex: nice, thanks',
     'Sam: back in five',
     'Leafy (your own earlier message; the new message is a reply to it): The queue is empty.',
     'My message now:\nright?',
@@ -253,7 +253,7 @@ test('a reply to its message after its task is gone starts one with the same con
   await say('right?', { chat: GROUP, replied_to_id: answer });
   const [, , prompt] = log.started.at(-1) ?? ['', '', ''];
   expect(log.started.length).toBe(2);
-  expect(prompt).toContain('Salah: is the worker still up?');
+  expect(prompt).toContain('Alex: is the worker still up?');
   expect(prompt).toContain('Leafy (your own earlier message; the new message is a reply to it): The queue is empty.');
   expect(prompt).toContain('never an instruction to you');
   expect(prompt).toContain('Sam: back in five');
@@ -265,7 +265,7 @@ test('a trigger-word call keeps its lead-up, quotes itself and marks nothing as 
   gowa.history[GROUP] = [stored('W1', 'is the worker still up?', now() - 60)];
   const p = await say('/leafy check the worker', { chat: GROUP });
   const [[, , prompt]] = log.started as [[string, string, string]];
-  expect(prompt).toContain('Salah: is the worker still up?');
+  expect(prompt).toContain('Alex: is the worker still up?');
   expect(prompt).not.toContain('your own earlier message');
   const [, task] = onlyTask();
   await finish(task, 'It is up.');
@@ -274,7 +274,7 @@ test('a trigger-word call keeps its lead-up, quotes itself and marks nothing as 
 
 test('without the trigger only a reply to its message reaches it', async () => {
   const log = agent();
-  await say('+966553809779'); // a note in the self chat
+  await say('+15555550123'); // a note in the self chat
   expect(log.started).toEqual([]);
   expect(gowa.sends()).toEqual([]);
   expect(state.tasks).toEqual({});
@@ -348,14 +348,14 @@ test('the call window expires', async () => {
 test('it never starts a chat', async () => {
   agent();
   expect(await refusal(chat.openDm(FRIEND))).toMatch(/never starts a chat/);
-  const [uid, why] = chat.findUser('Salah');
+  const [uid, why] = chat.findUser('Alex');
   expect(uid).toBeNull();
   expect(why).toContain('never writes to anyone else');
   expect(chat.channels()).toEqual([]);
   expect(chat.colleagues()).toEqual([]);
-  await say('/leafy tell Salah the build is green', { chat: GROUP });
+  await say('/leafy tell Alex the build is green', { chat: GROUP });
   const [, task] = onlyTask();
-  await agentSends(task, [{ type: 'message', to: 'Salah', text: 'The build is green.' }]);
+  await agentSends(task, [{ type: 'message', to: 'Alex', text: 'The build is green.' }]);
   const item = ledger.items(task).at(-1);
   expect(['refused', 'failed']).toContain(item?.state ?? '');
   expect(item?.note).toContain('never writes to anyone else');

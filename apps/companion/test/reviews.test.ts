@@ -220,7 +220,7 @@ describe('the PR list', () => {
   test('the people who can work on the repos are merged once and capped', async () => {
     await reviews.refresh();
     const people = reviews.heartbeat().people;
-    expect(people.map((p) => p.login)).toEqual(['ali-example', 'Sam-Albahrani']);
+    expect(people.map((p) => p.login)).toEqual(['ali-example', 'Sam-Example']);
     expect(people[1]?.avatar).toBe('https://img/a.png'); // the author's own entry comes first
     expect(reviews.heartbeat().repos).toEqual(['example-org/API', 'example-org/qa-evidence']); // private ones only
     const denied = {
@@ -343,7 +343,7 @@ describe('starting a review', () => {
     q.held.length = 0; // the queue lost its job
     const e = batchPrs().at(0);
     if (!e) throw new Error('no entry');
-    delete e.job; // the live shape: queued, no chat, no job (netzerosa/platform#6805)
+    delete e.job; // the live shape: queued, no chat, no job (example/app#5)
     expect(e.state).toBe('queued');
     await poll();
     const reviewing = Object.values(state.tasks).filter((t) => t.review);
@@ -471,10 +471,10 @@ describe('asking in a chat', () => {
   }
 
   test('a task agent hands pr links to review', async () => {
-    const t = newTask('D_SALAHBOT', '85.1', 'T_ASK', 'PRs', 'ask-box', '85.1', null, ROUTE, {
-      party: machine.partyOf('U_SALAH'),
+    const t = newTask('D_ALEXBOT', '85.1', 'T_ASK', 'PRs', 'ask-box', '85.1', null, ROUTE, {
+      party: machine.partyOf('U_ALEX'),
     });
-    t.audit = tasks.audit('U_SALAH', 'in a DM');
+    t.audit = tasks.audit('U_ALEX', 'in a DM');
     machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '900.1' }, { ch: 'D_OWNER', ts: '899.1' });
     machine.beginTurn(t, 'colleague', 'thread');
     const links = [`https://github.com/${REPO}/pull/5922`, `https://github.com/${REPO}/pull/5923`];
@@ -484,7 +484,7 @@ describe('asking in a chat', () => {
     expect([it?.kind, it?.state]).toEqual(['review', 'applied']);
     expect(it?.note).toContain("repo#1: I can't see other/repo");
     const theirs = messages()
-      .filter((m) => m['channel'] === 'D_SALAHBOT')
+      .filter((m) => m['channel'] === 'D_ALEXBOT')
       .map((m) => m['text']);
     expect(theirs).toEqual(['Reviewing app#5922', 'Reviewing app#5923']);
     await agentSends(t, [{ type: 'review', prs: ['no links here'] }]);
@@ -1343,6 +1343,46 @@ describe('batches', () => {
     expect(shown.get(5922)?.resumes_at).toBe(a.paused?.resumes_at ?? null);
   });
 
+  test('a paused review whose restart the owner cancelled reads cancelled, not a resume time', async () => {
+    spyOn(t3, 'snapshot').mockImplementation(() => ({
+      running: false,
+      last_status: 'failed',
+      last_done: '2026-11-16T20:00:00.000Z',
+      messages: [],
+      requests: [],
+      asked: [],
+      workers: [],
+      prs: [],
+      interrupted_at: null,
+      typed: null,
+    }));
+    pullsListed(5922);
+    await reviews.request(REPO, 5922);
+    await poll();
+    const a = review(5922);
+    a.latest = `Claude AI usage limit reached|${Math.trunc(Date.now() / 1000) + 3600}`; // resets in an hour
+    await tasks.tick(a); // hits the limit
+    await poll();
+    await tasks.tick(a); // still waiting: nothing cancelled yet
+    expect(a.paused).toBeTruthy();
+    const told = state.review_batch?.limit_msg ?? '';
+    expect(cardNow(told)).toContain('reviews resume at');
+    const closed = spyOn(t3, 'pauseClosed').mockResolvedValue('its restart was cancelled');
+    closed.mockClear(); // the harness's spy, already asked once
+    await tasks.tick(a); // looked at most once a minute
+    expect(closed).not.toHaveBeenCalled();
+    if (a.paused) a.paused.checked = 0;
+    await tasks.tick(a);
+    expect(closed).toHaveBeenCalledWith(a.thread);
+    expect([machine.running(a), machine.outcome(a), a.paused]).toEqual([false, 'stopped', undefined]);
+    await poll();
+    expect(cardNow(told)).toBe(
+      ":black_square_for_stop: Cancelled: The review of example-org/app#5922 won't resume after the usage limit (its restart was cancelled).",
+    );
+    expect(cardNow(cardTs() || told)).not.toContain('paused');
+    expect(reviews.rows(publish.card).find((p) => p.number === 5922)?.review?.status).not.toBe('paused');
+  });
+
   test('a question goes to the batch thread and the answer to its own review', async () => {
     const chats: string[] = [];
     const answered: [string, string][] = [];
@@ -1417,8 +1457,8 @@ describe('batches', () => {
   });
 });
 
-function colleagueDm(ts: string, text: string, who = 'U_SALAH'): Json {
-  return { channel: 'D_SALAHBOT', channel_type: 'im', ts, user: who, text };
+function colleagueDm(ts: string, text: string, who = 'U_ALEX'): Json {
+  return { channel: 'D_ALEXBOT', channel_type: 'im', ts, user: who, text };
 }
 
 // The grey status line of a colleague's "On it" message, as last posted or edited.
@@ -1434,17 +1474,17 @@ describe('colleagues', () => {
   });
 
   test('a colleague dms a pr link and hears the result in their thread', async () => {
-    setSettings({ github_people: [{ github: 'sam-albahrani', slack: 'U_SALAH' }] });
+    setSettings({ github_people: [{ github: 'sam-example', slack: 'U_ALEX' }] });
     await receive(route, colleagueDm('70.1', `hey can you look at this? https://github.com/${REPO}/pull/5922`), false);
-    const ack = messages().find((m) => m['channel'] === 'D_SALAHBOT');
+    const ack = messages().find((m) => m['channel'] === 'D_ALEXBOT');
     if (!ack) throw new Error('no ack');
-    expect([ack['channel'], threadOf(ack)]).toEqual(['D_SALAHBOT', '70.1']);
+    expect([ack['channel'], threadOf(ack)]).toEqual(['D_ALEXBOT', '70.1']);
     expect(blockText(ack)).toContain('On it: reviewing');
     expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · next up');
     await poll();
     const task = review(5922);
     expect(task.channel).toBe('D_OWNER'); // the batch, and the review's questions, stay with the owner
-    expect(cardNow(cardTs())).toContain('· for Salah');
+    expect(cardNow(cardTs())).toContain('· for Alex');
     expect(statusLine(ack)).toStartWith(':arrows_counterclockwise: Reviewing · started ');
     task.workers_said = 3;
     task.question = true;
@@ -1458,10 +1498,10 @@ describe('colleagues', () => {
     expect(bot.updates).toHaveLength(edits); // edited only when it changes
     await finish(task, { head: A40, findings: FINDINGS });
     expect(statusLine(ack)).toStartWith(':octagonal_sign: Changes requested · ');
-    const theirs = messages().filter((m) => m['channel'] === 'D_SALAHBOT');
+    const theirs = messages().filter((m) => m['channel'] === 'D_ALEXBOT');
     expect(theirs.map((m) => m['text'])).toEqual(['Reviewing app#5922', 'Review of app#5922: changes requested']);
     expect(blockText(theirs.at(-1))).toContain('2 new findings (1 blocking) · 1 earlier blocking finding still open');
-    expect(messages().filter((m) => m['channel'] === 'D_U_SALAH')).toEqual([]); // no second DM as the author
+    expect(messages().filter((m) => m['channel'] === 'D_U_ALEX')).toEqual([]); // no second DM as the author
   });
 
   test('a colleagues failed review says so without the details', async () => {
@@ -1471,7 +1511,7 @@ describe('colleagues', () => {
     ended(review(5922), 'failed');
     await poll();
     const said = messages()
-      .filter((m) => m['channel'] === 'D_SALAHBOT')
+      .filter((m) => m['channel'] === 'D_ALEXBOT')
       .map((m) => blockText(m));
     expect(said.at(-1)).toContain('failed; Sam has the details');
     expect(said.at(-1)).not.toContain('token');
@@ -1490,7 +1530,7 @@ describe('colleagues', () => {
       setSettings(settings);
       await receive(route, colleagueDm('73.1', `https://github.com/${REPO}/pull/5922`), false);
       expect(batchPrs()).toEqual([]);
-      expect(messages().at(-1)?.['text']).toBe(`Hi <@U_SALAH>, I only take tasks from <@${OWNER}>.`);
+      expect(messages().at(-1)?.['text']).toBe(`Hi <@U_ALEX>, I only take tasks from <@${OWNER}>.`);
     });
   }
 
@@ -1501,7 +1541,7 @@ describe('colleagues', () => {
   });
 
   test('someone with access still gives tasks that mention a pr', async () => {
-    setSettings({ access: ['U_SALAH'] });
+    setSettings({ access: ['U_ALEX'] });
     const calls: unknown[] = [];
     spyOn(tasks, 'start').mockImplementation((...a: unknown[]) => {
       calls.push(a);
@@ -1513,7 +1553,7 @@ describe('colleagues', () => {
   });
 
   test('someone with access pasting pr links gets a review of each', async () => {
-    setSettings({ access: ['U_SALAH'] });
+    setSettings({ access: ['U_ALEX'] });
     const calls: unknown[] = [];
     spyOn(tasks, 'start').mockImplementation((...a: unknown[]) => {
       calls.push(a);
@@ -1523,7 +1563,7 @@ describe('colleagues', () => {
     expect(calls).toEqual([]);
     expect(held()).toEqual([5922, 5923]);
     const ours = messages()
-      .filter((m) => m['channel'] === 'D_SALAHBOT')
+      .filter((m) => m['channel'] === 'D_ALEXBOT')
       .map((m) => m['text']);
     expect(ours).toEqual(['Reviewing app#5922', 'Reviewing app#5923']);
   });
@@ -1542,7 +1582,7 @@ describe('colleagues', () => {
 
   test('a list sent through an ai app is still a review', async () => {
     // Ali's message as Slack sent it: the links, Slack's "Sent using" footer, then the same links over http
-    setSettings({ access: ['U_SALAH'] });
+    setSettings({ access: ['U_ALEX'] });
     const calls: unknown[] = [];
     spyOn(tasks, 'start').mockImplementation((...a: unknown[]) => {
       calls.push(a);
@@ -1562,7 +1602,7 @@ describe('colleagues', () => {
     expect(blockText(ack)).toContain('Already on it');
     expect(q.held).toEqual([]);
     expect(statusLine(ack)).toStartWith(':arrows_counterclockwise: Reviewing');
-    expect(cardNow(cardTs())).toContain('· for Salah');
+    expect(cardNow(cardTs())).toContain('· for Alex');
     await receive(route, colleagueDm('76.2', `https://github.com/${REPO}/pull/5922`, 'U_ALI'), false);
     await receive(route, colleagueDm('76.3', `https://github.com/${REPO}/pull/5922`), false);
     expect(blockText(messages().at(-1))).toContain('Still on it');
@@ -1570,7 +1610,7 @@ describe('colleagues', () => {
     const results = messages()
       .filter((m) => m['text'] === 'Review of app#5922: approved')
       .map((m) => m['channel']);
-    expect(results.sort((x, y) => asText(x).localeCompare(asText(y)))).toEqual(['D_SALAHBOT', 'D_SALAHBOT']); // each follower once (the fake DM is shared)
+    expect(results.sort((x, y) => asText(x).localeCompare(asText(y)))).toEqual(['D_ALEXBOT', 'D_ALEXBOT']); // each follower once (the fake DM is shared)
     expect(told).toHaveLength(1);
   });
 
@@ -1592,14 +1632,14 @@ describe('colleagues', () => {
   test('a dm missed while it could not see it is replayed once', async () => {
     const link = `https://github.com/${REPO}/pull/`;
     const history = [
-      { ts: '80.3', user: 'U_SALAH', text: `${link}5923` },
-      { ts: '80.2', user: 'U_SALAH', text: `${link}5922` },
+      { ts: '80.3', user: 'U_ALEX', text: `${link}5923` },
+      { ts: '80.2', user: 'U_ALEX', text: `${link}5922` },
       { ts: '80.1', user: 'BCOMPANION', bot_id: 'B1', text: 'Companion reviewed your pull request' },
-      { ts: '79.0', user: 'U_SALAH', text: `${link}5924` },
+      { ts: '79.0', user: 'U_ALEX', text: `${link}5924` },
     ];
     spyOn(bot.conversations, 'history').mockResolvedValue({ ok: true, messages: history });
-    await routing.replay('D_SALAHBOT');
-    await routing.replay('D_SALAHBOT'); // each message is handled once
+    await routing.replay('D_ALEXBOT');
+    await routing.replay('D_ALEXBOT'); // each message is handled once
     await settled();
     expect(held()).toEqual([5922, 5923]);
   });
@@ -1608,17 +1648,17 @@ describe('colleagues', () => {
     await receive(route, colleagueDm('78.1', `https://github.com/${REPO}/pull/5922`), false);
     await poll();
     const task = review(5922);
-    expect(publish.card(keyOf(task), task).requester).toBe('Salah');
+    expect(publish.card(keyOf(task), task).requester).toBe('Alex');
     await receive(route, colleagueDm('78.2', `https://github.com/${REPO}/pull/5922`, 'U_ALI'), false);
-    expect(publish.card(keyOf(task), task).requester).toBe(`Salah, ${chat.name('U_ALI')}`);
+    expect(publish.card(keyOf(task), task).requester).toBe(`Alex, ${chat.name('U_ALI')}`);
     const other = await started(5923);
     expect(publish.card(keyOf(other), other).requester).toBe(''); // the owner's own: "started by you"
   });
 
   for (const [linked, mode, dms] of [
-    ['sam-albahrani', 'tag', 1],
+    ['sam-example', 'tag', 1],
     ['someone-else', 'tag', 0],
-    ['Sam-Albahrani', 'owner', 0],
+    ['Sam-Example', 'owner', 0],
   ] as const) {
     test(`a linked author hears the result once: ${linked} ${mode}`, async () => {
       setSettings({ mode, github_people: [{ github: linked, slack: 'U_ALI' }, { github: 'x' }] });
@@ -1759,7 +1799,7 @@ describe('stacks', () => {
 describe("the Python companion's queue", () => {
   test('its review_queue becomes review jobs, once, beside the batch it had', async () => {
     // the rows as the Python companion left them: the batch's entries and the queue, a colleague's origin on one
-    const origin = { channel: 'D_SALAHBOT', thread_ts: '70.1', trigger_ts: '70.1', via: 'in a DM', by: 'U_SALAH' };
+    const origin = { channel: 'D_ALEXBOT', thread_ts: '70.1', trigger_ts: '70.1', via: 'in a DM', by: 'U_ALEX' };
     state.review_batch = {
       channel: 'D_OWNER',
       thread: null,
@@ -1787,6 +1827,6 @@ describe("the Python companion's queue", () => {
     expect(batchPrs()).toHaveLength(3);
     await poll();
     expect(underReview()).toEqual([5922, 5923, 5924]);
-    expect(batchPrs().at(2)?.for?.at(0)?.user).toBe('U_SALAH');
+    expect(batchPrs().at(2)?.for?.at(0)?.user).toBe('U_ALEX');
   });
 });

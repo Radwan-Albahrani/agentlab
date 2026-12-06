@@ -32,6 +32,11 @@ import { say } from '@agentlab/chat-adapters/when';
 export const KEEP_S = 86400; // how long a hub answer's outcome stays listed
 // the hub's answers by id: deciding, then how it turned out (memory only). Exported for tests.
 export const answers = new Map<string, DecisionRow>();
+
+// Forgets the hub's answers (tests: they outlive a file otherwise).
+export function reset(): void {
+  answers.clear();
+}
 const EMOJI = /:[a-z0-9_+-]+:\s?/g;
 // what change() can send back to be redone: not a login (nothing to reword) nor someone's ask (theirs, not ours)
 export const CHANGEABLE: readonly DecisionKind[] = ['approval', 'reply', 'post', 'edit', 'draft'];

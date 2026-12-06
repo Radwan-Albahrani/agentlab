@@ -3,7 +3,7 @@ import { agentState } from './agentState';
 import { timeOfDay } from './format';
 
 const idle: NowAgent = {
-  name: 'netzero',
+  name: 'demo',
   chat: '',
   running: 0,
   background: 0,

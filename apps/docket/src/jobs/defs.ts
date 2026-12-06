@@ -59,7 +59,7 @@ export const mergeOk = defineJob({
 
 export const NotifyData = z.object({
   person: z.string(),
-  kind: z.enum(['mention', 'reply', 'assigned', 'ask', 'invite']),
+  kind: z.enum(['mention', 'reply', 'assigned', 'ask', 'invite', 'status']),
   issue: z.string(), // the identifier; '' for an invitation
   board: z.string(), // the key
   notice: z.number().int(),
@@ -71,6 +71,7 @@ const NOTICE_WORDS: Record<NotifyData['kind'], string> = {
   assigned: 'a card given to them',
   ask: 'a question for them',
   invite: 'an invitation',
+  status: 'an issue they follow closed',
 };
 export const notify = defineJob({
   queue: QUEUE,

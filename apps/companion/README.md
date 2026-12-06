@@ -195,7 +195,7 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/chat-adapters`) keeps 
   group), with a message that starts with the trigger: it runs as their request, as a colleague's on Slack (the owner
   follows it in the self chat; what goes to them is the agent's choice, under the owner's routing rules). The owner
   gives access by sending `/leafy /allow` in that person's chat and takes it back with `/leafy /deny` (or `/remove`);
-  it answers there (✅ on the command and one line, such as "Salah can now call me here") and logs it in the self
+  it answers there (✅ on the command and one line, such as "Alex can now call me here") and logs it in the self
   chat, and in a group the commands do nothing. The hub's Settings → "Who can use it on WhatsApp" lists them, adds by
   number and removes. They are WhatsApp ids in the one `access` setting (settings.json, which both the hub and the bot
   write; ids name their app). Nobody else's message is read, answered or refused;

@@ -25,7 +25,7 @@ beforeEach(async () => {
 
 async function ask(verdict: { ok: boolean; text: string; error: string }, ts = '200.1'): Promise<void> {
   spyOn(t3, 'triage').mockResolvedValue(verdict);
-  await receive(routing.route, { channel: 'C2', ts, user: 'U_SALAH', text: `<@${OWNER}> can you help?` }, false);
+  await receive(routing.route, { channel: 'C2', ts, user: 'U_ALEX', text: `<@${OWNER}> can you help?` }, false);
   for (const p of Object.values(requests.pending())) p.last = 0; // skip REQ_SETTLE
   requests.pendingTick();
   await settled();

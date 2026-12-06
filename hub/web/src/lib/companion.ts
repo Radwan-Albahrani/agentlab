@@ -34,7 +34,7 @@ export const ROUTE_BY: Record<RouteBy, string> = {
   earlier: 'chosen before routes were recorded',
 };
 
-/** "netzero-platform/apps/node-api · named in the ask" */
+/** "acme-app/apps/node-api · named in the ask" */
 export const routeLine = (r: Route) => `${r.project.replace(/^\/workspace\//, '')} · ${ROUTE_BY[r.by]}`;
 
 /** Where a task stands (companion/bot/machine.py), as a pill. */
@@ -110,7 +110,7 @@ export function lineOf(it: CaseItem, t: Pick<Task, 'party' | 'items'>, who: stri
   return { from: me, to: it.label || it.to || 'nobody named', audience: 'elsewhere' };
 }
 
-/** "In the thread with Reem", "Only you", "In T3 · you and the agent", "In #incidents" / "To Ali". */
+/** "In the thread with Riley", "Only you", "In T3 · you and the agent", "In #incidents" / "To Ali". */
 export function audienceLabel(a: Audience, who: string, to = ''): string {
   if (a === 'thread') return `In the thread with ${who}`;
   if (a === 'you') return 'Only you';

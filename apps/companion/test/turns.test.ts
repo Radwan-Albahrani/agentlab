@@ -92,7 +92,7 @@ test('with auto retry off the failure is reported', async () => {
 test('an errand that needs nothing closes quietly', async () => {
   t3Quiet();
   snap('completed', 'NO_ACTION: only Sam can decide this');
-  const t = aTask({ who: 'U_SALAH', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
+  const t = aTask({ who: 'U_ALEX', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('nothing_to_do');
   expect(t.phase).toBe('nothing_to_do');
@@ -116,7 +116,7 @@ async function errandTurn(answer: string): Promise<[Task, unknown[][]]> {
     seen.push(['after_turn', completed, machine.running(t)]);
     await afterTurn(t, completed);
   });
-  const t = aTask({ who: 'U_SALAH', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
+  const t = aTask({ who: 'U_ALEX', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
   await tasks.tick(t);
   return [t, seen];
 }
@@ -134,7 +134,7 @@ test('an errand needing nothing closes its head then sends what waited while its
 
 test('any other errand turn leaves the head and sends what waited', async () => {
   t3Quiet();
-  const [t, seen] = await errandTurn('Done: Salah has access now.');
+  const [t, seen] = await errandTurn('Done: Alex has access now.');
   expect(seen).toEqual([['after_turn', true, true]]);
   expect(machine.outcome(t)).toBe('answered');
 });
@@ -143,7 +143,7 @@ test("a failure at the turn's end stops it there", async () => {
   t3Quiet();
   snap('completed', 'Done.');
   spyOn(errands, 'afterTurn').mockRejectedValue(new Error('division by zero'));
-  const t = aTask({ who: 'U_SALAH', kind: 'errand', extra: { channel: 'D_OWNER' } });
+  const t = aTask({ who: 'U_ALEX', kind: 'errand', extra: { channel: 'D_OWNER' } });
   expect(tasks.tick(t)).rejects.toThrow('division by zero');
   await Bun.sleep(0);
   expect(machine.running(t)).toBe(true);
@@ -209,13 +209,13 @@ test('nothing is concluded while the agent is down', async () => {
 });
 
 test('history lists what was done with the person lately', () => {
-  setSettings({ github_people: [{ github: 'salah-gh', slack: 'U_SALAH' }] });
+  setSettings({ github_people: [{ github: 'alex-gh', slack: 'U_ALEX' }] });
   const now = epoch(stamp());
-  const review = { id: 'org/platform#6257', title: 'group trees', author: 'Salah-GH', asked_by: [] };
+  const review = { id: 'example/app#57', title: 'group trees', author: 'Alex-GH', asked_by: [] };
   aTask({ running: false, extra: { channel: 'C1', thread_ts: '1.1', thread: 'T_R', review } });
   aTask({
     running: false,
-    who: 'U_SALAH',
+    who: 'U_ALEX',
     kind: 'colleague',
     extra: { channel: 'C1', thread_ts: '2.1', thread: 'T_G', title: 'Fix the export' },
   });
@@ -223,22 +223,22 @@ test('history lists what was done with the person lately', () => {
     running: false,
     who: 'U_ALI',
     kind: 'colleague',
-    extra: { channel: 'C1', thread_ts: '3.1', thread: 'T_OTHER', title: 'Not Salah' },
+    extra: { channel: 'C1', thread_ts: '3.1', thread: 'T_OTHER', title: 'Not Alex' },
   });
   aTask({
     running: false,
-    who: 'U_SALAH',
+    who: 'U_ALEX',
     kind: 'colleague',
     extra: { channel: 'C1', thread_ts: '4.1', thread: 'T_OLD', start: '2026-01-01T00:00:00Z' },
   });
   aTask({
-    who: 'U_SALAH',
+    who: 'U_ALEX',
     kind: 'colleague',
     extra: { channel: 'C1', thread_ts: '5.1', thread: 'T_NOW', title: 'Still going' },
   });
-  const lines = tasks.historyWith('U_SALAH', now);
+  const lines = tasks.historyWith('U_ALEX', now);
   expect(lines).toHaveLength(3);
-  expect(lines[0]).toContain('Reviewed org/platform#6257 (group trees): answered · T3 chat T_R');
+  expect(lines[0]).toContain('Reviewed example/app#57 (group trees): answered · T3 chat T_R');
   expect(lines[1]).toContain('Task "Fix the export": answered · T3 chat T_G');
   expect(lines[2]).toContain('Task "Still going": in progress · T3 chat T_NOW');
 });
@@ -249,19 +249,19 @@ test('a new message in a DM sees the last days and its history', async () => {
   const sent: string[] = [];
   spyOn(bot.conversations, 'history').mockImplementation((kw: Json) => {
     calls.push(kw);
-    return Promise.resolve({ ok: true, messages: [{ ts: '80.1', user: 'U_SALAH', text: 'I fixed them' }] });
+    return Promise.resolve({ ok: true, messages: [{ ts: '80.1', user: 'U_ALEX', text: 'I fixed them' }] });
   });
   spyOn(t3, 'startThread').mockImplementation((_p, _t, message) => {
     sent.push(message);
     return Promise.resolve(['T_NEW', '']);
   });
-  spyOn(tasks, 'historyWith').mockReturnValue(['- [9:58 AM] Reviewed org/p#6257: posted']);
-  await tasks.start('D_U_SALAH', '80.1', '80.1', 'I fixed them', null, 'U_SALAH');
+  spyOn(tasks, 'historyWith').mockReturnValue(['- [9:58 AM] Reviewed example/app#57: posted']);
+  await tasks.start('D_U_ALEX', '80.1', '80.1', 'I fixed them', null, 'U_ALEX');
   const first = calls[0] ?? {};
   expect(Number(first['latest']) - Number(first['oldest'])).toBe(3 * 86400);
   expect(first['limit']).toBe(20);
   expect(sent[0]).toContain('the 3 days before it');
-  expect(sent[0]).toContain('Reviewed org/p#6257');
+  expect(sent[0]).toContain('Reviewed example/app#57');
 });
 
 for (const ask of ['status?', 'btw did you run the e2e tests?', '/btw which branch?']) {
@@ -311,18 +311,18 @@ for (const mode of ['private', 'shared'] as const) {
     spyOn(t3, 'digest').mockReturnValue('r');
     spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'Reviewing PR 6257.', error: '' });
     const t = aTask({
-      who: 'U_SALAH',
+      who: 'U_ALEX',
       kind: 'colleague',
       case: { head: 'own', mode, copy: { ch: 'D_OWNER', ts: '61.0' }, private: { ch: 'D_OWNER', ts: '61.1' } },
-      extra: { channel: 'D_U_SALAH', thread_ts: '60.1' },
+      extra: { channel: 'D_U_ALEX', thread_ts: '60.1' },
     });
     mirror.begin(t);
-    slack?.noticed(bot.say('D_U_SALAH', '60.1', '60.5', 'U_SALAH', 'any update?'));
-    await tasks.followUp(t, 'any update?', null, '60.5', 'thread', 'U_SALAH');
+    slack?.noticed(bot.say('D_U_ALEX', '60.1', '60.5', 'U_ALEX', 'any update?'));
+    await tasks.followUp(t, 'any update?', null, '60.5', 'thread', 'U_ALEX');
     const inCopy = bot.messages.filter((m) => m['channel'] === 'D_OWNER' && m['thread_ts'] === '61.0');
     expect(JSON.stringify(inCopy)).toContain('any update?'); // copied into the case's copy
     const theirs = bot.messages.some(
-      (m) => m['channel'] === 'D_U_SALAH' && JSON.stringify(m).includes('Reviewing PR 6257.'),
+      (m) => m['channel'] === 'D_U_ALEX' && JSON.stringify(m).includes('Reviewing PR 6257.'),
     );
     expect(theirs).toBe(mode === 'shared');
   });

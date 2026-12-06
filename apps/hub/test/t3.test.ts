@@ -6,7 +6,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addT3, type T3Rows } from '../src/db/testing.ts';
 import type { Ping } from '../src/notify/bark.ts';
-import { failedChats, requestItem, requestItems, runningChats, T3Files, workerRuns } from '../src/notify/t3.ts';
+import {
+  failedChats,
+  pausedChats,
+  requestItem,
+  requestItems,
+  runningChats,
+  T3Files,
+  workerRuns,
+} from '../src/notify/t3.ts';
 import { Watcher } from '../src/notify/watcher.ts';
 import { testHub, type TestHub } from './harness.ts';
 
@@ -293,6 +301,46 @@ describe('T3 reads', () => {
     });
     const live = t.hub.t3.live('lab');
     expect([live.failed, live.limited, live.resumesAt]).toEqual([2, 1, epoch(resets)]); // the subagent folds into its lead
+  });
+
+  test('the paused list is what the card counts: no subagent, settled chat or cancelled restart', () => {
+    const resets = '2030-01-01T14:05:00Z';
+    const chats: Record<string, Payload> = {
+      limit: PAYLOADS.user,
+      'limit-sub': PAYLOADS.subagent,
+      review: PAYLOADS.mcp,
+      settled: { ...PAYLOADS.user, settledOverride: 'settled' },
+      cancel: PAYLOADS.user,
+    };
+    add({
+      threads: Object.entries(chats).map(([id, payload]) => ({ threadId: id, projectId: 'p', title: id, payload })),
+      runs: Object.keys(chats).map((id) => ({
+        runId: `r-${id}`,
+        threadId: id,
+        status: 'failed',
+        requestedAt: ago(900),
+        completedAt: ago(300),
+      })),
+      turnItems: Object.keys(chats).map((thread, n) => ({
+        turnItemId: `e${n}`,
+        threadId: thread,
+        ordinal: 1,
+        type: 'error',
+        payload: { runId: `r-${thread}`, failure: { class: 'usage_limit', resetAt: resets, message: 'Usage limit' } },
+      })),
+    });
+    const threads = (list: { thread: string }[]) => list.map((c) => c.thread).toSorted();
+    expect(threads(readT3(db, (d) => pausedChats(d)))).toEqual(['cancel', 'limit', 'review']);
+    t.hub.t3.keepCancelled('lab', ['r-cancel']); // the owner cancelled that one's restart
+    const paused = t.hub.t3.paused('lab').toSorted((a, b) => a.thread.localeCompare(b.thread));
+    expect(paused.map((c) => [c.thread, c.background])).toEqual([
+      ['limit', false],
+      ['review', true],
+    ]);
+    expect(t.hub.t3.live('lab')).toMatchObject({ limited: paused.length, resumesAt: epoch(resets) });
+    t.hub.t3.keepCancelled('lab', ['r-cancel', 'r-limit', 'r-review']);
+    expect(t.hub.t3.paused('lab')).toEqual([]);
+    expect(t.hub.t3.live('lab')).toMatchObject({ limited: 0, resumesAt: null });
   });
 
   test('failed chats say why and whether they worked since', () => {

@@ -1,4 +1,4 @@
-// Helpers from conftest.py the decisions/errands suites use (errand, to_salah, agent_sends, receipts), for the lead to
+// Helpers from conftest.py the decisions/errands suites use (errand, to_alex, agent_sends, receipts), for the lead to
 // merge into the harness.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,9 +44,9 @@ export async function knowName(uid: string): Promise<string> {
   return chat.name(uid);
 }
 
-// An errand for Salah waiting on the agent's turn.
+// An errand for Alex waiting on the agent's turn.
 export async function errand(): Promise<Errand> {
-  await knowName('U_SALAH');
+  await knowName('U_ALEX');
   const box = join(outbox.OUTBOX, 'req-1');
   mkdirSync(box, { recursive: true });
   for (const name of readdirSync(box)) rmSync(join(box, name), { recursive: true, force: true });
@@ -56,8 +56,8 @@ export async function errand(): Promise<Errand> {
     followed.push(msg);
     return Promise.resolve();
   });
-  const task = newTask('D_OWNER', '50.1', 'T1', 'Salah: invoices', 'req-1', '50.1', null, ROUTE, {
-    party: machine.partyOf(null, 'U_SALAH'),
+  const task = newTask('D_OWNER', '50.1', 'T1', 'Alex: invoices', 'req-1', '50.1', null, ROUTE, {
+    party: machine.partyOf(null, 'U_ALEX'),
     source_ch: 'D_SAM',
     source_im: true,
     source_thread: null,
@@ -67,6 +67,6 @@ export async function errand(): Promise<Errand> {
   return { task, box, followed };
 }
 
-export function toSalah(text: string, more: Json = {}): Json {
-  return { type: 'message', to: 'Salah', text, ...more };
+export function toAlex(text: string, more: Json = {}): Json {
+  return { type: 'message', to: 'Alex', text, ...more };
 }

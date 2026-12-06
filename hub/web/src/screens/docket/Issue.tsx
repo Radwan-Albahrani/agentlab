@@ -97,7 +97,7 @@ import {
   type Upload,
 } from '../../ds';
 import { useShell } from '../../shell/context';
-import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, type PickKind } from './picks';
+import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 
 // One issue whole, as Linear's app lays it out: its key small in the bar and its title as the heading, its properties
 // as chips right under it (a rail at the right on a desktop), what waits on you, the description, the agent's card,
@@ -184,6 +184,7 @@ function Body({
   const upload = useIssueUpload(d, card);
   const navigate = useNavigate();
   const { confirm, undoable } = useFeedback();
+  const stopFirst = useStopFirst(d);
   const { newIssue } = useShell();
   const boards = useDocketBoards().data?.boards ?? [];
   const canEdit = roleAtLeast(d.board.role, 'member');
@@ -201,7 +202,8 @@ function Body({
       { issue: card.id, ...values },
       { shown: (x) => ({ ...x, issues: x.issues.map((c) => (c.id === card.id ? { ...c, ...values } : c)) }), quiet: true },
     );
-  const change = (values: BulkValues) =>
+  const change = async (values: BulkValues) =>
+    (await stopFirst([card], values)) &&
     act(
       'bulk',
       { issues: [card.id], values },

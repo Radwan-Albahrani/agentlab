@@ -63,3 +63,16 @@ export function agentState(a: NowAgent): { state: AgentState; step: string } {
   if (paused) return { state: 'someone', step: paused };
   return { state: 'done', step: a.done ? `${a.done} done in the last 6 h` : 'nothing running' };
 }
+
+/** The part of the agent's page its state opens, for its owner: the failed chats, or the paused ones; none else. */
+export function stateLink(agent: string, state: AgentState): string | undefined {
+  if (state === 'stuck') return `/agents/${agent}#failed`;
+  if (state === 'someone') return `/agents/${agent}#restarts`;
+  return undefined;
+}
+
+/** Where an agent's card goes: what its paused chats wait on, for its owner, else its page. Only paused chats: a
+ * Stuck agent's card keeps going to its page, which says what failed first. */
+export function pageOf(a: { name: string; mine?: boolean }, state: AgentState | undefined): string {
+  return a.mine && state === 'someone' ? `/agents/${a.name}#restarts` : `/agents/${a.name}`;
+}

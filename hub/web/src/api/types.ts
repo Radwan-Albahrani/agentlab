@@ -186,6 +186,21 @@ export interface Nudge {
   link: string; // opens the chat in the T3 app ('' when unknown)
 }
 
+// A chat a usage limit paused, as the agent's card counts it (apps/hub/src/api.ts paused), for its owner alone: who
+// continues it is its restart (an open nudge), the companion whose task it is, or nobody ('you')
+export interface PausedChat {
+  thread: string;
+  title: string;
+  run: string;
+  stopped: number; // epoch: when it hit the limit
+  resets_at: number | null; // epoch; null when nothing said
+  background: boolean; // started through T3's API, e.g. a companion's review
+  by: 'restart' | 'companion' | 'you' | 'unknown';
+  companion: string; // its companion's name ('' when none)
+  nudge: Omit<Nudge, 'link'> | null;
+  link: string; // opens the chat in the T3 app ('' when unknown)
+}
+
 // A chat that failed in the last 6 hours (apps/hub/src/notify/t3.ts failedChats), for the agent's owner alone
 export interface FailedChat {
   thread: string;
@@ -851,7 +866,7 @@ export interface Cleanup {
   reported: boolean; // the host answered
   next: number | null; // epoch ms of the next scheduled run
   pattern: string | null;
-  // since: epoch ms; step: what it is doing now ("Checking netzero's processes…"), once it says
+  // since: epoch ms; step: what it is doing now ("Checking demo's processes…"), once it says
   running: { preview: boolean; state: 'queued' | 'running'; since: number; step?: string | null } | null;
   failed: { reason: string; at: number | null } | null;
   preview: CleanupRun | null;
@@ -913,7 +928,15 @@ export interface Notifications {
   person: string; // whose phone this page sets up: the signed-in person
   agents: number; // their own agents: an agent's pings go to its owner only
   watching: number;
-  settings: { deviceKey: string; minMinutes: number; muted: boolean; encrypt: boolean; encKey: string };
+  settings: {
+    deviceKey: string;
+    minMinutes: number;
+    muted: boolean;
+    encrypt: boolean;
+    encKey: string;
+    /** Since when Bark has had no push token for this iPhone, and what it said; null while pushes go. */
+    reregister: { at: number; reason: string } | null;
+  };
   /** Homelab alerts, each kind on or off; null for someone who isn't an admin. */
   alerts: Record<AlertKind, boolean> | null;
   recent: Event[];
@@ -1487,9 +1510,10 @@ export interface DocketNotice {
   id: number;
   issue: string; // identifier ('' : a board's, such as an invitation)
   board: string; // its key
-  kind: 'mention' | 'reply' | 'assigned' | 'ask' | 'invite';
+  kind: 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
   by: string;
   comment: string;
+  canceled: boolean; // a status notice: canceled, else done
   at: number;
   read: boolean;
 }

@@ -76,7 +76,7 @@ describe('PrivateNetwork', () => {
   });
 
   // An account with its own setup: enrollment for a reusable email list, and a rule only that list passes.
-  function netzeroLike(): Json {
+  function customAccount(): Json {
     fake.lists['dbteam'] = ['boss@example.com', 'dev@other.com'];
     fake.policies.push({ id: 'db', name: 'DB team', decision: 'allow', include: [{ email_list: { id: 'dbteam' } }] });
     const theirs = {
@@ -100,7 +100,7 @@ describe('PrivateNetwork', () => {
   }
 
   test("the gateway rule goes ahead of the account's own, and blocks nothing", async () => {
-    const theirs = netzeroLike();
+    const theirs = customAccount();
     // left by an earlier version
     fake.gateway.push({
       id: 'old',
@@ -124,7 +124,7 @@ describe('PrivateNetwork', () => {
   });
 
   test("gateway rules follow the people and the account's order", async () => {
-    netzeroLike();
+    customAccount();
     await runSetup();
     writeFileSync(configPath, text.replace('owner = "omar@example.com"', 'owner = "dev@other.com"'));
     await runSetup();
@@ -137,7 +137,7 @@ describe('PrivateNetwork', () => {
   });
 
   test('HTTP rules have their own order', async () => {
-    netzeroLike();
+    customAccount();
     const dni = { id: 'h', name: 'Do not inspect', precedence: 0, action: 'off', filters: ['http'], traffic: 'x' };
     fake.gateway.push({ ...dni });
     await runSetup();
@@ -146,7 +146,7 @@ describe('PrivateNetwork', () => {
   });
 
   test("the account's first rules move down just enough", async () => {
-    const theirs = netzeroLike();
+    const theirs = customAccount();
     const first = { id: 'x', name: 'first', precedence: 0, action: 'allow', filters: ['l4'], traffic: 'a' };
     const next = { ...first, id: 'y', name: 'next', precedence: 1, version: 3 };
     const far = { ...first, id: 'z', name: 'far', precedence: 5 };

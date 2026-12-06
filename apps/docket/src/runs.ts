@@ -31,7 +31,7 @@ import {
   type RunHalt,
 } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
-import { addNotice, identifier } from './inbox.ts';
+import { addNotice, identifier, tellClosed } from './inbox.ts';
 import { positionBefore } from './positions.ts';
 
 export type RunRow = typeof runs.$inferSelect;
@@ -84,7 +84,7 @@ function fresh(ctx: Ctx, id: string): IssueRow {
 }
 
 // The issue's status follows its run's stage (blocked, stopped and failed leave it where it is).
-function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: string): void {
+async function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: string): Promise<void> {
   const role: StatusRole | undefined = ROLE_OF_STAGE[stage];
   if (!role) return;
   const to = roleStatus(ctx, board.id, role);
@@ -102,6 +102,7 @@ function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: st
     .where(eq(issues.id, issue.id))
     .run();
   log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
+  await tellClosed(ctx, fresh(ctx, issue.id), board, from, to, by);
 }
 
 function repoOf(ctx: Ctx, issue: IssueRow, board: BoardRow): string {
@@ -271,7 +272,7 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
   ctx.db.insert(runs).values(run).run();
   ctx.db.update(issues).set({ run: run.id, start: null }).where(eq(issues.id, issue.id)).run();
   log(ctx, issue.id, 'stage', by, '', 'queued', `attempt ${attempt}`);
-  follow(ctx, issue, board, 'queued', by);
+  await follow(ctx, issue, board, 'queued', by);
   await ctx.jobs.dispatch({
     call: 'startRun',
     agent,
@@ -531,7 +532,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
   // detail: what the agent saw in T3 (its refusal raw, which the hub words plainly)
   if (halt && halt.state !== run.halt?.state)
     log(ctx, issue.id, 'halt', by, run.halt?.state ?? '', halt.state, halt.why);
-  if (issue.run === run.id) follow(ctx, issue, board, input.stage, by);
+  if (issue.run === run.id) await follow(ctx, issue, board, input.stage, by);
   if (input.stage === 'merged') await released(ctx, issue.id);
   const owner = ownerOf(ctx, agent);
   if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {

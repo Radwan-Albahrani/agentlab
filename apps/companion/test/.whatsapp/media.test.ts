@@ -27,7 +27,7 @@ function stored(
     id,
     chat_jid: FRIEND,
     sender_jid: mine ? OWNER : FRIEND,
-    sender_display_name: mine ? 'Sam' : 'Salah',
+    sender_display_name: mine ? 'Sam' : 'Alex',
     content,
     timestamp: new Date((now() - ago) * 1000).toISOString(),
     is_from_me: mine,
@@ -59,9 +59,9 @@ test("the owner's reply to a colleague's photo gets the photo, once, as the mess
   const [[, , prompt]] = log.started as [[string, string, string]];
   const [, task] = onlyTask();
   const folder = task.outbox;
-  expect(prompt).toContain('Salah: Ask leafy');
+  expect(prompt).toContain('Alex: Ask leafy');
   expect(prompt).toContain(
-    'Salah (the message the new message replies to):\n    attached: image_20261205_000023.jpg (photo)',
+    'Alex (the message the new message replies to):\n    attached: image_20261205_000023.jpg (photo)',
   );
   expect(prompt).toContain(`- ${AGENT_FILES}/${folder}/image_20261205_000023.jpg`);
   expect(prompt).toContain(SEE);
@@ -99,8 +99,8 @@ test('a replied-to message older than the store page is read as the reply carrie
     quoted_body: 'the March numbers',
   });
   const [[, , first], [, , second]] = log.started as [[string, string, string], [string, string, string]];
-  expect(first).toContain('[earlier] Salah (the message the new message replies to):\n    attached: replied_OLD1.jpg');
-  expect(second).toContain('[earlier] Salah (the message the new message replies to): the March numbers');
+  expect(first).toContain('[earlier] Alex (the message the new message replies to):\n    attached: replied_OLD1.jpg');
+  expect(second).toContain('[earlier] Alex (the message the new message replies to): the March numbers');
   expect(second).not.toContain('not attached'); // GOWA said it has no media: nothing failed
 });
 
@@ -114,7 +114,7 @@ test("the call's own photo and the lead-up's voice note and document are attache
   const p = await say('/leafy what is on this?', { chat: FRIEND, image: { url: 'https://mmg', caption: 'x' } });
   const [[, , prompt]] = log.started as [[string, string, string]];
   expect(prompt).toContain('attached: audio_20261205_000001.ogg (voice note or audio, no transcript)');
-  expect(prompt).toContain('Salah: the offer\n    attached: offer.pdf (document)');
+  expect(prompt).toContain('Alex: the offer\n    attached: offer.pdf (document)');
   expect(prompt).toContain('not attached: the video could not be downloaded: it is 80 MB, over the 50 MB it downloads');
   expect(prompt).toContain(`attached: image_${String(p['id']).slice(0, 12)}.jpg (photo)`);
   expect(downloads()).not.toContain(`/message/BIG/download ${FRIEND}`);

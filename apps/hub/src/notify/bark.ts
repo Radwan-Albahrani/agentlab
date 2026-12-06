@@ -28,9 +28,27 @@ export interface Sent {
   detail: string;
 }
 
-export type Result = [ok: boolean, detail: string];
+// status: Bark's HTTP status, 0 when it didn't answer
+export type Result = [ok: boolean, detail: string, status?: number];
 
 const HISTORY = 30;
+
+// Bark knows the key but holds no Apple push token for it: the phone registered without one (notifications off).
+const NO_TOKEN = /device token invalid/i;
+
+// Bark said no (a bad key, no push token): trying the same push again can't help.
+export function refused(r: Result): boolean {
+  const status = r[2] ?? 0;
+  return !r[0] && status >= 400 && status < 500;
+}
+
+// Bark refused it for want of the phone's push token.
+export function tokenless(r: Result): boolean {
+  return refused(r) && NO_TOKEN.test(r[1]);
+}
+
+// What the Bark server says of a device key: known with a push token, known without one, or not known (or down).
+export type KeyState = 'ok' | 'no-token' | 'unknown';
 
 export function ping(fields: Partial<Ping> & Pick<Ping, 'person' | 'title' | 'body'>): Ping {
   return { subtitle: '', level: 'active', group: 'agents', kind: 'test', profile: '', url: '', ...fields };
@@ -117,13 +135,19 @@ export class Bark {
       try {
         said = JSON.parse(answer || '{}') as typeof said;
       } catch {
-        return [false, (answer || `HTTP ${res.status}`).slice(0, 200)];
+        return [false, (answer || `HTTP ${res.status}`).slice(0, 200), res.status];
       }
-      if (!res.ok) return [false, (text(said.message) || `HTTP ${res.status}`).slice(0, 200)];
-      return [said.code === 200, text(said.message)];
+      if (!res.ok) return [false, (text(said.message) || `HTTP ${res.status}`).slice(0, 200), res.status];
+      return [said.code === 200, text(said.message), res.status];
     } catch (error) {
-      return [false, String(error).slice(0, 160)];
+      return [false, String(error).slice(0, 160), 0];
     }
+  }
+
+  // A refusal for want of a push token marks the person's phone for re-registration; a push that went clears it.
+  note(person: string, result: Result): void {
+    if (tokenless(result)) this.settings.update(person, { reregister: { at: now(), reason: result[1] } });
+    else if (result[0] && this.settings.reregister(person)) this.settings.update(person, { reregister: null });
   }
 
   // The person's push log gets this one, newest first, the last HISTORY kept.
@@ -146,25 +170,29 @@ export class Bark {
     }
   }
 
-  // One push now, logged: what the Notifications page's Test button and the iPhone link do (the person waits).
+  // One push now, logged: what the Notifications page's Test button and the iPhone link do (the person waits). It
+  // tries even while the phone is marked for re-registration, so the person can check their fix.
   async send(p: Ping, s: BarkSettings = this.settings.load(p.person)): Promise<Result> {
     const why = this.unsendable(s);
     if (why) return [false, why];
     const result = await this.post(this.payload(p, s));
     this.record(p, result);
+    this.note(p.person, result);
     return result;
   }
 
-  // Whether the Bark server knows this device key (the phone added this server and got it from there).
-  async registered(key: string): Promise<boolean> {
+  // Whether the Bark server knows this device key (the phone added this server and got it from there), and holds a
+  // push token for it: bark-server answers 400 "device token invalid" for a key whose token is empty.
+  async check(key: string): Promise<KeyState> {
     try {
       const res = await this.fetch(`${this.url}/register/${encodeURIComponent(key)}`, {
         signal: AbortSignal.timeout(5000),
       });
-      const said = (await res.json()) as { code?: unknown };
-      return said.code === 200;
+      const said = (await res.json()) as { code?: unknown; message?: unknown };
+      if (said.code === 200) return 'ok';
+      return NO_TOKEN.test(text(said.message)) ? 'no-token' : 'unknown';
     } catch {
-      return false;
+      return 'unknown';
     }
   }
 

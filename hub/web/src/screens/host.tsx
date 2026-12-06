@@ -1,5 +1,5 @@
 import type { AgentCard, NowAgent } from '../api/types';
-import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
+import { AGENT_STATES, agentState, ONLINE, pageOf } from '../lib/agentState';
 import { HOST_AGENT, HOST_AGENT_LINE } from '../lib/hostAgent';
 import { HostCard, Status } from '../ds';
 
@@ -21,7 +21,7 @@ export function HostAgentCard({ a, now }: { a: AgentCard; now?: NowAgent }) {
           <Status tone={online.tone}>{online.label}</Status>
         )
       }
-      to={`/agents/${a.name}`}
+      to={pageOf(a, work?.state)}
       chat={a.online ? a.links?.chat : undefined}
     />
   );

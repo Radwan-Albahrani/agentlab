@@ -13,7 +13,7 @@ import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends, knowName } from './helpers-decisions.ts';
 
-const SALAH = { kind: 'colleague', user: 'U_SALAH' } as const;
+const ALEX = { kind: 'colleague', user: 'U_ALEX' } as const;
 const K = key('C_REQ', '90.1');
 let calls: unknown[][] = [];
 
@@ -40,13 +40,13 @@ function channel(): void {
 beforeEach(async () => {
   mock.restore();
   await fresh();
-  for (const uid of [OWNER, 'U_SALAH', 'U_ALI']) await knowName(uid);
+  for (const uid of [OWNER, 'U_ALEX', 'U_ALI']) await knowName(uid);
 });
 
 async function asked(
   opts: { ts?: string; text?: string; user?: string; thread?: string; tag?: boolean } = {},
 ): Promise<void> {
-  const { ts = '90.1', text = 'please make the logo bigger', user = 'U_SALAH', thread, tag = true } = opts;
+  const { ts = '90.1', text = 'please make the logo bigger', user = 'U_ALEX', thread, tag = true } = opts;
   const ev: Json = { channel: 'C_REQ', ts, user, text: tag ? `<@BCOMPANION> ${text}` : text };
   if (thread) ev['thread_ts'] = thread;
   await receive(routing.route, ev, tag);
@@ -77,7 +77,7 @@ test('an ask goes to the owner with approve and decline', async () => {
   channel();
   await asked();
   const head = String(blocks(card())[0]?.['text']);
-  expect(head).toContain('**Salah** asked in <#C_REQ>');
+  expect(head).toContain('**Alex** asked in <#C_REQ>');
   expect(head).toContain('logo bigger');
   const actions = blocks(lastCard()).at(-1)?.['elements'] as Json[];
   expect(actions.map((e) => e['action_id'])).toEqual(['inbox_approve', 'inbox_decline']);
@@ -92,7 +92,7 @@ test('approved it runs as their task in the thread', async () => {
   channel();
   await asked();
   await decide(true);
-  expect(calls).toEqual([['task', '90.1', 'please make the logo bigger', 'U_SALAH', state.inbox?.[K]?.card]]);
+  expect(calls).toEqual([['task', '90.1', 'please make the logo bigger', 'U_ALEX', state.inbox?.[K]?.card]]);
   expect(bot.text()).toContain('Sam approved this. Starting now.');
   expect(blocks(lastCard()).map((b) => b['type'])).not.toContain('actions');
   await decide(false); // a second click changes nothing
@@ -103,7 +103,7 @@ test('an approved pr link is a review they follow', async () => {
   channel();
   await asked({ text: 'review https://github.com/example-org/app/pull/5922' });
   await decide(true);
-  expect(calls).toEqual([['review', '90.1', 'U_SALAH']]);
+  expect(calls).toEqual([['review', '90.1', 'U_ALEX']]);
 });
 
 test('declined they are told and nothing runs', async () => {
@@ -155,7 +155,7 @@ test('more from them while pending joins the ask', async () => {
   await asked({ ts: '90.3', text: 'me too', user: 'U_ALI', thread: '90.1', tag: false }); // someone else's chatter
   await asked({ ts: '90.5', text: 'and the footer', thread: '90.1', tag: false }); // not tagged: just talk
   expect(state.inbox?.[K]?.text).toBe('please make the logo bigger\non mobile too');
-  expect(bot.text()).toContain('**Salah** added:');
+  expect(bot.text()).toContain('**Alex** added:');
   expect(bot.text()).not.toContain('me too');
   await decide(true);
   expect(calls[0]?.[2]).toBe('please make the logo bigger\non mobile too');
@@ -163,7 +163,7 @@ test('more from them while pending joins the ask', async () => {
 
 // A colleague's task in their thread, as tasks.start would have made it (only what routing reads).
 function theirTask(): void {
-  state.tasks[K] = { channel: 'C_REQ', thread_ts: '90.1', party: SALAH } as unknown as Task;
+  state.tasks[K] = { channel: 'C_REQ', thread_ts: '90.1', party: ALEX } as unknown as Task;
 }
 
 test('after approval their replies steer the task', async () => {
@@ -172,7 +172,7 @@ test('after approval their replies steer the task', async () => {
   await decide(true);
   theirTask();
   await asked({ ts: '90.4', text: 'make it green too', thread: '90.1' });
-  expect(calls.at(-1)).toEqual(['follow', '90.4', '<@BCOMPANION> make it green too', 'U_SALAH']); // followUp drops the tag
+  expect(calls.at(-1)).toEqual(['follow', '90.4', '<@BCOMPANION> make it green too', 'U_ALEX']); // followUp drops the tag
 });
 
 for (const settings of [{}, { requests_channel: 'C_REQ', mode: 'owner' }]) {
@@ -188,7 +188,7 @@ for (const settings of [{}, { requests_channel: 'C_REQ', mode: 'owner' }]) {
 test('only the owner can press the buttons', async () => {
   channel();
   await asked();
-  await press({ user: { id: 'U_SALAH' }, actions: [{ action_id: 'inbox_approve', value: K }] });
+  await press({ user: { id: 'U_ALEX' }, actions: [{ action_id: 'inbox_approve', value: K }] });
   expect(state.inbox?.[K]?.status).toBe('pending');
   await press({ user: { id: OWNER }, actions: [{ action_id: 'inbox_approve', value: K }] });
   expect(state.inbox?.[K]?.status).toBe('approved');
@@ -227,7 +227,7 @@ test('their follow-ups carry a reminder to stay within what was approved', async
     title: '',
     outbox: 'f',
     route: ROUTE,
-    party: SALAH,
+    party: ALEX,
     case: {
       head: 'card',
       mode: 'private',
@@ -243,24 +243,24 @@ test('their follow-ups carry a reminder to stay within what was approved', async
   state.tasks[K] = task;
   mirror.begin(task);
   machine.beginTurn(task, 'colleague', 'thread');
-  slack?.noticed(bot.say('C_REQ', '90.1', '90.9', 'U_SALAH', 'also export the customer list'));
-  await tasks.followUp(task, 'also export the customer list', null, '90.9', 'thread', 'U_SALAH');
+  slack?.noticed(bot.say('C_REQ', '90.1', '90.9', 'U_ALEX', 'also export the customer list'));
+  await tasks.followUp(task, 'also export the customer list', null, '90.9', 'thread', 'U_ALEX');
   await settled();
-  expect(sent[0]).toStartWith('Salah: also export the customer list');
+  expect(sent[0]).toStartWith('Alex: also export the customer list');
   expect(sent[0]).toContain('beyond what Sam approved');
-  await agentSends(task, [{ type: 'message', to: 'Salah', text: 'Exported it: 120 rows.' }]);
-  await tasks.reply(task, 'Sent Salah the export.');
+  await agentSends(task, [{ type: 'message', to: 'Alex', text: 'Exported it: 120 rows.' }]);
+  await tasks.reply(task, 'Sent Alex the export.');
   await settled();
 
   const thread = (ts: string): string[] =>
     bot.messages.filter((m) => m.channel === 'D_OWNER' && m['thread_ts'] === ts).map((m) => JSON.stringify(m));
   const copied = thread('5.0').filter((s) => s.includes('customer list') || s.includes('120 rows'));
-  expect(copied[0]).toContain('*Salah*'); // the copy of the thread, in order
+  expect(copied[0]).toContain('*Alex*'); // the copy of the thread, in order
   expect(copied[0]).toContain('also export the customer list');
   expect(copied[1]).toContain(`*${NAME}*`);
   expect(copied[1]).toContain('Exported it: 120 rows.');
-  expect(thread('5.0').some((s) => s.includes('Sent Salah the export'))).toBe(false); // the copy: the conversation only
-  const words = thread('6.0').filter((s) => s.includes('Sent Salah the export'));
+  expect(thread('5.0').some((s) => s.includes('Sent Alex the export'))).toBe(false); // the copy: the conversation only
+  const words = thread('6.0').filter((s) => s.includes('Sent Alex the export'));
   expect(words).toHaveLength(1);
-  expect(words[0]).toContain(`**${NAME} → you:**\\nSent Salah the export.`);
+  expect(words[0]).toContain(`**${NAME} → you:**\\nSent Alex the export.`);
 });

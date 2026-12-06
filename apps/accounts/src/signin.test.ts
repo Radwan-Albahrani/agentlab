@@ -47,8 +47,8 @@ describe('sign-ins', () => {
 
   test('Expo is signed in as whoever eas says', async () => {
     const ctx = testCtx();
-    ctx.sh.replies.set('eas whoami', { code: 0, out: 'radwan' });
-    expect(await check(ctx, 'expo')).toEqual({ signedIn: true, detail: 'radwan' });
+    ctx.sh.replies.set('eas whoami', { code: 0, out: 'sam' });
+    expect(await check(ctx, 'expo')).toEqual({ signedIn: true, detail: 'sam' });
     ctx.sh.replies.set('eas whoami', { code: 1, out: 'Not logged in' });
     expect(await check(ctx, 'expo')).toEqual({ signedIn: false, detail: '' });
   });

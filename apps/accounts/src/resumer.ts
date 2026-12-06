@@ -89,6 +89,11 @@ export async function cancelledOf(
   return out;
 }
 
+// The runs of this chat whose nudge the owner cancelled (the companion bridge's `restarts`).
+export async function cancelledIn(queue: Queue, thread: string, now = Date.now() / 1000): Promise<string[]> {
+  return [...(await cancelledOf(queue, now)).values()].filter((c) => c.data.thread === thread).map((c) => c.data.run);
+}
+
 // The record the Accounts app kept before the queue had its own (CANCELLED), carried over into it once.
 export async function carryOverCancelled(queue: Queue): Promise<number> {
   const client = await valkey(queue);

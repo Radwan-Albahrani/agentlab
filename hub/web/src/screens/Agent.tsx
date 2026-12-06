@@ -3,7 +3,7 @@ import { useLocation, useParams } from 'react-router';
 import { useRestart } from '../api/actions';
 import { useAgent, useDevices, useNowBoard } from '../api/queries';
 import type { AgentCard, AgentPage } from '../api/types';
-import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
+import { AGENT_STATES, agentState, ONLINE, stateLink } from '../lib/agentState';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
 import { capitalize, gb, gbFromMB, pct, plural } from '../lib/format';
@@ -215,7 +215,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
               title={AGENT_STATES[work.state].label}
               step={work.step}
               waiting={work.state === 'you'}
-              to={own && work.state === 'stuck' ? `/agents/${name}#failed` : undefined}
+              to={own ? stateLink(name, work.state) : undefined}
             />
           )}
           {now && (
