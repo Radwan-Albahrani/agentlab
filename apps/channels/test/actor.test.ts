@@ -12,7 +12,15 @@ import type { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transpo
 import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@agentlab/chat-adapters/whatsapp/fake';
 import { fakeChannel as telegramFake } from '@agentlab/chat-adapters/telegram/fake';
 import type { FakeChannel, MakeFakeChannel } from '@agentlab/chat-adapters/testing';
-import type { Attachment, Channel, HookAsk, Inbound, Send } from '@agentlab/contracts/channels';
+import {
+  lookupKey,
+  type Attachment,
+  type Channel,
+  type HookAsk,
+  type LookupCall,
+  type Inbound,
+  type Send,
+} from '@agentlab/contracts/channels';
 import type { Worker } from 'bullmq';
 import { logger } from '@agentlab/log';
 import { ChannelActor, type Opener, type Sink } from '../src/actor.ts';
@@ -91,6 +99,7 @@ interface Script {
   heard: (m: Message) => Promise<void>;
   posts: string[];
   uploads: string[];
+  access: string[]; // whom the app itself admits (accessIn)
 }
 
 function scripted(): [Opener, Script] {
@@ -102,6 +111,7 @@ function scripted(): [Opener, Script] {
     heard: () => Promise.resolve(),
     posts: [],
     uploads: [],
+    access: [],
   };
   const open: Opener = (ctx: ChannelContext) =>
     Promise.resolve({
@@ -125,6 +135,7 @@ function scripted(): [Opener, Script] {
       onChange: () => undefined,
       watchLines: () => undefined,
       SIGNS: false,
+      accessIn: (_c: string, user: string) => s.access.includes(user),
       dmOwner: () => 'D_OWNER',
       lastError: () => '',
       post: (_c: string, _t: string | null, text: string) => {
@@ -482,6 +493,62 @@ function fakeOpener(make: MakeFakeChannel, fakes: FakeChannel[]): Opener {
     });
   };
 }
+
+// A bot channel hands its one companion everything and leaves who may give work to it: the companion asks the
+// service (accessIn), so the access list the person gave its attachment must be in that answer, or it is never used.
+describe("a channel's access list reaches the companion that decides", () => {
+  const FRIEND = 'U_FRIEND';
+  const BOT: Channel = { ...SLACK, attach: [attach('leafy', { default: true, access: [FRIEND] })] };
+  const accessFor = (w: World, ts: string, user: string): unknown => {
+    const job = [...w.sink.jobs.values()].find(([, i]) => i.kind === 'message' && i.message.ts === ts);
+    if (job?.[1].kind !== 'message') throw new Error(`no message ${ts}`);
+    return new Map(job[1].lookups).get(lookupKey(['accessIn', 'C_TEAM', user]));
+  };
+
+  test('a message from someone on it says they have access; from anyone else, not', async () => {
+    const [open] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(BOT, w);
+    await actor.start();
+    const heard = (user: string, ts: string) =>
+      actor.heard(slackMessage('hi', { channel: 'C_TEAM', user, ts, mentioned: true }));
+    expect(await heard(FRIEND, '1.1')).toBe('leafy');
+    expect(await heard('U_STRANGER', '1.2')).toBe('leafy');
+    expect(accessFor(w, '1.1', FRIEND)).toBe(true);
+    expect(accessFor(w, '1.2', 'U_STRANGER')).toBe(false);
+  });
+
+  test("the app's own yes still counts, and an ask now has the same answers", async () => {
+    const [open, s] = scripted();
+    s.access = ['U_GROUP_ADMIN'];
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(BOT, w);
+    await actor.start();
+    const calls = ['U_GROUP_ADMIN', FRIEND, 'U_STRANGER'].map((u): LookupCall => ['accessIn', 'C_TEAM', u]);
+    const answers = new Map((await actor.query('leafy', { op: 'lookup', calls })).lookups);
+    expect(calls.map((c) => answers.get(lookupKey(c)))).toEqual([true, true, false]);
+  });
+
+  test("one companion's list never admits anyone to another", async () => {
+    const [open] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const two: Channel = {
+      ...SLACK,
+      attach: [attach('leafy', { default: true }), attach('sage', { access: [FRIEND] })],
+    };
+    const actor = run(two, w);
+    await actor.start();
+    const ask = async (companion: string) =>
+      new Map((await actor.query(companion, { op: 'lookup', calls: [['accessIn', 'C_TEAM', FRIEND]] })).lookups).get(
+        lookupKey(['accessIn', 'C_TEAM', FRIEND]),
+      );
+    expect(await ask('sage')).toBe(true);
+    expect(await ask('leafy')).toBe(false);
+  });
+});
 
 describe('Telegram, through its fake', () => {
   const TG: Channel = {
