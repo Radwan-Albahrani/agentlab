@@ -113,10 +113,14 @@ jobs:
       - working-directory: hub/web/e2e
         run: ../../../scripts/ci/budget.sh 2 'typecheck (e2e)' -- bun check --no-script
       # the browser suite's lint: here, where its packages are, as the web lint runs only when the app changes
+      # no node in it (its first start on a cold runner takes 3-4 s): oxlint under bun, warm from the checks above, and
+      # tsgolint's own binary rather than its node launcher
       - working-directory: hub/web
         run: |
           jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
-          ../../scripts/ci/budget.sh 3 'lint (e2e)' -- ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings e2e
+          tsgolint=(node_modules/@oxlint-tsgolint/*/tsgolint)
+          export OXLINT_TSGOLINT_PATH=$PWD/${tsgolint[0]}
+          ../../scripts/ci/budget.sh 3 'lint (e2e)' -- bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings e2e
       - run: scripts/ci/budget.sh 2 format -- bun run format:check
       - working-directory: hub/web
         run: ../../scripts/ci/budget.sh 2 'format (web)' -- bun fmt --no-script --check
