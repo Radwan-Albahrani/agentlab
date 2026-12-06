@@ -335,7 +335,7 @@ export async function changes(v: View): Promise<Record<string, string>> {
 // `comps`: the viewer's companions; the card lists this agent's.
 export function agentCard(v: View, n: string, s: Summary | null, comps: Companion[]): Json {
   const host = isHostAgent(v.ctx.cluster, n);
-  if (!s) return host ? { name: n, online: false, host } : { name: n, online: false };
+  if (!s) return host ? { name: n, online: false, host } : { name: n, online: false, mine: mine(v.ctx, n) }; // a starting or stopped agent is still someone's
   const l = links(v.ctx.cluster, n, v.ctx.host);
   const r = s.resources;
   const card: Json = {

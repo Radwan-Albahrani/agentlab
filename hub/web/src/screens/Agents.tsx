@@ -38,8 +38,8 @@ export default function Agents() {
   const now = useNowBoard().data?.agents ?? [];
   const all = agents.data?.agents ?? [];
   const host = all.find((a) => a.host);
-  const mine = all.filter((a) => !a.host && a.mine !== false);
-  const others = all.filter((a) => !a.host && a.mine === false);
+  const mine = all.filter((a) => !a.host && a.mine === true);
+  const others = all.filter((a) => !a.host && a.mine !== true);
   const memory = agents.data?.memory;
   const { online, total } = peopleOnline(all);
   const nowOf = (name: string) => now.find((n) => n.name === name);
