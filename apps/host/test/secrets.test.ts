@@ -44,7 +44,7 @@ test("a companion secret can be installed in its agent's home", async () => {
   const [good, why] = await secrets.apply(
     host,
     'x',
-    { copy: '{agent_home}/.config/agent/bridge-key' },
+    { copy: '{agent_home}/.config/agent/bridge-keys/{companion}.key' },
     { companion: 'gone' },
   );
   expect(good).toBe(false);
@@ -54,7 +54,7 @@ test("a companion secret can be installed in its agent's home", async () => {
 test("a copied secret is the agent's, 0600, replaced whole", async () => {
   const { host } = fakeHost();
   write(join(host.paths.secrets, 'companions/helper/agent-key.txt'), 'k1\n');
-  const dst = join(host.cluster().agents[0]?.path ?? '', 'home/.config/agent/bridge-key');
+  const dst = join(host.cluster().agents[0]?.path ?? '', 'home/.config/agent/bridge-keys/helper.key');
   mkdirSync(join(dst, '..'), { recursive: true });
   const [ok] = await secrets.apply(host, 'companions/helper/agent-key.txt', { copy: dst });
   expect(ok).toBe(true);
@@ -68,14 +68,15 @@ test('a copied secret never follows a link the agent planted in its home', async
   write(join(host.paths.secrets, 'companions/helper/agent-key.txt'), 'k1\n');
   const home = join(host.cluster().agents[0]?.path ?? '', 'home');
   const elsewhere = mkdtempSync(join(tmpdir(), 'host-file-'));
+  mkdirSync(join(elsewhere, 'bridge-keys'));
   mkdirSync(join(home, '.config'), { recursive: true });
   symlinkSync(elsewhere, join(home, '.config/agent'));
   const [ok, why] = await secrets.apply(host, 'companions/helper/agent-key.txt', {
-    copy: join(home, '.config/agent/bridge-key'),
+    copy: join(home, '.config/agent/bridge-keys/helper.key'),
   });
   expect(ok).toBe(false);
   expect(why).toContain('ENOTDIR'); // a link opened as a folder with O_NOFOLLOW
-  expect(existsSync(join(elsewhere, 'bridge-key'))).toBe(false);
+  expect(existsSync(join(elsewhere, 'bridge-keys/helper.key'))).toBe(false);
 });
 
 test('a secret for a companion not created yet is pending, and a failed restart is not', async () => {
