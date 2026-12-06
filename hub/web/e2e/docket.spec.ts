@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { isPhone, toast } from './support';
+import { isPhone, menuItem, toast } from './support';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -77,7 +77,7 @@ const property = (page: Page, name: string) =>
 /** A board's actions (Boards…, Members, Board settings) or an issue's (Copy link, Archive), first in the bar's More. */
 const more = async (page: Page, item: string | RegExp) => {
   await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('menuitem', { name: item }).click();
+  await menuItem(page, item).click();
 };
 
 test('the board: a column per status, a drag between columns with Undo; a failed call shows on its card @one-theme', async ({
@@ -231,7 +231,7 @@ test('a board opens on what is assigned to you, and keeps the view you pick', as
   await expect(card(page, 'Search issues by their Linear key')).toBeVisible();
   await expect(card(page, 'Passkey: the sign-in sheet')).toHaveCount(0); // sara's
   await view.click();
-  await page.getByRole('menuitemradio', { name: /^All/ }).click();
+  await menuItem(page, /^All/, { role: 'menuitemradio' }).click();
   await expect(card(page, 'Passkey: the sign-in sheet')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('main').getByRole('button', { name: /^View:/ })).toHaveAccessibleName('View: All');
@@ -324,7 +324,7 @@ test('a team board: made from Boards…, a person added as a viewer; they read i
   const sara = page.getByRole('main').getByRole('listitem').filter({ hasText: 'Sara' });
   await expect(sara).toBeVisible();
   await sara.getByRole('button', { name: /^Role/ }).click();
-  await page.getByRole('menuitemradio', { name: /^Viewer/ }).click();
+  await menuItem(page, /^Viewer/, { role: 'menuitemradio' }).click();
   await expect(sara).toContainText('Viewer');
   await open(page, undefined, '/docket/PO');
   // the board itself, not only its name from the list of boards: its keys are on once it is in

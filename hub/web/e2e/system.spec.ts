@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { group, guard, settled, shotName, shots, withHostAgent } from './support';
+import { group, guard, menuItem, settled, shotName, shots, withHostAgent } from './support';
 
 // System: the machine's pages (services, secrets, storage, notifications) and what shows while presenting.
 
@@ -41,20 +41,20 @@ test('services: logs open with text, and a restart asks first (intercepted) @one
   await settled(page);
   const row = group(page, 'admin').getByRole('listitem').filter({ hasText: 'Scout' });
   await row.getByRole('button', { name: 'Scout: actions' }).click();
-  await page.getByRole('menuitem', { name: 'Logs' }).click();
+  await menuItem(page, 'Logs').click();
   const logs = page.getByRole('dialog').locator('pre[data-logs]');
   await expect(logs).toBeVisible();
   await expect(logs).not.toHaveText(/Fetching the last/, { timeout: 30_000 });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await row.getByRole('button', { name: 'Scout: actions' }).click();
-  await page.getByRole('menuitem', { name: 'Restart…' }).click();
+  await menuItem(page, 'Restart…').click();
   const confirm = page.getByRole('alertdialog', { name: /^Restart .+\?$/ });
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toBeHidden();
   expect(restarted).toEqual([]);
   await row.getByRole('button', { name: 'Scout: actions' }).click();
-  await page.getByRole('menuitem', { name: 'Restart…' }).click();
+  await menuItem(page, 'Restart…').click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restart' }).click();
   await expect.poll(() => restarted.length).toBe(1);
   await expect(row).toContainText('Restarting…');
@@ -77,7 +77,7 @@ test('secrets: search and filters narrow the list and live in the URL @one-theme
   await expect(rows).toHaveCount(total);
   await expect(page).not.toHaveURL(/[?&]q=/);
   await main.getByRole('button', { name: /^On change:/ }).click();
-  await page.getByRole('menuitemradio', { name: /^Read when used/ }).click();
+  await menuItem(page, /^Read when used/, { role: 'menuitemradio' }).click();
   await expect(page).toHaveURL(/effect=read/);
   await expect(rows).not.toHaveCount(total);
   const reads = await rows.count();
@@ -118,7 +118,7 @@ test('secrets: a delete asks first (intercepted) @one-theme', async ({ page }) =
   await page.goto('/secrets');
   await settled(page);
   await group(page, 'Cluster secrets').getByRole('button', { name: 'unmapped-note.txt: actions' }).click();
-  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await menuItem(page, 'Delete…').click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('unmapped-note.txt');
   await confirm.getByRole('button', { name: 'Delete' }).click();
@@ -156,7 +156,7 @@ test('presenting: three states per item, and a hidden one is gone from its page 
     await group(page, 'Overview')
       .getByRole('button', { name: new RegExp(`^${item}:`) })
       .click();
-    await page.getByRole('menuitemradio', { name: mode, exact: true }).click();
+    await menuItem(page, mode, { role: 'menuitemradio', exact: true }).click();
     await expect(group(page, 'Overview').getByRole('button', { name: `${item}: ${mode}` })).toBeVisible();
   };
   try {

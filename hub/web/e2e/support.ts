@@ -130,6 +130,13 @@ export async function withHostAgent(page: Page, state: 'online' | 'offline' = 'o
 export const group = (page: Page, name: string | RegExp) =>
   page.getByRole('main').getByRole('list', { name, exact: typeof name === 'string' });
 
+/** An item of the open menu, found only once the menu has finished opening: a tap on a menu still moving can miss. */
+export const menuItem = (
+  page: Page,
+  name: string | RegExp,
+  { role = 'menuitem', exact }: { role?: 'menuitem' | 'menuitemradio'; exact?: boolean } = {},
+) => page.locator('[role="menu"][data-settled]').getByRole(role, { name, exact });
+
 /** The toast that says `text`. */
 export const toast = (page: Page, text: string | RegExp) => page.locator('[data-slot="toast"]').filter({ hasText: text });
 
