@@ -1,4 +1,5 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
+import { companionThreads } from '@agentlab/companion-store';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
@@ -16,7 +17,6 @@ import {
   type CompanionCfg,
 } from './config.ts';
 import * as convert from './convert.ts';
-import { companionThreads } from './db/sqlite.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
 import * as earlyoom from './earlyoom.ts';

@@ -1,5 +1,5 @@
 // The chats each companion started through the bridge before the agent's Accounts app kept them, handed to it once.
-import { Database } from 'bun:sqlite';
+import { openCompanionDb, tasks } from '@agentlab/companion-store';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
@@ -30,15 +30,18 @@ const home = (i: number): string => `${cfg.agents[i]?.path}/home`;
 const seedOf = (i: number): string => `${home(i)}/.agentlab/${apply.BRIDGED_SEED}`;
 
 // A companion.db as the companion keeps it: one row per task, '' while its chat hasn't started.
-function companionDb(name: string, threads: string[]): void {
+function companionDb(name: string, threads: string[], first = 0): void {
   mkdirSync(`${tmp}/companions/${name}`, { recursive: true });
-  const db = new Database(`${tmp}/companions/${name}/companion.db`, { create: true });
+  const { db, client } = openCompanionDb(`${tmp}/companions/${name}/companion.db`);
   try {
-    db.run("CREATE TABLE tasks (id TEXT PRIMARY KEY, thread TEXT NOT NULL DEFAULT '')");
-    const insert = db.prepare('INSERT INTO tasks (id, thread) VALUES (?, ?)');
-    threads.forEach((t, i) => insert.run(`task-${i}`, t));
+    threads.forEach((thread, i) =>
+      db
+        .insert(tasks)
+        .values({ id: `task-${first + i}`, thread })
+        .run(),
+    );
   } finally {
-    db.close();
+    client.close();
   }
 }
 
@@ -66,9 +69,7 @@ describe("each agent's companions' chats from before", () => {
   test('a later run takes the chats started since', async () => {
     companionDb('leafy', ['mcp:a']);
     await apply.bridgedSeeds(cfg, new Plan(false));
-    const db = new Database(`${tmp}/companions/leafy/companion.db`);
-    db.run("INSERT INTO tasks (id, thread) VALUES ('task-9', 'mcp:z')");
-    db.close();
+    companionDb('leafy', ['mcp:z'], 9);
     await apply.bridgedSeeds(cfg, new Plan(false));
     expect(JSON.parse(readFileSync(seedOf(0), 'utf8'))).toEqual({ leafy: ['mcp:a', 'mcp:z'] });
   });
