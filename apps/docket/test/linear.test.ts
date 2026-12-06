@@ -319,7 +319,7 @@ describe('pushing', () => {
     });
     await pull(w.ctx, deps, board);
     expect(thread(0)?.resolved).toBe(0);
-    expect(thread(1)).toMatchObject({ resolved: Date.parse('2026-12-01T11:00:00Z'), resolvedBy: 'Sara' });
+    expect(thread(1)).toMatchObject({ resolved: Date.parse('2026-12-01T11:00:00Z'), resolvedBy: ME.name }); // her key's: her name in Linear
 
     await resolveThread(w.ctx, person(SARA), thread(0)?.id ?? '', true);
     changeInLinear(linear, lin.id, { title: 'Touched' });

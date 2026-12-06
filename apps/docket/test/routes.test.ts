@@ -14,6 +14,7 @@ import { buildApp } from '../src/app.ts';
 import { createBoard, setGrant, setPipeline, statusesOf } from '../src/boards.ts';
 import { readEnv, trustOf } from '../src/env.ts';
 import { issues } from '../src/db/schema.ts';
+import { FileStore } from '../src/files.ts';
 import { createIssue, moveIssue } from '../src/issues.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from './helpers.ts';
 
@@ -23,6 +24,7 @@ function app(w: World): FastifyInstance {
   return buildApp(w.ctx, {
     trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
     linear: { secrets: '/nonexistent', api: () => ({}) as never },
+    files: new FileStore('/nonexistent'),
   });
 }
 
@@ -61,6 +63,7 @@ describe('who is asking', () => {
       buildApp(w.ctx, {
         trust: () => trustOf(env, KEY, published),
         linear: { secrets: '/nonexistent', api: () => ({}) as never },
+        files: new FileStore('/nonexistent'),
       });
     // a companion on an agent's network, with no headers
     expect((await get(listener(false), '/api/docket/boards', {})).status).toBe(401);
@@ -335,6 +338,7 @@ describe('importing from Linear', () => {
           return linear as never;
         },
       },
+      files: new FileStore('/nonexistent'),
     });
     const bad = await post(a, '/api/docket/linear-teams', as(SARA), { key: 'lin_api_bad' });
     expect(bad.status).toBe(400);

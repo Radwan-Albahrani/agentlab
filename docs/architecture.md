@@ -528,7 +528,8 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 <data>/files/<id>/                  the agent's file manager config and database
 <data>/state/                       agentctl's own state (companions.json, subnet numbers, seeded companions)
 <data>/hub/                         hub state and the host API's socket (host.sock)
-<data>/docket/                      Docket's database (docket.db)
+<data>/docket/                      Docket's database (docket.db) and files/: uploads (images and PDFs) and, in
+                                    files/linear/, the size-capped cache of Linear's uploads fetched with a board's key
 <data>/queues/<stack>/              each stack's queue (Valkey's socket and append-only files): host
                                     (agentlab-queue.service), hub, docket, companion-<name>
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host

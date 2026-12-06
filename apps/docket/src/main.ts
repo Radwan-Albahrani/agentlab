@@ -8,6 +8,7 @@ import { buildApp, workers } from './app.ts';
 import type { Ctx } from './ctx.ts';
 import { openDb } from './db/index.ts';
 import { readEnv, trustOf } from './env.ts';
+import { FileStore } from './files.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './jobs/queue.ts';
 import { Links } from './link/dialer.ts';
 import { sdkLinear } from './linear/api.ts';
@@ -54,13 +55,14 @@ async function main(): Promise<void> {
   const watch = setInterval(() => {
     links.sync(ctx.cluster());
   }, CLUSTER_CHECK_MS);
-  const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false), linear }, links);
+  const files = new FileStore(env.files);
+  const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false), linear, files }, links);
   await app.listen({ host: '0.0.0.0', port: env.port });
   log.info(`listening on ${env.port}`);
   // bound to its own address on the hub's network alone: no agent's network or companion reaches it
   const published =
     env.publishedOwner && env.publishedAddress
-      ? buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), true), linear }, links)
+      ? buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), true), linear, files }, links)
       : null;
   if (published) {
     await published.listen({ host: env.publishedAddress, port: env.publishedPort });

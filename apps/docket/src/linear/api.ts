@@ -125,6 +125,14 @@ export interface LinearApi {
   deleteRelation(id: string): Promise<void>;
   createLink(issue: string, url: string, title: string): Promise<string>;
   deleteLink(id: string): Promise<void>;
+  fileUpload(contentType: string, filename: string, size: number): Promise<LinearUploadTarget>;
+}
+
+// Where Linear wants a file's bytes PUT (with these headers), and the address it is then served at.
+export interface LinearUploadTarget {
+  uploadUrl: string;
+  assetUrl: string;
+  headers: { key: string; value: string }[];
 }
 
 const REF = 'id identifier title url state { name type }';
@@ -479,6 +487,14 @@ export function sdkLinear(apiKey: string): LinearApi {
     },
     deleteLink: async (id) => {
       await ask('mutation($id: String!) { attachmentDelete(id: $id) { success } }', { id });
+    },
+    fileUpload: async (contentType, filename, size) => {
+      const data = await ask<{ fileUpload: { uploadFile: LinearUploadTarget | null } }>(
+        'mutation($contentType: String!, $filename: String!, $size: Int!) { fileUpload(contentType: $contentType, filename: $filename, size: $size) { uploadFile { uploadUrl assetUrl headers { key value } } } }',
+        { contentType, filename, size },
+      );
+      if (!data.fileUpload.uploadFile) throw new Error('Linear gave no upload address');
+      return data.fileUpload.uploadFile;
     },
   };
 }

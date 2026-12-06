@@ -4,6 +4,7 @@ import type { Trust } from '@agentlab/scope';
 export interface Env {
   port: number;
   db: string; // <DOCKET_DATA>/docket.db: <data>/docket mounted at /data
+  files: string; // <DOCKET_DATA>/files: uploads and the Linear file cache
   secrets: string; // <data>/secrets/docket: links/<agent>.key, linear/<board>.key
   cluster: string; // cluster.json
   gateKey: string; // the gate's session.key: proofs are checked with it
@@ -25,6 +26,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
   return {
     port: Number(env['DOCKET_PORT'] ?? 8080),
     db: `${env['DOCKET_DATA'] ?? '/data'}/docket.db`,
+    files: `${env['DOCKET_DATA'] ?? '/data'}/files`,
     secrets: env['DOCKET_SECRETS'] ?? '/secrets',
     cluster: env['AGENTLAB_CLUSTER'] ?? '/etc/agentlab/cluster.json',
     gateKey: env['DOCKET_GATE_KEY'] ?? '/gate/session.key',

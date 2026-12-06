@@ -63,13 +63,14 @@ export const REPAIR_VERSION = 2; // a board whose last full re-sync is older get
 export interface LinearDeps {
   secrets: string; // the service's secrets folder: linear/<board>.key
   api: (key: string) => LinearApi;
+  fetch?: typeof fetch; // Linear's file host and its upload addresses (global fetch when unset)
 }
 
 function keyPath(deps: LinearDeps, board: string): string {
   return join(deps.secrets, 'linear', `${board}.key`);
 }
 
-function keyOf(deps: LinearDeps, board: string): string {
+export function keyOf(deps: LinearDeps, board: string): string {
   try {
     return readFileSync(keyPath(deps, board), 'utf8').trim();
   } catch {
@@ -104,6 +105,12 @@ export async function setKey(ctx: Ctx, deps: LinearDeps, who: PersonWho, ref: st
   } catch (error) {
     throw new DocketError(`Linear did not take that key: ${String(error).slice(0, 200)}`);
   }
+  let me: LinearPerson | null = null; // whose key it is in Linear (their name is their name here too)
+  try {
+    me = await deps.api(key).viewer();
+  } catch {
+    me = null; // asked again on the next sync
+  }
   mkdirSync(join(deps.secrets, 'linear'), { recursive: true, mode: 0o700 });
   writeSecret(keyPath(deps, board.id), key);
   setLinear(ctx, board, {
@@ -112,7 +119,7 @@ export async function setKey(ctx: Ctx, deps: LinearDeps, who: PersonWho, ref: st
     teams: teams.map(({ id, key: teamKey, name }) => ({ id, key: teamKey, name })),
     note: '',
     by: who.email,
-    me: null, // whose key it is in Linear: asked on the next sync
+    me,
   });
   return teams.length ? 'Linear connected: pick a team.' : 'Linear connected, but the key sees no team.';
 }

@@ -578,3 +578,64 @@ export const docket = {
   readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),
   retryJob: act('retry-job', z.object({ issue: Ref, job: Id })),
 } as const;
+
+// --- files: bytes in and out, beside the JSON calls ---------------------------------------------------------------
+
+export const UPLOAD_MAX = 10 * 1024 * 1024; // bytes per uploaded file
+export const LINEAR_UPLOADS = 'uploads.linear.app'; // the only host the Linear file route fetches from
+// What an upload may be, known from its first bytes (never from the name or type the browser sent)
+export const FileType = z.enum([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/heic',
+  'application/pdf',
+]);
+export type FileType = z.infer<typeof FileType>;
+export const FileId = z.string().regex(/^[a-f0-9]{32}$/);
+
+export const Uploaded = z.object({
+  id: FileId,
+  name: z.string(), // the file's name, its extension the one its bytes are
+  type: FileType,
+  size: z.number().int(),
+  url: z.string(), // what the Markdown links to: the attachment route, or Linear's own address on a synced board
+  markdown: z.string(), // ![name](url) for an image, [name](url) for a PDF
+  attached: z.boolean(), // also added to the issue as a link (on a synced board, a Linear attachment)
+});
+export type Uploaded = z.infer<typeof Uploaded>;
+
+// Raw routes: their query is checked against `input`; the answer is the file's bytes (upload: Uploaded as JSON).
+export const docketFiles = {
+  // a Linear upload this board shows (its issues, comments or links), fetched with the board's Linear key
+  linear: { method: 'GET', path: '/api/docket/file', input: z.object({ board: BoardRef, url: z.string().max(2000) }) },
+  // the body is the file's bytes (any content type); `issue` also adds it to that issue
+  upload: {
+    method: 'POST',
+    path: '/api/docket/upload',
+    input: z.object({ board: BoardRef, issue: Ref.optional(), name: z.string().max(200).default('') }),
+    output: Uploaded,
+  },
+  attachment: { method: 'GET', path: '/api/docket/attachment', input: z.object({ id: FileId }) },
+} as const;
+
+// A Linear upload's address, strictly: https, Linear's upload host exactly, no user, no port; undefined otherwise.
+export function linearUpload(raw: string): URL | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== LINEAR_UPLOADS || url.port || url.username || url.password)
+    return undefined;
+  return url;
+}
+
+// How a page shows an address in Markdown on a board: a Linear upload through the Linear file route, else as it is.
+export function shownFileUrl(board: string, raw: string): string {
+  if (!linearUpload(raw)) return raw;
+  return `${docketFiles.linear.path}?${new URLSearchParams({ board, url: raw }).toString()}`;
+}

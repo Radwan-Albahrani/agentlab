@@ -462,9 +462,9 @@ describe('whose words a run works on', () => {
     const { w, board, role } = await setup();
     const a = await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s', body: 'Do X', assignee: OMARS });
     await moveIssue(w.ctx, person(OMAR), a.id, role('ready'));
-    setHandle(w.ctx, SARA, 'sara-b'); // no name chosen: she goes by her handle, not the name from her email
+    setHandle(w.ctx, SARA, 'sara-b'); // no name chosen: she keeps her name, never goes by her handle
     expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).ask?.text).toBe(
-      'sara-b wrote it: it runs on this text, as it is now.',
+      'Sara wrote it: it runs on this text, as it is now.',
     );
     setHandle(w.ctx, SARA, 'sara-b', 'Sara B.');
     expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).ask?.text).toBe(
