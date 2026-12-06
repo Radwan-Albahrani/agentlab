@@ -58,7 +58,6 @@ export { CodeText, Hidden, Inline, Kbd, LongValue, Mono, SectionHeader, Split, S
 export { LiveCard, LivePin } from './LiveCard';
 export { HostCard } from './HostCard';
 export { UsageBars, type UsageWindow } from './UsageBars';
-export { AgentDetail, AgentListRow, AgentsSummary, CompanionChip, StepBar } from './AgentList';
 export { AgentHues, AgentMark, AppTile, BrandTile, GlyphTile, PersonMark } from './marks';
 export { SaveBar } from './SaveBar';
 export { Screen, StatusPart, type BarConfig } from './Screen';

@@ -27,7 +27,6 @@ export class Agents {
   private readonly kept = new Map<string, Kept>();
   private readonly forgotten = new Map<string, number>(); // agent -> when its kept summary was dropped
   private readonly refreshing = new Map<string, Promise<Summary | null>>();
-  private readonly answered = new Map<string, number>(); // agent -> when it last answered (epoch s), since the hub started
   private readonly asks = new Map<string, { asked: number; n: number }>(); // agent -> its PR watches' asks
   private readonly asksDropped = new Map<string, number>();
   private readonly counting = new Map<string, Promise<number>>();
@@ -89,7 +88,6 @@ export class Agents {
         () => null,
       )
       .then((s) => {
-        if (s) this.answered.set(agent, Date.now() / 1000);
         if (asked >= (this.forgotten.get(agent) ?? -Infinity)) this.kept.set(agent, { asked, summary: s });
         return s;
       })
@@ -110,11 +108,6 @@ export class Agents {
       return kept.summary;
     }
     return this.fetchSummary(agent);
-  }
-
-  // When the agent last answered (epoch s), null when it hasn't since the hub started.
-  answeredAt(agent: string): number | null {
-    return this.answered.get(agent) ?? null;
   }
 
   async summaries(agents: string[]): Promise<Map<string, Summary | null>> {

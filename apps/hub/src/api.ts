@@ -10,7 +10,7 @@ import { cancelledRuns } from './notify/t3.ts';
 import { mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
-import { accountsPage, activity, agent, agentNow, agents, nav, now, overview, search } from './screens/home.ts';
+import { accountsPage, activity, agent, agents, nav, now, overview, search } from './screens/home.ts';
 import {
   companionCases,
   companionLogs,
@@ -137,8 +137,6 @@ export const GET: readonly Route[] = [
     v.hub.agents.get(m[0] ?? '', 'devices', {}),
   ),
   route('GET', `/api/agents/${AGENT}/nudges`, OWN(), (v, m) => nudges(v, m[0] ?? '')),
-  // the Agents page's panel: what waits on its owner, what runs now, its companions, the last six hours
-  route('GET', `/api/agents/${AGENT}/now`, OWN(), (v, m) => agentNow(v, m[0] ?? '')),
   // the agent's chats that failed in the last 6 hours, each with why and whether it has worked since
   route('GET', `/api/agents/${AGENT}/failed`, OWN(), (v, m) => {
     const id = m[0] ?? '';

@@ -1,147 +1,29 @@
 import { expect, test, type Page } from '@playwright/test';
 import { group, guard, isPhone, menuItem, opened, settled, shotName, shots, toast, withHostAgent } from './support';
 
-// the hub's Docket answers 50 ports above it (hub/test.sh)
-function docketOf(base: string): string {
-  const url = new URL(base);
-  url.port = String(Number(url.port) + 50);
-  return url.origin;
-}
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 
-// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes;
-// then Docket goes back to its seed, as a test that approves a plan changes it
-test.afterEach(async ({ page }) => {
-  await page.unrouteAll({ behavior: 'wait' });
-  const reset = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/reset`, { data: {} });
-  expect(reset.ok()).toBe(true);
-});
+// Agents: the list, an agent's page and its parts (devices, sign-ins), setting one up, and who sees what.
 
-// Agents: the list with the open agent beside it, an agent's page and its parts (devices, sign-ins), setting one up,
-// and who sees what.
-
-const list = (page: Page, name: string) => group(page, name);
-const panel = (page: Page, name: string) => page.getByRole('main').getByRole('region', { name, exact: true });
-
-test('the agents list: yours with what each does, the one that needs you open beside it @one-theme', async ({ page }, info) => {
+test('the agents list: each with what it is doing, opening its page @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents');
   await settled(page);
   const main = page.getByRole('main');
-  await expect(main.getByText(/^\d+ needs? you/)).toBeVisible();
-  const admin = list(page, 'Yours').getByRole('link', { name: /^admin\s*Needs you/ });
-  await expect(admin).toHaveAttribute('aria-current', 'true');
-  await expect(admin).toContainText('Start: Fix the flaky upload test');
-  await expect(list(page, 'Yours').getByRole('link', { name: /^sara\s*Working/ })).toContainText('1 chat running');
-  // the open agent: what waits on you, what runs now, its companions, the last six hours
-  const open = panel(page, 'admin');
-  await expect(open.getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', /_agentlab\/view\/admin/);
-  const waiting = group(page, 'Waiting on you');
-  await expect(waiting).toContainText('Retry failed webhook deliveries with backoff');
-  await expect(waiting.getByRole('button', { name: 'Approve' })).toBeVisible();
-  await expect(waiting.getByRole('link', { name: 'Review' }).first()).toHaveAttribute('href', '/docket/ENG-5');
-  await expect(waiting.getByRole('link', { name: 'Answer' })).toBeVisible();
-  const now = group(page, 'Now');
-  await expect(now.getByRole('img', { name: 'Step 4 of 5' })).toBeVisible();
-  await expect(now).toContainText('Migrate billing to the new API');
-  await expect(group(page, 'Companions')).toContainText('Scout');
-  await expect(group(page, 'Last 6 hours')).toBeVisible();
-  if (shots) await page.screenshot({ path: shotName(info, '/agents_split'), fullPage: true });
-  // another of yours opens beside the list
-  await list(page, 'Yours').getByRole('link', { name: /^sara/ }).click();
-  await expect(page).toHaveURL(/\/agents\?open=sara$/);
-  await expect(panel(page, 'sara')).toBeVisible();
+  await expect(main.getByText('3 of 3 agents online')).toBeVisible();
+  await expect(main.getByRole('link', { name: /^admin .*Waiting on you/ })).toHaveAttribute('href', '/agents/admin');
+  await main.getByRole('link', { name: /^sara/ }).click();
+  await expect(page).toHaveURL(/\/agents\/sara$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('sara');
 });
 
-test('someone else’s agents: up or down only, nothing to open, and the API refuses their panel @one-theme', async ({
-  browser,
-  request,
-}) => {
-  const headers = { 'X-Agentlab-User': 'admin@example.com' };
-  expect((await request.get('/api/agents/sara/now', { headers })).status()).toBe(403);
-  const context = await browser.newContext({ extraHTTPHeaders: headers });
-  const page = await context.newPage();
-  const errors = await guard(page);
-  await page.goto('/agents');
-  await settled(page);
-  await expect(list(page, 'Yours').getByRole('link', { name: /^admin/ })).toBeVisible();
-  const others = list(page, 'Others');
-  await expect(others.getByText('Status only')).toHaveCount(2);
-  await expect(others.getByRole('link')).toHaveCount(0);
-  await expect(page.getByRole('main').getByText('You see whether they’re up, never their chats.')).toBeVisible();
-  // asking for one of theirs opens yours instead
-  await page.goto('/agents?open=sara');
-  await settled(page);
-  await expect(panel(page, 'admin')).toBeVisible();
-  await expect(panel(page, 'sara')).toHaveCount(0);
-  expect(errors).toEqual([]);
-  await context.close();
-});
-
-test('a plan is approved from the open agent, and its ask leaves @one-theme', async ({ page }) => {
-  await guard(page);
-  await page.goto('/agents?open=admin');
-  await settled(page);
-  const waiting = group(page, 'Waiting on you');
-  await expect(waiting).toContainText('Retry failed webhook deliveries with backoff');
-  await waiting.getByRole('button', { name: 'Approve' }).click();
-  await expect(waiting).not.toContainText('Retry failed webhook deliveries with backoff');
-});
-
-test('a phone lists the agents, and a tap opens the agent’s page @phone', async ({ page }) => {
-  await guard(page);
-  await page.goto('/agents');
-  await settled(page);
-  await expect(page.getByRole('main').getByRole('region', { name: 'admin' })).toHaveCount(0);
-  await list(page, 'Yours')
-    .getByRole('link', { name: /^admin/ })
-    .click();
-  await expect(page).toHaveURL(/\/agents\/admin$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('admin');
-});
-
-test('no agents: says what an agent is and offers to add one (intercepted) @one-theme', async ({ page }) => {
-  await guard(page);
-  await page.route(/\/api\/agents$/, (route) => route.fulfill({ json: { agents: [] } }));
-  await page.goto('/agents');
-  await settled(page);
-  const main = page.getByRole('main');
-  await expect(main.getByText('No agents yet')).toBeVisible();
-  await expect(main.getByRole('link', { name: 'Add an agent' })).toHaveAttribute('href', '/manage');
-});
-
-test('a down agent of yours: the list says when it last answered, its panel why it is down (intercepted) @one-theme', async ({
-  page,
-}) => {
-  await guard(page);
-  const since = Math.trunc(Date.now() / 1000) - 840;
-  await page.route(/\/api\/agents$/, async (route) => {
-    const response = await route.fetch();
-    const json = (await response.json()) as { agents: { name: string }[] };
-    json.agents = json.agents.map((a) =>
-      a.name === 'admin' ? { name: 'admin', online: false, state: 'not answering', mine: true, since } : a,
-    );
-    await route.fulfill({ response, json });
-  });
-  await page.goto('/agents?open=admin');
-  await settled(page);
-  await expect(list(page, 'Yours').getByRole('link', { name: /^admin/ })).toContainText('Last answered 14 min ago');
-  const open = panel(page, 'admin');
-  await expect(open).toContainText('Its container runs, but it doesn’t answer');
-  await expect(open.getByRole('link', { name: 'Open', exact: true })).toHaveAttribute('href', '/agents/admin');
-});
-
-test('a paused agent opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
+test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const at = Math.trunc(Date.now() / 1000);
-  const idle = { running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
-  const limited = { ...idle, limited: 2, resumesAt: at + 3600 };
+  const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
   await page.route(/\/api\/now$/, (route) =>
-    route.fulfill({ json: { agents: [{ ...limited, name: 'admin', chat: '', docket: null }], at } }),
-  );
-  await page.route(/\/api\/agents\/admin\/now$/, (route) =>
-    route.fulfill({
-      json: { live: limited, docket: null, working: [], asking: [], waiting: [], companions: [], upSince: null },
-    }),
+    route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3600 }], at } }),
   );
   const chat = { stopped: at - 600, resets_at: at + 3600, background: false, nudge: null };
   await page.route(/\/api\/agents\/admin\/paused$/, (route) =>
@@ -171,13 +53,11 @@ test('a paused agent opens its paused chats, each saying who continues it (inter
       },
     }),
   );
-  await page.goto('/agents?open=admin');
+  await page.goto('/agents');
   await settled(page);
-  const row = group(page, 'Now').getByText('2 chats paused for the usage limit');
-  await expect(row).toBeVisible();
-  const see = group(page, 'Now').getByRole('link', { name: 'See chats' });
-  await expect(see).toHaveAttribute('href', '/agents/admin#restarts');
-  await see.click();
+  const card = page.getByRole('main').getByRole('link', { name: /^admin .*Waiting on someone/ });
+  await expect(card).toHaveAttribute('href', '/agents/admin#restarts');
+  await card.click();
   await expect(page).toHaveURL(/\/agents\/admin#restarts$/);
   const paused = group(page, 'Paused · 2');
   await expect(paused).toContainText('Scout continues it');
@@ -305,25 +185,25 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(page).toHaveURL('https://agents.example.com/pair#token=t');
 });
 
-test('the host agent: under This machine, apart from the people’s agents, opening beside the list (intercepted) @one-theme', async ({
+test('the host agent: a card of its own above the people’s agents, never counted among them (intercepted) @one-theme', async ({
   page,
 }, info) => {
   await guard(page);
   const chat = await withHostAgent(page);
   await page.goto('/agents');
   await settled(page);
-  const row = list(page, 'This machine').getByRole('link', { name: /^Host agent/ });
-  await expect(row).toContainText('Root on this machine');
-  await expect(row.locator('[data-mark="host"]')).toBeVisible();
-  await expect(list(page, 'Yours').getByRole('link', { name: /^Host agent/ })).toHaveCount(0);
-  await row.click();
-  await expect(page).toHaveURL(/\/agents\?open=host$/);
-  const open = panel(page, 'Host agent');
-  await expect(open.getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', chat);
-  // none of a container agent's parts
-  await expect(open.getByRole('link', { name: 'Terminal' })).toHaveCount(0);
-  await expect(group(page, 'Companions')).toHaveCount(0);
+  const main = page.getByRole('main');
+  const host = main.getByRole('region', { name: 'Host agent' });
+  await expect(host).toContainText('Root on this machine · manages agentlab');
+  await expect(host.locator('[data-mark="host"]')).toBeVisible();
+  await expect(host.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
+  // the people's agents below it, counted without it
+  await expect(main.getByText('3 of 3 agents online')).toBeVisible();
+  await expect(group(page, 'Yours').getByRole('link', { name: /^admin/ })).toBeVisible();
+  await expect(main.getByRole('list', { name: 'Host' })).toHaveCount(0);
   if (shots) await page.screenshot({ path: shotName(info, '/agents_host'), fullPage: true });
+  await host.getByRole('link', { name: /^Host agent/ }).click();
+  await expect(page).toHaveURL(/\/agents\/host$/);
 });
 
 test('the host agent’s page: chat and pair, admins only, none of a container agent’s parts (intercepted) @one-theme', async ({
@@ -383,7 +263,6 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
   expect(nav.agents.map((a) => a.name)).toEqual(['sara', 'lab']);
   for (const path of [
     '/api/agents/admin',
-    '/api/agents/admin/now',
     '/api/companions/scout',
     '/api/companions/scout/logs',
     '/api/services',
@@ -396,8 +275,9 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
   await page.goto('/agents');
   await settled(page);
   const main = page.getByRole('main');
-  await expect(main.getByRole('link', { name: /^sara/ })).toBeVisible();
-  await expect(main.getByRole('link', { name: /^lab/ })).toBeVisible();
+  // only their own agents: still under Yours
+  await expect(group(page, 'Yours').getByRole('link', { name: /^sara/ })).toBeVisible();
+  await expect(group(page, 'Yours').getByRole('link', { name: /^lab/ })).toBeVisible();
   await expect(main.getByRole('link', { name: /^admin/ })).toHaveCount(0);
   // System keeps the hub's look and their notifications; the machine's pages are the admin's
   await page.goto('/system');

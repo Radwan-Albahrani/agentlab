@@ -12,7 +12,7 @@ import {
   type Page,
   type Summary,
 } from '@agentlab/contracts/accounts';
-import { docket, type AgentWork } from '@agentlab/contracts/docket';
+import { docket } from '@agentlab/contracts/docket';
 import {
   host,
   type CleanupLog,
@@ -255,7 +255,6 @@ export class Upstream {
     string,
     { waiting: number; unread: number; unreadAt: number | null; failed: number; stuck?: number }
   > = {};
-  docketWork: Record<string, AgentWork[]> = {}; // each person's own agents' runs
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   docketListeners: string[] = []; // which of Docket's listeners each call reached
@@ -761,9 +760,6 @@ export class Upstream {
         ...this.docketNeeds[who],
       });
     });
-    serve(app, docket.work, (_input, req) =>
-      Promise.resolve({ agents: this.docketWork[String(req.headers['x-agentlab-user'] ?? '').toLowerCase()] ?? [] }),
-    );
     // a file's bytes with the headers Docket sends one with; an upload's bytes, counted
     app.get('/api/docket/attachment', (_req, reply) =>
       reply

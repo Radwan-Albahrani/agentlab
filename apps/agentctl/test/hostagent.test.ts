@@ -1,16 +1,19 @@
 // Ported from cli/tests/test_hostagent.py: the host agent's config, rendering, apply and status.
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import {
   chmodSync,
   chownSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as config from '../src/config.ts';
 import { Checks } from '../src/health.ts';
@@ -21,10 +24,20 @@ import * as util from '../src/util.ts';
 import { OUT, Plan, REPO, writeIfChanged } from '../src/util.ts';
 import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from './helpers.ts';
 
+// its code index's cache in a throwaway folder, never /var/cache; codebase-memory-mcp takes it
+let cacheRoot = '';
+beforeEach(() => {
+  cacheRoot = mkdtempSync(join(tmpdir(), 'agentctl-cbm-'));
+  hostagent.host.codeIndexCache = `${cacheRoot}/codebase-memory-mcp`;
+  spyOn(hostagent.host, 'codeIndexCacheRefused').mockReturnValue('');
+});
+
 afterEach(() => {
   mock.restore();
   hostagent.host.unitPath = hostagent.UNIT_PATH;
   hostagent.host.dropInPath = hostagent.DROP_IN_PATH;
+  hostagent.host.codeIndexCache = hostagent.CODE_INDEX_CACHE;
+  rmSync(cacheRoot, { recursive: true, force: true });
   quiet();
 });
 
@@ -265,6 +278,55 @@ describe('Setup', () => {
       await hostagent.ensure(cfg, new Plan(false), false);
       expect(OUT.warnings.some((w) => w.includes('installed but does not run as that version'))).toBe(true);
       expect(() => lstatSync(hostagent.codeIndexLink(cfg))).toThrow();
+    } finally {
+      done();
+    }
+  });
+
+  test("its code index's cache is a root-only folder outside its home, which codebase-memory-mcp takes", async () => {
+    expect(hostagent.CODE_INDEX_CACHE).toBe('/var/cache/agentlab/host-agent/codebase-memory-mcp');
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      const cache = hostagent.host.codeIndexCache;
+      expect(hostagent.environment(cfg)['CBM_CACHE_DIR']).toBe(cache);
+      expect(hostagent.supervisord(cfg)).toContain(`CBM_CACHE_DIR="${cache}"`);
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(statSync(cache).mode & 0o777).toBe(0o700);
+      expect(OUT.warnings.filter((w) => w.includes('refuses'))).toEqual([]);
+      // one it refuses is a warning naming why
+      quiet();
+      chmodSync(cache, 0o755);
+      spyOn(hostagent.host, 'codeIndexCacheRefused').mockReturnValue(`codebase-memory-mcp refuses its cache ${cache}`);
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(statSync(cache).mode & 0o777).toBe(0o700);
+      expect(OUT.warnings).toContain(
+        `the host agent's code index waits: codebase-memory-mcp refuses its cache ${cache}`,
+      );
+    } finally {
+      done();
+    }
+  });
+
+  test('a cache under a folder another person owns is refused, and the message names that folder', () => {
+    const [d, done] = tempDir();
+    try {
+      mkdirSync(`${d}/theirs/home`, { recursive: true });
+      // as root the test hands a folder to someone else; otherwise the folders it makes are already someone else's
+      const [theirs, uid] = util.isRoot() ? [`${d}/theirs`, 1000] : [`${d}/theirs/home`, process.getuid?.() ?? -1];
+      if (util.isRoot()) chownSync(theirs, uid, uid);
+      const cache = `${d}/theirs/home/.cache/codebase-memory-mcp`;
+      expect(hostagent.foreignOwner(cache)).toEqual({ path: theirs, uid });
+      expect(hostagent.foreignOwner(cache, uid)).toBeNull();
+      expect(
+        hostagent.codeIndexCacheProblem(cache, 'codebase-memory-mcp: could not load saved runtime settings\n'),
+      ).toBe(
+        `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings): ` +
+          `${theirs} is owned by uid ${uid}, and it takes only folders root owns`,
+      );
+      expect(hostagent.foreignOwner('/var/cache/agentlab/host-agent/codebase-memory-mcp')).toBeNull();
     } finally {
       done();
     }
@@ -628,6 +690,7 @@ describe('Apply', () => {
       for (const f of [ha.workspace, `${d}/hostagent/run`, `${d}/hostagent/bin`, hostagent.queueDir(cfg)]) {
         mkdirSync(f, { recursive: true });
       }
+      mkdirSync(hostagent.host.codeIndexCache, { mode: 0o700 });
       symlinkSync(join(REPO, 'image', 'agent-teamclaude'), `${d}/hostagent/bin/agent-teamclaude`);
       const program = binOf(cfg, PIN);
       mkdirSync(dirname(program), { recursive: true });

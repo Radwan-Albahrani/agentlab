@@ -38,6 +38,7 @@ export interface Seen {
   index?: CodeIndexHealth | null | undefined; // undefined: its Accounts app did not answer; null: one from before the report
   down?: string; // why nothing could be asked there
   lag?: string; // why its program may be another version (it runs an older image)
+  refused?: string; // why its program can't keep its settings (the host agent's cache folder)
   fixBinary: string; // what puts the pinned program there
 }
 
@@ -76,6 +77,7 @@ export const probe = {
   image: (image: string): string | null => images.codeIndexVersion(image),
   container: (id: string): string | null => version(['docker', 'exec', '-u', 'agent', id, PROGRAM, '--version']),
   host: (bin: string): string | null => hostagent.host.codeIndexVersion(bin),
+  hostCache: (bin: string): string => hostagent.host.codeIndexCacheRefused(bin, hostagent.host.codeIndexCache),
   // inside the agent's container, where its Accounts app listens on every address
   containerSummary: (id: string, key: string): unknown =>
     summary(
@@ -140,6 +142,7 @@ export function judge(s: Seen, pin: string, hub: string): Place {
   const lag = s.lag ? ` (${s.lag})` : '';
   if (s.version === null) return at('bad', `no working ${PROGRAM} ${pin}${lag}`, s.fixBinary);
   if (!runs) return at('bad', `runs ${s.version.slice(0, 60)}, not ${PROGRAM} ${pin}${lag}`, s.fixBinary);
+  if (s.refused) return at('bad', s.refused, s.fixBinary);
   if (!s.projects) return at('ok');
   if (s.index === undefined)
     return at('warn', 'its Accounts app did not answer about its code index', 'agentctl doctor');
@@ -202,11 +205,14 @@ export async function survey(cfg: Cluster, opts: SurveyOptions = {}): Promise<Pl
   }
   if (cfg.host_agent.enabled) {
     const key = probe.key(cfg, HOST_AGENT_ID);
+    const bin = hostagent.codeIndexLink(cfg);
+    const refused = probe.hostCache(bin);
     const seen: Seen = {
       id: 'host-agent-code-index',
       name: 'host agent',
       projects: true,
-      version: probe.host(hostagent.codeIndexLink(cfg)),
+      version: probe.host(bin),
+      ...(refused ? { refused } : {}),
       index: await ask(() => probe.hostSummary(cfg, key), tries, sleep),
       fixBinary: 'agentctl host-agent setup', // it installs the pinned program again
     };

@@ -19,12 +19,10 @@ import {
   domainOf,
   healthy,
   stackRow,
-  uptime,
   type AgentState,
   type StackRow,
 } from '../domains.ts';
-import { companionItems, count, needs, waiting } from '../needs.ts';
-import type { AgentWork } from '@agentlab/contracts/docket';
+import { count, needs, waiting } from '../needs.ts';
 import { now as nowSeconds, text as asText } from '../shapes.ts';
 import type { Companion } from '../store/companions.ts';
 import type { Summary } from '../upstream/agents.ts';
@@ -286,59 +284,12 @@ export function search(v: View, q: string): Json {
   return { results: found };
 }
 
-// An agent's runs on Docket from the viewer's look at their own agents' (null: Docket didn't answer).
-function docketOf(work: AgentWork[] | null, p: string): Json | null {
-  const w = work?.find((a) => a.agent === p);
-  return w ? { runs: w.runs, done: w.done, failed: w.failed } : work ? { runs: [], done: [], failed: [] } : null;
-}
-
 // How busy each of the viewer's own agents is, as counts read from its T3 database (cheap: the page polls it every few
-// seconds), and its Docket runs. Never what the chats are about, and never someone else's agent, admins included.
-export async function now(v: View): Promise<Json> {
+// seconds). Never what the chats are about, and never someone else's agent, admins included.
+export function now(v: View): Json {
   if (!shown(v.ctx, 'overview.now')) return { agents: [] };
   const own = shownProfiles(v).filter((p) => mine(v.ctx, p));
-  const work = own.length ? await v.docket.work(v.identity) : null;
-  return {
-    agents: own.map((p) => ({ name: p, chat: chatLink(v, p), ...v.hub.t3.live(p), docket: docketOf(work, p) })),
-    at: nowSeconds(),
-  };
-}
-
-// The Agents page's panel on one of the viewer's own agents (its route lets only the owner in, admins included): what
-// waits on them (its chats' questions and approvals, its Docket asks, its companions' decisions and troubles), what
-// runs now, its companions, and how long it has been up.
-export async function agentNow(v: View, prof: string): Promise<Json> {
-  const [work, snapshot] = await Promise.all([v.docket.work(v.identity), v.hub.host.snapshot()]);
-  const comps = shownCompanions(v, prof);
-  const chats = v.hub.t3.chats(prof);
-  const titles = shown(v.ctx, 'overview.now'); // the Display setting that hides what chats are about
-  // its T3 app's chat once paired, else the agent's chat page
-  const withLink = <T extends { thread: string; title: string }>(c: T) => ({
-    ...c,
-    ...(titles ? {} : { title: '', ...('text' in c ? { text: '' } : {}) }),
-    link: v.hub.t3.threadLink(prof, c.thread) || chatLink(v, prof),
-  });
-  const up = snapshot.containers.items
-    .filter((r) => r.stack === `${AGENT_STACK}${prof}` && healthy(r))
-    .map(uptime)
-    .filter((u): u is number => u !== undefined);
-  return {
-    live: v.hub.t3.live(prof),
-    docket: docketOf(work, prof),
-    working: chats.working.map(withLink),
-    asking: chats.asking.map(withLink),
-    waiting: companionItems(v.ctx, comps),
-    companions: comps.map((c) => ({
-      name: c.name,
-      display: c.display,
-      app: c.app,
-      apps: c.apps.map((a) => ({ id: a.id, name: a.name, state: a.state })),
-      state: c.state,
-      waiting: waiting(v.ctx, c),
-      url: c.url,
-    })),
-    upSince: up.length ? (snapshot.containers.at || nowSeconds()) - Math.min(...up) : null, // its newest (re)start
-  };
+  return { agents: own.map((p) => ({ name: p, chat: chatLink(v, p), ...v.hub.t3.live(p) })), at: nowSeconds() };
 }
 
 // The decisions waiting on this person at their own companions, one per case (its task, else the decision itself), as
@@ -376,7 +327,7 @@ export async function changes(v: View): Promise<Record<string, string>> {
   const seen = snapshot.containers.items.map((r) => [r.name, r.state, healthy(r)]); // not when the watcher looked
   const out: Record<string, string> = {
     nav: fingerprint(await nav(v)),
-    now: fingerprint((await now(v))['agents']),
+    now: fingerprint(now(v)['agents']),
     overview: fingerprint({ ...home, stacks: seen }, calm),
     docket: (await docketNeeds(v))?.version ?? '', // any change: the open board, its boards and the inbox
   };
@@ -391,11 +342,7 @@ export async function changes(v: View): Promise<Record<string, string>> {
 // `comps`: the viewer's companions; the card lists this agent's.
 export function agentCard(v: View, n: string, s: Summary | null, comps: Companion[]): Json {
   const host = isHostAgent(v.ctx.cluster, n);
-  if (!s) {
-    const since = v.hub.agents.answeredAt(n); // when it last answered: how long it has been down
-    // a starting or stopped agent is still someone's
-    return host ? { name: n, online: false, host, since } : { name: n, online: false, mine: mine(v.ctx, n), since };
-  }
+  if (!s) return host ? { name: n, online: false, host } : { name: n, online: false, mine: mine(v.ctx, n) }; // a starting or stopped agent is still someone's
   const l = links(v.ctx.cluster, n, v.ctx.host);
   const r = s.resources;
   const card: Json = {
@@ -417,8 +364,6 @@ export function agentCard(v: View, n: string, s: Summary | null, comps: Companio
         app: c.app,
         apps: c.apps.map((a) => a.id),
         live: c.state === 'live',
-        state: c.state,
-        waiting: mineCompanion(v.ctx, c.name) ? waiting(v.ctx, c) : 0, // someone else's companion: its state only
       })),
   };
   if (host) card['host'] = true;

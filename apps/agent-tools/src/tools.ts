@@ -40,6 +40,7 @@ export interface Tool {
   installed: (run: Exec) => Promise<string>; // '' when missing
   install: (p: Pick<Published, 'version' | 'digest'>) => string; // a tools.sh call
   versionCmd?: string; // a command that must run and name the version
+  graceMs?: number; // how long a release must be out first (the 7-day rule unless set)
 }
 
 export const version = (text: string | undefined): string => /(\d+\.\d+\.\d+[\w.-]*)/.exec(text ?? '')?.[1] ?? '';
@@ -86,6 +87,7 @@ export const TOOLS: Tool[] = [
     installed: (run) => reported(run, 't3'),
     install: (p) => `install_t3 ${p.version}`,
     versionCmd: 't3',
+    graceMs: 0, // the owner's call: T3 improves often, so its stable releases are taken as soon as they are out
   },
   {
     key: 'herdr',
@@ -151,7 +153,7 @@ export async function updateTool(
   now = Date.now(),
 ): Promise<Outcome> {
   const have = await tool.installed(run);
-  const next = pick(await tool.feed(feeds), have || '0.0.0', now);
+  const next = pick(await tool.feed(feeds), have || '0.0.0', now, tool.graceMs);
   if (have) state.versions[tool.key] = have;
   if (!next) return 'current';
   if (state.held[tool.key]?.version === next.version) return 'held';
