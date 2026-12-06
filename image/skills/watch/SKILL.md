@@ -1,6 +1,6 @@
 ---
 name: watch
-description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. You read the PR's claims and map its log and error footprint once; code then follows it with no model and wakes you only when a claim fails or something new breaks. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop, extend or approve one.
+description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. You read the PR's claims and map its log and error footprint once; code then follows it with no model and wakes you only when a claim fails or something new breaks. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
 ---
 
 # Watching a PR to production
@@ -26,7 +26,6 @@ watch list                                      # every watch, its state and cla
 watch stop acme/api#123                         # stop it
 watch extend acme/api#123 2                     # 2 hours longer
 watch check acme/api#123                        # run its checks now
-watch confirm acme/api#123                      # approve its plan
 watch answer acme/api#123 we check the Grafana board "api errors"
 watch retry acme/api#123                        # after an error
 ```
@@ -42,7 +41,8 @@ companion's message.
   (or the person approved it), the arguments fit, a dry run answers, the reading gives a number. If nothing connected
   can see production it asks the person how they check it (`watch answer`).
 - **Approval**: the person approves the plan ("I'll know it's live when …, then check …") before anything runs, and
-  again whenever it would use a tool they haven't approved.
+  again whenever it would use a tool they haven't approved. Only they approve it, on the hub's watch card or with its
+  button in their chat app; you can't, and never try to.
 - **A failing claim or something new broken**: a chat is told, triages it and, if this PR caused it, opens a draft fix
   PR. A claim not confirmed is looked into and reported. Nothing is merged, deployed or rolled back without the person.
 

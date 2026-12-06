@@ -53,6 +53,23 @@ describe('the watch command', () => {
     ]);
   });
 
+  test('never approves a plan: that is the owner’s, on the hub or with a button in chat', async () => {
+    const api = fake([view('now', 'needs_you')]);
+    let err = '';
+    expect(
+      await main(
+        ['confirm', 'acme/api#7'],
+        api,
+        () => {},
+        (t) => (err = t),
+      ),
+    ).toBe(1);
+    expect([err, api.acted]).toEqual([
+      'watch: a watch’s plan is approved by the owner, on the hub or with its button in chat\n',
+      [],
+    ]);
+  });
+
   test('the list says each claim and, when done, the verdict', async () => {
     const done = {
       ...view('w1', 'done'),
