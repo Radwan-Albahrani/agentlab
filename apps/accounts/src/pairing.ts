@@ -15,9 +15,13 @@ type Paired = z.infer<typeof accounts.pair.output>;
 // http://host:port when T3 is published on a port and `host` is a plain host name, else ''.
 function publishedBase(ctx: Ctx, host: string): string {
   const port = published(ctx.env, 't3');
-  const name = host.trim().toLowerCase();
+  let name = host.trim().toLowerCase();
   const ok = Boolean(port) && name.length > 0 && name.length <= 253 && /^[a-z0-9][a-z0-9.-]*$/.test(name);
-  return ok ? `http://${name}:${port}` : '';
+  if (!ok) return '';
+  const domain = ctx.env.domain.toLowerCase();
+  // the short tailnet name made full: a paired app keeps it, and T3 takes a name with no dot for a LAN route
+  if (!name.includes('.') && domain.startsWith(`${name}.`)) name = domain;
+  return `http://${name}:${port}`;
 }
 
 function hostFor(ctx: Ctx, kind: keyof typeof TTL): { host: string; reason: string } {

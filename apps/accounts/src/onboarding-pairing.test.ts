@@ -79,6 +79,27 @@ describe('pairing', () => {
     expect(JSON.stringify(await pairing.pair(ctx, 'browser', '', 'homebox'))).toContain('https://agents.example.com/');
   });
 
+  test("the hub's short tailnet name pairs on the full name, so the app holds a Tailscale route, not a LAN one", async () => {
+    const ctx = t3();
+    ctx.sh.replies.set('t3 auth pairing create', made());
+    ctx.env.domain = 'homebox.tailnet.ts.net';
+    ctx.env.authMode = 'tailscale';
+    ctx.env.published = 't3=7181';
+    for (const kind of ['browser', 'app'] as const) {
+      expect(await pairing.pair(ctx, kind, 'phone', 'Homebox')).toMatchObject({
+        url: 'http://homebox.tailnet.ts.net:7181/pair#token=tok123',
+      });
+    }
+    expect(ctx.sh.ran.at(-1)).toContain("--base-url 'http://homebox.tailnet.ts.net:7181'");
+    for (const [page, base] of [
+      ['192.0.2.10', 'http://192.0.2.10:7181'],
+      ['otherbox', 'http://otherbox:7181'],
+      ['home', 'http://home:7181'],
+    ]) {
+      expect(await pairing.pair(ctx, 'app', 'phone', page)).toMatchObject({ url: `${base}/pair#token=tok123` });
+    }
+  });
+
   test('T3 failing to make a link says so', async () => {
     const ctx = t3();
     ctx.sh.replies.set('t3 auth pairing create', { code: 1, out: 'unknown' });
