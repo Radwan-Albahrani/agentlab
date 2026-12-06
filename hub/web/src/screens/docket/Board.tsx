@@ -730,6 +730,7 @@ function BoardView({
             <BarButton
               icon="plus"
               label="New issue"
+              perf="open-sheet"
               onClick={() => {
                 create();
               }}

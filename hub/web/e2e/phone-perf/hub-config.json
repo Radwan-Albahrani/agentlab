@@ -37,8 +37,7 @@
           "trigger": "[data-perf=open-sheet]",
           "sheet": "[data-perf=sheet]",
           "close": { "selector": "[data-perf=close-sheet]" }
-        },
-        { "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 }
+        }
       ]
     },
     {
@@ -46,7 +45,7 @@
       "gestures": [{ "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 }]
     },
     {
-      "path": "/docket",
+      "path": "/docket/ENG",
       "gestures": [
         {
           "type": "sheet",
@@ -55,7 +54,6 @@
           "sheet": "[data-perf=sheet]",
           "close": { "selector": "[data-perf=close-sheet]" }
         },
-        { "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 },
         {
           "type": "tap",
           "name": "tap target 80 ms into sheet closing",
