@@ -252,7 +252,9 @@ describe('T3 reads', () => {
   });
 
   test('live counts', () => {
-    expect(t.hub.t3.live('lab')).toEqual({
+    const { lastAt, ...counts } = t.hub.t3.live('lab');
+    expect(typeof lastAt).toBe('number');
+    expect(counts).toEqual({
       running: 3,
       background: 3,
       waiting: 2,
@@ -261,7 +263,6 @@ describe('T3 reads', () => {
       recovered: 0,
       limited: 0,
       resumesAt: null,
-      lastAt: expect.any(Number),
     });
   });
 
