@@ -41,11 +41,11 @@ function rpcError(msg: Message, message: string): Message | undefined {
 }
 
 // Who chat `thread` speaks for, as its companion's handle (undefined: the agent itself); null when the chat may not be
-// served (its companion was removed, or its grant is still being made).
+// served (its companion was removed, has no record, or its grant is still being made).
 export async function speaker(ctx: Ctx, grants: Grants, thread: string): Promise<string | undefined | null> {
   const granted = await grants.grantOf(thread);
   if (granted === undefined) return null;
-  if (granted === '') return undefined;
+  if (granted === '') return grants.bridged(thread) ? null : undefined;
   return companions.find(ctx, granted)?.handle ?? null;
 }
 

@@ -339,8 +339,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chat, so a companion's `connectors` are said in its prompt only.
 - **The `channels` MCP server sets up the owner's channels from the agent's own chats.** `/usr/local/bin/channels-mcp`
   is the same relay, to `127.0.0.1:8793/mcp/channels`; the Accounts app serves it (`apps/accounts/src/channels-mcp.ts`)
-  to a thread granted to no companion only (a companion's chat is refused). Its tools (`apps`, `list`, `status`,
-  `create`, `attach`, `detach`, `move`, `rename`, `whatsapp_link`, `wait_live`, `people`) are request files like the
+  to a thread granted to no companion and started by none through the bridge only (a companion's chat is refused,
+  with a record or not). Its tools (`apps`, `list`, `status`, `create`, `attach`, `detach`, `move`, `rename`, `whatsapp_link`, `wait_live`, `people`) are request files like the
   `channel` command's; the host answers the reads (`channel-list`, `channel-people`, `channel-link`) at intake from the
   owner's channels service (`apps/host/src/watch/channel-reads.ts`), with the result's `data`. The person is always
   the asking agent's owner, never a tool argument, and another person's channel is refused in the words of a missing

@@ -84,7 +84,8 @@ hub and the `companion` command alike.
 
 The channels MCP server, `channels`: the agent's own chats set up the owner's channels (chat-app connections) and
 which companions listen on each. `/usr/local/bin/channels-mcp` is the same relay to `127.0.0.1:8793/mcp/channels`,
-served by the Accounts app to chats granted to no companion; its tools become request files the host answers.
+served by the Accounts app to chats no companion was granted or started; its tools become request files the host
+answers.
 
 Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.

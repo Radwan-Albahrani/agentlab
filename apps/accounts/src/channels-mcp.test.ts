@@ -7,7 +7,7 @@ import { THREAD_HEADER } from '@agentlab/contracts/mcp';
 import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/requests';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk, newChannelId, type Ask } from './channels-mcp.ts';
 import * as companions from './companions.ts';
-import { openRuns } from './db/index.ts';
+import { bridgedThreads, openRuns } from './db/index.ts';
 import { Grants } from './docket/grants.ts';
 import { DocketLink } from './docket/link.ts';
 import { ensureKey, relayServer } from './docket/relay.ts';
@@ -329,6 +329,7 @@ test("only the agent's own chats get the channels tools, with this agent's key",
   close = runs.close;
   const grants = new Grants(runs.db);
   grants.grant('t-companion', 'companion-id', 1);
+  runs.db.insert(bridgedThreads).values({ thread: 't-recordless', companion: 'stray-bot', at: 1 }).run();
   const key = ensureKey(ctx);
   const host = new FakeHost();
   const app = relayServer(
@@ -347,8 +348,10 @@ test("only the agent's own chats get the channels tools, with this agent's key",
   expect((await call('t-own', 'f'.repeat(64))).statusCode).toBe(401);
   const companion = (await call('t-companion')).json<{ error: { message: string } }>();
   expect(companion.error.message).toContain("not a companion's");
+  const recordless = (await call('t-recordless')).json<{ error: { message: string } }>();
+  expect(recordless.error.message).toContain("not a companion's"); // a companion's bridge chat with no record is not the owner's
   const own = await call('t-own');
   expect(own.statusCode).toBe(200);
-  expect(host.asked.map((r) => r.action)).toEqual(['channel-list']); // the companion's call never reached the host
+  expect(host.asked.map((r) => r.action)).toEqual(['channel-list']); // the companions' calls never reached the host
   await app.close();
 });
