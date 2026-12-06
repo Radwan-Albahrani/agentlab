@@ -152,22 +152,14 @@ export function FlowRow({ agent, f, keys, next }: { agent: string; f: Flow; keys
         }
       />
       {f.active && (
-        <SignInSheet
-          agent={agent}
-          f={f}
-          keys={keys}
-          open={open}
-          onOpenChange={setOpen}
-          title={`Sign in to ${f.name}`}
-        />
+        <SignInSheet agent={agent} f={f} keys={keys} open={open} onOpenChange={setOpen} title={`Sign in to ${f.name}`} />
       )}
     </>
   );
 }
 
 /** Codex's note on its two ways in, under the AI accounts. */
-export const CODEX_NOTE =
-  'Codex signs in with a code; use a browser link if your ChatGPT workspace has code sign-in off.';
+export const CODEX_NOTE = 'Codex signs in with a code; use a browser link if your ChatGPT workspace has code sign-in off.';
 
 /** The second step: paste a code or the address that fails to load, or enter the code the page asks for. */
 function SecondStep({ f, send }: { f: Flow; send: (text: string) => unknown }) {
@@ -271,12 +263,7 @@ function OpenStep({
   return (
     <Group header={`1 · ${title}`} footer={hint || undefined}>
       {url ? (
-        <Row
-          icon={<GlyphTile icon="link" tone="accent" />}
-          title={`Open ${name} sign-in`}
-          variant="action"
-          render={link(url)}
-        />
+        <Row icon={<GlyphTile icon="link" tone="accent" />} title={`Open ${name} sign-in`} variant="action" render={link(url)} />
       ) : (
         <Row icon={<Spinner />} title="Waiting for the sign-in link…" />
       )}
