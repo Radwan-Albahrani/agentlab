@@ -63,6 +63,18 @@ export async function settled(page: Page) {
   await expect(page.locator('main h1')).toBeVisible();
 }
 
+/**
+ * No sheet's history entry left: a sheet closed in its own UI steps back off its entry a moment later (the shell's
+ * guardSheets), and a page.goto sent meanwhile is aborted or undone by that step.
+ */
+export async function sheetsSettled(page: Page) {
+  await page.waitForFunction(
+    () =>
+      (history.state as { hubSheet?: boolean } | null)?.hubSheet !== true &&
+      !document.querySelector('[aria-modal="true"]:not([data-closed])'),
+  );
+}
+
 /** The palette, by its shortcut; the listener attaches after the shell's first render, which a loaded machine delays. */
 export async function openSearch(page: Page) {
   const field = page.getByRole('combobox', { name: /Search/ });
