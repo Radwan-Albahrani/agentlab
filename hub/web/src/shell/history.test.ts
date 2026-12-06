@@ -93,6 +93,26 @@ describe('a sheet and back', () => {
     expect(routerHeard).toBe(1);
   });
 
+  it('the router’s writes as a sheet closes go through at once, and the new page takes the sheet’s entry', async () => {
+    const s = open();
+    await tick();
+    // as creating a board does: the sheet closes, the address is tidied, then the new board opens
+    s.close();
+    await Promise.resolve();
+    window.history.replaceState({ usr: null, key: 'tidied', idx: 1 }, '', '/agents/admin?tidied');
+    // the router reads the address right after it writes it
+    expect(window.location.search).toBe('?tidied');
+    window.history.pushState({ usr: null, key: 'made', idx: 2 }, '', '/docket/PO');
+    expect(window.location.pathname).toBe('/docket/PO');
+    await tick();
+    expect(window.location.pathname).toBe('/docket/PO');
+    expect(window.history.state).toMatchObject({ key: 'made' });
+    window.history.back();
+    await tick();
+    expect(window.location.pathname).toBe('/agents/admin');
+    expect(window.history.state).not.toHaveProperty('hubSheet');
+  });
+
   it('a sheet that refuses to close takes its entry again', async () => {
     const s = open({ refuses: true });
     await tick();

@@ -57,8 +57,9 @@ const marked = (state: unknown) => (state as State)?.[MARK] === true;
 /**
  * While a sheet or dialog is up, the page's history entry has a copy of itself on top, marked as the sheet's. Back
  * off it closes the topmost sheet (as Escape does) and the router never hears of it; a sheet closed otherwise takes
- * its entry with it. A page opened from inside a sheet takes the sheet's entry's place, so it leaves nothing behind.
- * Installed before the router, so its popstate listener runs first. Returns its removal.
+ * its entry with it a moment later, so a page opened as it closes takes the entry's place and leaves nothing behind.
+ * The router reads the address right after it writes one, so its writes always go through at once. Installed before
+ * the router, so its popstate listener runs first. Returns its removal.
  */
 export function guardSheets(): () => void {
   const { history } = window;
@@ -68,23 +69,37 @@ export function guardSheets(): () => void {
   let armed: unknown = null;
   // a page was opened from inside a sheet: no new entry until every sheet is down
   let muted = false;
-  // our own step off the sheet's entry, and a replace that waits for it
+  // our own step off the sheet's entry, which the browser takes later
   let leaving = false;
-  let deferred: Parameters<History['replaceState']> | null = null;
+  // the address the router last wrote over the sheet's entry, or while stepping off it: the page's entry takes it
+  let carry: [unknown, string | URL | null | undefined] | null = null;
+  let closing: ReturnType<typeof setTimeout> | undefined;
 
+  const sheetUp = () => document.querySelector(OPEN_MODAL) !== null;
+  const leave = () => {
+    leaving = true;
+    history.back();
+  };
+  const giveBack = () => {
+    closing = undefined;
+    if (armed === null || sheetUp()) return;
+    armed = null;
+    if (marked(history.state)) leave();
+    else carry = null;
+  };
   const sync = () => {
-    const open = document.querySelector(OPEN_MODAL) !== null;
+    const open = sheetUp();
     if (!open) muted = false;
     if (open && armed === null && !muted && !leaving) {
       armed = keyOf(history.state) ?? '';
+      carry = null;
       push({ ...(history.state as State), [MARK]: true }, '');
-    } else if (!open && armed !== null) {
-      armed = null;
-      if (marked(history.state)) {
-        leaving = true;
-        history.back();
-      }
-    }
+    } else if (!open && armed !== null && closing === undefined) closing = setTimeout(giveBack, 0);
+  };
+  // back on the page's own entry, after the sheet's: it takes the address the router wrote meanwhile
+  const landed = () => {
+    if (carry) replace(carry[0], '', carry[1]);
+    carry = null;
   };
   const closeTop = () => {
     const at = document.activeElement ?? document.body;
@@ -92,47 +107,55 @@ export function guardSheets(): () => void {
   };
 
   history.pushState = (data, unused, url) => {
-    if (armed !== null && marked(history.state)) {
+    if (!leaving && armed !== null && marked(history.state)) {
+      // a page opened from inside the sheet takes the sheet's entry
       armed = null;
       muted = true;
+      carry = null;
       replace(data, unused, url);
-    } else push(data, unused, url);
+    } else {
+      if (leaving) carry = [data, url];
+      push(data, unused, url);
+    }
   };
   history.replaceState = (data, unused, url) => {
-    if (armed !== null && marked(history.state) && !marked(data)) {
-      // the page under the sheet changes its address: off the sheet's entry first, then in the page's place
-      armed = null;
-      deferred = [data, unused, url];
-      leaving = true;
-      history.back();
-    } else replace(data, unused, url);
+    if (!leaving && armed !== null && marked(history.state) && !marked(data)) {
+      // the page under the sheet changes its address: the sheet's entry says it now, the page's once the sheet goes
+      carry = [data, url];
+      replace({ ...(data as State), [MARK]: true }, unused, url);
+    } else {
+      if (leaving) carry = [data, url];
+      replace(data, unused, url);
+    }
   };
   const onPop = (e: PopStateEvent) => {
     if (leaving) {
       leaving = false;
       e.stopImmediatePropagation();
-      if (deferred) replace(...deferred);
-      deferred = null;
+      landed();
       sync();
       return;
     }
     if (armed !== null) {
       const same = keyOf(e.state) === armed && !marked(e.state);
       armed = null;
+      clearTimeout(closing);
+      closing = undefined;
       closeTop();
       // a sheet that refuses to close (busy with its action) takes its entry again
       setTimeout(sync, 0);
       // one step back, onto the page under the sheet: only the sheet closes; further back, the router goes there too
       if (same) {
         e.stopImmediatePropagation();
+        landed();
         return;
       }
+      carry = null;
     }
     if (marked(e.state)) {
       // forward onto a closed sheet's entry: step back off it
       e.stopImmediatePropagation();
-      leaving = true;
-      history.back();
+      leave();
     }
   };
   window.addEventListener('popstate', onPop, true);
@@ -146,6 +169,7 @@ export function guardSheets(): () => void {
   sync();
   return () => {
     observer.disconnect();
+    clearTimeout(closing);
     window.removeEventListener('popstate', onPop, true);
     history.pushState = push;
     history.replaceState = replace;
