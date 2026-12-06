@@ -3,7 +3,9 @@
 # The hub's backend (apps/hub) is checked with the rest of the TypeScript workspace (scripts/check.sh ts).
 # Usage: hub/test.sh <command>
 #   check            web app: types, lint, format, unit tests, production build (FIX=1: autofix first)
-#   build [tag]      build agentlab/hub:<tag> (default: test) from apps/hub/Dockerfile; check it first with `check`
+#   build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test-<this checkout>, so checkouts
+#                    side by side never run on each other's builds); check it first with `check`
+#   clean [tag]      remove the images `build` made (default: this checkout's)
 #   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (apps/hub/test/instance.ts), with
 #                    fake agents and host, a real seeded Docket of its own (apps/docket/test/instance.ts, on
 #                    7239), sign-in off and no phone pushes
@@ -17,6 +19,8 @@ set -uo pipefail
 HUB=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "${HUB}/.." && pwd)
 TAG=agentlab/hub
+# this checkout's own tag for `build` and `instance`: another worktree's build never takes its place
+TEST_TAG=test-$(printf '%s' "${REPO}" | cksum | cut -d' ' -f1)
 SLOT=${SLOT:-0}
 TEST_PORT=$((7189 + 100 * SLOT))   # hub i answers on TEST_PORT+i
 NAME=agentlab-hub-test-${SLOT}
@@ -52,9 +56,17 @@ cmd_check() {
 
 # shellcheck disable=SC2120  # the tag is optional: `all` builds the default one
 cmd_build() {
-  docker build -q -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${1:-test}" "${REPO}" >/dev/null || return 1
-  docker build -q -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${1:-test}" "${REPO}" >/dev/null || return 1
-  docker images "${TAG}:${1:-test}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+  local tag=${1:-${TEST_TAG}}
+  docker build -q -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  docker build -q -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  docker images "${TAG}:${tag}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+}
+
+# Removes the images `build` tagged; an image a running container still uses stays until it stops.
+cmd_clean() {
+  local tag=${1:-${TEST_TAG}}
+  docker rmi "${TAG}:${tag}" "${DOCKET_TAG}:${tag}" >/dev/null 2>&1 || true
+  echo "removed ${TAG}:${tag} and ${DOCKET_TAG}:${tag}"
 }
 
 # Waits for a throwaway container to answer on its URL; says why when it does not.
@@ -71,7 +83,7 @@ wait_up() {
 }
 
 cmd_instance() {
-  local image=${IMAGE:-${TAG}:test} docket_image=${DOCKET_IMAGE:-${DOCKET_TAG}:test} i
+  local image=${IMAGE:-${TAG}:${TEST_TAG}} docket_image=${DOCKET_IMAGE:-${DOCKET_TAG}:${TEST_TAG}} i
   case "${1:-}" in
     start)
       cmd_instance stop >/dev/null
@@ -126,12 +138,22 @@ cmd_e2e() {
 
 cmd_browser() {
   local rc
-  # the image by its ID and a slot of its own (claimed by a container name, which Docker hands out once), so runs
-  # side by side never share a tag, a port or data
-  # IMAGE and DOCKET_IMAGE given: built already (CI builds them from its layer cache)
-  [ -n "${IMAGE:-}" ] || IMAGE=$(docker build -q -f "${REPO}/apps/hub/Dockerfile" "${REPO}") || die "build failed"
-  [ -n "${DOCKET_IMAGE:-}" ] || DOCKET_IMAGE=$(docker build -q -f "${REPO}/apps/docket/Dockerfile" "${REPO}") ||
-    die "Docket's build failed"
+  # images tagged for this run alone and a slot of its own (claimed by a container name, which Docker hands out once),
+  # so runs side by side never share a tag, a port or data; however the run ends (a failed build, an interrupt), its
+  # containers and then its image tags go
+  # IMAGE and DOCKET_IMAGE given: built already (CI builds them from its layer cache), left as they are
+  OWN=() CLAIMED=''
+  trap browser_done EXIT
+  trap 'exit 130' INT TERM
+  local run_tag=run-$$-${RANDOM}
+  if [ -z "${IMAGE:-}" ]; then
+    IMAGE=${TAG}:${run_tag} OWN+=("${IMAGE}")
+    docker build -q -f "${REPO}/apps/hub/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
+  fi
+  if [ -z "${DOCKET_IMAGE:-}" ]; then
+    DOCKET_IMAGE=${DOCKET_TAG}:${run_tag} OWN+=("${DOCKET_IMAGE}")
+    docker build -q -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
+  fi
   local claimed='' listening
   HUBS=${HUBS:-6}
   listening=$(ss -Hltn | awk '{print $4}' | sed 's/.*://')
@@ -141,11 +163,19 @@ cmd_browser() {
     docker create "${POOL[@]}" --label agentlab.check=1 --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
   done
   [ -n "${claimed}" ] || die "no free slot: docker ps -a --filter label=agentlab.check=1"
-  TEST_PORT=$((7189 + 100 * SLOT)) NAME=agentlab-hub-test-${SLOT}
+  TEST_PORT=$((7189 + 100 * SLOT)) NAME=agentlab-hub-test-${SLOT} CLAIMED=1
   if cmd_instance start; then cmd_e2e "" "$@"; rc=$?; else echo "error: the throwaway hubs did not start" >&2; rc=1; fi
-  cmd_instance stop >/dev/null
-  docker rm -f "${NAME}" >/dev/null
   return "${rc}"
+}
+
+# The end of a browser run: its slot's containers, then the image tags it made.
+browser_done() {
+  trap '' INT TERM   # a second interrupt never cuts the clean-up short
+  if [ -n "${CLAIMED}" ]; then
+    cmd_instance stop >/dev/null
+    docker rm -f "${NAME}" >/dev/null 2>&1
+  fi
+  [ "${#OWN[@]}" -eq 0 ] || docker rmi "${OWN[@]}" >/dev/null 2>&1 || true
 }
 
 cmd_all() {
@@ -155,5 +185,5 @@ cmd_all() {
 
 cmd=${1:-}; shift || true
 cmd=cmd_${cmd//-/_}
-declare -F "${cmd}" >/dev/null || { sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+declare -F "${cmd}" >/dev/null || { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 "${cmd}" "$@"
