@@ -785,8 +785,8 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     : 'No agent on it.';
   const tone = card.waitsOn === 'you' ? 'waits' : card.stage === 'failed' || card.waitsOn === 'stuck' ? 'failed' : 'now';
   const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
-  // the run's line above already says what a queued run waits for
-  const said = card.stage === 'queued' && card.wait !== null && card.waitsOn !== 'stuck';
+  // the run's line above already says what a queued run waits for, or that it hasn't started
+  const said = card.stage === 'queued' && (card.wait !== null || stuckInQueue);
   const notes = [
     said ? '' : runNote(card),
     haltLine(card),

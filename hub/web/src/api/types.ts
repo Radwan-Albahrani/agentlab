@@ -1309,6 +1309,7 @@ export interface DocketCard {
   note: string; // where its run stands, in a line
   wait: DocketRunWait | null; // why its queued run has not started (null: not queued, or nothing names why)
   picked: string; // why its run's agent picked the repository it works in ('' : the board or project named it)
+  ran: number | null; // when its run last moved, ms (null: no run)
   waitsOn: DocketWaits;
   linear: { key: string; url: string; synced: '' | 'ok' | 'pending' | 'error' };
   archived: boolean;

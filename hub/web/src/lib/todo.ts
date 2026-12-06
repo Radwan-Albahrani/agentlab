@@ -10,11 +10,13 @@ import {
   isRunning,
   myAgent,
   priorityRank,
+  queuedSince,
   runHeld,
   runNote,
   sec,
   stageLabel,
   STILL_RUNNING,
+  stuckQueued,
   waitLine,
   ymd,
   type BulkValues,
@@ -99,14 +101,8 @@ export function todoLine(
   if (card.waitsOn === 'stuck' || card.stage === 'failed') {
     if (card.halt?.state === 'stuck') return { ring: 'stuck', lead: 'Stuck', rest: STILL_RUNNING, tone: 'bad' };
     if (isHalting(card)) return { ring: 'stuck', lead: 'Failing…', rest: haltLine(card), tone: 'bad' };
-    const rest =
-      card.stage === 'failed'
-        ? firstLine(card.note)
-        : card.stage === 'queued'
-          ? 'Hasn’t started · try again'
-          : card.linear.synced === 'error'
-            ? 'Linear did not sync'
-            : '';
+    if (stuckQueued(card)) return { ring: 'stuck', lead: 'Hasn’t started', rest: queuedSince(card, now), tone: 'bad' };
+    const rest = card.stage === 'failed' ? firstLine(card.note) : card.linear.synced === 'error' ? 'Linear did not sync' : '';
     return { ring: 'stuck', lead: card.stage === 'failed' ? 'Failed' : 'Stuck', rest, tone: 'bad' };
   }
   if (job?.state === 'failed')

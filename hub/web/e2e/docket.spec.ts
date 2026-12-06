@@ -253,7 +253,7 @@ test('a queued run says what holds it; one nothing holds is stuck, in Needs you,
   await expect(main.getByText('Waiting for a free slot · 2 runs ahead')).toBeVisible();
   await queue({ issue: 'ENG-2', ago: 6 * 60_000 }); // its agent said nothing of it for 6 minutes
   await page.reload();
-  await expect(main.getByText('Hasn’t started · try again')).toBeVisible();
+  await expect(main.getByText(/^Hasn’t started · queued \d+ min ago$/)).toBeVisible();
   await page.goto('/');
   await expect(page.getByRole('main').getByText('1 Docket run hasn’t started')).toBeVisible();
   await open(page, undefined, '/docket/ENG-2');

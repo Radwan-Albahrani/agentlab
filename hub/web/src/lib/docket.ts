@@ -15,7 +15,7 @@ import type {
   DocketStatusType,
   DocketWaits,
 } from '../api/types';
-import { plural, span, thousands, upcoming } from './format';
+import { ago, plural, span, thousands, upcoming } from './format';
 
 // Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,
 // the optimistic move the board shows before Docket answers, @mentions, relations, due dates and the history's lines.
@@ -109,6 +109,12 @@ const agentWord = (c: Pick<DocketCard, 'assignee' | 'assigneeName'>) =>
 
 /** A queued run nothing holds any more, in words: its agent never took it up. */
 export const QUEUED_STUCK = 'Hasn’t started · try again';
+
+/** A queued run nothing holds any more. */
+export const stuckQueued = (c: Pick<DocketCard, 'stage' | 'waitsOn'>) => c.stage === 'queued' && c.waitsOn === 'stuck';
+
+/** Since when, where Try again sits beside it: "queued 12 min ago". `now` in seconds. */
+export const queuedSince = (c: Pick<DocketCard, 'ran' | 'updated'>, now: number) => `queued ${ago(sec(c.ran ?? c.updated), now)}`;
 
 /** Why a queued run, or a start waiting for a slot, has not started, with a time when there is one; '' when nothing
  * names why. `now` in seconds. */

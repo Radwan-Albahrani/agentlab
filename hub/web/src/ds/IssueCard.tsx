@@ -11,8 +11,10 @@ import {
   isHalting,
   isRunning,
   PRIORITY_LABEL,
+  queuedSince,
   runLabel,
   sec,
+  stuckQueued,
   waitLine,
   stageTone,
   WAITS_LABEL,
@@ -320,9 +322,10 @@ const styles = stylex.create({
 export const SpokenOnly = ({ children }: { children: string }) => <span {...stylex.props(styles.spoken)}>{children}</span>;
 
 /** Who the card waits on, as an icon and a word (never colour alone); nothing when it waits on no one. */
-export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn'> }) {
+export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn' | 'stage'> }) {
   const w = card.waitsOn;
-  if (!w) return null;
+  // a queued run that hasn't started says so in its run line
+  if (!w || stuckQueued(card)) return null;
   const icon = w === 'you' ? 'alert' : w === 'stuck' ? 'close' : 'clock';
   return (
     <span {...stylex.props(styles.status, styles[w])}>
@@ -342,6 +345,15 @@ export function RunLine({ card }: { card: DocketCard }) {
   if (!card.stage) return null;
   const tone = stageTone(card);
   const unstopped = card.halt?.state === 'stuck';
+  if (stuckQueued(card))
+    return (
+      <span {...stylex.props(styles.status, styles.bad, styles.statusFirstLine)}>
+        <Icon name="close" size={13} />
+        <span {...stylex.props(styles.statusText)}>
+          <b {...stylex.props(styles.stuck)}>Hasn’t started</b> · {queuedSince(card, now)}
+        </span>
+      </span>
+    );
   const waiting = waits(now);
   if (waiting)
     return (

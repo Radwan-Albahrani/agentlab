@@ -87,6 +87,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   pr: null,
   note: '',
   wait: null,
+  ran: null,
   picked: '',
   waitsOn: '',
   linear: { key: '', url: '', synced: '' },

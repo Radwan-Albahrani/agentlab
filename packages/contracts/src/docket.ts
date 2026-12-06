@@ -228,6 +228,7 @@ export const IssueCard = z.object({
   note: z.string(), // where its run stands, in a line
   wait: RunWait.nullable(), // why its queued run has not started (null: not queued, or nothing names why)
   picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
+  ran: z.number().nullable(), // when its run last moved, ms (null: no run)
   waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
   linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
   archived: z.boolean(),

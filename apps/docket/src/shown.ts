@@ -187,6 +187,7 @@ export function card(
     note,
     wait,
     picked: run?.picked ?? '',
+    ran: run?.updated ?? null,
     waitsOn: waitsOn(ctx, issue, run, viewer, board),
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },
     archived: issue.archived,

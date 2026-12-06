@@ -42,6 +42,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   pr: null,
   note: '',
   wait: null,
+  ran: null,
   picked: '',
   waitsOn: '',
   linear: { key: '', url: '', synced: '' },
@@ -101,12 +102,18 @@ describe('the To do ring and line', () => {
     expect(away).toMatchObject({ ring: 'started', rest: 'Waiting for Mine to come back online' });
   });
 
-  it('shows a queued run nothing holds as stuck, saying to try again', () => {
-    const stuck = card({ assignee: myAgent, stage: 'queued', note: 'attempt 1', waitsOn: 'stuck' });
+  it('shows a queued run nothing holds as not started, with when it was queued', () => {
+    const stuck = card({
+      assignee: myAgent,
+      stage: 'queued',
+      note: 'attempt 1',
+      waitsOn: 'stuck',
+      ran: (NOW - 12 * 60) * 1000,
+    });
     expect(todoLine(stuck, S.working, NOW)).toEqual({
       ring: 'stuck',
-      lead: 'Stuck',
-      rest: 'Hasn’t started · try again',
+      lead: 'Hasn’t started',
+      rest: 'queued 12 min ago',
       tone: 'bad',
     });
   });
