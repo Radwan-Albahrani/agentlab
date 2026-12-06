@@ -354,7 +354,8 @@ export function PullRequests({ d }: { d: Companion }) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
-    setParams(next, { replace: key === 'filter' || !value, preventScrollReset: true });
+    // the review sheet takes its own history entry while it is up (shell/history), so back closes it
+    setParams(next, { replace: true, preventScrollReset: true });
   };
   if (!pulls)
     return (

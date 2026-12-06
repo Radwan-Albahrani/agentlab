@@ -38,7 +38,7 @@ export function useArchiveBoard(): (b: { id: string; name: string }) => Promise<
       `Archive ${b.name}? It leaves everyone’s boards, its issues with it. Its owners restore it from Archived boards; nothing in Linear changes.`,
       { action: 'Archive' },
     );
-    if (ok && (await act('archive-board', { board: b.id }))) void navigate('/docket');
+    if (ok && (await act('archive-board', { board: b.id }))) void navigate('/docket', { replace: true });
   };
 }
 
@@ -71,7 +71,7 @@ export function DeleteBoard({ board, onClose }: { board: Doomed | null; onClose:
           setBusy(false);
           if (!reply) return;
           onClose();
-          void navigate('/docket');
+          void navigate('/docket', { replace: true });
         });
       }}
     />

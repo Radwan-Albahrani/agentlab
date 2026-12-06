@@ -1132,7 +1132,7 @@ function Members({ d, act }: { d: DocketBoard; act: DocketAct }) {
         : `Remove ${name} from ${d.board.name}? Issues assigned to them stay as they are.`,
       { action: self ? 'Leave' : 'Remove', danger: true },
     );
-    if (ok && (await act('remove-member', { board, email })) && self) void navigate('/docket');
+    if (ok && (await act('remove-member', { board, email })) && self) void navigate('/docket', { replace: true });
   };
   const level = (agent: string) => d.grants.find((g) => g.agent === agent && g.owner === d.me.email)?.level ?? 'none';
   return (
