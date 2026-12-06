@@ -221,3 +221,18 @@ test("a send T3 holds until the chat's step ends comes back queued from the agen
     t3.useFetch(undefined);
   }
 });
+
+test("a chat the agent's bridge says isn't this companion's comes back refused; any other failure doesn't", async () => {
+  let status = 403;
+  const agent = (_input: string | URL | Request, _init?: RequestInit): Promise<Response> =>
+    Promise.resolve(Response.json({ error: 'not a chat this companion started' }, { status }));
+  t3.useFetch(agent as typeof fetch);
+  try {
+    expect(await t3.send('T1', 'hi')).toMatchObject({ ok: false, refused: true });
+    expect(await t3.stop('T1')).toMatchObject({ ok: false, refused: true });
+    status = 502;
+    expect(await t3.send('T1', 'hi')).not.toHaveProperty('refused');
+  } finally {
+    t3.useFetch(undefined);
+  }
+});

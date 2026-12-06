@@ -23,7 +23,8 @@ import { say } from '@agentlab/chat-adapters/when';
 
 export { subagentBusy, type Snapshot } from './t3reads.ts';
 
-export type Reply = { ok: true; delivery?: string } | { ok: false; error: string };
+// refused: the agent says the chat isn't this companion's (403), so trying again never helps
+export type Reply = { ok: true; delivery?: string } | { ok: false; error: string; refused?: boolean };
 
 let calls: Client<typeof bridge> | null = null;
 let fetcher: typeof fetch | undefined;
@@ -49,12 +50,18 @@ function why(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function failed(error: unknown): Reply {
+  return error instanceof CallError && error.status === 403
+    ? { ok: false, error: why(error), refused: true }
+    : { ok: false, error: why(error) };
+}
+
 async function done(fn: () => Promise<unknown>): Promise<Reply> {
   try {
     await fn();
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: why(error) };
+    return failed(error);
   }
 }
 
@@ -117,7 +124,7 @@ export async function send(thread: string, message: string): Promise<Reply> {
     const { delivery } = await api().send({ thread, message });
     return { ok: true, delivery };
   } catch (error) {
-    return { ok: false, error: why(error) };
+    return failed(error);
   }
 }
 
