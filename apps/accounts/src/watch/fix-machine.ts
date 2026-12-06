@@ -18,6 +18,7 @@ export interface FixContext {
   verdict: '' | 'ours' | 'not_ours' | 'noise';
   summary: string; // triage's words: what broke and why
   pr: FixPr | null;
+  sha: string; // the PR's head when it was opened and reviewed: the merge takes only that commit
   review: '' | 'approve' | 'changes' | 'none';
   reviewUrl: string;
   why: string; // why it failed, or the last merge refusal
@@ -26,11 +27,12 @@ export interface FixContext {
 
 export type FixEvent =
   | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string }
-  | { type: 'pr_opened'; pr: FixPr }
+  | { type: 'pr_opened'; pr: FixPr; sha: string }
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; url: string }
   | { type: 'review_skipped'; why: string } // no companion could review it: the owner reads it themselves
   | { type: 'offered' } // the owner's card is out
   | { type: 'merge'; by: string }
+  | { type: 'undo' } // the owner took the merge back within its 6 s
   | { type: 'merged' }
   | { type: 'merge_failed'; why: string }
   | { type: 'decline'; by: string }
@@ -43,7 +45,7 @@ export const fixMachine = setup({
     verdict: assign(({ event }) =>
       event.type === 'verdict' ? { verdict: event.verdict, summary: event.summary.slice(0, 2000) } : {},
     ),
-    pr: assign(({ event }) => (event.type === 'pr_opened' ? { pr: event.pr } : {})),
+    pr: assign(({ event }) => (event.type === 'pr_opened' ? { pr: event.pr, sha: event.sha } : {})),
     reviewed: assign(({ event }) =>
       event.type === 'reviewed'
         ? { review: event.verdict, reviewUrl: event.url }
@@ -57,7 +59,7 @@ export const fixMachine = setup({
 }).createMachine({
   id: 'fix',
   initial: 'triage',
-  context: { verdict: '', summary: '', pr: null, review: '', reviewUrl: '', why: '', by: '' },
+  context: { verdict: '', summary: '', pr: null, sha: '', review: '', reviewUrl: '', why: '', by: '' },
   states: {
     triage: {
       on: {
@@ -87,7 +89,11 @@ export const fixMachine = setup({
       },
     },
     merging: {
-      on: { merged: { target: 'merged' }, merge_failed: { target: 'waiting_owner', actions: 'why' } },
+      on: {
+        merged: { target: 'merged' },
+        merge_failed: { target: 'waiting_owner', actions: 'why' },
+        undo: { target: 'waiting_owner' },
+      },
     },
     merged: { type: 'final' },
     dismissed: { type: 'final' },

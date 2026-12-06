@@ -4,12 +4,21 @@ import { join } from 'node:path';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { NoticeButton, NoticeKind } from '@agentlab/contracts/watch';
 import type { Ctx } from '../ctx.ts';
-import { watches, watchHits, watchMonitors, watchNotices, watchSignins, type RunsDb } from '../db/index.ts';
+import {
+  watchClaims,
+  watches,
+  watchHits,
+  watchMonitors,
+  watchNotices,
+  watchSignins,
+  type RunsDb,
+} from '../db/index.ts';
 import { readJsonLoose, writeText } from '../files.ts';
+import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from './claim-machine.ts';
 import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from './fix-machine.ts';
 import { moveMonitor, restoreMonitor, type MonitorEvent, type MonitorState } from './monitor-machine.ts';
 import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from './signin-machine.ts';
-import { Repos, type RepoConfig } from './spec.ts';
+import { Memory, toolKey, type RepoConfig } from './spec.ts';
 import {
   moveWatch,
   restoreWatch,
@@ -21,6 +30,7 @@ import {
 
 export type WatchRow = typeof watches.$inferSelect;
 export type MonitorRow = typeof watchMonitors.$inferSelect;
+export type ClaimRow = typeof watchClaims.$inferSelect;
 export type HitRow = typeof watchHits.$inferSelect;
 
 export interface Store {
@@ -85,6 +95,17 @@ export function moveMonitorRow(s: Store, row: MonitorRow, event: MonitorEvent): 
   return state;
 }
 
+export function claimsOf(s: Store, watchId: string): ClaimRow[] {
+  return s.db.select().from(watchClaims).where(eq(watchClaims.watchId, watchId)).all();
+}
+
+export function moveClaimRow(s: Store, row: ClaimRow, event: ClaimEvent): ClaimState {
+  const next = moveClaim(restoreClaim(row.state, row.context), event);
+  const state = next.value;
+  s.db.update(watchClaims).set({ state, context: next.context }).where(eq(watchClaims.id, row.id)).run();
+  return state;
+}
+
 export function hitsOf(s: Store, watchId: string): HitRow[] {
   return s.db.select().from(watchHits).where(eq(watchHits.watchId, watchId)).all();
 }
@@ -130,10 +151,11 @@ export function signinRows(s: Store) {
   return s.db.select().from(watchSignins).all();
 }
 
-// A notice for the owner: where the watch was asked from (the companion carries it), else the owner's routing.
+// A notice for the chat the watch was asked from (its companion carries it). A watch started in T3 or on the hub posts
+// to no chat app: its card on the hub (and Needs you) and its T3 chat show it.
 export function notify(s: Store, watchId: string, kind: NoticeKind, text: string, buttons: NoticeButton[] = []): void {
   const row = watchRow(s, watchId);
-  if (!row) return;
+  if (!row?.called) return;
   const id = `${watchId}-${kind}-${Math.round(s.ctx.now() * 1000)}-${crypto.randomUUID().slice(0, 8)}`;
   s.db
     .insert(watchNotices)
@@ -153,16 +175,26 @@ export function noticeTaken(s: Store, id: string): void {
     .run();
 }
 
-// ~/.config/agent/watch.json: each repository's setup, written only here.
-export function reposFile(ctx: Ctx): string {
+// ~/.config/agent/watch.json: what the owner approved before (spec.ts Memory), written only here.
+export function memoryFile(ctx: Ctx): string {
   return join(ctx.paths.config, 'watch.json');
 }
 
-export function repos(ctx: Ctx): Record<string, RepoConfig> {
-  const got = Repos.safeParse(readJsonLoose(reposFile(ctx)) ?? {});
-  return got.success ? got.data : {};
+export function memory(ctx: Ctx): Memory {
+  const got = Memory.safeParse(readJsonLoose(memoryFile(ctx)) ?? {});
+  return got.success ? got.data : { repos: {}, tools: [] };
 }
 
-export function saveRepo(ctx: Ctx, repo: string, config: RepoConfig): void {
-  writeText(reposFile(ctx), `${JSON.stringify({ ...repos(ctx), [repo]: config }, null, 1)}\n`, 0o600);
+export function approvedTool(ctx: Ctx, server: string, tool: string): boolean {
+  return memory(ctx).tools.includes(toolKey(server, tool));
+}
+
+// The owner approved a watch's plan: its repository's release signal and the tools it asked for.
+export function remember(ctx: Ctx, repo: string, config: RepoConfig, tools: string[]): void {
+  const now = memory(ctx);
+  const next: Memory = {
+    repos: { ...now.repos, [repo]: { ...config, confirmed: true } },
+    tools: [...new Set([...now.tools, ...tools])].sort(),
+  };
+  writeText(memoryFile(ctx), `${JSON.stringify(next, null, 1)}\n`, 0o600);
 }

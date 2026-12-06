@@ -1,10 +1,12 @@
-// What a watch runs on, as Zod: the exploration's hand-over (watch.json), each monitor (one connected MCP server's
-// tool, its arguments with the time window as placeholders the code fills, and how to read a number out of the answer),
-// and a repository's setup (how its production deploys show, and notes for the next watch).
-import { MAX_HOURS } from '@agentlab/contracts/watch';
+// What a watch runs on, as Zod: the exploration's hand-over (watch.json): the PR's claims, each monitor (one connected
+// MCP server's tool, its arguments with the time window as placeholders the code fills, and how to read a number out of
+// the answer), and how the repository's production deploys show; and the agent's memory of what the owner approved
+// before (release signals per repository, tools), so a later watch asks only about something new.
+import { CLAIM_KINDS, MAX_HOURS } from '@agentlab/contracts/watch';
 import { z } from 'zod';
 
-export const MAX_MONITORS = 8;
+export const MAX_MONITORS = 12;
+export const MAX_CLAIMS = 6;
 
 // Where a value is in a parsed answer: keys and list indexes, e.g. ["results", 0, "values", "count()"].
 export const Path = z
@@ -22,6 +24,7 @@ export const Read = z
     value: Path.optional(),
     by: Path.optional(),
     op: z.enum(['count', 'sum', 'value']),
+    samples: Path.optional(), // a value's sample count (the events behind a p95), from the root
     link: Path.optional(), // a link in the answer (to the query or the issue), for notices
   })
   .refine((r) => r.op === 'count' || r.value !== undefined, { message: 'sum and value need `value`' })
@@ -38,18 +41,41 @@ export const Rule = z.discriminatedUnion('type', [
 ]);
 export type Rule = z.output<typeof Rule>;
 
-export const Monitor = z.object({
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
-  title: z.string().min(1).max(120), // what it watches, in words: "payment_failed events"
-  why: z.string().max(500).default(''), // the part of the diff it covers
-  server: z.string().min(1), // a connector of this agent
-  tool: z.string().min(1),
-  args: z.record(z.string(), z.unknown()),
-  read: Read,
-  rule: Rule,
-  maybeNotThisPr: z.boolean().default(false), // a catch-all: the service's errors as a whole
-});
+const Id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+
+// A claim's monitor measures it: the measure (a performance claim's p95, a fix claim's error), a feature's uses (its
+// path seen in production, succeeding) and its errors (failures on that path, by error).
+export const ROLES = ['measure', 'uses', 'errors'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const Monitor = z
+  .object({
+    id: Id,
+    title: z.string().min(1).max(120), // what it watches, in words: "payment_failed events"
+    why: z.string().max(500).default(''), // the part of the diff it covers
+    server: z.string().min(1), // a connector of this agent
+    tool: z.string().min(1),
+    args: z.record(z.string(), z.unknown()),
+    read: Read,
+    claim: z.string().default(''), // the claim it measures; '' watches for something new breaking
+    role: z.enum(ROLES).default('measure'),
+    rule: Rule.optional(), // when a "did it break anything" monitor fires
+    maybeNotThisPr: z.boolean().default(false), // a catch-all: the service's errors as a whole
+  })
+  .refine((m) => m.claim !== '' || m.rule !== undefined, { message: 'a monitor with no claim needs a `rule`' });
 export type Monitor = z.output<typeof Monitor>;
+
+// What the PR says it does, from its title, description, linked issue and diff, as an outcome production can show.
+export const Claim = z.object({
+  id: Id,
+  kind: z.enum(CLAIM_KINDS),
+  text: z.string().min(1).max(200), // "speeds up the board query", "adds the gift-card balance check"
+  unit: z.string().max(12).default(''), // the measure's unit: "ms"
+  drop: z.number().min(5).max(95).default(20), // performance: the % the measure must drop by
+  samples: z.number().int().min(1).max(100_000).default(30), // performance: events needed; feature: uses needed
+  cannot_observe: z.string().max(300).default(''), // nothing connected can show it: why, plainly
+});
+export type Claim = z.output<typeof Claim>;
 
 // How production deploys of a repository show: through the agent's GitHub sign-in, or a connected tool that lists them.
 export const ReleaseSignal = z.discriminatedUnion('kind', [
@@ -69,25 +95,39 @@ export const ReleaseSignal = z.discriminatedUnion('kind', [
 ]);
 export type ReleaseSignal = z.output<typeof ReleaseSignal>;
 
+// How a watch knows its PR is live: the signal it runs with, and whether the owner approved it for this repository.
 export const RepoConfig = z.object({
   release: ReleaseSignal,
   hours: z.number().min(1).max(MAX_HOURS).default(4),
   learned: z.string().max(4000).default(''), // the exploration's notes, read by the next watch on this repo
-  confirmed: z.boolean().default(false), // the owner said yes to it
+  confirmed: z.boolean().default(false), // the owner approved this release signal
 });
 export type RepoConfig = z.output<typeof RepoConfig>;
 
-export const Repos = z.record(z.string().regex(/^[\w.-]+\/[\w.-]+$/), RepoConfig);
+// ~/.config/agent/watch.json: what the owner approved before, an internal cache the owner never manages: each
+// repository's release signal and notes, and the tools ("server/tool") they let monitors call.
+export const Memory = z.object({
+  repos: z.record(z.string().regex(/^[\w.-]+\/[\w.-]+$/), RepoConfig).default({}),
+  tools: z.array(z.string()).default([]),
+});
+export type Memory = z.output<typeof Memory>;
 
 // watch.json, the exploration chat's hand-over.
 export const Handover = z.object({
+  claims: z.array(Claim).max(MAX_CLAIMS).default([]),
   monitors: z.array(Monitor).max(MAX_MONITORS).default([]),
   no_signal: z.array(z.string().max(300)).max(20).default([]), // parts of the diff with no log or error signal
   learned: z.string().max(4000).default(''),
-  release: ReleaseSignal.optional(), // how production deploys show, for a repository with no setup yet
+  release: ReleaseSignal.optional(), // how production deploys show, for a repository with no approved signal yet
   cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
 });
 export type Handover = z.output<typeof Handover>;
+
+// investigate.json: why a claim was not confirmed, and a follow-up when there's a clear one.
+export const Investigation = z.object({
+  summary: z.string().min(1).max(2000),
+  follow_up: z.string().max(500).default(''),
+});
 
 // triage.json, a wake's hand-over.
 export const Triage = z.object({
@@ -158,6 +198,9 @@ function strings(args: unknown): string[] {
 export function windowed(args: unknown): boolean {
   return strings(args).some((s) => new RegExp(PLACEHOLDER.source).test(s));
 }
+
+// The tool's key in the approvals.
+export const toolKey = (server: string, tool: string) => `${server}/${tool}`;
 
 // Whether the window can be placed in the past ({{start}}, {{end}}, ...), not only "the last N minutes".
 export function absolute(args: unknown): boolean {

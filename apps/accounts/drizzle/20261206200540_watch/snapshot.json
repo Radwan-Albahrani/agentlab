@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "91bd7316-aa29-4abf-92cb-28c978dfb391",
+  "id": "827414a5-3e42-43d7-abbb-a46012dcd658",
   "prevIds": ["2ac6b321-4694-4abe-b1c9-51be5f47b222"],
   "ddl": [
     {
@@ -26,6 +26,10 @@
     },
     {
       "name": "starts",
+      "entityType": "tables"
+    },
+    {
+      "name": "watch_claims",
       "entityType": "tables"
     },
     {
@@ -423,6 +427,56 @@
       "entityType": "columns"
     },
     {
+      "table": "watch_claims",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_claims",
+      "name": "watch_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_claims",
+      "name": "spec",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_claims",
+      "name": "state",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_claims",
+      "name": "context",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "watch_hits",
       "name": "id",
       "type": "text",
@@ -449,6 +503,26 @@
       "notNull": true,
       "autoincrement": false,
       "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_hits",
+      "name": "claim",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "''",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_hits",
+      "name": "is_new",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
       "generated": null,
       "entityType": "columns"
     },
@@ -814,6 +888,16 @@
     },
     {
       "table": "watch_points",
+      "name": "samples",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_points",
       "name": "verdict",
       "type": "text",
       "notNull": true,
@@ -924,6 +1008,16 @@
     },
     {
       "table": "watches",
+      "name": "pr",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'{\"openedAt\":0,\"mergedAt\":0,\"review\":\"\",\"checks\":\"\"}'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watches",
       "name": "called",
       "type": "text",
       "notNull": false,
@@ -979,6 +1073,16 @@
       "notNull": false,
       "autoincrement": false,
       "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watches",
+      "name": "asks",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'[]'",
       "generated": null,
       "entityType": "columns"
     },
@@ -1081,6 +1185,13 @@
       "table": "starts",
       "name": "starts_pk",
       "columns": ["request_id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "watch_claims",
+      "name": "watch_claims_pk",
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },

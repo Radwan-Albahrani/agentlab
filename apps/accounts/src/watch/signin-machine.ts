@@ -52,6 +52,7 @@ export const signinMachine = setup({
           { target: 'ok', actions: 'why' },
         ],
         auth_failed: { target: 'needs_signin', actions: 'why' },
+        lapsed: { target: 'expired' }, // a renewal that never came back (a crash mid-way)
       },
     },
     expired: {

@@ -12,6 +12,7 @@ export interface Answer {
 
 export interface Reading {
   groups: Record<string, number>; // '' when it isn't split by group
+  samples: number; // the events behind it: the answer's sample count, else the events counted (0: unknown)
   link: string;
   rows: Record<string, unknown>[]; // a few rows as read, for the evidence pack (never sent to chat apps)
 }
@@ -124,13 +125,17 @@ function groupKey(v: unknown): string {
 // The reading of a parsed answer.
 export function extract(doc: unknown, read: Read): Reading {
   const link = read.link ? at(doc, read.link) : undefined;
+  const given = read.samples ? number(at(doc, read.samples), `\`${shown(read.samples)}\``) : undefined;
   const base = { link: typeof link === 'string' ? link : '' };
+  const samplesOf = (groups: Record<string, number>) =>
+    given ?? (read.op === 'value' ? 0 : Object.values(groups).reduce((a, b) => a + b, 0));
   let rows: unknown;
   if (read.format === 'csv') rows = read.rows ? at(doc, read.rows) : doc;
   else if (read.rows) rows = at(doc, read.rows);
   if (rows === undefined) {
     if (!read.value) throw new ReadError('no rows and no value to read');
-    return { ...base, groups: { '': number(at(doc, read.value), `\`${shown(read.value)}\``) }, rows: [] };
+    const groups = { '': number(at(doc, read.value), `\`${shown(read.value)}\``) };
+    return { ...base, groups, samples: samplesOf(groups), rows: [] };
   }
   if (!Array.isArray(rows)) throw new ReadError(`\`${read.rows ? shown(read.rows) : 'the table'}\` is not a list`);
   const groups: Record<string, number> = {};
@@ -142,7 +147,7 @@ export function extract(doc: unknown, read: Read): Reading {
   }
   if (!rows.length && !read.by) groups[''] = 0;
   const kept = rows.slice(0, 20).filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object');
-  return { ...base, groups, rows: kept };
+  return { ...base, groups, samples: samplesOf(groups), rows: kept };
 }
 
 export function readAnswer(answer: Answer, read: Read): Reading {

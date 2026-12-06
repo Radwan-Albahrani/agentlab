@@ -33,7 +33,16 @@ const MATRIX: [SigninState, Partial<Record<SigninEvent['type'], SigninState>>][]
       disconnected: 'not_connected',
     },
   ],
-  ['refreshing', { refreshed: 'ok', refresh_failed: 'ok', auth_failed: 'needs_signin', disconnected: 'not_connected' }],
+  [
+    'refreshing',
+    {
+      refreshed: 'ok',
+      refresh_failed: 'ok',
+      auth_failed: 'needs_signin',
+      lapsed: 'expired',
+      disconnected: 'not_connected',
+    },
+  ],
   ['expired', { due: 'refreshing', auth_failed: 'needs_signin', signed_in: 'ok', disconnected: 'not_connected' }],
   ['needs_signin', { signed_in: 'ok', disconnected: 'not_connected' }],
 ];

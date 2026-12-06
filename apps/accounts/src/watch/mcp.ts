@@ -16,6 +16,17 @@ export interface Spec {
 export interface Tool {
   name: string;
   inputSchema?: { type?: string; properties?: Record<string, unknown>; required?: string[] } | undefined;
+  annotations?: { readOnlyHint?: boolean | undefined; destructiveHint?: boolean | undefined } | undefined;
+}
+
+// Whether code may call a tool unattended: one its server marks read-only, or one the owner approved on a confirm card;
+// one marked destructive never, approved or not. Everything else asks the owner first.
+export type Trust = 'read_only' | 'approved' | 'asks' | 'refused';
+
+export function trustOf(tool: Tool, approved: boolean): Trust {
+  if (tool.annotations?.destructiveHint === true) return 'refused';
+  if (tool.annotations?.readOnlyHint === true) return 'read_only';
+  return approved ? 'approved' : 'asks';
 }
 
 export class McpError extends Error {

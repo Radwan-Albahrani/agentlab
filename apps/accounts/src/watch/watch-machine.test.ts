@@ -57,6 +57,7 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
       merged: 'mapping',
       released: 'mapping',
       closed: 'expired',
+      aged: 'expired',
       ...HOLDS,
     },
   ],
@@ -70,6 +71,7 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
       merged: 'validating',
       released: 'validating',
       closed: 'expired',
+      aged: 'expired',
       ...HOLDS,
     },
   ],
@@ -80,8 +82,32 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
     RELEASED,
     { hit: 'hit', rolled_back: 'paused_rollback', window_over: 'done', extend: 'watching', ...HOLDS },
   ],
-  ['hit', RELEASED, { triaged: 'watching', hit: 'hit', window_over: 'hit', extend: 'hit', ...HOLDS }],
-  ['fixing', RELEASED, { fix_over: 'watching', hit: 'fixing', window_over: 'fixing', extend: 'fixing', ...HOLDS }],
+  [
+    'hit',
+    RELEASED,
+    {
+      triaged: 'watching',
+      hit: 'hit',
+      window_over: 'hit',
+      extend: 'hit',
+      rolled_back: 'hit',
+      redeployed: 'hit',
+      ...HOLDS,
+    },
+  ],
+  [
+    'fixing',
+    RELEASED,
+    {
+      fix_over: 'watching',
+      hit: 'fixing',
+      window_over: 'fixing',
+      extend: 'fixing',
+      rolled_back: 'fixing',
+      redeployed: 'fixing',
+      ...HOLDS,
+    },
+  ],
   ['paused_rollback', RELEASED, { redeployed: 'watching', window_over: 'done', extend: 'paused_rollback', ...HOLDS }],
   [
     'needs_you',
@@ -90,6 +116,10 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
       retry: 'watching',
       merged: 'needs_you',
       released: 'needs_you',
+      rolled_back: 'needs_you',
+      redeployed: 'needs_you',
+      extend: 'needs_you',
+      window_over: 'done', // held on the owner when the window ends: it ends
       signin_lost: 'needs_you',
       not_connected: 'needs_you',
       failed: 'needs_you',
@@ -142,24 +172,53 @@ describe('the watch machine', () => {
     expect([watchState(done), done.status, done.context.why]).toEqual(['done', 'done', 'window over']);
   });
 
-  test('a release seen while mapping or waiting on the owner goes straight to watching once armed', () => {
+  test('a release seen while mapping goes straight to watching once validated', () => {
     const early = run([{ type: 'merged', sha: 'abc' }, { type: 'released', at: T0 }, { type: 'mapped' }]);
     expect(watchState(moveWatch(early, { type: 'validated', confirm: false }))).toBe('watching');
     const merged = run([{ type: 'merged', sha: 'abc' }, { type: 'mapped' }]);
     expect(watchState(moveWatch(merged, { type: 'validated', confirm: false }))).toBe('waiting_release');
+  });
+
+  test('a plan with something new waits for the owner: approved, its monitors are tried, then as far along as the PR is', () => {
     const asked = moveWatch(run([{ type: 'mapped' }]), { type: 'validated', confirm: true });
-    expect([watchState(asked), asked.context.need?.kind]).toEqual(['needs_you', 'confirm_setup']);
-    const meanwhile = run(
-      [
-        { type: 'merged', sha: 'abc' },
-        { type: 'released', at: T0 },
-      ],
-      asked,
-    );
-    expect(watchState(moveWatch(meanwhile, { type: 'confirmed' }))).toBe('watching');
-    expect(watchState(run([{ type: 'merged', sha: 'abc' }, { type: 'confirmed' }], asked))).toBe('waiting_release');
-    expect(watchState(moveWatch(asked, { type: 'confirmed' }))).toBe('armed');
+    expect([watchState(asked), asked.context.need?.kind]).toEqual(['needs_you', 'confirm']);
+    const approved = moveWatch(run([{ type: 'merged', sha: 'abc' }], asked), { type: 'confirmed' });
+    expect(watchState(approved)).toBe('validating');
+    expect(watchState(moveWatch(approved, { type: 'validated', confirm: false }))).toBe('waiting_release');
+    expect(watchState(moveWatch(asked, { type: 'answered' }))).toBe('mapping'); // Change: mapped again with their words
     expect(() => moveWatch(asked, { type: 'retry' })).toThrow();
+  });
+
+  test('a confirm the owner has not answered cannot be skipped by a sign-in lost and back', () => {
+    const asked = moveWatch(run([{ type: 'mapped' }]), { type: 'validated', confirm: true });
+    for (const e of [
+      { type: 'signin_lost', server: 'logs', detail: 'refused' },
+      { type: 'not_connected', server: 'logs', detail: '' },
+      { type: 'failed', detail: 'a bug' },
+    ] as const)
+      expect(() => moveWatch(asked, e)).toThrow();
+    expect(() => moveWatch(asked, { type: 'signed_in' })).toThrow();
+    expect(asked.context.need?.kind).toBe('confirm');
+  });
+
+  test('no watch is held for ever: the window ends one held on the owner, 7 days end one never released', () => {
+    const held = moveWatch(at('watching', RELEASED), { type: 'signin_lost', server: 'logs', detail: 'refused' });
+    expect(watchState(moveWatch(held, { type: 'window_over', at: ENDS }))).toBe('done');
+    expect(() => moveWatch(held, { type: 'window_over', at: ENDS - 1 })).toThrow();
+    for (const s of [run([]), run([{ type: 'mapped' }]), run([{ type: 'no_signal', detail: 'x' }])])
+      expect(watchState(moveWatch(s, { type: 'aged' }))).toBe('expired');
+    expect(() => moveWatch(held, { type: 'aged' })).toThrow(); // released: the window ends it, not the 7 days
+  });
+
+  test('a rollback during triage or a fix pauses it once that is over; a deploy with the PR again resumes it', () => {
+    const hit = moveWatch(at('watching', RELEASED), { type: 'hit' });
+    const noted = moveWatch(hit, { type: 'rolled_back', at: T0 + 600 });
+    expect([watchState(noted), noted.context.rollbackAt]).toEqual(['hit', T0 + 600]);
+    const paused = moveWatch(noted, { type: 'triaged', verdict: 'noise' });
+    expect(watchState(paused)).toBe('paused_rollback');
+    expect(watchState(moveWatch(paused, { type: 'redeployed' }))).toBe('watching');
+    const back = run([{ type: 'redeployed' }, { type: 'triaged', verdict: 'noise' }], noted);
+    expect([watchState(back), back.context.rollbackAt]).toEqual(['watching', 0]);
   });
 
   test('no way to monitor waits for the owner: an answer or a new connector explores again', () => {

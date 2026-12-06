@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { argsFit, type Mcp } from './mcp.ts';
-import { contains, deploys, prRef, releaseSeen, type Gh } from './release.ts';
+import { argsFit, trustOf, type Mcp } from './mcp.ts';
+import { contains, deploys, prInfo, prRef, releaseSeen, type Gh } from './release.ts';
 
 // GitHub as the gh CLI answers: each call matched by a piece of its arguments.
 function fakeGh(routes: Record<string, unknown>): Gh & { asked: string[] } {
@@ -45,11 +45,19 @@ describe('release detection', () => {
         { tag_name: 'v2-rc', prerelease: true },
       ],
       'commits/v2': { sha: 'r' },
-      'tags?per_page': [
-        { name: 'deploy-2', commit: { sha: 't2' } },
-        { name: 'other', commit: { sha: 'x' } },
-      ],
-      'commits/t2': { commit: { committer: { date: '2027-01-15T11:00:00Z' } } },
+      // newest by commit date, whatever their names (an annotated tag points at its commit through a tag object)
+      'api graphql': {
+        data: {
+          repository: {
+            refs: {
+              nodes: [
+                { name: 'deploy-9', target: { oid: 't9', committedDate: '2027-01-15T10:00:00Z' } },
+                { name: 'deploy-10', target: { target: { oid: 't10', committedDate: '2027-01-15T11:00:00Z' } } },
+              ],
+            },
+          },
+        },
+      },
     });
     expect(await deploys(gh, noMcp, 'acme/api', { kind: 'github-deployment', environment: 'production' })).toEqual([
       { sha: 'a', at: Date.parse('2027-01-15T08:00:00Z') / 1000, label: 'deployment 1 to production' },
@@ -58,9 +66,38 @@ describe('release detection', () => {
       (await deploys(gh, noMcp, 'acme/api', { kind: 'workflow', workflow: 'deploy.yml', branch: 'main' }))[0]?.label,
     ).toBe('deploy.yml run 40');
     expect((await deploys(gh, noMcp, 'acme/api', { kind: 'github-release' })).map((d) => d.sha)).toEqual(['r']);
-    expect((await deploys(gh, noMcp, 'acme/api', { kind: 'tag', prefix: 'deploy-' })).map((d) => d.label)).toEqual([
-      'tag deploy-2',
+    expect((await deploys(gh, noMcp, 'acme/api', { kind: 'tag', prefix: 'deploy-' })).map((d) => d.sha)).toEqual([
+      't10',
+      't9',
     ]);
+  });
+
+  test('the PR as GitHub shows it: its stages, review and checks, author, draft and head', async () => {
+    const gh = fakeGh({
+      'pr view 7': {
+        title: 'Faster board',
+        url: 'https://github.com/acme/api/pull/7',
+        state: 'OPEN',
+        mergeCommit: null,
+        files: [{ path: 'src/board.ts' }],
+        createdAt: '2027-01-15T08:00:00Z',
+        mergedAt: null,
+        reviewDecision: 'APPROVED',
+        statusCheckRollup: [{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }],
+        author: { login: 'sam' },
+        isDraft: true,
+        headRefOid: 'h1',
+      },
+    });
+    expect(await prInfo(gh, 'acme/api', 7)).toMatchObject({
+      openedAt: Date.parse('2027-01-15T08:00:00Z') / 1000,
+      mergedAt: 0,
+      review: 'approved',
+      checks: 'pending',
+      author: 'sam',
+      draft: true,
+      head: 'h1',
+    });
   });
 
   test('a connected tool that lists deploys counts too', async () => {
@@ -104,6 +141,21 @@ describe('release detection', () => {
     });
     expect((await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true)).kind).toBe('rolled_back');
   });
+
+  test('GitHub not answering the compare is no rollback: it throws, and the poll tries again', async () => {
+    const gh = fakeGh({
+      'deployments?environment=production': [{ id: 5, sha: 'd2' }],
+      'deployments/5/statuses': [{ state: 'success', created_at: '2027-01-15T12:00:00Z' }],
+    }); // compare/m...d2 answers "Not Found" with a failing exit, as a rate limit does
+    const refused = (p: Promise<unknown>) =>
+      p.then(
+        () => '',
+        (e: unknown) => (e instanceof Error ? e.message : ''),
+      );
+    expect(await refused(contains(gh, 'acme/api', 'm', 'd2'))).toContain('GitHub did not compare');
+    const signal = { kind: 'github-deployment', environment: 'production' } as const;
+    expect(await refused(releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true))).toContain('GitHub did not compare');
+  });
 });
 
 describe("a tool takes the monitor's arguments", () => {
@@ -120,6 +172,21 @@ describe("a tool takes the monitor's arguments", () => {
       required: ['apl'],
     },
   };
+
+  test('code calls a tool marked read-only, or one the owner approved; one marked destructive never', () => {
+    const t = (annotations: { readOnlyHint?: boolean; destructiveHint?: boolean } | undefined) => ({
+      name: 'x',
+      annotations,
+    });
+    expect([
+      trustOf(t({ readOnlyHint: true }), false),
+      trustOf(t(undefined), false),
+      trustOf(t(undefined), true),
+      trustOf(t({ readOnlyHint: false }), true),
+      trustOf(t({ destructiveHint: true }), true),
+      trustOf(t({ readOnlyHint: true, destructiveHint: true }), true),
+    ]).toEqual(['read_only', 'asks', 'approved', 'approved', 'refused', 'refused']);
+  });
 
   test('known properties of fitting types, the required ones given; a lone numeric placeholder stands for a number', () => {
     expect(argsFit(tool, { apl: 'x', startTime: '{{start}}', limit: '{{minutes}}', fields: ['a'] })).toBe('');

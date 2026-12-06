@@ -15,11 +15,12 @@ const PR = { repo: 'acme/api', number: 131, url: 'https://github.com/acme/api/pu
 
 const EVENTS: FixEvent[] = [
   { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
-  { type: 'pr_opened', pr: PR },
+  { type: 'pr_opened', pr: PR, sha: 'f00d' },
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
   { type: 'offered' },
   { type: 'merge', by: 'the owner' },
+  { type: 'undo' },
   { type: 'merged' },
   { type: 'merge_failed', why: 'CI is failing' },
   { type: 'decline', by: 'the owner' },
@@ -32,7 +33,7 @@ const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed' }],
   ['reviewed', { offered: 'waiting_owner' }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged' }],
-  ['merging', { merged: 'merged', merge_failed: 'waiting_owner' }],
+  ['merging', { merged: 'merged', merge_failed: 'waiting_owner', undo: 'waiting_owner' }],
   ['merged', {}],
   ['dismissed', {}],
   ['declined', {}],

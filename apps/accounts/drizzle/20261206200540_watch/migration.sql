@@ -1,7 +1,17 @@
+CREATE TABLE `watch_claims` (
+	`id` text PRIMARY KEY,
+	`watch_id` text NOT NULL,
+	`spec` text NOT NULL,
+	`state` text NOT NULL,
+	`context` text NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `watch_hits` (
 	`id` text PRIMARY KEY,
 	`watch_id` text NOT NULL,
 	`monitor_id` text NOT NULL,
+	`claim` text DEFAULT '' NOT NULL,
+	`is_new` integer DEFAULT false NOT NULL,
 	`group` text NOT NULL,
 	`title` text NOT NULL,
 	`value` real NOT NULL,
@@ -47,6 +57,7 @@ CREATE TABLE `watch_points` (
 	`to` real NOT NULL,
 	`value` real NOT NULL,
 	`usual` real NOT NULL,
+	`samples` real DEFAULT 0 NOT NULL,
 	`verdict` text NOT NULL,
 	`why` text DEFAULT '' NOT NULL
 );
@@ -64,12 +75,14 @@ CREATE TABLE `watches` (
 	`number` integer NOT NULL,
 	`title` text DEFAULT '' NOT NULL,
 	`url` text DEFAULT '' NOT NULL,
+	`pr` text DEFAULT '{"openedAt":0,"mergedAt":0,"review":"","checks":""}' NOT NULL,
 	`called` text,
 	`by` text NOT NULL,
 	`state` text NOT NULL,
 	`context` text NOT NULL,
 	`thread` text DEFAULT '' NOT NULL,
 	`config` text,
+	`asks` text DEFAULT '[]' NOT NULL,
 	`answer` text DEFAULT '' NOT NULL,
 	`no_signal` text DEFAULT '[]' NOT NULL,
 	`log` text DEFAULT '[]' NOT NULL,

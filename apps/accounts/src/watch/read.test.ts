@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { csvRows, readAnswer, ReadError } from './read.ts';
-import { baselineOf, judge, tickWindow } from './rules.ts';
+import { baselineOf, judge, NO_BASELINE, tickWindow, usualAt, usualOverall } from './rules.ts';
 import { absolute, fill, Handover, Read, windowed } from './spec.ts';
 
 const text = (t: string) => ({ content: [{ type: 'text', text: t }] });
@@ -34,7 +34,12 @@ payment_failed,error,41
 describe('reading a tool answer', () => {
   test('rows counted, summed and split per group, with the link', () => {
     const count = Read.parse({ rows: ['issues'], op: 'count', link: ['url'] });
-    expect(readAnswer(json(ISSUES), count)).toMatchObject({ groups: { '': 3 }, link: ISSUES.url });
+    expect(readAnswer(json(ISSUES), count)).toMatchObject({ groups: { '': 3 }, samples: 3, link: ISSUES.url });
+    const p95 = { content: [{ type: 'text', text: JSON.stringify({ p95: 412, n: 860 }) }] };
+    expect(readAnswer(p95, Read.parse({ value: ['p95'], samples: ['n'], op: 'value' }))).toMatchObject({
+      groups: { '': 412 },
+      samples: 860,
+    });
     const sum = Read.parse({ rows: ['issues'], value: ['occurrences'], by: ['title'], op: 'sum' });
     expect(readAnswer(json(ISSUES), sum).groups).toEqual({
       'TypeError: x is undefined': 14,
@@ -110,31 +115,48 @@ describe('the time window', () => {
 });
 
 describe('judging against the usual', () => {
-  const base = baselineOf([{ payment_failed: 48, payment_retry: 24 }, { payment_failed: 0 }], 'count');
+  // two days read (yesterday, a week earlier), two hours each: the same hours of day as the window after release
+  const base = baselineOf([
+    [{ payment_failed: 1, payment_retry: 1 }, { payment_failed: 8 }],
+    [{ payment_failed: 1 }, { payment_failed: 4 }],
+  ]);
 
-  test('the baseline is a per-hour mean per group over the days it read', () => {
-    expect(base).toEqual({ usual: { payment_failed: 1, payment_retry: 0.5 }, windows: 2 });
-    expect(baselineOf([{ '': 800 }, { '': 600 }], 'value').usual).toEqual({ '': 700 });
+  test('the baseline keeps each hour of day apart: a release at peak is compared with peak', () => {
+    expect(base).toEqual({ usual: { payment_failed: [1, 6], payment_retry: [0.5, 0] }, windows: 2 });
+    expect([
+      usualAt(base, 'payment_failed', 0),
+      usualAt(base, 'payment_failed', 1),
+      usualAt(base, 'payment_failed', 9),
+    ]).toEqual([1, 6, 6]);
+    expect(usualOverall(base, 'count')).toBe(3.75); // all groups per hour (1.5, then 6), over the hours
+    expect(usualOverall(NO_BASELINE, 'count')).toBeNull();
   });
 
-  test('ratio: factor x the usual for the window, and at least min; a new group counts against nothing', () => {
+  test('ratio: factor x the usual for its hour and window, and at least min; a new group counts against nothing', () => {
     const rule = { type: 'ratio', factor: 3, min: 5 } as const;
-    const got = judge(rule, 'count', { payment_failed: 41, payment_retry: 1, brand_new: 6 }, 15, base);
+    const got = judge(rule, 'count', { payment_failed: 41, payment_retry: 1, brand_new: 6 }, 15, base, 0);
     expect(got).toEqual([
-      { group: 'payment_failed', value: 41, usual: 0.25, fired: true, severe: true },
-      { group: 'payment_retry', value: 1, usual: 0.125, fired: false, severe: false },
-      { group: 'brand_new', value: 6, usual: 0, fired: true, severe: false },
+      { group: 'payment_failed', value: 41, usual: 0.25, fired: true, severe: true, isNew: false },
+      { group: 'payment_retry', value: 1, usual: 0.125, fired: false, severe: false, isNew: false },
+      { group: 'brand_new', value: 6, usual: 0, fired: true, severe: false, isNew: true },
     ]);
-    expect(judge(rule, 'count', { payment_failed: 4 }, 60, base)[0]?.fired).toBe(false); // under min
+    expect(judge(rule, 'count', { payment_failed: 4 }, 60, base, 0)[0]?.fired).toBe(false); // under min
+    expect(judge(rule, 'count', { payment_failed: 12 }, 60, base, 1)[0]?.fired).toBe(false); // peak hour: usual 6
+    expect(judge(rule, 'count', { payment_failed: 12 }, 60, base, 0)[0]?.fired).toBe(true);
   });
 
-  test('any fires only where there usually is nothing; absolute on the number itself', () => {
+  test('before the baseline is in (or when it could not be read) only absolute rules fire', () => {
+    expect(judge({ type: 'ratio', factor: 3, min: 5 }, 'count', { payment_failed: 40 }, 5, null)[0]?.fired).toBe(false);
+    expect(judge({ type: 'any' }, 'count', { x: 25 }, 15, NO_BASELINE)[0]?.fired).toBe(false);
+    expect(judge({ type: 'absolute', above: 900 }, 'value', { '': 950 }, 15, null)[0]?.fired).toBe(true);
+  });
+
+  test('any fires only where there usually is nothing, new and severe past 20', () => {
     expect(judge({ type: 'any' }, 'count', { payment_failed: 3, x: 1 }, 15, base).map((j) => j.fired)).toEqual([
       false,
       true,
     ]);
-    expect(judge({ type: 'any' }, 'count', { x: 25 }, 15, null)[0]?.severe).toBe(true);
-    expect(judge({ type: 'absolute', above: 900 }, 'value', { '': 950 }, 15, null)[0]?.fired).toBe(true);
+    expect(judge({ type: 'any' }, 'count', { x: 25 }, 15, base)[0]).toMatchObject({ severe: true, isNew: true });
   });
 });
 
@@ -157,7 +179,28 @@ describe('the hand-over', () => {
     expect(got.monitors[0]?.rule).toEqual({ type: 'ratio', factor: 3, min: 5 });
     expect(got.release).toEqual({ kind: 'github-deployment', environment: 'production' });
     expect(
-      Handover.safeParse({ monitors: Array.from({ length: 9 }, (_, i) => ({ ...monitor, id: `m${i}` })) }).success,
+      Handover.safeParse({ monitors: Array.from({ length: 13 }, (_, i) => ({ ...monitor, id: `m${i}` })) }).success,
     ).toBe(false);
+  });
+
+  test('claims parse with their defaults; a monitor with no claim needs a rule, one with a claim does not', () => {
+    const got = Handover.parse({
+      claims: [{ id: 'board-faster', kind: 'performance', text: 'speeds up the board query', unit: 'ms' }],
+      monitors: [
+        {
+          id: 'board-p95',
+          title: 'Board query p95',
+          server: 'logs',
+          tool: 'query',
+          args: { from: '{{start}}', to: '{{end}}' },
+          read: { value: ['p95'], samples: ['n'], op: 'value' },
+          claim: 'board-faster',
+        },
+      ],
+    });
+    expect(got.claims[0]).toMatchObject({ drop: 20, samples: 30, cannot_observe: '' });
+    expect(got.monitors[0]).toMatchObject({ role: 'measure', claim: 'board-faster' });
+    const loose = { id: 'x', title: 'x', server: 'logs', tool: 'q', args: {}, read: { op: 'count', rows: ['r'] } };
+    expect(Handover.safeParse({ monitors: [loose] }).success).toBe(false);
   });
 });

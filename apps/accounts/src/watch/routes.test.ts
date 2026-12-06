@@ -33,6 +33,7 @@ beforeEach(async () => {
     gh: () => Promise.resolve({ code: 1, out: 'no GitHub here' }),
     jobs: {
       add: () => Promise.resolve(),
+      cancel: () => Promise.resolve(),
       every: () => Promise.resolve(),
       unschedule: () => Promise.resolve(),
       next: () => Promise.resolve(null),

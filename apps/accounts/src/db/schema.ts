@@ -3,6 +3,7 @@ import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { HANDOVER_STATES } from '../docket/handover-machine.ts';
 import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.ts';
 import {
+  CLAIM_STATES,
   FIX_STATES,
   MONITOR_STATES,
   NOTICE_KINDS,
@@ -11,12 +12,14 @@ import {
   type Called,
   type NoticeButton,
   type WatchLog,
+  type WatchView,
 } from '@agentlab/contracts/watch';
+import type { ClaimContext } from '../watch/claim-machine.ts';
 import type { FixContext } from '../watch/fix-machine.ts';
 import type { MonitorContext } from '../watch/monitor-machine.ts';
 import type { Baseline } from '../watch/rules.ts';
 import type { SigninContext } from '../watch/signin-machine.ts';
-import type { Monitor, RepoConfig } from '../watch/spec.ts';
+import type { Claim, Monitor, RepoConfig } from '../watch/spec.ts';
 import type { WatchContext } from '../watch/watch-machine.ts';
 
 // Which companion a T3 chat speaks for (its id in companions.json): its Docket tools and role. A chat with no row is
@@ -74,20 +77,26 @@ export const handovers = sqliteTable('handovers', {
   answered: real('answered'),
 });
 
-// A PR watch: the PR, where it was asked from (its notices go there), its machine's state and context
-// (watch/watch-machine.ts), its T3 chat, the repository setup it runs with, and who did what.
+// A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: nowhere,
+// the hub and its T3 chat show it), its machine's state and context (watch/watch-machine.ts), its T3 chat, the release
+// signal it runs with, and who did what.
 export const watches = sqliteTable('watches', {
   id: text('id').primaryKey(),
   repo: text('repo').notNull(),
   number: integer('number').notNull(),
   title: text('title').notNull().default(''),
   url: text('url').notNull().default(''),
+  pr: text('pr', { mode: 'json' })
+    .$type<WatchView['pr']>()
+    .notNull()
+    .default({ openedAt: 0, mergedAt: 0, review: '', checks: '' }),
   called: text('called', { mode: 'json' }).$type<Called | null>(), // null: started in T3 or on the hub
   by: text('by').notNull(), // who started it, in words
   state: text('state', { enum: WATCH_STATES }).notNull(),
   context: text('context', { mode: 'json' }).$type<WatchContext>().notNull(),
   thread: text('thread').notNull().default(''),
   config: text('config', { mode: 'json' }).$type<RepoConfig | null>(),
+  asks: text('asks', { mode: 'json' }).$type<string[]>().notNull().default([]), // tools ("server/tool") its plan asks for
   answer: text('answer').notNull().default(''), // the owner's words on how they check production
   noSignal: text('no_signal', { mode: 'json' }).$type<string[]>().notNull().default([]),
   log: text('log', { mode: 'json' }).$type<WatchLog[]>().notNull().default([]),
@@ -107,6 +116,15 @@ export const watchMonitors = sqliteTable('watch_monitors', {
   lastTick: real('last_tick').notNull().default(0), // the end of the window the last tick read
 });
 
+// One claim of a watch's PR: what the exploration wrote down and its machine (watch/claim-machine.ts).
+export const watchClaims = sqliteTable('watch_claims', {
+  id: text('id').primaryKey(), // <watch>/<claim>
+  watchId: text('watch_id').notNull(),
+  spec: text('spec', { mode: 'json' }).$type<Claim>().notNull(),
+  state: text('state', { enum: CLAIM_STATES }).notNull(),
+  context: text('context', { mode: 'json' }).$type<ClaimContext>().notNull(),
+});
+
 // What one tick read of one monitor, so the hub draws its line without asking the tool again.
 export const watchPoints = sqliteTable('watch_points', {
   id: text('id').primaryKey(), // <watch>/<monitor>/<to>
@@ -116,6 +134,7 @@ export const watchPoints = sqliteTable('watch_points', {
   to: real('to').notNull(),
   value: real('value').notNull(), // all groups together
   usual: real('usual').notNull(),
+  samples: real('samples').notNull().default(0), // the events behind it
   verdict: text('verdict', { enum: ['quiet', 'fired', 'missed'] }).notNull(),
   why: text('why').notNull().default(''), // a missed tick's reason
 });
@@ -126,8 +145,10 @@ export const watchHits = sqliteTable('watch_hits', {
   id: text('id').primaryKey(), // <watch>/<monitor>/<group hash>
   watchId: text('watch_id').notNull(),
   monitorId: text('monitor_id').notNull(),
+  claim: text('claim').notNull().default(''), // the claim whose failure it is; '' for something new that broke
+  isNew: integer('is_new', { mode: 'boolean' }).notNull().default(false), // never seen before release
   group: text('group').notNull(),
-  title: text('title').notNull(),
+  title: text('title').notNull(), // the group as read (the hub's), never sent to chat apps
   value: real('value').notNull(), // the latest window's
   usual: real('usual').notNull(),
   minutes: real('minutes').notNull(),

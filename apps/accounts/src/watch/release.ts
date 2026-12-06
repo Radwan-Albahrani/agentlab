@@ -14,6 +14,13 @@ export interface PrInfo {
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   mergeSha: string;
   files: string[];
+  openedAt: number; // epoch s
+  mergedAt: number; // epoch s, 0 unmerged
+  review: '' | 'pending' | 'approved' | 'changes';
+  checks: '' | 'pending' | 'passing' | 'failing';
+  author: string; // its author's login
+  draft: boolean;
+  head: string; // its head commit
 }
 
 export interface Deploy {
@@ -54,18 +61,45 @@ export function prRef(text: string): { repo: string; number: number } | undefine
   return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
 }
 
+const FIELDS =
+  'title,url,state,mergeCommit,files,createdAt,mergedAt,reviewDecision,statusCheckRollup,author,isDraft,headRefOid';
+
+// The PR's checks as one: any failing, else any still running, else passing ('' with none).
+function checksOf(rollup: unknown): PrInfo['checks'] {
+  const each = list(rollup).map((c) => s(c['conclusion']) || s(c['state']) || s(c['status']));
+  if (!each.length) return '';
+  if (each.some((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED'].includes(c))) return 'failing';
+  if (each.some((c) => !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c))) return 'pending';
+  return 'passing';
+}
+
 export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrInfo> {
-  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', 'title,url,state,mergeCommit,files']);
+  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', FIELDS]);
   if (r.code) throw new Error(`GitHub did not show ${repo}#${number}: ${r.out.slice(0, 200)}`);
   const got = JSON.parse(r.out) as Record<string, unknown>;
   const state = s(got['state']);
   const merge = got['mergeCommit'] as { oid?: unknown } | null;
+  const decision = s(got['reviewDecision']);
   return {
     title: s(got['title']),
     url: s(got['url']),
     state: state === 'MERGED' || state === 'CLOSED' ? state : 'OPEN',
     mergeSha: s(merge?.oid),
     files: list(got['files']).map((f) => s(f['path'])),
+    openedAt: epoch(got['createdAt']),
+    mergedAt: epoch(got['mergedAt']),
+    review:
+      decision === 'APPROVED'
+        ? 'approved'
+        : decision === 'CHANGES_REQUESTED'
+          ? 'changes'
+          : decision === 'REVIEW_REQUIRED'
+            ? 'pending'
+            : '',
+    checks: checksOf(got['statusCheckRollup']),
+    author: s((got['author'] as { login?: unknown } | null)?.login),
+    draft: got['isDraft'] === true,
+    head: s(got['headRefOid']),
   };
 }
 
@@ -125,18 +159,33 @@ export async function deploys(gh: Gh, mcp: Mcp, repo: string, signal: ReleaseSig
       return out;
     }
     case 'tag': {
-      const tags = list(await api(gh, `repos/${repo}/tags?per_page=30`))
+      // newest by commit date (the REST tags list is in name order, so a busy repository's newest could be missed)
+      const [owner, name] = repo.split('/');
+      const r = await gh([
+        'api',
+        'graphql',
+        '-f',
+        `query=query($owner:String!,$name:String!,$prefix:String!){repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",query:$prefix,first:${DEPLOYS},orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name target{...on Commit{oid committedDate} ...on Tag{target{...on Commit{oid committedDate}}}}}}}}`,
+        '-f',
+        `owner=${owner ?? ''}`,
+        '-f',
+        `name=${name ?? ''}`,
+        '-f',
+        `prefix=${signal.prefix}`,
+      ]);
+      if (r.code) throw new Error(`GitHub refused the tags of ${repo}: ${r.out.slice(0, 200)}`);
+      const nodes = (JSON.parse(r.out) as { data?: { repository?: { refs?: { nodes?: unknown } } } }).data?.repository
+        ?.refs?.nodes;
+      return list(nodes)
         .filter((t) => s(t['name']).startsWith(signal.prefix))
-        .slice(0, DEPLOYS);
-      const out: Deploy[] = [];
-      for (const t of tags) {
-        const sha = s((t['commit'] as { sha?: unknown } | undefined)?.sha);
-        const commit = (await api(gh, `repos/${repo}/commits/${sha}`)) as {
-          commit?: { committer?: { date?: unknown } };
-        };
-        out.push({ sha, at: epoch(commit.commit?.committer?.date), label: `tag ${s(t['name'])}` });
-      }
-      return out.sort((a, b) => b.at - a.at);
+        .map((t) => {
+          const target = t['target'] as { oid?: unknown; committedDate?: unknown; target?: unknown } | undefined;
+          const commit = (target?.oid ? target : target?.target) as
+            { oid?: unknown; committedDate?: unknown } | undefined;
+          return { sha: s(commit?.oid), at: epoch(commit?.committedDate), label: `tag ${s(t['name'])}` };
+        })
+        .filter((d) => d.sha)
+        .sort((a, b) => b.at - a.at);
     }
     case 'mcp': {
       const doc = parsed(await mcp.call(signal.server, signal.tool, signal.args), 'json');
@@ -148,12 +197,16 @@ export async function deploys(gh: Gh, mcp: Mcp, repo: string, signal: ReleaseSig
   }
 }
 
-// Whether the deployed commit contains the merge commit.
+// Whether the deployed commit contains the merge commit. GitHub not answering throws: only its "behind" or "diverged"
+// says no (a rate limit is not a rollback).
 export async function contains(gh: Gh, repo: string, merge: string, deployed: string): Promise<boolean> {
   if (!merge || !deployed) return false;
   if (merge === deployed) return true;
   const r = await gh(['api', `repos/${repo}/compare/${merge}...${deployed}`, '--jq', '.status']);
-  return r.code === 0 && ['identical', 'ahead'].includes(r.out.trim());
+  const status = r.out.trim();
+  if (r.code || !['identical', 'ahead', 'behind', 'diverged'].includes(status))
+    throw new Error(`GitHub did not compare ${deployed.slice(0, 7)} with the merge: ${r.out.slice(0, 200)}`);
+  return status === 'identical' || status === 'ahead';
 }
 
 // What production shows for the merge commit, given whether the watch already saw it released.
@@ -178,18 +231,18 @@ export async function releaseSeen(
   return { kind: 'waiting', saw: `newest is ${newest.label} (${newest.sha.slice(0, 7)}), without it` };
 }
 
-// The signal in words, for the card.
+// When the PR counts as live, in words for "I'll know it's live when …".
 export function signalWords(signal: ReleaseSignal): string {
   switch (signal.kind) {
     case 'github-deployment':
-      return `GitHub deployments to ${signal.environment}`;
+      return `a GitHub deployment to ${signal.environment} succeeds`;
     case 'workflow':
-      return `the ${signal.workflow} workflow on ${signal.branch}`;
+      return `the ${signal.workflow} workflow succeeds on ${signal.branch}`;
     case 'github-release':
-      return 'GitHub releases';
+      return 'a GitHub release ships it';
     case 'tag':
-      return signal.prefix ? `tags starting ${signal.prefix}` : 'new tags';
+      return signal.prefix ? `a tag starting ${signal.prefix} ships it` : 'a new tag ships it';
     case 'mcp':
-      return `deploys listed by ${signal.server}`;
+      return `${signal.server} lists a deploy with it`;
   }
 }

@@ -1,8 +1,10 @@
-// PR watch: the owner tags their companion (or T3, or the hub) to watch a PR through its release; the agent maps the
-// PR's log and error footprint once, then watches with model-free monitors and wakes its model only on a hit. The
-// agent's Accounts app owns every watch; companions start them (bridge, their own key) and carry their notices; the hub
-// shows them (owner routes, the Accounts key). States are the machines' (apps/accounts/src/watch/*-machine.ts): the hub
-// and the notices read them, never infer them.
+// PR watch: the owner tags their companion (or T3, or the hub) to follow one pull request all the way to production
+// and validate it there: did it do what it said (its claims, each checked against the usual before release), and did
+// it break anything (new errors on what it touched). The agent maps the PR's claims and log footprint once, then
+// watches with model-free monitors and wakes its model only when a claim fails or isn't confirmed, or something new
+// rises. The agent's Accounts app owns every watch; companions start them (bridge, their own key) and carry the notices
+// of watches started from a chat; the hub shows them all (owner routes, the Accounts key). States are the machines'
+// (apps/accounts/src/watch/*-machine.ts): the hub and the notices read them, never infer them.
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -22,11 +24,31 @@ export const WATCH_STATES = [
 ] as const;
 export type WatchState = (typeof WATCH_STATES)[number];
 
-export const NEEDS = ['signin', 'connect', 'confirm_setup', 'no_signal', 'error'] as const;
+// confirm: the watch asks the owner before it runs anything new (a release signal or a tool not approved before)
+export const NEEDS = ['signin', 'connect', 'confirm', 'no_signal', 'error'] as const;
 export type NeedKind = (typeof NEEDS)[number];
 
 export const MONITOR_STATES = ['proposed', 'validating', 'armed', 'quiet', 'firing', 'disabled'] as const;
 export type MonitorState = (typeof MONITOR_STATES)[number];
+
+// What the PR says it does, checked in production: faster (a measure drops), a feature (its path is used and works), a
+// fix (its error goes away).
+export const CLAIM_KINDS = ['performance', 'feature', 'fix'] as const;
+export type ClaimKind = (typeof CLAIM_KINDS)[number];
+export const CLAIM_STATES = [
+  'proposed',
+  'watching',
+  'confirmed',
+  'not_confirmed',
+  'failing',
+  'not_observable',
+] as const;
+export type ClaimState = (typeof CLAIM_STATES)[number];
+
+// The answer at the end: every claim confirmed and nothing new broke; some claims not seen or not confirmed; a claim
+// failed or something broke.
+export const VERDICTS = ['verified', 'partly', 'failed'] as const;
+export type Verdict = (typeof VERDICTS)[number];
 
 export const SIGNIN_STATES = ['not_connected', 'ok', 'refreshing', 'expired', 'needs_signin'] as const;
 export type SigninState = (typeof SIGNIN_STATES)[number];
@@ -62,7 +84,7 @@ export type Called = z.infer<typeof Called>;
 export const WatchLog = z.object({ at: z.number(), by: z.string(), what: z.string() });
 export type WatchLog = z.infer<typeof WatchLog>;
 
-export const NOTICE_KINDS = ['started', 'severe', 'hit', 'fix', 'needs', 'summary'] as const;
+export const NOTICE_KINDS = ['started', 'released', 'severe', 'hit', 'claim', 'fix', 'needs', 'summary'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
 // A notice's buttons: what the owner may decide from a chat app (anything else is the hub's).
@@ -120,6 +142,7 @@ export const ActInput = z.discriminatedUnion('action', [
   z.object({ id: z.string(), action: z.literal('mute'), monitor: z.string(), by: z.string().default('') }),
   z.object({ id: z.string(), action: z.literal('unmute'), monitor: z.string(), by: z.string().default('') }),
   z.object({ id: z.string(), action: z.literal('merge'), hit: z.string(), by: z.string().default('') }),
+  z.object({ id: z.string(), action: z.literal('undo'), hit: z.string(), by: z.string().default('') }), // within 6 s of merge
   z.object({ id: z.string(), action: z.literal('decline'), hit: z.string(), by: z.string().default('') }),
 ]);
 export type ActInput = z.infer<typeof ActInput>;
@@ -136,6 +159,9 @@ export const MonitorView = z.object({
   title: z.string(),
   why: z.string(),
   server: z.string(),
+  tool: z.string(),
+  asks: z.boolean(), // its tool is neither marked read-only nor approved before: the confirm card names it
+  claim: z.string(), // the claim it measures, '' for a "did it break anything" monitor
   state: z.enum(MONITOR_STATES),
   note: z.string(), // why it is disabled, or why the last tick missed
   maybeNotThisPr: z.boolean(),
@@ -144,11 +170,33 @@ export const MonitorView = z.object({
 });
 export type MonitorView = z.infer<typeof MonitorView>;
 
+// A claim's numbers before and after release: a p95 in ms, uses or errors per hour; null where none was read.
+export const Measure = z.object({
+  before: z.number().nullable(),
+  after: z.number().nullable(),
+  unit: z.string(), // "ms", "/h", "uses"
+  samples: z.number(), // events behind `after`
+});
+
+export const ClaimView = z.object({
+  id: z.string(),
+  kind: z.enum(CLAIM_KINDS),
+  text: z.string(), // the claim in words: "speeds up the board query"
+  state: z.enum(CLAIM_STATES),
+  measure: Measure.nullable(),
+  detail: z.string(), // why: "DrizzleQueryError on gift_cards.balance (12×)", "can't be checked from production logs"
+  link: z.string(), // the evidence
+  report: z.string(), // the model's look into a claim not confirmed: why, and a follow-up when there's a clear one
+});
+export type ClaimView = z.infer<typeof ClaimView>;
+
 export const FixPr = z.object({ repo: Repo, number: z.number().int(), url: z.string() });
 
 export const HitView = z.object({
   id: z.string(),
   monitor: z.string(),
+  claim: z.string(), // the claim whose failure it is, '' for something new that broke
+  isNew: z.boolean(), // never seen before release (a new error), not only more of it
   title: z.string(),
   value: z.number(),
   usual: z.number(),
@@ -183,13 +231,22 @@ export const WatchView = z.object({
   need: z.object({ kind: z.enum(NEEDS), server: z.string(), detail: z.string() }).nullable(),
   hours: z.number(),
   created: z.number(),
+  // the PR's way to production: when each stage was reached (epoch s, 0 not yet), and before the merge its review and CI
+  pr: z.object({
+    openedAt: z.number(),
+    mergedAt: z.number(),
+    review: z.enum(['', 'pending', 'approved', 'changes']),
+    checks: z.enum(['', 'pending', 'passing', 'failing']),
+  }),
   releasedAt: z.number(),
   endsAt: z.number(),
   rollbackAt: z.number(),
   why: z.string(), // why it is done, stopped or expired
   thread: z.string(), // its T3 chat
-  release: z.string(), // how its release is detected, in words
-  proposal: z.string(), // a new repository's setup to confirm, in words
+  release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
+  releaseAsks: z.boolean(), // that release signal is new: the confirm card asks for it
+  claims: z.array(ClaimView),
+  verdict: z.enum(VERDICTS).or(z.literal('')), // once it is done
   monitors: z.array(MonitorView),
   hits: z.array(HitView),
   signins: z.array(z.object({ server: z.string(), state: z.enum(SIGNIN_STATES), why: z.string() })),

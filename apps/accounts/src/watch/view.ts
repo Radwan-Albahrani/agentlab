@@ -1,10 +1,12 @@
-// A watch as the hub shows it: its machines' states (the watch's, each monitor's, each connector sign-in's, each fix's)
-// and its jobs' next runs, read as they are, never inferred from other fields.
+// A watch as the hub shows it: its machines' states (the watch's, each claim's, each monitor's, each connector sign-in's,
+// each fix's), the PR's way to production, and its jobs' next runs, read as they are, never inferred from other fields.
 import { desc, eq } from 'drizzle-orm';
 import type { WatchView } from '@agentlab/contracts/watch';
 import { watchPoints } from '../db/index.ts';
-import type { WatchJobs } from './engine.ts';
+import { measureOf } from './claims.ts';
+import { verdictFor, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
+import { toolKey } from './spec.ts';
 import * as store from './store.ts';
 import { LIMITS } from './watch-machine.ts';
 
@@ -23,6 +25,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     .all();
   const seconds = (ms: number | null) => (ms === null ? null : ms / 1000);
   const config = w.config;
+  const asks = new Set(w.asks);
   return {
     id: w.id,
     repo: w.repo,
@@ -35,18 +38,33 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     need: w.context.need,
     hours: w.context.hours,
     created: w.created,
+    pr: w.pr,
     releasedAt: w.context.releasedAt,
     endsAt: w.context.endsAt,
     rollbackAt: w.context.rollbackAt,
     why: w.context.why,
     thread: w.thread,
-    release: config?.confirmed ? signalWords(config.release) : '',
-    proposal: config && !config.confirmed ? signalWords(config.release) : '',
+    release: config ? signalWords(config.release) : '',
+    releaseAsks: config !== null && !config.confirmed,
+    claims: store.claimsOf(d, w.id).map((c) => ({
+      id: c.spec.id,
+      kind: c.spec.kind,
+      text: c.spec.text,
+      state: c.state,
+      measure: c.state === 'proposed' || c.state === 'not_observable' ? null : measureOf(c.spec, c.context),
+      detail: c.context.detail,
+      link: c.context.link,
+      report: c.context.report,
+    })),
+    verdict: w.state === 'done' ? verdictFor(d, w) : '',
     monitors: monitors.map((m) => ({
       id: m.spec.id,
       title: m.spec.title,
       why: m.spec.why,
       server: m.spec.server,
+      tool: m.spec.tool,
+      asks: asks.has(toolKey(m.spec.server, m.spec.tool)),
+      claim: m.spec.claim,
       state: m.state,
       note: m.context.why,
       maybeNotThisPr: m.spec.maybeNotThisPr,
@@ -63,6 +81,8 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       .map((h) => ({
         id: h.id,
         monitor: h.monitorId,
+        claim: h.claim,
+        isNew: h.isNew,
         title: h.title,
         value: h.value,
         usual: h.usual,

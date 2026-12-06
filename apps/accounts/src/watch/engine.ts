@@ -1,7 +1,9 @@
-// The watch's steps, each run by a job on the agent's `watch` queue (jobs.ts): start, the exploration chat and its
-// validation, the release poll, the baseline, the ticks, a wake's triage, the fix and the owner's merge, the window's
-// end, and each connector's sign-in. Every change of state is an event to a machine (store.ts); the model runs only in
-// the exploration and when a monitor fires.
+// The watch's steps, each run by a job on the agent's `watch` queue (jobs.ts): start, the exploration chat (the PR's
+// claims and the monitors) and its validation, the release poll, the baseline, the ticks, a wake's triage, the fix and
+// the owner's merge, the window's end with the claims' verdict and a look into those not confirmed, and each
+// connector's sign-in. Every change of state is an event to a machine (store.ts); the model runs only in the
+// exploration, when a claim fails or something new rises, and when a claim isn't confirmed. Code calls a tool only when
+// its server marks it read-only or the owner approved it, and never one marked destructive (mcp.ts trustOf).
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -10,25 +12,29 @@ import { repoFolder } from '@agentlab/docket';
 import { refuse } from '@agentlab/contracts/fastify';
 import * as connectors from '../connectors.ts';
 import type { Ctx } from '../ctx.ts';
-import { handovers, watches, watchHits, watchMonitors, watchPoints } from '../db/index.ts';
+import { handovers, watchClaims, watches, watchHits, watchMonitors, watchPoints } from '../db/index.ts';
 import type { Chats } from '../docket/chats.ts';
 import { handoverOver, moveHandover } from '../docket/handover-machine.ts';
 import type { Workspace } from '../docket/repos.ts';
+import { freshClaim } from './claim-machine.ts';
+import { brokeBy, decide, verdictOf } from './claims.ts';
 import { freshMonitor, monitorLive } from './monitor-machine.ts';
-import { argsFit, McpError, specOf, type Mcp, type Tool } from './mcp.ts';
+import { argsFit, McpError, specOf, trustOf, type Mcp, type Tool } from './mcp.ts';
 import * as prompts from './prompts.ts';
 import { readAnswer, ReadError } from './read.ts';
-import { prDiff, prInfo, prRef, releaseSeen, signalWords, type Gh } from './release.ts';
-import { baselineOf, judge, tickEveryMs, tickWindow } from './rules.ts';
+import { prDiff, prInfo, prRef, releaseSeen, signalWords, type Gh, type PrInfo } from './release.ts';
+import { baselineOf, judge, NO_BASELINE, tickEveryMs, tickWindow, usualAt, usualOverall } from './rules.ts';
 import { signinUsable, type SigninState } from './signin-machine.ts';
 import {
   absolute,
   fill,
   FixHandover,
   Handover,
-  type Monitor,
+  Investigation,
+  toolKey,
   Triage,
   windowed,
+  type Monitor,
   type RepoConfig,
   type Window,
 } from './spec.ts';
@@ -40,8 +46,12 @@ export const MAX_ACTIVE = 5;
 export const AGE_S = 7 * 86400; // never released in a week: expired
 export const CAPS = { exploreS: 15 * 60, wakeS: 10 * 60, fixS: 45 * 60 }; // a chat past its cap is stopped
 export const REFRESH_AHEAD_S = 600; // a sign-in this close to expiry is renewed
+export const REFRESH_STUCK_S = 600; // a renewal not back after this long lapsed (a crash mid-way)
+export const BASELINE_HOURS = 12; // hours of the window the baseline reads; later hours use the last one
+export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 const PICKUP_S = 300; // the companion looks for hand-overs every minute
 const REVIEW_WAIT_S = 3 * 3600;
+const TICKING = new Set<WatchState>(['watching', 'hit', 'fixing']);
 
 export type JobName =
   | 'watch-explore'
@@ -53,11 +63,13 @@ export type JobName =
   | 'watch-fix'
   | 'watch-merge'
   | 'watch-end'
+  | 'watch-investigate'
   | 'watch-signin';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
 export interface WatchJobs {
   add(name: JobName, data: Record<string, unknown>, opts?: { id?: string; delayMs?: number }): Promise<void>;
+  cancel(id: string): Promise<void>; // a waiting (delayed) job taken back
   every(key: string, everyMs: number, name: JobName, data: Record<string, unknown>): Promise<void>;
   unschedule(key: string): Promise<void>;
   next(key: string): Promise<number | null>; // epoch ms of its next run
@@ -110,6 +122,13 @@ function must(d: store.Store, id: string): store.WatchRow {
   return row;
 }
 
+const stagesOf = (pr: PrInfo) => ({
+  openedAt: pr.openedAt,
+  mergedAt: pr.mergedAt,
+  review: pr.review,
+  checks: pr.checks,
+});
+
 // --- starting --------------------------------------------------------------------------------------------------------
 
 export interface StartIn {
@@ -132,7 +151,7 @@ export async function start(d: WatchDeps, input: StartIn) {
     throw refuse(502, why(error));
   });
   if (pr.state === 'CLOSED') throw refuse(409, `${ref.repo}#${ref.number} was closed without merging.`);
-  const config = store.repos(d.ctx)[ref.repo];
+  const config = store.memory(d.ctx).repos[ref.repo];
   const hours = input.hours ?? config?.hours ?? 4;
   const id = safeId(`${ref.repo.replace('/', '-')}-${ref.number}-${Math.round(d.ctx.now()).toString(36)}`);
   const fresh = freshWatch(hours);
@@ -145,6 +164,7 @@ export async function start(d: WatchDeps, input: StartIn) {
       number: ref.number,
       title: pr.title,
       url: pr.url,
+      pr: stagesOf(pr),
       called: input.called ?? null,
       by: input.by || 'the owner',
       state: 'mapping',
@@ -203,6 +223,15 @@ async function awaitFile(
   }
 }
 
+// The watch's chat given a message: the one it has, else a new one in the repository's checkout; its thread, or why not.
+async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
+  if (w.thread && (await d.chats.send(w.thread, prompt))) return { thread: w.thread };
+  const started = await d.chats.start(await projectOf(d, w.repo), `Watch #${w.number}: ${w.title}`, prompt, 'standard');
+  if ('error' in started) return started;
+  store.patchWatch(d, w.id, { thread: started.thread });
+  return started;
+}
+
 export async function explore(
   d: WatchDeps,
   data: { watchId: string; sent?: boolean; reminded?: boolean; since?: number },
@@ -216,36 +245,48 @@ export async function explore(
   if (!data.sent) {
     mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
     rmSync(file, { force: true });
+    const pr = await prInfo(d.gh, w.repo, w.number).catch(() => undefined);
+    const body = await prBody(d.gh, w.repo, w.number);
     const prompt = prompts.explorePrompt({
       watch: w,
+      body,
       diff: await prDiff(d.gh, w.repo, w.number),
-      files: (await prInfo(d.gh, w.repo, w.number).catch(() => undefined))?.files ?? [],
+      files: pr?.files ?? [],
       config: w.config ?? undefined,
       connectors: connectorList(d.ctx),
       handover: file,
     });
-    if (!thread || !(await d.chats.send(thread, prompt))) {
-      const started = await d.chats.start(
-        await projectOf(d, w.repo),
-        `Watch #${w.number}: ${w.title}`,
-        prompt,
-        'standard',
-      );
-      if ('error' in started) {
-        store.move(d, w.id, { type: 'failed', detail: `Could not start the exploration chat: ${started.error}` });
-        store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), started.error));
-        return;
-      }
-      thread = started.thread;
-      store.patchWatch(d, w.id, { thread });
+    const told = await tell(d, w, prompt);
+    if ('error' in told) {
+      store.move(d, w.id, { type: 'failed', detail: `Could not start the exploration chat: ${told.error}` });
+      store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), told.error));
+      return;
     }
+    thread = told.thread;
     since = d.ctx.now();
     await checkpoint({ sent: true, since });
   }
   await handOver(d, w.id, thread, file, { since, reminded: Boolean(data.reminded), checkpoint });
 }
 
-// The exploration's hand-over: its monitors stored for validation, or why it can't watch.
+// The PR's description and its linked issues' text, for the claims (data, quoted to the chat).
+async function prBody(gh: Gh, repo: string, number: number): Promise<string> {
+  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', 'body,closingIssuesReferences']);
+  if (r.code) return '';
+  const got = JSON.parse(r.out) as { body?: unknown; closingIssuesReferences?: unknown };
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  const issues = Array.isArray(got.closingIssuesReferences) ? (got.closingIssuesReferences as unknown[]) : [];
+  const linked = issues
+    .map((i) => {
+      const x = i as { number?: unknown; title?: unknown; body?: unknown };
+      const n = typeof x.number === 'number' ? x.number : 0;
+      return `Linked issue #${n}: ${text(x.title)}\n${text(x.body).slice(0, 3000)}`;
+    })
+    .join('\n\n');
+  return `${text(got.body).slice(0, 8000)}${linked ? `\n\n${linked}` : ''}`;
+}
+
+// The exploration's hand-over: its claims and monitors stored for validation, or why it can't watch.
 async function handOver(
   d: WatchDeps,
   id: string,
@@ -253,7 +294,7 @@ async function handOver(
   file: string,
   o: { since: number; reminded: boolean; checkpoint: Checkpoint },
 ): Promise<void> {
-  const got = await awaitFile(d, thread, file, { ...o, capS: CAPS.exploreS, what: 'the monitors' });
+  const got = await awaitFile(d, thread, file, { ...o, capS: CAPS.exploreS, what: 'the claims and monitors' });
   if (must(d, id).state !== 'mapping') return; // stopped meanwhile
   if (got === 'late' || got === undefined) {
     const detail =
@@ -280,8 +321,12 @@ async function handOver(
   }
   const h = parsed.data;
   const w = must(d, id);
-  const config =
-    w.config ?? (h.release ? { release: h.release, hours: w.context.hours, learned: '', confirmed: false } : null);
+  // an approved signal stays; one not approved yet may be replaced by the exploration's proposal
+  const config: RepoConfig | null = w.config?.confirmed
+    ? w.config
+    : h.release
+      ? { release: h.release, hours: w.context.hours, learned: '', confirmed: false }
+      : w.config;
   store.patchWatch(d, id, {
     noSignal: h.no_signal,
     config: config ? { ...config, learned: h.learned || config.learned } : null,
@@ -293,6 +338,7 @@ async function handOver(
     return;
   }
   d.db.delete(watchMonitors).where(eq(watchMonitors.watchId, id)).run();
+  d.db.delete(watchClaims).where(eq(watchClaims.watchId, id)).run();
   const fresh = freshMonitor();
   for (const m of h.monitors) {
     d.db
@@ -300,23 +346,61 @@ async function handOver(
       .values({ id: `${id}/${m.id}`, watchId: id, spec: m, state: 'proposed', context: fresh.context })
       .run();
   }
+  const claim = freshClaim();
+  for (const c of h.claims) {
+    d.db
+      .insert(watchClaims)
+      .values({ id: `${id}/${c.id}`, watchId: id, spec: c, state: 'proposed', context: claim.context })
+      .run();
+  }
+  for (const row of store.claimsOf(d, id)) {
+    const measured = h.monitors.some((m) => m.claim === row.spec.id);
+    if (row.spec.cannot_observe || !measured)
+      store.moveClaimRow(d, row, {
+        type: 'unobservable',
+        why: row.spec.cannot_observe || 'can’t be checked from production logs',
+      });
+  }
   store.move(d, id, { type: 'mapped' });
   await d.jobs.add('watch-validate', { watchId: id }, { id: `validate-${id}-${Date.now()}` });
 }
 
 // --- validation ------------------------------------------------------------------------------------------------------
 
-async function tryMonitor(d: WatchDeps, m: Monitor, tools: Map<string, Tool[]>): Promise<string> {
-  if (!windowed(m.args)) return `${m.id}: its arguments carry no time window ({{start}}, {{end}}, {{minutes}}, ...)`;
-  let list = tools.get(m.server);
+type Tried = { failed: string } | { asks: string } | { ok: true };
+
+async function toolOf(
+  d: WatchDeps,
+  server: string,
+  tool: string,
+  tools: Map<string, Tool[]>,
+): Promise<Tool | undefined> {
+  let list = tools.get(server);
   if (!list) {
-    list = await d.mcp.tools(m.server);
-    tools.set(m.server, list);
+    list = await d.mcp.tools(server);
+    tools.set(server, list);
   }
-  const tool = list.find((t) => t.name === m.tool);
-  if (!tool) return `${m.id}: ${m.server} has no tool ${m.tool}`;
+  return list.find((t) => t.name === tool);
+}
+
+// One monitor checked: its window, its claim, its tool and arguments, whether code may call the tool, then a dry run.
+async function tryMonitor(d: WatchDeps, m: Monitor, claims: Set<string>, tools: Map<string, Tool[]>): Promise<Tried> {
+  if (!windowed(m.args))
+    return { failed: `${m.id}: its arguments carry no time window ({{start}}, {{end}}, {{minutes}}, ...)` };
+  if (m.claim && !claims.has(m.claim)) return { failed: `${m.id}: it names no claim of this watch (${m.claim})` };
+  const compared = m.claim ? m.role === 'measure' : m.rule?.type !== 'absolute';
+  if (compared && !absolute(m.args))
+    return {
+      failed: `${m.id}: it is compared with the usual, so its window must be {{start}}/{{end}} (code reads the same hours a day and a week before)`,
+    };
+  const tool = await toolOf(d, m.server, m.tool, tools);
+  if (!tool) return { failed: `${m.id}: ${m.server} has no tool ${m.tool}` };
   const fit = argsFit(tool, m.args);
-  if (fit) return `${m.id}: ${fit}`;
+  if (fit) return { failed: `${m.id}: ${fit}` };
+  const trust = trustOf(tool, store.approvedTool(d.ctx, m.server, m.tool));
+  if (trust === 'refused')
+    return { failed: `${m.id}: ${m.server} marks ${m.tool} as one that changes things; use a read-only tool` };
+  if (trust === 'asks') return { asks: toolKey(m.server, m.tool) };
   const now = d.ctx.now();
   try {
     readAnswer(
@@ -324,45 +408,71 @@ async function tryMonitor(d: WatchDeps, m: Monitor, tools: Map<string, Tool[]>):
       m.read,
     );
   } catch (error) {
-    if (error instanceof ReadError) return `${m.id}: ${error.message}`;
+    if (error instanceof ReadError) return { failed: `${m.id}: ${error.message}` };
     throw error;
   }
-  return '';
+  return { ok: true };
+}
+
+// A connected tool as the release signal: may code call it? '' yes, 'asks' not before the owner approves, else why not.
+async function signalTrust(d: WatchDeps, config: RepoConfig | null, tools: Map<string, Tool[]>): Promise<string> {
+  const s = config?.release;
+  if (s?.kind !== 'mcp') return '';
+  const tool = await toolOf(d, s.server, s.tool, tools).catch(() => undefined);
+  if (!tool) return `the release signal: ${s.server} has no tool ${s.tool}`;
+  const trust = trustOf(tool, config?.confirmed === true || store.approvedTool(d.ctx, s.server, s.tool));
+  if (trust === 'refused') return `the release signal: ${s.server} marks ${s.tool} as one that changes things`;
+  return trust === 'asks' ? 'asks' : '';
 }
 
 export async function validate(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = must(d, data.watchId);
   if (w.state !== 'validating') return;
   const tools = new Map<string, Tool[]>();
+  const claims = new Set(store.claimsOf(d, w.id).map((c) => c.spec.id));
   const failures: string[] = [];
+  const asks = new Set<string>();
   let repairable = 0; // failures the chat can fix (not a connector's sign-in)
   const blocked = new Map<string, McpError>();
-  let armed = 0;
+  let usable = 0;
   for (const row of store.monitorsOf(d, w.id)) {
+    if (row.state === 'armed') {
+      usable += 1; // tried before the owner's approval was asked for
+      continue;
+    }
+    if (row.state !== 'proposed' && row.state !== 'validating') continue;
     if (row.state === 'proposed') store.moveMonitorRow(d, row, { type: 'validate' });
     const fresh = { ...row, state: 'validating' as const };
     const m = row.spec;
-    let failed = '';
+    let tried: Tried;
     const held = blocked.get(m.server);
-    if (held) failed = `${m.id}: ${held.message}`;
+    if (held) tried = { failed: `${m.id}: ${held.message}` };
     else {
       try {
-        failed = await tryMonitor(d, m, tools);
-        if (failed) repairable += 1;
+        tried = await tryMonitor(d, m, claims, tools);
+        if ('failed' in tried) repairable += 1;
       } catch (error) {
         const e = error instanceof McpError ? error : new McpError('down', why(error));
         if (e.kind !== 'down') blocked.set(m.server, e);
         else repairable += 1;
-        failed = `${m.id}: ${e.message}`;
+        tried = { failed: `${m.id}: ${e.message}` };
       }
     }
-    if (failed) {
-      store.moveMonitorRow(d, fresh, { type: 'invalid', why: failed });
-      failures.push(failed);
+    if ('failed' in tried) {
+      store.moveMonitorRow(d, fresh, { type: 'invalid', why: tried.failed });
+      failures.push(tried.failed);
+    } else if ('asks' in tried) {
+      asks.add(tried.asks); // left validating: tried once the owner approves the tool
+      usable += 1;
     } else {
       store.moveMonitorRow(d, fresh, { type: 'valid' });
-      armed += 1;
+      usable += 1;
     }
+  }
+  const signal = await signalTrust(d, w.config, tools);
+  if (signal && signal !== 'asks') {
+    failures.push(signal);
+    repairable += 1;
   }
   if (repairable && w.thread && store.snapshotOf(must(d, w.id)).can({ type: 'repair' })) {
     const file = join(folder(d, w.id), 'watch.json');
@@ -377,7 +487,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
       return;
     }
   }
-  if (!armed) {
+  if (!usable) {
     const [server, e] = [...blocked.entries()][0] ?? [];
     if (server && e?.kind === 'auth') {
       store.move(d, w.id, { type: 'signin_lost', server, detail: e.message });
@@ -392,28 +502,51 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
     await schedule(d, w.id);
     return;
   }
-  const confirm = !w.config?.confirmed;
-  if (confirm && !w.config) {
-    store.patchWatch(d, w.id, {
-      config: {
-        release: { kind: 'github-deployment', environment: 'production' },
-        hours: w.context.hours,
-        learned: '',
-        confirmed: false,
-      },
-    });
+  // a claim none of whose monitors works can't be checked
+  const working = new Set(
+    store
+      .monitorsOf(d, w.id)
+      .filter((m) => m.state !== 'disabled')
+      .map((m) => m.spec.claim),
+  );
+  for (const c of store.claimsOf(d, w.id)) {
+    if (c.state === 'proposed' && !working.has(c.spec.id))
+      store.moveClaimRow(d, c, { type: 'unobservable', why: 'its monitors didn’t work with what’s connected' });
   }
-  const state = store.move(d, w.id, { type: 'validated', confirm });
+  if (!w.config) {
+    const release = { kind: 'github-deployment' as const, environment: 'production' };
+    store.patchWatch(d, w.id, { config: { release, hours: w.context.hours, learned: '', confirmed: false } });
+  }
+  if (signal === 'asks' && w.config?.release.kind === 'mcp')
+    asks.add(toolKey(w.config.release.server, w.config.release.tool));
   const after = must(d, w.id);
-  const dropped = prompts.say.armed(after, armed, failures);
+  const confirm = !after.config?.confirmed || asks.size > 0;
+  store.patchWatch(d, w.id, { asks: [...asks].sort() });
+  const state = store.move(d, w.id, { type: 'validated', confirm });
+  const dropped = prompts.say.armed(must(d, w.id), usable, failures);
   if (dropped) store.notify(d, w.id, 'started', dropped);
-  if (state === 'needs_you' && after.config) {
-    store.notify(d, w.id, 'needs', prompts.say.confirm(after, signalWords(after.config.release)), [
-      { action: 'confirm', label: 'Use this setup', hit: '' },
+  if (state === 'needs_you') {
+    const now = must(d, w.id);
+    store.notify(d, w.id, 'needs', prompts.say.confirm(now, planOf(d, now)), [
+      { action: 'confirm', label: 'Approve', hit: '' },
       { action: 'stop', label: 'Stop watching', hit: '' },
     ]);
   }
   await afterMove(d, w.id);
+}
+
+// The watch's plan in words, for its confirm card and notice.
+export function planOf(d: store.Store, w: store.WatchRow): prompts.Plan {
+  const monitors = store.monitorsOf(d, w.id).filter((m) => m.state !== 'disabled');
+  return {
+    release: w.config ? signalWords(w.config.release) : '',
+    claims: store
+      .claimsOf(d, w.id)
+      .filter((c) => c.state !== 'not_observable')
+      .map((c) => c.spec.text),
+    regressions: monitors.filter((m) => !m.spec.claim).map((m) => m.spec.title),
+    asks: w.asks,
+  };
 }
 
 // --- release ---------------------------------------------------------------------------------------------------------
@@ -425,7 +558,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     return;
   }
   const pr = await prInfo(d.gh, w.repo, w.number);
-  if (pr.title && pr.title !== w.title) store.patchWatch(d, w.id, { title: pr.title });
+  store.patchWatch(d, w.id, { pr: stagesOf(pr), ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}) });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
@@ -434,7 +567,8 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
   await followFixes(d, w.id);
   const now = must(d, w.id);
-  if (now.context.merged && now.config) {
+  // only an approved release signal is polled: nothing runs before the owner says yes
+  if (now.context.merged && now.config?.confirmed) {
     const released = now.context.releasedAt > 0;
     const seen = await releaseSeen(
       d.gh,
@@ -446,6 +580,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     );
     if (seen.kind === 'released' && store.moveIf(d, w.id, { type: 'released', at: seen.at })) {
       store.log(d, w.id, 'agentlab', `in production: ${seen.label}`);
+      store.notify(d, w.id, 'released', prompts.say.released(must(d, w.id)));
     } else if (seen.kind === 'rolled_back' && store.moveIf(d, w.id, { type: 'rolled_back', at: seen.at })) {
       store.notify(d, w.id, 'severe', prompts.say.rolledBack(must(d, w.id), seen.label));
     } else if (seen.kind === 'redeployed') store.moveIf(d, w.id, { type: 'redeployed' });
@@ -470,20 +605,25 @@ async function followFixes(d: WatchDeps, id: string): Promise<void> {
   }
 }
 
-// After a move: a release just seen starts the baseline and the window's end.
+const baselineTaken = (d: store.Store, id: string) =>
+  store.monitorsOf(d, id).every((m) => !monitorLive(m.state) || m.baseline !== null);
+
+// After a move: a release just seen starts the baseline, and the window's end is set (or reached).
 async function afterMove(d: WatchDeps, id: string): Promise<void> {
   const w = must(d, id);
-  if (w.state === 'watching' && w.context.releasedAt && !store.monitorsOf(d, id).some((m) => m.baseline)) {
-    await d.jobs.add('watch-baseline', { watchId: id }, { id: `baseline-${id}` });
+  if (TICKING.has(w.state) && w.context.releasedAt && !baselineTaken(d, id)) {
+    await d.jobs.add('watch-baseline', { watchId: id }, { id: `baseline-${id}-${Math.round(w.context.releasedAt)}` });
   }
-  if (w.context.endsAt) {
-    const delayMs = Math.max(0, (w.context.endsAt - d.ctx.now()) * 1000);
+  if (w.context.endsAt && !watchOver(w.state)) {
+    const delayMs = (w.context.endsAt - d.ctx.now()) * 1000;
+    if (delayMs <= 0) return end(d, { watchId: id });
     await d.jobs.add('watch-end', { watchId: id }, { id: `end-${id}-${Math.round(w.context.endsAt)}`, delayMs });
   }
   await schedule(d, id);
 }
 
-// The watch's job schedulers as its state needs them: the release poll and the ticks.
+// The watch's job schedulers as its state needs them: the release poll and the ticks (once the baseline is there, and
+// not while production runs a deploy without the PR or after the window). A watch just done gets its verdict.
 export async function schedule(d: WatchDeps, id: string): Promise<void> {
   const w = must(d, id);
   const releaseKey = `release-${id}`;
@@ -494,14 +634,17 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
     for (const m of store.monitorsOf(d, id)) {
       if (m.state !== 'disabled') store.moveMonitorRow(d, m, { type: 'retire' });
     }
+    if (w.state === 'done' && !w.summary) await finish(d, id);
     return;
   }
-  const releaseEvery = w.context.merged ? (w.context.releasedAt ? 5 : 2) * 60_000 : 10 * 60_000;
-  await d.jobs.every(releaseKey, releaseEvery, 'watch-release', { watchId: id });
-  const ticking: WatchState[] = ['watching', 'hit', 'fixing'];
-  if (ticking.includes(w.state) && w.context.releasedAt) {
+  const late = w.context.windowOver; // a fix waits on the owner after the window: only GitHub is followed
+  const releaseEvery = late ? 10 : w.context.merged ? (w.context.releasedAt ? 5 : 2) : 10;
+  await d.jobs.every(releaseKey, releaseEvery * 60_000, 'watch-release', { watchId: id });
+  const ticking =
+    TICKING.has(w.state) && w.context.releasedAt && !late && !w.context.rollbackAt && baselineTaken(d, id);
+  if (ticking)
     await d.jobs.every(tickKey, tickEveryMs(w.context.releasedAt, d.ctx.now()), 'watch-tick', { watchId: id });
-  } else await d.jobs.unschedule(tickKey);
+  else await d.jobs.unschedule(tickKey);
   await scheduleSignins(d);
 }
 
@@ -523,28 +666,56 @@ async function reading(d: WatchDeps, m: Monitor, w: Window) {
   return readAnswer(await d.mcp.call(m.server, m.tool, fill(m.args, w) as Record<string, unknown>), m.read);
 }
 
+// The usual before release, hour by hour: each hour of the window, the same hour yesterday and a week earlier. A
+// monitor whose reads fail is tried again by the job (its next try); out of tries, it runs on absolute rules only.
 export async function baseline(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = must(d, data.watchId);
   const t0 = w.context.releasedAt;
-  if (!t0) return;
+  if (!t0 || watchOver(w.state)) return;
+  const hours = Math.min(BASELINE_HOURS, Math.max(1, Math.ceil((w.context.endsAt - t0) / 3600)));
+  const failed: string[] = [];
   for (const row of store.monitorsOf(d, w.id)) {
     if (!monitorLive(row.state) || row.baseline) continue;
     const m = row.spec;
-    const days: Record<string, number>[] = [];
-    try {
-      days.push((await reading(d, m, { from: t0 - 86400, to: t0 })).groups);
-      if (absolute(m.args)) days.push((await reading(d, m, { from: t0 - 8 * 86400, to: t0 - 7 * 86400 })).groups);
-    } catch (error) {
-      store.moveMonitorRow(d, row, { type: 'missed', why: `baseline: ${why(error)}` });
-      if (!days.length) continue;
+    let taken = NO_BASELINE; // a window that can't be placed in the past (feature uses and errors): nothing to compare
+    if (absolute(m.args)) {
+      try {
+        const days: Record<string, number>[][] = [];
+        for (const back of [86400, 7 * 86400]) {
+          const day: Record<string, number>[] = [];
+          for (let k = 0; k < hours; k++) {
+            const from = t0 - back + k * 3600;
+            day.push((await reading(d, m, { from, to: from + 3600 })).groups);
+          }
+          days.push(day);
+        }
+        taken = baselineOf(days);
+      } catch (error) {
+        store.moveMonitorRow(d, row, { type: 'missed', why: `baseline: ${why(error)}` });
+        failed.push(`${m.id}: ${why(error)}`);
+        continue;
+      }
     }
     d.db
       .update(watchMonitors)
-      .set({ baseline: baselineOf(days, m.read.op), lastTick: Math.max(row.lastTick, t0) })
+      .set({ baseline: taken, lastTick: Math.max(row.lastTick, t0) })
       .where(eq(watchMonitors.id, row.id))
       .run();
   }
+  if (failed.length) throw new Error(`the usual could not be read for ${failed.join('; ')}`);
+  armClaims(d, w.id);
   await schedule(d, w.id);
+}
+
+// The baseline is in: each claim still proposed starts watching, with its usual before release.
+function armClaims(d: store.Store, id: string): void {
+  const monitors = store.monitorsOf(d, id);
+  for (const c of store.claimsOf(d, id)) {
+    if (c.state !== 'proposed') continue;
+    const m = monitors.find((x) => x.spec.claim === c.spec.id && x.spec.role === 'measure');
+    const before = m?.baseline ? usualOverall(m.baseline, m.spec.read.op) : null;
+    store.moveClaimRow(d, c, { type: 'arm', before: c.spec.kind === 'feature' ? null : before });
+  }
 }
 
 function hitId(watchId: string, monitorId: string, group: string): string {
@@ -553,7 +724,7 @@ function hitId(watchId: string, monitorId: string, group: string): string {
 
 export async function tick(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = must(d, data.watchId);
-  if (!['watching', 'hit', 'fixing'].includes(w.state)) return;
+  if (!TICKING.has(w.state) || w.context.rollbackAt || w.context.windowOver) return;
   const now = d.ctx.now();
   const usable = new Map<string, SigninState>();
   const fresh: string[] = [];
@@ -563,15 +734,18 @@ export async function tick(d: WatchDeps, data: { watchId: string }): Promise<voi
     if (!usable.has(m.server)) usable.set(m.server, await checkSignin(d, m.server));
     const win = tickWindow(row.lastTick || w.context.releasedAt, now);
     const minutes = (win.to - win.from) / 60;
+    const hour = Math.floor((win.from - w.context.releasedAt) / 3600);
     const point = { id: `${row.id}/${Math.round(win.to)}`, watchId: w.id, monitorId: m.id, from: win.from, to: win.to };
-    if (!signinUsable(usable.get(m.server) ?? 'not_connected')) {
-      const missed = `${m.server} needs a sign-in`;
-      store.moveMonitorRow(d, row, { type: 'missed', why: missed });
+    const miss = (text: string) => {
+      store.moveMonitorRow(d, row, { type: 'missed', why: text });
       d.db
         .insert(watchPoints)
-        .values({ ...point, value: 0, usual: 0, verdict: 'missed', why: missed })
+        .values({ ...point, value: 0, usual: 0, verdict: 'missed', why: text })
         .onConflictDoNothing()
         .run();
+    };
+    if (!signinUsable(usable.get(m.server) ?? 'not_connected')) {
+      miss(`${m.server} needs a sign-in`);
       continue;
     }
     let got;
@@ -579,82 +753,188 @@ export async function tick(d: WatchDeps, data: { watchId: string }): Promise<voi
       got = await reading(d, m, win);
     } catch (error) {
       if (error instanceof McpError && error.kind === 'auth') await signinFailed(d, m.server, error.message);
-      store.moveMonitorRow(d, row, { type: 'missed', why: why(error) });
-      d.db
-        .insert(watchPoints)
-        .values({ ...point, value: 0, usual: 0, verdict: 'missed', why: why(error) })
-        .onConflictDoNothing()
-        .run();
+      miss(why(error));
       continue;
     }
-    const judged = judge(m.rule, m.read.op, got.groups, minutes, row.baseline);
-    const fired = judged.filter((j) => j.fired);
-    const value = judged.reduce((a, j) => (m.read.op === 'value' ? Math.max(a, j.value) : a + j.value), 0);
-    const usual = judged.reduce((a, j) => (m.read.op === 'value' ? Math.max(a, j.usual) : a + j.usual), 0);
-    d.db
-      .insert(watchPoints)
-      .values({ ...point, value, usual, verdict: fired.length ? 'fired' : 'quiet', why: '' })
-      .onConflictDoNothing()
-      .run();
-    d.db.update(watchMonitors).set({ lastTick: win.to }).where(eq(watchMonitors.id, row.id)).run();
-    store.moveMonitorRow(d, row, { type: fired.length ? 'fired' : 'quiet' });
-    for (const j of fired) {
-      const id = hitId(w.id, m.id, j.group);
-      const title = j.group || m.title;
-      const known = store.hitRow(d, id);
-      if (known) {
-        d.db
-          .update(watchHits)
-          .set({
+    const total = (vals: number[]) => (m.read.op === 'value' ? Math.max(0, ...vals) : vals.reduce((a, b) => a + b, 0));
+    const scale = m.read.op === 'value' ? 1 : minutes / 60;
+    const usualNow = row.baseline?.windows
+      ? total(Object.keys(row.baseline.usual).map((g) => usualAt(row.baseline ?? NO_BASELINE, g, hour) * scale))
+      : 0;
+    // read again for each monitor: two monitors of one claim each add to its readings
+    const claim = m.claim ? store.claimsOf(d, w.id).find((c) => c.spec.id === m.claim) : undefined;
+    let firedHere = false;
+    if (claim) {
+      if (claim.state === 'watching' || claim.state === 'confirmed' || claim.state === 'failing') {
+        const ev = {
+          type: 'read' as const,
+          role: m.role,
+          op: m.read.op,
+          groups: got.groups,
+          samples: got.samples,
+          minutes,
+          link: got.link,
+        };
+        store.moveClaimRow(d, claim, ev);
+      }
+    } else if (m.rule) {
+      for (const j of judge(m.rule, m.read.op, got.groups, minutes, row.baseline, hour).filter((x) => x.fired)) {
+        firedHere = true;
+        const id = hitId(w.id, m.id, j.group);
+        const known = store.hitRow(d, id);
+        if (known) {
+          d.db
+            .update(watchHits)
+            .set({
+              value: j.value,
+              usual: j.usual,
+              minutes,
+              total: known.total + j.value,
+              last: now,
+              severe: known.severe || j.severe,
+            })
+            .where(eq(watchHits.id, id))
+            .run();
+          continue;
+        }
+        const added = d.db
+          .insert(watchHits)
+          .values({
+            id,
+            watchId: w.id,
+            monitorId: m.id,
+            isNew: j.isNew,
+            group: j.group,
+            title: j.group || m.title,
             value: j.value,
             usual: j.usual,
             minutes,
-            total: known.total + j.value,
+            total: j.value,
+            severe: j.severe,
+            link: got.link,
+            evidence: got.rows,
+            first: now,
             last: now,
-            severe: known.severe || j.severe,
           })
-          .where(eq(watchHits.id, id))
+          .onConflictDoNothing()
           .run();
-        continue;
+        if (added.changes) fresh.push(id); // a check run alongside the scheduled one may have added it first
       }
-      d.db
-        .insert(watchHits)
-        .values({
-          id,
-          watchId: w.id,
-          monitorId: m.id,
-          group: j.group,
-          title,
-          value: j.value,
-          usual: j.usual,
-          minutes,
-          total: j.value,
-          severe: j.severe,
-          link: got.link,
-          evidence: got.rows,
-          first: now,
-          last: now,
-        })
-        .run();
-      fresh.push(id);
     }
+    d.db
+      .insert(watchPoints)
+      .values({
+        ...point,
+        value: total(Object.values(got.groups)),
+        usual: usualNow,
+        samples: got.samples,
+        verdict: firedHere ? 'fired' : 'quiet',
+        why: '',
+      })
+      .onConflictDoNothing()
+      .run();
+    d.db.update(watchMonitors).set({ lastTick: win.to }).where(eq(watchMonitors.id, row.id)).run();
+    store.moveMonitorRow(d, row, { type: firedHere ? 'fired' : 'quiet' });
   }
+  fresh.push(...judgeClaims(d, w.id, false));
   for (const id of fresh) await fired(d, w.id, id);
   await schedule(d, w.id);
 }
 
-// A new signature: a severe one is told at once; the first wakes the model while wakes are left, the others are
-// reported with no model.
+// Each claim's readings so far decided (`over`: the window ended); the hits of claims that just failed.
+function judgeClaims(d: store.Store, watchId: string, over: boolean): string[] {
+  const failed: string[] = [];
+  const monitors = store.monitorsOf(d, watchId);
+  for (const c of store.claimsOf(d, watchId)) {
+    const event = decide(c.spec, c.state, c.context, over);
+    if (!event) continue;
+    store.moveClaimRow(d, c, event);
+    const w = must(d, watchId);
+    if (event.type === 'confirm')
+      store.notify(d, watchId, 'claim', prompts.say.confirmed(w, c.spec.text, event.detail));
+    if (event.type !== 'fail' || over) continue;
+    const m =
+      monitors.find((x) => x.spec.claim === c.spec.id && x.spec.role === 'errors') ??
+      monitors.find((x) => x.spec.claim === c.spec.id);
+    const id = `${watchId}/claim/${c.spec.id}`;
+    const added = d.db
+      .insert(watchHits)
+      .values({
+        id,
+        watchId,
+        monitorId: m?.spec.id ?? '',
+        claim: c.spec.id,
+        isNew: c.spec.kind === 'feature',
+        group: '',
+        title: `${c.spec.text}: ${event.detail}`,
+        value: 0,
+        usual: 0,
+        minutes: 0,
+        total: 0,
+        severe: false,
+        link: c.context.link,
+        first: d.ctx.now(),
+        last: d.ctx.now(),
+      })
+      .onConflictDoNothing()
+      .run();
+    if (added.changes) failed.push(id);
+  }
+  return failed;
+}
+
+// What a chat app may show of a hit: the monitor's own title (or the claim's words), counts against the usual, and a
+// link only when it is https on the connector's or GitHub's site; never the raw group a log answered.
+function chatHit(d: store.Store, hit: store.HitRow): prompts.ChatHit {
+  const m = store.monitorsOf(d, hit.watchId).find((x) => x.spec.id === hit.monitorId)?.spec;
+  const claim = hit.claim ? store.claimsOf(d, hit.watchId).find((c) => c.spec.id === hit.claim)?.spec : undefined;
+  return {
+    title: claim ? `${claim.text} isn’t working` : (m?.title ?? 'A monitor'),
+    value: hit.value,
+    usual: hit.usual,
+    minutes: hit.minutes,
+    isNew: hit.isNew,
+    counted: !claim,
+    link: m ? safeLink(d.ctx, m.server, hit.link) : '',
+  };
+}
+
+// The site a host belongs to: its second-to-last label ("sentry" for mcp.sentry.dev and sentry.io).
+const site = (host: string) => host.split('.').at(-2) ?? host;
+
+export function safeLink(ctx: Ctx, server: string, link: string): string {
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'https:') return '';
+  const connector = connectors.load(ctx)[server]?.url;
+  let own = '';
+  try {
+    own = connector ? site(new URL(connector).hostname) : '';
+  } catch {
+    own = '';
+  }
+  const at = site(url.hostname);
+  return at === 'github' || (own !== '' && at === own) ? url.toString() : '';
+}
+
+// A new signature, or a claim that failed: a severe one is told at once; the first wakes the model while wakes are left,
+// the others are reported with no model (and so is one that fired while the watch was held on the owner).
 async function fired(d: WatchDeps, watchId: string, id: string): Promise<void> {
   const hit = store.hitRow(d, id);
   if (!hit) return;
   const w = must(d, watchId);
-  if (hit.severe) store.notify(d, watchId, 'severe', prompts.say.severe(w, hit));
-  const state = store.move(d, watchId, { type: 'hit' });
+  const said = chatHit(d, hit);
+  if (hit.severe) store.notify(d, watchId, 'severe', prompts.say.severe(w, said));
+  else if (hit.claim) store.notify(d, watchId, 'claim', prompts.say.reported(w, said)); // a claim failing is always said
+  const state = store.moveIf(d, watchId, { type: 'hit' });
   if (state === 'hit' && w.state === 'watching') {
     store.startFix(d, id);
     await d.jobs.add('watch-wake', { watchId, hitId: id }, { id: `wake-${safeId(id)}` });
-  } else if (!hit.severe) store.notify(d, watchId, 'hit', prompts.say.reported(w, hit));
+  } else if (!hit.severe && !hit.claim) store.notify(d, watchId, 'hit', prompts.say.reported(w, said));
 }
 
 // --- a wake: triage, then the fix ------------------------------------------------------------------------------------
@@ -676,24 +956,18 @@ export async function wake(
     mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
     rmSync(file, { force: true });
     const monitor = store.monitorsOf(d, w.id).find((m) => m.spec.id === hit.monitorId)?.spec;
+    const claim = hit.claim ? store.claimsOf(d, w.id).find((c) => c.spec.id === hit.claim) : undefined;
     const prompt = prompts.wakePrompt({
       watch: w,
       hit,
+      claim: claim ? { text: claim.spec.text, detail: claim.context.detail } : null,
       monitorWhy: monitor?.why ?? '',
       tool: monitor ? `${monitor.server} ${monitor.tool}` : '',
       handover: file,
     });
-    if (!thread || !(await d.chats.send(thread, prompt))) {
-      const started = await d.chats.start(
-        await projectOf(d, w.repo),
-        `Watch #${w.number}: ${w.title}`,
-        prompt,
-        'standard',
-      );
-      if ('error' in started) throw new Error(`Could not wake the watch's chat: ${started.error}`);
-      thread = started.thread;
-      store.patchWatch(d, w.id, { thread });
-    }
+    const told = await tell(d, w, prompt);
+    if ('error' in told) throw new Error(`Could not wake the watch's chat: ${told.error}`);
+    thread = told.thread;
     since = d.ctx.now();
     await checkpoint({ sent: true, since });
   }
@@ -706,12 +980,7 @@ export async function wake(
   });
   const parsed = Triage.safeParse(got);
   if (!parsed.success) {
-    store.moveFixRow(d, hit.id, {
-      type: 'failed',
-      why: got === 'late' ? 'triage ran past 10 minutes' : 'no triage handed over',
-    });
-    store.moveIf(d, w.id, { type: 'triaged', verdict: 'noise' });
-    store.notify(d, w.id, 'hit', prompts.say.reported(w, hit));
+    triageFailed(d, w.id, hit.id, got === 'late' ? 'triage ran past 10 minutes' : 'no triage handed over');
     await schedule(d, w.id);
     return;
   }
@@ -719,29 +988,69 @@ export async function wake(
   store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
   const state = store.move(d, w.id, { type: 'triaged', verdict: t.verdict });
   const monitor = store.monitorsOf(d, w.id).find((m) => m.spec.id === hit.monitorId);
-  if (t.verdict === 'noise' && monitor) {
+  const said = chatHit(d, hit);
+  if (t.verdict === 'noise' && monitor && !hit.claim) {
     if (t.tune?.mute) store.moveMonitorRow(d, monitor, { type: 'noise', why: t.summary });
-    else if (t.tune?.factor && monitor.spec.rule.type === 'ratio') {
+    else if (t.tune?.factor && monitor.spec.rule?.type === 'ratio') {
       const spec = { ...monitor.spec, rule: { ...monitor.spec.rule, factor: t.tune.factor } };
       d.db.update(watchMonitors).set({ spec }).where(eq(watchMonitors.id, monitor.id)).run();
     }
     store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
   } else if (t.verdict === 'not_ours') {
-    store.notify(d, w.id, 'hit', prompts.say.notOurs(w, hit, t.summary));
+    store.notify(d, w.id, 'hit', prompts.say.notOurs(w, said, t.summary));
   } else if (state === 'fixing') {
-    store.notify(d, w.id, 'hit', prompts.say.ours(w, hit));
+    store.notify(d, w.id, 'hit', prompts.say.ours(w, said));
     await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
   } else {
     store.moveFixRow(d, hit.id, { type: 'failed', why: `one fix per watch (${LIMITS.fixes}): reported only` });
-    store.notify(d, w.id, 'hit', prompts.say.reported(w, hit));
+    store.notify(d, w.id, 'hit', prompts.say.reported(w, said));
   }
   await schedule(d, w.id);
 }
 
-function fixFailed(d: WatchDeps, w: store.WatchRow, hitId: string, detail: string): void {
-  store.moveFixRow(d, hitId, { type: 'failed', why: detail });
+// A triage that did not come back: reported with no model, and the watch goes on.
+function triageFailed(d: store.Store, watchId: string, hitId: string, detail: string): void {
+  const hit = store.hitRow(d, hitId);
+  if (hit?.fixState === 'triage') store.moveFixRow(d, hitId, { type: 'failed', why: detail });
+  store.moveIf(d, watchId, { type: 'triaged', verdict: 'noise' });
+  if (hit) store.notify(d, watchId, 'hit', prompts.say.reported(must(d, watchId), chatHit(d, hit)));
+}
+
+function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: string): void {
+  const hit = store.hitRow(d, hitId);
+  if (hit?.fixState && !['merged', 'dismissed', 'declined', 'failed'].includes(hit.fixState))
+    store.moveFixRow(d, hitId, { type: 'failed', why: detail });
   store.moveIf(d, w.id, { type: 'fix_over' });
-  store.notify(d, w.id, 'fix', `Couldn't draft a fix for #${w.number}: ${detail}`);
+  store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, detail));
+}
+
+// The owner's GitHub login, as the agent's own sign-in shows it.
+const logins = new WeakMap<Gh, string>();
+async function ownerLogin(gh: Gh): Promise<string> {
+  const known = logins.get(gh);
+  if (known) return known;
+  const r = await gh(['api', 'user', '--jq', '.login']);
+  const login = r.code ? '' : r.out.trim();
+  if (login) logins.set(gh, login);
+  return login;
+}
+
+// The fix PR the chat handed over is the one it was asked for: in the watched repository, the owner's, opened since the
+// fix started, still a draft; '' when it is, else why not (a hand-over can name any PR).
+export async function fixRefused(
+  d: WatchDeps,
+  w: store.WatchRow,
+  pr: { repo: string; number: number },
+  since: number,
+): Promise<{ why: string } | { head: string }> {
+  if (pr.repo !== w.repo) return { why: `the fix is in ${pr.repo}, not ${w.repo}` };
+  const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
+  if (!info) return { why: `GitHub did not show ${pr.repo}#${pr.number}` };
+  const login = await ownerLogin(d.gh);
+  if (!login || info.author !== login) return { why: `#${pr.number} is not the owner’s PR` };
+  if (info.openedAt < since - 60) return { why: `#${pr.number} was opened before the fix started` };
+  if (!info.draft) return { why: `#${pr.number} is not a draft` };
+  return { head: info.head };
 }
 
 export async function fix(
@@ -780,7 +1089,12 @@ export async function fix(
       fixFailed(d, w, hit.id, got === 'late' ? 'the fix ran past 45 minutes' : 'no fix PR handed over');
       return;
     }
-    store.moveFixRow(d, hit.id, { type: 'pr_opened', pr: parsed.data.pr });
+    const checked = await fixRefused(d, w, parsed.data.pr, since);
+    if ('why' in checked) {
+      fixFailed(d, w, hit.id, `the hand-over named a PR it may not use: ${checked.why}`);
+      return;
+    }
+    store.moveFixRow(d, hit.id, { type: 'pr_opened', pr: parsed.data.pr, sha: checked.head });
     store.log(d, w.id, 'the agent', `opened the fix ${parsed.data.pr.url}`);
     hit = store.hitRow(d, hit.id);
   }
@@ -804,7 +1118,7 @@ export async function fix(
       { action: 'merge', label: 'Merge', hit: hit.id },
       { action: 'decline', label: 'Not now', hit: hit.id },
     ];
-    store.notify(d, w.id, 'fix', prompts.say.fixReady(must(d, w.id), hit, c.pr?.url ?? '', words), buttons);
+    store.notify(d, w.id, 'fix', prompts.say.fixReady(must(d, w.id), chatHit(d, hit), c.pr?.url ?? '', words), buttons);
   }
 }
 
@@ -854,19 +1168,20 @@ async function companionReview(
   }
 }
 
-// The owner's Merge: as the owner, through this agent's own GitHub sign-in.
+// The owner's Merge, 6 s after their tap (an Undo takes it back): as the owner, through this agent's own GitHub sign-in,
+// and only the commit that was reviewed.
 export async function merge(d: WatchDeps, data: { watchId: string; hitId: string }): Promise<void> {
   const hit = store.hitRow(d, data.hitId);
   const pr = hit?.fixContext?.pr;
   if (hit?.fixState !== 'merging' || !pr) return;
-  const r = await d.gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash']);
+  const sha = hit.fixContext?.sha ?? '';
   const w = must(d, data.watchId);
+  const r = await d
+    .gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash', ...(sha ? ['--match-head-commit', sha] : [])])
+    .catch((error: unknown) => ({ code: 1, out: why(error) }));
   if (r.code) {
-    store.moveFixRow(d, hit.id, { type: 'merge_failed', why: r.out.slice(0, 300) || 'GitHub refused it' });
-    store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, r.out || 'GitHub refused it'), [
-      { action: 'merge', label: 'Try again', hit: hit.id },
-      { action: 'decline', label: 'Not now', hit: hit.id },
-    ]);
+    const said = /head|match/i.test(r.out) ? 'it changed since it was reviewed' : r.out || 'GitHub refused it';
+    mergeFailed(d, w, hit.id, said);
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'merged' });
@@ -875,41 +1190,180 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
   await schedule(d, w.id);
 }
 
-// --- the end ---------------------------------------------------------------------------------------------------------
-
-export function summaryOf(d: store.Store, w: store.WatchRow): string {
-  const monitors = store.monitorsOf(d, w.id).filter((m) => m.context.disabled !== 'invalid');
-  const checks = new Set(
-    d.db
-      .select({ to: watchPoints.to })
-      .from(watchPoints)
-      .where(eq(watchPoints.watchId, w.id))
-      .all()
-      .map((p) => p.to),
-  ).size;
-  const hits = store.hitsOf(d, w.id);
-  const hours = w.context.releasedAt ? Math.round(((w.context.endsAt - w.context.releasedAt) / 3600) * 10) / 10 : 0;
-  const head = `#${w.number} ran ${hits.length ? '' : 'clean '}for ${hours} h in production (${monitors.length} monitors, ${checks} checks, ${hits.length} hit${hits.length === 1 ? '' : 's'})`;
-  if (!hits.length) return `${head}.`;
-  const outcome = (h: store.HitRow): string => {
-    const c = h.fixContext;
-    if (h.fixState === 'merged') return `fixed by ${c?.pr?.url ?? 'its PR'}`;
-    if (h.fixState === 'waiting_owner') return `fix waiting for you: ${c?.pr?.url ?? ''}`;
-    if (c?.verdict === 'not_ours') return 'not this PR';
-    if (c?.verdict === 'noise') return 'noise';
-    return 'reported';
-  };
-  return `${head}: ${hits.map((h) => `${h.title} (${outcome(h)})`).join('; ')}.`;
+function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: string): void {
+  if (store.hitRow(d, hitId)?.fixState !== 'merging') return;
+  store.moveFixRow(d, hitId, { type: 'merge_failed', why: said.slice(0, 300) });
+  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, said), [
+    { action: 'merge', label: 'Try again', hit: hitId },
+    { action: 'decline', label: 'Not now', hit: hitId },
+  ]);
 }
+
+// --- the end ---------------------------------------------------------------------------------------------------------
 
 export async function end(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = store.watchRow(d, data.watchId);
   if (!w) return;
-  const state = store.moveIf(d, w.id, { type: 'window_over', at: d.ctx.now() });
-  if (state === 'done') {
-    const summary = summaryOf(d, must(d, w.id));
-    store.patchWatch(d, w.id, { summary });
-    store.notify(d, w.id, 'summary', summary);
+  store.moveIf(d, w.id, { type: 'window_over', at: d.ctx.now() });
+  await schedule(d, w.id);
+}
+
+// The verdict of a watch just done: each claim decided, the summary told, and a look into each claim that failed or
+// wasn't confirmed (the model, in the watch's chat).
+async function finish(d: WatchDeps, id: string): Promise<void> {
+  judgeClaims(d, id, true);
+  const w = must(d, id);
+  const summary = summaryOf(d, w);
+  store.patchWatch(d, id, { summary });
+  store.notify(d, id, 'summary', summary);
+  const looks = store
+    .claimsOf(d, id)
+    .filter(
+      (c) =>
+        c.state === 'not_confirmed' ||
+        (c.state === 'failing' && !store.hitRow(d, `${id}/claim/${c.spec.id}`)?.fixState),
+    )
+    .slice(0, LIMITS.wakes);
+  for (const c of looks)
+    await d.jobs.add('watch-investigate', { watchId: id, claimId: c.id }, { id: `look-${safeId(c.id)}` });
+}
+
+export function verdictFor(d: store.Store, w: store.WatchRow) {
+  return verdictOf(
+    store.claimsOf(d, w.id).map((c) => c.state),
+    brokeBy(store.hitsOf(d, w.id)),
+  );
+}
+
+export function summaryOf(d: store.Store, w: store.WatchRow): string {
+  const hours = w.context.releasedAt ? Math.round(((w.context.endsAt - w.context.releasedAt) / 3600) * 10) / 10 : 0;
+  const claims = store.claimsOf(d, w.id).map((c) => ({ text: c.spec.text, state: c.state, detail: c.context.detail }));
+  const broke = store
+    .hitsOf(d, w.id)
+    .filter((h) => !h.claim)
+    .map((h) => {
+      const c = h.fixContext;
+      const outcome =
+        h.fixState === 'merged'
+          ? `fixed by ${c?.pr?.url ?? 'its PR'}`
+          : h.fixState === 'waiting_owner'
+            ? `fix waiting for you: ${c?.pr?.url ?? ''}`
+            : c?.verdict === 'not_ours'
+              ? 'not this PR'
+              : c?.verdict === 'noise'
+                ? 'noise'
+                : 'reported';
+      const m = store.monitorsOf(d, w.id).find((x) => x.spec.id === h.monitorId);
+      return { title: m?.spec.title ?? 'a monitor', outcome, isNew: h.isNew };
+    });
+  return prompts.summaryText({ number: w.number, hours, verdict: verdictFor(d, w), claims, broke });
+}
+
+// A claim that failed or wasn't confirmed, looked into by the model in the watch's chat: why, and a follow-up when
+// there's a clear one. Its report is kept on the claim and told.
+export async function investigate(
+  d: WatchDeps,
+  data: { watchId: string; claimId: string; sent?: boolean; reminded?: boolean; since?: number },
+  checkpoint: Checkpoint,
+): Promise<void> {
+  const w = must(d, data.watchId);
+  const claim = store.claimsOf(d, w.id).find((c) => c.id === data.claimId);
+  if (!claim || claim.context.report || (claim.state !== 'not_confirmed' && claim.state !== 'failing')) return;
+  const file = join(folder(d, w.id), `look-${Bun.hash(claim.id).toString(36)}.json`);
+  let thread = w.thread;
+  let since = data.since ?? d.ctx.now();
+  if (!data.sent) {
+    const held = await d.pausedUntil();
+    if (held && held > d.ctx.now()) throw new Later(held * 1000);
+    mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
+    rmSync(file, { force: true });
+    const monitors = store
+      .monitorsOf(d, w.id)
+      .filter((m) => m.spec.claim === claim.spec.id)
+      .map((m) => `${m.spec.server} ${m.spec.tool}`);
+    const told = await tell(
+      d,
+      w,
+      prompts.investigatePrompt({
+        watch: w,
+        claim: claim.spec,
+        state: claim.state,
+        detail: claim.context.detail,
+        tools: monitors,
+        handover: file,
+      }),
+    );
+    if ('error' in told) throw new Error(`Could not open the watch's chat: ${told.error}`);
+    thread = told.thread;
+    since = d.ctx.now();
+    await checkpoint({ sent: true, since });
+  }
+  const got = await awaitFile(d, thread, file, {
+    since,
+    capS: CAPS.wakeS,
+    reminded: Boolean(data.reminded),
+    checkpoint,
+    what: 'what you found',
+  });
+  const parsed = Investigation.safeParse(got);
+  const text = parsed.success
+    ? `${parsed.data.summary}${parsed.data.follow_up ? `\nFollow-up: ${parsed.data.follow_up}` : ''}`
+    : 'The look into it did not come back.';
+  const now = store.claimsOf(d, w.id).find((c) => c.id === claim.id);
+  if (now) store.moveClaimRow(d, now, { type: 'report', text });
+  if (parsed.success) store.notify(d, w.id, 'claim', prompts.say.looked(w, claim.spec.text, parsed.data.summary));
+}
+
+// --- a job out of tries ------------------------------------------------------------------------------------------------
+
+// A step whose job ran out of tries is told to its machine, so nothing waits on it for ever.
+export async function jobFailed(
+  d: WatchDeps,
+  name: string,
+  data: Record<string, unknown>,
+  error: string,
+): Promise<void> {
+  const watchId = typeof data['watchId'] === 'string' ? data['watchId'] : '';
+  const w = watchId ? store.watchRow(d, watchId) : undefined;
+  if (!w) return;
+  const hitId = typeof data['hitId'] === 'string' ? data['hitId'] : '';
+  const detail = error.slice(0, 300);
+  switch (name) {
+    case 'watch-wake':
+      triageFailed(d, w.id, hitId, `triage failed: ${detail}`);
+      break;
+    case 'watch-fix':
+      fixFailed(d, w, hitId, detail);
+      break;
+    case 'watch-merge':
+      mergeFailed(d, w, hitId, detail);
+      break;
+    case 'watch-explore':
+    case 'watch-validate':
+      if (store.moveIf(d, w.id, { type: 'failed', detail }))
+        store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), detail));
+      break;
+    case 'watch-baseline':
+      // no usual could be read: the rest runs on absolute rules and claims without a before
+      for (const m of store.monitorsOf(d, w.id)) {
+        if (monitorLive(m.state) && !m.baseline)
+          d.db
+            .update(watchMonitors)
+            .set({ baseline: NO_BASELINE, lastTick: Math.max(m.lastTick, w.context.releasedAt) })
+            .where(eq(watchMonitors.id, m.id))
+            .run();
+      }
+      armClaims(d, w.id);
+      break;
+    case 'watch-investigate': {
+      const claimId = typeof data['claimId'] === 'string' ? data['claimId'] : '';
+      const c = store.claimsOf(d, w.id).find((x) => x.id === claimId);
+      if (c && !c.context.report)
+        store.moveClaimRow(d, c, { type: 'report', text: `Couldn’t look into it: ${detail}` });
+      return;
+    }
+    default:
+      return;
   }
   await schedule(d, w.id);
 }
@@ -950,24 +1404,39 @@ async function signinFailed(d: WatchDeps, server: string, detail: string): Promi
   await spreadSignin(d, server, 'needs_signin', detail);
 }
 
-// The connector's sign-in looked at, renewed through mcp-remote when it nears expiry; its state.
+// Whether the connector answers now (a token connector's only sign-in check: it has no expiry).
+async function answers(d: WatchDeps, server: string): Promise<boolean> {
+  try {
+    await d.mcp.tools(server);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The connector's sign-in looked at, renewed through mcp-remote when it nears expiry; its state. Two checks of one
+// connector can run at once: a move its machine no longer takes is skipped, never thrown.
 export async function checkSignin(d: WatchDeps, server: string): Promise<SigninState> {
   const before = store.signinOf(d, server).value;
   const spec = specOf(d.ctx, server);
   const connected = spec !== undefined && spec !== 'not_signed_in';
   const now = d.ctx.now();
   let state = before;
-  const go = (e: Parameters<typeof store.moveSigninRow>[2]) => {
+  const go = (e: Parameters<typeof store.moveSigninRow>[2]): boolean => {
+    if (!store.signinOf(d, server).can(e)) return false;
     state = store.moveSigninRow(d, server, e);
+    return true;
   };
   if (!connected) {
     if (before !== 'not_connected') go({ type: 'disconnected' });
   } else {
     const exp = expiryOf(d.ctx, server);
+    const updated = store.signinRows(d).find((r) => r.server === server)?.updated ?? now;
     if (before === 'not_connected') go({ type: 'connected', expiresAt: exp });
-    else if (before === 'needs_signin' && exp > now) go({ type: 'signed_in', expiresAt: exp });
-    if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_S) {
-      go({ type: 'due' });
+    else if (before === 'needs_signin' && (exp > now || (exp === 0 && (await answers(d, server)))))
+      go({ type: 'signed_in', expiresAt: exp });
+    else if (before === 'refreshing' && now - updated > REFRESH_STUCK_S) go({ type: 'lapsed' });
+    if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_S && go({ type: 'due' })) {
       try {
         await d.mcp.tools(server); // mcp-remote renews the token under its lease on the way
         go({ type: 'refreshed', expiresAt: expiryOf(d.ctx, server) });
@@ -996,6 +1465,8 @@ async function retryStep(d: WatchDeps, id: string): Promise<void> {
   await afterMove(d, id);
 }
 
+const mergeJob = (hitId: string) => `merge-${safeId(hitId)}`;
+
 export async function act(d: WatchDeps, input: ActInput): Promise<string> {
   const w = store.watchRow(d, input.id);
   if (!w) throw refuse(404, 'No such watch.');
@@ -1023,24 +1494,24 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       return `Watching #${w.number} ${input.hours} h longer.`;
     }
     case 'check': {
-      if (!['watching', 'hit', 'fixing'].includes(w.state)) refused('It checks once it is in production.');
+      if (!TICKING.has(w.state) || !baselineTaken(d, w.id)) refused('It checks once it is in production.');
       await d.jobs.add('watch-tick', { watchId: w.id }, { id: `check-${w.id}-${Date.now()}` });
       store.log(d, w.id, by, 'asked for a check now');
       return 'Checking now.';
     }
     case 'confirm': {
-      if (!w.config || !store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to confirm.');
-      const config: RepoConfig = { ...(w.config as RepoConfig), confirmed: true };
-      store.saveRepo(d.ctx, w.repo, config);
-      store.patchWatch(d, w.id, { config });
-      store.log(d, w.id, by, `confirmed ${w.repo}'s setup`);
-      await afterMove(d, w.id);
-      return `Saved ${w.repo}'s setup.`;
+      const config = w.config;
+      if (!config || !store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
+      store.remember(d.ctx, w.repo, config as RepoConfig, w.asks);
+      store.patchWatch(d, w.id, { config: { ...(config as RepoConfig), confirmed: true }, asks: [] });
+      store.log(d, w.id, by, `approved watching #${w.number}`);
+      await retryStep(d, w.id);
+      return `Watching #${w.number} to production.`;
     }
     case 'answer': {
       store.patchWatch(d, w.id, { answer: input.text });
       if (!store.moveIf(d, w.id, { type: 'answered' })) refused('It is not waiting for that.');
-      store.log(d, w.id, by, 'said how they check production');
+      store.log(d, w.id, by, 'said what to change');
       await retryStep(d, w.id);
       return 'Thanks: mapping it again with that.';
     }
@@ -1066,28 +1537,34 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       return input.action === 'mute' ? `Muted ${row.spec.title}.` : `${row.spec.title} is back on.`;
     }
     case 'merge':
+    case 'undo':
     case 'decline': {
       const hit = store.hitRow(d, input.hit);
       if (hit?.watchId !== w.id || !hit.fixState) throw refuse(404, 'No such fix.');
+      const event =
+        input.action === 'merge'
+          ? { type: 'merge' as const, by }
+          : input.action === 'undo'
+            ? { type: 'undo' as const }
+            : { type: 'decline' as const, by };
       try {
-        store.moveFixRow(d, hit.id, input.action === 'merge' ? { type: 'merge', by } : { type: 'decline', by });
+        store.moveFixRow(d, hit.id, event);
       } catch {
-        refused('That fix is not waiting for you any more.');
+        refused(input.action === 'undo' ? 'Too late: it is merging.' : 'That fix is not waiting for you any more.');
       }
-      store.log(
-        d,
-        w.id,
-        by,
-        `${input.action === 'merge' ? 'merged' : 'declined'} ${hit.fixContext?.pr?.url ?? 'the fix'}`,
-      );
+      const url = hit.fixContext?.pr?.url ?? 'the fix';
       if (input.action === 'merge') {
-        await d.jobs.add(
-          'watch-merge',
-          { watchId: w.id, hitId: hit.id },
-          { id: `merge-${safeId(hit.id)}-${Date.now()}` },
-        );
-        return 'Merging.';
+        store.log(d, w.id, by, `merged ${url}`);
+        await d.jobs.cancel(mergeJob(hit.id));
+        await d.jobs.add('watch-merge', { watchId: w.id, hitId: hit.id }, { id: mergeJob(hit.id), delayMs: UNDO_MS });
+        return `Merging #${hit.fixContext?.pr?.number ?? ''} in 6 s.`;
       }
+      if (input.action === 'undo') {
+        await d.jobs.cancel(mergeJob(hit.id));
+        store.log(d, w.id, by, `took back the merge of ${url}`);
+        return 'Undone: nothing was merged.';
+      }
+      store.log(d, w.id, by, `declined ${url}`);
       store.moveIf(d, w.id, { type: 'fix_over' });
       await schedule(d, w.id);
       return 'Left it unmerged.';

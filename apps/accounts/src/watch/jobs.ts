@@ -78,7 +78,14 @@ export const merge = defineJob({
   name: 'watch-merge',
   schema: HitStep.pick({ watchId: true, hitId: true }),
   title: (d) => `Merge the fix for ${short(d.watchId)}`,
-  options: { ...opts, attempts: 1 },
+  options: { ...opts, attempts: 1, removeOnComplete: true, removeOnFail: { age: 86400 } }, // its id comes back on a re-merge
+});
+export const investigate = defineJob({
+  queue: WATCH,
+  name: 'watch-investigate',
+  schema: Step.extend({ claimId: z.string().min(1) }),
+  title: (d) => `Look into a claim of ${short(d.watchId)} production didn't confirm`,
+  options: { ...opts, attempts: 2 },
 });
 export const end = defineJob({
   queue: WATCH,
@@ -95,7 +102,19 @@ export const signin = defineJob({
   options: { ...opts, removeOnComplete: true },
 });
 
-export const WATCH_DEFS: JobDef[] = [explore, validate, release, baseline, tick, wake, fix, merge, end, signin];
+export const WATCH_DEFS: JobDef[] = [
+  explore,
+  validate,
+  release,
+  baseline,
+  tick,
+  wake,
+  fix,
+  merge,
+  end,
+  investigate,
+  signin,
+];
 const BY_NAME = new Map<string, JobDef>(WATCH_DEFS.map((def) => [def.name, def]));
 
 // The queue behind the engine's steps.
@@ -108,6 +127,10 @@ export function bullJobs(queue: Queue): engine.WatchJobs {
         ...(o.id ? { jobId: o.id } : {}),
         ...(o.delayMs ? { delay: o.delayMs } : {}),
       });
+    },
+    cancel: async (id) => {
+      const job = await queue.getJob(id);
+      if (job && (await job.isDelayed())) await job.remove();
     },
     every: async (key, everyMs, name, data) => {
       const def = BY_NAME.get(name);
@@ -174,16 +197,26 @@ export function watchWorker(ctx: Ctx, d: engine.WatchDeps, connection: Connectio
       ),
       handle(merge, (data) => engine.merge(d, data)),
       handle(end, (data) => engine.end(d, data)),
+      handle(
+        investigate,
+        step((data, job) => engine.investigate(d, data, checkpointOf(job))),
+      ),
       handle(signin, (data) => engine.signin(d, data)),
     ],
     connection,
-    { concurrency: 8 },
+    // a watch runs one chat step at a time (exploring, triaging, fixing, looking into a claim), so ticks always have 3
+    { concurrency: engine.MAX_ACTIVE + 3 },
   );
   worker.on('failed', (job, error) => {
     ctx.log.warn(
       `watch job ${job?.name ?? '?'} ${job?.id ?? ''} failed (try ${job?.attemptsMade ?? 0}):`,
       error.message,
     );
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      void engine.jobFailed(d, job.name, job.data as Record<string, unknown>, error.message).catch((e: unknown) => {
+        ctx.log.error(`watch job ${job.name}: telling its watch it failed:`, e);
+      });
+    }
   });
   worker.on('error', (error) => {
     ctx.log.error('watch worker:', error);
