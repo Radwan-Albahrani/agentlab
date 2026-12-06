@@ -11,6 +11,7 @@ import {
   span,
   thousands,
   timeOfDay,
+  upcoming,
   toneFor,
   versionLabel,
 } from './format';
@@ -84,5 +85,16 @@ describe('format', () => {
     expect(versionLabel('20261028-144742')).toBe('2026-10-28 14:47');
     expect(containerLabel('scout-abcdefghij0123456789klmn')).toBe('scout');
     expect(containerLabel('coolify-db')).toBe('coolify-db');
+  });
+});
+
+describe('a time ahead', () => {
+  it('is the clock today, tomorrow and the clock, a weekday within the week, then a date', () => {
+    const noon = new Date(2026, 11, 7, 12, 0).getTime() / 1000; // a Monday
+    const at = (days: number, hour: number) => new Date(2026, 11, 7 + days, hour, 0).getTime() / 1000;
+    expect(upcoming(at(0, 18), noon)).toBe(timeOfDay(at(0, 18)));
+    expect(upcoming(at(1, 9), noon)).toBe(`tomorrow ${timeOfDay(at(1, 9))}`);
+    expect(upcoming(at(3, 9), noon)).toBe(clock(at(3, 9)));
+    expect(upcoming(at(10, 9), noon)).not.toContain(timeOfDay(at(10, 9)));
   });
 });

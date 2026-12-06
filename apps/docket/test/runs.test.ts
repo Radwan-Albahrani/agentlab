@@ -1,7 +1,7 @@
 // The card pipeline as the service runs it: when a run starts (or waits for its owner's Start or a free slot), how the
 // agent's reports move the issue, what the owner answers (a merge's yes after its Undo window), and when a run stops.
 import { describe, expect, test } from 'bun:test';
-import type { Halt, Stage } from '@agentlab/docket';
+import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/docket';
 import { toDocket } from '@agentlab/contracts/docket-link';
 import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
 import { comment } from '../src/comments.ts';
@@ -9,7 +9,7 @@ import { historyOf } from '../src/history.ts';
 import { setCompanions } from '../src/companions.ts';
 import { inbox, needs } from '../src/inbox.ts';
 import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
-import { decide, mergeOkRan, report, runOf, sameWords, start, stop, undo } from '../src/runs.ts';
+import { decide, mergeOkRan, report, runOf, sameWords, start, startMissed, stop, undo } from '../src/runs.ts';
 import { setHandle } from '../src/people.ts';
 import { card } from '../src/shown.ts';
 import { retrying, unreached } from '../src/unreached.ts';
@@ -141,11 +141,87 @@ describe('starting a run', () => {
     });
     expect(get(w.ctx, low.id).start).toMatchObject({ state: 'wip' });
     expect(card(w.ctx, get(w.ctx, low.id), board, OMAR).note).toBe('It starts when a run of its agent ends.');
+    // each waiting card says how many start before it: the urgent one first
+    expect(card(w.ctx, get(w.ctx, urgent.id), board, OMAR).wait).toEqual({ why: 'slot', until: 0, ahead: 0 });
+    expect(card(w.ctx, get(w.ctx, low.id), board, OMAR).wait).toEqual({ why: 'slot', until: 0, ahead: 1 });
     await say(w, first.id, 'failed');
     expect(runOf(w.ctx, get(w.ctx, urgent.id))?.stage).toBe('queued');
     expect(runOf(w.ctx, get(w.ctx, low.id))).toBeUndefined();
     await stop(w.ctx, person(OMAR), get(w.ctx, urgent.id));
     expect(runOf(w.ctx, get(w.ctx, low.id))?.stage).toBe('queued');
+  });
+});
+
+describe('a queued run says why it waits', () => {
+  async function queued() {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'A', assignee: OMARS, status: role('ready') });
+    const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
+    return { w, board, issue, shown };
+  }
+
+  test('the usage limit, with when it resets, until it moves on; then it is gone', async () => {
+    const { w, issue, shown } = await queued();
+    const usage = { why: 'usage' as const, until: w.clock.now + 3_600_000, ahead: 0 };
+    await say(w, issue.id, 'queued', { detail: 'attempt 1', wait: usage });
+    expect(shown()).toMatchObject({ stage: 'queued', wait: usage, waitsOn: '' });
+    w.tick(30 * 60_000); // half an hour in: still waiting on the limit, not stuck
+    expect(shown().waitsOn).toBe('');
+    await say(w, issue.id, 'planning');
+    expect(shown().wait).toBeNull();
+  });
+
+  test('a free slot on its agent, with how many are ahead', async () => {
+    const { w, issue, shown } = await queued();
+    await say(w, issue.id, 'queued', { detail: 'attempt 1', wait: { why: 'slot', until: 0, ahead: 2 } });
+    w.tick(60 * 60_000); // a slot can take long: never stuck
+    expect(shown()).toMatchObject({ wait: { why: 'slot', ahead: 2 }, waitsOn: '' });
+  });
+
+  test('its agent while the call that starts it does not get through', async () => {
+    const { w, issue, shown } = await queued();
+    startMissed(w.ctx, runId(w, issue.id));
+    expect(shown().wait).toEqual({ why: 'agent', until: 0, ahead: 0 });
+    w.tick(60 * 60_000);
+    expect(shown().waitsOn).toBe('');
+    await say(w, issue.id, 'queued', { detail: 'attempt 1' }); // the agent has it: nothing holds it
+    expect(shown().wait).toBeNull();
+  });
+
+  test('nothing named for a while is stuck, in Needs you; Start calls the agent again and the clock starts over', async () => {
+    const { w, board, issue, shown } = await queued();
+    await say(w, issue.id, 'queued', { detail: 'attempt 1' });
+    w.tick(QUEUED_STUCK_MS - 1000);
+    expect(shown().waitsOn).toBe('');
+    expect((await needs(w.ctx, OMAR)).stuck).toBe(0);
+    const before = (await needs(w.ctx, OMAR)).version;
+    w.tick(1000);
+    expect(shown().waitsOn).toBe('stuck');
+    const now = await needs(w.ctx, OMAR);
+    expect([now.stuck, now.version === before]).toEqual([1, false]); // the hub's pages refetch on its version
+    expect((await needs(w.ctx, SARA)).stuck).toBe(0); // not her agent's
+    await refused(start(w.ctx, person(SARA), get(w.ctx, issue.id), board), 'Only omar@');
+    expect(await start(w.ctx, person(OMAR), get(w.ctx, issue.id), board)).toBe(
+      'Tried again: its agent looks at it now.',
+    );
+    const calls = w.jobs.calls('startRun');
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.call === 'startRun' && calls[1].input.runId).toBe(runId(w, issue.id)); // the same run
+    expect(shown()).toMatchObject({ stage: 'queued', waitsOn: '' });
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'stage', from: 'queued', detail: 'tried again' });
+  });
+
+  test('a usage limit whose reset passed a while ago is stuck too', async () => {
+    const { w, issue, shown } = await queued();
+    const usage = { why: 'usage' as const, until: w.clock.now + 60_000, ahead: 0 };
+    await say(w, issue.id, 'queued', { detail: 'attempt 1', wait: usage });
+    w.tick(60_000 + QUEUED_STUCK_MS);
+    expect(shown().waitsOn).toBe('stuck');
+  });
+
+  test('Start on a queued run that is not stuck is refused as running', async () => {
+    const { w, board, issue } = await queued();
+    await refused(start(w.ctx, person(OMAR), get(w.ctx, issue.id), board), 'It is already running.');
   });
 });
 

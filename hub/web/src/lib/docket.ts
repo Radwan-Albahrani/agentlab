@@ -15,7 +15,7 @@ import type {
   DocketStatusType,
   DocketWaits,
 } from '../api/types';
-import { span, thousands } from './format';
+import { plural, span, thousands, upcoming } from './format';
 
 // Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,
 // the optimistic move the board shows before Docket answers, @mentions, relations, due dates and the history's lines.
@@ -102,13 +102,48 @@ const RUNNING = new Set<DocketStage>([
 ]);
 export const isRunning = (c: Pick<DocketCard, 'stage'>) => c.stage !== null && RUNNING.has(c.stage);
 
-/** Where its run stands, in words: a queued run's note is the agent's "attempt N", which says nothing until a retry. */
-export function runNote(c: Pick<DocketCard, 'stage' | 'note' | 'assignee' | 'assigneeName'>): string {
+type Queued = Pick<DocketCard, 'stage' | 'note' | 'wait' | 'waitsOn' | 'assignee' | 'assigneeName'>;
+
+const agentWord = (c: Pick<DocketCard, 'assignee' | 'assigneeName'>) =>
+  (c.assignee?.kind === 'agent' ? c.assigneeName || c.assignee.agent : '') || 'its agent';
+
+/** A queued run nothing holds any more, in words: its agent never took it up. */
+export const QUEUED_STUCK = 'Hasn’t started · nothing is holding it';
+
+/** Why a queued run, or a start waiting for a slot, has not started, with a time when there is one; '' when nothing
+ * names why. `now` in seconds. */
+export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName'>, now: number): string {
+  const w = c.wait;
+  if (!w) return '';
+  if (w.why === 'usage') {
+    if (!w.until) return 'Waiting for the usage limit';
+    return sec(w.until) > now
+      ? `Waiting for the usage limit · starts ${upcoming(sec(w.until), now)}`
+      : 'Starting · the usage limit reset';
+  }
+  if (w.why === 'slot') return `Waiting for a free slot · ${w.ahead ? `${plural(w.ahead, 'run')} ahead` : 'next in line'}`;
+  return `Waiting for ${agentWord(c)} to come back online`;
+}
+
+/** Where its run stands, in words: a queued run says what it waits for (the agent's own note, "attempt N", says
+ * nothing until a retry). `now` in seconds. */
+export function runNote(c: Queued, now = Date.now() / 1000): string {
+  if (c.stage === 'queued') {
+    if (c.waitsOn === 'stuck') return QUEUED_STUCK;
+    const waits = waitLine(c, now);
+    if (waits) return waits;
+  }
   const attempt = c.stage === 'queued' ? /^attempt (\d+)$/.exec(c.note.trim()) : null;
   if (!attempt) return c.note;
   if (Number(attempt[1]) > 1) return `Queued · attempt ${attempt[1]}`;
-  const agent = c.assignee?.kind === 'agent' ? c.assigneeName || c.assignee.agent : '';
-  return `Queued · waiting for ${agent || 'its agent'} to start it`;
+  return `Queued · waiting for ${agentWord(c)} to start it`;
+}
+
+/** How a live run is held: paused while it waits for something that will pass, stuck when nothing will. */
+export function runHeld(c: Queued): 'paused' | 'stuck' | undefined {
+  if (c.stage !== 'queued') return undefined;
+  if (c.waitsOn === 'stuck') return 'stuck';
+  return c.wait ? 'paused' : undefined;
 }
 
 /** What a stage's colour means: steel while it runs, amber where it waits on you, coral broken, green merged. */

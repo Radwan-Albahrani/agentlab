@@ -44,6 +44,17 @@ const styles = stylex.create({
     animationTimingFunction: 'cubic-bezier(0.2, 0.9, 0.3, 1)',
   },
   waits: { color: colors.warn },
+  held: { color: colors.muted },
+  // a held run's line says what it waits for and when it starts: it may take two lines rather than lose the time
+  heldWraps: {
+    whiteSpace: 'normal',
+    display: '-webkit-box',
+    WebkitBoxOrient: 'vertical',
+    WebkitLineClamp: 2,
+  },
+  stuck: { color: colors.bad },
+  paused: { backgroundColor: colors.infoSoft },
+  stuckSeg: { backgroundColor: colors.bad },
   end: { display: 'grid', justifyItems: 'end', gap: 2 },
   elapsed: { fontSize: type.footnote, color: colors.muted, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
   chevron: { color: colors.faint },
@@ -79,6 +90,15 @@ const styles = stylex.create({
   labelNow: { color: colors.fg, fontWeight: 600 },
 });
 
+// The step's colour: amber when it waits on you, grey while held, red when stuck; the info blue while it works. A held
+// run's line may wrap.
+const stepTone = (waiting: boolean | undefined, held: LiveCardProps['held']) => [
+  waiting && styles.waits,
+  held === 'paused' && styles.held,
+  held === 'stuck' && styles.stuck,
+  held !== undefined && styles.heldWraps,
+];
+
 interface LiveCardProps {
   mark: ReactNode;
   title: string;
@@ -86,6 +106,8 @@ interface LiveCardProps {
   step: string;
   /** It waits on someone rather than working. */
   waiting?: boolean;
+  /** It is held before it starts: paused until something passes (its step holds still), or stuck (in red). */
+  held?: 'paused' | 'stuck' | undefined;
   elapsed?: string;
   /** The steps it goes through and the one it is on (0-based). */
   steps?: readonly string[];
@@ -94,13 +116,14 @@ interface LiveCardProps {
   to?: string;
 }
 
-export function LiveCard({ mark, title, step, waiting, elapsed, steps, at = 0, to }: LiveCardProps) {
+export function LiveCard({ mark, title, step, waiting, held, elapsed, steps, at = 0, to }: LiveCardProps) {
+  const still = waiting === true || held !== undefined;
   const body = (
     <>
       {mark}
       <span {...stylex.props(styles.body)}>
         <span {...stylex.props(styles.title)}>{title}</span>
-        <span key={step} aria-live="polite" {...stylex.props(styles.step, waiting && styles.waits)}>
+        <span key={step} aria-live="polite" {...stylex.props(styles.step, ...stepTone(waiting, held))}>
           {step}
         </span>
       </span>
@@ -117,8 +140,10 @@ export function LiveCard({ mark, title, step, waiting, elapsed, steps, at = 0, t
                 {...stylex.props(
                   styles.seg,
                   i < at && styles.done,
-                  i === at && !waiting && styles.now,
+                  i === at && !still && styles.now,
                   i === at && waiting && styles.done,
+                  i === at && held === 'paused' && styles.paused,
+                  i === at && held === 'stuck' && styles.stuckSeg,
                 )}
               />
             ))}
@@ -195,7 +220,7 @@ export function LivePin({ live, more, away }: { live: LiveCardProps & { to: stri
         {live.mark}
         <span {...stylex.props(pin.text)}>
           <span {...stylex.props(pin.title)}>{live.title}</span>
-          <span key={live.step} aria-live="polite" {...stylex.props(styles.step, live.waiting && styles.waits)}>
+          <span key={live.step} aria-live="polite" {...stylex.props(styles.step, ...stepTone(live.waiting, live.held))}>
             {live.step}
           </span>
         </span>

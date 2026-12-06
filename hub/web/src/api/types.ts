@@ -1098,6 +1098,15 @@ export type DocketStage =
   | 'failed';
 export type DocketWaits = '' | 'you' | 'someone' | 'stuck';
 /**
+ * Why a queued run (or a start waiting for a slot) has not started: usage, every pooled account is at its limit until
+ * `until` (epoch ms, 0: not known); slot, its agent is busy and `ahead` start before it; agent, Docket can't reach it.
+ */
+export interface DocketRunWait {
+  why: 'usage' | 'slot' | 'agent';
+  until: number;
+  ahead: number;
+}
+/**
  * A stopping, stopped or failed run's T3 chats: requesting (a stop must be sent), confirming (sent; T3 is read until
  * it shows them settled), halted (T3 showed them settled: a stopping run is stopped then), stuck (they could not be
  * stopped: stop them in T3).
@@ -1298,6 +1307,7 @@ export interface DocketCard {
   ask: DocketAsk | null;
   pr: { repo: string; number: number; url: string } | null;
   note: string; // where its run stands, in a line
+  wait: DocketRunWait | null; // why its queued run has not started (null: not queued, or nothing names why)
   picked: string; // why its run's agent picked the repository it works in ('' : the board or project named it)
   waitsOn: DocketWaits;
   linear: { key: string; url: string; synced: '' | 'ok' | 'pending' | 'error' };

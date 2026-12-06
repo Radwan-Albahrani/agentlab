@@ -6,6 +6,7 @@ import type {
   BoardRole,
   EstimateScale,
   Halt,
+  RunWait,
   Stage,
   StatusRole,
   StatusType,
@@ -403,6 +404,7 @@ export const runs = sqliteTable(
     pr: text({ mode: 'json' }).$type<RunPr>(),
     ask: text({ mode: 'json' }).$type<RunAsk>(),
     halt: text({ mode: 'json' }).$type<RunHalt>(),
+    wait: text({ mode: 'json' }).$type<RunWait>(), // why a queued run has not started (null: nothing names why)
     mergeAt: integer().notNull().default(0), // a merge's yes: when its Undo ends (0 : none pending)
     by: text().notNull(), // who started it
     started: integer().notNull(),

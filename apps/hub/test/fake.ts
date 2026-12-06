@@ -242,7 +242,10 @@ export class Upstream {
   channelStatuses: Record<string, ChannelStatus[]> = {};
   channelsAsked: { person: string; path: string; body: unknown; key: string }[] = [];
   // Docket
-  docketNeeds: Record<string, { waiting: number; unread: number; unreadAt: number | null; failed: number }> = {};
+  docketNeeds: Record<
+    string,
+    { waiting: number; unread: number; unreadAt: number | null; failed: number; stuck?: number }
+  > = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   docketListeners: string[] = []; // which of Docket's listeners each call reached
@@ -675,6 +678,7 @@ export class Upstream {
         unread: 0,
         unreadAt: null,
         failed: 0,
+        stuck: 0,
         version: '',
         ...this.docketNeeds[who],
       });

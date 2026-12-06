@@ -122,6 +122,27 @@ describe('the account pool', () => {
     expect([rows[1]?.current, rows[1]?.problem, rows[1]?.windows]).toEqual([false, 'gone', []]);
   });
 
+  test('Claude is free again at the first reset once every pooled account rests at its limit', () => {
+    const now = 1_800_000_000;
+    const account = (name: string, week: number, reset: number, unavailable = 'quota') =>
+      pool.row(
+        {
+          name,
+          type: 'oauth',
+          provider: 'anthropic',
+          status: 'active',
+          unavailable,
+          quota: { unified5h: 0.1, unified5hReset: (now + 60) * 1000, unified7d: week, unified7dReset: reset * 1000 },
+        },
+        {},
+      );
+    const out = [account('a@x', 1, now + 7200), account('b@x', 1, now + 3600)];
+    expect(pool.claudeFreeAt(out, now)).toBe(now + 3600);
+    expect(pool.claudeFreeAt([...out, account('c@x', 0.2, now + 9000, '')], now)).toBeUndefined(); // c can serve
+    expect(pool.claudeFreeAt([account('d@x', 0.5, now + 3600)], now)).toBe(now + 60); // resting, but no window says when
+    expect(pool.claudeFreeAt([], now)).toBeUndefined();
+  });
+
   test("a sync leaves an unreadable Claude settings file alone, and T3's settings while T3 is not there", async () => {
     const ctx = testCtx();
     mkdirSync(dirname(ctx.paths.claudeSettings), { recursive: true });

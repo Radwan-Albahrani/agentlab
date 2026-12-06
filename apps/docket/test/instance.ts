@@ -6,6 +6,7 @@
 // as its agent would; POST /test/old-closed adds issues closed a month ago.
 // Usage: DOCKET_PORT=<port> bun apps/docket/test/instance.ts
 import type { JobView } from '@agentlab/contracts/jobs';
+import type { RunWait } from '@agentlab/docket';
 import { logger } from '@agentlab/log';
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
@@ -13,7 +14,7 @@ import { buildApp } from '../src/app.ts';
 import { setCompanions } from '../src/companions.ts';
 import type { Ctx, JobInfo } from '../src/ctx.ts';
 import { openDb } from '../src/db/index.ts';
-import { issues } from '../src/db/schema.ts';
+import { issues, runs } from '../src/db/schema.ts';
 import { FileStore } from '../src/files.ts';
 import { findIssue } from '../src/issues.ts';
 import type { LinearApi, LinearTeam } from '../src/linear/api.ts';
@@ -462,6 +463,26 @@ app.post('/test/report', async (req) => {
   const b = req.body as Step & { issue: string };
   const runId = findIssue(ctx, b.issue)?.run ?? '';
   await report(ctx, 'admin', { ...b, runId, at: Date.now() });
+  return { ok: true };
+});
+
+// An issue's run queued on agent admin, as its pipeline would report it: { issue (its key), wait, ago (ms since its
+// last word: QUEUED_STUCK_MS and up leaves one nothing holds stuck) }; it is given to the agent and its run started
+// first when it has none.
+app.post('/test/queue', async (req) => {
+  const b = req.body as { issue: string; wait?: RunWait; ago?: number };
+  let found = findIssue(ctx, b.issue);
+  if (!found) return { ok: false };
+  if (found.assignee?.kind !== 'agent') await act(ADMIN, 'edit-issue', { issue: found.id, assignee: agentAdmin });
+  if (!found.run) await act(ADMIN, 'start', { issue: found.id });
+  found = findIssue(ctx, b.issue);
+  const runId = found?.run ?? '';
+  await report(ctx, 'admin', { runId, stage: 'queued', detail: 'attempt 1', at: Date.now(), ...(b.wait ? { wait: b.wait } : {}) });
+  ctx.db
+    .update(runs)
+    .set({ updated: Date.now() - (b.ago ?? 0) })
+    .where(eq(runs.id, runId))
+    .run();
   return { ok: true };
 });
 

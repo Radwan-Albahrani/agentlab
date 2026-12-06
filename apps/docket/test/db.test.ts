@@ -60,17 +60,17 @@ describe('the database', () => {
     }
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);
-    const run = { issue: 'i1', agent: 'sara', attempt: 1, stage: 'stopped' as const, by: 'x', started: 1, updated: 1 };
+    // in the columns runs had then: today's schema has more
+    const insert = (id: string, halt: string | null) =>
+      old.$client.run(
+        `insert into runs (id, issue, agent, attempt, stage, by, started, updated, halt)
+         values (?, 'i1', 'sara', 1, 'stopped', 'x', 1, 1, ?)`,
+        [id, halt],
+      );
     for (const state of ['requesting', 'confirming', 'stuck', 'halted'] as const) {
-      old
-        .insert(runs)
-        .values({ ...run, id: state, halt: { state, why: '', at: 1 } })
-        .run();
+      insert(state, JSON.stringify({ state, why: '', at: 1 }));
     }
-    old
-      .insert(runs)
-      .values({ ...run, id: 'before-halts', halt: null })
-      .run();
+    insert('before-halts', null);
     old.$client.close();
     const db = openDb(path, 2);
     const stages = Object.fromEntries(

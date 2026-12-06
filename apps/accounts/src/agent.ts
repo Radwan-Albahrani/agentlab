@@ -17,6 +17,7 @@ import * as mentions from './docket/mentions.ts';
 import * as pipeline from './docket/pipeline.ts';
 import { realWorkspace, type Workspace } from './docket/repos.ts';
 import { AGENT, DOCKET, docketReport, mentionRun, pipelineStall, pipelineStep, release, resume } from './queue.ts';
+import * as pool from './pool.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
 
@@ -31,6 +32,9 @@ export interface Agent {
   pipeline: pipeline.PipelineDeps;
   mentions: mentions.MentionDeps;
 }
+
+const POOL_LOOK_S = 30; // how long one read of the pool's usage serves
+const STEP_SLOTS = 16; // the Docket worker's concurrency: steps and mentions running at once
 
 export function workspaceOf(ctx: Ctx): Workspace {
   return realWorkspace(ctx.env.workspace, ctx.sh);
@@ -57,7 +61,18 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const grants = new Grants(db);
   const workspace = workspaceOf(ctx);
   const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client, workspace));
-  const pausedUntil = () => resumer.pausedUntil(agentQueue, ctx.now());
+  let poolSeen: [number, number | undefined] | undefined; // when the pool was last read, and when it frees Claude
+  const poolFreeAt = async () => {
+    if (poolSeen && ctx.now() - poolSeen[0] < POOL_LOOK_S) return poolSeen[1];
+    const at = await pool.freeAt(ctx);
+    poolSeen = [ctx.now(), at];
+    return at;
+  };
+  // a chat a usage limit stopped (its resume waits), or every pooled Claude account at its limit
+  const pausedUntil = async () => {
+    const held = [await resumer.pausedUntil(agentQueue, ctx.now()), await poolFreeAt()].filter((t) => t !== undefined);
+    return held.length ? Math.min(...held) : undefined;
+  };
   let reports = 0;
   const report: pipeline.PipelineDeps['report'] = async (runId, stage, r) => {
     reports += 1;
@@ -86,6 +101,19 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     },
     arm: async (jobId, data, delayMs) => {
       await add(docketQueue, pipelineStall, data, { jobId: safe(jobId), delay: delayMs });
+    },
+    wake: async (runId) => {
+      let found = false;
+      for (const job of await docketQueue.getJobs(['waiting', 'prioritized', 'delayed', 'active'])) {
+        if (job.name !== pipelineStep.name || (job.data as { runId?: string }).runId !== runId) continue;
+        found = true;
+        if (await job.isDelayed()) await job.promote();
+      }
+      return found;
+    },
+    line: async () => {
+      const counts = await docketQueue.getJobCounts('active', 'waiting');
+      return (counts['active'] ?? 0) >= STEP_SLOTS ? Math.max(0, (counts['waiting'] ?? 0) - 1) : undefined;
     },
     report,
     hasBot: () => companions.hasBot(ctx),
@@ -245,7 +273,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
       }),
     ],
     connection,
-    { concurrency: 16 },
+    { concurrency: STEP_SLOTS },
   );
   for (const w of [agentWorker, docketWorker]) {
     w.on('failed', (job, error) => {

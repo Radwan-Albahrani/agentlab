@@ -155,6 +155,14 @@ describe("Home's Docket rows", () => {
     expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(attention - 3);
   });
 
+  test("a run stuck in the queue is in its owner's needs-you, counted, with a way to it", async () => {
+    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, stuck: 1 };
+    const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
+    const row = needs.find((n) => n['title'] === '1 Docket run hasn’t started');
+    expect(row).toMatchObject({ tone: 'bad', count: 1, to: '/docket' });
+    expect(String(row?.['detail'])).toContain('try again');
+  });
+
   test('Home goes on when Docket does not answer', async () => {
     t.up.down.add('docket');
     const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;

@@ -1,6 +1,7 @@
 import type { DocketCard, DocketStatus } from '../api/types';
 import { addDays, ymd } from './docket';
 import { canHandOff, dueHint, handOff, handOffAll, isTodo, todoLine, todoSection, todoSections } from './todo';
+import { timeOfDay } from './format';
 
 const ME = { email: 'me@example.com', agents: ['mine'] };
 const me = { kind: 'person' as const, email: ME.email };
@@ -40,6 +41,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   ask: null,
   pr: null,
   note: '',
+  wait: null,
   picked: '',
   waitsOn: '',
   linear: { key: '', url: '', synced: '' },
@@ -86,6 +88,35 @@ describe('the To do ring and line', () => {
     expect(todoLine(queued, S.ready, NOW)).toMatchObject({ ring: 'working', rest: 'Queued · waiting for Mine to start it' });
     expect(todoLine({ ...queued, note: 'attempt 2' }, S.ready, NOW).rest).toBe('Queued · attempt 2');
     expect(todoLine({ ...queued, note: 'Mine already runs 2' }, S.ready, NOW).rest).toBe('Mine already runs 2');
+  });
+
+  it('says what holds a queued run, with when it starts, its ring still while it waits', () => {
+    const queued = card({ assignee: myAgent, assigneeName: 'Mine', stage: 'queued', note: 'attempt 1' });
+    const soon = NOW + 2 * 3600;
+    const usage = todoLine({ ...queued, wait: { why: 'usage', until: soon * 1000, ahead: 0 } }, S.working, NOW);
+    expect(usage).toMatchObject({ ring: 'started', rest: `Waiting for the usage limit · starts ${timeOfDay(soon)}` });
+    const slot = todoLine({ ...queued, wait: { why: 'slot', until: 0, ahead: 2 } }, S.working, NOW);
+    expect(slot).toMatchObject({ ring: 'started', rest: 'Waiting for a free slot · 2 runs ahead' });
+    const away = todoLine({ ...queued, wait: { why: 'agent', until: 0, ahead: 0 } }, S.working, NOW);
+    expect(away).toMatchObject({ ring: 'started', rest: 'Waiting for Mine to come back online' });
+  });
+
+  it('shows a queued run nothing holds as stuck, saying to try again', () => {
+    const stuck = card({ assignee: myAgent, stage: 'queued', note: 'attempt 1', waitsOn: 'stuck' });
+    expect(todoLine(stuck, S.working, NOW)).toEqual({
+      ring: 'stuck',
+      lead: 'Stuck',
+      rest: 'Hasn’t started · try again',
+      tone: 'bad',
+    });
+  });
+
+  it('says how many start before one waiting in Ready for a free slot', () => {
+    const handed = card({ assignee: myAgent, assigneeName: 'Mine', note: 'It starts when a run of its agent ends.' });
+    expect(todoLine({ ...handed, wait: { why: 'slot', until: 0, ahead: 0 } }, S.ready, NOW)).toMatchObject({
+      ring: 'started',
+      rest: 'Waiting for a free slot · next in line',
+    });
   });
 
   it('starts spinning once handed to an agent in Ready, or waits with the reason it was given', () => {

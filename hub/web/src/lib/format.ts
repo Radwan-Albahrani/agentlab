@@ -73,6 +73,16 @@ export const clock = (t: number) => DAY_TIME.format(at(t));
 /** "2:00 PM" (or "14:00"), in the reader's locale: every clock time in the hub. */
 export const timeOfDay = (t: number) => TIME.format(at(t));
 
+/** A time ahead, as briefly as the day allows: "6:00 PM" today, "tomorrow 6:00 PM", "Mon 6:00 PM" within the week,
+ * then "Dec 14". */
+export function upcoming(t: number, now = Date.now() / 1000): string {
+  const day = (s: number) => new Date(s * 1000).toDateString();
+  if (day(t) === day(now)) return timeOfDay(t);
+  if (day(t) === day(now + 86_400)) return `tomorrow ${timeOfDay(t)}`;
+  if (t - now < 6 * 86_400) return clock(t);
+  return MONTH_DAY.format(at(t));
+}
+
 /** "Thu, Oct 28" in the reader's locale. */
 export const dateLabel = (t: number) =>
   new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });

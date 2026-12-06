@@ -24,6 +24,7 @@ import {
   RELATION_KINDS,
   RELATION_LABEL,
   roleAtLeast,
+  runNote,
   sec,
   STEPS,
   stepOf,
@@ -783,7 +784,8 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
       : `${card.assigneeName || agent} starts once its owner says so.`
     : 'No agent on it.';
   const tone = card.waitsOn === 'you' ? 'waits' : card.stage === 'failed' || card.waitsOn === 'stuck' ? 'failed' : 'now';
-  const notes = [card.note, haltLine(card), card.linear.synced === 'error' ? 'Not synced with Linear.' : ''].filter(Boolean);
+  const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
+  const notes = [runNote(card), haltLine(card), card.linear.synced === 'error' ? 'Not synced with Linear.' : ''].filter(Boolean);
   const pr = card.pr;
   const actions = [
     canEdit && !agent && mine && (
@@ -802,6 +804,13 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
       <Button key="start" variant="gray" size="sm" onClick={() => void act('start', { issue: card.id })}>
         <Icon name="play" />
         Start now
+      </Button>
+    ),
+    // its agent never took it up: Start calls the agent again for the same run
+    canEdit && owns && stuckInQueue && (
+      <Button key="again" variant="gray" size="sm" onClick={() => void act('start', { issue: card.id })}>
+        <Icon name="restart" />
+        Try again
       </Button>
     ),
     canEdit && owns && running && (

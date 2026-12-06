@@ -41,7 +41,7 @@ import {
 } from './issues.ts';
 import { mentionsOf } from './mentions.ts';
 import { displayName, emailsOf, person, syncPeople } from './people.ts';
-import { closed, runsOf, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
+import { closed, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
@@ -143,6 +143,12 @@ export function card(
       : run?.stage === 'merge_ok' && board.pipeline.merge === 'never'
         ? `Ready to merge: merge it on GitHub (${run.pr?.url ?? ''}).`
         : (run?.detail ?? '');
+  const wait =
+    issue.start?.state === 'wip'
+      ? { why: 'slot' as const, until: 0, ahead: slotsAhead(ctx, issue) }
+      : run?.stage === 'queued'
+        ? run.wait
+        : null;
   return {
     id: issue.id,
     board: board.id,
@@ -179,6 +185,7 @@ export function card(
     ask,
     pr: run?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
     note,
+    wait,
     picked: run?.picked ?? '',
     waitsOn: waitsOn(ctx, issue, run, viewer, board),
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },

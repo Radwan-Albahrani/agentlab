@@ -139,6 +139,27 @@ export const RUNNING: readonly Stage[] = [
   'blocked',
 ];
 
+// Why a queued run has not started: usage, every pooled account is at its limit until `until` (epoch ms, 0: not
+// known); slot, its agent's steps are all busy and `ahead` runs wait before it; agent, Docket can't reach its agent.
+export const WAITS = ['usage', 'slot', 'agent'] as const;
+export const RunWait = z.object({ why: z.enum(WAITS), until: z.number(), ahead: z.number().int() });
+export type RunWait = z.infer<typeof RunWait>;
+// A queued run nothing holds for this long (or that its usage limit's reset passed this long ago) is stuck.
+export const QUEUED_STUCK_MS = 5 * 60_000;
+
+// Whether a queued run is stuck at `now`: nothing its agent or Docket can name holds it, and it hasn't moved for
+// QUEUED_STUCK_MS. A slot or an unreachable agent is a wait that can last; a usage limit lasts until its reset.
+export function stuckQueued(
+  run: { stage: Stage; wait: RunWait | null; updated: number } | undefined,
+  now: number,
+): boolean {
+  if (run?.stage !== 'queued' || now - run.updated < QUEUED_STUCK_MS) return false;
+  const wait = run.wait;
+  if (!wait) return true;
+  if (wait.why !== 'usage') return false;
+  return wait.until > 0 && now - wait.until >= QUEUED_STUCK_MS;
+}
+
 // The status role a stage puts its issue in (blocked, stopping, stopped and failed leave it where it is).
 export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
   queued: 'working',

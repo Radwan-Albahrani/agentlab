@@ -10,7 +10,10 @@ import {
   bulkShown,
   haltLine,
   haltWhy,
+  runHeld,
   runLabel,
+  runNote,
+  waitLine,
   labelChange,
   MINE,
   sameFilters,
@@ -44,6 +47,7 @@ import {
   stepFocus,
   stepOf,
 } from './docket';
+import { timeOfDay } from './format';
 
 const ME = { email: 'casey@example.com', agents: ['admin'] };
 const casey = { kind: 'person' as const, email: ME.email };
@@ -82,6 +86,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   ask: null,
   pr: null,
   note: '',
+  wait: null,
   picked: '',
   waitsOn: '',
   linear: { key: '', url: '', synced: '' },
@@ -444,5 +449,37 @@ describe('docket', () => {
     expect(stopsRuns([working], { assignee: { kind: 'person', email: 'ada@example.com' } }, me)).toHaveLength(1);
     expect(stopsRuns([working], { assignee: mine }, me)).toEqual([]);
     expect(stopsRuns([working], { priority: 1 }, me)).toEqual([]);
+  });
+});
+
+describe('a queued run, in words', () => {
+  const NOW = new Date(2026, 11, 7, 12, 0).getTime() / 1000;
+  const queued = card({ assignee: { kind: 'agent', agent: 'netzero' }, stage: 'queued', note: 'attempt 1' });
+
+  it('says the usage limit with when it starts, and that it is starting once that passed', () => {
+    const at = (s: number) => ({ ...queued, wait: { why: 'usage' as const, until: s * 1000, ahead: 0 } });
+    const tomorrow = new Date(2026, 11, 8, 18, 0).getTime() / 1000;
+    expect(runNote(at(tomorrow), NOW)).toBe(`Waiting for the usage limit · starts tomorrow ${timeOfDay(tomorrow)}`);
+    expect(runNote({ ...queued, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe('Waiting for the usage limit');
+    expect(runNote(at(NOW - 60), NOW)).toBe('Starting · the usage limit reset');
+  });
+
+  it('says a free slot with how many are ahead, and the agent coming back online', () => {
+    expect(waitLine({ ...queued, wait: { why: 'slot', until: 0, ahead: 1 } }, NOW)).toBe('Waiting for a free slot · 1 run ahead');
+    expect(waitLine({ ...queued, wait: { why: 'agent', until: 0, ahead: 0 } }, NOW)).toBe(
+      'Waiting for netzero to come back online',
+    );
+  });
+
+  it('says nothing holds one that is stuck, and who starts one just queued', () => {
+    expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · nothing is holding it');
+    expect(runNote(queued, NOW)).toBe('Queued · waiting for netzero to start it');
+  });
+
+  it('holds a waiting run still, a stuck one in red, and never one past queued', () => {
+    expect(runHeld({ ...queued, wait: { why: 'slot', until: 0, ahead: 0 } })).toBe('paused');
+    expect(runHeld({ ...queued, waitsOn: 'stuck' })).toBe('stuck');
+    expect(runHeld(queued)).toBeUndefined();
+    expect(runHeld({ ...queued, stage: 'planning', wait: { why: 'slot', until: 0, ahead: 0 } })).toBeUndefined();
   });
 });
