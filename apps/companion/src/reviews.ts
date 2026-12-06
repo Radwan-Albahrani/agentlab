@@ -950,7 +950,7 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled:
     // waiting on the usage limit or the owner is no work: the slot goes to another review until then
     if (x && REVIEW.is(x.state, 'paused') && x.signin) await delayUntil(Date.now() + LOOK_AGAIN * 1000, SIGNIN_WAIT);
     if (x && REVIEW.is(x.state, 'paused')) await waitOutUsageLimit(pausedUntil(x));
-    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'waiting for an answer');
+    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'an answer');
     await idle(POLL * 1000);
   }
 }
