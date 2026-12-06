@@ -65,7 +65,7 @@ describe('Steps', () => {
       return true;
     });
     const steps = new Steps(true, sink());
-    const long = `zaatar: could not ask the salah agent to merge the template ${'x'.repeat(120)}`;
+    const long = `pepper: could not ask the alex agent to merge the template ${'x'.repeat(120)}`;
     await steps.run(
       'apply',
       () => {
@@ -124,8 +124,8 @@ describe('Lines', () => {
     expect(
       update.templatesLine({
         leafy: { ...r, result: 'up-to-date' },
-        zaatar: { ...r, result: 'conflict', asked_agent: 'b' },
-        zubda: { ...r, result: 'merged' },
+        pepper: { ...r, result: 'conflict', asked_agent: 'b' },
+        basil: { ...r, result: 'merged' },
       }),
     ).toBe('1 agent asked, 1 merged');
     expect(update.templatesLine({ leafy: { ...r, result: 'up-to-date' } })).toBe('');

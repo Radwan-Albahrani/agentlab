@@ -510,7 +510,7 @@ describe('AskAgent', () => {
       const read = Object.keys(files).find((f) => (cmd.at(-1) ?? '').includes(`cat "$HOME/.t3/userdata/${f}"`));
       return read ? [0, files[read] ?? ''] : [0, '{}'];
     });
-    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(true);
+    expect(template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(true);
     const start = calls.find((c) => c.includes('start')) ?? [];
     const at = start.indexOf('--provider');
     expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
@@ -524,7 +524,7 @@ describe('AskAgent', () => {
       calls.push(cmd);
       return (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [0, '{}'];
     });
-    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(false);
+    expect(template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(false);
     expect(calls.some((c) => c.includes('start'))).toBe(false);
     expect(OUT.warnings[0]).toContain('no enabled provider');
   });
