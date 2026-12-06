@@ -1,5 +1,5 @@
 import type { AgentOnline, CaseItem, NowAgent, Task, Tone } from '../api/types';
-import { ITEM_PILL, resumesLabel, WAITING } from './companion';
+import { ITEM_PILL, resumesLabel, SIGNIN_LABEL, WAITING } from './companion';
 import { capitalize, plural } from './format';
 
 /** Where an agent's work stands, the one set every screen uses (Home, the agent page, a companion's Work, cards). */
@@ -37,7 +37,8 @@ function itemStep(it: CaseItem): string {
 /** The step a task is on: why it waits, when a pause lifts, or what it did last. */
 export function taskStep(t: Task, now: number): string {
   if (t.status === 'waiting') return WAITING[t.waiting]?.label ?? 'Needs you';
-  if (t.status === 'paused' || t.phase === 'paused') return `Usage limit, ${resumesLabel(t.resumesAt, now)}`;
+  if (t.status === 'paused' || t.phase === 'paused')
+    return t.waiting === 'signin' ? SIGNIN_LABEL : `Usage limit, ${resumesLabel(t.resumesAt, now)}`;
   if (t.phase === 'waiting_answer') return 'Asked a question';
   const last = t.items.at(-1);
   return last ? itemStep(last) : '';

@@ -215,7 +215,9 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
         url: r.url ?? '',
       };
       if (r.counts) review.counts = r.counts;
-      if (c.status === 'paused') review.resumes_at = machine.paused(t)?.resumes_at ?? null;
+      const pause = c.status === 'paused' ? machine.paused(t) : null;
+      if (pause) review.resumes_at = pause.resumes_at;
+      if (pause?.why === 'signin') review.signin = true;
       if (r.detail && !['working', 'waiting', 'paused'].includes(c.status)) review.detail = r.detail as Detail;
     }
     const pos = runPos.get(p.id);
@@ -661,6 +663,7 @@ async function progress(e: ReviewEntry): Promise<string> {
   }
   if (st === 'waiting')
     return `:raised_hand: Waiting for ${chat.name(config.owner())} to answer a question from the review`;
+  if (st === 'signin') return `:double_vertical_bar: Waiting for ${chat.name(config.owner())} to sign in again`;
   if (st === 'paused') {
     const when = e.paused ? `resumes at ${say(e.paused, 'near')}` : 'resumes when it resets';
     return `:double_vertical_bar: Paused for the usage limit · ${when}`;
@@ -945,6 +948,7 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled:
     const v = x ? verdictOf(x) : 'gone';
     if (v && !publishing.has(x?.task ?? '')) return v;
     // waiting on the usage limit or the owner is no work: the slot goes to another review until then
+    if (x && REVIEW.is(x.state, 'paused') && x.signin) await delayUntil(Date.now() + LOOK_AGAIN * 1000, SIGNIN_WAIT);
     if (x && REVIEW.is(x.state, 'paused')) await waitOutUsageLimit(pausedUntil(x));
     if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'waiting for an answer');
     await idle(POLL * 1000);
@@ -971,6 +975,7 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
 }
 
 export const LOOK_AGAIN = 60; // seconds between looks at a review that waits on the owner or a limit with no known end
+export const SIGNIN_WAIT = 'you to sign in again'; // what a review's job waits on, as the Jobs page says it
 
 // When a paused review's job looks again: just after the limit's reset, or in a minute when its reset is unknown.
 function pausedUntil(e: ReviewEntry): number {
@@ -1121,9 +1126,10 @@ function clip(text: string | null | undefined, limit: number): string {
 }
 
 // A PR's state on the batch card: [emoji, label], in the order the card lists them.
-type Look = 'waiting' | 'reviewing' | 'paused' | 'queued' | 'changes' | 'failed' | 'stopped' | 'approved';
+type Look = 'waiting' | 'signin' | 'reviewing' | 'paused' | 'queued' | 'changes' | 'failed' | 'stopped' | 'approved';
 const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   waiting: [':raised_hand:', 'waiting for you'],
+  signin: [':double_vertical_bar:', 'waiting for you to sign in again'],
   reviewing: [':arrows_counterclockwise:', 'reviewing'],
   paused: [':double_vertical_bar:', 'paused'],
   queued: [':hourglass_flowing_sand:', 'queued'],
@@ -1140,9 +1146,11 @@ export function verdictOf(e: ReviewEntry): Verdict | null {
   return REVIEW_ENDS.includes(s) ? (s as Verdict) : null;
 }
 
-// The entry's state as the card shows it: a run that ended on a question waits for the owner too.
+// The entry's state as the card shows it: a run that ended on a question waits for the owner too, and so does one
+// paused for sign-in.
 function look(e: ReviewEntry): Look {
   const s = REVIEW.of(e.state);
+  if (s === 'paused' && e.signin) return 'signin';
   return s === 'asked' ? 'waiting' : s;
 }
 
@@ -1189,6 +1197,7 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   const parts: [string, number][] = [
     ['done', count('approved') + count('changes')],
     ['waiting for you', count('waiting')],
+    ['waiting for you to sign in again', count('signin')],
     [reset ? `paused until ${say(reset, 'near')}` : 'paused for the usage limit', count('paused')],
     ['reviewing', count('reviewing')],
     ['queued', count('queued')],
@@ -1202,6 +1211,8 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   md += stacks.map((s) => `\n${stackLine(s)}`).join('');
   let note: string;
   if (done) note = `Finished ${say(null, 'day')}`;
+  else if (count('signin'))
+    note = "The agent's sign-in expired · each review carries on by itself once you sign in again";
   else if (count('paused'))
     note = 'Paused for the usage limit · the agent says "continue" to each a minute after it resets';
   else if (b !== batch()) note = 'Continued in T3 · results follow in the thread';
@@ -1249,6 +1260,7 @@ async function finish(
   e.state = REVIEW.to(e.state, verdict);
   Object.assign(e, { detail, link: link || e.url, ended: now() });
   delete e.paused;
+  delete e.signin;
   const t = state.tasks[e.task ?? ''];
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)
@@ -1406,8 +1418,21 @@ async function settle(): Promise<void> {
   const b = batch();
   if (!b) return;
   if (await followBatch(b)) await show(b);
+  await tellPaused(b);
+  if (batch() === b && finished(b)) await jobs.enqueue(batchJob, { first: batchIdOf(b) }, { jobId: batchIdOf(b) });
+}
+
+// The batch's thread hears once that its reviews wait for sign-in, and once that they wait out the usage limit.
+async function tellPaused(b: ReviewBatch): Promise<void> {
   const prs = b.prs ?? [];
-  if (prs.some((e) => REVIEW.is(e.state, 'paused')) && !b.limit_told) {
+  if (prs.some((e) => REVIEW.is(e.state, 'paused') && e.signin) && !b.signin_told) {
+    b.signin_told = true;
+    await chat.post(b.channel ?? '', threadOf(b), 'Waiting for you to sign in again', {
+      md: ":double_vertical_bar: The agent's sign-in expired, so the reviews wait for you to sign in again; each carries on by itself once you do.",
+    });
+    save();
+  }
+  if (prs.some((e) => REVIEW.is(e.state, 'paused') && !e.signin) && !b.limit_told) {
     b.limit_told = true;
     const reset = resetOf(prs);
     const when = reset ? `at ${say(reset, 'near')}` : 'when the limit resets';
@@ -1416,7 +1441,6 @@ async function settle(): Promise<void> {
     });
     save();
   }
-  if (batch() === b && finished(b)) await jobs.enqueue(batchJob, { first: batchIdOf(b) }, { jobId: batchIdOf(b) });
 }
 
 // A failed or stopped review whose chat runs again (the owner continued it in T3): the card shows it reviewing and its
@@ -1467,6 +1491,12 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
         changed = true;
       } else if (!paused && 'paused' in e) {
         delete e.paused;
+        changed = true;
+      }
+      const signin = paused?.why === 'signin';
+      if (signin !== Boolean(e.signin)) {
+        if (signin) e.signin = true;
+        else delete e.signin;
         changed = true;
       }
       continue;
@@ -1543,7 +1573,10 @@ async function followEnded(): Promise<void> {
     if ((state.review_reruns ?? []).some((e) => e.task === k)) continue; // followed as a re-run from its thread
     recoverBatch(k, t);
   }
-  for (const b of endedBatches()) if (await followBatch(b)) await show(b);
+  for (const b of endedBatches()) {
+    if (await followBatch(b)) await show(b);
+    await tellPaused(b);
+  }
 }
 
 // The batch's one notifying end: top level in the DM for the hub, in the asking thread for a chat.

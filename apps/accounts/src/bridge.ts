@@ -20,6 +20,7 @@ import { handoverOver, moveHandover } from './docket/handover-machine.ts';
 import { keyMatches } from './docket/link.ts';
 import { isRecord, readJsonLoose, str } from './files.ts';
 import { release } from './queue.ts';
+import { loginChangedAt } from './signin.ts';
 import * as t3 from './t3.ts';
 
 const START_KEPT_S = 86_400; // a retried start gets its chat back for a day
@@ -240,6 +241,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       if (!r.ok) throw refuse(502, r.text || 'no answer');
       return { text: r.text };
     });
+    serve(scope, bridge.login, () => Promise.resolve({ changedAt: loginChangedAt(ctx) }));
     // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
     // kept is anyone's)
     serve(scope, bridge.handovers, (_input, req) => {

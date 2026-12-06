@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useCompanionPoll, usePullsRefresh } from '../api/queries';
 import type { Companion, Pull, PullReview, ReviewDetail } from '../api/types';
-import { resumesLabel } from '../lib/companion';
+import { resumesLabel, SIGNIN_LABEL } from '../lib/companion';
 import { ago, plural, thousands } from '../lib/format';
 import { arrange, FILTERS, grouped, outdated, SORTS, type PullFilter, type PullSort } from '../lib/pulls';
 import {
@@ -61,6 +61,7 @@ function reviewWord(p: Pull, starting: boolean): ReviewWord | null {
   if (!r) return null;
   const place = r.run && !r.run.done ? [`${r.run.n} of ${r.run.of}`] : [];
   if (r.status === 'queued') return { word: 'Queued', tone: 'idle', more: place };
+  if (r.status === 'paused' && r.signin) return { word: 'Paused', tone: 'warn', toned: true, more: [SIGNIN_LABEL] };
   if (r.status === 'paused') return { word: 'Paused', tone: 'warn', more: [resumesLabel(r.resumes_at)] };
   if (r.status === 'waiting') return { word: 'Needs you', tone: 'warn', toned: true, more: place };
   if (r.status === 'working') return { word: 'Reviewing', tone: 'info', live: true, more: place };
@@ -150,6 +151,7 @@ function Batch({ items }: { items: Pull[] }) {
             status: p.review.status,
             outcome: p.review.outcome,
             resumes: p.review.resumes_at,
+            signin: Boolean(p.review.signin),
             number: p.number,
             title: p.title,
           },
@@ -169,7 +171,7 @@ function Batch({ items }: { items: Pull[] }) {
     : current
       ? `Now #${current.number} ${current.title}`
       : paused.length
-        ? `${paused.length} paused · ${resumesLabel(resumes)}`
+        ? `${paused.length} paused · ${paused.some((r) => r.signin) ? SIGNIN_LABEL : resumesLabel(resumes)}`
         : next
           ? `#${next.number}: ${next.outcome.toLowerCase()}`
           : 'Starting the next review';
@@ -234,6 +236,7 @@ function reviewLine(p: Pull): [string, Tone] {
   if (p.outcome === 'blocking') return [`Changes requested · ${plural(c?.blocking ?? 0, 'blocking finding')}`, 'bad'];
   if (p.outcome === 'findings') return [plural((c?.findings ?? 0) || (c?.open ?? 0), 'finding'), 'warn'];
   if (p.outcome === 'clean') return ['Approved · no findings', 'ok'];
+  if (p.outcome === 'reviewing' && r?.status === 'paused' && r.signin) return [`Paused · ${SIGNIN_LABEL}`, 'warn'];
   if (p.outcome === 'reviewing' && r?.status === 'paused')
     return [`Paused for the usage limit · ${resumesLabel(r.resumes_at)}`, 'warn'];
   if (p.outcome === 'reviewing') return [r?.status === 'queued' ? 'Queued for review' : 'Being reviewed now', 'info'];

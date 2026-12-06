@@ -999,18 +999,87 @@ export async function pause(task: Task, resumesAt: number | null, run: string | 
 }
 
 export function unpause(task: Task): void {
-  if (machine.paused(task)) {
+  const p = machine.paused(task);
+  if (p) {
     Object.assign(task, { last_status: '', last_status_at: 0 });
     machine.unpause(task);
-    log.info('resumed after the usage limit', task.thread);
+    log.info(p.why === 'signin' ? 'resumed after sign-in' : 'resumed after the usage limit', task.thread);
   }
+}
+
+// A failed run's error that says the agent's model login expired or was refused (holdForSignIn), as Claude and Codex
+// word it through T3.
+const SIGNIN = new RegExp(
+  String.raw`could not authenticate|failed to authenticate|authentication.?failed|cannot be renewed` +
+    String.raw`|(claude auth|codex) login|not logged in|invalid api key|oauth token (has )?expired`,
+  'i',
+);
+export const SIGNIN_LIMIT = 24 * 3600; // seconds a turn waits for sign-in before it ends as failed after all
+export const SIGNIN_TELL_EVERY = 60; // seconds between two "continue"s while the chat has not started again
+export const SIGNIN_NUDGE =
+  "Continue: the agent's model sign-in had expired and works again now (the companion carries on chats it stopped). " +
+  'Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only ' +
+  'because of the sign-in. Pick up exactly where you left off. Start again, with the same brief, any helper whose run ' +
+  "ended on the sign-in error; do not take a helper's work over yourself or treat it as failed because of that error.";
+
+// What a turn waiting for sign-in says where it was asked.
+export function signinLine(task: Task): string {
+  const who = machine.party(task).kind === 'owner' ? 'you' : chat.name(config.owner());
+  return `Waiting for ${who} to sign in again; I'll carry on then.`;
+}
+
+function heldLine(task: Task): string {
+  const p = machine.paused(task);
+  return p?.why === 'signin' ? signinLine(task) : pausedLine(p?.resumes_at ?? null);
+}
+
+// The chat's last run failed because the agent's model login expired: the turn waits, not fails. It goes on when the
+// agent's login is written again (a new sign-in), by a "continue" from here, or when the owner continues it in T3
+// (a new run: the pass follows it as usual). True while it waits.
+export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
+  const p = machine.paused(task);
+  if (p?.why === 'signin' && p.run === s.last_done) {
+    // nothing ran since the sign-in failed
+    if (at - p.at >= SIGNIN_LIMIT) {
+      machine.unpause(task);
+      await finishTurn(task, s);
+      return true;
+    }
+    if (at - (p.told ?? 0) < SIGNIN_TELL_EVERY) return true;
+    const changed = await t3.loginChangedAt();
+    if (changed === null || changed <= p.at) return true;
+    p.told = at;
+    const res = await t3.send(task.thread, SIGNIN_NUDGE);
+    if (res.ok) log.info('signed in again, said continue', task.thread);
+    else log.warn('signed in again, but T3 refused the continue:', task.thread, t3.errorText(res));
+    COMP.event('retry', `Signed in again, said "continue": ${(task.title || '').slice(0, 80)}`, {
+      task: keyOf(task),
+      detail: res.ok ? 'the chat carries on' : `T3 refused it (${t3.errorText(res).slice(0, 200)}); I try again`,
+      ok: res.ok,
+    });
+    return true;
+  }
+  if (s.last_status !== 'failed' || !SIGNIN.test(t3.runError(task.thread))) {
+    if (p?.why === 'signin') unpause(task); // a run since ended some other way
+    return false;
+  }
+  resetRetry(task);
+  machine.unpause(task); // a usage-limit pause before it is over: this one replaces it
+  machine.pause(task, at, null, s.last_done, 'signin');
+  await sayLine(task, signinLine(task), ':double_vertical_bar:');
+  log.info('waiting for sign-in', task.thread);
+  COMP.event('paused', `Waiting for sign-in: ${(task.title || '').slice(0, 80)}`, {
+    task: keyOf(task),
+    detail: "the agent's model login expired; it carries on once you sign in again",
+  });
+  return true;
 }
 
 // True while a usage-limited chat waits for the agent to start it again after the reset (its resumer says "continue";
 // the companion only waits), or once that wait has been closed.
 export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
   const p = machine.paused(task);
-  if (p && p.run === s.last_done) {
+  if (p?.why === 'limit' && p.run === s.last_done) {
     // nothing ran since the pause
     if (at < (p.resumes_at || p.at + LIMIT_UNKNOWN) + LIMIT_GRACE) return true;
     machine.unpause(task); // it was never started again: the turn ends as it stands
@@ -1036,7 +1105,7 @@ export async function watchLine(task: Task, at: number): Promise<void> {
   if (at - Math.max(line.since, task.last_status_at) < LINE_STALE) return;
   const p = machine.paused(task);
   let said: [string, string];
-  if (p) said = [pausedLine(p.resumes_at), ':double_vertical_bar:'];
+  if (p) said = [heldLine(task), ':double_vertical_bar:'];
   else if (!task.thread) said = [`Waiting for ${AGENT} to start the chat; I keep trying.`, ':hourglass_flowing_sand:'];
   else if (!(await t3.agentUp())) {
     said = [`${AGENT} isn't answering right now; I'll carry on once it is back.`, ':hourglass_flowing_sand:'];
@@ -1116,6 +1185,7 @@ export async function tick(task: Task): Promise<void> {
   if (task.workers_said && at - task.quiet_since < SETTLE) return; // orchestrators may start more workers
   if (handingOn(task, at)) return;
   if (await restarting(task, s, at)) return;
+  if (await holdForSignIn(task, s, at)) return;
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
   for (const hold of turnEndHolds) if (await hold(task)) return; // what the agent sent goes out before its last words
   await finishTurn(task, s);

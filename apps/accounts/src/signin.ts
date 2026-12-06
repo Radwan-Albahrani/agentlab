@@ -1,7 +1,7 @@
 // Claude / Codex / GitHub / Expo sign-ins through each official CLI, driven in tmux (device code, or a link and a
 // pasted code). Whether each is signed in is cached and checked again in the background: `codex login status` can
 // take minutes under load.
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { Flow } from '@agentlab/contracts/accounts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
@@ -144,6 +144,22 @@ export async function check(ctx: Ctx, flow: string): Promise<Status> {
   const r = await ctx.sh.run('codex login status');
   const ok = r.code === 0 && !/not logged in/i.test(r.out);
   return { signedIn: ok, detail: ok && r.out ? (r.out.split('\n')[0] ?? '') : '' };
+}
+
+// When the agent's model login was last written, epoch seconds (0: none): Claude's and Codex's credentials, the account
+// pool's config, and the env file (CLAUDE_CODE_OAUTH_TOKEN). A sign-in or a token refresh writes them; an expired
+// login that cannot be renewed does not, so a time newer than a failed run means the login works again.
+export function loginChangedAt(ctx: Ctx): number {
+  const p = ctx.paths;
+  let newest = 0;
+  for (const file of [p.claudeCredentials, p.codexAuth, p.teamclaude, p.envFile]) {
+    try {
+      newest = Math.max(newest, statSync(file).mtimeMs / 1000);
+    } catch {
+      // not there: that login is not in use
+    }
+  }
+  return newest;
 }
 
 // git uses gh's credentials, and the GitHub MCP server uses gh's token.

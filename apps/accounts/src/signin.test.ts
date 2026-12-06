@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { check, SignIns, start, state } from './signin.ts';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { check, loginChangedAt, SignIns, start, state } from './signin.ts';
 import { testCtx } from './testing.ts';
 
 const GH_SCREEN = `! Opt in to expiring, auto-refreshing OAuth tokens: https://github.blog/changelog/2026-10-21-github-cli-opt-in-to-expiring-auto-refreshing-oauth-tokens/
@@ -91,5 +93,23 @@ describe('sign-ins', () => {
     expect((await signIns.status('claude')).detail).toBe('check 1');
     await Bun.sleep(5);
     expect((await signIns.status('claude')).detail).toBe('check 2');
+  });
+
+  test("the model login's newest write is when it last changed; none at all is 0", () => {
+    const ctx = testCtx();
+    try {
+      expect(loginChangedAt(ctx)).toBe(0);
+      for (const [file, at] of [
+        [ctx.paths.claudeCredentials, 1_800_000_000],
+        [ctx.paths.envFile, 1_700_000_000],
+      ] as const) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, '{}');
+        utimesSync(file, at, at);
+      }
+      expect(loginChangedAt(ctx)).toBe(1_800_000_000); // a new sign-in wrote Claude's credentials
+    } finally {
+      rmSync(ctx.env.home, { recursive: true, force: true });
+    }
   });
 });
