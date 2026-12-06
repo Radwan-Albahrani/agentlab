@@ -1,11 +1,10 @@
 // Stacks grouped by agent: its own stack (agentlab-agent-<id>) plus its companions' (agentlab-companion-<name>).
-import type { ClusterJson } from '@agentlab/cluster';
+import { AGENT_STACK, COMPANION_STACK, type ClusterJson } from '@agentlab/cluster';
 import { agents, companions, displayName, ids } from './cluster.ts';
 import { shown, type Ctx } from './ctx.ts';
 import type { Container } from '@agentlab/contracts/host';
 
-export const AGENT_STACK = 'agentlab-agent-';
-export const COMPANION_STACK = 'agentlab-companion-';
+export { AGENT_STACK, COMPANION_STACK };
 export const STACK_LABELS: Readonly<Record<string, string>> = {
   'agentlab-core': 'Core · edge, gate, hub',
   coolify: 'Coolify',

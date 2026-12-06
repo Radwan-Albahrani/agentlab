@@ -140,7 +140,8 @@ export default function Jobs() {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
-    setParams(next, { replace: k !== 'job' && k !== 'held' });
+    // a job's sheet takes its own history entry while it is up (shell/history), so back closes it
+    setParams(next, { replace: true });
   };
   const stopPicking = () => {
     setPicking(false);

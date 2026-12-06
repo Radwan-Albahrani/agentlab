@@ -7,14 +7,15 @@ import { eq } from 'drizzle-orm';
 import { mentions as rows, openRuns } from '../db/index.ts';
 import { HALT_TRIES } from '@agentlab/docket';
 import { freshMention, mentionState } from './mention-machine.ts';
-import { testCtx, until, type TestCtx } from '../testing.ts';
+import { ReleasedError } from '@agentlab/queue';
+import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import { Grants } from './grants.ts';
 import * as mentions from './mentions.ts';
 
-const closers: (() => void)[] = [];
-afterEach(() => {
-  for (const close of closers.splice(0)) close();
+const closers: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
 });
 
 type Message = Record<string, unknown>;
@@ -34,11 +35,13 @@ class World implements Chats {
   readonly ctx: TestCtx;
   readonly grants: Grants;
   readonly deps: mentions.MentionDeps;
+  readonly stopping = new AbortController();
+  jobs: Promise<void>[] = []; // every mention run started, ended before the database closes
 
   constructor() {
     this.ctx = testCtx();
     const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
-    closers.push(close);
+    closers.push(() => stopAll(this.stopping, this.jobs, close));
     this.grants = new Grants(db);
     this.deps = {
       ctx: this.ctx,
@@ -64,7 +67,15 @@ class World implements Chats {
       pollMs: 2,
       checkMs: [1, 1, 1, 1],
       retryMs: 1,
+      stopped: this.stopping.signal,
     };
+  }
+
+  // A run the world ends at the test's end; one a failed test never awaited ends there unreported, awaited it throws.
+  track(run: Promise<void>): Promise<void> {
+    this.jobs.push(run);
+    run.catch(() => undefined);
+    return run;
   }
 
   start(project: string, title: string, message: string, fast = false) {
@@ -116,10 +127,12 @@ class World implements Chats {
   run(m: mentions.Mention): Promise<void> {
     let data = m;
     mentions.dispatched(this.deps, data);
-    return mentions.runMention(this.deps, data, (change) => {
-      data = { ...data, ...change };
-      return Promise.resolve();
-    });
+    return this.track(
+      mentions.runMention(this.deps, data, (change) => {
+        data = { ...data, ...change };
+        return Promise.resolve();
+      }),
+    );
   }
 }
 
@@ -167,6 +180,41 @@ describe('mention runs', () => {
     expect(mentions.fromOwner(ctx, { kind: 'person', email: 'omar@example.com' })).toBe(false);
     expect(mentions.fromOwner(ctx, { kind: 'agent', agent: 'sara' })).toBe(false);
     expect(mentions.fromOwner(testCtx({ owner: '' }), { kind: 'person', email: '' })).toBe(false);
+  });
+
+  test('a stopped run lets go at its next wait and reads nothing more', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const run = w.run(mention('m1'));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    ); // waiting on its chat, reading the run each pollMs
+    let reads = 0;
+    const db = w.deps.db;
+    w.deps.db = new Proxy(db, {
+      get: (target, key, receiver) => {
+        if (key === 'select') reads += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    await until(
+      () => reads,
+      (n) => n > 0,
+    );
+    w.stopping.abort();
+    const outcome = await within(
+      run.then(
+        () => 'ended',
+        (error: unknown) => error,
+      ),
+      1000,
+    );
+    expect(outcome).toBeInstanceOf(ReleasedError);
+    const atStop = reads;
+    await Bun.sleep(50); // 25 polls
+    expect(reads).toBe(atStop);
+    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('started'); // let go, not failed
   });
 
   test('the companion is asked in its role, granted its chat, and its reply goes back as its comment', async () => {
@@ -385,7 +433,7 @@ describe('mention runs', () => {
     const m = mention('m1');
     const cancelled = new AbortController();
     mentions.dispatched(w.deps, m);
-    const job = mentions.runMention(w.deps, m, () => Promise.resolve(), cancelled.signal);
+    const job = w.track(mentions.runMention(w.deps, m, () => Promise.resolve(), cancelled.signal));
     await until(
       () => w.started.length,
       (n) => n === 1,

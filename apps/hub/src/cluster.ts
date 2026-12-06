@@ -109,10 +109,7 @@ export function app(c: ClusterJson, name: string): ChatApp {
   return apps(c, name)[0] ?? 'slack';
 }
 
-export function displayName(c: ClusterJson, name: string): string {
-  const found = c.companions.find((x) => x.name === name);
-  return found?.display_name || name.charAt(0).toUpperCase() + name.slice(1);
-}
+export { displayName } from '@agentlab/cluster';
 
 // Tests point agentsDir at <folder>/<id>; otherwise each agent's own path, under the storage root the hub mounts whole.
 export function agentDir(c: ClusterJson, agentsDir: string, agentId: string): string {

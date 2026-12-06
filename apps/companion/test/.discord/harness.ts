@@ -31,7 +31,7 @@ import {
 import { ROOT } from '../env.ts';
 import { channelContext } from '../../src/chat/context.ts';
 
-export { COMPANION_DIR, ROOT, ROUTE, setSettings, t3Quiet } from '../harness.ts';
+export { COMPANION_DIR, ROOT, ROUTE, got, setSettings, t3Quiet } from '../harness.ts';
 
 if (chat.KEYS.join(',') !== 'discord' || chat.actsAsOwnerAnywhere())
   throw new Error('the Discord suite needs COMPANION_TEST_APPS=discord');
