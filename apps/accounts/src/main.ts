@@ -33,7 +33,7 @@ async function accounts(ctx: Ctx): Promise<void> {
   await resumer.carryOverCancelled(agent.agentQueue); // nudges cancelled before every job had a cancel stay cancelled
   ensureKey(ctx);
   const running = workers(agent, queue);
-  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue, agent.watchQueue]) {
+  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue, agent.watchQueue, agent.lookQueue]) {
     const ids = await recoverStalled(q); // their steps follow their checkpoints: the same chats go on
     if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }

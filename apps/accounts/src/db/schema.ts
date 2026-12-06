@@ -19,7 +19,7 @@ import type { FixContext } from '../watch/fix-machine.ts';
 import type { MonitorContext } from '../watch/monitor-machine.ts';
 import type { Baseline } from '../watch/rules.ts';
 import type { SigninContext } from '../watch/signin-machine.ts';
-import type { Claim, Monitor, RepoConfig } from '../watch/spec.ts';
+import type { Ask, Claim, Monitor, RepoConfig } from '../watch/spec.ts';
 import type { WatchContext } from '../watch/watch-machine.ts';
 
 // Which companion a T3 chat speaks for (its id in companions.json): its Docket tools and role. A chat with no row is
@@ -96,7 +96,7 @@ export const watches = sqliteTable('watches', {
   context: text('context', { mode: 'json' }).$type<WatchContext>().notNull(),
   thread: text('thread').notNull().default(''),
   config: text('config', { mode: 'json' }).$type<RepoConfig | null>(),
-  asks: text('asks', { mode: 'json' }).$type<string[]>().notNull().default([]), // tools ("server/tool") its plan asks for
+  asks: text('asks', { mode: 'json' }).$type<Ask[]>().notNull().default([]), // calls not read-only its plan asks for
   answer: text('answer').notNull().default(''), // the owner's words on how they check production
   noSignal: text('no_signal', { mode: 'json' }).$type<string[]>().notNull().default([]),
   log: text('log', { mode: 'json' }).$type<WatchLog[]>().notNull().default([]),
@@ -179,9 +179,20 @@ export const watchRepos = sqliteTable('watch_repos', {
   by: text('by').notNull(),
   at: real('at').notNull(),
 });
+// The calls the owner approved: one tool with one argument template in one repository (spec.ts askKey).
 export const watchTools = sqliteTable('watch_tools', {
-  key: text('key').primaryKey(), // server/tool
+  key: text('key').primaryKey(),
+  repo: text('repo').notNull(),
+  server: text('server').notNull(),
+  tool: text('tool').notNull(),
+  args: text('args', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
   by: text('by').notNull(),
+  at: real('at').notNull(),
+});
+
+// Each signed approval used once (approval.ts): one seen again is refused.
+export const watchApprovals = sqliteTable('watch_approvals', {
+  id: text('id').primaryKey(),
   at: real('at').notNull(),
 });
 

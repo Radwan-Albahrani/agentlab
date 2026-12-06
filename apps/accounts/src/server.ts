@@ -86,7 +86,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
       if (!owners(req) && !companionOf(ctx, header(req, BRIDGE_KEY_HEADER)))
         return reply.code(403).send({ error: 'only the hub, the gate and its companions call this' });
     });
-    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue], [...DEFS, ...WATCH_DEFS]);
+    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
   serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue, watch: a.watch });

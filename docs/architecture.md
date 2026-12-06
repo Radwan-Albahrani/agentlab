@@ -455,14 +455,24 @@ PR's footprint in production into monitors; code runs them with no model until s
   `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives a state.
 - **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
   before the merge, 2 after it, 5 once released), baseline, tick (every 5 min in the first hour, then 15), wake, fix,
-  merge, end, and a sign-in check ahead of each OAuth token's expiry. At most 5 watches run at once.
+  merge, end, and a sign-in check ahead of each OAuth token's expiry. At most 5 watches run at once. The looks into
+  claims run on their own queue `watch-look`, one at a time, so they never hold a tick, a release poll or a merge; a
+  step never sends to the watch's chat while it runs (it waits a minute and tries again).
 - **Monitors are calls of the agent's own connectors**: `{server, tool, args, read, rule}`, run from code through the
   same mcp-remote sign-in the chats use (`mcp.ts`), never a separate API token. At arm time each is checked: the tool
   exists, the arguments fit its input schema, a dry run answers and `read` (a declarative extractor over JSON or a CSV
   table) yields a number; one that fails is not armed, and the owner is told which. A baseline (the same window a day
   and a week earlier) decides a hit. A connector whose sign-in fails pauses the watch with a "sign in again" notice;
   nothing able to see production asks the owner once how they check it.
-- **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, confirmed once by the owner): a
+- **The call is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
+  confirm when its plan calls only tools marked read-only. A tool that isn't is called only after the owner allows that
+  exact call (repository, server, tool, a hash of its arguments), shown with its arguments; ticks read its marks again.
+- **Signed approvals**: confirm, merge and undo carry the owner's Ed25519 approval (`@agentlab/contracts/approval`),
+  one use, for that act, 10 minutes, signed by the hub or by the person's channels service for the owner's own button
+  press. `apply` keeps the private keys in the hub's secrets (`secrets/approvals/hub.key`) and the channels keys
+  (`approval.key`), and gives each agent only the public keys, read-only (`<data>/approvers/<id>` at
+  `/etc/agentlab-approvers`), so nothing in the agent, its chats or its companions can sign one.
+- **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, kept from its last watch): a
   GitHub deployment, a workflow run, a release, a tag, or a connected tool's deploys, counted when its commit contains
   the PR's merge commit; a newer deploy without it is a rollback and pauses the watch.
 - **The model wakes only on a hit**, in the watch's own T3 thread: it triages from evidence quoted as data, and "ours"

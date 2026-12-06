@@ -95,12 +95,12 @@ export const ReleaseSignal = z.discriminatedUnion('kind', [
 ]);
 export type ReleaseSignal = z.output<typeof ReleaseSignal>;
 
-// How a watch knows its PR is live: the signal it runs with, and whether the owner approved it for this repository.
+// How a watch knows its PR is live: the signal that worked last for this repository (a cache: it approves nothing; a
+// tool it calls is trusted as any other, store.ts approvedTool).
 export const RepoConfig = z.object({
   release: ReleaseSignal,
   hours: z.number().min(1).max(MAX_HOURS).default(4),
   learned: z.string().max(4000).default(''), // the exploration's notes, read by the next watch on this repo
-  confirmed: z.boolean().default(false), // the owner approved this release signal
 });
 export type RepoConfig = z.output<typeof RepoConfig>;
 
@@ -191,8 +191,29 @@ export function windowed(args: unknown): boolean {
   return strings(args).some((s) => new RegExp(PLACEHOLDER.source).test(s));
 }
 
-// The tool's key in the approvals.
-export const toolKey = (server: string, tool: string) => `${server}/${tool}`;
+// A call a plan asks the owner for: a tool not marked read-only, with the argument template code would send it.
+export interface Ask {
+  server: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+// The same JSON whatever order its keys came in.
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return v === undefined ? 'null' : JSON.stringify(v);
+}
+
+// An approval's key: the repository, the tool and its exact arguments, so approving one call approves no other.
+export function askKey(repo: string, a: Ask): string {
+  const hash = new Bun.CryptoHasher('sha256').update(canonical(a.args)).digest('hex').slice(0, 16);
+  return `${repo} ${a.server}/${a.tool} ${hash}`;
+}
 
 // Whether the window can be placed in the past ({{start}}, {{end}}, ...), not only "the last N minutes".
 export function absolute(args: unknown): boolean {

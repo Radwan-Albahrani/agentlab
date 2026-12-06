@@ -9,6 +9,7 @@ import type { Ctx } from '../ctx.ts';
 import * as engine from './engine.ts';
 
 export const WATCH = engine.WATCH;
+export const LOOK = 'watch-look'; // the looks into claims, on their own lane
 
 const Id = z.object({ watchId: z.string().min(1) });
 const Step = Id.extend({
@@ -85,10 +86,10 @@ export const merge = defineJob({
   name: 'watch-merge',
   schema: HitStep.pick({ watchId: true, hitId: true }),
   title: (d) => `Merge the fix for ${short(d.watchId)}`,
-  options: { ...opts, attempts: 1, removeOnComplete: true, removeOnFail: { age: 86400 } }, // its id comes back on a re-merge
+  options: { ...opts, attempts: 1, removeOnComplete: true, removeOnFail: true }, // its id comes back on Try again
 });
 export const investigate = defineJob({
-  queue: WATCH,
+  queue: LOOK,
   name: 'watch-investigate',
   schema: Step.extend({ claimId: z.string().min(1) }),
   title: (d) => `Look into a claim of ${short(d.watchId)} production didn't confirm`,
@@ -125,13 +126,19 @@ export const WATCH_DEFS: JobDef[] = [
 ];
 const BY_NAME = new Map<string, JobDef>(WATCH_DEFS.map((def) => [def.name, def]));
 
-// The queue behind the engine's steps.
-export function bullJobs(queue: Queue): engine.WatchJobs {
+// The queues behind the engine's steps: each job on its own definition's queue.
+export function bullJobs(queues: Record<typeof WATCH | typeof LOOK, Queue>): engine.WatchJobs {
+  const queue = queues[WATCH];
   return {
     add: async (name, data, o = {}) => {
       const def = BY_NAME.get(name);
       if (!def) throw new Error(`no watch job ${name}`);
-      await add(queue, def, data as never, {
+      const on = def.queue === LOOK ? queues[LOOK] : queue;
+      if (o.fresh && o.id) {
+        const old = await on.getJob(o.id);
+        if (old && ((await old.isCompleted()) || (await old.isFailed()))) await old.remove();
+      }
+      await add(on, def, data as never, {
         ...(o.id ? { jobId: o.id } : {}),
         ...(o.delayMs ? { delay: o.delayMs } : {}),
       });
@@ -174,17 +181,54 @@ async function later(job: Job, error: unknown): Promise<never> {
   throw error;
 }
 
-export function watchWorker(ctx: Ctx, d: engine.WatchDeps, connection: ConnectionOptions): Worker {
-  const step =
-    <T>(fn: (data: T, job: Job) => Promise<void>) =>
-    async (data: T, job: Job) => {
-      try {
-        await fn(data, job);
-      } catch (error) {
-        await later(job, error);
-      }
-    };
-  const worker = workerOf(
+const step =
+  <T>(fn: (data: T, job: Job) => Promise<void>) =>
+  async (data: T, job: Job) => {
+    try {
+      await fn(data, job);
+    } catch (error) {
+      await later(job, error);
+    }
+  };
+
+// The watch's two workers: its steps and ticks, and the looks into claims on their own lane, one at a time, so a slow
+// look never holds a tick, a release poll or a merge.
+export function watchWorkers(ctx: Ctx, d: engine.WatchDeps, connection: ConnectionOptions): Worker[] {
+  const look = workerOf(
+    LOOK,
+    [
+      handle(
+        investigate,
+        step((data, job) => engine.investigate(d, data, checkpointOf(job))),
+      ),
+    ],
+    connection,
+    { concurrency: 1 },
+  );
+  return [watchWorker(d, connection), look].map((w) => watched(ctx, d, w));
+}
+
+// A step out of tries is told to its watch; a worker's own errors are logged.
+function watched(ctx: Ctx, d: engine.WatchDeps, worker: Worker): Worker {
+  worker.on('failed', (job, error) => {
+    ctx.log.warn(
+      `watch job ${job?.name ?? '?'} ${job?.id ?? ''} failed (try ${job?.attemptsMade ?? 0}):`,
+      error.message,
+    );
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      void engine.jobFailed(d, job.name, job.data as Record<string, unknown>, error.message).catch((e: unknown) => {
+        ctx.log.error(`watch job ${job.name}: telling its watch it failed:`, e);
+      });
+    }
+  });
+  worker.on('error', (error) => {
+    ctx.log.error('watch worker:', error);
+  });
+  return worker;
+}
+
+function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker {
+  return workerOf(
     WATCH,
     [
       handle(
@@ -206,29 +250,10 @@ export function watchWorker(ctx: Ctx, d: engine.WatchDeps, connection: Connectio
       handle(review, (data) => engine.review(d, data)),
       handle(merge, (data) => engine.merge(d, data)),
       handle(end, (data) => engine.end(d, data)),
-      handle(
-        investigate,
-        step((data, job) => engine.investigate(d, data, checkpointOf(job))),
-      ),
       handle(signin, (data) => engine.signin(d, data)),
     ],
     connection,
-    // a watch runs one chat step at a time (exploring, triaging, fixing, looking into a claim), so ticks always have 3
+    // a watch runs one chat step at a time (exploring, triaging, fixing), so ticks always have 3
     { concurrency: engine.MAX_ACTIVE + 3 },
   );
-  worker.on('failed', (job, error) => {
-    ctx.log.warn(
-      `watch job ${job?.name ?? '?'} ${job?.id ?? ''} failed (try ${job?.attemptsMade ?? 0}):`,
-      error.message,
-    );
-    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-      void engine.jobFailed(d, job.name, job.data as Record<string, unknown>, error.message).catch((e: unknown) => {
-        ctx.log.error(`watch job ${job.name}: telling its watch it failed:`, e);
-      });
-    }
-  });
-  worker.on('error', (error) => {
-    ctx.log.error('watch worker:', error);
-  });
-  return worker;
 }

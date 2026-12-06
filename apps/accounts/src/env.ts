@@ -19,6 +19,9 @@ export interface AgentEnv {
   supervisorConf: string;
   bind: string; // the address :8790 listens on
   repowise: string; // the code index's binary: the image's, or the one agentctl installs for the host agent
+  // The public keys whose signatures approve a watch's call, merge or undo (hub.pub, chat.pub), mounted read-only
+  // from the host: nothing in the agent's container can write them or holds their private keys.
+  approvers: string;
 }
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
@@ -38,6 +41,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     workspace: env['AGENT_WORKSPACE'] || '/workspace',
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',
+    approvers: env['AGENT_APPROVERS'] || '/etc/agentlab-approvers',
     repowise: env['AGENT_REPOWISE'] || '/usr/local/bin/repowise',
   };
 }

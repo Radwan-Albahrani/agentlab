@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./approval": "./src/approval.ts",
     "./bridge": "./src/bridge.ts",
     "./channels": "./src/channels.ts",
     "./docket": "./src/docket.ts",

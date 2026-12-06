@@ -24,18 +24,19 @@ import { freshMonitor, monitorLive } from './monitor-machine.ts';
 import { argsFit, McpError, specOf, trustOf, type Mcp, type Tool } from './mcp.ts';
 import * as prompts from './prompts.ts';
 import { readAnswer, ReadError } from './read.ts';
-import { prDiff, prInfo, prRef, releaseSeen, SignalRefused, signalWords, type Gh, type PrInfo } from './release.ts';
+import { prDiff, prInfo, prRef, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import { baselineOf, judge, NO_BASELINE, tickEveryMs, tickWindow, usualAt, usualOverall } from './rules.ts';
 import { signinUsable, type SigninState } from './signin-machine.ts';
 import {
   absolute,
+  askKey,
   fill,
   FixHandover,
   Handover,
   Investigation,
-  toolKey,
   Triage,
   windowed,
+  type Ask,
   type Monitor,
   type RepoConfig,
   type Window,
@@ -72,7 +73,12 @@ export type JobName =
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
 export interface WatchJobs {
-  add(name: JobName, data: Record<string, unknown>, opts?: { id?: string; delayMs?: number }): Promise<void>;
+  // fresh: a finished or failed job of that id is cleared first, so the step runs again (one still running stays one)
+  add(
+    name: JobName,
+    data: Record<string, unknown>,
+    opts?: { id?: string; delayMs?: number; fresh?: boolean },
+  ): Promise<void>;
   cancel(id: string): Promise<void>; // a waiting (delayed) job taken back
   every(key: string, everyMs: number, name: JobName, data: Record<string, unknown>): Promise<void>;
   unschedule(key: string): Promise<void>;
@@ -208,17 +214,21 @@ async function projectOf(d: WatchDeps, repo: string): Promise<string> {
   return folder ? join(d.ctx.env.workspace, folder) : d.ctx.env.workspace;
 }
 
+const STOPPED = Symbol('the owner stopped the watch');
+
 // Waits for the chat to end and hands back its file: after one reminder when it is missing, undefined when still not
-// there; 'late' when the chat ran past its cap (it is stopped).
+// there; 'late' when the chat ran past its cap (it is stopped); STOPPED once the owner stopped the watch (a look into
+// a claim runs after the window ends, so only a Stop ends a step).
 async function awaitFile(
   d: WatchDeps,
   thread: string,
   path: string,
-  o: { since: number; capS: number; reminded: boolean; checkpoint: Checkpoint; what: string },
+  o: { watchId: string; since: number; capS: number; reminded: boolean; checkpoint: Checkpoint; what: string },
 ): Promise<unknown> {
   let reminded = o.reminded;
   for (;;) {
     going(d.stopped);
+    if ((store.watchRow(d, o.watchId)?.state ?? 'stopped') === 'stopped') return STOPPED;
     if (await d.chats.running(thread)) {
       if (d.ctx.now() - o.since > o.capS) {
         await d.chats.stop(thread).catch(() => undefined);
@@ -236,8 +246,16 @@ async function awaitFile(
   }
 }
 
+export const BUSY_WAIT_S = 60;
+
+// A step never talks over another: while the watch's chat is in a turn (a wake, a fix, a look, or the owner), it waits.
+async function whenFree(d: WatchDeps, thread: string): Promise<void> {
+  if (thread && (await d.chats.running(thread))) throw new Later((d.ctx.now() + BUSY_WAIT_S) * 1000);
+}
+
 // The watch's chat given a message: the one it has, else a new one in the repository's checkout; its thread, or why not.
 async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
+  await whenFree(d, w.thread);
   if (w.thread && (await d.chats.send(w.thread, prompt))) return { thread: w.thread };
   const started = await d.chats.start(await projectOf(d, w.repo), `Watch #${w.number}: ${w.title}`, prompt, 'standard');
   if ('error' in started) return started;
@@ -307,8 +325,13 @@ async function handOver(
   file: string,
   o: { since: number; reminded: boolean; checkpoint: Checkpoint },
 ): Promise<void> {
-  const got = await awaitFile(d, thread, file, { ...o, capS: CAPS.exploreS, what: 'the claims and monitors' });
-  if (must(d, id).state !== 'mapping') return; // stopped meanwhile
+  const got = await awaitFile(d, thread, file, {
+    ...o,
+    watchId: id,
+    capS: CAPS.exploreS,
+    what: 'the claims and monitors',
+  });
+  if (got === STOPPED || must(d, id).state !== 'mapping') return; // stopped meanwhile
   if (got === 'late' || got === undefined) {
     const detail =
       got === 'late'
@@ -334,12 +357,9 @@ async function handOver(
   }
   const h = parsed.data;
   const w = must(d, id);
-  // an approved signal stays; one not approved yet may be replaced by the exploration's proposal
-  const config: RepoConfig | null = w.config?.confirmed
-    ? w.config
-    : h.release
-      ? { release: h.release, hours: w.context.hours, learned: '', confirmed: false }
-      : w.config;
+  // the signal that worked for this repository stays; the exploration proposes one only when there is none
+  const config: RepoConfig | null =
+    w.config ?? (h.release ? { release: h.release, hours: w.context.hours, learned: '' } : null);
   store.patchWatch(d, id, {
     noSignal: h.no_signal,
     config: config ? { ...config, learned: h.learned || config.learned } : null,
@@ -380,7 +400,7 @@ async function handOver(
 
 // --- validation ------------------------------------------------------------------------------------------------------
 
-type Tried = { failed: string } | { asks: string } | { ok: true };
+type Tried = { failed: string } | { asks: Ask } | { ok: true };
 
 async function toolOf(
   d: WatchDeps,
@@ -414,6 +434,7 @@ function readsWrong(kind: ClaimKind, m: Monitor): string {
 // One monitor checked: its window, its claim, its tool and arguments, whether code may call the tool, then a dry run.
 async function tryMonitor(
   d: WatchDeps,
+  repo: string,
   m: Monitor,
   claims: Map<string, ClaimKind>,
   tools: Map<string, Tool[]>,
@@ -433,10 +454,11 @@ async function tryMonitor(
   if (!tool) return { failed: `${m.id}: ${m.server} has no tool ${m.tool}` };
   const fit = argsFit(tool, m.args);
   if (fit) return { failed: `${m.id}: ${fit}` };
-  const trust = trustOf(tool, store.approvedTool(d, m.server, m.tool));
+  const call: Ask = { server: m.server, tool: m.tool, args: m.args };
+  const trust = trustOf(tool, store.approvedTool(d, repo, call));
   if (trust === 'refused')
     return { failed: `${m.id}: ${m.server} marks ${m.tool} as one that changes things; use a read-only tool` };
-  if (trust === 'asks') return { asks: toolKey(m.server, m.tool) };
+  if (trust === 'asks') return { asks: call };
   const now = d.ctx.now();
   try {
     readAnswer(
@@ -451,12 +473,18 @@ async function tryMonitor(
 }
 
 // A connected tool as the release signal: may code call it? '' yes, 'asks' not before the owner approves, else why not.
-async function signalTrust(d: WatchDeps, config: RepoConfig | null, tools: Map<string, Tool[]>): Promise<string> {
+async function signalTrust(
+  d: WatchDeps,
+  repo: string,
+  config: RepoConfig | null,
+  tools: Map<string, Tool[]>,
+): Promise<string> {
   const s = config?.release;
   if (s?.kind !== 'mcp') return '';
   const tool = await toolOf(d, s.server, s.tool, tools).catch(() => undefined);
   if (!tool) return `the release signal: ${s.server} has no tool ${s.tool}`;
-  const trust = trustOf(tool, store.approvedTool(d, s.server, s.tool)); // never 'approved' when marked destructive
+  const call = { server: s.server, tool: s.tool, args: s.args };
+  const trust = trustOf(tool, store.approvedTool(d, repo, call)); // never 'approved' when marked destructive
   if (trust === 'refused') return `the release signal: ${s.server} marks ${s.tool} as one that changes things`;
   return trust === 'asks' ? 'asks' : '';
 }
@@ -467,7 +495,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const tools = new Map<string, Tool[]>();
   const claims = new Map(store.claimsOf(d, w.id).map((c) => [c.spec.id, c.spec.kind]));
   const failures: string[] = [];
-  const asks = new Set<string>();
+  const asks = new Map<string, Ask>(); // by askKey: each exact call once
   let repairable = 0; // failures the chat can fix (not a connector's sign-in)
   const blocked = new Map<string, McpError>();
   let usable = 0;
@@ -485,7 +513,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
     if (held) tried = { failed: `${m.id}: ${held.message}` };
     else {
       try {
-        tried = await tryMonitor(d, m, claims, tools);
+        tried = await tryMonitor(d, w.repo, m, claims, tools);
         if ('failed' in tried) repairable += 1;
       } catch (error) {
         const e = error instanceof McpError ? error : new McpError('down', why(error));
@@ -498,14 +526,14 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
       store.moveMonitorRow(d, fresh, { type: 'invalid', why: tried.failed });
       failures.push(tried.failed);
     } else if ('asks' in tried) {
-      asks.add(tried.asks); // left validating: tried once the owner approves the tool
+      asks.set(askKey(w.repo, tried.asks), tried.asks); // left validating: tried once the owner approves the call
       usable += 1;
     } else {
       store.moveMonitorRow(d, fresh, { type: 'valid' });
       usable += 1;
     }
   }
-  const signal = await signalTrust(d, w.config, tools);
+  const signal = await signalTrust(d, w.repo, w.config, tools);
   if (signal && signal !== 'asks') {
     failures.push(signal);
     repairable += 1;
@@ -526,7 +554,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   // a release signal still refused after the repair round is dropped, and the watch follows GitHub deployments
   if (signal && signal !== 'asks' && w.config) {
     const release = { kind: 'github-deployment' as const, environment: 'production' };
-    store.patchWatch(d, w.id, { config: { ...w.config, release, confirmed: false } });
+    store.patchWatch(d, w.id, { config: { ...w.config, release } });
     store.log(d, w.id, 'agentlab', `${signal}: following GitHub deployments to production instead`);
   }
   if (!usable) {
@@ -557,38 +585,28 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   }
   if (!w.config) {
     const release = { kind: 'github-deployment' as const, environment: 'production' };
-    store.patchWatch(d, w.id, { config: { release, hours: w.context.hours, learned: '', confirmed: false } });
+    store.patchWatch(d, w.id, { config: { release, hours: w.context.hours, learned: '' } });
   }
-  if (signal === 'asks' && w.config?.release.kind === 'mcp')
-    asks.add(toolKey(w.config.release.server, w.config.release.tool));
+  const s = w.config?.release;
+  if (signal === 'asks' && s?.kind === 'mcp') {
+    const call = { server: s.server, tool: s.tool, args: s.args };
+    asks.set(askKey(w.repo, call), call);
+  }
+  // the owner's call started it: only a call that isn't read-only (it could change data) waits for their approval
+  const confirm = asks.size > 0;
+  store.patchWatch(d, w.id, { asks: [...asks.values()] });
   const after = must(d, w.id);
-  const confirm = !after.config?.confirmed || asks.size > 0;
-  store.patchWatch(d, w.id, { asks: [...asks].sort() });
+  if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
   const dropped = prompts.say.armed(must(d, w.id), usable, failures.length, hubOf(d.ctx));
   if (dropped) store.notify(d, w.id, 'started', dropped);
   if (state === 'needs_you') {
-    const now = must(d, w.id);
-    store.notify(d, w.id, 'needs', prompts.say.confirm(now, planOf(d, now)), [
-      { action: 'confirm', label: 'Approve', hit: '' },
+    store.notify(d, w.id, 'needs', prompts.say.confirm(must(d, w.id), hubOf(d.ctx)), [
+      { action: 'confirm', label: 'Allow', hit: '' },
       { action: 'stop', label: 'Stop watching', hit: '' },
     ]);
   }
   await afterMove(d, w.id);
-}
-
-// The watch's plan in words, for its confirm card and notice.
-export function planOf(d: store.Store, w: store.WatchRow): prompts.Plan {
-  const monitors = store.monitorsOf(d, w.id).filter((m) => m.state !== 'disabled');
-  return {
-    release: w.config ? signalWords(w.config.release) : '',
-    claims: store
-      .claimsOf(d, w.id)
-      .filter((c) => c.state !== 'not_observable')
-      .map((c) => c.spec.text),
-    regressions: monitors.filter((m) => !m.spec.claim).map((m) => m.spec.title),
-    asks: w.asks,
-  };
 }
 
 // --- release ---------------------------------------------------------------------------------------------------------
@@ -609,25 +627,27 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
   await followFixes(d, w.id);
   const now = must(d, w.id);
-  // only an approved release signal is polled: nothing runs before the owner says yes
-  const approvedConfig = now.config?.confirmed ? now.config : null;
-  if (now.context.merged && approvedConfig) {
+  // the release signal is polled once validation passed and nothing waits for the owner's approval
+  const settled =
+    now.state !== 'mapping' && now.state !== 'validating' && now.context.need?.kind !== 'confirm' ? now.config : null;
+  if (now.context.merged && settled) {
     const released = now.context.releasedAt > 0;
     const seen = await releaseSeen(
       d.gh,
       d.mcp,
       w.repo,
-      approvedConfig.release,
+      settled.release,
       now.context.mergeSha || pr.mergeSha,
       released,
-      (server, tool) => store.approvedTool(d, server, tool),
+      (server, tool) =>
+        settled.release.kind === 'mcp' && store.approvedTool(d, w.repo, { server, tool, args: settled.release.args }),
     ).catch((error: unknown) => {
       if (!(error instanceof SignalRefused)) throw error;
       // a tool code may no longer call: this watch and the repository's next ones follow GitHub deployments
       const release = { kind: 'github-deployment' as const, environment: 'production' };
-      const config = { ...approvedConfig, release };
+      const config = { ...settled, release };
       store.patchWatch(d, w.id, { config });
-      if (store.repoConfig(d, w.repo)) store.replaceSignal(d, w.repo, config);
+      if (store.repoConfig(d, w.repo)) store.keepConfig(d, w.repo, config, 'agentlab');
       store.log(d, w.id, 'agentlab', `the release signal: ${error.message}; following GitHub deployments instead`);
       return { kind: 'waiting' as const, saw: 'switched to GitHub deployments' };
     });
@@ -715,8 +735,23 @@ async function scheduleSignins(d: WatchDeps): Promise<void> {
 
 // --- the baseline and the ticks --------------------------------------------------------------------------------------
 
-async function reading(d: WatchDeps, m: Monitor, w: Window) {
+// A monitor's tool its server no longer lets code call (now marked as changing things, or gone): the monitor is turned off.
+export class ToolRefused extends Error {}
+
+// One read of a monitor, its tool's marks looked at again first (tools: the server's list, read once per pass).
+async function reading(d: WatchDeps, repo: string, m: Monitor, w: Window, tools: Map<string, Tool[]>) {
+  const tool = await toolOf(d, m.server, m.tool, tools);
+  const trust = tool
+    ? trustOf(tool, store.approvedTool(d, repo, { server: m.server, tool: m.tool, args: m.args }))
+    : '';
+  if (!tool) throw new ToolRefused(`${m.server} has no tool ${m.tool} any more`);
+  if (trust === 'refused') throw new ToolRefused(`${m.server} now marks ${m.tool} as one that changes things`);
+  if (trust === 'asks') throw new ToolRefused(`${m.server} no longer marks ${m.tool} read-only`);
   return readAnswer(await d.mcp.call(m.server, m.tool, fill(m.args, w) as Record<string, unknown>), m.read);
+}
+
+function turnedOff(d: store.Store, row: store.MonitorRow, error: ToolRefused): void {
+  store.moveMonitorRow(d, row, { type: 'mute', by: 'agentlab', why: error.message });
 }
 
 // The usual before release, hour by hour: each hour of the window, the same hour yesterday and a week earlier. A
@@ -727,6 +762,7 @@ export async function baseline(d: WatchDeps, data: { watchId: string }): Promise
   if (!t0 || watchOver(w.state)) return;
   const hours = Math.min(BASELINE_HOURS, Math.max(1, Math.ceil((w.context.endsAt - t0) / 3600)));
   const failed: string[] = [];
+  const tools = new Map<string, Tool[]>();
   for (const row of store.monitorsOf(d, w.id)) {
     if (!monitorLive(row.state) || row.baseline) continue;
     const m = row.spec;
@@ -738,12 +774,16 @@ export async function baseline(d: WatchDeps, data: { watchId: string }): Promise
           const day: Record<string, number>[] = [];
           for (let k = 0; k < hours; k++) {
             const from = t0 - back + k * 3600;
-            day.push((await reading(d, m, { from, to: from + 3600 })).groups);
+            day.push((await reading(d, w.repo, m, { from, to: from + 3600 }, tools)).groups);
           }
           days.push(day);
         }
         taken = baselineOf(days);
       } catch (error) {
+        if (error instanceof ToolRefused) {
+          turnedOff(d, row, error);
+          continue;
+        }
         store.moveMonitorRow(d, row, { type: 'missed', why: `baseline: ${why(error)}` });
         failed.push(`${m.id}: ${why(error)}`);
         continue;
@@ -781,6 +821,7 @@ export async function tick(d: WatchDeps, data: { watchId: string }): Promise<voi
   const now = d.ctx.now();
   const usable = new Map<string, SigninState>();
   const fresh: string[] = [];
+  const tools = new Map<string, Tool[]>();
   for (const row of store.monitorsOf(d, w.id)) {
     if (!monitorLive(row.state)) continue;
     const m = row.spec;
@@ -803,8 +844,12 @@ export async function tick(d: WatchDeps, data: { watchId: string }): Promise<voi
     }
     let got;
     try {
-      got = await reading(d, m, win);
+      got = await reading(d, w.repo, m, win, tools);
     } catch (error) {
+      if (error instanceof ToolRefused) {
+        turnedOff(d, row, error);
+        continue;
+      }
       if (error instanceof McpError && error.kind === 'auth') await signinFailed(d, m.server, error.message);
       miss(why(error));
       continue;
@@ -1026,12 +1071,14 @@ export async function wake(
     await checkpoint({ sent: true, since });
   }
   const got = await awaitFile(d, thread, file, {
+    watchId: w.id,
     since,
     capS: CAPS.wakeS,
     reminded: Boolean(data.reminded),
     checkpoint,
     what: 'your triage',
   });
+  if (got === STOPPED) return;
   const parsed = Triage.safeParse(got);
   if (!parsed.success) {
     triageFailed(d, w.id, hit.id, got === 'late' ? 'triage ran past 10 minutes' : 'no triage handed over');
@@ -1041,6 +1088,8 @@ export async function wake(
   const t = parsed.data;
   store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
   const state = store.move(d, w.id, { type: 'triaged', verdict: t.verdict });
+  // held on the owner meanwhile: where it goes on once they answer (its fix job is added then)
+  const next = state === 'needs_you' ? must(d, w.id).context.resumeTo : state;
   const monitor = store.monitorsOf(d, w.id).find((m) => m.spec.id === hit.monitorId);
   const said = chatHit(d, hit);
   if (t.verdict === 'noise' && monitor && !hit.claim) {
@@ -1052,9 +1101,10 @@ export async function wake(
     store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
   } else if (t.verdict === 'not_ours') {
     store.notify(d, w.id, 'hit', prompts.say.notOurs(w, said, hubOf(d.ctx)));
-  } else if (state === 'fixing') {
+  } else if (next === 'fixing') {
     store.notify(d, w.id, 'hit', prompts.say.ours(w, said));
-    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
+    if (state === 'fixing')
+      await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
   } else {
     store.moveFixRow(d, hit.id, { type: 'failed', why: `one fix per watch (${LIMITS.fixes}): reported only` });
     store.notify(d, w.id, 'hit', prompts.say.reported(w, said));
@@ -1122,6 +1172,7 @@ export async function fix(
     if (!data.sent) {
       const held = await d.pausedUntil();
       if (held && held > d.ctx.now()) throw new Later(held * 1000);
+      await whenFree(d, w.thread);
       rmSync(file, { force: true });
       await d.chats.escalate?.(w.thread);
       const prompt = prompts.fixPrompt({ watch: w, hit, summary: hit.fixContext?.summary ?? '', handover: file });
@@ -1133,12 +1184,14 @@ export async function fix(
       await checkpoint({ sent: true, since });
     }
     const got = await awaitFile(d, w.thread, file, {
+      watchId: w.id,
       since,
       capS: CAPS.fixS,
       reminded: Boolean(data.reminded),
       checkpoint,
       what: 'the fix PR',
     });
+    if (got === STOPPED) return;
     const parsed = FixHandover.safeParse(got);
     if (!parsed.success) {
       fixFailed(d, w, hit.id, got === 'late' ? 'the fix ran past 45 minutes' : 'no fix PR handed over');
@@ -1391,12 +1444,14 @@ export async function investigate(
     await checkpoint({ sent: true, since });
   }
   const got = await awaitFile(d, thread, file, {
+    watchId: w.id,
     since,
     capS: CAPS.wakeS,
     reminded: Boolean(data.reminded),
     checkpoint,
     what: 'what you found',
   });
+  if (got === STOPPED) return;
   const parsed = Investigation.safeParse(got);
   const text = parsed.success
     ? `${parsed.data.summary}${parsed.data.follow_up ? `\nFollow-up: ${parsed.data.follow_up}` : ''}`
@@ -1557,12 +1612,8 @@ export async function signin(d: WatchDeps, data: { server: string }): Promise<vo
 // How many asks the owner has waiting: one per watch held on them for a need, one per fix waiting for their Merge (the
 // hub's Needs you lists the same, one row each, from the watches the list route shows).
 export function asksOf(d: store.Store): number {
-  let n = 0;
-  for (const w of store.allWatches(d)) {
-    if (w.state === 'needs_you' && w.context.need) n += 1;
-    n += store.hitsOf(d, w.id).filter((h) => h.fixState === 'waiting_owner').length;
-  }
-  return n;
+  const held = store.watchesIn(d, 'needs_you').filter((w) => w.context.need).length;
+  return held + store.hitsWithFix(d, 'waiting_owner').length;
 }
 
 // The step a watch goes on with after its need is resolved.
@@ -1571,6 +1622,13 @@ async function retryStep(d: WatchDeps, id: string): Promise<void> {
   if (w.state === 'mapping') await d.jobs.add('watch-explore', { watchId: id }, { id: `explore-${id}-${Date.now()}` });
   else if (w.state === 'validating')
     await d.jobs.add('watch-validate', { watchId: id }, { id: `validate-${id}-${Date.now()}` });
+  // a triage or fix the hold cut short (its job ended, or failed out of tries) runs again where it was
+  for (const hit of store.hitsOf(d, id)) {
+    if (w.state === 'hit' && hit.fixState === 'triage')
+      await d.jobs.add('watch-wake', { watchId: id, hitId: hit.id }, { id: `wake-${safeId(hit.id)}`, fresh: true });
+    if (w.state === 'fixing' && (hit.fixState === 'drafting' || hit.fixState === 'pr_open'))
+      await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}`, fresh: true });
+  }
   await afterMove(d, id);
 }
 
@@ -1586,6 +1644,13 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
   switch (input.action) {
     case 'stop': {
       if (!store.moveIf(d, w.id, { type: 'stop', by })) refused('It is already over.');
+      // its steps see it over at their next look; its fixes end, and nothing it hasn't posted yet asks anything more
+      for (const hit of store.hitsOf(d, w.id)) {
+        if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
+        if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
+        store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch was stopped by ${by}` });
+      }
+      for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
       if (w.thread) await d.chats.stop(w.thread).catch(() => undefined);
       store.log(d, w.id, by, 'stopped it');
       store.notify(d, w.id, 'summary', prompts.say.stopped(w));
@@ -1609,11 +1674,11 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       return 'Checking now.';
     }
     case 'confirm': {
-      const config = w.config;
-      if (!config || !store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
-      store.remember(d, w.repo, config as RepoConfig, w.asks, by);
-      store.patchWatch(d, w.id, { config: { ...(config as RepoConfig), confirmed: true }, asks: [] });
-      store.log(d, w.id, by, `approved watching #${w.number}`);
+      if (!w.asks.length || !store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
+      store.approve(d, w.repo, w.asks, by);
+      store.patchWatch(d, w.id, { asks: [] });
+      const calls = w.asks.map((a) => `${a.server}/${a.tool}`).join(', ');
+      store.log(d, w.id, by, `approved ${calls} for #${w.number}`);
       await retryStep(d, w.id);
       return `Watching #${w.number} to production.`;
     }

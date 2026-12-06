@@ -211,7 +211,8 @@ export async function deploys(
       const rows = at(doc, signal.rows);
       return list(rows)
         .map((r) => ({ sha: s(at(r, signal.sha)), at: epoch(at(r, signal.at)), label: `${signal.server} deploy` }))
-        .filter((d) => d.sha);
+        .filter((d) => d.sha)
+        .sort((a, b) => b.at - a.at);
     }
   }
 }
@@ -227,6 +228,8 @@ export async function contains(gh: Gh, repo: string, merge: string, deployed: st
     throw new Error(`GitHub did not compare ${deployed.slice(0, 7)} with the merge: ${r.out.slice(0, 200)}`);
   return status === 'identical' || status === 'ahead';
 }
+
+const RELEASE_LOOKBACK = 10; // deploys looked back through for the first one with the merge
 
 // What production shows for the merge commit, given whether the watch already saw it released.
 export async function releaseSeen(
@@ -247,7 +250,15 @@ export async function releaseSeen(
       ? { kind: 'redeployed', label: newest.label }
       : { kind: 'rolled_back', at: newest.at, label: newest.label };
   }
-  if (has) return { kind: 'released', at: newest.at, label: newest.label };
+  if (has) {
+    // live since the oldest deploy with it, not the newest: the window starts when production first ran it
+    let first = newest;
+    for (const older of found.slice(1, RELEASE_LOOKBACK)) {
+      if (!(await contains(gh, repo, merge, older.sha))) break;
+      first = older;
+    }
+    return { kind: 'released', at: first.at, label: first.label };
+  }
   return { kind: 'waiting', saw: `newest is ${newest.label} (${newest.sha.slice(0, 7)}), without it` };
 }
 

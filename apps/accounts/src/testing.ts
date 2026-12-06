@@ -68,7 +68,13 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   const repowise = join(home, 'repowise'); // installed, as in the image; a test of a missing one names another path
   writeFileSync(repowise, '');
   const base = {
-    ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_REPOWISE: repowise }),
+    ...agentEnv({
+      HOME: home,
+      AGENT_ID: 'sara',
+      AGENT_OWNER: 'sara@example.com',
+      AGENT_REPOWISE: repowise,
+      AGENT_APPROVERS: join(home, 'approvers'), // empty: nothing is approved unless a test writes a key there
+    }),
     ...env,
   };
   const paths = { ...pathsOf(home, base.codexHome), ghWired: join(home, 'gh-post-done'), flash: join(home, 'flash') };
