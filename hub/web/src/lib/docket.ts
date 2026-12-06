@@ -193,6 +193,43 @@ export const findCard = (cards: DocketCard[], ref: string | null) =>
 /** An issue's identifier as an address names it: ENG-12. */
 export const IDENTIFIER = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/;
 
+/** The board with the older closed issues paged in after its own (its own copy wins; an archived one stays off). */
+export function withOlder(d: DocketBoard, older: DocketCard[]): DocketBoard {
+  if (!older.length) return d;
+  const have = new Set(d.issues.map((c) => c.id));
+  const more = older.filter((c) => !have.has(c.id) && !c.archived);
+  return more.length ? { ...d, issues: [...d.issues, ...more] } : d;
+}
+
+// --- files (contracts' docket.ts: UPLOAD_MAX, FileType, linearUpload, shownFileUrl) ---------------------------------
+
+export const UPLOAD_MAX = 10 * 1024 * 1024;
+/** What the file picker offers; Docket knows a file by its bytes, and says so when it is none of these. */
+export const UPLOAD_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,application/pdf';
+const LINEAR_UPLOADS = 'uploads.linear.app';
+
+/** A Linear upload's address, strictly: https, Linear's upload host exactly, no user, no port. */
+function linearUpload(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  return url.protocol === 'https:' && url.hostname === LINEAR_UPLOADS && !url.port && !url.username && !url.password;
+}
+
+/** How a board's Markdown links an address: a Linear upload through Docket's Linear file route (which holds the key),
+ * anything else as it is. */
+export function shownFileUrl(board: string, raw: string): string {
+  if (!linearUpload(raw)) return raw;
+  return `/api/docket/file?${new URLSearchParams({ board, url: raw }).toString()}`;
+}
+
+/** Whether an address is one of Docket's own files (an upload, or a Linear upload through it): the only images the hub
+ * shows inline, the rest stay their alt text. */
+export const isDocketFile = (url: string) => /^\/api\/docket\/(attachment|file)\?/.test(url);
+
 // --- roles -----------------------------------------------------------------------------------------------------------
 
 const ROLE_RANK: Record<DocketBoardRole, number> = { owner: 0, member: 1, viewer: 2 };
@@ -640,6 +677,7 @@ const ASKED: Record<string, string> = {
   start: 'to start',
   stop: 'to stop',
   question: 'a question',
+  stalled: 'to nudge or stop',
 };
 
 /** Who did it, as the history names them: the viewer is "You", the pipeline the agent. */

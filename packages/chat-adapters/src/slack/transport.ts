@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { App } from '@slack/bolt';
 import type { Channel } from '@agentlab/companion-store';
-import type { ChatPostMessageArguments, WebClient } from '@slack/web-api';
+import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { toSlack, withoutMention } from '../text.ts';
@@ -167,9 +167,16 @@ export class SlackTransport implements ApiTransport {
   // companion's Slack-only features (contracts/channels SLACK_READS and SLACK_WRITES).
   async api(method: string, args: Json, owner: boolean): Promise<Json> {
     const client = owner ? this.ownerClient() : this.client;
-    const answer: unknown =
-      method === 'files.uploadV2' ? await client.filesUploadV2(args as never) : await client.apiCall(method, args);
-    return rec(answer);
+    try {
+      const answer: unknown =
+        method === 'files.uploadV2' ? await client.filesUploadV2(args as never) : await client.apiCall(method, args);
+      return rec(answer);
+    } catch (error) {
+      // Slack's own refusal (channel_not_found, not_in_channel…) goes back as Slack's answer, never a crash
+      const e = rec(error);
+      if (e['code'] === ErrorCode.PlatformError) return rec(e['data']);
+      throw error;
+    }
   }
 
   onChange(fn: OnChange): void {

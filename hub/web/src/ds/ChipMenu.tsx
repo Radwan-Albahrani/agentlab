@@ -1,4 +1,6 @@
+import * as stylex from '@stylexjs/stylex';
 import { Button, Icon, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from 'liquid-glass-ui-sdk';
+import { colors } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { ReactNode } from 'react';
 
 // A property of something being made, as a chip that opens its choices: Status, Priority, Board. The chip names the
@@ -63,6 +65,7 @@ export function ToggleChip({
       onClick={() => {
         onChange(!on);
       }}
+      {...stylex.props(chip.snap)}
     >
       {icon && <Icon name={on ? 'check' : icon} />}
       {children}
@@ -70,12 +73,33 @@ export function ToggleChip({
   );
 }
 
-/** A chip that opens its property's sheet: "Priority", "Labels: Bug, UI". */
-export function SheetChip({ icon, children, onPress }: { icon?: ReactNode; children: string; onPress: () => void }) {
+/** A chip that opens its property's sheet: "Priority", "Labels: Bug, UI". `empty`: the property is unset, and its
+ * name is quieter. Without `onPress` it only shows the value (a viewer's). */
+export function SheetChip({
+  icon,
+  children,
+  empty,
+  label,
+  onPress,
+}: {
+  icon?: ReactNode;
+  children: string;
+  empty?: boolean;
+  /** What it reads out, when its words alone don't say which property it is. */
+  label?: string;
+  onPress?: () => void;
+}) {
   return (
-    <Button variant="gray" size="sm" onClick={onPress}>
+    <Button variant="gray" size="sm" aria-label={label} onClick={onPress} {...stylex.props(chip.snap)}>
       {icon}
-      {children}
+      <span {...stylex.props(chip.text, empty && chip.empty)}>{children}</span>
     </Button>
   );
 }
+
+const chip = stylex.create({
+  // where a ChipRow comes to rest
+  snap: { scrollSnapAlign: 'start' },
+  text: { minWidth: 0, maxWidth: '16em', overflow: 'hidden', textOverflow: 'ellipsis' },
+  empty: { color: colors.faint, fontWeight: 500 },
+});

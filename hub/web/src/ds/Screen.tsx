@@ -72,7 +72,29 @@ const styles = stylex.create({
     fontSize: type.subhead,
   },
   // a part and its dot wrap together, so a line never ends on a dot
-  part: { display: 'inline-flex', alignItems: 'center', gap: `calc(${space.md} / 2)`, minWidth: 0 },
+  // pulled back by half the line's gap, so its dot sits as far from the part before it as from its own text
+  part: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: `calc(${space.md} / 2)`,
+    marginInlineStart: `calc(${space.md} / -2)`,
+    minWidth: 0,
+  },
+  // an inline title: the phone's bar shows it small and centred; a desktop, which has no bar title, over the page
+  inline: {
+    margin: 0,
+    textAlign: 'center',
+    fontFamily: font.sans,
+    fontSize: type.headline,
+    fontWeight: 600,
+    position: { default: 'absolute', [media.desktop]: 'static' },
+    width: { default: 1, [media.desktop]: 'auto' },
+    height: { default: 1, [media.desktop]: 'auto' },
+    overflow: { default: 'hidden', [media.desktop]: 'visible' },
+    clipPath: { default: 'inset(50%)', [media.desktop]: 'none' },
+    whiteSpace: 'nowrap',
+  },
+  inlineScreen: { gap: { default: space.xxxl, [media.desktop]: space.xxl } },
 });
 
 /** A later part of a screen's status line, after its dot: Live · Slack. */
@@ -86,6 +108,7 @@ export const StatusPart = ({ children }: { children: ReactNode }) => (
 /**
  * One screen: a large title the bar collapses as you scroll, one quiet status line under it (never a sentence), then
  * its groups, spaced as Settings spaces them. `actions` go in the bar: one glass capsule, at most two buttons.
+ * `inline`: the title stays small in the bar (an issue's key), and the page's own heading comes first.
  */
 export function Screen({
   title,
@@ -94,8 +117,9 @@ export function Screen({
   actions,
   menu = NO_MENU,
   mark,
+  inline,
   children,
-}: BarConfig & { status?: ReactNode; mark?: ReactNode; children: ReactNode }) {
+}: BarConfig & { status?: ReactNode; mark?: ReactNode; inline?: boolean; children: ReactNode }) {
   const slot = useContext(BarContext);
   const own = useRef<HTMLHeadingElement>(null);
   const set = slot?.set;
@@ -122,6 +146,16 @@ export function Screen({
   useEffect(() => {
     document.title = `${title} · Agents`;
   }, [title]);
+  // with no large title in the page, the bar shows its own from the start
+  if (inline)
+    return (
+      <article aria-labelledby="screen-title" {...stylex.props(styles.screen, styles.inlineScreen)}>
+        <h1 id="screen-title" {...stylex.props(styles.inline)}>
+          {title}
+        </h1>
+        {children}
+      </article>
+    );
   return (
     <article aria-labelledby="screen-title" {...stylex.props(styles.screen)}>
       <header {...stylex.props(styles.head)}>

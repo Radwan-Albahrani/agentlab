@@ -3,24 +3,72 @@ import type * as T from './types';
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Docket's one-tap way past its refusal, when it has one. */
+  readonly offer: T.DocketGrantOffer | undefined;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, offer?: T.DocketGrantOffer) {
     super(message);
     this.status = status;
+    this.offer = offer;
   }
 }
 
-async function request<R>(url: string, init?: RequestInit): Promise<R> {
-  const r = await fetch(url, init);
+type Body = { error?: string; offer?: T.DocketGrantOffer } & Record<string, unknown>;
+
+function failed(body: Body, status: number): ApiError {
+  return new ApiError(body.error || `HTTP ${status}`, status, body.offer?.kind === 'grant' ? body.offer : undefined);
+}
+
+async function read<R>(r: Response): Promise<R> {
   seenBuild(r.headers.get('X-Hub-Build'));
-  let body: { error?: string } & Record<string, unknown> = {};
+  let body: Body = {};
   try {
-    body = (await r.json()) as typeof body;
+    body = (await r.json()) as Body;
   } catch {
     /* non-JSON error page */
   }
-  if (!r.ok || body.ok === false) throw new ApiError(body.error || `HTTP ${r.status}`, r.status);
+  if (!r.ok || body.ok === false) throw failed(body, r.status);
   return body as R;
+}
+
+const request = async <R>(url: string, init?: RequestInit): Promise<R> => read<R>(await fetch(url, init));
+
+/** A GET of a versioned answer, asked with the version already `known`: unchanged (304), it is `known` itself. */
+async function versioned<R extends { version: string }>(url: string, known: R | undefined): Promise<R> {
+  if (!known?.version) return request<R>(url);
+  // the browser's own cache stays out of it, so the 304 reaches here
+  const r = await fetch(url, { headers: { 'If-None-Match': `W/"${known.version}"` }, cache: 'no-store' });
+  if (r.status !== 304) return read<R>(r);
+  seenBuild(r.headers.get('X-Hub-Build'));
+  return known;
+}
+
+/** POSTs a file's bytes, saying how far the upload is (0 to 1) as it goes; fetch can't tell upload progress. */
+function upload<R>(url: string, file: Blob, onProgress?: (done: number) => void): Promise<R> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    // always bytes: Docket knows a file by them, and would read a text/plain or JSON body as text
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    });
+    xhr.addEventListener('load', () => {
+      seenBuild(xhr.getResponseHeader('X-Hub-Build'));
+      let body: Body = {};
+      try {
+        body = JSON.parse(xhr.responseText) as Body;
+      } catch {
+        /* non-JSON error page */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as R);
+      else reject(failed(body, xhr.status));
+    });
+    xhr.addEventListener('error', () => {
+      reject(new ApiError('The file did not reach the hub. Check the connection and try again.', 0));
+    });
+    xhr.send(file);
+  });
 }
 
 export const get = <R>(url: string) => request<R>(url);
@@ -95,7 +143,15 @@ export const api = {
   notifications: () => get<T.Notifications>('/api/notifications'),
   display: () => get<T.DisplaySettings>('/api/display'),
   docketBoards: () => get<T.DocketBoards>('/api/docket/boards'),
-  docketBoard: (board: string) => get<T.DocketBoard>(`/api/docket/board?${q({ board })}`),
+  docketBoard: (board: string, known?: T.DocketBoard) => versioned(`/api/docket/board?${q({ board })}`, known),
+  docketClosed: (board: string, before: string) => get<T.DocketClosedPage>(`/api/docket/closed?${q({ board, before })}`),
+  // the file's bytes as the body; `issue` also links it to that issue
+  docketUpload: (where: { board: string; issue?: string }, file: File, onProgress?: (done: number) => void) =>
+    upload<T.DocketUploaded>(
+      `/api/docket/upload?${q({ board: where.board, ...(where.issue ? { issue: where.issue } : {}), name: file.name.slice(0, 200) })}`,
+      file,
+      onProgress,
+    ),
   docketIssue: (ref: string) => get<T.DocketIssue>(`/api/docket/issue?${q({ ref })}`),
   docketSearch: (board: string, words: string) => get<{ ids: string[] }>(`/api/docket/search?${q({ board, q: words })}`),
   docketArchived: (board: string) => get<T.DocketArchived>(`/api/docket/archived?${q({ board })}`),

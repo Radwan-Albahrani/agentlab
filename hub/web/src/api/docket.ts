@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { useFeedback } from '../lib/feedback';
 import { api, postFor } from './client';
@@ -9,16 +9,44 @@ import type * as T from './types';
 export const useDocketBoards = () =>
   useQuery({ queryKey: ['docket', 'boards'], queryFn: api.docketBoards, refetchInterval: every(15_000) });
 
-/** One board whole: its statuses, members, issues and settings, as the viewer may see them. `ref` is its key or id;
- * '' reads nothing (no board yet). */
-export const useDocketBoard = (ref: string) =>
-  useQuery({
+/** One board whole: its statuses, members, issues (open, and closed in the last two weeks) and settings, as the viewer
+ * may see them. `ref` is its key or id; '' reads nothing (no board yet). Each read asks with the version it has, so
+ * an unchanged board costs a 304. */
+export function useDocketBoard(ref: string) {
+  const qc = useQueryClient();
+  return useQuery({
     queryKey: ['docket', 'board', ref],
-    queryFn: () => api.docketBoard(ref),
+    queryFn: () => api.docketBoard(ref, qc.getQueryData<T.DocketBoard>(['docket', 'board', ref])),
     enabled: ref !== '',
     refetchInterval: every(5000),
     retry: false,
   });
+}
+
+/** Board `board`'s closed issues older than its window, 50 a page from `start` (its `closed.next`), once `on`. */
+export const useDocketClosed = (board: string, start: string, on: boolean) =>
+  useInfiniteQuery({
+    queryKey: ['docket', 'closed', board],
+    queryFn: ({ pageParam }) => api.docketClosed(board, pageParam),
+    initialPageParam: start,
+    getNextPageParam: (last) => last.next || undefined,
+    enabled: on && start !== '',
+    retry: false,
+  });
+
+/** Puts a file on board `board` (and links it to `issue` when given), saying how far it is; once linked, the issue is
+ * read again. Rejects with Docket's reason. */
+export function useDocketUpload(board: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    async (file: File, issue: string | undefined, onProgress: (done: number) => void) => {
+      const made = await api.docketUpload({ board, ...(issue ? { issue } : {}) }, file, onProgress);
+      if (made.attached) void qc.invalidateQueries({ queryKey: ['docket', 'issue'] });
+      return made;
+    },
+    [qc, board],
+  );
+}
 
 /** The ids of board `board`'s issues whose description or comments hold `words` (two letters at least). */
 export const useDocketSearch = (board: string, words: string) =>
@@ -39,7 +67,11 @@ export function usePrefetchBoard(ref: string) {
   const qc = useQueryClient();
   useEffect(() => {
     if (ref)
-      qc.query({ queryKey: ['docket', 'board', ref], queryFn: () => api.docketBoard(ref), retry: false }).catch(() => undefined); // its page says why it failed
+      qc.query({
+        queryKey: ['docket', 'board', ref],
+        queryFn: () => api.docketBoard(ref, qc.getQueryData<T.DocketBoard>(['docket', 'board', ref])),
+        retry: false,
+      }).catch(() => undefined); // its page says why it failed
   }, [ref, qc]);
 }
 
@@ -124,6 +156,15 @@ export const withCard = (d: T.DocketBoard, card: T.DocketCard): T.DocketBoard =>
   return { ...d, issues: old ? d.issues.map((c) => (c.id === card.id ? card : c)) : [...d.issues, card] };
 };
 
+/** The older closed pages with `card` in place of its old copy (gone when archived); a card not on them stays off. */
+const withOlderCard = (old: InfiniteData<T.DocketClosedPage>, card: T.DocketCard): InfiniteData<T.DocketClosedPage> => ({
+  ...old,
+  pages: old.pages.map((p) => ({
+    ...p,
+    issues: card.archived ? p.issues.filter((c) => c.id !== card.id) : p.issues.map((c) => (c.id === card.id ? card : c)),
+  })),
+});
+
 export interface ActOptions {
   shown?: (d: T.DocketBoard) => T.DocketBoard; // the board's change, shown at once
   issue?: { ref: string; shown: (i: T.DocketIssue) => T.DocketIssue }; // the open issue's change, shown at once
@@ -162,6 +203,10 @@ export function useDocketAct(board: string): DocketAct {
         if (card) {
           // the card is in already: the board itself is read again when the live stream says Docket changed
           qc.setQueryData<T.DocketBoard>(key, (d) => d && withCard(d, card));
+          qc.setQueryData<InfiniteData<T.DocketClosedPage>>(
+            ['docket', 'closed', board],
+            (old) => old && withOlderCard(old, card),
+          );
           void qc.invalidateQueries({ queryKey: ['docket', 'boards'] });
           void qc.invalidateQueries({ queryKey: ['docket', 'inbox'] });
           void qc.invalidateQueries({ queryKey: ['docket', 'issue'] });

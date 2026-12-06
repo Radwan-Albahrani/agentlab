@@ -1,9 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import { colors, font, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { createContext, Fragment, useContext, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import { isDocketFile, shownFileUrl } from '../lib/docket';
 import { taskIndexAt } from '../lib/editing';
 import { emojify, fromSlack, tidy } from '../lib/markdown';
 
@@ -57,6 +58,20 @@ const styles = stylex.create({
     textAlign: 'start',
   },
   hr: { width: '100%', borderWidth: 0, height: 1, backgroundColor: colors.line },
+  // a file put on the board: as wide as the text at most, a tap opens it whole in a new tab
+  imgLink: { display: 'inline-block', maxWidth: '100%', borderRadius: radius.sm, verticalAlign: 'top' },
+  img: {
+    display: 'block',
+    maxWidth: '100%',
+    maxHeight: 420,
+    height: 'auto',
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    backgroundColor: colors.idleSoft,
+    objectFit: 'contain',
+  },
   // Slack's text keeps its line breaks and spaces as typed
   slack: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.45 },
   quoteLine: { display: 'block' },
@@ -128,7 +143,15 @@ const components: Components = {
   th: ({ children }) => <th {...stylex.props(styles.cell)}>{children}</th>,
   td: ({ children }) => <td {...stylex.props(styles.cell)}>{children}</td>,
   hr: () => <hr {...stylex.props(styles.hr)} />,
-  img: ({ alt }) => <span>{alt}</span>, // no remote images in the hub: their alt text instead
+  // Docket's own files show; no remote images in the hub: their alt text instead
+  img: ({ src, alt }) =>
+    typeof src === 'string' && isDocketFile(src) ? (
+      <a href={src} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.imgLink)}>
+        <img src={src} alt={alt ?? ''} loading="lazy" decoding="async" {...stylex.props(styles.img)} />
+      </a>
+    ) : (
+      <span>{alt}</span>
+    ),
 };
 
 // one line inside a sentence (an outcome, a status): its paragraph adds nothing around the words
@@ -136,22 +159,29 @@ const inlineComponents: Components = { ...components, p: ({ children }) => child
 
 /** Markdown (tables, lists, code, links, :emoji:), line breaks as written, never raw HTML. `slack`: written in
  * Slack's markup and read as Markdown first. `inline`: a line inside a sentence. `onToggleTask`: a task list's boxes
- * can be ticked, each by its place among the text's tasks. */
+ * can be ticked, each by its place among the text's tasks. `board`: a Docket board's text, whose Linear uploads load
+ * through Docket. */
 export function Markdown({
   text,
   slack,
   inline,
   onToggleTask,
+  board,
 }: {
   text: string;
   slack?: boolean;
   inline?: boolean;
   onToggleTask?: (n: number) => unknown;
+  board?: string;
 }) {
   const shown = tidy(slack ? fromSlack(text) : text);
   const body = (
     <TaskToggle.Provider value={onToggleTask ? { source: shown, toggle: onToggleTask } : null}>
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={inline ? inlineComponents : components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        components={inline ? inlineComponents : components}
+        urlTransform={board ? (url) => shownFileUrl(board, defaultUrlTransform(url)) : defaultUrlTransform}
+      >
         {shown}
       </ReactMarkdown>
     </TaskToggle.Provider>

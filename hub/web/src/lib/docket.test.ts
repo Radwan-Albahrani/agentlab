@@ -1,5 +1,8 @@
-import type { DocketBoardSummary, DocketCard, DocketStatus } from '../api/types';
+import type { DocketBoard, DocketBoardSummary, DocketCard, DocketStatus } from '../api/types';
 import {
+  isDocketFile,
+  shownFileUrl,
+  withOlder,
   homeBoard,
   addDays,
   ageIn,
@@ -340,8 +343,8 @@ describe('docket', () => {
     expect(line('halt', { to: 'stuck', detail: 'the chat: runtime_mode_escalation_denied' })).toBe(
       'Its T3 chat didn’t stop: T3 refused: the chat runs in auto mode — stop it in T3 yourself.',
     );
-    expect(line('unreached', { detail: 'Your comment did not reach the run (down).' })).toBe(
-      'Your comment did not reach the run (down).',
+    expect(line('unreached', { detail: 'Your comment didn’t get through (omar isn’t reachable right now).' })).toBe(
+      'Your comment didn’t get through (omar isn’t reachable right now).',
     );
     expect(line('edited', { by: 'linear', detail: 'priority', to: '2' })).toBe('Linear set the priority to High');
     expect(line('edited', { detail: 'body' })).toBe('You changed the description');
@@ -349,6 +352,8 @@ describe('docket', () => {
     expect(line('edited', { detail: 'assignee', to: 'admin as QA' })).toBe('You assigned it to admin as QA');
     expect(line('related', { from: 'blocks', to: 'c2' })).toBe('You marked it as blocking ADM-2');
     expect(line('asked_companion', { detail: 'QA' })).toBe('You asked QA');
+    expect(line('asked', { by: 'pipeline', detail: 'stalled: ' })).toBe('The agent asked to nudge or stop: ');
+    expect(line('asked', { by: 'pipeline', detail: 'stalled' })).toBe('The agent asked to nudge or stop');
     expect(line('commented')).toBeUndefined();
     expect(line('reordered')).toBeUndefined();
   });
@@ -399,5 +404,32 @@ describe('docket', () => {
     expect(viewFilters(undefined)).toEqual(NO_FILTERS);
     expect(sameFilters(MINE, { ...NO_FILTERS, assignee: 'mine' })).toBe(true);
     expect(sameFilters(MINE, NO_FILTERS)).toBe(false);
+  });
+
+  it('pages older closed issues in after the board’s own, its own copy first and an archived one left off', () => {
+    const d = { issues: [card({ id: 'a' }), card({ id: 'b', title: 'fresh' })] } as DocketBoard;
+    expect(withOlder(d, [])).toBe(d);
+    const shown = withOlder(d, [card({ id: 'b', title: 'stale' }), card({ id: 'c' }), card({ id: 'd', archived: true })]);
+    expect(shown.issues.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+    expect(shown.issues.find((c) => c.id === 'b')?.title).toBe('fresh');
+  });
+
+  it('links a Linear upload through Docket’s file route, and only Docket’s files show as images', () => {
+    const linear = 'https://uploads.linear.app/abc/def/shot.png';
+    const shown = shownFileUrl('b1', linear);
+    expect(shown).toBe(`/api/docket/file?board=b1&url=${encodeURIComponent(linear)}`);
+    expect(isDocketFile(shown)).toBe(true);
+    expect(isDocketFile('/api/docket/attachment?id=0123')).toBe(true);
+    // anything else is left as it is: another host, a port, a user, plain http
+    for (const other of [
+      'https://example.com/a.png',
+      'https://uploads.linear.app:8443/a.png',
+      'https://me@uploads.linear.app/a.png',
+      'http://uploads.linear.app/a.png',
+      '/api/docket/attachment',
+    ]) {
+      expect(shownFileUrl('b1', other)).toBe(other);
+      expect(isDocketFile(other)).toBe(false);
+    }
   });
 });

@@ -32,6 +32,9 @@ export function pending(): Record<string, Request> {
   return state.pending_requests;
 }
 
+const DM_CHECK_TRIES = 4;
+const DM_CHECK_WAIT_MS = 2000;
+
 // Is this DM the companion's own (not one the owner's token sees)? Failures are deliberately not cached.
 export async function ownDm(ch: string): Promise<boolean> {
   const cached = known.get(ch);
@@ -45,19 +48,23 @@ export async function ownDm(ch: string): Promise<boolean> {
   } catch (error) {
     log.warn('owner DM lookup failed:', errorText(error));
   }
-  try {
-    // the bot token reads only DMs it is in (im:history; conversations.members would need im:read)
-    await s.client.conversations.history({ channel: ch, limit: 1 });
-    known.set(ch, true);
-  } catch (error) {
-    const why = errorText(error);
-    if (!why.includes('channel_not_found') && !why.includes('not_in_channel')) {
-      log.warn('DM check failed:', ch, why);
-      return false;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // the bot token reads only DMs it is in (im:history; conversations.members would need im:read)
+      await s.client.conversations.history({ channel: ch, limit: 1 });
+      known.set(ch, true);
+      return true;
+    } catch (error) {
+      const why = errorText(error);
+      if (why.includes('channel_not_found') || why.includes('not_in_channel')) {
+        known.set(ch, false);
+        return false;
+      }
+      log.warn('DM check failed:', ch, why, `(try ${attempt} of ${DM_CHECK_TRIES})`);
+      if (attempt >= DM_CHECK_TRIES) return false;
+      await Bun.sleep(DM_CHECK_WAIT_MS * attempt); // a Slack hiccup or a dropped lookup passes in seconds
     }
-    known.set(ch, false);
   }
-  return known.get(ch) ?? false;
 }
 
 async function selfDm(ch: string): Promise<boolean> {

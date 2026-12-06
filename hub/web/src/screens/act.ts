@@ -34,6 +34,26 @@ export async function copyText(text: string, what = 'Copied') {
     await navigator.clipboard.writeText(text);
     say(what);
   } catch {
-    say('Can’t copy here: select the text instead', { bad: true });
+    if (copyBySelection(text)) say(what);
+    else say('Can’t copy here: select the text instead', { bad: true });
+  }
+}
+
+// Where the Clipboard API is refused (an embedded browser, a page without clipboard permission): the old select-and-copy.
+function copyBySelection(text: string): boolean {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.append(area);
+  area.select();
+  try {
+    // oxlint-disable-next-line typescript/no-deprecated -- the only copy that works where the Clipboard API is refused
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    area.remove();
   }
 }

@@ -117,6 +117,34 @@ export function mentionAt(value: string, start: number, end: number): Edit {
   return { value: value.slice(0, start) + insert + value.slice(end), start: at, end: at };
 }
 
+/** The text that holds a file's place while it uploads: an image of no address, its alt text saying so. */
+export const uploadMark = (id: string, name: string) => `![Uploading ${name.replace(/[[\]\n]/g, '')}…](#${id})`;
+
+/** Whether a file is still uploading into the text (its place is held): it is not sent until it is in. */
+export const isUploading = (value: string) => /!\[Uploading [^\]\n]*…\]\(#[0-9a-f]{8}\)/.test(value);
+
+/** A file's place at the selection while it uploads: on a line of its own, the caret after it. */
+export function startUpload(value: string, start: number, end: number, mark: string): Edit {
+  const before = start > 0 && value.charAt(start - 1) !== '\n' ? '\n' : '';
+  const after = end < value.length && value.charAt(end) !== '\n' ? '\n' : '';
+  const insert = before + mark + after;
+  const at = start + before.length + mark.length;
+  return { value: value.slice(0, start) + insert + value.slice(end), start: at, end: at };
+}
+
+/** The uploaded file's Markdown in its place; '' takes the place away (with its line when it was alone on it). When
+ * the place was deleted meanwhile, the Markdown goes at the end. */
+export function endUpload(value: string, mark: string, markdown: string): string {
+  const at = value.indexOf(mark);
+  if (at === -1) return markdown ? `${value}${value && !value.endsWith('\n') ? '\n' : ''}${markdown}` : value;
+  const end = at + mark.length;
+  if (markdown) return value.slice(0, at) + markdown + value.slice(end);
+  const alone = (at === 0 || value.charAt(at - 1) === '\n') && (end === value.length || value.charAt(end) === '\n');
+  if (!alone) return value.slice(0, at) + value.slice(end);
+  // its line goes with it: the newline after it, or the one before when it was the last line
+  return value.charAt(end) === '\n' ? value.slice(0, at) + value.slice(end + 1) : value.slice(0, Math.max(0, at - 1));
+}
+
 /** Tab (or Shift+Tab) in a list item: it moves in (or out) one level. Null outside a list. */
 export function indent(value: string, start: number, end: number, out: boolean): Edit | null {
   const { from, to } = lineAt(value, start);

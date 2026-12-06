@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { Button, caretPoint, Icon, Suggest } from 'liquid-glass-ui-sdk';
+import { Button, caretPoint, Icon, Progress, Suggest } from 'liquid-glass-ui-sdk';
 import { colors, duration, font, media, radius, space, text, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import {
   useEffect,
@@ -15,8 +15,22 @@ import {
   type Ref,
 } from 'react';
 import type { DocketBoard } from '../api/types';
-import { insertMention, matchMentions, mentionables, mentionQuery } from '../lib/docket';
-import { code, continueList, indent, isUrl, link, mentionAt, toggleList, toggleQuote, wrap, type Edit } from '../lib/editing';
+import { insertMention, matchMentions, mentionables, mentionQuery, UPLOAD_ACCEPT, UPLOAD_MAX } from '../lib/docket';
+import {
+  code,
+  continueList,
+  endUpload,
+  indent,
+  isUrl,
+  link,
+  mentionAt,
+  startUpload,
+  toggleList,
+  toggleQuote,
+  uploadMark,
+  wrap,
+  type Edit,
+} from '../lib/editing';
 import { AgentMark, PersonMark } from './marks';
 import { Markdown } from './Markdown';
 
@@ -73,6 +87,21 @@ const styles = stylex.create({
     minWidth: 0,
   },
   hint: { flexGrow: 1, minWidth: 0, fontFamily: font.sans, fontSize: type.footnote, color: colors.faint },
+  // a file dragged over it
+  dropping: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  files: { display: 'grid', gap: space.sm, paddingInline: space.lg, paddingBlockEnd: space.sm, minWidth: 0 },
+  fileInSheet: { paddingInline: 0 },
+  failed: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    minWidth: 0,
+    color: colors.bad,
+    fontFamily: font.sans,
+    fontSize: type.footnote,
+  },
+  failedText: { flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' },
+  picker: { display: 'none' },
 });
 
 type Size = 'short' | 'doc' | 'sheet' | 'line';
@@ -81,6 +110,18 @@ type Format = 'mention' | 'bullet' | 'task' | 'code' | 'quote' | 'link';
 export interface EditorHandle {
   format: (kind: Format) => void;
   focus: () => void;
+  /** Opens the file picker (an Editor given `upload`). */
+  attach: () => void;
+}
+
+/** Puts a file somewhere and gives the Markdown that shows it; rejects with why it could not. */
+export type Upload = (file: File, onProgress: (done: number) => void) => Promise<{ markdown: string }>;
+
+interface Sending {
+  id: string;
+  name: string;
+  done: number; // 0 to 1
+  error: string;
 }
 
 /** The formatting keys over an Editor (its `handle.format`), for a keyboard toolbar. */
@@ -96,7 +137,8 @@ export const FORMAT_KEYS: readonly { value: Format; label: string; icon: string 
 /** Markdown written in a plain text area, Linear's way: Cmd+B bold, Cmd+I italic, Cmd+K a link, Cmd+Shift+7 or 8 a
  * numbered or bulleted list, Tab moves a list item in, Enter goes on with the list, a URL pasted over words links
  * them, and @ suggests the people, the companions and the agent. Cmd+Enter `onSubmit`s, Escape `onCancel`s; Preview
- * shows it rendered. `actions` sit at its foot (a Send button). */
+ * shows it rendered. `actions` sit at its foot (a Send button). Given `upload`, a file picked, pasted or dropped goes
+ * up with its progress shown, its place held in the text until its Markdown takes it. */
 export function Editor({
   d,
   value,
@@ -110,15 +152,18 @@ export function Editor({
   onSubmit,
   onCancel,
   onBlur,
+  onFocus,
   actions,
   handle,
   plain,
+  upload,
 }: {
   /** For keys outside it (a keyboard toolbar). */
   handle?: Ref<EditorHandle>;
   /** No foot: its keys are a toolbar's. */
   plain?: boolean;
-  d: Pick<DocketBoard, 'members' | 'companions' | 'me'>;
+  upload?: Upload;
+  d: Pick<DocketBoard, 'board' | 'members' | 'companions' | 'me'>;
   value: string;
   onChange: (value: string) => void;
   label: string;
@@ -132,11 +177,23 @@ export function Editor({
   onSubmit?: () => unknown;
   onCancel?: () => unknown;
   onBlur?: () => unknown;
+  /** Focus came into it from outside. */
+  onFocus?: () => unknown;
   actions?: ReactNode;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const listId = useId();
   const [preview, setPreview] = useState(false);
+  const [sending, setSending] = useState<Sending[]>([]);
+  const [dropping, setDropping] = useState(false);
+  // an upload ends after more is typed: it changes the text as it is then
+  const latest = useRef(value);
+  // whether its selection was ever set (it keeps its place while a button has the focus)
+  const typedIn = useRef(false);
+  useLayoutEffect(() => {
+    latest.current = value;
+  }, [value]);
   const [mention, setMention] = useState<{
     start: number;
     query: string;
@@ -179,9 +236,47 @@ export function Editor({
       setActive(null);
     }
   };
+  const change = (next: string) => {
+    latest.current = next;
+    onChange(next);
+  };
   const apply = (e: Edit) => {
     pending.current = [e.start, e.end];
-    onChange(e.value);
+    change(e.value);
+  };
+  const sent = (id: string, to: Partial<Sending> | null) => {
+    setSending((list) => (to ? list.map((f) => (f.id === id ? { ...f, ...to } : f)) : list.filter((f) => f.id !== id)));
+  };
+  // each file's place goes in at the selection (the end, before any, or in Preview), one after another
+  const send = (files: File[]) => {
+    if (!upload || !files.length) return;
+    const el = preview || !typedIn.current ? null : area.current;
+    let at = el ? [el.selectionStart, el.selectionEnd] : [latest.current.length, latest.current.length];
+    for (const file of files) {
+      const id = crypto.randomUUID().slice(0, 8);
+      const name = file.name || 'file';
+      if (file.size > UPLOAD_MAX) {
+        setSending((list) => [...list, { id, name, done: 0, error: 'A file is at most 10 MB.' }]);
+        continue;
+      }
+      const mark = uploadMark(id, name);
+      const placed = startUpload(latest.current, at[0] ?? 0, at[1] ?? 0, mark);
+      at = [placed.start, placed.start];
+      apply(placed);
+      setSending((list) => [...list, { id, name, done: 0, error: '' }]);
+      upload(file, (done) => {
+        sent(id, { done });
+      }).then(
+        (made) => {
+          change(endUpload(latest.current, mark, made.markdown));
+          sent(id, null);
+        },
+        (e: unknown) => {
+          change(endUpload(latest.current, mark, ''));
+          sent(id, { error: e instanceof Error ? e.message : String(e) });
+        },
+      );
+    }
   };
   const format = (kind: Format) => {
     const el = area.current;
@@ -206,6 +301,9 @@ export function Editor({
     format,
     focus: () => {
       area.current?.focus();
+    },
+    attach: () => {
+      picker.current?.click();
     },
   }));
   const pick = (key: string | undefined) => {
@@ -273,6 +371,12 @@ export function Editor({
   };
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const el = e.currentTarget;
+    if (upload && e.clipboardData.files.length) {
+      e.preventDefault();
+      typedIn.current = true;
+      send([...e.clipboardData.files]);
+      return;
+    }
     const pasted = e.clipboardData.getData('text/plain');
     if (el.selectionStart !== el.selectionEnd && isUrl(pasted)) {
       e.preventDefault();
@@ -283,15 +387,32 @@ export function Editor({
 
   return (
     <div
-      {...stylex.props(styles.box, bare && styles.bare)}
+      {...stylex.props(styles.box, bare && styles.bare, dropping && styles.dropping)}
       // Preview and the actions are part of it: only leaving the whole editor counts as done
       onBlur={(e) => {
         if (onBlur && !e.currentTarget.contains(e.relatedTarget)) void onBlur();
       }}
+      onFocus={(e) => {
+        if (onFocus && !e.currentTarget.contains(e.relatedTarget)) void onFocus();
+      }}
+      onDragOver={(e) => {
+        if (!upload || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!upload || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDropping(false);
+        send([...e.dataTransfer.files]);
+      }}
     >
       {preview ? (
         <div {...stylex.props(styles.preview, !value.trim() && styles.empty)}>
-          {value.trim() ? <Markdown text={value} /> : 'Nothing to preview.'}
+          {value.trim() ? <Markdown text={value} board={d.board.id} /> : 'Nothing to preview.'}
         </div>
       ) : (
         <textarea
@@ -311,9 +432,11 @@ export function Editor({
           }}
           onPaste={onPaste}
           onInput={(e) => {
+            typedIn.current = true;
             look(e.currentTarget);
           }}
           onSelect={(e) => {
+            typedIn.current = true;
             if (mention) look(e.currentTarget);
           }}
           role={suggesting ? 'combobox' : undefined}
@@ -342,9 +465,59 @@ export function Editor({
           onPick={pick}
         />
       )}
+      {sending.length > 0 && (
+        <div {...stylex.props(styles.files, size === 'sheet' && styles.fileInSheet)}>
+          {sending.map((f) =>
+            f.error ? (
+              <div key={f.id} role="alert" {...stylex.props(styles.failed)}>
+                <Icon name="alert" />
+                <span {...stylex.props(styles.failedText)}>{`Couldn’t attach ${f.name}: ${f.error}`}</span>
+                <Button
+                  variant="plain"
+                  size="sm"
+                  aria-label={`Dismiss the error about ${f.name}`}
+                  onClick={() => {
+                    sent(f.id, null);
+                  }}
+                >
+                  <Icon name="close" />
+                </Button>
+              </div>
+            ) : (
+              <Progress key={f.id} value={Math.round(f.done * 100)} label={`Uploading ${f.name}`} />
+            ),
+          )}
+        </div>
+      )}
+      {upload && (
+        <input
+          ref={picker}
+          type="file"
+          accept={UPLOAD_ACCEPT}
+          multiple
+          tabIndex={-1}
+          aria-hidden
+          {...stylex.props(styles.picker)}
+          onChange={(e) => {
+            send([...(e.currentTarget.files ?? [])]);
+            e.currentTarget.value = '';
+          }}
+        />
+      )}
       {!plain && (
         <div {...stylex.props(styles.foot)}>
           <span {...stylex.props(styles.hint)}>{hint}</span>
+          {upload && !preview && (
+            <Button
+              variant="plain"
+              size="sm"
+              aria-label="Attach an image or a PDF"
+              title="Attach an image or a PDF (or paste or drop one)"
+              onClick={() => picker.current?.click()}
+            >
+              <Icon name="photo" />
+            </Button>
+          )}
           {!preview && (
             <Button
               variant="plain"
@@ -405,11 +578,14 @@ const prose = stylex.create({
 export function Prose({
   text: words,
   empty,
+  board,
   onEdit,
   onToggleTask,
 }: {
   text: string;
   empty: string;
+  /** The Docket board it is on (its Linear uploads load through Docket). */
+  board: string;
   onEdit?: () => void;
   onToggleTask?: (n: number) => unknown;
 }) {
@@ -422,7 +598,7 @@ export function Prose({
   if (!onEdit)
     return (
       <div {...stylex.props(prose.box, prose.still)}>
-        <Markdown text={words} />
+        <Markdown text={words} board={board} />
       </div>
     );
   return (
@@ -433,7 +609,7 @@ export function Prose({
         if (!(e.target as HTMLElement).closest('a, input, button')) onEdit();
       }}
     >
-      <Markdown text={words} onToggleTask={onToggleTask} />
+      <Markdown text={words} board={board} onToggleTask={onToggleTask} />
     </div>
   );
 }

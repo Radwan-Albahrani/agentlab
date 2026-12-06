@@ -22,7 +22,7 @@ export async function unreached(ctx: Ctx, d: DispatchData, reason: string): Prom
     case 'startRun': {
       const run = runById(ctx, d.input.runId);
       if (run?.stage !== 'queued') return; // the agent took it after all
-      const detail = `${d.agent} did not take it: ${why}`;
+      const detail = `Couldn’t start: ${why}`;
       ctx.db
         .update(runs)
         .set({ stage: 'failed', detail, ask: null, updated: ctx.now() })
@@ -35,7 +35,7 @@ export async function unreached(ctx: Ctx, d: DispatchData, reason: string): Prom
     case 'decide': {
       const run = runById(ctx, d.input.runId);
       if (!run || !RUNNING.includes(run.stage) || run.ask) return;
-      const text = `Your answer did not reach ${d.agent} (${why}): answer again.`;
+      const text = `Your answer didn’t get through (${why}): answer again.`;
       ctx.db
         .update(runs)
         .set({ ask: { kind: d.input.ask, text, at: ctx.now() }, updated: ctx.now() })
@@ -51,7 +51,7 @@ export async function unreached(ctx: Ctx, d: DispatchData, reason: string): Prom
       await mentionReport(ctx, d.agent, {
         mentionId: d.input.mentionId,
         state: 'failed',
-        reason: `${d.agent} did not take it: ${why}`,
+        reason: why,
       });
       return;
     case 'stopRun': {
@@ -64,7 +64,7 @@ export async function unreached(ctx: Ctx, d: DispatchData, reason: string): Prom
       return;
     }
     case 'steer':
-      log(ctx, d.issue, 'unreached', 'pipeline', '', '', `Your comment did not reach the run (${why}).`);
+      log(ctx, d.issue, 'unreached', 'pipeline', '', '', `Your comment didn’t get through (${why}).`);
       return;
   }
 }

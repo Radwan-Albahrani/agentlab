@@ -1,4 +1,19 @@
-import { code, continueList, indent, link, mentionAt, taskIndexAt, toggleList, toggleQuote, toggleTask, wrap } from './editing';
+import {
+  code,
+  continueList,
+  endUpload,
+  indent,
+  isUploading,
+  link,
+  mentionAt,
+  startUpload,
+  taskIndexAt,
+  toggleList,
+  toggleQuote,
+  toggleTask,
+  uploadMark,
+  wrap,
+} from './editing';
 
 // a caret written as | in the text
 const at = (s: string) => ({ value: s.replace('|', ''), start: s.indexOf('|'), end: s.indexOf('|') });
@@ -60,5 +75,29 @@ describe('editing', () => {
     expect(taskIndexAt(body, body.indexOf('- [ ] one'))).toBe(0);
     expect(taskIndexAt(body, body.indexOf('- [x] two'))).toBe(1);
     expect(taskIndexAt(body, body.indexOf('- [ ] nested'))).toBe(2);
+  });
+
+  it('holds an uploading file’s place on a line of its own, then puts its Markdown there or takes the place away', () => {
+    const mark = uploadMark('0a1b2c3d', 'shot [1].png');
+    expect(mark).toBe('![Uploading shot 1.png…](#0a1b2c3d)');
+    const c = at('Look at this| please');
+    const placed = startUpload(c.value, c.start, c.end, mark);
+    expect(shown(placed)).toBe(`Look at this\n${mark}|\n please`);
+    expect(isUploading(placed.value)).toBe(true);
+    // more typed meanwhile is kept; the Markdown takes the place
+    const typed = `${placed.value}, thanks`;
+    expect(endUpload(typed, mark, '![shot.png](/api/docket/attachment?id=1)')).toBe(
+      'Look at this\n![shot.png](/api/docket/attachment?id=1)\n please, thanks',
+    );
+    expect(isUploading(endUpload(typed, mark, '![a](b)'))).toBe(false);
+    // a failure takes the place away with its line
+    expect(endUpload(placed.value, mark, '')).toBe('Look at this\n please');
+    expect(endUpload(`One\n${mark}`, mark, '')).toBe('One');
+    expect(endUpload(mark, mark, '')).toBe('');
+    // at the start of an empty text: no blank line before it
+    expect(shown(startUpload('', 0, 0, mark))).toBe(`${mark}|`);
+    // its place deleted meanwhile: the Markdown goes at the end
+    expect(endUpload('Rewritten', mark, '[doc.pdf](/x)')).toBe('Rewritten\n[doc.pdf](/x)');
+    expect(endUpload('Rewritten', mark, '')).toBe('Rewritten');
   });
 });
