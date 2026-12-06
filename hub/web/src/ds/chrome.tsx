@@ -26,8 +26,9 @@ import {
 import { colors, font, layer, media, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { CSSProperties, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
+import { page } from './page.stylex';
 import { MenuActions } from './RowMenu';
-import { useScreenMenu } from './Screen';
+import { useScreenMenu, type ScreenWidth } from './Screen';
 
 // The frame. Glass floats over solid content and never more than three surfaces at once (DESIGN.md): on a phone
 // the back circle, one capsule of actions and the tab bar; on a desktop the sidebar, the back capsule and the
@@ -38,14 +39,20 @@ const styles = stylex.create({
     minWidth: 0,
     minHeight: '100dvh',
     boxSizing: 'border-box',
-    paddingTop: { default: 'calc(env(safe-area-inset-top) + 56px)', [media.desktop]: 64 },
+    paddingTop: { default: 'calc(env(safe-area-inset-top) + 56px)', [media.desktop]: 72 },
     paddingBottom: { default: 'calc(env(safe-area-inset-bottom) + 112px)', [media.desktop]: 64 },
-    paddingInlineStart: { default: `max(${space.xl}, env(safe-area-inset-left))`, [media.desktop]: 296 },
-    paddingInlineEnd: { default: `max(${space.xl}, env(safe-area-inset-right))`, [media.desktop]: space.huge },
+    paddingInlineStart: {
+      default: `max(${space.xl}, env(safe-area-inset-left))`,
+      [media.desktop]: `calc(${page.sidebar} + ${page.gutter})`,
+    },
+    paddingInlineEnd: { default: `max(${space.xl}, env(safe-area-inset-right))`, [media.desktop]: page.gutter },
   },
   // room for the live pin over the tab bar
   pinned: { paddingBottom: { default: 'calc(env(safe-area-inset-bottom) + 172px)', [media.desktop]: 64 } },
-  inner: { maxWidth: 1080, marginInline: 'auto', minWidth: 0 },
+  // the page's column, and the desktop bar's row over it: the same width, so the actions end where the content does
+  inner: { maxWidth: { default: null, [media.desktop]: 1280 }, marginInline: 'auto', minWidth: 0 },
+  wide: { maxWidth: { default: null, [media.desktop]: 'none' } },
+  readable: { maxWidth: { default: null, [media.desktop]: 800 } },
   lost: {
     position: 'fixed',
     zIndex: layer.toast,
@@ -92,13 +99,12 @@ const styles = stylex.create({
     position: 'fixed',
     zIndex: layer.bar,
     top: space.lg,
-    left: 296,
-    right: space.xl,
-    display: { default: 'none', [media.desktop]: 'flex' },
-    alignItems: 'center',
-    gap: space.md,
+    left: `calc(${page.sidebar} + ${page.gutter})`,
+    right: page.gutter,
+    display: { default: 'none', [media.desktop]: 'block' },
     pointerEvents: 'none',
   },
+  deskRow: { display: 'flex', alignItems: 'center', gap: space.md },
   deskSide: { display: 'flex', alignItems: 'center', gap: space.md, pointerEvents: 'auto' },
   spacer: { flexGrow: 1 },
   phoneOnly: { display: { default: 'contents', [media.desktop]: 'none' } },
@@ -139,14 +145,16 @@ export function Page({
   children,
   pageRef,
   pinned,
+  width,
 }: {
   children: ReactNode;
   pageRef?: RefObject<HTMLElement | null>;
   pinned?: boolean;
+  width?: ScreenWidth;
 }) {
   return (
     <main ref={pageRef} {...backdrop} {...stylex.props(styles.main, pinned && styles.pinned)}>
-      <div {...stylex.props(styles.inner)}>{children}</div>
+      <div {...stylex.props(styles.inner, width && styles[width])}>{children}</div>
     </main>
   );
 }
@@ -213,6 +221,7 @@ export function Bars({
   actions,
   more,
   largeTitle,
+  width,
 }: {
   title: string;
   back?: string;
@@ -220,6 +229,7 @@ export function Bars({
   actions?: ReactNode;
   more: MoreItem[];
   largeTitle: RefObject<HTMLElement | null>;
+  width?: ScreenWidth;
 }) {
   const backButton = back ? <BackButton label={back} aria-label={`Back to ${back}`} onClick={onBack} /> : undefined;
   return (
@@ -234,10 +244,12 @@ export function Bars({
         />
       </div>
       <div {...stylex.props(styles.deskBar)}>
-        <div {...stylex.props(styles.deskSide)}>{backButton}</div>
-        <span {...stylex.props(styles.spacer)} />
-        <div {...stylex.props(styles.deskSide)}>
-          <Actions actions={actions} more={more} />
+        <div {...stylex.props(styles.inner, width && styles[width], styles.deskRow)}>
+          <div {...stylex.props(styles.deskSide)}>{backButton}</div>
+          <span {...stylex.props(styles.spacer)} />
+          <div {...stylex.props(styles.deskSide)}>
+            <Actions actions={actions} more={more} />
+          </div>
         </div>
       </div>
     </>

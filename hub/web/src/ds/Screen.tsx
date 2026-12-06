@@ -16,13 +16,18 @@ import type { RowAction } from './RowMenu';
 /** One of a screen's own items in the bar's one ••• menu: its other actions, and its primary one for phones too. */
 type ScreenMenuItem = RowAction;
 
-/** What a screen tells the bars: its title, where back goes, its actions (at most two, the first primary) and its
- * own items for the ••• menu. */
+/** How wide a screen runs on a desktop: `wide` fills the window (a board), `readable` keeps a form or long text to a
+ * line length; the rest sit in a roomy column. Phones are always the full width. */
+export type ScreenWidth = 'wide' | 'readable';
+
+/** What a screen tells the bars: its title, where back goes, its actions (at most two, the first primary), its own
+ * items for the ••• menu and its width, which the bars' actions line up with. */
 export interface BarConfig {
   title: string;
   back?: { label: string; to: string };
   actions?: ReactNode;
   menu?: ScreenMenuItem[];
+  width?: ScreenWidth;
 }
 
 interface BarSlot {
@@ -118,6 +123,7 @@ export function Screen({
   menu = NO_MENU,
   mark,
   inline,
+  width,
   children,
 }: BarConfig & { status?: ReactNode; mark?: ReactNode; inline?: boolean; children: ReactNode }) {
   const slot = useContext(BarContext);
@@ -141,8 +147,8 @@ export function Screen({
     [],
   );
   useLayoutEffect(() => {
-    set?.({ title, back, actions: hasActions ? <ScreenActions /> : undefined });
-  }, [set, title, back?.label, back?.to, hasActions]); // eslint-disable-line react-hooks/exhaustive-deps
+    set?.({ title, back, actions: hasActions ? <ScreenActions /> : undefined, width });
+  }, [set, title, back?.label, back?.to, hasActions, width]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     document.title = `${title} · Agents`;
   }, [title]);

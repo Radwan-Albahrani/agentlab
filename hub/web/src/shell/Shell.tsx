@@ -227,6 +227,7 @@ export function Shell() {
                   actions={actions}
                   more={more}
                   largeTitle={largeTitle}
+                  width={bar.width}
                 />
                 <SideNav
                   places={places}
@@ -235,7 +236,7 @@ export function Shell() {
                   onSearch={openPalette}
                   onBrand={presenting}
                 />
-                <Page pageRef={page} pinned={!!pinned && foot === 'none'}>
+                <Page pageRef={page} pinned={!!pinned && foot === 'none'} width={bar.width}>
                   <Suspense fallback={<SkeletonRows count={6} />}>
                     <Routes>
                       <Route path="/" element={<NeedsYou />} />

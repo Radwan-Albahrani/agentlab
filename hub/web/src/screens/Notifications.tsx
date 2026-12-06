@@ -47,6 +47,7 @@ export default function Notifications() {
     <Screen
       title="Notifications"
       back={back}
+      width="readable"
       status={
         d?.configured && d.settings.deviceKey ? (
           <Status tone={!d.barkUp ? 'bad' : d.settings.muted ? 'warn' : 'ok'}>

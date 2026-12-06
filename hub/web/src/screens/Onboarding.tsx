@@ -18,6 +18,7 @@ export default function Onboarding() {
     <Screen
       title={d?.onboarding.done ? `${name} is ready` : `Set up ${name}`}
       back={{ label: name, to: `/agents/${name}` }}
+      width="readable"
       status={
         d && (
           <Status tone={count === steps.length ? 'ok' : 'idle'}>

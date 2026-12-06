@@ -9,7 +9,9 @@ import { useState, type ReactNode } from 'react';
 const styles = stylex.create({
   layout: {
     display: 'grid',
-    gridTemplateColumns: { default: 'minmax(0, 1fr)', [media.desktop]: 'minmax(0, 1fr) 248px' },
+    // the body to a reading width, the properties in their own track at the content's end
+    gridTemplateColumns: { default: 'minmax(0, 1fr)', [media.desktop]: 'minmax(0, 880px) 272px' },
+    justifyContent: 'space-between',
     alignItems: 'start',
     gap: { default: space.xxxl, [media.desktop]: space.huge },
     minWidth: 0,

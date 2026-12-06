@@ -54,7 +54,7 @@ export { say, sayError } from './feedback';
 export { BodyField, FieldRow, TextField, TitleField } from './fields';
 export { FormSheet } from './FormSheet';
 export { TypedConfirm } from './TypedConfirm';
-export { Hidden, Inline, Kbd, Mono, SectionHeader, Stack, Text } from './layout';
+export { Hidden, Inline, Kbd, LongValue, Mono, SectionHeader, Split, Stack, Text, Tiles } from './layout';
 export { LiveCard, LivePin } from './LiveCard';
 export { HostCard } from './HostCard';
 export { AgentHues, AgentMark, AppTile, BrandTile, GlyphTile, PersonMark } from './marks';
