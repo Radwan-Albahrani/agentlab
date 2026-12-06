@@ -56,6 +56,7 @@ export class Output {
   quiet = false;
   log: string[] = [];
   pause: (write: () => void) => void = writeNow;
+  warnLine: ((msg: string) => void) | null = null; // steps.ts in a terminal: a warning drawn under its step
   messages: string[] = [];
   warnings: string[] = [];
   changes: Change[] = [];
@@ -76,7 +77,8 @@ export function warn(msg: string): void {
     return;
   }
   if (OUT.quiet) OUT.log.push(`! ${msg}`);
-  OUT.pause(() => process.stderr.write(`! ${msg}\n`));
+  if (OUT.warnLine) OUT.warnLine(msg);
+  else OUT.pause(() => process.stderr.write(`! ${msg}\n`));
 }
 
 export interface RunOptions {

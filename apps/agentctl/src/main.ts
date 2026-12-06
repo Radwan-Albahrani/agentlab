@@ -676,6 +676,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
   let result: Result = {};
   let code = OK;
   let error = '';
+  let shown = false;
   try {
     privileges.elevate(args, argv);
     await oneAtATime(args, argv);
@@ -685,6 +686,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
     code = e.code;
     error = e.message;
     result = e.result;
+    shown = update.shown.has(e);
   }
   if (OUT.json) {
     const report: Report = {
@@ -697,7 +699,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
       warnings: OUT.warnings,
     };
     process.stdout.write(`${JSON.stringify(report, null, 1)}\n`);
-  } else if (error) {
+  } else if (error && !shown) {
     process.stderr.write(`${code === NEEDS ? 'needs action: ' : 'error: '}${error}\n`);
   }
   return code;
@@ -708,6 +710,7 @@ if (import.meta.main) {
   process.on('SIGINT', () => {
     if (interrupted) process.exit(130);
     interrupted = true;
+    steps.interrupted();
     if (OUT.json) {
       process.stdout.write(
         `${JSON.stringify({ ok: false, exit: 1, error: 'interrupted', result: {}, changes: OUT.changes, messages: OUT.messages, warnings: OUT.warnings }, null, 1)}\n`,
