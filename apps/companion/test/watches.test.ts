@@ -1,0 +1,138 @@
+// PR watches from chat: the owner's `watch <PR>` (code, no model) starts one on their agent; its notices come back
+// where it was asked, the owner's buttons relayed and no one else's.
+import { OWNER, bot, click, fresh, receive } from './harness.ts';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import type { Client } from '@agentlab/contracts';
+import type { Notice, watchBridge } from '@agentlab/contracts/watch';
+import { ID } from '../src/config.ts';
+import * as routing from '../src/routing.ts';
+import type { Json } from '../src/shapes.ts';
+import * as watches from '../src/watches.ts';
+
+type Calls = Client<typeof watchBridge>;
+let started: Parameters<Calls['start']>[0][];
+let acted: Parameters<Calls['act']>[0][];
+let taken: string[];
+let waiting: Notice[];
+let again: boolean;
+
+beforeEach(async () => {
+  await fresh();
+  started = [];
+  acted = [];
+  taken = [];
+  waiting = [];
+  again = false;
+  const fake: Pick<Calls, 'start' | 'notices' | 'taken' | 'act'> = {
+    start: (input) => {
+      started.push(input);
+      return Promise.resolve({ id: 'w1', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again });
+    },
+    notices: () => Promise.resolve({ items: waiting.filter((n) => !taken.includes(n.id)) }),
+    taken: ({ id }) => {
+      taken.push(id);
+      return Promise.resolve({ ok: true as const });
+    },
+    act: (input) => {
+      acted.push(input);
+      return Promise.resolve({ message: 'Merging.' });
+    },
+  };
+  watches.useCalls(fake);
+});
+
+afterEach(() => {
+  watches.useCalls(null);
+  mock.restore();
+});
+
+let seq = 300;
+async function say(text: string, who: string = OWNER, channel = 'D_OWNER'): Promise<string> {
+  seq += 1;
+  const ev: Json = { channel, ts: `${seq}.1`, user: who, text };
+  const before = bot.messages.length;
+  await receive((m) => routing.route(m), ev, channel !== 'D_OWNER');
+  await Bun.sleep(5);
+  return bot.messages
+    .slice(before)
+    .map((m) => String(m['text']))
+    .join('\n');
+}
+
+const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
+  id,
+  watch: 'w1',
+  kind: 'hit',
+  text: `notice ${id}`,
+  called: null,
+  buttons: [],
+  ...extra,
+});
+
+test('watch <PR> [hours], in the owner words; anything else is not one', () => {
+  expect(watches.parse('watch https://github.com/acme/api/pull/7 3h')).toEqual({
+    pr: 'https://github.com/acme/api/pull/7',
+    hours: 3,
+  });
+  expect(watches.parse('watch <https://github.com/acme/api/pull/7|#7> for 2 hours')).toEqual({
+    pr: 'https://github.com/acme/api/pull/7',
+    hours: 2,
+  });
+  expect(watches.parse('Watch acme/api#7')).toEqual({ pr: 'acme/api#7', hours: undefined });
+  expect(watches.parse('watch the payments PR')).toBeNull();
+  expect(watches.parse('watch acme/api#7 and tell me')).toBeNull();
+});
+
+test('the owner starts a watch where they asked; its first notice is posted there', async () => {
+  waiting = [notice('n1', { kind: 'started', text: 'Watching #7 (3 h).' })];
+  const said = await say('watch https://github.com/acme/api/pull/7 3h');
+  expect(started).toEqual([
+    {
+      pr: 'https://github.com/acme/api/pull/7',
+      hours: 3,
+      called: { companion: ID, app: 'slack', channel: 'D_OWNER', thread: `${seq}.1` },
+      by: 'the owner in Slack',
+    },
+  ]);
+  // a notice of a watch asked from T3 or the hub: its start is not said again here
+  expect([said, taken]).toEqual(['', ['n1']]);
+});
+
+test('a watch already going is said so', async () => {
+  again = true;
+  expect(await say('watch acme/api#7')).toBe('Already watching acme/api#7.');
+});
+
+test('a colleague cannot start one', async () => {
+  await say('watch acme/api#7', 'U_COLLEAGUE', 'C_TEAM');
+  expect(started).toEqual([]);
+});
+
+test('notices go where their watch was asked, with the owner buttons; only the owner presses them', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '50.1' };
+  waiting = [
+    notice('n2', {
+      kind: 'fix',
+      text: 'Fix for #7 is ready. Merge it?',
+      called,
+      buttons: [
+        { action: 'merge', label: 'Merge', hit: 'h1' },
+        { action: 'decline', label: 'Not now', hit: 'h1' },
+      ],
+    }),
+    notice('n3', { called: { ...called, app: 'telegram' } }), // an app this companion doesn't run: left for later
+  ];
+  await watches.tick();
+  const last = bot.messages.at(-1);
+  expect([last?.['channel'], last?.['thread_ts'], last?.['text'], taken]).toEqual([
+    'C_TEAM',
+    '50.1',
+    'Fix for #7 is ready. Merge it?',
+    ['n2'],
+  ]);
+  await click('watch_merge', 'U_COLLEAGUE');
+  expect(acted).toEqual([]);
+  await click('watch_merge');
+  expect(acted).toEqual([{ id: 'w1', action: 'merge', hit: 'h1', by: 'the owner in Slack' }]);
+  expect(bot.messages.at(-1)?.['text']).toBe('Merging.');
+});

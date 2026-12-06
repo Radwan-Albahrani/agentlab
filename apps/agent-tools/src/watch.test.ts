@@ -1,0 +1,67 @@
+import { describe, expect, test } from 'bun:test';
+import type { WatchView } from '@agentlab/contracts/watch';
+import { main, watch, type WatchCalls } from './watch.ts';
+
+const view = (id: string, state: WatchView['state'], number = 7): WatchView =>
+  ({
+    id,
+    repo: 'acme/api',
+    number,
+    title: 'Faster checkout',
+    state,
+    need: null,
+    releasedAt: 0,
+    endsAt: 0,
+  }) as WatchView;
+
+function fake(watches: WatchView[]): WatchCalls & { acted: unknown[]; started: unknown[] } {
+  const acted: unknown[] = [];
+  const started: unknown[] = [];
+  return {
+    acted,
+    started,
+    list: () => Promise.resolve({ watches, connectors: [] }),
+    start: (input) => {
+      started.push(input);
+      return Promise.resolve({ id: 'w9', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again: false });
+    },
+    act: (input) => {
+      acted.push(input);
+      return Promise.resolve({ message: 'Done.' });
+    },
+  };
+}
+
+describe('the watch command', () => {
+  test('starts a watch as the owner in T3, hours optional', async () => {
+    const api = fake([]);
+    expect(await watch(['https://github.com/acme/api/pull/7', '3h'], api)).toContain('acme/api#7');
+    expect(api.started).toEqual([{ pr: 'https://github.com/acme/api/pull/7', by: 'the owner in T3', hours: 3 }]);
+  });
+
+  test('names a watch by id or PR, the running one first', async () => {
+    const api = fake([view('old', 'done'), view('now', 'watching')]);
+    await watch(['stop', 'acme/api#7'], api);
+    await watch(['extend', 'https://github.com/acme/api/pull/7', '2'], api);
+    await watch(['answer', 'old', 'the', 'errors', 'board'], api);
+    expect(api.acted).toEqual([
+      { id: 'now', action: 'stop', by: 'the owner in T3' },
+      { id: 'now', action: 'extend', hours: 2, by: 'the owner in T3' },
+      { id: 'old', action: 'answer', text: 'the errors board', by: 'the owner in T3' },
+    ]);
+  });
+
+  test('says what went wrong and exits 1', async () => {
+    let err = '';
+    expect(
+      await main(
+        ['stop', 'acme/api#8'],
+        fake([view('now', 'watching')]),
+        () => {},
+        (t) => (err = t),
+      ),
+    ).toBe(1);
+    expect(err).toBe('watch: no watch acme/api#8 (watch list shows them)\n');
+    expect(await watch(['list'], fake([]))).toBe('No watches yet.');
+  });
+});

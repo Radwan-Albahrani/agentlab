@@ -27,6 +27,7 @@ test('every command is one executable bundle run by the Bun the image carries', 
     'companion',
     'docker-on-demand',
     'docket-mcp',
+    'watch',
   ]);
   for (const command of COMMANDS) {
     const path = join(out, command);

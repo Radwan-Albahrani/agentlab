@@ -244,6 +244,12 @@ see. Save its App id and a private key as `github-app-id.txt` and `github-app-ke
 and gets the verdict back. Merging is never the App's: after the owner's yes, the agent merges as the owner with its
 own GitHub sign-in, and otherwise the card says "merge it on GitHub".
 
+**Watching a PR after release.** The owner's `watch <PR link> [4h]` (where they called the companion; on WhatsApp after
+the trigger word) asks their agent to watch the PR once it reaches production (`src/watches.ts`, read by code, no
+model). The agent's notices about it (a hit, a fix ready to merge, a setup to confirm, its end) come back through the
+bridge and are posted where it was asked, with the owner's buttons only; a watch asked from T3 or the hub posts in the
+owner's DM. A colleague's `watch` is no command: it goes the way any of their asks goes.
+
 **QA screenshots.** GitHub doesn't let an App upload images into comments, so screenshots are committed to a separate
 private repository (create an empty one, install the App on it, and set "QA screenshots repository" on the hub).
 Comments link the images at the exact commit; anything older than 60 days is pruned monthly by rewriting that

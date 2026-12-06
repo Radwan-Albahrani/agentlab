@@ -13,6 +13,7 @@ import * as reviews from './reviews.ts';
 import type { Message } from './shapes.ts';
 import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';
+import * as watches from './watches.ts';
 
 async function refuse(channel: string, threadTs: string, user: string | null): Promise<void> {
   // A public bot (Telegram): once per person, wherever they write, and no name of the owner (anyone can find it and
@@ -87,6 +88,11 @@ export async function route(msg: Message): Promise<void> {
     (mentioned || (inDm && (await ownDm(ch)))) &&
     (await jobCommands.handle(ch, tts, words, `the owner in ${chat.appName(ch)}`))
   ) {
+    return;
+  }
+  const watch = isOwner(user) ? watches.parse(words) : null;
+  if (watch && (mentioned || (inDm && (await ownDm(ch))))) {
+    later('watch', () => watches.start(ch, tts, watch, `the owner in ${chat.appName(ch)}`));
     return;
   }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);
