@@ -64,6 +64,19 @@ test('takes the newest release a week old, never a fresher one', async () => {
   expect(f.have).toBe('1.2.0');
 });
 
+test('a tool with no grace period takes a release the day it is out', async () => {
+  const f = new Fake('1.0.0');
+  const state = readState(join(dir, 'none.json'));
+  const feed = [rel('1.0.0', 40), rel('1.1.0', 0)];
+  expect(await updateTool(f.run, FEEDS, { ...tool(feed), graceMs: 0 }, state, NOW)).toBe('updated');
+  expect(f.have).toBe('1.1.0');
+});
+
+test('T3 has no grace period; every other tool keeps the week', () => {
+  expect(TOOLS.find((t) => t.key === 't3')?.graceMs).toBe(0);
+  expect(TOOLS.filter((t) => t.key !== 't3').every((t) => t.graceMs === undefined)).toBe(true);
+});
+
 test('a release that fails its check is rolled back and held until a newer one is out', async () => {
   const f = new Fake('1.0.0', ['1.1.0']);
   const state = readState(join(dir, 'none.json'));

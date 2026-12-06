@@ -4,7 +4,6 @@
 // module owns the switch: the setting, the `codebase-memory` server in Claude Code and Codex, and the notes that tell
 // the model to use it. Indexing is codeindex-job.ts.
 import { existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { settings } from './codemode.ts';
 import type { Ctx } from './ctx.ts';
 import { readText, writeText } from './files.ts';
@@ -35,9 +34,10 @@ const CODEX_OURS = [
   ),
 ];
 
-// Where its indexes and settings live: the agent's home, outside every repository.
+// Where its indexes and settings live, outside every repository: the agent's home, or for the host agent a folder root
+// owns all the way up (codebase-memory-mcp refuses one under a folder another person owns).
 export function cacheDir(ctx: Ctx): string {
-  return join(ctx.env.home, '.cache', PROGRAM);
+  return ctx.env.codeIndexCache;
 }
 
 // What the server and the index builds run with: the same indexes, and quiet.
