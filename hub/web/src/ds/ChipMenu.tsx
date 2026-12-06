@@ -65,6 +65,7 @@ export function ToggleChip({
       onClick={() => {
         onChange(!on);
       }}
+      {...stylex.props(chip.snap)}
     >
       {icon && <Icon name={on ? 'check' : icon} />}
       {children}
@@ -89,7 +90,7 @@ export function SheetChip({
   onPress?: () => void;
 }) {
   return (
-    <Button variant="gray" size="sm" aria-label={label} onClick={onPress}>
+    <Button variant="gray" size="sm" aria-label={label} onClick={onPress} {...stylex.props(chip.snap)}>
       {icon}
       <span {...stylex.props(chip.text, empty && chip.empty)}>{children}</span>
     </Button>
@@ -97,6 +98,8 @@ export function SheetChip({
 }
 
 const chip = stylex.create({
+  // where a ChipRow comes to rest
+  snap: { scrollSnapAlign: 'start' },
   text: { minWidth: 0, maxWidth: '16em', overflow: 'hidden', textOverflow: 'ellipsis' },
   empty: { color: colors.faint, fontWeight: 500 },
 });

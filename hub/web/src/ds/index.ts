@@ -94,7 +94,7 @@ export { TodoList } from './TodoList';
 export { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from './Editor';
 export { PinnedComposer } from './PinnedComposer';
 export { FullSheet, FullSheetDock, ScrollRow } from 'liquid-glass-ui-sdk';
-export { ComposeFoot, FormatBar, SendButton } from './Compose';
+export { ChipRow, ComposeFoot, FormatBar, SendButton } from './Compose';
 export { AgentPanel, IssueHead, IssueLayout, IssueSection, IssueTitle, RailGroup, RailRow } from './IssuePage';
 export { ThreadFoot, ThreadReaction } from './Thread';
 export { ContextActions } from './RowMenu';

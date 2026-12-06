@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Button, Icon, Switch, Toolbar, ToolbarButton } from 'liquid-glass-ui-sdk';
 import { colors, font, radius, size, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
+import type { ReactNode } from 'react';
 
 // What the kit's FullSheet and a phone's pinned composer write with: the send circle, the formatting keys over the
 // keyboard, and a desktop compose dialog's last line.
@@ -24,6 +25,26 @@ const styles = stylex.create({
     paddingBlock: 3,
     color: colors.muted,
   },
+  // the kit's ScrollRow, stopping only with a chip whole at its start
+  chips: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.md,
+    minWidth: 0,
+    margin: 0,
+    marginInline: `calc(-1 * ${space.lg})`,
+    padding: 0,
+    paddingInline: space.lg,
+    // room for a focus ring, which the sideways scroll would clip
+    paddingBlock: 3,
+    borderWidth: 0,
+    overflowX: 'auto',
+    overscrollBehaviorX: 'contain',
+    scrollbarWidth: 'none',
+    scrollSnapType: 'x mandatory',
+    scrollPaddingInline: space.lg,
+  },
+  chipsWrap: { flexWrap: 'wrap', overflowX: 'visible', marginInline: 0, paddingInline: 0, scrollSnapType: 'none' },
   foot: {
     display: 'flex',
     alignItems: 'center',
@@ -131,6 +152,16 @@ export function FormatBar<K extends string>({
         </ToolbarButton>
       ))}
     </Toolbar>
+  );
+}
+
+/** Chips named by `label` in one line that scrolls sideways under a thumb and comes to rest with a chip whole at its
+ * start (`wrap`: lines that wrap instead). Its chips are the ones that snap (SheetChip, ToggleChip). */
+export function ChipRow({ label, wrap, children }: { label: string; wrap?: boolean; children: ReactNode }) {
+  return (
+    <fieldset aria-label={label} {...stylex.props(styles.chips, wrap && styles.chipsWrap)}>
+      {children}
+    </fieldset>
   );
 }
 
