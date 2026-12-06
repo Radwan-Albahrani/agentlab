@@ -1,6 +1,7 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { companionThreads } from '@agentlab/companion-store';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
+import { AGENT_HOME, within } from '@agentlab/cluster';
 import { SafeFolder } from '@agentlab/files/safe';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
@@ -151,6 +152,7 @@ export async function agentFiles(cfg: Cluster, a: AgentCfg, plan: Plan): Promise
         });
       });
   }
+  await volumeFolders(cfg, a, plan);
   // File Browser's folder, which its container (the agent's uid) writes; <data>/files itself is root's
   const folder = render.filesData(cfg, a);
   const text = render.filesConfig();
@@ -170,6 +172,48 @@ function filesConfig(folder: string): string | undefined {
     return f.read('config.yaml');
   } catch {
     return undefined;
+  }
+}
+
+// An agent's [volumes]: agentlab's own sources (<data>/volumes/<name>) and the mount points in its home, made before
+// deploy and owned by the agent user, or Docker creates them as root. A source the admin named is theirs: never
+// created here (an empty folder would hide a disk that isn't mounted yet), only reported.
+export async function volumeFolders(cfg: Cluster, a: AgentCfg, plan: Plan): Promise<void> {
+  for (const v of render.volumesOf(cfg, a)) {
+    if (!isDir(v.source)) {
+      if (!v.default_source) warn(`[volumes.${v.name}] source ${v.source} is missing: mount or create it`);
+      else
+        await plan.do(`create ${v.source} (volume ${v.name})`, null, () => {
+          mkdirSync(dirname(v.source), { recursive: true, mode: 0o755 });
+          owned(v.source);
+        });
+    }
+    if (!within(v.target, AGENT_HOME)) continue;
+    // The home is the agent's to write: every part is opened without following links, so root never creates or
+    // chowns a folder through a link the agent planted.
+    const home = `${a.path}/home`;
+    const rel = v.target.slice(AGENT_HOME.length + 1);
+    const state = mountPoint(home, rel);
+    if (state === 'ok') continue;
+    if (state !== 'missing') {
+      warn(`volume ${v.name}: ~/${rel} in ${a.id}'s home is not a plain folder (${state}); left as it is`);
+      continue;
+    }
+    await plan.do(`create ${home}/${rel} (where ${a.id} mounts volume ${v.name})`, null, () => {
+      new SafeFolder(home, rel, { create: true }).close();
+    });
+  }
+}
+
+// 'ok' when ~/rel is a real folder all the way down, 'missing' when a part is absent, else why it was refused.
+export function mountPoint(home: string, rel: string): string {
+  try {
+    new SafeFolder(home, rel).close();
+    return 'ok';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return 'missing';
+    return code === 'ELOOP' || code === 'ENOTDIR' ? 'a link or a file is in its path' : String(error);
   }
 }
 
