@@ -71,14 +71,15 @@ const styles = stylex.create({
     fontFamily: font.sans,
     fontSize: type.subhead,
   },
-  // the gap stays on both sides; pulled in so it reads like the lists' " · "
-  sep: { marginInline: `calc(${space.md} / -2)` },
+  // a part and its dot wrap together, so a line never ends on a dot
+  part: { display: 'inline-flex', alignItems: 'center', gap: `calc(${space.md} / 2)`, minWidth: 0 },
 });
 
-/** The dot between the parts of a screen's status line: Live · Slack. */
-export const StatusSep = () => (
-  <span aria-hidden {...stylex.props(styles.sep)}>
-    ·
+/** A later part of a screen's status line, after its dot: Live · Slack. */
+export const StatusPart = ({ children }: { children: ReactNode }) => (
+  <span {...stylex.props(styles.part)}>
+    <span aria-hidden>·</span>
+    <span>{children}</span>
   </span>
 );
 

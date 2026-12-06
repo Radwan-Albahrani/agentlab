@@ -58,7 +58,7 @@ export { LiveCard, LivePin } from './LiveCard';
 export { HostCard } from './HostCard';
 export { AgentHues, AgentMark, AppTile, BrandTile, GlyphTile, PersonMark } from './marks';
 export { SaveBar } from './SaveBar';
-export { Screen, StatusSep, type BarConfig } from './Screen';
+export { Screen, StatusPart, type BarConfig } from './Screen';
 export { check, choose, link, page, press } from './targets';
 export { AskProvider, useAsk, type Question } from './ask';
 export { Console, OutputSheet } from './Console';

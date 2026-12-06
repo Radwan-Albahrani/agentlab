@@ -27,7 +27,7 @@ import {
   Screen,
   SkeletonRows,
   Status,
-  StatusSep,
+  StatusPart,
   say,
   sayError,
   useAsk,
@@ -44,7 +44,12 @@ function readiness(a: AgentCard): string {
 }
 
 // the agent's own parts, each opened from its row (a #hash on this page, as bookmarks have them)
-const PARTS = { devices: 'Devices', restarts: 'Usage-limit restarts', containers: 'Containers', resources: 'Memory and disk' };
+const PARTS = {
+  devices: 'Devices',
+  restarts: 'Usage-limit restarts',
+  containers: 'Containers',
+  resources: 'Memory and disk',
+};
 type Part = keyof typeof PARTS;
 const partOf = (hash: string) => (Object.keys(PARTS) as Part[]).find((p) => `#${p}` === hash);
 
@@ -84,7 +89,8 @@ export default function Agent() {
 }
 
 function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
-  if (part === 'devices') return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
+  if (part === 'devices')
+    return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'containers')
     return d.containers?.length ? (
@@ -110,7 +116,10 @@ function PartView({ part, name, d, pairing }: { part: Part; name: string; d: Age
         >
           <Row
             title={
-              <Meter value={pct(r.usedMB, r.limitMB || 1)} label={`${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB`} />
+              <Meter
+                value={pct(r.usedMB, r.limitMB || 1)}
+                label={`${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB`}
+              />
             }
           />
         </Group>
@@ -158,18 +167,8 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
         d && (
           <>
             <Status tone={tone}>{state}</Status>
-            {a?.host && (
-              <>
-                <StatusSep />
-                <span>{HOST_AGENT_WHERE}</span>
-              </>
-            )}
-            {!a?.host && !d.mine && d.owner && (
-              <>
-                <StatusSep />
-                <span>{d.owner}</span>
-              </>
-            )}
+            {a?.host && <StatusPart>{HOST_AGENT_WHERE}</StatusPart>}
+            {!a?.host && !d.mine && d.owner && <StatusPart>{d.owner}</StatusPart>}
           </>
         )
       }
@@ -192,7 +191,12 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
                       { label: 'Chat', icon: 'chat', href: a.links.chat },
                       { label: 'Terminal', icon: 'terminal', href: a.links.terminal, disabled: !a.links.terminal },
                       { label: 'Files', icon: 'folder', href: a.links.files, disabled: !a.links.files },
-                      { label: 'Browser', icon: 'globe', href: a.links.browser ?? undefined, disabled: !a.links.browser },
+                      {
+                        label: 'Browser',
+                        icon: 'globe',
+                        href: a.links.browser ?? undefined,
+                        disabled: !a.links.browser,
+                      },
                     ]
               }
             />
@@ -225,7 +229,9 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
                   key={acc.key}
                   icon={<GlyphTile icon="key" tone={acc.signedIn ? undefined : 'warn'} />}
                   title={acc.label}
-                  trailing={<Status tone={acc.signedIn ? 'ok' : 'idle'}>{acc.signedIn ? 'Signed in' : 'Not signed in'}</Status>}
+                  trailing={
+                    <Status tone={acc.signedIn ? 'ok' : 'idle'}>{acc.signedIn ? 'Signed in' : 'Not signed in'}</Status>
+                  }
                 />
               ))}
             </Group>
@@ -372,7 +378,12 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
         <Row icon={<GlyphTile icon="gear" />} title="Settings" detail="[host_agent] in cluster.toml" />
       ) : (
         canSee('/config') && (
-          <Row icon={<GlyphTile icon="gear" />} title="Config" chevron render={page(`/config/agentlab-agent-${name}`)} />
+          <Row
+            icon={<GlyphTile icon="gear" />}
+            title="Config"
+            chevron
+            render={page(`/config/agentlab-agent-${name}`)}
+          />
         )
       )}
     </Group>
