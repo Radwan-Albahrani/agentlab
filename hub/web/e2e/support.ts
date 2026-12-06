@@ -74,6 +74,58 @@ export async function openSearch(page: Page) {
   return field;
 }
 
+const HOST_CHAT = 'http://127.0.0.1:7181/';
+
+/** An admin's hub as on a homelab host: the host agent beside the container agents, added to the hub's own answers. */
+export async function withHostAgent(page: Page, state: 'online' | 'offline' = 'online') {
+  const online = state === 'online';
+  const card = {
+    name: 'host',
+    online,
+    state,
+    host: true,
+    ...(online
+      ? {
+          mine: true,
+          onboarded: true,
+          accounts: [{ key: 'claude', label: 'Claude', signedIn: true, active: true, detail: '' }],
+          connectors: [],
+          links: { chat: HOST_CHAT },
+          resources: { usedMB: 3072, limitMB: 65_536, running: [], waiting: [], paused: 0 },
+        }
+      : {}),
+  };
+  interface Answer {
+    agents?: unknown[];
+    tiles?: { host?: unknown };
+  }
+  const add = (url: RegExp, change: (json: Answer) => void) =>
+    page.route(url, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const response = await route.fetch();
+      const json = (await response.json()) as Answer;
+      change(json);
+      return route.fulfill({ response, json });
+    });
+  await add(/\/api\/nav$/, (json) => {
+    json.agents?.unshift({ name: 'host', up: online, state, mine: true, host: true, companions: [] });
+  });
+  await add(/\/api\/agents$/, (json) => {
+    json.agents?.unshift(card);
+  });
+  await add(/\/api\/overview$/, (json) => {
+    if (json.tiles) json.tiles.host = { state };
+  });
+  await page.route(/\/api\/agents\/host$/, (route) =>
+    route.fulfill({
+      json: { agent: card, up: online, companions: [], disk: null, convert: null, owner: 'admin@example.com', mine: true },
+    }),
+  );
+  await page.route(/\/api\/agents\/host\/devices$/, (route) => route.fulfill({ json: { devices: [] } }));
+  await page.route(/\/api\/agents\/host\/nudges$/, (route) => route.fulfill({ json: { nudges: [] } }));
+  return HOST_CHAT;
+}
+
 /** A list (a Group) by its header. */
 export const group = (page: Page, name: string | RegExp) =>
   page.getByRole('main').getByRole('list', { name, exact: typeof name === 'string' });

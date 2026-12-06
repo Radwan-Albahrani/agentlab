@@ -1,11 +1,13 @@
-import { useDisplay, useNav, useNowBoard, useOverview } from '../api/queries';
+import { useAgents, useDisplay, useNav, useNowBoard, useOverview } from '../api/queries';
 import { ONLINE } from '../lib/agentState';
+import { HOST_AGENT } from '../lib/hostAgent';
 import { notable } from '../lib/activity';
 import { ago, containerLabel, gb, gbFromMB, pct, plural, toneFor } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { useScheme, useSolidSurfaces } from '../ds/mode';
 import { Count, GlyphTile, Group, page, Row, Screen, SkeletonRows, Status, SwitchRow } from '../ds';
 import { useAct } from './act';
+import { HostAgentCard } from './host';
 
 // each page's glyph, so the list reads at a glance
 const ICONS: Readonly<Record<string, string>> = {
@@ -63,6 +65,7 @@ export default function System() {
   };
   const busy = agents?.reduce((n, a) => n + a.running + a.background, 0) ?? 0;
   const off = tiles?.agents.off ?? [];
+  const hostDown = !!tiles?.host && tiles.host.state !== 'online';
   const disk = tiles?.disk;
   const memory = tiles?.memory;
   const machine = MACHINE.map(pageRow).filter(Boolean);
@@ -76,16 +79,19 @@ export default function System() {
       title="System"
       status={
         overview.data && (
-          <Status tone={sick.length ? 'bad' : off.length ? 'warn' : 'ok'}>
+          <Status tone={sick.length ? 'bad' : off.length || hostDown ? 'warn' : 'ok'}>
             {sick.length
               ? `${sick.length} not healthy`
               : off.length
                 ? `${plural(off.length, 'agent')} offline`
-                : 'All systems OK'}
+                : hostDown
+                  ? `${HOST_AGENT} ${ONLINE[tiles.host?.state ?? 'offline'].label.toLowerCase()}`
+                  : 'All systems OK'}
           </Status>
         )
       }
     >
+      {tiles?.host && <SystemHost />}
       {!overview.data ? (
         <SkeletonRows count={5} />
       ) : (
@@ -182,6 +188,13 @@ export default function System() {
       </Group>
     </Screen>
   );
+}
+
+/** The host agent at the top of the machine's page, as on Agents: it runs here, as root. */
+function SystemHost() {
+  const host = useAgents().data?.agents.find((a) => a.host);
+  const now = useNowBoard().data?.agents.find((a) => a.name === host?.name);
+  return host ? <HostAgentCard a={host} now={now} /> : null;
 }
 
 /** Presenting, on or off here, and what it hides one level down. */

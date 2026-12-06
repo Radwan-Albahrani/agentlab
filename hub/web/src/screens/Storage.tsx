@@ -278,7 +278,7 @@ function UnusedDisks({ images }: { images: DiskImage[] }) {
         <Group
           footer={
             asking?.what === 'archive'
-              ? `It moves to the archive folder on the server. Type ${asking.i.person} to go on.`
+              ? `It moves to the archive folder on this machine. Type ${asking.i.person} to go on.`
               : `Every file on it goes, for good. Type ${asking?.i.person ?? ''} to go on.`
           }
         >

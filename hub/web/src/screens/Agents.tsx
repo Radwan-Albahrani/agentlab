@@ -3,9 +3,10 @@ import { useAgents, useNowBoard } from '../api/queries';
 import type { AgentCard, NowAgent } from '../api/types';
 import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
 import { gbFromMB, plural } from '../lib/format';
-import { agentName, HOST_AGENT_ABOUT } from '../lib/hostAgent';
+import { peopleOnline } from '../lib/hostAgent';
 import { useCanSee } from '../api/useCanSee';
 import { AgentMark, Button, EmptyState, Group, Icon, page, Row, Screen, SkeletonRows, Status } from '../ds';
+import { HostAgentCard } from './host';
 
 function AgentRow({ a, now }: { a: AgentCard; now?: NowAgent }) {
   const online = ONLINE[a.state ?? (a.online ? 'online' : 'offline')];
@@ -14,7 +15,7 @@ function AgentRow({ a, now }: { a: AgentCard; now?: NowAgent }) {
   return (
     <Row
       icon={<AgentMark name={a.name} />}
-      title={agentName(a)}
+      title={a.name}
       detail={work?.step ?? online.label}
       trailing={
         shown ? (
@@ -36,32 +37,25 @@ export default function Agents() {
   const canSee = useCanSee();
   const now = useNowBoard().data?.agents ?? [];
   const all = agents.data?.agents ?? [];
-  const host = all.filter((a) => a.host);
+  const host = all.find((a) => a.host);
   const mine = all.filter((a) => !a.host && a.mine !== false);
   const others = all.filter((a) => !a.host && a.mine === false);
   const memory = agents.data?.memory;
-  const online = all.filter((a) => a.online).length;
+  const { online, total } = peopleOnline(all);
   const nowOf = (name: string) => now.find((n) => n.name === name);
   return (
     <Screen
       title="Agents"
       status={
-        agents.data && (
-          <Status tone={online === all.length ? 'ok' : 'warn'}>{`${online} of ${plural(all.length, 'agent')} online`}</Status>
-        )
+        agents.data &&
+        total > 0 && <Status tone={online === total ? 'ok' : 'warn'}>{`${online} of ${plural(total, 'agent')} online`}</Status>
       }
     >
       {agents.isPending ? (
         <SkeletonRows count={3} />
       ) : (
         <>
-          {host.length > 0 && (
-            <Group header="Host" footer={`${HOST_AGENT_ABOUT} Only admins see it.`}>
-              {host.map((a) => (
-                <AgentRow key={a.name} a={a} now={nowOf(a.name)} />
-              ))}
-            </Group>
-          )}
+          {host && <HostAgentCard a={host} now={nowOf(host.name)} />}
           {mine.length + others.length === 0 ? (
             <EmptyState
               icon={<Icon name="bot" />}
@@ -80,7 +74,7 @@ export default function Agents() {
             <>
               {mine.length > 0 && (
                 <Group
-                  header={others.length || host.length ? 'Yours' : undefined}
+                  header={others.length ? 'Yours' : host ? 'Agents' : undefined}
                   footer={
                     memory
                       ? `Every agent together uses ${gbFromMB(memory.usedMB)} of ${gbFromMB(memory.poolMB, 0)} GB of memory.`
@@ -93,7 +87,7 @@ export default function Agents() {
                 </Group>
               )}
               {others.length > 0 && (
-                <Group header="Others" footer="You see whether they’re up, never their chats.">
+                <Group header={mine.length ? 'Others' : 'Agents'} footer="You see whether they’re up, never their chats.">
                   {others.map((a) => (
                     <AgentRow key={a.name} a={a} now={nowOf(a.name)} />
                   ))}

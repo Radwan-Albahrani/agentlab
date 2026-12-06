@@ -116,8 +116,8 @@ export default function Manage() {
       }
     >
       {!d.watcher && (
-        <Group footer="Changes start from agentlab-watch on the server: start it there (sudo systemctl start agentlab-watch), or run agentctl doctor.">
-          <Row icon={<GlyphTile icon="alert" tone="bad" />} title="The host watcher isn’t running" />
+        <Group footer="Changes start from agentlab-watch on this machine: start it there (sudo systemctl start agentlab-watch), or run agentctl doctor.">
+          <Row icon={<GlyphTile icon="alert" tone="bad" />} title="This machine’s watcher isn’t running" />
         </Group>
       )}
       {active.length > 0 && (
@@ -329,10 +329,10 @@ function Disks({ d, onEdit }: { d: Data; onEdit: () => void }) {
         {s.pool ? diskRow('Agents pool', s.pool) : <Row icon={<GlyphTile icon="clock" />} title="No numbers yet" />}
       </Group>
     );
-  const sizing = s.personSize === 'auto' ? `split evenly, keeping ${s.hostReserve} for the server` : `${s.personSize} each`;
+  const sizing = s.personSize === 'auto' ? `split evenly, keeping ${s.hostReserve} for this machine` : `${s.personSize} each`;
   return (
     <Group header="Disks" footer={`Each person’s agents share a disk of their own: ${sizing}.`}>
-      {s.host && diskRow('Server disk', s.host)}
+      {s.host && diskRow('This machine’s disk', s.host)}
       {s.people.map((p: PersonDisk) =>
         p.size ? (
           diskRow(p.email, { size: p.size, used: p.used ?? 0 }, `${p.agents.join(', ')} · ${gb(p.used)} of ${gb(p.size, 0)}`)
@@ -602,7 +602,7 @@ function DisksSheet({ d, onClose }: { d: Data; onClose: () => void }) {
       >
         <SwitchRow title="Automatic" checked={auto} onCheckedChange={setAuto} />
         {auto ? (
-          <Row title="Keep for the server" trailing={field('Keep for the server', reserve, setReserve, '15%')} />
+          <Row title="Keep for this machine" trailing={field('Keep for this machine', reserve, setReserve, '15%')} />
         ) : (
           <Row title="Each person’s disk" trailing={field('Each person’s disk', size, setSize, '80g')} />
         )}

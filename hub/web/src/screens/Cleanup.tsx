@@ -121,7 +121,7 @@ export default function Cleanup() {
         <Group>
           <Row
             icon={<GlyphTile icon="alert" tone="warn" />}
-            title="The host isn’t answering"
+            title="This machine isn’t answering"
             detail="The janitor’s record shows once it’s back"
           />
         </Group>

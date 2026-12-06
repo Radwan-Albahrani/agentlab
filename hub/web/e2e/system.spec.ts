@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { group, guard, settled } from './support';
+import { group, guard, settled, shotName, shots, withHostAgent } from './support';
 
 // System: the machine's pages (services, secrets, storage, notifications) and what shows while presenting.
 
@@ -12,6 +12,22 @@ test('system: how the machine is doing, and its pages a row each @one-theme', as
   await main.getByRole('link', { name: /^Services/ }).click();
   await expect(page).toHaveURL(/\/services$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Services');
+});
+
+test('system: the host agent on top, up or down, and outside the agents’ count (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  await guard(page);
+  await withHostAgent(page, 'offline');
+  await page.goto('/system');
+  await settled(page);
+  const main = page.getByRole('main');
+  const host = main.getByRole('region', { name: 'Host agent' });
+  await expect(host).toContainText('Offline');
+  await expect(host.getByRole('link', { name: 'Chat' })).toHaveCount(0); // nothing to chat with while it's down
+  await expect(main.getByText('Host agent offline')).toBeVisible();
+  await expect(main.getByRole('link', { name: /^Agents online 3 of 3/ })).toBeVisible();
+  if (shots) await page.screenshot({ path: shotName(info, '/system_host'), fullPage: true });
 });
 
 test('services: logs open with text, and a restart asks first (intercepted) @one-theme', async ({ page }) => {

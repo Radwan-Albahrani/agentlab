@@ -36,7 +36,7 @@ const ALERTS: readonly [AlertKind, string][] = [
   ['memory', 'Memory pressure'],
   ['autoheal', 'Auto-restarts'],
   ['services', 'Services down'],
-  ['watchdog', 'Host restarted'],
+  ['watchdog', 'This machine restarted'],
 ];
 
 /** Pings on the phone: web push on this device, and the iPhone linked through Bark. */
@@ -338,7 +338,7 @@ function HomelabAlerts({ alerts }: { alerts: Record<AlertKind, boolean> }) {
   return (
     <Group
       header="Homelab alerts"
-      footer="Memory short for two minutes, a container restarted, a service down five minutes, the host’s watchdog restarting it."
+      footer="Memory short for two minutes, a container restarted, a service down five minutes, this machine’s watchdog restarting it."
     >
       {ALERTS.map(([kind, label]) => (
         <SwitchRow

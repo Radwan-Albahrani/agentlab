@@ -7,7 +7,7 @@ import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
 import { capitalize, gb, gbFromMB, pct, plural } from '../lib/format';
-import { agentName, HOST_AGENT_ABOUT } from '../lib/hostAgent';
+import { agentName, HOST_AGENT_WHERE } from '../lib/hostAgent';
 import { useCanSee } from '../api/useCanSee';
 import {
   AgentMark,
@@ -50,7 +50,7 @@ const partOf = (hash: string) => (Object.keys(PARTS) as Part[]).find((p) => `#${
 
 export default function Agent() {
   const { name = '' } = useParams();
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const read = useAgent(name);
   const d = read.data;
   const title = d ? agentName({ name, host: d.agent.host }) : name;
@@ -69,15 +69,22 @@ export default function Agent() {
     );
   if (part)
     return (
-      <Screen title={PARTS[part]} back={{ label: title, to: `/agents/${name}` }}>
-        {!d ? <SkeletonRows count={5} /> : <PartView part={part} name={name} d={d} />}
+      <Screen
+        title={part === 'resources' && d?.agent.host ? 'Memory' : PARTS[part]}
+        back={{ label: title, to: `/agents/${name}` }}
+      >
+        {!d ? (
+          <SkeletonRows count={5} />
+        ) : (
+          <PartView part={part} name={name} d={d} pairing={new URLSearchParams(search).has('pair')} />
+        )}
       </Screen>
     );
   return <AgentView name={name} title={title} d={d} />;
 }
 
-function PartView({ part, name, d }: { part: Part; name: string; d: AgentPage }) {
-  if (part === 'devices') return <Devices agent={name} />;
+function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
+  if (part === 'devices') return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'containers')
     return d.containers?.length ? (
@@ -146,11 +153,18 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
     <Screen
       title={title}
       back={{ label: 'Agents', to: '/agents' }}
+      mark={a && <AgentMark name={name} host={a.host} />}
       status={
         d && (
           <>
             <Status tone={tone}>{state}</Status>
-            {!d.mine && d.owner && (
+            {a?.host && (
+              <>
+                <StatusSep />
+                <span>{HOST_AGENT_WHERE}</span>
+              </>
+            )}
+            {!a?.host && !d.mine && d.owner && (
               <>
                 <StatusSep />
                 <span>{d.owner}</span>
@@ -164,27 +178,30 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
         <SkeletonRows count={6} />
       ) : (
         <>
-          {a.host && (
-            <Group footer={`${HOST_AGENT_ABOUT} Only admins see it.`}>
-              <Row icon={<GlyphTile icon="shield" />} title="On the host, not in a container" />
-            </Group>
-          )}
           {d.mine && a.links && (
             <QuickActions
               aria-label="Open"
-              actions={[
-                { label: 'Chat', icon: 'chat', href: a.links.chat },
-                { label: 'Terminal', icon: 'terminal', href: a.links.terminal, disabled: !a.links.terminal },
-                { label: 'Files', icon: 'folder', href: a.links.files, disabled: !a.links.files },
-                { label: 'Browser', icon: 'globe', href: a.links.browser ?? undefined, disabled: !a.links.browser },
-              ]}
+              actions={
+                // the host agent has its chat alone: no terminal, files or browser behind the gate
+                a.host
+                  ? [
+                      { label: 'Chat', icon: 'chat', href: a.links.chat },
+                      { label: 'Pair', icon: 'plus', to: `/agents/${name}?pair#devices` },
+                    ]
+                  : [
+                      { label: 'Chat', icon: 'chat', href: a.links.chat },
+                      { label: 'Terminal', icon: 'terminal', href: a.links.terminal, disabled: !a.links.terminal },
+                      { label: 'Files', icon: 'folder', href: a.links.files, disabled: !a.links.files },
+                      { label: 'Browser', icon: 'globe', href: a.links.browser ?? undefined, disabled: !a.links.browser },
+                    ]
+              }
             />
           )}
           {own && a.onboarded === false && (
             <Group footer="Sign in to Claude Code or Codex; the chat opens once that is done.">
               <Row
                 icon={<GlyphTile icon="sparkle" tone="accent" />}
-                title={`Finish setting up ${a.host ? 'the host agent' : name}`}
+                title={a.host ? 'Finish its setup' : `Finish setting up ${name}`}
                 chevron
                 render={page(`/agents/${name}/onboarding`)}
               />
@@ -192,7 +209,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
           )}
           {work && work.state !== 'done' && (
             <LiveCard
-              mark={<AgentMark name={name} />}
+              mark={<AgentMark name={name} host={a.host} />}
               title={AGENT_STATES[work.state].label}
               step={work.step}
               waiting={work.state === 'you'}
@@ -256,8 +273,8 @@ function NudgeAllRow({ name }: { name: string }) {
 }
 
 function Companions({ name, d }: { name: string; d: AgentPage }) {
-  // companions are the people's agents': the host agent has none to set up
-  if (!d.companions.length && (!d.mine || d.agent.host)) return null;
+  // companions are the people's agents': the host agent never has any
+  if (d.agent.host || (!d.companions.length && !d.mine)) return null;
   return (
     <Group header="Companions" footer="Who answers for this agent in your chat apps.">
       {d.companions.map((c) => {
@@ -317,16 +334,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
         />
       )}
       {own && <OwnRows name={name} />}
-      {d.mine && canSee('/jobs') && (
-        <Row
-          icon={<GlyphTile icon="bolt" />}
-          title="Jobs"
-          detail="Reviews, Docket steps and restarts"
-          chevron
-          render={page(`/jobs?where=${encodeURIComponent(`agent:${name}`)}`)}
-        />
-      )}
-      {d.containers && (
+      {d.containers && !a.host && (
         <Row
           icon={<GlyphTile icon="server" tone={down ? 'bad' : undefined} />}
           title="Containers"
@@ -340,7 +348,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
           icon={<GlyphTile icon="disk" />}
           title={d.disk ? 'Memory and disk' : 'Memory'}
           detail={[
-            r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB memory`,
+            r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB ${a.host ? 'of this machine' : 'memory'}`,
             d.disk && `${gb(d.disk.avail, 0)} disk free`,
           ]
             .filter(Boolean)
@@ -349,9 +357,23 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
           render={page(`/agents/${name}#resources`)}
         />
       )}
-      {/* the host agent's settings are [host_agent] in cluster.toml, not a stack's config */}
-      {canSee('/config') && !a.host && (
-        <Row icon={<GlyphTile icon="gear" />} title="Config" chevron render={page(`/config/agentlab-agent-${name}`)} />
+      {d.mine && canSee('/jobs') && (
+        <Row
+          icon={<GlyphTile icon="bolt" />}
+          title="Jobs"
+          // the host agent runs no reviews or Docket steps: its jobs are its chats' usage-limit restarts
+          detail={a.host ? 'Its chats’ restarts' : 'Reviews, Docket steps and restarts'}
+          chevron
+          render={page(`/jobs?where=${encodeURIComponent(`agent:${name}`)}`)}
+        />
+      )}
+      {/* the host agent's settings are [host_agent] in cluster.toml, not a stack's config: shown, never edited here */}
+      {a.host ? (
+        <Row icon={<GlyphTile icon="gear" />} title="Settings" detail="[host_agent] in cluster.toml" />
+      ) : (
+        canSee('/config') && (
+          <Row icon={<GlyphTile icon="gear" />} title="Config" chevron render={page(`/config/agentlab-agent-${name}`)} />
+        )
       )}
     </Group>
   );

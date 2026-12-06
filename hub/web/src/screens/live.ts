@@ -1,5 +1,6 @@
 import { useDocketBoard, useDocketBoards } from '../api/docket';
-import { useNowBoard } from '../api/queries';
+import { useNav, useNowBoard } from '../api/queries';
+import { agentName, hostNames } from '../lib/hostAgent';
 import type { DocketCard } from '../api/types';
 import { isRunning, runLabel, STEPS, stepOf } from '../lib/docket';
 import { plural, span } from '../lib/format';
@@ -9,6 +10,8 @@ import { useNow } from '../lib/useNow';
 export interface Live {
   key: string;
   agent: string;
+  /** The agent is the host agent: its own mark, never a hue. */
+  host?: boolean;
   title: string;
   step: string;
   waiting: boolean;
@@ -43,14 +46,19 @@ export function useLive(): { live: Live[]; loading: boolean } {
   const first = boards.data?.boards.find((b) => b.counts.working > 0 || b.counts.waiting > 0)?.key ?? '';
   const board = useDocketBoard(first);
   const now = useNowBoard();
+  const hosts = hostNames(useNav().data?.agents);
   const at = useNow();
-  const runs = (board.data?.issues ?? []).filter((c) => isRunning(c) && !c.archived).map((c) => fromIssue(c, at));
+  const runs = (board.data?.issues ?? [])
+    .filter((c) => isRunning(c) && !c.archived)
+    .map((c) => fromIssue(c, at))
+    .map((l) => (hosts.has(l.agent) ? { ...l, host: true } : l));
   const chats = (now.data?.agents ?? [])
     .filter((a) => a.running + a.background > 0)
     .map((a): Live => ({
       key: `agent ${a.name}`,
       agent: a.name,
-      title: a.name,
+      ...(hosts.has(a.name) ? { host: true } : {}),
+      title: agentName({ name: a.name, host: hosts.has(a.name) }),
       step: a.waiting > 0 ? `${plural(a.waiting, 'chat')} asking` : `${plural(a.running + a.background, 'chat')} running`,
       waiting: a.waiting > 0,
       elapsed: '',

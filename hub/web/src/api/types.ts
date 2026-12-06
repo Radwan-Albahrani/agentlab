@@ -97,7 +97,9 @@ export interface NeedItem {
 
 export interface Overview {
   tiles?: {
+    // the people's agents: the host agent is never counted among them
     agents: { online: number; total: number; link: boolean; off?: { name: string; state: AgentOnline }[] };
+    host?: { state: AgentOnline }; // the host agent, admins only
     companions?: { live: number; total: number; waiting: number; link: string; apps?: string[]; appIds?: ChatAppId[] };
     disk?: Pool | null;
     diskLabel?: string;

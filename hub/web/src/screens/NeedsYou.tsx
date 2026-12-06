@@ -263,7 +263,7 @@ export default function NeedsYou() {
           {live.slice(0, wide ? 4 : 2).map((l) => (
             <LiveCard
               key={l.key}
-              mark={<AgentMark name={l.agent} hues={nav?.colors} />}
+              mark={<AgentMark name={l.agent} host={l.host} hues={nav?.colors} />}
               title={l.title}
               step={l.step}
               waiting={l.waiting}

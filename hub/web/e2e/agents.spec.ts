@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { group, guard, settled } from './support';
+import { group, guard, settled, shotName, shots, withHostAgent } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -129,6 +129,62 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await settled(page);
   await page.getByRole('button', { name: 'Open T3' }).click();
   await expect(page).toHaveURL('https://agents.example.com/pair#token=t');
+});
+
+test('the host agent: a card of its own above the people’s agents, never counted among them (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  await guard(page);
+  const chat = await withHostAgent(page);
+  await page.goto('/agents');
+  await settled(page);
+  const main = page.getByRole('main');
+  const host = main.getByRole('region', { name: 'Host agent' });
+  await expect(host).toContainText('Root on this machine · manages agentlab');
+  await expect(host.locator('[data-mark="host"]')).toBeVisible();
+  await expect(host.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
+  // the people's agents below it, counted without it
+  await expect(main.getByText('3 of 3 agents online')).toBeVisible();
+  await expect(group(page, 'Agents').getByRole('link', { name: /^sara/ })).toBeVisible();
+  await expect(main.getByRole('list', { name: 'Host' })).toHaveCount(0);
+  if (shots) await page.screenshot({ path: shotName(info, '/agents_host'), fullPage: true });
+  await host.getByRole('link', { name: /^Host agent/ }).click();
+  await expect(page).toHaveURL(/\/agents\/host$/);
+});
+
+test('the host agent’s page: chat and pair, admins only, none of a container agent’s parts (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  await guard(page);
+  const chat = await withHostAgent(page);
+  await page.goto('/agents/host');
+  await settled(page);
+  const main = page.getByRole('main');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Host agent');
+  await expect(main.getByText('Admins only · on this machine')).toBeVisible();
+  await expect(main.locator('header [data-mark="host"]')).toBeVisible();
+  const open = main.getByRole('navigation', { name: 'Open' });
+  await expect(open.getByRole('link')).toHaveText(['Chat', 'Pair']);
+  await expect(open.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
+  const settings = group(page, 'Settings');
+  await expect(settings.getByRole('link')).toHaveText([
+    /^Sign-ins/,
+    /^Devices/,
+    /^Usage-limit restarts/,
+    /^Memory.*of this machine/,
+    /^Jobs\s*Its chats’ restarts/,
+  ]);
+  await expect(settings).toContainText('[host_agent] in cluster.toml');
+  for (const gone of [/^Terminal/, /^Files/, /^Browser/, /^Containers/, /^Config/, /Docket/, /companion/i])
+    await expect(main.getByRole('link', { name: gone })).toHaveCount(0);
+  await expect(main.getByRole('list', { name: 'Companions' })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Restart agent' })).toHaveCount(0);
+  await expect(settings.getByRole('link', { name: /^Jobs/ })).toHaveAttribute('href', '/jobs?where=agent%3Ahost');
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/host'), fullPage: true });
+  // Pair opens the naming sheet at once
+  await open.getByRole('link', { name: 'Pair' }).click();
+  await expect(page).toHaveURL(/\/agents\/host\?pair#devices$/);
+  await expect(page.getByRole('dialog', { name: 'Pair the T3 app' })).toBeVisible();
 });
 
 test('restart agent asks first (intercepted) @one-theme', async ({ page }) => {

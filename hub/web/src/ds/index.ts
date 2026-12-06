@@ -55,6 +55,7 @@ export { BodyField, FieldRow, TextField, TitleField } from './fields';
 export { FormSheet } from './FormSheet';
 export { Hidden, Inline, Kbd, Mono, SectionHeader, Stack, Text } from './layout';
 export { LiveCard, LivePin } from './LiveCard';
+export { HostCard } from './HostCard';
 export { AgentHues, AgentMark, AppTile, BrandTile, GlyphTile, PersonMark } from './marks';
 export { SaveBar } from './SaveBar';
 export { Screen, StatusSep, type BarConfig } from './Screen';

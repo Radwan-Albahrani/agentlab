@@ -59,6 +59,8 @@ export function useScreenMenu() {
 const styles = stylex.create({
   screen: { display: 'grid', alignContent: 'start', gap: { default: 26, [media.desktop]: space.huge }, minWidth: 0 },
   head: { display: 'grid', gap: space.sm, minWidth: 0 },
+  // whose page it is, above its title, as a contact's picture sits above their name
+  mark: { display: 'flex', marginBottom: space.xs },
   status: {
     display: 'flex',
     alignItems: 'center',
@@ -90,8 +92,9 @@ export function Screen({
   back,
   actions,
   menu = NO_MENU,
+  mark,
   children,
-}: BarConfig & { status?: ReactNode; children: ReactNode }) {
+}: BarConfig & { status?: ReactNode; mark?: ReactNode; children: ReactNode }) {
   const slot = useContext(BarContext);
   const own = useRef<HTMLHeadingElement>(null);
   const set = slot?.set;
@@ -121,6 +124,7 @@ export function Screen({
   return (
     <article aria-labelledby="screen-title" {...stylex.props(styles.screen)}>
       <header {...stylex.props(styles.head)}>
+        {mark && <div {...stylex.props(styles.mark)}>{mark}</div>}
         <LargeTitle ref={slot?.largeTitle ?? own} id="screen-title">
           {title}
         </LargeTitle>

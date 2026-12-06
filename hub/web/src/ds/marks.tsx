@@ -32,6 +32,8 @@ const styles = stylex.create({
   round: { borderRadius: 999 },
   photo: { objectFit: 'cover' },
   hue: (color: string) => ({ backgroundColor: color }),
+  // the host agent: the page's own colours swapped, so it never reads as one of the people's hues
+  host: { backgroundColor: colors.fg, color: colors.bg },
   appGlyph: { width: '1.15em', height: '1.15em' },
 });
 
@@ -51,18 +53,26 @@ const initial = (name: string) => (name.trim()[0] ?? '?').toUpperCase();
 /** The hues owners chose for their agents (the hub's nav), for every AgentMark under it. */
 export const AgentHues = createContext<Record<string, string> | undefined>(undefined);
 
-/** An agent: a rounded square in its hue with its initial. */
+/** An agent: a rounded square in its hue with its initial; the host agent a shield on the inverted page colours. */
 export function AgentMark({
   name,
+  host,
   hues,
   size: shape = 'regular',
 }: {
   name: string;
+  host?: boolean;
   hues?: Record<string, string>;
   size?: 'tiny' | 'small' | 'regular' | 'large';
 }) {
   const chosen = useContext(AgentHues);
   const box = shape === 'tiny' ? styles.tiny : shape === 'small' ? styles.small : shape === 'large' ? styles.large : styles.agent;
+  if (host)
+    return (
+      <span aria-hidden data-mark="host" {...stylex.props(styles.mark, box, styles.host)}>
+        <Icon name="shield" />
+      </span>
+    );
   return (
     <span aria-hidden {...stylex.props(styles.mark, box, styles.hue(agentHue(name, hues ?? chosen)))}>
       {initial(name)}

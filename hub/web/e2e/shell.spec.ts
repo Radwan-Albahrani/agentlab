@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { guard, openSearch, settled, shots } from './support';
+import { guard, openSearch, settled, shots, withHostAgent } from './support';
 
 // The shell around every screen: installing, live updates and new builds, search, the phone's tab bar, the theme,
 // losing the hub, and taps while a sheet or a question closes.
@@ -143,6 +143,25 @@ test('search: Ctrl+K finds a page by a few letters and Enter goes there @one-the
   await openSearch(page);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('search: the host agent sits with the machine, never among the agents, nothing to restart (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  await guard(page);
+  await withHostAgent(page);
+  await page.goto('/');
+  await settled(page);
+  const field = await openSearch(page);
+  await field.fill('host');
+  const palette = page.getByRole('dialog');
+  await expect(palette.getByRole('group', { name: 'Machine' }).getByRole('option', { name: /^Open host agent/ })).toBeVisible();
+  await expect(palette.getByRole('group', { name: 'Agents' }).getByRole('option', { name: /host/i })).toHaveCount(0);
+  await expect(palette.getByRole('option', { name: /^Restart host/i })).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_search_host.png` });
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/agents\/host$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Host agent');
 });
 
 test('search finds cases and people on the hub, and runs a decision (intercepted) @one-theme', async ({ page }) => {

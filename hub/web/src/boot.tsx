@@ -1,6 +1,7 @@
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ApiProvider } from './api/provider';
 import { BrowserRouter } from 'react-router';
 import { applyScheme } from './ds/mode';
 import { applyHubTheme } from './ds/theme';
@@ -20,11 +21,11 @@ export function boot(root: HTMLElement, queryClient: QueryClient) {
   paintBars();
   createRoot(root).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
+      <ApiProvider client={queryClient}>
         <BrowserRouter>
           <Shell />
         </BrowserRouter>
-      </QueryClientProvider>
+      </ApiProvider>
     </StrictMode>,
   );
 }

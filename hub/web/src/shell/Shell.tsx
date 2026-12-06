@@ -274,7 +274,7 @@ export function Shell() {
                 <Edges />
                 {pinned && (
                   <LivePin
-                    live={{ ...pinned, mark: <AgentMark name={pinned.agent} size="small" /> }}
+                    live={{ ...pinned, mark: <AgentMark name={pinned.agent} host={pinned.host} size="small" /> }}
                     more={live.length - 1}
                     away={away}
                   />

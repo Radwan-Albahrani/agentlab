@@ -55,10 +55,11 @@ export function devicesLine(list: Device[] | undefined): string {
 }
 
 /** The T3 app on your phone or computer, and the browsers signed in to this agent's chat. */
-export function Devices({ agent }: { agent: string }) {
+export function Devices({ agent, named = agent, pairing = false }: { agent: string; named?: string; pairing?: boolean }) {
   const act = useAct();
   const devices = useDevices(agent).data?.devices;
-  const [naming, setNaming] = useState(false);
+  // opened from Pair: its naming sheet is up at once
+  const [naming, setNaming] = useState(pairing);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<PairLink | null>(null);
@@ -133,7 +134,7 @@ export function Devices({ agent }: { agent: string }) {
                             { id: d.id },
                             {
                               confirm: {
-                                title: `Sign ${d.label || 'this device'} out of ${agent}’s chat?`,
+                                title: `Sign ${d.label || 'this device'} out of ${named}’s chat?`,
                                 confirm: 'Sign out',
                                 danger: true,
                               },

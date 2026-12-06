@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { useRestart, useSearch, type Decisions } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
 import { useScheme } from '../ds/mode';
-import { ConfirmDialog, CommandPalette, Icon, Kbd, PaletteGroup, PaletteItem, say, sayError } from '../ds';
+import { AgentMark, ConfirmDialog, CommandPalette, Icon, Kbd, PaletteGroup, PaletteItem, say, sayError } from '../ds';
 import { agentContainer, inHub, MACHINE, PLACES } from './places';
 
 /**
@@ -43,6 +43,9 @@ export function Palette({
     (need.decisions ?? []).filter((d) => d.state === 'waiting').map((d) => ({ companion: need.companion?.name ?? '', d })),
   );
   const issueTitle = query.replace(/^new issue:?\s*/i, '').trim();
+  // the host agent sits with the machine, never among the people's agents, and has no container to restart
+  const host = nav?.agents.find((a) => a.host);
+  const people = (nav?.agents ?? []).filter((a) => !a.host);
 
   return (
     <>
@@ -104,14 +107,28 @@ export function Palette({
             ])}
           </PaletteGroup>
         )}
+        {host && (
+          <PaletteGroup label="Machine">
+            <PaletteItem
+              value="open host agent"
+              title="Open host agent"
+              hint={host.state}
+              keywords={['host', 'machine', 'root', host.name]}
+              icon={<AgentMark name={host.name} host size="tiny" />}
+              onSelect={() => {
+                go(`/agents/${host.name}`);
+              }}
+            />
+          </PaletteGroup>
+        )}
         <PaletteGroup label="Agents">
-          {(nav?.agents ?? []).flatMap((a) => [
+          {people.flatMap((a) => [
             <PaletteItem
               key={`open ${a.name}`}
               value={`open ${a.name}`}
               title={`Open ${a.name}`}
               hint={a.state}
-              icon={<Icon name="bot" />}
+              icon={<AgentMark name={a.name} hues={nav?.colors} size="tiny" />}
               onSelect={() => {
                 go(`/agents/${a.name}`);
               }}
