@@ -12,10 +12,19 @@ export const NO_DEVICE = 'No such device.';
 
 type Paired = z.infer<typeof accounts.pair.output>;
 
+// The T3 app calls a route Tailscale only by a *.ts.net name; a 100.64/10 address reads as VPN, a bare name as LAN.
+function tailnetName(ctx: Ctx, name: string): string {
+  const domain = ctx.env.domain.toLowerCase();
+  if (ctx.env.authMode !== 'tailscale' || !domain.endsWith('.ts.net')) return name;
+  const octets = name.split('.').map(Number);
+  const cgnat = octets.length === 4 && octets[0] === 100 && (octets[1] ?? 0) >= 64 && (octets[1] ?? 0) <= 127;
+  return cgnat || name === domain.split('.')[0] ? domain : name;
+}
+
 // http://host:port when T3 is published on a port and `host` is a plain host name, else ''.
 function publishedBase(ctx: Ctx, host: string): string {
   const port = published(ctx.env, 't3');
-  const name = host.trim().toLowerCase();
+  const name = tailnetName(ctx, host.trim().toLowerCase());
   const ok = Boolean(port) && name.length > 0 && name.length <= 253 && /^[a-z0-9][a-z0-9.-]*$/.test(name);
   return ok ? `http://${name}:${port}` : '';
 }
