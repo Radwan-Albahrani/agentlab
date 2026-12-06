@@ -5,12 +5,15 @@ import type { Device, Nudge, NudgeState, PairLink } from '../api/types';
 import { ago, clock, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {
+  Button,
   EmptyState,
   FormSheet,
   GlyphTile,
   Group,
   Icon,
+  LongValue,
   PageSheet,
+  Split,
   page,
   press,
   Qr,
@@ -209,33 +212,41 @@ function PairCode({ link: l, onClose }: { link: Extract<PairLink, { available: t
       }}
       title="Pairing code"
     >
-      <Inline justify="center">
-        <Qr text={l.url} size={200} label="Pairing code for the T3 app" />
-      </Inline>
-      <Group footer="Works once. Anyone with it can open this agent’s chat until it is used or expires.">
-        <Row
-          icon={<GlyphTile icon="person" />}
-          title="On a phone"
-          detail="In T3, Settings → Environments → Add, then scan"
-          wrap
-        />
-        <Row
-          icon={<GlyphTile icon="globe" />}
-          title="On a computer"
-          detail="Settings → Connections → Add environment, then paste"
-          wrap
-        />
-        <Row
-          icon={<GlyphTile icon="link" />}
-          title="Copy the link"
-          variant="action"
-          render={press(() => void copyText(l.url, 'Link copied'))}
-        />
-        <Row
-          icon={<GlyphTile icon="clock" tone={left > 0 ? 'warn' : 'bad'} />}
-          title={left > 0 ? `Expires in ${left < 60 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`}` : 'Expired'}
-        />
-      </Group>
+      <Split
+        start={
+          <Inline justify="center">
+            <Qr text={l.url} size={200} label="Pairing code for the T3 app" />
+          </Inline>
+        }
+      >
+        <Group footer="Works once. Anyone with it can open this agent’s chat until it is used or expires.">
+          <Row
+            icon={<GlyphTile icon="person" />}
+            title="On a phone"
+            detail="In T3, Settings → Environments → Add, then scan"
+            wrap
+          />
+          <Row
+            icon={<GlyphTile icon="globe" />}
+            title="On a computer"
+            detail="Settings → Connections → Add environment, then paste"
+            wrap
+          />
+          <Row
+            icon={<GlyphTile icon="link" />}
+            title={<LongValue value={l.url} />}
+            trailing={
+              <Button variant="tinted" size="sm" onClick={() => void copyText(l.url, 'Link copied')}>
+                Copy the link
+              </Button>
+            }
+          />
+          <Row
+            icon={<GlyphTile icon="clock" tone={left > 0 ? 'warn' : 'bad'} />}
+            title={left > 0 ? `Expires in ${left < 60 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`}` : 'Expired'}
+          />
+        </Group>
+      </Split>
     </PageSheet>
   );
 }
