@@ -66,8 +66,8 @@ const LEADING_REF = /^\s*(?:<?https?:\/\/\S*github\.com\/\S+\/pull\/\d+\S*|[\w./
 // A PR or stack link as readable() leaves it, with or without its scheme:
 // "github.com/o/r/pull/1 (https://github.com/o/r/pull/1)".
 const LINK_TEXT = /\(?<?(?:https?:\/\/)?(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|stacks?)\/\d+[^\s)>]*>?\)?/g;
-// The footer Slack adds to a message sent through an AI app: "*Sent using* @Claude".
-const FOOTER = /[*_]*Sent using[*_]*\s+(?:<@\w+>|@[\w.-]+)/gi;
+// The footer Slack adds to a message sent through an AI app: "*Sent using* @Claude", or the app's name ("Claude Code MCP").
+const FOOTER = /[*_]*Sent using[*_]*\s+(?:<@\w+>|@[\w.-]+|[A-Z][\w.-]*(?:[ \t]+[A-Z][\w.-]*)*)/g;
 const WORDS = /[a-z]{3,}/i;
 
 type AskKind = 'review' | 'task';
