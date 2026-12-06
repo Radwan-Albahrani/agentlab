@@ -11,6 +11,7 @@ import type { StackKind } from './coolify.ts';
 import * as deploy from './deploy.ts';
 import * as deps from './deps.ts';
 import * as health from './health.ts';
+import * as hostagent from './hostagent.ts';
 import * as images from './images.ts';
 import * as install from './install.ts';
 import * as lock from './lock.ts';
@@ -21,6 +22,9 @@ import * as privileges from './privileges.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safe from './safeupdate.ts';
+import { hubUrls } from '@agentlab/cluster';
+import type { NextStep, Tone } from './look.ts';
+import { progress, Steps } from './steps.ts';
 import type * as template from './template.ts';
 import {
   CHECKOUT,
@@ -31,12 +35,14 @@ import {
   LAUNCHER,
   loadObject,
   needRoot,
+  OUT,
   Plan,
   run,
   say,
   type Sleep,
   stamp,
   warn,
+  writeAtomic,
   writeJson,
 } from './util.ts';
 
@@ -76,6 +82,7 @@ export interface UpdateRecord {
   steps?: safe.Step[];
   release?: string; // the release it ran, by name
   rolled_back_to?: string;
+  next?: NextStep[]; // what is left to do (nextSteps), for --json; not kept in update.json
 }
 
 // Where each pending agent ended up: updated (idle, or restarted anyway), deferred, and the chats cut off.
@@ -215,6 +222,7 @@ export async function waitForAgents(
       }
     }
     if (!pending().length || now() >= deadline) break;
+    progress({ done: went.length, total: agents.length, item: `${pending()[0]?.id ?? ''} busy` });
     say(
       `  waiting for ${pending()
         .map((a) => a.id)
@@ -244,17 +252,19 @@ export async function waitForAgents(
   };
 }
 
-// What the next release would take from the accepted dependency upgrades, onto the checkout's HEAD as it is (no
-// fetch): read only, for `agentctl update --dry-run`.
-export function preview(cfg: Cluster): { deps: string[]; guard: string[] } {
+// What the next release would change of this install's dependency versions, onto the checkout's HEAD as it is (no
+// fetch): read only, for `agentctl update --dry-run`. `before`: the release the install runs now.
+export function preview(
+  cfg: Cluster,
+  before: string = join(safe.releases.dir, 'current'),
+): { deps: string[]; guard: string[] } {
   const dir = join(deps.dir(cfg), 'overlay');
-  const got = overlay.read(dir);
   const show = (rel: string): string | undefined => {
     const p = Bun.spawnSync(['git', '-C', CHECKOUT, 'show', `HEAD:${rel}`], { stdout: 'pipe', stderr: 'ignore' });
     return p.success ? p.stdout.toString() : undefined;
   };
-  let lines = got ? overlay.plan(got, show, dir) : ['deps: no accepted upgrades'];
-  if (!lines.length) lines = ['deps: the accepted upgrades change nothing'];
+  let lines = overlay.plan(show, dir, isFile(join(before, 'versions.json')) ? overlay.reader(before) : null).lines;
+  if (!lines.length) lines = ["deps: none change: this install's versions stay as they are"];
   say(`  dry run: the release for ${head()} would take (nothing pulled, built or deployed)`);
   for (const l of lines) say(`  ${l}`);
   const guard = guardPreview();
@@ -314,7 +324,95 @@ export interface UpdateOptions {
   argv?: string[];
   resumeNow?: boolean;
   force?: boolean; // deploy even while heavy work runs
+  verbose?: boolean; // every detail, as before; else a line per step (steps.ts)
   sleep?: Sleep;
+}
+
+// When the update began, carried over the re-run on the pulled code so the summary times all of it.
+const STARTED_ENV = 'AGENTLAB_UPDATE_STARTED';
+
+export const logPath = (cfg: Cluster): string => join(cfg.data, 'state', 'update.log');
+
+// The pulled code takes over: the steps so far stay on screen, the new process carries on under them.
+function handOver(argv: string[], checked = true): never {
+  process.env[STARTED_ENV] ??= String(clock.now());
+  return rerun(argv, checked);
+}
+
+// "3 merged, 1 asked to merge" for the companions whose template changed; '' when every one is up to date.
+export function templatesLine(results: Record<string, template.Result>): string {
+  const counts = new Map<string, number>();
+  for (const r of Object.values(results)) {
+    const what = r.asked_agent ? 'agent asked' : r.result;
+    if (what !== 'up-to-date') counts.set(what, (counts.get(what) ?? 0) + 1);
+  }
+  return [...counts].map(([what, n]) => `${n} ${what}`).join(', ');
+}
+
+// What the agents ended at: "4/4 healthy", "3/4 healthy, 1 waits (busy)".
+export function agentsLine(cfg: Cluster, waited: Waited): string {
+  const healthy = cfg.agents.filter((a) => health.state(cfg, a)[0] === 'healthy').length;
+  const busy = waited.deferred.length ? `, ${waited.deferred.length} waits (busy)` : '';
+  return `${healthy}/${cfg.agents.length} healthy${busy}`;
+}
+
+// The closing line: how long it took, whether anything rolled out, and whether a failure would have been rolled back.
+export function summaryLine(seconds: number, rolledOut: boolean, armed: boolean): string {
+  const took = seconds < 90 ? `${Math.round(seconds)}s` : `${Math.round(seconds / 60)} min`;
+  return [
+    rolledOut ? `rolled out in ${took}` : `nothing changed, checked in ${took}`,
+    ...(armed ? ['rollback armed'] : []),
+  ].join(' · ');
+}
+
+// What is left for someone to do after this update, each with the command or link that does it; none when all is well.
+export function nextSteps(cfg: Cluster, r: UpdateRecord): NextStep[] {
+  const hub = hubUrls(cfg).url;
+  const out: NextStep[] = [];
+  for (const [name, t] of Object.entries(r.companion_templates ?? {})) {
+    if (!t.asked_agent) continue;
+    const agent = cfg.companions.find((c) => c.name === name)?.agent ?? 'its agent';
+    const what = t.result === 'conflict' ? 'merge its new template' : 'port its Python changes';
+    out.push({ what: `${agent} was asked to ${what} for ${name}: check it went in`, run: `${hub}/companions/${name}` });
+  }
+  const busy = r.agents_deferred ?? [];
+  if (busy.length) {
+    out.push({
+      what: `${busy.join(', ')} still busy: the update waits for the next run, or restart now (T3 resumes the turn)`,
+      run: 'agentctl update --resume',
+    });
+  }
+  if (r.result === 'held') {
+    out.push({
+      what: `release ${r.release ?? ''} is held after a rollback: deploy it anyway`,
+      run: 'agentctl update --force',
+    });
+  }
+  if (r.result === 'postponed')
+    out.push({ what: 'heavy work is running: update anyway', run: 'agentctl update --force' });
+  for (const c of r.conversions ?? []) {
+    if (!c.started) out.push({ what: `the ${c.disk} disk conversion did not start`, run: 'agentctl status' });
+  }
+  if (cfg.host_agent.enabled && r.result !== 'held' && r.result !== 'postponed') {
+    const home = cfg.host_agent.home;
+    const missing = Object.entries(hostagent.signedIn(home))
+      .filter(([name, ok]) => !ok && !(name === 'codex' && hostagent.codexOff(home)))
+      .map(([name]) => name);
+    if (missing.length) {
+      out.push({
+        what: `the host agent is not signed in to ${missing.join(', ')}: sign in on its Sign-ins page`,
+        run: hub,
+      });
+    }
+  }
+  const held = deps.read(cfg).held;
+  if (held.length) {
+    out.push({
+      what: `${held.length} dependency upgrade${held.length === 1 ? '' : 's'} held back by a failing check`,
+      run: 'agentctl doctor',
+    });
+  }
+  return out;
 }
 
 // The update's machine, its state and steps written into update.json as it moves.
@@ -330,33 +428,72 @@ function ended(p: safe.Progress): Pick<UpdateRecord, 'state' | 'steps' | 'releas
 
 export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOptions = {}): Promise<UpdateRecord> {
   needRoot('agentctl update');
+  const steps = new Steps(!opts.verbose);
+  if (!process.env[STARTED_ENV]) steps.title(`agentctl ${(opts.argv ?? ['update']).join(' ')}`); // not again after a pull
+  try {
+    return await updateSteps(cfg, configPath, opts, steps);
+  } catch (error) {
+    steps.stop();
+    if (steps.on) {
+      writeAtomic(logPath(cfg), `${OUT.log.join('\n')}\n`);
+      if (steps.failed(error, logPath(cfg))) shown.add(error as object);
+    }
+    throw error;
+  }
+}
+
+// Errors the failure panel already showed in full: the command's own error line leaves them out.
+export const shown = new WeakSet<object>();
+
+async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions, steps: Steps): Promise<UpdateRecord> {
+  const started = Number(process.env[STARTED_ENV]) || clock.now();
   const scheduled = opts.scheduled ?? false;
   const u = cfg.updates;
   const progress = progressOf(cfg, scheduled);
   const plan = new Plan(false);
+  // The summary and what is left to do, with the record it ends on.
+  const close = (summary: string, r: UpdateRecord, tone: Tone = 'ok'): UpdateRecord => {
+    const next = nextSteps(cfg, r);
+    if (steps.on) writeAtomic(logPath(cfg), `${OUT.log.join('\n')}\n`);
+    steps.done(summary, next, tone);
+    return { ...r, next };
+  };
+  const pulled = (argv: string[], checked = true): never => {
+    steps.stop();
+    return handOver(argv, checked);
+  };
   let frm: string;
   let previous: Record<string, string> | null = null;
+  let built: string[] = [];
   try {
     const held = process.env['AGENTLAB_HELD'];
     if (held && !opts.force) {
       // the launcher judged the checkout as it was: a newer commit on the branch is a new release, so pull first
-      const [before, after] = pull(u.branch);
+      const [before, after] = await steps.run(
+        'pull code',
+        () => pull(u.branch),
+        ([b, a]) => (b === a ? `${a} current` : `${b} → ${a}`),
+      );
       if (before !== after) {
         say(`  agentlab ${before} -> ${after}: release ${held} stays held; continuing with the new code`);
         delete process.env['AGENTLAB_HELD'];
         process.env['AGENTLAB_UPDATE_FROM'] = before;
         process.env['AGENTLAB_RELEASE_FROM'] = safe.currentRelease();
-        rerun(opts.argv ?? [], false);
+        pulled(opts.argv ?? [], false);
       }
       progress.send({ type: 'held' }, held);
-      say(
-        `  release ${held} was rolled back after it came up unhealthy: it waits for a newer commit or dependency change`,
-      );
-      return record(cfg, { scheduled, result: 'held', commit: safeHead(), ...ended(progress) });
+      const why = `release ${held} was rolled back after it came up unhealthy: it waits for a newer commit or dependency change`;
+      say(`  ${why}`);
+      steps.mark('release', 'held', false);
+      return close(why, record(cfg, { scheduled, result: 'held', commit: safeHead(), ...ended(progress) }), 'warn');
     }
     if (opts.pulled) progress.send({ type: 'clear' }, 'checked before the pull');
     else {
-      const state = await safe.guard(progress, { scheduled, force: opts.force ?? false, sleep: opts.sleep });
+      const state = await steps.run(
+        'heavy work',
+        () => safe.guard(progress, { scheduled, force: opts.force ?? false, sleep: opts.sleep }),
+        (s) => (s !== 'deploying' ? 'still running' : opts.force ? 'not checked (--force)' : 'none'),
+      );
       if (state !== 'deploying') {
         const why = progress.steps.at(-1)?.why ?? '';
         const out = record(cfg, { scheduled, result: 'postponed', error: why, commit: safeHead(), ...ended(progress) });
@@ -365,24 +502,49 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
             `heavy work is running (${why}): nothing was updated; try again later, or agentctl update --force`,
           );
         }
-        say(`  heavy work still running after ${g(safe.HEAVY_WAIT_S / 3600)} h: the update waits for its next run`);
-        return out;
+        const later = `heavy work still running after ${g(safe.HEAVY_WAIT_S / 3600)} h: the update waits for its next run`;
+        say(`  ${later}`);
+        return close(later, out, 'warn');
       }
-      const [before, after] = pull(u.branch);
+      const [before, after] = await steps.run(
+        'pull code',
+        () => pull(u.branch),
+        ([b, a]) => (b === a ? `${a} current` : `${b} → ${a}`),
+      );
       if (before !== after) {
         say(`  agentlab ${before} -> ${after}; continuing with the new code`);
         process.env['AGENTLAB_UPDATE_FROM'] = before;
         process.env['AGENTLAB_RELEASE_FROM'] = safe.currentRelease(); // where a failed deploy can go back to
-        rerun(opts.argv ?? []);
+        pulled(opts.argv ?? []);
       }
       say(`  agentlab ${after} is current`);
     }
     frm = process.env['AGENTLAB_UPDATE_FROM'] || head();
-    await install.basePackages(plan); // first: a failing image build leaves apply out
-    pins.pruneRolledBack(cfg);
-    previous = images.keepPrevious(cfg); // the agent image a rollback goes back to
-    if (images.local(cfg)) await rollout.build(cfg, plan, previous);
-    else await images.pull(cfg, plan);
+    if (images.local(cfg)) {
+      const needed = images.needed(cfg).length;
+      built = await steps.run(
+        'build images',
+        async () => {
+          await install.basePackages(plan); // first: a failing image build leaves apply out
+          pins.pruneRolledBack(cfg);
+          // the agent image a rollback goes back to, kept only when a new one is about to replace it
+          if (images.stale(cfg).includes('agent')) previous = images.keepPrevious(cfg);
+          return await rollout.build(cfg, plan, previous);
+        },
+        (b) => (b.length ? `${b.length}/${needed} built` : `${needed}/${needed} current`),
+      );
+    } else {
+      const names = images.needed(cfg);
+      await steps.run(
+        'pull images',
+        async () => {
+          await install.basePackages(plan);
+          pins.pruneRolledBack(cfg);
+          await images.pull(cfg, plan);
+        },
+        () => `${names.length}/${names.length}`,
+      );
+    }
   } catch (error) {
     if (error instanceof Failed && progress.state !== 'refused') {
       record(cfg, { scheduled, result: 'failed', error: error.message, commit: safeHead(), ...ended(progress) });
@@ -391,13 +553,39 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
   }
   let applied: apply.Applied;
   let waited: Waited;
+  const armed = safe.rollbackTarget() !== null;
   try {
-    applied = await apply.apply(cfg, configPath);
+    applied = await steps.run(
+      'apply',
+      () => apply.apply(cfg, configPath),
+      (a) => {
+        const n = deploy.DEPLOYED.size;
+        const files = a.changed_files.length ? `, ${a.changed_files.length} files changed` : '';
+        return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}`;
+      },
+    );
+    const templates = templatesLine(applied.companion_templates);
+    const notes = Object.entries(applied.companion_templates)
+      .filter(([, r]) => r.asked_agent || r.result === 'conflict')
+      .map(([name, r]) => `${name}: template ${r.result}${r.detail ? `: ${r.detail}` : ''}`);
+    if (cfg.companions.length) steps.mark('companion templates', templates || 'up to date', true, notes);
     const [waitHours, onBusy]: [number, OnBusy] = opts.resumeNow ? [0, 'resume'] : [u.wait_hours, u.on_busy];
-    waited = await waitForAgents(cfg, plan, waitHours, onBusy, opts.sleep);
-    if (waited.updated.length) await health.waitReady(cfg);
+    waited = await steps.run(
+      'agents',
+      async () => {
+        const w = await waitForAgents(cfg, plan, waitHours, onBusy, opts.sleep);
+        if (w.updated.length) await health.waitReady(cfg);
+        return w;
+      },
+      (w) => agentsLine(cfg, w),
+    );
+    for (const id of waited.deferred) steps.note(`${id} is busy (a T3 turn runs): its update waits for the next run`);
     progress.send({ type: 'deployed' });
-    const down = await safe.servicesDown(cfg, opts.sleep);
+    const down = await steps.run(
+      'services',
+      () => safe.servicesDown(cfg, opts.sleep),
+      (d) => (d ? 'unhealthy' : 'healthy'),
+    );
     if (down) throw new Failed(`came up unhealthy: ${down}`);
     progress.send({ type: 'healthy' });
     safe.markGood();
@@ -409,7 +597,10 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
   const error = stuck.map((c) => `the ${c.disk} disk conversion did not start: ${c.why}`).join('; ');
   if (error) warn(error);
   await depsAgain(cfg);
-  return record(cfg, {
+  const dependencies = deps.read(cfg);
+  steps.mark('dependencies', deps.line(dependencies), !dependencies.held.length);
+  const rolledOut = built.length > 0 || deploy.DEPLOYED.size > 0 || waited.updated.length > 0;
+  const out = record(cfg, {
     scheduled,
     result,
     error,
@@ -422,6 +613,7 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
     companion_templates: applied.companion_templates,
     ...ended(progress),
   });
+  return close(summaryLine(clock.now() - started, rolledOut, armed && rolledOut), out);
 }
 
 // A deploy that failed or came up unhealthy: the agent image back to the one before when it changed, then the last good

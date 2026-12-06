@@ -46,6 +46,8 @@ class World implements Chats {
   stopIgnored = false; // T3 takes a stop, but the chat's run goes on
   bot = false;
   paused: number | undefined;
+  ahead: number | undefined; // steps ahead of a new one while every slot is busy
+  woken: string[] = []; // runs whose waiting steps were told to go now
   repos: WorkspaceRepo[] = [{ folder: 'app', github: 'acme/app' }]; // the workspace's
   files: Record<string, string[]> = {};
   asked: string[] = []; // what the model was asked
@@ -76,6 +78,12 @@ class World implements Chats {
         this.armed.push({ jobId, data, delayMs });
         return Promise.resolve();
       },
+      wake: (runId) => {
+        const waiting = this.queue.some((q) => q.data.runId === runId);
+        if (waiting) this.woken.push(runId);
+        return Promise.resolve(waiting);
+      },
+      line: () => Promise.resolve(this.ahead),
       report: (runId, stage, report) => {
         this.reports.push({ runId, stage, report });
         return Promise.resolve();
@@ -635,11 +643,51 @@ describe('the card pipeline', () => {
     expect(w.queue).toHaveLength(0);
   });
 
-  test('a re-sent dispatch of a run that goes on is a no-op', async () => {
+  test('a re-sent dispatch of a queued run wakes its one step', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
     await pipeline.startRun(w.deps, dispatch());
     expect(w.queue).toHaveLength(1);
+    expect(w.woken).toEqual(['run1']);
+  });
+
+  test('a re-sent dispatch of a run that is past queued is a no-op', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    const reports = w.reports.length;
+    await pipeline.startRun(w.deps, dispatch());
+    expect([w.queue.length, w.reports.length, w.woken]).toEqual([0, reports, []]);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+  });
+
+  test('a queued run whose step went missing gets it back when Docket calls again, and starts', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    w.queue.length = 0; // its queue lost the plan step
+    await pipeline.startRun(w.deps, dispatch());
+    expect(w.queue.map((q) => q.data.step)).toEqual(['plan']);
+    expect(w.reports.at(-1)).toMatchObject({ stage: 'queued', report: { detail: 'attempt 1' } });
+    expect(w.reports.at(-1)?.report.wait).toBeUndefined();
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+  });
+
+  test('a run queued while every slot is busy says how many wait before it', async () => {
+    const w = world();
+    w.ahead = 2;
+    await pipeline.startRun(w.deps, dispatch());
+    expect(w.reports.map((r) => r.report.wait)).toEqual([undefined, { why: 'slot', until: 0, ahead: 2 }]);
   });
 
   test('a step picked up again after a crash follows its chat instead of starting another', async () => {
@@ -682,6 +730,19 @@ describe('the card pipeline', () => {
     expect(text).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
   });
 
+  test('runs at once on one repository each work in a worktree and a branch of their own', () => {
+    const w = world();
+    const facts = { ...pipeline.freshFacts(), project: 'app' };
+    const one = dispatch();
+    const two = dispatch({ runId: 'run2', issue: { ...one.issue, identifier: 'AGE-2' } }); // the same title
+    const tree = (text: string) => /worktree add (\S+) -b (\S+)`/.exec(text)?.slice(1);
+    const a = tree(pipeline.workPrompt(w.deps, 'run1', one, facts));
+    const b = tree(pipeline.workPrompt(w.deps, 'run2', two, facts));
+    expect(a).toEqual([`${w.ctx.env.workspace}/worktrees/app/AGE-1`, 'docket/age-1-fix-login']);
+    expect(b).toEqual([`${w.ctx.env.workspace}/worktrees/app/AGE-2`, 'docket/age-2-fix-login']);
+    expect(pipeline.folder(w.deps, 'run1')).not.toBe(pipeline.folder(w.deps, 'run2'));
+  });
+
   test('a run that fails stops a chat of it still going', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
@@ -709,6 +770,33 @@ describe('the card pipeline', () => {
       () => w.started.length,
       (n) => n === 1,
     );
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+  });
+
+  test('a queued run held by the usage limit tells Docket until when, once for each reset', async () => {
+    const w = world();
+    const reset = Math.floor(w.ctx.now()) + 3600;
+    w.paused = reset;
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await Bun.sleep(30); // it looks again each pollMs outside a worker: the same reset is told once
+    const usage = { why: 'usage' as const, until: reset * 1000, ahead: 0 };
+    expect(w.reports.filter((r) => r.report.wait)).toEqual([
+      { runId: 'run1', stage: 'queued', report: { detail: 'attempt 1', wait: usage } },
+    ]);
+    w.paused = reset + 60; // the pool says a later reset
+    await until(
+      () => w.reports.filter((r) => r.report.wait).length,
+      (n) => n === 2,
+    );
+    expect(w.reports.at(-1)?.report.wait).toEqual({ ...usage, until: (reset + 60) * 1000 });
+    w.paused = undefined;
+    await until(
+      () => w.stage(),
+      (s) => s === 'planning',
+    );
+    expect(w.reports.at(-1)?.report.wait).toBeUndefined(); // planning: Docket drops the wait
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await step;
   });
@@ -907,9 +995,9 @@ describe('with a companion', () => {
 // The owner's workspace as the problem showed it: four repositories and a board that names none.
 const FOUR: WorkspaceRepo[] = [
   { folder: 'companions', github: '' },
-  { folder: 'kaset-app', github: 'acme/kaset' },
-  { folder: 'netzero-platform', github: 'netzerosa/platform' },
-  { folder: 'raqeeb', github: 'acme/raqeeb' },
+  { folder: 'shop-app', github: 'example/shop' },
+  { folder: 'acme-app', github: 'example/app' },
+  { folder: 'tracker', github: 'example/tracker' },
 ];
 
 function four(): World {
@@ -917,9 +1005,9 @@ function four(): World {
   w.repos = FOUR;
   w.files = {
     companions: ['README.md', 'leafy/prompt.md'],
-    'kaset-app': ['README.md', 'src/app.tsx', 'src/table.tsx'],
-    'netzero-platform': ['README.md', 'apps/web/src/account-manager/account-managers.tsx', 'apps/web/src/table.tsx'],
-    raqeeb: ['README.md', 'lib/main.dart'],
+    'shop-app': ['README.md', 'src/app.tsx', 'src/table.tsx'],
+    'acme-app': ['README.md', 'apps/web/src/account-manager/account-managers.tsx', 'apps/web/src/table.tsx'],
+    tracker: ['README.md', 'lib/main.dart'],
   };
   return w;
 }
@@ -1158,75 +1246,78 @@ describe('the repository a run works in', () => {
 
   test('the setting names it by folder, path or GitHub owner/name; one not in the workspace fails the run', async () => {
     for (const [repo, folder] of [
-      ['raqeeb', 'raqeeb'],
-      ['/workspace/netzero-platform', 'netzero-platform'],
-      ['netzerosa/platform', 'netzero-platform'],
-      ['https://github.com/acme/kaset', 'kaset-app'],
+      ['tracker', 'tracker'],
+      ['/workspace/acme-app', 'acme-app'],
+      ['example/app', 'acme-app'],
+      ['https://github.com/example/shop', 'shop-app'],
     ]) {
       expect(await picked(four(), dispatch({}, { repo }))).toEqual({ project: folder ?? '', picked: '' });
     }
     const w = four();
-    expect(await picked(w, dispatch({}, { repo: 'netzerosa/other' }))).toBe(
-      `The repository set for it, netzerosa/other, is not in ${w.ctx.env.workspace} (there: companions, kaset-app, ` +
-        'netzero-platform, raqeeb). Clone it there or change the setting.',
+    expect(await picked(w, dispatch({}, { repo: 'example/other' }))).toBe(
+      `The repository set for it, example/other, is not in ${w.ctx.env.workspace} (there: companions, shop-app, ` +
+        'acme-app, tracker). Clone it there or change the setting.',
     );
   });
 
   test('a file the issue names that is in one repository', async () => {
     const w = four();
     const d = issue('The table in .../account-manager/account-managers.tsx shows the wrong totals.');
-    const why = 'Picked netzero-platform: the issue names .../account-manager/account-managers.tsx, which is there';
-    expect(await picked(w, d)).toEqual({ project: 'netzero-platform', picked: why });
+    const why = 'Picked acme-app: the issue names .../account-manager/account-managers.tsx, which is there';
+    expect(await picked(w, d)).toEqual({ project: 'acme-app', picked: why });
     expect(w.reports.find((r) => r.stage === 'planning')?.report.picked).toBe(why);
     expect(w.asked).toEqual([]);
   });
 
   test('a GitHub link on the issue (a PR, a branch), or a repository it names in a comment', async () => {
-    const linked = { ...issue('Fix it'), hints: { comments: [], links: ['https://github.com/acme/raqeeb/pull/3'] } };
+    const linked = {
+      ...issue('Fix it'),
+      hints: { comments: [], links: ['https://github.com/example/tracker/pull/3'] },
+    };
     expect(await picked(four(), linked)).toEqual({
-      project: 'raqeeb',
-      picked: 'Picked raqeeb: the issue links github.com/acme/raqeeb',
+      project: 'tracker',
+      picked: 'Picked tracker: the issue links github.com/example/tracker',
     });
-    const said = { ...issue('Fix it'), hints: { comments: ['This one is for kaset-app.'], links: [] } };
+    const said = { ...issue('Fix it'), hints: { comments: ['This one is for shop-app.'], links: [] } };
     expect(await picked(four(), said)).toEqual({
-      project: 'kaset-app',
-      picked: 'Picked kaset-app: the issue names it',
+      project: 'shop-app',
+      picked: 'Picked shop-app: the issue names it',
     });
   });
 
   test('clues that point two ways are no answer: the board’s earlier runs say', async () => {
     const w = four();
-    expect(await picked(w, dispatch({ runId: 'run0' }, { repo: 'raqeeb' }))).toMatchObject({ project: 'raqeeb' });
+    expect(await picked(w, dispatch({ runId: 'run0' }, { repo: 'tracker' }))).toMatchObject({ project: 'tracker' });
     expect(await picked(w, issue('The src/table.tsx and apps/web/src/table.tsx headers'))).toEqual({
-      project: 'raqeeb',
-      picked: "Picked raqeeb: the board's last run worked there",
+      project: 'tracker',
+      picked: "Picked tracker: the board's last run worked there",
     });
   });
 
   test('the board’s name, when nothing else says', async () => {
     const w = four();
-    const d = issue('Make it faster', { board: { id: 'b1', key: 'ENG', name: 'Netzero Tasks' } });
+    const d = issue('Make it faster', { board: { id: 'b1', key: 'ENG', name: 'Acme Tasks' } });
     expect(await picked(w, d)).toEqual({
-      project: 'netzero-platform',
-      picked: "Picked netzero-platform: its name is closest to the board's, Netzero Tasks",
+      project: 'acme-app',
+      picked: "Picked acme-app: its name is closest to the board's, Acme Tasks",
     });
   });
 
   test('last, the model picks one of them; any other answer fails the run, listing them', async () => {
     const w = four();
-    w.answer = '`raqeeb`';
+    w.answer = '`tracker`';
     expect(await picked(w, issue('The prayer times are off by a minute', { labels: ['bug'] }))).toEqual({
-      project: 'raqeeb',
-      picked: "Picked raqeeb: asked the model, which read the issue and each repository's README",
+      project: 'tracker',
+      picked: "Picked tracker: asked the model, which read the issue and each repository's README",
     });
     expect(w.asked[0]).toContain('Title: Fix login\nLabels: bug\n> The prayer times are off by a minute');
-    expect(w.asked[0]).toContain('- raqeeb (github.com/acme/raqeeb)\n  Top level: README.md, lib/main.dart');
+    expect(w.asked[0]).toContain('- tracker (github.com/example/tracker)\n  Top level: README.md, lib/main.dart');
 
     const lost = four();
     lost.answer = 'the-website';
     expect(await picked(lost, issue('Make it faster'))).toBe(
-      `Couldn't tell which repository this is for (in ${lost.ctx.env.workspace}: companions, kaset-app, ` +
-        "netzero-platform, raqeeb). Name a file or the repository in the issue, or set the board's repository.",
+      `Couldn't tell which repository this is for (in ${lost.ctx.env.workspace}: companions, shop-app, ` +
+        "acme-app, tracker). Name a file or the repository in the issue, or set the board's repository.",
     );
     expect(lost.asked).toHaveLength(1);
   });
@@ -1236,8 +1327,8 @@ describe('the repository a run works in', () => {
     expect(await picked(w, issue('Make it faster'))).toContain("Couldn't tell which repository");
     const now = { ...issue('Make it faster'), hints: { comments: ['See lib/main.dart'], links: [] } };
     expect(await picked(w, now)).toEqual({
-      project: 'raqeeb',
-      picked: 'Picked raqeeb: the issue names lib/main.dart, which is there',
+      project: 'tracker',
+      picked: 'Picked tracker: the issue names lib/main.dart, which is there',
     });
   });
 });

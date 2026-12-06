@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { isPhone, menuItem, toast } from './support';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
@@ -26,15 +26,21 @@ function docketOf(base: string): string {
   return url.origin;
 }
 
+async function reset(request: APIRequestContext, empty = false) {
+  const said = await request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/reset`, { data: { empty } });
+  expect(said.ok()).toBe(true);
+}
+
 async function fresh(page: Page, empty = false, mine = false) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const base = test.info().project.use.baseURL ?? '';
-  const reset = await page.request.post(`${docketOf(base)}/test/reset`, { data: { empty } });
-  expect(reset.ok()).toBe(true);
+  await reset(page.request, empty);
   if (!mine) await allIssues(page);
   return errors;
 }
+
+// the worker's other specs read this hub's Docket as seeded (Needs you, the menu): put back what a test changed
+test.afterEach(({ request }) => reset(request));
 
 // A board opens on the person's own issues (Assigned to me); these tests start from All, until a view is picked.
 async function allIssues(page: Pick<Page, 'addInitScript'>) {
@@ -191,6 +197,42 @@ test('decide a plan on its issue; a merge OK can be taken back within its 6 s @o
   await expect(merge().getByRole('button', { name: 'Merge' })).toBeVisible();
 });
 
+test('taking a working issue off your agent asks "Stop the run?": Cancel keeps it, Stop goes ahead @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const noAssignee = async () => {
+    await page
+      .getByRole('dialog', { name: 'Assignee' })
+      .getByRole('button', { name: /^No assignee/ })
+      .click();
+    return page.getByRole('alertdialog', { name: 'Stop the run?' });
+  };
+  // on the issue's page: Cancel keeps the agent on it
+  await open(page, undefined, '/docket/ENG-5');
+  await property(page, 'Assignee').click();
+  const asked = await noAssignee();
+  await expect(asked).toContainText('taking it off stops its run');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toBeHidden();
+  await expect(property(page, 'Assignee')).toContainText('admin');
+  // A on the board, over its card: asks too
+  await open(page, 'List');
+  await page.getByRole('main').getByText('Rate-limit the public API', { exact: true }).hover();
+  await page.keyboard.press('a');
+  await (await noAssignee()).getByRole('button', { name: 'Cancel' }).click();
+  // the picked issues' Assignee: Stop takes the agent off and stops its run
+  await page.getByRole('main').getByRole('checkbox', { name: 'Select “Rate-limit the public API”' }).check();
+  await page.getByRole('main').getByRole('checkbox', { name: 'Select “Dark mode for the settings page”' }).check();
+  await page.getByRole('toolbar', { name: '2 issues' }).getByRole('button', { name: 'Assignee' }).click();
+  const both = await noAssignee();
+  await both.getByRole('button', { name: 'Stop' }).click();
+  await expect(both).toBeHidden();
+  await open(page, undefined, '/docket/ENG-5');
+  await expect(property(page, 'Assignee')).not.toContainText('admin');
+  expect(errors).toEqual([]);
+});
+
 test('a failed call to the agent says why on its issue, and Retry sends it again @one-theme', async ({ page }) => {
   await fresh(page);
   await open(page, undefined, '/docket/ENG-6');
@@ -198,6 +240,33 @@ test('a failed call to the agent says why on its issue, and Retry sends it again
   await expect(main.getByText('Couldn’t start admin’s work: admin isn’t reachable right now')).toBeVisible();
   await main.getByRole('button', { name: 'Retry' }).click();
   await expect(main.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+});
+
+test('a queued run says what holds it; one nothing holds is stuck, in Needs you, and Try again calls its agent @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const queue = async (data: Record<string, unknown>) => {
+    expect((await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/queue`, { data })).ok()).toBe(true);
+  };
+  await queue({ issue: 'ENG-2', wait: { why: 'usage', until: Date.now() + 3 * 3_600_000, ahead: 0 } });
+  await open(page, undefined, '/docket/ENG-2');
+  const main = page.getByRole('main');
+  await expect(main.getByText(/^Waiting for usage · starts /)).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  await queue({ issue: 'ENG-2', wait: { why: 'slot', until: 0, ahead: 2 } });
+  await page.reload();
+  await expect(main.getByText('Waiting for a free slot · 2 runs ahead')).toBeVisible();
+  await queue({ issue: 'ENG-2', ago: 6 * 60_000 }); // its agent said nothing of it for 6 minutes
+  await page.reload();
+  await expect(main.getByText(/^Hasn’t started · queued \d+ min ago$/)).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('main').getByText('1 Docket run hasn’t started')).toBeVisible();
+  await open(page, undefined, '/docket/ENG-2');
+  await main.getByRole('button', { name: 'Try again' }).click();
+  await expect(toast(page, 'Tried again: its agent looks at it now.')).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('select in the list, then change them all from the floating bar @one-theme', async ({ page }) => {
@@ -657,10 +726,71 @@ for (const width of [390, 320])
     expect(errors).toEqual([]);
   });
 
+test('a desktop row hovered keeps its swipe actions out of sight: its own Agent chip and status mark stay in reach @one-theme', async ({
+  page,
+}) => {
+  await fresh(page);
+  // what a point in the middle of an element hits: the element itself, or what lies over it
+  const onTop = (target: ReturnType<Page['locator']>) =>
+    target.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return !!hit && el.contains(hit);
+    });
+  const reached = (row: ReturnType<Page['locator']>) =>
+    row.getByRole('group', { name: 'Actions' }).evaluate((el) => getComputedStyle(el).clipPath === 'none');
+  await open(page, 'To do');
+  // a row that waits on the person: its Answer stays under it
+  const asking = page.getByRole('main').getByRole('list', { name: 'Needs you' }).getByRole('listitem').first();
+  await asking.hover();
+  expect(await reached(asking)).toBe(false);
+  // Backlog holds one open issue not on an agent yet: its row offers the hand-off as a chip
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^Backlog \d/ })
+    .click();
+  const chip = page
+    .getByRole('main')
+    .getByRole('button', { name: /^Hand “/ })
+    .first();
+  const row = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('button', { name: /^Hand “/ }) })
+    .first();
+  await row.hover();
+  expect(await reached(row)).toBe(false);
+  expect(await onTop(chip)).toBe(true);
+  // a chip like the others: a gray fill, no outline of its own
+  const look = await chip.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { fill: s.backgroundColor, border: s.borderTopStyle === 'none' || s.borderTopWidth === '0px' };
+  });
+  expect(look.fill).not.toBe('rgba(0, 0, 0, 0)');
+  expect(look.border).toBe(true);
+
+  await open(page, 'List');
+  const mark = page
+    .getByRole('main')
+    .getByRole('button', { name: /^Status: / })
+    .first();
+  await expect(mark).toBeVisible();
+  const listRow = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('button', { name: /^Status: / }) })
+    .first();
+  await listRow.hover();
+  expect(await reached(listRow)).toBe(false);
+});
+
 test('a phone’s To do: what is yours first, a tap opens an issue @phone', async ({ page }) => {
   await fresh(page, false, true);
   await open(page); // a phone opens on its To do
   await expect(page.getByRole('main').getByRole('region').first()).toHaveAccessibleName('Needs you');
+  // a row's swipe actions wait under it until it is swiped
+  await expect(page.getByRole('main').locator('[data-swipe-action]').first()).toBeAttached();
+  for (const action of await page.getByRole('main').locator('[data-swipe-action]').all()) await expect(action).toBeHidden();
   await card(page, 'Rate-limit the public API').click();
   await expect(page).toHaveURL(/\/docket\/ENG-5$/);
 });

@@ -185,6 +185,21 @@ export interface Nudge {
   link: string; // opens the chat in the T3 app ('' when unknown)
 }
 
+// A chat a usage limit paused, as the agent's card counts it (apps/hub/src/api.ts paused), for its owner alone: who
+// continues it is its restart (an open nudge), the companion whose task it is, or nobody ('you')
+export interface PausedChat {
+  thread: string;
+  title: string;
+  run: string;
+  stopped: number; // epoch: when it hit the limit
+  resets_at: number | null; // epoch; null when nothing said
+  background: boolean; // started through T3's API, e.g. a companion's review
+  by: 'restart' | 'companion' | 'you' | 'unknown';
+  companion: string; // its companion's name ('' when none)
+  nudge: Omit<Nudge, 'link'> | null;
+  link: string; // opens the chat in the T3 app ('' when unknown)
+}
+
 // A chat that failed in the last 6 hours (apps/hub/src/notify/t3.ts failedChats), for the agent's owner alone
 export interface FailedChat {
   thread: string;
@@ -851,7 +866,7 @@ export interface Cleanup {
   reported: boolean; // the host answered
   next: number | null; // epoch ms of the next scheduled run
   pattern: string | null;
-  // since: epoch ms; step: what it is doing now ("Checking netzero's processes…"), once it says
+  // since: epoch ms; step: what it is doing now ("Checking demo's processes…"), once it says
   running: { preview: boolean; state: 'queued' | 'running'; since: number; step?: string | null } | null;
   failed: { reason: string; at: number | null } | null;
   preview: CleanupRun | null;
@@ -913,7 +928,15 @@ export interface Notifications {
   person: string; // whose phone this page sets up: the signed-in person
   agents: number; // their own agents: an agent's pings go to its owner only
   watching: number;
-  settings: { deviceKey: string; minMinutes: number; muted: boolean; encrypt: boolean; encKey: string };
+  settings: {
+    deviceKey: string;
+    minMinutes: number;
+    muted: boolean;
+    encrypt: boolean;
+    encKey: string;
+    /** Since when Bark has had no push token for this iPhone, and what it said; null while pushes go. */
+    reregister: { at: number; reason: string } | null;
+  };
   /** Homelab alerts, each kind on or off; null for someone who isn't an admin. */
   alerts: Record<AlertKind, boolean> | null;
   recent: Event[];
@@ -1075,6 +1098,15 @@ export type DocketStage =
   | 'stopped'
   | 'failed';
 export type DocketWaits = '' | 'you' | 'someone' | 'stuck';
+/**
+ * Why a queued run (or a start waiting for a slot) has not started: usage, every pooled account is at its limit until
+ * `until` (epoch ms, 0: not known); slot, its agent is busy and `ahead` start before it; agent, Docket can't reach it.
+ */
+export interface DocketRunWait {
+  why: 'usage' | 'slot' | 'agent';
+  until: number;
+  ahead: number;
+}
 /**
  * A stopping, stopped or failed run's T3 chats: requesting (a stop must be sent), confirming (sent; T3 is read until
  * it shows them settled), halted (T3 showed them settled: a stopping run is stopped then), stuck (they could not be
@@ -1276,7 +1308,9 @@ export interface DocketCard {
   ask: DocketAsk | null;
   pr: { repo: string; number: number; url: string } | null;
   note: string; // where its run stands, in a line
+  wait: DocketRunWait | null; // why its queued run has not started (null: not queued, or nothing names why)
   picked: string; // why its run's agent picked the repository it works in ('' : the board or project named it)
+  ran: number | null; // when its run last moved, ms (null: no run)
   waitsOn: DocketWaits;
   linear: { key: string; url: string; synced: '' | 'ok' | 'pending' | 'error' };
   archived: boolean;
@@ -1487,9 +1521,10 @@ export interface DocketNotice {
   id: number;
   issue: string; // identifier ('' : a board's, such as an invitation)
   board: string; // its key
-  kind: 'mention' | 'reply' | 'assigned' | 'ask' | 'invite';
+  kind: 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
   by: string;
   comment: string;
+  canceled: boolean; // a status notice: canceled, else done
   at: number;
   read: boolean;
 }

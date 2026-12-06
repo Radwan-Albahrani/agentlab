@@ -11,8 +11,11 @@ import {
   isHalting,
   isRunning,
   PRIORITY_LABEL,
+  queuedSince,
   runLabel,
   sec,
+  stuckQueued,
+  waitLine,
   stageTone,
   WAITS_LABEL,
   ymd,
@@ -174,6 +177,10 @@ const styles = stylex.create({
   statusText: { whiteSpace: 'normal' },
   statusIcon: { flexShrink: 0 },
   statusWraps: { flexWrap: 'wrap' },
+  // a line that may wrap keeps its icon by the first line
+  statusFirstLine: { alignItems: 'baseline' },
+  // a phrase that wraps whole: "queued 6 min ago", never "ago" alone
+  keepTogether: { whiteSpace: 'nowrap' },
   you: { color: colors.warn, fontWeight: 600 },
   stuck: { color: colors.bad, fontWeight: 600 },
   someone: { color: colors.muted },
@@ -317,9 +324,10 @@ const styles = stylex.create({
 export const SpokenOnly = ({ children }: { children: string }) => <span {...stylex.props(styles.spoken)}>{children}</span>;
 
 /** Who the card waits on, as an icon and a word (never colour alone); nothing when it waits on no one. */
-export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn'> }) {
+export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn' | 'stage'> }) {
   const w = card.waitsOn;
-  if (!w) return null;
+  // a queued run that hasn't started says so in its run line
+  if (!w || stuckQueued(card)) return null;
   const icon = w === 'you' ? 'alert' : w === 'stuck' ? 'close' : 'clock';
   return (
     <span {...stylex.props(styles.status, styles[w])}>
@@ -332,11 +340,31 @@ export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn'> }) {
 /** Where its run stands: "Planning · 2 min", "Stopping…", "Still running in T3 — couldn't stop it", or nothing before
  * a run. */
 export function RunLine({ card }: { card: DocketCard }) {
+  // a queued run that waits on something says what, in place of how long it has been queued
+  const waits = (now: number) => (card.stage === 'queued' && card.waitsOn !== 'stuck' ? waitLine(card, now) : '');
   const since = (now: number) => (isRunning(card) ? ago(sec(card.updated), now) : '');
-  const now = useNowFor(since);
+  const now = useNowFor((n) => waits(n) || since(n));
   if (!card.stage) return null;
   const tone = stageTone(card);
   const unstopped = card.halt?.state === 'stuck';
+  if (stuckQueued(card))
+    return (
+      <span {...stylex.props(styles.status, styles.bad, styles.statusFirstLine)}>
+        <Icon name="close" size={13} />
+        <span {...stylex.props(styles.statusText)}>
+          <b {...stylex.props(styles.stuck)}>Hasn’t started</b> ·{' '}
+          <span {...stylex.props(styles.keepTogether)}>{queuedSince(card, now)}</span>
+        </span>
+      </span>
+    );
+  const waiting = waits(now);
+  if (waiting)
+    return (
+      <span {...stylex.props(styles.status, styles.idle, styles.statusFirstLine)}>
+        <Icon name="clock" size={13} />
+        <span {...stylex.props(styles.statusText)}>{waiting}</span>
+      </span>
+    );
   return (
     <span {...stylex.props(styles.status, styles[tone])}>
       {isRunning(card) && card.waitsOn !== 'you' ? <Icon name="bot" size={13} /> : null}
@@ -582,7 +610,7 @@ function Assignee({ d, card }: { d: DocketBoard; card: DocketCard }) {
  * comments, sub-issues, the due date; where its run stands, and Blocked whatever the display says. */
 function Chips({ d, card, display }: { d: DocketBoard; card: DocketCard; display: Display }) {
   const on = (p: CardProp) => display.props.includes(p);
-  const run = card.stage && card.waitsOn !== 'you' && card.waitsOn !== 'stuck';
+  const run = card.stage && ((card.waitsOn !== 'you' && card.waitsOn !== 'stuck') || stuckQueued(card));
   const chips = [
     on('priority') && card.priority > 0 && (
       <span key="priority" {...stylex.props(styles.chip)}>
@@ -782,7 +810,7 @@ export function IssueRow({
         )}
         <span {...stylex.props(styles.rowDeskOnly)}>
           <Waits card={card} />
-          {!urgent && <RunLine card={card} />}
+          {(!urgent || stuckQueued(card)) && <RunLine card={card} />}
           {card.pr && <PrLine card={card} />}
           <JobLine d={d} card={card} />
           <SyncMark card={card} />

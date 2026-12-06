@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 const STRANGER = user(2002, 'Mallory');
-const FRIEND = user(3003, 'Salah');
+const FRIEND = user(3003, 'Alex');
 const BOT = '@companion_bot';
 
 function onlyTask(): [string, Task] {
@@ -393,7 +393,7 @@ test('a person with access can start a task', async () => {
   const [k, task] = onlyTask();
   expect(task.party).toEqual({ kind: 'colleague', user: '3003' });
   expect(k).toBe(`${String(GROUP['id'])}:${mid}`);
-  expect(t3log.started[0]?.[2]).toContain('Salah');
+  expect(t3log.started[0]?.[2]).toContain('Alex');
   // their follow-up in the chain reaches the same chat, labelled with who wrote it
   await feed(
     message(`${BOT} and closed ones?`, {
@@ -402,7 +402,7 @@ test('a person with access can start a task', async () => {
       reply_to_message: { message_id: mid, from: FRIEND },
     }),
   );
-  expect(t3log.sent[0]?.[1].startsWith('Salah: and closed ones?')).toBe(true);
+  expect(t3log.sent[0]?.[1].startsWith('Alex: and closed ones?')).toBe(true);
   // someone else in the group is still refused
   api.calls.length = 0;
   await say(`${BOT} me too`, { chat: GROUP, frm: STRANGER });

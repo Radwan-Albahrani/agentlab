@@ -20,6 +20,7 @@ import { handoverOver, moveHandover } from './docket/handover-machine.ts';
 import { keyMatches } from './docket/link.ts';
 import { isRecord, readJsonLoose, str } from './files.ts';
 import { release } from './queue.ts';
+import { cancelledIn } from './resumer.ts';
 import { loginChangedAt } from './signin.ts';
 import * as t3 from './t3.ts';
 
@@ -242,6 +243,10 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       return { text: r.text };
     });
     serve(scope, bridge.login, () => Promise.resolve({ changedAt: loginChangedAt(ctx) }));
+    serve(scope, bridge.restarts, async (input, req) => {
+      mine(req, input.thread);
+      return { cancelled: await cancelledIn(b.agentQueue, input.thread) };
+    });
     // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
     // kept is anyone's)
     serve(scope, bridge.handovers, (_input, req) => {

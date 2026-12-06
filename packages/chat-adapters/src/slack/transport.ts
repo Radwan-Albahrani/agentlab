@@ -312,7 +312,7 @@ export class SlackTransport implements ApiTransport {
     return [this.tags.ids, this.tags.pattern];
   }
 
-  // '@Reem AlWesmi' -> '<@U…>' for a name one workspace member has; code, links, emails and ambiguous names stay.
+  // '@Riley Stone' -> '<@U…>' for a name one workspace member has; code, links, emails and ambiguous names stay.
   tagNames(text: string): string {
     if (!text.includes('@')) return text;
     const [ids, pattern] = this.nameIndex();

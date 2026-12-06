@@ -308,6 +308,11 @@ describe('labels, projects, views and settings', () => {
     expect(viewsFor(w.ctx, board.id, OMAR).map((v) => v.name)).toEqual(['Mine']);
   });
 
+  test('a new board runs three issues at once per agent', async () => {
+    const w = world();
+    expect((await teamBoard(w)).pipeline.wip).toBe(3);
+  });
+
   test('pipeline settings keep what was not given and only owners change them', async () => {
     const w = world();
     const board = await teamBoard(w);

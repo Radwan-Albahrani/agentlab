@@ -259,7 +259,7 @@ export function plainBody(msg: Json): Json[] {
   return msg['text'] ? sections(plain(str(msg['text']))) : [];
 }
 
-// Notification text: 'Salah: the first sentence'.
+// Notification text: 'Alex: the first sentence'.
 export function summary(text: string, msg: Json): string {
   const said = firstSentence(slack().readable(plain(str(msg['text']))), 150);
   const n = arr(msg['files']).length;

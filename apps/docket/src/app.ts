@@ -11,7 +11,7 @@ import type { Links } from './link/dialer.ts';
 import { linearBoards, pull, push, repair, runImport, type LinearDeps } from './linear/sync.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from './history.ts';
-import { mergeOkRan } from './runs.ts';
+import { mergeOkRan, startMissed } from './runs.ts';
 import { unreached } from './unreached.ts';
 
 export function buildApp(ctx: Ctx, deps: RouteDeps, links?: Links): FastifyInstance {
@@ -50,6 +50,9 @@ export function workers(ctx: Ctx, links: Links, linear: LinearDeps, hub: string)
   return {
     call: (d) => callAgent(ctx, links, d),
     unreached: (d, reason) => unreached(ctx, d, reason),
+    missed: (d) => {
+      if (d.call === 'startRun') startMissed(ctx, d.input.runId);
+    },
     mergeOk: (runId, by) => mergeOkRan(ctx, runId, by),
     notify: async (d) => {
       await invoke(

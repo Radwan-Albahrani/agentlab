@@ -10,14 +10,16 @@ Everything runs in pinned containers; only Docker is needed.
 
 ```
 hub/test.sh check            web types, lint, format, unit tests (vitest), production build (FIX=1 autofixes)
-hub/test.sh build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test)
+hub/test.sh build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test-<this checkout>, which
+                             `instance` runs: worktrees side by side never run on each other's builds)
+hub/test.sh clean [tag]      remove the images `build` made (default: this checkout's)
 hub/test.sh instance start   a throwaway hub on 127.0.0.1:7189 over example data (apps/hub/test/instance.ts), with fake
                              agents and host, and a real Docket of its own on 7239 (apps/docket/test/instance.ts,
                              seeded; POST /test/reset puts the seed back)
 hub/test.sh e2e [url] [spec] Playwright click-through, a worker per hub (url: comma-separated; SHOTS=<dir> saves
                              screenshots; extra args go to playwright)
-hub/test.sh browser          build, start 6 throwaway hubs (HUBS=<n>) in a free slot, e2e, stop them: runs side by
-                             side with other checks, each with its own image, ports and data
+hub/test.sh browser          build, start 6 throwaway hubs (HUBS=<n>) in a free slot, e2e, stop them and remove its
+                             images: runs side by side with other checks, each with its own image, ports and data
 hub/test.sh all              check, then browser
 ```
 

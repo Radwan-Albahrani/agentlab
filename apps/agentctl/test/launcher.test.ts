@@ -63,6 +63,9 @@ describe('Launcher', () => {
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/.built`)).toBe(true);
+        // the first release seeds this install's own pins: later pulls keep them
+        const images = (path: string): object => (JSON.parse(readFileSync(path, 'utf8')) as { images: object }).images;
+        expect(images(`${d}/data/state/deps/pins.json`)).toEqual(images(`${REPO}/versions.json`));
         const lock = run(['sh', '-c', `git -C ${REPO} show HEAD:bun.lock | sha256sum | cut -c1-64`]).out.trim();
         mkdirSync(`${d}/data/state/deps/overlay`, { recursive: true });
         writeFileSync(`${d}/data/state/deps/overlay/overlay.json`, `{"baseLock": "${lock}", "npm": {}}\n`);
@@ -82,6 +85,7 @@ describe('Launcher', () => {
         expect(name).toMatch(new RegExp(`^${head}-[0-9a-f]{12}-partial$`));
         expect(name).not.toBe(full);
         expect(readFileSync(`${d}/rel/${name}/versions.json`, 'utf8')).toContain(traefik);
+        expect(readFileSync(`${d}/data/state/deps/pins.json`, 'utf8')).toContain(traefik);
         expect(readFileSync(`${d}/rel/${name}/bun.lock`, 'utf8')).toBe(
           run(['git', '-C', REPO, 'show', 'HEAD:bun.lock']).out,
         );

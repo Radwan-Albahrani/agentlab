@@ -1,5 +1,5 @@
 import { OWNER, bot, click, fresh, setSettings } from './harness.ts';
-import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -14,19 +14,22 @@ import * as publish from '../src/publish.ts';
 import * as t3 from '../src/t3.ts';
 import { keyOf } from '../src/state.ts';
 import type { Json } from '../src/shapes.ts';
-import { agentSends, errand, receipts, toSalah } from './helpers-decisions.ts';
+import { agentSends, errand, receipts, toAlex } from './helpers-decisions.ts';
 
 beforeEach(async () => {
   mock.restore();
   await fresh();
+});
+
+afterEach(() => {
   errands.creds.clear();
 });
 
-function toSalahDm(): Json[] {
-  return bot.messages.filter((m) => m.channel === 'D_U_SALAH');
+function toAlexDm(): Json[] {
+  return bot.messages.filter((m) => m.channel === 'D_U_ALEX');
 }
 
-const ASK = { type: 'approval', action: 'Give Salah access', details: 'x', reply: 'Done' };
+const ASK = { type: 'approval', action: 'Give Alex access', details: 'x', reply: 'Done' };
 
 test('an approval request shows the files and waits', async () => {
   const { task, box } = await errand();
@@ -56,33 +59,33 @@ test('an approved reply goes once the turn completes and not if it fails', async
   const { task } = await errand();
   await agentSends(task, [{ ...ASK, reply: 'You have access.' }]);
   await click('errand_approve');
-  expect(toSalahDm()).toEqual([]);
+  expect(toAlexDm()).toEqual([]);
   await errands.afterTurn(task, true);
-  expect(toSalahDm().some((m) => JSON.stringify(m).includes('You have access.'))).toBe(true);
+  expect(toAlexDm().some((m) => JSON.stringify(m).includes('You have access.'))).toBe(true);
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
   await agentSends(task, [{ ...ASK, action: 'Remove the old login', reply: 'Removed it.' }]);
   await click('errand_approve');
   await errands.afterTurn(task, false);
   expect(ledger.items(task).at(-1)?.state).toBe('failed');
-  expect(JSON.stringify(toSalahDm())).not.toContain('Removed it.');
+  expect(JSON.stringify(toAlexDm())).not.toContain('Removed it.');
 });
 
 test('a reply waits for send then goes to whoever asked', async () => {
   const { task } = await errand();
-  await agentSends(task, [toSalah('Here you go', { files: ['inv.pdf'] })]);
+  await agentSends(task, [toAlex('Here you go', { files: ['inv.pdf'] })]);
   expect(bot.actions()).toContainEqual(['reply_send', 'reply_skip']);
-  expect(toSalahDm()).toEqual([]);
+  expect(toAlexDm()).toEqual([]);
   expect(publish.card('k', task).waiting).toBe('send');
   await click('reply_send');
-  expect(toSalahDm().length).toBeGreaterThan(0);
+  expect(toAlexDm().length).toBeGreaterThan(0);
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
   expect(task.phase).toBe('working');
 });
 
 test('two replies wait side by side and each is decided alone', async () => {
   const { task } = await errand();
-  await agentSends(task, [toSalah('Old instructions')]);
-  await agentSends(task, [toSalah('New instructions')]);
+  await agentSends(task, [toAlex('Old instructions')]);
+  await agentSends(task, [toAlex('New instructions')]);
   await click('reply_skip', OWNER, 0);
   await click('reply_send', OWNER, 1);
   expect(ledger.items(task).map((i) => i.state)).toEqual(['rejected', 'sent']);
@@ -91,10 +94,10 @@ test('two replies wait side by side and each is decided alone', async () => {
 
 test('a failed delivery is failed with why', async () => {
   const { task } = await errand();
-  await agentSends(task, [toSalah('Here you go')]);
+  await agentSends(task, [toAlex('Here you go')]);
   const original = bot.chat.postMessage;
   bot.chat.postMessage = async (kw) => {
-    if (kw.channel === 'D_U_SALAH') throw new Error('unavailable');
+    if (kw.channel === 'D_U_ALEX') throw new Error('unavailable');
     return original(kw);
   };
   try {
@@ -103,21 +106,21 @@ test('a failed delivery is failed with why', async () => {
     bot.chat.postMessage = original;
   }
   const it = ledger.items(task).at(0);
-  expect([it?.state, it?.note]).toEqual(['failed', "couldn't reach Salah"]);
-  expect(bot.text()).toContain("couldn't reach Salah"); // the owner is told
+  expect([it?.state, it?.note]).toEqual(['failed', "couldn't reach Alex"]);
+  expect(bot.text()).toContain("couldn't reach Alex"); // the owner is told
 });
 
 test('a temporary login is never shown and goes privately', async () => {
   const { task, box } = await errand();
   const temp = randomBytes(6).toString('hex'); // not a literal, so secret scanners stay quiet
-  await agentSends(task, [{ type: 'credential', service: 'ExampleApp', username: 'salah', password: temp }]);
+  await agentSends(task, [{ type: 'credential', service: 'ExampleApp', username: 'alex', password: temp }]);
   expect(readdirSync(box).some((n) => n.startsWith('send'))).toBe(false); // the file with the password is gone
   expect(bot.actions()).toContainEqual(['cred_send', 'cred_skip']);
   expect(bot.text()).not.toContain(temp);
   expect(JSON.stringify(ledger.items(task))).not.toContain(temp);
   expect(JSON.stringify(receipts(box))).not.toContain(temp);
   await click('cred_send');
-  const sent = toSalahDm();
+  const sent = toAlexDm();
   expect(sent.length).toBeGreaterThan(0);
   expect(JSON.stringify(sent)).toContain(temp);
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
@@ -125,11 +128,11 @@ test('a temporary login is never shown and goes privately', async () => {
 
 test('a login after a restart is lost not sent', async () => {
   const { task } = await errand();
-  await agentSends(task, [{ type: 'credential', service: 'ExampleApp', username: 'salah', password: 'x'.repeat(12) }]);
+  await agentSends(task, [{ type: 'credential', service: 'ExampleApp', username: 'alex', password: 'x'.repeat(12) }]);
   errands.creds.clear(); // the companion restarted
   await click('cred_send');
   expect(ledger.items(task).at(-1)?.state).toBe('lost');
-  expect(toSalahDm()).toEqual([]);
+  expect(toAlexDm()).toEqual([]);
 });
 
 test('files outside the allowed types are held back', async () => {
@@ -143,10 +146,10 @@ test('files outside the allowed types are held back', async () => {
 test('in dry run a reply is shown and never sent', async () => {
   const { task } = await errand();
   setSettings({ mode: 'owner' });
-  await agentSends(task, [toSalah('Here you go')]);
+  await agentSends(task, [toAlex('Here you go')]);
   expect(ledger.items(task).at(-1)?.state).toBe('dry_run');
   expect(bot.text()).toContain('Would send to');
-  expect(toSalahDm()).toEqual([]);
+  expect(toAlexDm()).toEqual([]);
 });
 
 test('a card that keeps its buttons is not silent', async () => {

@@ -20,7 +20,7 @@ import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { Bark, Ping } from './notify/bark.ts';
+import { refused, type Bark, type Ping } from './notify/bark.ts';
 import type { PhoneSettings } from './notify/settings.ts';
 import type { WebPush } from './notify/webpush.ts';
 import { HubAsk, type AskBox } from './upstream/asks.ts';
@@ -230,15 +230,21 @@ export async function sendWebPush(s: Senders, d: z.output<typeof webPushJob.sche
   return 'sent';
 }
 
-// One Bark push: the person's history gets it once it went, or once it ran out of tries.
+// One Bark push: the person's history gets it once it went, or once it ran out of tries. Bark saying no (4xx) ends it
+// at once; a phone marked for re-registration is skipped until a test push or a new key clears the mark.
 export async function sendBark(s: Senders, p: Ping, job: Pick<Job, 'attemptsMade' | 'opts'>): Promise<string> {
   const settings = s.phones.load(p.person);
   const why = s.bark.unsendable(settings);
   if (why) throw new UnrecoverableError(why);
+  if (settings.reregister) return 'skipped: Bark on this iPhone has no push token';
   const result = await s.bark.post(s.bark.payload(p, settings));
-  const last = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+  const last = refused(result) || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
   if (result[0] || last) s.bark.record(p, result);
-  if (!result[0]) throw new Error(result[1] || 'Bark refused it');
+  s.bark.note(p.person, result);
+  if (!result[0]) {
+    const reason = result[1] || 'Bark refused it';
+    throw refused(result) ? new UnrecoverableError(reason) : new Error(reason);
+  }
   return 'sent';
 }
 

@@ -90,10 +90,10 @@ describe('auto pickup', () => {
   test('never another person’s (Linear’s too), a blocked one or a closed one', async () => {
     const { w, board, role } = await setup({ wip: 5 });
     const omars = await ready(w, board, role, 'Omar’s', { assignee: { kind: 'person', email: OMAR } });
-    const linears = await ready(w, board, role, 'Basel’s in Linear', { assignee: null });
+    const linears = await ready(w, board, role, 'Jordan’s in Linear', { assignee: null });
     w.ctx.db
       .update(issues)
-      .set({ linearAssignee: { id: 'u-b', name: 'Basel', email: 'basel@x', avatar: '' } })
+      .set({ linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } })
       .where(eq(issues.id, linears.id))
       .run();
     const blocker = await createIssue(w.ctx, person(SARA), board, { title: 'Blocker' });
@@ -109,7 +109,7 @@ describe('auto pickup', () => {
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([blocked.id]);
   });
 
-  test('keeps to At once: the next starts when a run ends', async () => {
+  test('keeps to Runs at once: the next starts when a run ends', async () => {
     const { w, board, role } = await setup({ wip: 1 });
     const first = await ready(w, board, role, 'First', { assignee: null });
     const second = await ready(w, board, role, 'Second', { assignee: null });

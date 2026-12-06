@@ -42,6 +42,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   const merged: string[] = [];
   const pushed: string[] = [];
   const gaveUp: [string, string][] = [];
+  const missed: string[] = [];
   const imported: boolean[] = [];
   const resyncs: string[] = [];
   let release = (): void => undefined;
@@ -56,7 +57,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   // each test starts on an empty queue, a worker of its own and nothing recorded
   beforeEach(async () => {
     for (const seen of [reachable, refusing]) seen.clear();
-    for (const list of [called, merged, pushed, gaveUp, imported, resyncs]) list.length = 0;
+    for (const list of [called, merged, pushed, gaveUp, missed, imported, resyncs]) list.length = 0;
     repairing = new Promise<void>((done) => (release = done)); // a repair runs until the test ends
     await obliterateAll(queue);
     worker = startWorker(conn, world().ctx, {
@@ -69,6 +70,9 @@ describe.skipIf(!socket)('on a real queue', () => {
       unreached: (d, reason) => {
         gaveUp.push([idOf(d), reason]);
         return Promise.resolve();
+      },
+      missed: (d) => {
+        missed.push(idOf(d));
       },
       mergeOk: (runId) => {
         merged.push(runId);
@@ -120,6 +124,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     );
     expect(called.map(idOf)).toEqual(['r1']);
     expect(gaveUp).toEqual([]); // a try that fails with more to come shows nothing on its issue
+    expect(missed[0]).toBe('r1'); // but its run can say it waits for its agent
   });
 
   test('a refusal no retry changes fails at once, is counted for its agent, retried and dismissed', async () => {

@@ -193,6 +193,7 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
 export interface Workers {
   call: (d: DispatchData) => Promise<void>; // over the agent's live link
   unreached: (d: DispatchData, reason: string) => Promise<void>; // its last try failed
+  missed: (d: DispatchData) => void; // a try failed, and it is tried again
   mergeOk: (runId: string, by: string) => Promise<void>;
   notify: (d: NotifyData) => Promise<void>;
   linearSync: (board: string) => Promise<void>;
@@ -236,6 +237,8 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
             await w.unreached(data, why).catch((e: unknown) => {
               ctx.log.error(`showing the failed ${data.call} on its issue failed:`, e);
             });
+          } else {
+            w.missed(data);
           }
           throw out;
         }

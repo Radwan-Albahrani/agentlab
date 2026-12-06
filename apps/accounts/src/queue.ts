@@ -3,7 +3,7 @@
 import type { JobLink } from '@agentlab/contracts/jobs';
 import { defineJob } from '@agentlab/queue';
 import { toAgent } from '@agentlab/contracts/docket-link';
-import { Ask, Halt, Stage } from '@agentlab/docket';
+import { Ask, Halt, RunWait, Stage } from '@agentlab/docket';
 import { z } from 'zod';
 
 export const AGENT = 'agent';
@@ -138,6 +138,7 @@ export const docketReport = defineJob({
       pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
       ask: z.object({ kind: Ask, text: z.string() }).optional(),
       halt: z.object({ state: Halt, why: z.string() }).optional(),
+      wait: RunWait.optional(),
     }),
     z.object({
       kind: z.literal('mention'),

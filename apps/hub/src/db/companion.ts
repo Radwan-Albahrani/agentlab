@@ -354,6 +354,23 @@ export class CompanionDb {
       (db) => db.select({ id: thread.id }).from(thread).where(eq(thread.task, task)).limit(1).get() !== undefined,
     );
   }
+
+  // Which of these T3 chats are this companion's tasks'.
+  t3Chats(chats: readonly string[]): Set<string> {
+    if (!chats.length) return new Set();
+    return this.read(
+      new Set<string>(),
+      (db) =>
+        new Set(
+          db
+            .select({ chat: tasks.thread })
+            .from(tasks)
+            .where(inArray(tasks.thread, [...chats]))
+            .all()
+            .map((r) => r.chat),
+        ),
+    );
+  }
 }
 
 function caseless(a: string, b: string): number {

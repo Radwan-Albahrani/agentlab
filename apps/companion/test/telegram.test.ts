@@ -940,19 +940,19 @@ test('button acks never sleep on flood control', async () => {
 
 test('findUser and colleagues only cover people who share a trusted group', async () => {
   await addedByOwner(group());
-  await feed(message('hi', { chat: group(), frm: user(5, 'Salah', 'Real', 'salah'), mid: 70 }));
+  await feed(message('hi', { chat: group(), frm: user(5, 'Alex', 'Real', 'alex'), mid: 70 }));
   // an impostor with the same name writes to the bot privately (anyone can), another is in a group the bot left
-  await feed(message('hi', { chat: priv(9009), frm: user(9009, 'Salah', 'Real'), mid: 71 }));
-  await feed(message('hi', { chat: group(-100999, 'Other'), frm: user(8, 'Salah', 'Real'), mid: 72 }));
-  expect(tg.findUser('Salah Real')).toEqual(['5', '']);
-  expect(tg.findUser('Salah')[0]).toBe('5');
+  await feed(message('hi', { chat: priv(9009), frm: user(9009, 'Alex', 'Real'), mid: 71 }));
+  await feed(message('hi', { chat: group(-100999, 'Other'), frm: user(8, 'Alex', 'Real'), mid: 72 }));
+  expect(tg.findUser('Alex Real')).toEqual(['5', '']);
+  expect(tg.findUser('Alex')[0]).toBe('5');
   expect(tg.findUser('9009')[0]).toBe('9009'); // an explicit id is the owner's own words
   expect(tg.colleagues().map((c) => c.id)).toEqual(['5']);
-  expect(tg.colleagues()[0]?.name).toBe('Salah Real (@salah)');
+  expect(tg.colleagues()[0]?.name).toBe('Alex Real (@alex)');
   // the access setting is what adds a person who is in no group
   const access = spyOn(config, 'accessList').mockReturnValue(['9009']);
   expect(new Set(tg.colleagues().map((c) => c.id))).toEqual(new Set(['5', '9009']));
-  expect(tg.findUser('Salah Real')[0]).toBeNull();
+  expect(tg.findUser('Alex Real')[0]).toBeNull();
   access.mockRestore();
 });
 

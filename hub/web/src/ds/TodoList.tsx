@@ -141,34 +141,14 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  // a line that says what a run waits for ends in its time: it takes a second line before cutting that off
+  lineWraps: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', whiteSpace: 'normal' },
   lineWarn: { color: colors.warn },
   lineBad: { color: colors.bad },
   lead: { fontWeight: 600 },
   // its trailing controls sit over the stretched title
   trail: { position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: space.sm },
-  // the hand-off where a pointer hovers (a phone swipes or long-presses; its screen reader still finds the button)
-  hand: {
-    appearance: 'none',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xxs,
-    minHeight: 32,
-    paddingInline: space.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line, ':hover': colors.line2 },
-    backgroundColor: { default: 'transparent', ':hover': colors.raised },
-    color: { default: colors.muted, ':hover': colors.fg },
-    fontFamily: font.sans,
-    fontSize: type.footnote,
-    fontWeight: 600,
-    cursor: 'pointer',
-    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
-    outlineWidth: 2,
-    outlineColor: colors.focus,
-    outlineOffset: 1,
-  },
+  // the hand-off chip where a pointer hovers (a phone swipes or long-presses; its screen reader still finds the chip)
   handTouch: {
     position: { default: null, [media.coarse]: 'absolute' },
     width: { default: null, [media.coarse]: 1 },
@@ -470,7 +450,14 @@ const TodoRow = memo(function TodoRow({
           </span>
         </button>
         {(line.lead || line.rest) && (
-          <span {...stylex.props(styles.line, line.tone === 'warn' && styles.lineWarn, line.tone === 'bad' && styles.lineBad)}>
+          <span
+            {...stylex.props(
+              styles.line,
+              card.wait !== null && !closed && styles.lineWraps,
+              line.tone === 'warn' && styles.lineWarn,
+              line.tone === 'bad' && styles.lineBad,
+            )}
+          >
             {line.lead && <b {...stylex.props(styles.lead)}>{line.lead}</b>}
             {line.lead && line.rest ? ' · ' : ''}
             {line.rest}
@@ -485,18 +472,25 @@ const TodoRow = memo(function TodoRow({
           </span>
         )}
         {hand && (
-          <button
-            type="button"
-            {...stylex.props(styles.hand, styles.handTouch)}
-            aria-label={`Hand “${card.title}” to ${agentName}`}
-            onClick={() => void hand()}
-          >
-            <Icon name="bot" size={15} />
-            Agent
-          </button>
+          <span {...stylex.props(styles.handTouch)}>
+            <Button variant="gray" size="sm" aria-label={`Hand “${card.title}” to ${agentName}`} onClick={() => void hand()}>
+              <Icon name="bot" />
+              Agent
+            </Button>
+          </span>
         )}
       </span>
     </div>
   );
-  return <ContextActions actions={actions}>{swipe ? <SwipeRow leading={[swipe]}>{body}</SwipeRow> : body}</ContextActions>;
+  return (
+    <ContextActions actions={actions}>
+      {swipe ? (
+        <SwipeRow leading={[swipe]} hover={false}>
+          {body}
+        </SwipeRow>
+      ) : (
+        body
+      )}
+    </ContextActions>
+  );
 });

@@ -78,7 +78,7 @@ describe('companion.db', () => {
   test('events are appended', () => {
     const dir = folder();
     const comp = open(dir);
-    comp.event('sent', 'Message to Salah', { to: 'Salah', detail: 'Here you go' });
+    comp.event('sent', 'Message to Alex', { to: 'Alex', detail: 'Here you go' });
     comp.event('failed', 'x'.repeat(300), { ok: false });
     expect(one(dir, 'select count(*) n from events').n).toBe(2);
     expect(one(dir, 'select length(title) t, ok from events where id = 2')).toEqual({
@@ -134,7 +134,7 @@ describe('companion.db', () => {
       at: Number(ts),
       data: {
         ts,
-        who: 'Salah',
+        who: 'Alex',
         kind: 'person' as const,
         avatar: '',
         app: 'slack',

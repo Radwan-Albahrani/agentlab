@@ -1,14 +1,15 @@
-// A person's Docket inbox: mentions, replies on issues they follow, issues assigned to them or their agents, asks from
-// their agents' runs, invitations. Each new notice is also a `notify` job to the hub (counts and identifiers only).
+// A person's Docket inbox: mentions, replies on issues they follow, issues they follow done or canceled, issues
+// assigned to them or their agents, asks from their agents' runs, invitations. Each new notice is also a `notify` job
+// to the hub (counts and identifiers only).
 import { and, desc, eq, isNotNull, inArray } from 'drizzle-orm';
 import type { BoardRow, IssueRow } from './access.ts';
-import { agentsOf } from './access.ts';
+import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
-import { boards, issues, notices, runs } from './db/schema.ts';
+import { boards, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
-import { RUNNING, type Actor } from '@agentlab/docket';
+import { RUNNING, stuckQueued, type Actor } from '@agentlab/docket';
 
-export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite';
+export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
 
 // An issue's key: Linear's (ENG-5514) when it is synced, else the board's key and its number (ENG-73). Both find it.
 export function identifier(board: BoardRow | { key: string }, issue: { number: number; linearKey?: string }): string {
@@ -33,6 +34,7 @@ export async function addNotice(
     kind: NoticeKind;
     by: Actor | string;
     comment?: string;
+    canceled?: boolean;
   },
 ): Promise<void> {
   const by = keyOf(n.by);
@@ -45,6 +47,7 @@ export async function addNotice(
       issue: n.issue?.id ?? '',
       kind: n.kind,
       comment: n.comment ?? '',
+      canceled: n.canceled ?? false,
       by,
       at: ctx.now(),
     })
@@ -57,6 +60,32 @@ export async function addNotice(
     board: n.board.key,
     notice: row.id,
   });
+}
+
+export function followers(ctx: Ctx, issue: string): string[] {
+  return ctx.db
+    .select()
+    .from(subscribers)
+    .where(and(eq(subscribers.issue, issue), eq(subscribers.on, true)))
+    .all()
+    .map((s) => s.email);
+}
+
+// An issue moved into a done or canceled status (not from another of the same type): a status notice for each follower
+// who can still read it, never whoever moved it.
+export async function tellClosed(
+  ctx: Ctx,
+  issue: IssueRow,
+  board: BoardRow,
+  from: { type: string } | undefined,
+  to: { type: string },
+  by: string,
+): Promise<void> {
+  if ((to.type !== 'completed' && to.type !== 'canceled') || from?.type === to.type) return;
+  for (const email of followers(ctx, issue.id)) {
+    if (!canRead(ctx, { kind: 'person', email, admin: false }, issue)) continue;
+    await addNotice(ctx, { person: email, board, issue, kind: 'status', by, canceled: to.type === 'canceled' });
+  }
 }
 
 export function inbox(ctx: Ctx, email: string, limit = 100) {
@@ -77,6 +106,7 @@ export function inbox(ctx: Ctx, email: string, limit = 100) {
       kind: n.kind,
       by: nameOf(ctx, n.by),
       comment: n.comment,
+      canceled: n.canceled,
       at: n.at,
       read: n.read,
     };
@@ -93,8 +123,19 @@ export function readInbox(ctx: Ctx, email: string, issue?: string): number {
   return unread;
 }
 
+// The queued runs (of these agents; all of them when none are named) that nothing holds any more: stuck.
+function stuckRuns(ctx: Ctx, agents?: string[]): number {
+  const now = ctx.now();
+  return ctx.db
+    .select({ stage: runs.stage, wait: runs.wait, updated: runs.updated, agent: runs.agent })
+    .from(runs)
+    .where(eq(runs.stage, 'queued'))
+    .all()
+    .filter((r) => (!agents || agents.includes(r.agent)) && stuckQueued(r, now)).length;
+}
+
 // Home's Needs-you numbers: runs of their agents that wait on them, unread notices (and the newest), failed calls to
-// their agents.
+// their agents, and their queued runs that are stuck.
 export async function needs(ctx: Ctx, email: string) {
   const mine = agentsOf(ctx, email);
   const asking = mine.length
@@ -124,6 +165,7 @@ export async function needs(ctx: Ctx, email: string) {
     unread: unreadOf(ctx, email),
     unreadAt: newest?.at ?? null,
     failed: mine.length ? await ctx.jobs.failedFor(mine) : 0,
+    stuck: mine.length ? stuckRuns(ctx, mine) : 0,
     version: version(ctx),
   };
 }
@@ -143,8 +185,9 @@ const SHOWN = `select
   (select json_array((select count(*) from labels), (select count(*) from views), (select count(*) from members),
     (select count(*) from reactions), (select count(*) from invites), (select count(*) from grants))) as rest`;
 
-// Changes whenever what Docket shows does (a hash of SHOWN; about 3 ms for a thousand issues).
+// Changes whenever what Docket shows does (a hash of SHOWN; about 3 ms for a thousand issues), and when a queued run
+// turns stuck with time alone.
 export function version(ctx: Ctx): string {
   const row = ctx.db.$client.query(SHOWN).get() as Record<string, string | null>;
-  return Bun.hash(Object.values(row).join('|')).toString(36);
+  return Bun.hash([...Object.values(row), stuckRuns(ctx)].join('|')).toString(36);
 }

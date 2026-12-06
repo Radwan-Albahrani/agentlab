@@ -3,21 +3,11 @@
 //
 // The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
 // makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
-import {
-  chmodSync,
-  cpSync,
-  lchownSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { SafeFolder } from '@agentlab/files/safe';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { withAgentFolder } from './agentfolder.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
 import * as deploy from './deploy.ts';
@@ -25,6 +15,7 @@ import * as render from './render.ts';
 import {
   AGENT_UID,
   clock,
+  Failed,
   isDir,
   isObject,
   isRoot,
@@ -111,10 +102,15 @@ export function prebuild(dst: string): void {
   if (rc) throw new Error(`the companion template's bun.lock: ${out.trim().slice(-300)}`);
 }
 
-// apps/companion at the root, the packages it imports under packages/, one workspace with the repo's install settings.
+// The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
+const TEST_GUARD = ['scripts/test-guard.ts', 'scripts/test-watch.ts'];
+
+// apps/companion at the root, the packages it imports under packages/, one workspace with the repo's install and test
+// settings.
 function assemble(dst: string): void {
   copyTree(APP, dst);
   cpSync(join(REPO, 'bunfig.toml'), join(dst, 'bunfig.toml'));
+  for (const f of TEST_GUARD) cpSync(join(REPO, f), join(dst, f));
   for (const dir of workspaceDeps(join(APP, 'package.json')))
     copyTree(join(REPO, 'packages', dir), join(dst, 'packages', dir));
   const manifest = join(dst, 'package.json');
@@ -139,20 +135,43 @@ export interface Inside {
   map: (hostPath: string) => string | null; // a host path as the container sees it, null when it doesn't mount it
 }
 
-// git in one companion checkout as its owner (in the agent's container when `inside`); refuses a symlinked checkout
-// or .git.
+// A temp folder root made for git: `path` is where git reaches it, `here` where root itself writes in it (through the
+// open folder above it, so a part of the path swapped for a link since can't send root's writes elsewhere).
+export interface Scratch {
+  path: string;
+  here: string;
+  own: () => void; // handed to the checkout's owner, deepest first and never through a link
+  drop: () => void; // removed through the open folder above it
+}
+
+// git in one companion checkout as its owner (in the agent's container when `inside`); refuses a checkout or .git
+// reached through a symlink anywhere below `base` (the agent's folder, or the folder holding it).
 export class Checkout {
   readonly path: string;
   readonly uid: number;
   readonly inside: Inside | null;
+  private readonly base: string;
+  private readonly rel: string;
 
-  constructor(path: string, inside: Inside | null = null) {
-    for (const p of [path, join(path, '.git')]) {
-      if (!lstatSync(p).isDirectory()) throw new NotPlain(`${p} is not a plain folder`);
+  constructor(path: string, inside: Inside | null = null, base = dirname(path)) {
+    const rel = relative(base, path);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${path} is not below ${base}`);
+    let uid = 0;
+    for (const sub of [rel, join(rel, '.git')]) {
+      try {
+        using folder = new SafeFolder(base, sub);
+        if (sub === rel) uid = folder.stat().uid;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOTDIR' && code !== 'ELOOP') throw error;
+        throw new NotPlain(`${join(base, sub)} is not a plain folder (a part of it is a link or a file)`);
+      }
     }
     this.path = path;
-    this.uid = lstatSync(path).uid;
+    this.uid = uid;
     this.inside = inside;
+    this.base = base;
+    this.rel = rel;
   }
 
   // Root runs this for an owner who isn't root: what root makes for git to use is handed to the owner.
@@ -188,11 +207,44 @@ export class Checkout {
     return mapped;
   }
 
-  // A temp folder git can reach: under the checkout's .git when git runs in the container (it mounts only that).
-  scratch(prefix: string): string {
-    const tmp = mkdtempSync(join(this.inside ? join(this.path, '.git') : tmpdir(), prefix));
-    if (this.forOwner()) chownTree(tmp, this.uid);
-    return tmp;
+  // A new temp folder git can reach, root's (0700) until `own`: under the checkout's .git when git runs in the container
+  // (it mounts only that), else in the host's temp folder.
+  // The folder itself is held open from right after it is made, and root writes only through that handle: the agent
+  // (who owns .git) may remove it and plant a link by its name, but nothing root writes follows that name.
+  scratch(prefix: string): Scratch {
+    const parent = this.inside ? new SafeFolder(this.base, join(this.rel, '.git')) : new SafeFolder(tmpdir(), '');
+    const name = `${prefix}${randomBytes(6).toString('hex')}`;
+    let folder: SafeFolder;
+    try {
+      mkdirSync(parent.path(name), 0o700);
+      folder = parent.folder(name);
+    } catch (error) {
+      parent.close();
+      throw error;
+    }
+    const st = folder.stat();
+    if (st.uid !== (process.getuid?.() ?? 0) || (st.mode & 0o7777) !== 0o700) {
+      folder.close();
+      parent.close();
+      throw new Failed(`${join(this.path, '.git', name)} changed before agentctl could use it; run the update again`);
+    }
+    return {
+      path: join(this.inside ? join(this.path, '.git') : tmpdir(), name),
+      here: folder.proc,
+      own: () => {
+        if (this.forOwner()) folder.chownTree(this.uid);
+      },
+      drop: () => {
+        try {
+          for (const e of folder.entries()) folder.removeTree(e.name);
+          folder.close();
+          if (parent.lstat(name)?.isDirectory()) parent.removeTree(name); // emptied: only its own name, never a link
+        } finally {
+          folder.close();
+          parent.close();
+        }
+      },
+    };
   }
 
   // Why host git can't read the checkout at all (a repository extension newer than it), or ''.
@@ -228,18 +280,18 @@ export class Checkout {
   snapshotTree(objects?: string): string {
     const tmp = this.scratch('agentlab-template-');
     try {
-      const work = join(tmp, 'tree');
-      host.writeTemplate(work);
-      const env: Record<string, string> = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_WORK_TREE: work };
+      host.writeTemplate(join(tmp.here, 'tree'));
+      const work = join(tmp.path, 'tree');
+      const env: Record<string, string> = { GIT_INDEX_FILE: join(tmp.path, 'index'), GIT_WORK_TREE: work };
       if (objects) {
         env['GIT_OBJECT_DIRECTORY'] = objects;
         env['GIT_ALTERNATE_OBJECT_DIRECTORIES'] = join(this.path, '.git', 'objects');
       }
-      if (this.forOwner()) chownTree(tmp, this.uid); // the owner must be able to read the copy and write the index
+      tmp.own(); // the owner must be able to read the copy and write the index
       this.git(['add', '-A'], true, env);
       return this.git(['write-tree'], true, env)[1].trim();
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      tmp.drop();
     }
   }
 
@@ -266,13 +318,21 @@ export const VIEWS = '/run/agentlab-template'; // root's, world-traversable: whe
 
 // `path`, or, when root runs git as an owner who can't walk to it (people's folders sit under the root-only <data>),
 // a bind mount of it under VIEWS for as long as `fn` takes. git still runs as the owner, never root.
-export async function reachable<T>(path: string, uid: number, fn: (where: string) => Promise<T>): Promise<T> {
+// The mount is of the checkout as opened from `base` part by part (its /proc fd), so a part swapped for a link after
+// that check can't make root mount another folder.
+export async function reachable<T>(
+  path: string,
+  uid: number,
+  fn: (where: string) => Promise<T>,
+  base = dirname(path),
+): Promise<T> {
   if (!isRoot() || uid === 0 || reaches(path, uid)) return fn(path);
+  using checkout = new SafeFolder(base, relative(base, path));
   mkdirSync(host.views, { recursive: true, mode: 0o755 });
   chmodSync(host.views, 0o755);
   const view = mkdtempSync(join(host.views, 'checkout-'));
   chmodSync(view, 0o755);
-  run(['mount', '--bind', path, view]);
+  run(['mount', '--bind', checkout.proc, view]);
   try {
     return await fn(view);
   } finally {
@@ -292,13 +352,6 @@ function reaches(path: string, uid: number): boolean {
       check: false,
     })[0] === 0
   );
-}
-
-// Hand a temp folder root made to the checkout's owner, who runs git on it.
-function chownTree(path: string, uid: number): void {
-  lchownSync(path, uid, uid);
-  if (!lstatSync(path).isDirectory()) return;
-  for (const name of readdirSync(path)) chownTree(join(path, name), uid);
 }
 
 export function version(): string {
@@ -358,28 +411,35 @@ export async function cameUp(cfg: Cluster, comp: CompanionCfg, since: number): P
 // One companion's update; result: up-to-date, merged, conflict, skipped, reverted or would-update.
 export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): Promise<Result> {
   const path = render.companionCheckout(cfg, comp);
+  const agentDir = render.agentOf(cfg, comp).path;
   const out: Result = { template_from: '', template_to: '', result: 'skipped', detail: '' };
   let uid: number;
   try {
-    uid = new Checkout(path).uid; // refuses a symlinked checkout before anything is mounted
+    uid = new Checkout(path, null, agentDir).uid; // refuses a symlinked checkout before anything is mounted
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...out, detail: 'no checkout yet' };
     if (error instanceof NotPlain) return { ...out, detail: error.message };
     throw error;
   }
   const inside = host.inside(cfg, comp, path);
-  if (inside) return update(cfg, comp, new Checkout(path, inside), path, out, dry);
-  return reachable(path, uid, (where) => {
-    const co = new Checkout(where);
-    const why = co.unreadable();
-    return why ? Promise.resolve({ ...out, detail: why }) : update(cfg, comp, co, path, out, dry);
-  });
+  if (inside) return update(cfg, comp, new Checkout(path, inside, agentDir), path, out, dry);
+  return reachable(
+    path,
+    uid,
+    (where) => {
+      const co = new Checkout(where);
+      const why = co.unreadable();
+      return why ? Promise.resolve({ ...out, detail: why }) : update(cfg, comp, co, path, out, dry);
+    },
+    agentDir,
+  );
 }
 
 // The files under `paths` the checkout changed itself, since the template it last took (the seed when it never took
 // one); a string when its git can't be read.
 export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string[]): Promise<string[] | string> {
   const path = render.companionCheckout(cfg, comp);
+  const agentDir = render.agentOf(cfg, comp).path;
   const changed = (co: Checkout): string[] | string => {
     const why = co.inside ? '' : co.unreadable();
     if (why) return why;
@@ -392,15 +452,15 @@ export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string
   };
   let uid: number;
   try {
-    uid = new Checkout(path).uid;
+    uid = new Checkout(path, null, agentDir).uid;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'no checkout yet';
     if (error instanceof NotPlain) return error.message;
     throw error;
   }
   const inside = host.inside(cfg, comp, path);
-  if (inside) return changed(new Checkout(path, inside));
-  return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))));
+  if (inside) return changed(new Checkout(path, inside, agentDir));
+  return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))), agentDir);
 }
 
 // Where the agent's running container mounts each host path: the deepest bind holding it wins; null when none does.
@@ -447,9 +507,10 @@ async function update(
     const objects = co.scratch('agentlab-objects-');
     let tree: string;
     try {
-      tree = co.snapshotTree(objects);
+      objects.own();
+      tree = co.snapshotTree(objects.path);
     } finally {
-      rmSync(objects, { recursive: true, force: true });
+      objects.drop();
     }
     const tip = co.rev(`refs/heads/${BRANCH}`) || co.root();
     const behind = co.rev(`${tip}^{tree}`) !== tree || !contains(co, tip);
@@ -620,9 +681,16 @@ export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, change
   const t3 = ['docker', 'exec', '-i', '-u', 'agent', '-w', where, first, 't3'];
   // a chat starts in a T3 project, and /workspace itself is none: the checkout is one (already added is fine)
   run([...t3, 'project', 'add', '--title', `${comp.name} companion`, where], { check: false, timeout: 60 });
-  // a project added here has no default model of its own, and T3 then refuses the chat: name the agent's default
-  const model = defaultModel(first);
-  const pick = model ? ['--provider', model[0], '--model', model[1]] : [];
+  // a project added here has no default model of its own, and T3 then refuses the chat: always name one it has
+  const model = chooseModel(t3Json(first, 'settings.json'), t3Json(first, 'model-manifest.json'));
+  if (!model) {
+    warn(
+      `${comp.name}: could not ask the ${agent.id} agent to merge the template: its T3 has no enabled provider with a ` +
+        'known model (turn one on in T3 Code settings → Providers)',
+    );
+    return false;
+  }
+  const pick = ['--provider', model[0], '--model', model[1]];
   const [rc, out] = run(
     [
       ...t3,
@@ -642,33 +710,70 @@ export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, change
     },
   );
   if (rc) {
-    const hint = model ? '' : ' (its T3 has no default model: pick one in T3 Code settings)';
-    warn(`${comp.name}: could not ask the ${agent.id} agent to merge the template${hint}: ${out.slice(-200)}`);
+    warn(
+      `${comp.name}: could not ask the ${agent.id} agent to merge the template (on ${model.join(' ')}): ${out.slice(-200)}`,
+    );
   }
   return rc === 0;
 }
 
-// The agent's T3 default [provider instance, model] from its T3 settings, or null when it has none.
-function defaultModel(container: string): [string, string] | null {
-  const [rc, out] = run(
-    ['docker', 'exec', '-u', 'agent', container, 'sh', '-c', 'cat "$HOME/.t3/userdata/settings.json"'],
-    {
-      check: false,
-      timeout: 30,
-    },
-  );
-  if (rc !== 0) return null;
-  let chosen: Json = {};
+// A file of the agent's T3 (~/.t3/userdata), read as the agent inside its container; {} when it is missing or garbage.
+function t3Json(container: string, name: string): Json {
+  const [rc, out] = run(['docker', 'exec', '-u', 'agent', container, 'sh', '-c', `cat "$HOME/.t3/userdata/${name}"`], {
+    check: false,
+    timeout: 30,
+  });
+  if (rc !== 0) return {};
   try {
     const parsed: unknown = JSON.parse(out);
-    const sel = isObject(parsed) ? parsed['defaultModelSelection'] : undefined;
-    chosen = isObject(sel) ? sel : {};
+    return isObject(parsed) ? parsed : {};
   } catch {
-    return null;
+    return {};
   }
-  const provider = chosen['instanceId'];
-  const model = chosen['model'];
-  return typeof provider === 'string' && provider && typeof model === 'string' && model ? [provider, model] : null;
+}
+
+// T3's built-in provider instances, each named after its driver; settings.json's providerInstances adds or turns off.
+const BUILT_IN_INSTANCES = ['claudeAgent', 'codex'];
+const CLAUDE = 'claudeAgent';
+
+// The [provider instance, model] a chat started by agentctl runs on, from what the agent's T3 has: its default model
+// when that provider is on, else the best Claude model of an enabled Claude instance, else any enabled provider's chat
+// model. Providers and models come from T3's settings and its model manifest (what orchestrator_capabilities reads).
+export function chooseModel(settings: Json, manifest: Json): [string, string] | null {
+  const raw = isObject(settings['providerInstances']) ? settings['providerInstances'] : {};
+  const instances = new Map<string, string>(); // enabled instance -> driver
+  for (const id of BUILT_IN_INSTANCES) instances.set(id, id);
+  for (const [id, v] of Object.entries(raw)) {
+    if (!isObject(v)) continue;
+    if (v['enabled'] === false) instances.delete(id);
+    else instances.set(id, typeof v['driver'] === 'string' && v['driver'] ? v['driver'] : id);
+  }
+  const m = isObject(manifest['manifest']) ? manifest['manifest'] : {};
+  const providers = isObject(m['providers']) ? m['providers'] : {};
+  const current = isObject(m['currentModels']) ? m['currentModels'] : {};
+  // a driver's models, best first: its chat default, then its current models in the manifest's order
+  const modelsOf = (driver: string): string[] => {
+    const p = isObject(providers[driver]) ? providers[driver] : {};
+    const defaults = isObject(p['defaults']) ? p['defaults'] : {};
+    const listed = Array.isArray(current[driver]) ? (current[driver] as unknown[]) : [];
+    const known = Array.isArray(p['models']) ? (p['models'] as unknown[]) : [];
+    const live = known.filter((x) => isObject(x) && x['status'] === 'current').map((x) => (x as Json)['slug']);
+    const all = [defaults['chat'], ...listed, ...live].filter((s): s is string => typeof s === 'string' && s !== '');
+    return [...new Set(all)];
+  };
+  const def = isObject(settings['defaultModelSelection']) ? settings['defaultModelSelection'] : {};
+  const [defInstance, defModel] = [def['instanceId'], def['model']];
+  if (typeof defInstance === 'string' && instances.has(defInstance) && typeof defModel === 'string' && defModel) {
+    return [defInstance, defModel];
+  }
+  const enabled = [...instances].sort(
+    ([a, da], [b, db]) => Number(db === CLAUDE) - Number(da === CLAUDE) || a.localeCompare(b),
+  );
+  for (const [id, driver] of enabled) {
+    const best = modelsOf(driver)[0];
+    if (best) return [id, best];
+  }
+  return null;
 }
 
 // What an update reaches outside the checkout; tests replace these.

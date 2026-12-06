@@ -86,11 +86,11 @@ test('a failed lookup is asked again on the next call', async () => {
   spyOn(bot.users, 'info').mockImplementation(({ user }: { user: string }): Promise<Json> => {
     calls.push(user);
     if (calls.length === 1) return Promise.reject(new Error('ratelimited'));
-    return Promise.resolve({ ok: true, user: { id: user, real_name: 'Salah' } });
+    return Promise.resolve({ ok: true, user: { id: user, real_name: 'Alex' } });
   });
-  expect(await requests.teamMember('U_SALAH')).toBe(false);
-  expect(await requests.teamMember('U_SALAH')).toBe(true);
-  expect(await requests.teamMember('U_SALAH')).toBe(true);
-  expect(calls).toEqual(['U_SALAH', 'U_SALAH']); // the answer is kept, the failure was not
+  expect(await requests.teamMember('U_ALEX')).toBe(false);
+  expect(await requests.teamMember('U_ALEX')).toBe(true);
+  expect(await requests.teamMember('U_ALEX')).toBe(true);
+  expect(calls).toEqual(['U_ALEX', 'U_ALEX']); // the answer is kept, the failure was not
   bot.users.info = info;
 });

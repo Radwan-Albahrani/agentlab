@@ -159,9 +159,9 @@ test('cancel all asks first and cancels on yes; a yes with nothing asked is a me
 });
 
 test("only the owner: anyone else's job words get them nothing of the jobs", async () => {
-  const said = await say('<@BCOMPANION> jobs', 'U_SALAH', 'C1');
+  const said = await say('<@BCOMPANION> jobs', 'U_ALEX', 'C1');
   expect(said).not.toContain('card');
-  await say('<@BCOMPANION> cancel all', 'U_SALAH', 'C1');
+  await say('<@BCOMPANION> cancel all', 'U_ALEX', 'C1');
   expect(acts).toEqual([]);
 });
 

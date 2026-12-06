@@ -24,6 +24,7 @@ import {
   RELATION_KINDS,
   RELATION_LABEL,
   roleAtLeast,
+  runNote,
   sec,
   STEPS,
   stepOf,
@@ -97,7 +98,7 @@ import {
   type Upload,
 } from '../../ds';
 import { useShell } from '../../shell/context';
-import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, type PickKind } from './picks';
+import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 
 // One issue whole, as Linear's app lays it out: its key small in the bar and its title as the heading, its properties
 // as chips right under it (a rail at the right on a desktop), what waits on you, the description, the agent's card,
@@ -184,6 +185,7 @@ function Body({
   const upload = useIssueUpload(d, card);
   const navigate = useNavigate();
   const { confirm, undoable } = useFeedback();
+  const stopFirst = useStopFirst(d);
   const { newIssue } = useShell();
   const boards = useDocketBoards().data?.boards ?? [];
   const canEdit = roleAtLeast(d.board.role, 'member');
@@ -201,7 +203,8 @@ function Body({
       { issue: card.id, ...values },
       { shown: (x) => ({ ...x, issues: x.issues.map((c) => (c.id === card.id ? { ...c, ...values } : c)) }), quiet: true },
     );
-  const change = (values: BulkValues) =>
+  const change = async (values: BulkValues) =>
+    (await stopFirst([card], values)) &&
     act(
       'bulk',
       { issues: [card.id], values },
@@ -781,7 +784,14 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
       : `${card.assigneeName || agent} starts once its owner says so.`
     : 'No agent on it.';
   const tone = card.waitsOn === 'you' ? 'waits' : card.stage === 'failed' || card.waitsOn === 'stuck' ? 'failed' : 'now';
-  const notes = [card.note, haltLine(card), card.linear.synced === 'error' ? 'Not synced with Linear.' : ''].filter(Boolean);
+  const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
+  // the run's line above already says what a queued run waits for, or that it hasn't started
+  const said = card.stage === 'queued' && (card.wait !== null || stuckInQueue);
+  const notes = [
+    said ? '' : runNote(card),
+    haltLine(card),
+    card.linear.synced === 'error' ? 'Not synced with Linear.' : '',
+  ].filter(Boolean);
   const pr = card.pr;
   const actions = [
     canEdit && !agent && mine && (
@@ -800,6 +810,13 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
       <Button key="start" variant="gray" size="sm" onClick={() => void act('start', { issue: card.id })}>
         <Icon name="play" />
         Start now
+      </Button>
+    ),
+    // its agent never took it up: Start calls the agent again for the same run
+    canEdit && owns && stuckInQueue && (
+      <Button key="again" variant="gray" size="sm" onClick={() => void act('start', { issue: card.id })}>
+        <Icon name="restart" />
+        Try again
       </Button>
     ),
     canEdit && owns && running && (

@@ -1,6 +1,6 @@
 // Files written whole or not at all: a temporary file beside the target, flushed, then renamed over it. A secret's
 // temporary file is 0600 from its creation, so its value is never readable by anyone else, even for a moment.
-import { chownSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, fchownSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 
@@ -13,10 +13,14 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, opts: W
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const fd = openSync(tmp, 'wx', opts.mode ?? 0o644);
   try {
-    writeSync(fd, typeof data === 'string' ? Buffer.from(data) : data);
-    fsyncSync(fd);
-    closeSync(fd);
-    if (opts.owner) chownSync(tmp, opts.owner.uid, opts.owner.gid);
+    try {
+      writeSync(fd, typeof data === 'string' ? Buffer.from(data) : data);
+      // on the open file, not its name: in a folder someone else writes, the name could be a link by now
+      if (opts.owner) fchownSync(fd, opts.owner.uid, opts.owner.gid);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });

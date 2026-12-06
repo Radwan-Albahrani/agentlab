@@ -1324,7 +1324,7 @@ async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
 // [verdict, detail] of a review task that stopped without publishing; reminded: it was sent NUDGE once.
 function ended(t: Task | undefined, reminded = false): [ReviewState, string] {
   const outcome = t ? machine.outcome(t) : '';
-  if (outcome === 'stopped') return ['stopped', ''];
+  if (outcome === 'stopped') return ['stopped', t?.pause_closed ? `${CANCELLED}${t.pause_closed}` : ''];
   if (outcome === 'asked') return ['asked', 'It asked you a question in the thread.'];
   if (outcome === 'failed') return ['failed', firstSentence(noEmoji(t?.latest ?? ''), 200) || 'The agent run failed.'];
   const said = firstSentence(noEmoji(t?.latest ?? ''), 200);
@@ -1432,16 +1432,31 @@ async function tellPaused(b: ReviewBatch): Promise<void> {
     });
     save();
   }
-  if (prs.some((e) => REVIEW.is(e.state, 'paused') && !e.signin) && !b.limit_told) {
+  const limited = prs.some((e) => REVIEW.is(e.state, 'paused') && !e.signin);
+  if (limited && !b.limit_told) {
     b.limit_told = true;
     const reset = resetOf(prs);
     const when = reset ? `at ${say(reset, 'near')}` : 'when the limit resets';
-    await chat.post(b.channel ?? '', threadOf(b), 'Paused for the usage limit', {
+    const ts = await chat.post(b.channel ?? '', threadOf(b), 'Paused for the usage limit', {
       md: `:double_vertical_bar: Paused for the usage limit; reviews resume ${when}.`,
     });
+    if (ts) b.limit_msg = ts;
+    save();
+  }
+  // the owner cancelled the restart or settled the chat while it waited: the message says so, not a resume time
+  const cancelled = prs.filter((e) => REVIEW.is(e.state, 'stopped') && e.detail?.startsWith(CANCELLED));
+  if (b.limit_msg && !limited && cancelled.length) {
+    const what = cancelled.length === 1 ? `The review of ${cancelled[0]?.id ?? ''}` : `${cancelled.length} reviews`;
+    const why = cancelled[0]?.detail?.slice(CANCELLED.length) ?? '';
+    await chat.update(b.channel ?? '', b.limit_msg, 'Cancelled', {
+      md: `:black_square_for_stop: Cancelled: ${what} won't resume after the usage limit (${why}).`,
+    });
+    delete b.limit_msg;
     save();
   }
 }
+
+const CANCELLED = 'Cancelled: '; // an ended review's detail when its usage-limit wait was cancelled (ended)
 
 // A failed or stopped review whose chat runs again (the owner continued it in T3): the card shows it reviewing and its
 // thread hears it is back on.

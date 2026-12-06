@@ -71,6 +71,14 @@ export const bridge = {
     input: z.object({}),
     output: z.object({ changedAt: z.number() }),
   }),
+  // the runs of this chat whose restart after a usage limit (the resumer's "continue") the owner cancelled: a companion
+  // asks while a chat waits out the limit, and stops waiting once its run is among them
+  restarts: call({
+    method: 'POST',
+    path: '/api/t3/restarts',
+    input: Thread,
+    output: z.object({ cancelled: z.array(z.string()) }),
+  }),
   // Docket's pipeline hands a card's pull request to the companion to review as its GitHub App; the companion asks for
   // them on its poll and hands each back once
   handovers: call({

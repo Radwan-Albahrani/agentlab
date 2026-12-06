@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { setMember, statusesOf } from '../src/boards.ts';
 import { issues } from '../src/db/schema.ts';
 import { historyOf, log } from '../src/history.ts';
+import { followers } from '../src/inbox.ts';
 import {
   archivedOf,
   archiveIssue,
@@ -12,7 +13,6 @@ import {
   createIssue,
   editIssue,
   findIssue,
-  followers,
   get,
   moveIssue,
   relate,

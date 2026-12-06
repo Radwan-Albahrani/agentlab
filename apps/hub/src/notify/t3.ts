@@ -1,5 +1,5 @@
 // Reading an agent's T3 database (statev2.sqlite, read-only through @agentlab/t3db) for what a ping says and how busy
-// the agent is (counts only), and its failed chats for its owner alone.
+// the agent is (counts only), and its failed and paused chats for its owner alone.
 import {
   epoch,
   field,
@@ -19,7 +19,7 @@ import {
   type T3,
 } from '@agentlab/t3db';
 import { and, asc, countDistinct, desc, eq, gt, gte, inArray, isNull, like, not, notInArray, sql } from 'drizzle-orm';
-import { limited, limitStops } from '@agentlab/t3db/stopped';
+import { limited, limitStops, settled, type Limited } from '@agentlab/t3db/stopped';
 import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
 import { dumps } from '../store/pyjson.ts';
@@ -36,6 +36,9 @@ export interface AppIds {
 // For an agent whose T3 files the hub may not read (the host agent): how to ask it for its ids; null for the rest.
 export type AskIds = (profile: string) => (() => Promise<AppIds>) | null;
 
+// The runs whose restart (the resumer's nudge) the agent's owner cancelled, from its Accounts app.
+export type CancelledOf = (profile: string) => Promise<string[]>;
+
 export class T3Files {
   private readonly template: string; // tests: '<folder>/{id}/...'
   private readonly agentDir: (id: string) => string;
@@ -43,13 +46,45 @@ export class T3Files {
   private readonly askIds: AskIds;
   private readonly asked = new Map<string, [number, AppIds]>(); // agent -> (when answered, its ids)
   private readonly asking = new Set<string>();
-  private readonly lives = new Map<string, [number, Live]>(); // agent -> (when read, how busy it was)
+  private readonly lives = new Map<string, [number, LiveRead]>(); // agent -> (when read, how busy it was)
   private readonly reading = new Set<string>();
+  private readonly cancelledOf: CancelledOf;
+  private readonly cancels = new Map<string, [number, ReadonlySet<string>]>(); // agent -> (when asked, cancelled runs)
+  private readonly cancelling = new Set<string>();
 
-  constructor(template: string, agentDir: (id: string) => string, askIds: AskIds = () => null) {
+  constructor(
+    template: string,
+    agentDir: (id: string) => string,
+    askIds: AskIds = () => null,
+    cancelledOf: CancelledOf = () => Promise.resolve([]),
+  ) {
     this.template = template;
     this.agentDir = agentDir;
     this.askIds = askIds;
+    this.cancelledOf = cancelledOf;
+  }
+
+  // The agent's cancelled restarts as last asked, asked again behind the answer once NEWEST_TTL s old (the first look
+  // has none yet); an Accounts app that can't answer keeps the last answer.
+  cancelled(profile: string): ReadonlySet<string> {
+    const kept = this.cancels.get(profile);
+    if ((!kept || performance.now() - kept[0] >= NEWEST_TTL * 1000) && !this.cancelling.has(profile)) {
+      this.cancelling.add(profile);
+      void this.cancelledOf(profile)
+        .then(
+          (runs) => {
+            this.keepCancelled(profile, runs);
+          },
+          () => undefined,
+        )
+        .finally(() => this.cancelling.delete(profile));
+    }
+    return kept?.[1] ?? new Set();
+  }
+
+  // A fresh answer: the hub just read the nudges, or cancelled or restored one.
+  keepCancelled(profile: string, runs: Iterable<string>): void {
+    this.cancels.set(profile, [performance.now(), new Set(runs)]);
   }
 
   // The asked agent's last answer, asked again behind it once NEWEST_TTL s old (the first look has none yet).
@@ -125,7 +160,7 @@ export class T3Files {
     if (!kept) {
       const out = this.readLive(profile);
       this.lives.set(profile, [performance.now(), out]);
-      return out;
+      return counted(out, this.cancelled(profile));
     }
     if (performance.now() - kept[0] >= LIVE_FRESH && !this.reading.has(profile)) {
       this.reading.add(profile);
@@ -138,15 +173,24 @@ export class T3Files {
         )
         .finally(() => this.reading.delete(profile));
     }
-    return kept[1];
+    return counted(kept[1], this.cancelled(profile));
   }
 
-  private readLive(profile: string): Live {
+  private readLive(profile: string): LiveRead {
     try {
       return this.read(profile, (db) => readLive(db));
     } catch {
       // no database yet (an agent that never ran T3), or T3 holds a lock past the timeout
-      return { ...NO_LIVE };
+      return { ...NO_LIVE, paused: [] };
+    }
+  }
+
+  // The chats a usage limit paused (pausedChats), but those whose restart the owner cancelled; for the agent's owner.
+  paused(profile: string, cancelled: ReadonlySet<string> = this.cancelled(profile)): PausedChat[] {
+    try {
+      return this.read(profile, (db) => pausedChats(db)).filter((c) => !cancelled.has(c.run));
+    } catch {
+      return [];
     }
   }
 
@@ -158,6 +202,22 @@ export class T3Files {
       return [];
     }
   }
+}
+
+// The runs of these nudges whose restart the owner cancelled.
+export const cancelledRuns = (nudges: readonly { run: string; state: string }[]): string[] =>
+  nudges.filter((n) => n.state === 'cancelled').map((n) => n.run);
+
+// What readLive reads: the counts, with the paused chats' runs so the owner's cancelled restarts can be left out.
+export interface LiveRead extends Live {
+  paused: { run: string; resets_at: number | null }[];
+}
+
+// The live counts without the paused chats whose restart the owner cancelled: nobody continues those.
+export function counted({ paused, ...live }: LiveRead, cancelled: ReadonlySet<string>): Live {
+  const left = paused.filter((p) => !cancelled.has(p.run));
+  const resets = left.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
+  return { ...live, limited: left.length, resumesAt: resets.length ? Math.min(...resets) : null };
 }
 
 const NO_LIVE: Live = {
@@ -172,7 +232,7 @@ const NO_LIVE: Live = {
 };
 export const LIVE_FRESH = 2_000; // ms
 
-type LiveAnswer = { id: number; ok: true; live: Live } | { id: number; ok: false; error: string };
+type LiveAnswer = { id: number; ok: true; live: LiveRead } | { id: number; ok: false; error: string };
 
 let reader: Worker | null = null;
 let asks = 0;
@@ -198,7 +258,7 @@ function readerThread(): Worker {
 }
 
 // readLive of the database at `path` on the reader thread.
-async function liveOffLoop(path: string): Promise<Live> {
+async function liveOffLoop(path: string): Promise<LiveRead> {
   const ask: LiveAsk = { id: ++asks, path };
   const a = await new Promise<LiveAnswer>((resolve) => {
     waiting.set(ask.id, resolve);
@@ -211,7 +271,7 @@ async function liveOffLoop(path: string): Promise<Live> {
 // How busy the agent is, as counts only: chats running (the owner's, and background ones such as a companion's),
 // waiting on an answer, finished or failed in the last hours, and paused by a usage limit (a limit stop is no
 // failure: the resumer continues it). Subagents don't count as chats of their own.
-export function readLive(db: T3, at = Date.now() / 1000): Live {
+export function readLive(db: T3, at = Date.now() / 1000): LiveRead {
   const out: Live = { ...NO_LIVE };
   const cutoff = stamp(at - RECENT_S);
   const worker = sql<number>`${isWorker()}`;
@@ -245,28 +305,41 @@ export function readLive(db: T3, at = Date.now() / 1000): Live {
   const since = sinceFailing(db, failed);
   out.failed = failed.length;
   out.recovered = [...since.values()].filter((s) => s === 'recovered').length;
-  const paused = limited(db, at);
-  const subagents = new Set(
-    db
-      .select({ thread: Thread.threadId })
-      .from(Thread)
-      .where(
-        and(
-          inArray(
-            Thread.threadId,
-            paused.map((p) => p.thread),
-          ),
-          isSubagent(),
-        ),
-      )
-      .all()
-      .map((r) => r.thread),
+  const paused = pausedChats(db, at).map((p) => ({ run: p.run, resets_at: p.resets_at }));
+  return { ...counted({ ...out, paused }, new Set()), paused };
+}
+
+// A chat a usage limit paused, as Live.limited counts it.
+export interface PausedChat extends Limited {
+  background: boolean; // started through T3's API, e.g. a companion's review
+}
+
+// The chats behind Live.limited, newest stop first: a subagent's folds into its lead's, and a settled chat (marked
+// settled in T3, written in since) is continued by nobody, so both are left out.
+export function pausedChats(db: T3, at = Date.now() / 1000): PausedChat[] {
+  const stopped = limited(db, at);
+  if (!stopped.length) return [];
+  const done = settled(
+    db,
+    stopped.map((p) => p.run),
   );
-  const chats = paused.filter((p) => !subagents.has(p.thread));
-  out.limited = chats.length;
-  const resets = chats.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
-  out.resumesAt = resets.length ? Math.min(...resets) : null;
-  return out;
+  const paused = stopped.filter((p) => !done[p.run]);
+  if (!paused.length) return [];
+  const kinds = db
+    .select({ thread: Thread.threadId, subagent: sql<number>`${isSubagent()}`, worker: sql<number>`${isWorker()}` })
+    .from(Thread)
+    .where(
+      inArray(
+        Thread.threadId,
+        paused.map((p) => p.thread),
+      ),
+    )
+    .all();
+  const kind = new Map(kinds.map((k) => [k.thread, k]));
+  return paused
+    .filter((p) => !kind.get(p.thread)?.subagent)
+    .map((p) => ({ ...p, background: Boolean(kind.get(p.thread)?.worker) }))
+    .toSorted((a, b) => b.stopped - a.stopped);
 }
 
 interface FailedRun {

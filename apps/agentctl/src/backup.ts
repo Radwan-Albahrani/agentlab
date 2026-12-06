@@ -1,15 +1,27 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
 // WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
-import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
+import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import * as channels from './channels.ts';
 import * as config from './config.ts';
 import type { Cluster } from './config.ts';
-import { vacuumInto } from './db/sqlite.ts';
 import * as deploy from './deploy.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
-import { AGENT_UID, chown, errorText, exists, Failed, isDir, Needs, needRoot, Plan, run, say } from './util.ts';
+import {
+  AGENT_UID,
+  errorText,
+  exists,
+  Failed,
+  isDir,
+  Needs,
+  needRoot,
+  Plan,
+  run,
+  say,
+  TimeoutExpired,
+} from './util.ts';
 
 export const DB_SUFFIXES = ['.sqlite', '.sqlite3', '.db'];
 export const BUSY_S = 30; // how long a locked database may hold up its copy before it's reported as failed
@@ -34,47 +46,106 @@ export function root(cfg: Cluster): string {
   return `${cfg.data}/backups`;
 }
 
-// Every database file under `base` (relative paths), skipping caches and empty files.
-export function databases(base: string): string[] {
+// Every database file under `sub` below `base` (paths relative to `sub`), skipping caches and empty files. The walk
+// goes through open folders and skips links: an agent's link never makes root back up a file outside its folder.
+export function databases(base: string, sub = ''): string[] {
   const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      let st;
-      try {
-        st = statSync(path);
-      } catch {
+  const walk = (folder: SafeFolder, rel: string, depth: number): void => {
+    for (const e of folder.entries()) {
+      if (e.dir) {
+        if (depth <= 1 || ['node_modules', '.git', 'cache', 'Cache'].includes(e.name)) continue;
+        let child: SafeFolder;
+        try {
+          child = folder.folder(e.name);
+        } catch {
+          continue; // gone, or a link by now
+        }
+        try {
+          walk(child, join(rel, e.name), depth - 1);
+        } finally {
+          child.close();
+        }
         continue;
       }
-      if (st.isDirectory()) {
-        if (!['node_modules', '.git', 'cache', 'Cache'].includes(name)) walk(path);
-      } else if (DB_SUFFIXES.some((x) => name.endsWith(x)) && st.size > 0) {
+      const st = folder.lstat(e.name);
+      if (st?.isFile() && DB_SUFFIXES.some((x) => e.name.endsWith(x)) && st.size > 0) {
         // an empty file holds no data; T3's server-owner.sqlite is one, write-locked while t3 serve runs
-        out.push(relative(base, path));
+        out.push(join(rel, e.name));
       }
     }
   };
-  walk(base);
+  let top: SafeFolder;
+  try {
+    top = new SafeFolder(base, sub);
+  } catch {
+    return [];
+  }
+  try {
+    walk(top, '', MAX_DEPTH);
+  } finally {
+    top.close();
+  }
   return out.sort();
 }
 
+export const T3_DIR = 'home/.t3'; // in the agent's folder
+
 export function t3Root(cfg: Cluster, agentId: string): string {
-  return `${config.agent(cfg, agentId).path}/home/.t3`;
+  return `${config.agent(cfg, agentId).path}/${T3_DIR}`;
 }
 
-// A consistent copy of `src` at `dst`, or an error saying why not.
-export function copyDb(src: string, dst: string, busyS: number = BUSY_S): void {
+function parent(rel: string): string {
+  const up = dirname(rel);
+  return up === '.' ? '' : up;
+}
+
+const VACUUM = join(import.meta.dir, 'db', 'vacuum.ts');
+export const HANG_S = 30; // on top of busyS: a copy still running then is stuck (a FIFO swapped in) and is killed
+
+// A consistent copy of the database `rel` below `base` at `dst`, or an error saying why not; reached through open
+// folders, never a link or a file it leads to (db/vacuum.ts), in a child process killed when it hangs.
+export function copyDb(base: string, rel: string, dst: string, busyS: number = BUSY_S): void {
   mkdirSync(dirname(dst), { recursive: true });
   const tmp = `${dst}.tmp`;
   rmSync(tmp, { force: true });
+  let rc: number;
+  let out: string;
   try {
-    vacuumInto(src, tmp, busyS);
+    [rc, out] = run([process.execPath, VACUUM, base, rel, tmp, String(busyS)], {
+      check: false,
+      timeout: busyS + HANG_S,
+    });
   } catch (error) {
     rmSync(tmp, { force: true });
-    if (/locked|busy/i.test(errorText(error))) throw new Failed(`database is locked (gave up after ${busyS} s)`);
+    if (error instanceof TimeoutExpired) throw new Failed(`its copy hung (stopped after ${busyS + HANG_S} s)`);
     throw error;
   }
+  if (rc) {
+    rmSync(tmp, { force: true });
+    if (/locked|busy/i.test(out)) throw new Failed(`database is locked (gave up after ${busyS} s)`);
+    throw new Failed(out.split('\n').findLast(Boolean) ?? `its copy failed (${rc})`);
+  }
   run(['mv', '-f', '--', tmp, dst]);
+}
+
+// One database of a backup (`src`) put back as `rel` in the agent's T3 folder, its stale sidecars removed; never
+// through a link the agent planted, and owned by the agent from the start.
+export function putBack(agentPath: string, rel: string, src: string): void {
+  using folder = new SafeFolder(agentPath, join(T3_DIR, parent(rel)), { create: true });
+  const name = basename(rel);
+  for (const sidecar of ['-wal', '-shm', '-journal']) folder.remove(name + sidecar); // a stale WAL would be replayed
+  folder.copyFrom(name, src, { uid: AGENT_UID });
+}
+
+// A queue snapshot (`dump`) put back in the agent's queue folder, its AOF moved aside so the queue starts from the
+// snapshot; never through a link the agent planted.
+export function putBackQueue(agentPath: string, dump: string, date: string): void {
+  using folder = new SafeFolder(agentPath, `home/${AGENT_QUEUE_DIR}`, { create: true });
+  if (folder.lstat('appendonlydir')?.isDirectory()) {
+    const aside = `appendonlydir.before-restore-${date}`;
+    folder.rename('appendonlydir', folder.lstat(aside) ? `${aside}-${Date.now()}` : aside);
+  }
+  folder.copyFrom('dump.rdb', dump, { uid: AGENT_UID });
 }
 
 export function day(at: Date = new Date()): string {
@@ -117,19 +188,24 @@ export async function runBackup(cfg: Cluster, configPath: string, today: Date = 
   mkdirSync(dest, { recursive: true, mode: 0o700 });
   let copied = 0;
   const failed: string[] = [];
-  const sources: [string, string][] = [
-    ...cfg.agents.map((a): [string, string] => [`agents/${a.id}`, t3Root(cfg, a.id)]),
-    ...cfg.companions.map((c): [string, string] => [`companions/${c.name}`, `${cfg.data}/companions/${c.name}`]),
+  // [name, base, folder below it]: an agent's folders are walked from its own, part by part
+  const sources: [string, string, string][] = [
+    ...cfg.agents.map((a): [string, string, string] => [`agents/${a.id}`, a.path, T3_DIR]),
+    ...cfg.companions.map((c): [string, string, string] => [
+      `companions/${c.name}`,
+      `${cfg.data}/companions/${c.name}`,
+      '',
+    ]),
     // a WhatsApp channel's session: a restore keeps the phone linked
     ...cfg.channels
       .filter((c) => c.app === 'whatsapp')
-      .map((c): [string, string] => [`whatsapp/${c.id}`, channels.sessionOf(cfg, c.owner, c.id)]),
-    ['docket', `${cfg.data}/docket`],
+      .map((c): [string, string, string] => [`whatsapp/${c.id}`, channels.sessionOf(cfg, c.owner, c.id), '']),
+    ['docket', `${cfg.data}/docket`, ''],
   ];
-  for (const [name, base] of sources) {
-    for (const rel of isDir(base) ? databases(base) : []) {
+  for (const [name, base, sub] of sources) {
+    for (const rel of databases(base, sub)) {
       try {
-        copyDb(join(base, rel), join(dest, name, rel));
+        copyDb(base, join(sub, rel), join(dest, name, rel));
         copied++;
       } catch (error) {
         failed.push(`${name}/${rel}: ${errorText(error)}`);
@@ -137,20 +213,33 @@ export async function runBackup(cfg: Cluster, configPath: string, today: Date = 
     }
   }
   let snapshots = 0;
-  const queueList: [string, string, string][] = [
-    ...queueSources(cfg),
-    ...cfg.agents.map((a): [string, string, string] => [`agent-${a.id}`, '', `${a.path}/home/${AGENT_QUEUE_DIR}`]),
+  const queueList: [string, string, string, string][] = [
+    ...queueSources(cfg).map(([name, socket, dir]): [string, string, string, string] => [name, socket, dir, '']),
+    ...cfg.agents.map((a): [string, string, string, string] => [
+      `agent-${a.id}`,
+      '',
+      a.path,
+      `home/${AGENT_QUEUE_DIR}`,
+    ]),
   ];
-  for (const [name, socket, dir] of queueList) {
-    if (!isDir(dir) || (socket && !exists(socket))) continue;
+  for (const [name, socket, base, sub] of queueList) {
+    let folder: SafeFolder;
     try {
+      folder = new SafeFolder(base, sub);
+    } catch {
+      continue;
+    }
+    try {
+      if (socket && !exists(socket)) continue;
       await snapshotQueue(cfg, name, socket);
       const target = join(dest, 'queues', name, 'dump.rdb');
       mkdirSync(dirname(target), { recursive: true });
-      copyFileSync(join(dir, 'dump.rdb'), target);
+      if (!folder.copyTo('dump.rdb', target)) throw new Failed('its dump.rdb is missing or not a plain file');
       snapshots++;
     } catch (error) {
       failed.push(`queues/${name}: ${errorText(error)}`);
+    } finally {
+      folder.close();
     }
   }
   copyFileSync(configPath, `${dest}/cluster.toml`);
@@ -217,7 +306,7 @@ export async function restore(
   const target = t3Root(cfg, agentId);
   const dbs = databases(src);
   const queueDump = `${root(cfg)}/${date}/queues/agent-${agentId}/dump.rdb`;
-  const queueDir = `${config.agent(cfg, agentId).path}/home/${AGENT_QUEUE_DIR}`;
+  const agentPath = config.agent(cfg, agentId).path;
   const stack = `agentlab-agent-${agentId}`;
   const lines = [
     `stop ${stack}`,
@@ -230,23 +319,8 @@ export async function restore(
   needRoot('agentctl backup restore');
   const plan = new Plan(false);
   await deploy.stop(cfg, stack, plan);
-  for (const rel of dbs) {
-    const dst = join(target, rel);
-    for (const sidecar of ['-wal', '-shm', '-journal']) {
-      if (exists(dst + sidecar)) unlinkSync(dst + sidecar); // a stale WAL would be replayed onto the restored file
-    }
-    mkdirSync(dirname(dst), { recursive: true });
-    copyFileSync(join(src, rel), dst);
-    chown(dst, AGENT_UID);
-  }
-  if (exists(queueDump)) {
-    // the AOF goes aside, so the queue starts from the snapshot and writes a new AOF from it
-    const aof = join(queueDir, 'appendonlydir');
-    if (isDir(aof)) run(['mv', '--', aof, `${aof}.before-restore-${date}`]);
-    mkdirSync(queueDir, { recursive: true });
-    copyFileSync(queueDump, join(queueDir, 'dump.rdb'));
-    chown(join(queueDir, 'dump.rdb'), AGENT_UID);
-  }
+  for (const rel of dbs) putBack(agentPath, rel, join(src, rel));
+  if (exists(queueDump)) putBackQueue(agentPath, queueDump, date);
   await deploy.start(cfg, stack, plan);
   return { restored: dbs };
 }

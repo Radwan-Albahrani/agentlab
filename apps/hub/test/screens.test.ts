@@ -308,22 +308,22 @@ describe('storage', () => {
   test("an unused disk image is an admin's to look into and remove", async () => {
     t.up.usage.images = [
       { person: 'sara-example-com', real: 20 * GB, size: 60 * GB, changed: 1, used: true },
-      { person: 'albaraa-netzero-sa', real: 9 * GB, size: 60 * GB, changed: 1, used: false },
+      { person: 'alex-example-org', real: 9 * GB, size: 60 * GB, changed: 1, used: false },
     ];
     t.up.usage.at = Date.now() / 1000;
     const images = new Map(
       ((await storage(as('admin@example.com'))) as { images: Json[] }).images.map((i) => [i['person'], i]),
     );
-    expect(images.get('albaraa-netzero-sa')?.['peek']).toBeNull(); // not looked into yet
+    expect(images.get('alex-example-org')?.['peek']).toBeNull(); // not looked into yet
     const used = await post(t, '/api/storage/disk/sara-example-com/delete', {}, ADMIN);
     expect((used.json as { error: string }).error).toContain('in use by an agent');
-    const unused = await post(t, '/api/storage/disk/albaraa-netzero-sa/delete', {}, ADMIN);
+    const unused = await post(t, '/api/storage/disk/alex-example-org/delete', {}, ADMIN);
     expect((unused.json as { message: string }).message).toContain('Deleting the disk');
     expect(t.up.manageAsked).toEqual([
-      { by: 'admin@example.com', job: { op: 'disk.remove', disk: 'albaraa-netzero-sa' } },
+      { by: 'admin@example.com', job: { op: 'disk.remove', disk: 'alex-example-org' } },
     ]);
     expect(((await storage(as('sara@example.com'))) as { images: unknown[] }).images).toEqual([]);
-    expect((await post(t, '/api/storage/disk/albaraa-netzero-sa/delete', {}, SARA)).status).toBe(403);
+    expect((await post(t, '/api/storage/disk/alex-example-org/delete', {}, SARA)).status).toBe(403);
   });
 
   test('disk conversions show to admins all, and to a person their own', async () => {
@@ -600,11 +600,11 @@ describe('needs', () => {
   });
 
   test('a secret waiting for its container to start is pending, not a problem', async () => {
-    const added = 'companions/zubda/agent-key.txt added';
+    const added = 'companions/basil/agent-key.txt added';
     const at = Date.now() / 1000;
     const snapshot = async (events: Json[], status: string) => {
       const base = await t.hub.host.snapshot();
-      const row = { name: 'companion-ubyy', service: 'companion', stack: 'agentlab-companion-zubda', state: 'running' };
+      const row = { name: 'companion-k3fq', service: 'companion', stack: 'agentlab-companion-basil', state: 'running' };
       return {
         ...base,
         events: events as never,
@@ -613,8 +613,8 @@ describe('needs', () => {
     };
     // the watcher's words before and after it called this pending
     for (const e of [
-      { detail: '✓ installed for the agent (bridge-key) · ✗ no running agentlab-companion-zubda', ok: false },
-      { detail: '✓ installed for the agent (bridge-key) · ✓ applies when agentlab-companion-zubda starts', ok: true },
+      { detail: '✓ installed for the agent (bridge-key) · ✗ no running agentlab-companion-basil', ok: false },
+      { detail: '✓ installed for the agent (bridge-key) · ✓ applies when agentlab-companion-basil starts', ok: true },
     ]) {
       expect([...secretNeeds(await snapshot([{ at, kind: 'secret', title: added, ...e }], 'Up 2 hours'))]).toEqual([]);
     }
@@ -622,7 +622,7 @@ describe('needs', () => {
       at: at - 60,
       kind: 'secret',
       title: added,
-      detail: '✓ installed for the agent (bridge-key) · ✗ restarting agentlab-companion-zubda failed: Error',
+      detail: '✓ installed for the agent (bridge-key) · ✗ restarting agentlab-companion-basil failed: Error',
       ok: false,
     };
     // running since before the change: it has not read it
@@ -632,14 +632,14 @@ describe('needs', () => {
     const token = {
       at,
       kind: 'secret',
-      title: 'companions/zubda/bot-token.txt changed',
-      detail: '✓ restarted agentlab-companion-zubda', // a later change's restart loaded it too
+      title: 'companions/basil/bot-token.txt changed',
+      detail: '✓ restarted agentlab-companion-basil', // a later change's restart loaded it too
       ok: true,
     };
     expect([...secretNeeds(await snapshot([token, failed], 'Up 2 hours'))]).toEqual([]);
     const item = (found[0] as unknown as [unknown, Json])[1];
-    expect(item['title']).toBe('Secret not applied: companions/zubda/agent-key.txt');
-    expect(String(item['detail'])).toStartWith('restarting agentlab-companion-zubda failed: Error. Restart its');
+    expect(item['title']).toBe('Secret not applied: companions/basil/agent-key.txt');
+    expect(String(item['detail'])).toStartWith('restarting agentlab-companion-basil failed: Error. Restart its');
   });
 
   test('a companion not set up', async () => {

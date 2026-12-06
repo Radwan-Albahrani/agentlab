@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import * as config from '../src/config.ts';
-import { Failed, OUT } from '../src/util.ts';
+import { Failed, OUT, writeNow } from '../src/util.ts';
 
 export const REPO = resolvePath(import.meta.dir, '..', '..', '..');
 export const EXAMPLE = join(REPO, 'cluster.example.toml');
@@ -93,6 +93,10 @@ export function tempDir(prefix = 'agentctl-test-'): [string, () => void] {
 // Quiet output that tests can read: say/warn collect into OUT instead of printing.
 export function quiet(): void {
   OUT.json = true;
+  OUT.quiet = false;
+  OUT.log = [];
+  OUT.pause = writeNow;
+  OUT.warnLine = null;
   OUT.messages = [];
   OUT.warnings = [];
   OUT.changes = [];

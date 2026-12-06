@@ -23,6 +23,7 @@ import * as secret from './secret.ts';
 import * as setup from './setup.ts';
 import * as sizing from './sizing.ts';
 import * as status from './status.ts';
+import * as steps from './steps.ts';
 import * as update from './update.ts';
 import {
   clock,
@@ -300,6 +301,11 @@ export const CLI: Command = {
           help: "don't wait for busy agents: restart them now and resume their chats",
         },
         { flag: '--force', kind: 'flag', help: 'deploy even while heavy work (checks, builds, low memory) runs' },
+        {
+          flag: '--verbose',
+          kind: 'flag',
+          help: 'print every step in detail, not one line per step (or set AGENTLAB_VERBOSE=1)',
+        },
         {
           ...dryRun,
           help: 'print the accepted dependency upgrades the next release would take, whether heavy work would hold it, change nothing',
@@ -596,6 +602,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
         argv: argv.filter((a) => a !== '--pulled'),
         resumeNow: args.flag('resume'),
         force: args.flag('force'),
+        verbose: steps.verbose(args.flag('verbose')),
       })),
     };
   }
@@ -669,6 +676,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
   let result: Result = {};
   let code = OK;
   let error = '';
+  let shown = false;
   try {
     privileges.elevate(args, argv);
     await oneAtATime(args, argv);
@@ -678,6 +686,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
     code = e.code;
     error = e.message;
     result = e.result;
+    shown = update.shown.has(e);
   }
   if (OUT.json) {
     const report: Report = {
@@ -690,7 +699,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
       warnings: OUT.warnings,
     };
     process.stdout.write(`${JSON.stringify(report, null, 1)}\n`);
-  } else if (error) {
+  } else if (error && !shown) {
     process.stderr.write(`${code === NEEDS ? 'needs action: ' : 'error: '}${error}\n`);
   }
   return code;
@@ -701,6 +710,7 @@ if (import.meta.main) {
   process.on('SIGINT', () => {
     if (interrupted) process.exit(130);
     interrupted = true;
+    steps.interrupted();
     if (OUT.json) {
       process.stdout.write(
         `${JSON.stringify({ ok: false, exit: 1, error: 'interrupted', result: {}, changes: OUT.changes, messages: OUT.messages, warnings: OUT.warnings }, null, 1)}\n`,

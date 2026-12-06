@@ -10,7 +10,7 @@ import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
 import { PhoneSettings } from './notify/settings.ts';
-import { T3Files } from './notify/t3.ts';
+import { cancelledRuns, T3Files } from './notify/t3.ts';
 import type { Watcher } from './notify/watcher.ts';
 import { WebPush } from './notify/webpush.ts';
 import type { Background } from './queue.ts';
@@ -101,6 +101,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
       env.t3,
       (id) => agentDir(cluster(), env.agents, id),
       (id) => (isHostAgent(cluster(), id) ? () => agents.t3App(id) : null),
+      async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
     ),
     background: parts.background,
     companionApi: new CompanionApi(

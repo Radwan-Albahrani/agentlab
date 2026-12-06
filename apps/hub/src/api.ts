@@ -2,7 +2,8 @@
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import * as actions from './actions.ts';
-import { chatApps } from './cluster.ts';
+import { chatApps, companions, displayName } from './cluster.ts';
+import { cancelledRuns } from './notify/t3.ts';
 import { mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
@@ -53,7 +54,38 @@ function int(v: unknown, fallback: number): number {
 
 async function nudges(v: View, agentId: string): Promise<Json> {
   const out = await v.hub.agents.get(agentId, 'nudges', {});
+  v.hub.t3.keepCancelled(agentId, cancelledRuns(out.nudges));
   return { nudges: out.nudges.map((n) => ({ ...n, link: v.hub.t3.threadLink(agentId, n.thread) })) };
+}
+
+const WAITING: ReadonlySet<string> = new Set(['scheduled', 'failed']); // a nudge that will still say continue
+
+// The chats a usage limit paused, as the agent's card counts them, each with who continues it: its restart (an open
+// nudge), the companion whose task it is, or nobody ('you'); 'unknown' while the Accounts app can't say.
+async function paused(v: View, agentId: string): Promise<Json> {
+  const listed = await v.hub.agents.get(agentId, 'nudges', {}).then(
+    (out) => out.nudges,
+    () => null,
+  );
+  if (listed) v.hub.t3.keepCancelled(agentId, cancelledRuns(listed));
+  const chats = v.hub.t3.paused(agentId);
+  const nudgeOf = new Map((listed ?? []).map((n) => [n.run, n]));
+  const background = chats.filter((c) => c.background).map((c) => c.thread);
+  const companionOf = new Map<string, string>();
+  for (const [name, agent] of companions(v.ctx.cluster)) {
+    if (agent !== agentId || !background.length) continue;
+    for (const chat of v.hub.companions.db(name).t3Chats(background))
+      companionOf.set(chat, displayName(v.ctx.cluster, name));
+  }
+  return {
+    chats: chats.map((c) => {
+      const nudge = nudgeOf.get(c.run) ?? null;
+      const companion = companionOf.get(c.thread) ?? '';
+      const by =
+        listed === null ? 'unknown' : nudge && WAITING.has(nudge.state) ? 'restart' : companion ? 'companion' : 'you';
+      return { ...c, by, companion, nudge, link: v.hub.t3.threadLink(agentId, c.thread) };
+    }),
+  };
 }
 
 export const GET: readonly Route[] = [
@@ -91,6 +123,8 @@ export const GET: readonly Route[] = [
     const id = m[0] ?? '';
     return { chats: v.hub.t3.failed(id).map((c) => ({ ...c, link: v.hub.t3.threadLink(id, c.thread) })) };
   }),
+  // the chats a usage limit paused (the card's count), each with who continues it
+  route('GET', `/api/agents/${AGENT}/paused`, OWN(), (v, m) => paused(v, m[0] ?? '')),
   // the agent's companions as its owner keeps them: role, prompt, model, connectors and Docket tools
   route('GET', `/api/agents/${AGENT}/companions`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'companions', {})),
   // the agent's background jobs (its owner's to see, retry or dismiss)

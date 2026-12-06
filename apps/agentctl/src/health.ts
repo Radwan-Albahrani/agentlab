@@ -2,6 +2,7 @@
 import type { AgentCfg, Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
 import * as render from './render.ts';
+import { progress } from './steps.ts';
 import { clock, Failed, isObject, run, say, str, type Sleep } from './util.ts';
 
 export const READY_S = 20 * 60;
@@ -89,6 +90,8 @@ export async function waitReady(
     waiting = cfg.agents
       .map((a): [string, [AgentState, string]] => [a.id, state(cfg, a)])
       .filter(([, s]) => s[0] !== 'healthy');
+    const first = waiting.map(([id]) => id).sort()[0];
+    progress({ done: cfg.agents.length - waiting.length, total: cfg.agents.length, ...(first ? { item: first } : {}) });
     if (!waiting.length) return;
     const rolled = now() - start >= MISSING_GRACE_S;
     const stuck = waiting.filter(([, s]) => s[0] === 'exited' || (s[0] === 'missing' && rolled));

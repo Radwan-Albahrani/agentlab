@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -371,6 +372,48 @@ describe('Template', () => {
     expect(existsSync(`${elsewhere}/template.json`)).toBe(false);
   });
 
+  test('a checkout reached through a link higher up is refused', async () => {
+    const companions = `${tmp}/agents/sara/workspace/companions`;
+    replaceFile(companions, `${tmp}/elsewhere`);
+    symlinkSync(`${tmp}/elsewhere`, companions);
+    const r = await runUpdate();
+    expect(r.result).toBe('skipped');
+    expect(r.detail).toContain('not a plain folder');
+  });
+
+  test("a scratch folder in the checkout's .git is written and removed through its open folder", () => {
+    const outside = `${tmp}/outside`;
+    write(`${outside}/keep`, 'keep');
+    const map = template.mountMap([{ Source: `${tmp}/agents/sara/workspace`, Destination: '/workspace' }]);
+    const checkout = new template.Checkout(co, { container: 'agent-c1', map }, `${tmp}/agents/sara`);
+    const scratch = checkout.scratch('agentlab-test-');
+    expect(dirname(scratch.path)).toBe(`${co}/.git`);
+    write(join(scratch.here, 'tree', 'a'), 'x');
+    expect(readFileSync(join(scratch.path, 'tree', 'a'), 'utf8')).toBe('x');
+    symlinkSync(outside, join(scratch.here, 'out'));
+    scratch.own();
+    scratch.drop();
+    expect(readdirSync(`${co}/.git`).filter((n) => n.startsWith('agentlab-'))).toEqual([]);
+    expect(readFileSync(`${outside}/keep`, 'utf8')).toBe('keep');
+  });
+
+  test('a scratch folder the agent swaps for a link before the template is written sends nothing outside', () => {
+    const outside = `${tmp}/outside`;
+    mkdirSync(outside);
+    const map = template.mountMap([{ Source: `${tmp}/agents/sara/workspace`, Destination: '/workspace' }]);
+    const checkout = new template.Checkout(co, { container: 'agent-c1', map }, `${tmp}/agents/sara`);
+    const write = template.host.writeTemplate;
+    template.host.writeTemplate = (dst) => {
+      // the agent owns .git: it removes the fresh folder and plants a link by its name
+      const name = readdirSync(`${co}/.git`).find((n) => n.startsWith('agentlab-template-')) ?? '';
+      rmdirSync(`${co}/.git/${name}`);
+      symlinkSync(outside, `${co}/.git/${name}`);
+      write(dst);
+    };
+    expect(() => checkout.snapshotTree()).toThrow();
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
   test('a symlinked checkout is refused', async () => {
     const real = `${tmp}/elsewhere`;
     replaceFile(co, real);
@@ -417,7 +460,8 @@ describe('Reachable', () => {
 
   test('an owner who cannot gets a bind mount for the update, and it goes after', async () => {
     fake(false);
-    const checkout = '/srv/agentlab/people/p/a/workspace/companions/digest';
+    const checkout = `${tmp}/people/p/a/workspace/companions/digest`;
+    mkdirSync(checkout, { recursive: true });
     let where = '';
     let error: unknown;
     try {
@@ -431,9 +475,26 @@ describe('Reachable', () => {
       error = e;
     }
     expect(error).toBeInstanceOf(Error);
-    expect(calls[1]).toEqual(['mount', '--bind', checkout, where]);
+    // the checkout as opened, by its fd: a part swapped for a link since can't change what is mounted
+    expect(calls[1]).toEqual(['mount', '--bind', expect.stringMatching(/^\/proc\/\d+\/fd\/\d+$/), where]);
     expect(calls[2]).toEqual(['umount', '--lazy', where]);
     expect(existsSync(where)).toBe(false);
+  });
+
+  test('a checkout reached through a link is never mounted', async () => {
+    fake(false);
+    mkdirSync(`${tmp}/elsewhere/digest`, { recursive: true });
+    mkdirSync(`${tmp}/people/p/a/workspace`, { recursive: true });
+    symlinkSync(`${tmp}/elsewhere`, `${tmp}/people/p/a/workspace/companions`);
+    const checkout = `${tmp}/people/p/a/workspace/companions/digest`;
+    let error: unknown;
+    try {
+      await template.reachable(checkout, 1000, (w) => Promise.resolve(w), `${tmp}/people/p/a`);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect(calls.some((c) => c[0] === 'mount')).toBe(false);
   });
 
   test('the update runs git in the view, as the checkout owner', () => {
@@ -456,6 +517,7 @@ describe('Reachable', () => {
       throw new util.Failed('stop here');
     });
     const cfg = resolve(undefined, { cluster__data: tmp });
+    for (const a of cfg.agents) a.path = tmp; // the checkout is below its agent's folder
     expect(template.updateOne(cfg, companion('digest'))).rejects.toThrow('stop here');
     expect(seen).toEqual([[co, lstatSync(co).uid]]);
     expect(gits.length).toBeGreaterThan(0);
@@ -488,7 +550,8 @@ describe('AskAgent', () => {
       return [0, (cmd.at(-1) ?? '').includes('cat') ? settings : '{}'];
     });
     expect(template.askAgent(resolve(), companion('leafy'), 'src/prompts.ts')).toBe(true);
-    const [add = [], , start = []] = calls;
+    const [add = []] = calls;
+    const start = calls.find((c) => c.includes('start')) ?? [];
     expect(add.slice(-5)).toEqual(['project', 'add', '--title', 'leafy companion', '/workspace/companions/leafy']);
     expect(start.slice(-2)).toEqual(['/workspace/companions/leafy', '-']);
     expect(start).toContain('thread');
@@ -497,14 +560,80 @@ describe('AskAgent', () => {
     expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
   });
 
-  test('without a T3 default the chat is tried as before, and the warning says what to set', () => {
-    quiet();
+  test('without a T3 default the chat names the best Claude model the T3 has, never the project default', () => {
+    const calls: string[][] = [];
+    const files: Record<string, string> = {
+      'settings.json': JSON.stringify({ providerInstances: { codex: { driver: 'codex', enabled: true } } }),
+      'model-manifest.json': JSON.stringify({ manifest: MANIFEST }),
+    };
     spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    spyOn(util, 'run').mockImplementation((cmd) =>
-      (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [1, 'Pass modelSelection'],
-    );
-    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(false);
-    expect(OUT.warnings[0]).toContain('no default model');
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      const read = Object.keys(files).find((f) => (cmd.at(-1) ?? '').includes(`cat "$HOME/.t3/userdata/${f}"`));
+      return read ? [0, files[read] ?? ''] : [0, '{}'];
+    });
+    expect(template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(true);
+    const start = calls.find((c) => c.includes('start')) ?? [];
+    const at = start.indexOf('--provider');
+    expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
+  });
+
+  test('a T3 with no provider it can name starts no chat, and the warning says what to turn on', () => {
+    quiet();
+    const calls: string[][] = [];
+    spyOn(deploy, 'containers').mockReturnValue(['c1']);
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [0, '{}'];
+    });
+    expect(template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(false);
+    expect(calls.some((c) => c.includes('start'))).toBe(false);
+    expect(OUT.warnings[0]).toContain('no enabled provider');
+  });
+});
+
+const MANIFEST = {
+  currentModels: { codex: ['gpt-6-astra', 'gpt-6-luna'], claudeAgent: ['claude-fable-5-2', 'claude-opus-5-5'] },
+  providers: {
+    codex: { models: [{ slug: 'gpt-6-astra', status: 'current' }] },
+    claudeAgent: { defaults: { chat: 'claude-opus-5-5' }, models: [{ slug: 'claude-opus-5-5', status: 'current' }] },
+  },
+};
+
+describe('ChooseModel', () => {
+  const manifest = { manifest: MANIFEST };
+
+  test("the agent's own T3 default wins while its provider is on", () => {
+    const settings = { defaultModelSelection: { instanceId: 'codex', model: 'gpt-6-luna' } };
+    expect(template.chooseModel(settings, manifest)).toEqual(['codex', 'gpt-6-luna']);
+  });
+
+  test("a default on a provider that is turned off is passed over for Claude's chat model", () => {
+    const settings = {
+      defaultModelSelection: { instanceId: 'codex', model: 'gpt-6-luna' },
+      providerInstances: { codex: { driver: 'codex', enabled: false } },
+    };
+    expect(template.chooseModel(settings, manifest)).toEqual(['claudeAgent', 'claude-opus-5-5']);
+  });
+
+  test('a Claude instance of its own counts as Claude; without the chat default the first current model', () => {
+    const settings = {
+      providerInstances: { claudeAgent: { enabled: false }, work: { driver: 'claudeAgent', enabled: true } },
+    };
+    const bare = { manifest: { ...MANIFEST, providers: {} } };
+    expect(template.chooseModel(settings, bare)).toEqual(['work', 'claude-fable-5-2']);
+  });
+
+  test('Claude off: any enabled provider with a model; none at all: null', () => {
+    const off = { providerInstances: { claudeAgent: { enabled: false } } };
+    expect(template.chooseModel(off, manifest)).toEqual(['codex', 'gpt-6-astra']);
+    expect(
+      template.chooseModel(
+        { providerInstances: { claudeAgent: { enabled: false }, codex: { enabled: false } } },
+        manifest,
+      ),
+    ).toBeNull();
+    expect(template.chooseModel({}, {})).toBeNull();
   });
 });
 
@@ -517,11 +646,53 @@ describe('Seed', () => {
       if (!sara) throw new Error('no agent');
       sara.path = `${tmp}/agents/sara`;
       const co = `${sara.path}/workspace/companions/helper`;
+      mkdirSync(sara.path, { recursive: true }); // disks.ensure made it
       spyOn(util, 'run').mockReturnValue([0, '']);
       apply.seedCompanion(cfg, companion('helper'));
       expect(existsSync(`${co}/package.json`)).toBe(true);
       expect(existsSync(`${co}/node_modules`)).toBe(false);
       expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
+    } finally {
+      done();
+    }
+  });
+
+  test("never written through a link the agent put in the checkout's way", () => {
+    const [tmp, done] = tempDir();
+    try {
+      const cfg = resolve(undefined, { cluster__data: tmp });
+      const sara = cfg.agents[0];
+      if (!sara) throw new Error('no agent');
+      sara.path = `${tmp}/agents/sara`;
+      mkdirSync(`${sara.path}/workspace`, { recursive: true });
+      mkdirSync(`${tmp}/outside`);
+      symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
+      const run = spyOn(util, 'run').mockReturnValue([0, '']);
+      expect(() => {
+        apply.seedCompanion(cfg, companion('helper'));
+      }).toThrow(`${sara.path}/workspace/companions is a symlink`);
+      expect(readdirSync(`${tmp}/outside`)).toEqual([]);
+      expect(run).not.toHaveBeenCalled(); // no git, no chown -R
+    } finally {
+      done();
+    }
+  });
+});
+
+// A checkout runs `bun test` with the template's bunfig.toml: every file it preloads has to come with it, or no test
+// in the checkout can run.
+describe('the template tree', () => {
+  test('carries every file its bunfig.toml preloads', () => {
+    const [dst, done] = tempDir();
+    try {
+      template.writeTemplate(dst);
+      const bunfig = readFileSync(join(dst, 'bunfig.toml'), 'utf8');
+      const preloads = [...bunfig.matchAll(/^preload\s*=\s*\[([^\]]*)\]/gmu)].flatMap((m) =>
+        [...(m[1] ?? '').matchAll(/"([^"]+)"/gu)].map((p) => p[1] ?? ''),
+      );
+      expect(preloads.length).toBeGreaterThan(0);
+      for (const p of preloads) expect(existsSync(join(dst, p))).toBe(true);
+      expect(existsSync(join(dst, 'scripts', 'test-watch.ts'))).toBe(true); // the guard's watch thread
     } finally {
       done();
     }

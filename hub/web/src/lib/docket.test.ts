@@ -10,13 +10,17 @@ import {
   bulkShown,
   haltLine,
   haltWhy,
+  runHeld,
   runLabel,
+  runNote,
+  waitLine,
   labelChange,
   MINE,
   sameFilters,
   savedFilters,
   selectRange,
   sharedLabels,
+  stopsRuns,
   targetsOf,
   toggleIn,
   viewFilters,
@@ -43,9 +47,10 @@ import {
   stepFocus,
   stepOf,
 } from './docket';
+import { clock } from './format';
 
-const ME = { email: 'radwan@example.com', agents: ['admin'] };
-const radwan = { kind: 'person' as const, email: ME.email };
+const ME = { email: 'casey@example.com', agents: ['admin'] };
+const casey = { kind: 'person' as const, email: ME.email };
 const sam = { kind: 'person' as const, email: 'sam@example.com' };
 
 const card = (over: Partial<DocketCard>): DocketCard => ({
@@ -75,12 +80,14 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   links: 0,
   linearAssignee: null,
   mine: false,
-  creator: radwan,
+  creator: casey,
   stage: null,
   halt: null,
   ask: null,
   pr: null,
   note: '',
+  wait: null,
+  ran: null,
   picked: '',
   waitsOn: '',
   linear: { key: '', url: '', synced: '' },
@@ -209,7 +216,7 @@ describe('docket', () => {
   it('groups the list by status (open ones always, closed when they hold some), priority, assignee or label', () => {
     const board = [
       card({ id: 'u', priority: 1, position: 2, labels: ['ui', 'api'], assignee: sam, assigneeName: 'Sam' }),
-      card({ id: 'n', priority: 0, position: 1, updated: 9, assignee: radwan, assigneeName: 'Radwan' }),
+      card({ id: 'n', priority: 0, position: 1, updated: 9, assignee: casey, assigneeName: 'Casey' }),
       card({ id: 'y', status: 'working', priority: 3, labels: ['api'] }),
       card({ id: 'd', status: 'done', due: '2026-12-01' }),
     ];
@@ -290,7 +297,7 @@ describe('docket', () => {
     expect(mentionQuery('@', 1)).toEqual({ start: 0, query: '' });
     expect(mentionQuery('mail a@b', 8)).toBeNull(); // an address, not a mention
     expect(mentionQuery('hey @qa now', 11)).toBeNull();
-    const me = { email: ME.email, name: 'Radwan', handle: 'radwan' };
+    const me = { email: ME.email, name: 'Casey', handle: 'casey' };
     const list = mentionables({
       members: [
         { ...me, role: 'owner' },
@@ -300,7 +307,7 @@ describe('docket', () => {
       companions: [{ agent: 'admin', handle: 'qa', name: 'QA', tools: [], bot: '' }],
       me: { ...me, agents: ['admin'] },
     });
-    expect(list.map((m) => m.handle)).toEqual(['radwan', 'sam', 'maya', 'qa', 'admin']);
+    expect(list.map((m) => m.handle)).toEqual(['casey', 'sam', 'maya', 'qa', 'admin']);
     expect(matchMentions(list, 'q').map((m) => m.handle)).toEqual(['qa', 'maya']); // a handle first, then a name's word
     expect(matchMentions(list, 'lee').map((m) => m.handle)).toEqual(['sam']);
     expect(matchMentions(list, '')).toHaveLength(5);
@@ -326,7 +333,7 @@ describe('docket', () => {
   it('says each history line as a sentence, and leaves comments and reorders to the timeline', () => {
     const issue = (id: string) => (id === 'c2' ? 'ADM-2' : id);
     const line = (kind: string, over: Partial<{ by: string; from: string; to: string; detail: string }> = {}) =>
-      historyLine({ at: 0, kind, by: 'Radwan', from: '', to: '', detail: '', ...over }, issue, 'Radwan')?.text;
+      historyLine({ at: 0, kind, by: 'Casey', from: '', to: '', detail: '', ...over }, issue, 'Casey')?.text;
     expect(line('moved', { from: 'Ready', to: 'Working' })).toBe('You moved it from Ready to Working');
     expect(line('moved', { by: 'Sam', from: 'Ready', to: 'Working' })).toBe('Sam moved it from Ready to Working');
     // a stop asked for, then the run's chats halting: each change says what the agent saw in T3
@@ -431,5 +438,51 @@ describe('docket', () => {
       expect(shownFileUrl('b1', other)).toBe(other);
       expect(isDocketFile(other)).toBe(false);
     }
+  });
+
+  it('a change stops a run only when it takes the viewer’s own agent off an issue it works on', () => {
+    const mine = { kind: 'agent', agent: 'ada' } as const;
+    const working = card({ id: 'a', stage: 'working', assignee: mine });
+    const theirs = card({ id: 'b', stage: 'working', assignee: { kind: 'agent', agent: 'sam' } });
+    const ended = card({ id: 'c', stage: 'merged', assignee: mine });
+    const me = { agents: ['ada'] };
+    expect(stopsRuns([working, theirs, ended], { assignee: null }, me).map((c) => c.id)).toEqual(['a']);
+    expect(stopsRuns([working], { assignee: { kind: 'person', email: 'ada@example.com' } }, me)).toHaveLength(1);
+    expect(stopsRuns([working], { assignee: mine }, me)).toEqual([]);
+    expect(stopsRuns([working], { priority: 1 }, me)).toEqual([]);
+  });
+});
+
+describe('a queued run, in words', () => {
+  const NOW = new Date(2026, 11, 7, 12, 0).getTime() / 1000;
+  const queued = card({ assignee: { kind: 'agent', agent: 'netzero' }, stage: 'queued', note: 'attempt 1' });
+
+  it('says it waits for usage with when it starts, and that it is starting once that passed', () => {
+    const at = (s: number) => ({ ...queued, wait: { why: 'usage' as const, until: s * 1000, ahead: 0 } });
+    const tomorrow = new Date(2026, 11, 8, 18, 0).getTime() / 1000;
+    expect(runNote(at(tomorrow), NOW)).toBe(`Waiting for usage · starts ${clock(tomorrow)}`);
+    expect(runNote({ ...queued, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe(
+      'Waiting for usage · starts when it resets',
+    );
+    expect(runNote(at(NOW - 60), NOW)).toBe('Starting · usage reset');
+  });
+
+  it('says a free slot with how many are ahead, and the agent coming back online', () => {
+    expect(waitLine({ ...queued, wait: { why: 'slot', until: 0, ahead: 1 } }, NOW)).toBe('Waiting for a free slot · 1 run ahead');
+    expect(waitLine({ ...queued, wait: { why: 'agent', until: 0, ahead: 0 } }, NOW)).toBe(
+      'Waiting for netzero to come back online',
+    );
+  });
+
+  it('says to try again one that is stuck, and who starts one just queued', () => {
+    expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · try again');
+    expect(runNote(queued, NOW)).toBe('Queued · waiting for netzero to start it');
+  });
+
+  it('holds a waiting run still, a stuck one in red, and never one past queued', () => {
+    expect(runHeld({ ...queued, wait: { why: 'slot', until: 0, ahead: 0 } })).toBe('paused');
+    expect(runHeld({ ...queued, waitsOn: 'stuck' })).toBe('stuck');
+    expect(runHeld(queued)).toBeUndefined();
+    expect(runHeld({ ...queued, stage: 'planning', wait: { why: 'slot', until: 0, ahead: 0 } })).toBeUndefined();
   });
 });

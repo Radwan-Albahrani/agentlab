@@ -12,7 +12,7 @@ import { addLink, editIssue, findIssue, get, relate, unrelate } from '../src/iss
 import { REPAIR_VERSION, pull, push, repair, setKey, setSettings } from '../src/linear/sync.ts';
 import { issueView } from '../src/shown.ts';
 import { OMAR, SARA, person } from './helpers.ts';
-import { BASEL, ME, OMAR_L, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
+import { JORDAN, ME, OMAR_L, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
 
 // A board synced with Linear whose statuses are still Docket's own (as the live board's were).
 async function plain() {
@@ -69,7 +69,7 @@ describe('assignees', () => {
     const s = await plain();
     const mine = s.linear.add({ assignee: ME });
     const omars = s.linear.add({ assignee: OMAR_L });
-    const basels = s.linear.add({ assignee: BASEL });
+    const jordans = s.linear.add({ assignee: JORDAN });
     const nobody = s.linear.add();
     await pull(s.w.ctx, s.deps, s.board);
     const card = async (id: string) => (await issueView(s.w.ctx, person(SARA), findLinear(s.w, id))).issue;
@@ -79,17 +79,17 @@ describe('assignees', () => {
       mine: true,
     });
     expect(await card(omars.id)).toMatchObject({ assignee: { kind: 'person', email: OMAR }, mine: false });
-    expect(await card(basels.id)).toMatchObject({
+    expect(await card(jordans.id)).toMatchObject({
       assignee: null,
-      assigneeName: 'Basel',
-      linearAssignee: { name: 'Basel', avatar: 'https://a/b.png' },
+      assigneeName: 'Jordan',
+      linearAssignee: { name: 'Jordan', avatar: 'https://a/b.png' },
       mine: false,
     });
     expect(await card(nobody.id)).toMatchObject({ assignee: null, linearAssignee: null, assigneeName: '' });
-    changeInLinear(s.linear, basels.id, { assignee: ME });
+    changeInLinear(s.linear, jordans.id, { assignee: ME });
     changeInLinear(s.linear, mine.id, { assignee: null });
     await pull(s.w.ctx, s.deps, s.board);
-    expect(await card(basels.id)).toMatchObject({ assignee: { kind: 'person', email: SARA }, linearAssignee: null });
+    expect(await card(jordans.id)).toMatchObject({ assignee: { kind: 'person', email: SARA }, linearAssignee: null });
     expect(await card(mine.id)).toMatchObject({ assignee: null });
     expect(s.w.jobs.notified.filter((n) => n.kind === 'assigned')).toEqual([]); // a mirrored team's: no news to send
   });
@@ -210,8 +210,8 @@ describe('comments and history', () => {
           body: 'Top',
           createdAt: '2026-11-01T00:00:00Z',
           parentId: '',
-          userName: 'Basel',
-          userEmail: BASEL.email,
+          userName: 'Jordan',
+          userEmail: JORDAN.email,
           reactions: [{ emoji: '+1', name: 'Kim', email: 'kim@x' }],
           resolvedAt: '',
           resolvedByName: '',
@@ -234,7 +234,7 @@ describe('comments and history', () => {
         {
           id: 'h-1#0',
           at: '2026-10-01T10:40:47.000Z',
-          by: 'Basel',
+          by: 'Jordan',
           kind: 'moved',
           from: 'Todo',
           to: 'Duplicate',
@@ -243,7 +243,7 @@ describe('comments and history', () => {
         {
           id: 'h-2#0',
           at: '2026-10-01T10:41:00.000Z',
-          by: 'Basel',
+          by: 'Jordan',
           kind: 'related',
           from: 'duplicate',
           to: 'LIN-5515',
@@ -255,13 +255,13 @@ describe('comments and history', () => {
     const id = findLinear(s.w, remote.id);
     const said = commentsOf(s.w.ctx, id);
     expect(said.map((c) => [c.body, c.authorName, c.parent === '' ? 'top' : 'reply'])).toEqual([
-      ['Top', 'Basel', 'top'],
+      ['Top', 'Jordan', 'top'],
       ['Reply', ME.name, 'reply'], // the key is hers: she goes by her name in Linear
     ]);
     expect(reactionsOf(s.w.ctx, said[0]?.id ?? '')).toEqual([{ emoji: '👍', people: ['Kim'], mine: false }]);
     changeInLinear(s.linear, remote.id, {});
     await pull(s.w.ctx, s.deps, s.board);
-    const fromLinear = historyOf(s.w.ctx, id).filter((h) => h.by === 'Basel');
+    const fromLinear = historyOf(s.w.ctx, id).filter((h) => h.by === 'Jordan');
     expect(fromLinear.map((h) => [h.kind, h.from, h.to, h.at])).toEqual([
       ['related', 'duplicate', 'LIN-5515', Date.parse('2026-10-01T10:41:00.000Z')],
       ['moved', 'Todo', 'Duplicate', Date.parse('2026-10-01T10:40:47.000Z')],
@@ -310,7 +310,7 @@ describe('the re-sync of every linked issue', () => {
       stateType: 'completed',
       updatedAt: '2026-11-01T00:00:00Z',
     });
-    const dup = s.linear.add({ title: 'Redesign', stateId: 's-duplicate', stateType: 'duplicate', assignee: BASEL });
+    const dup = s.linear.add({ title: 'Redesign', stateId: 's-duplicate', stateType: 'duplicate', assignee: JORDAN });
     s.linear.relate(dup.id, original.id, 'duplicate');
     await pull(s.w.ctx, s.deps, s.board);
     // as the old sync left it: in Backlog, nobody on it, no relation, no links
@@ -324,7 +324,7 @@ describe('the re-sync of every linked issue', () => {
     expect(statusOf(s, dup.id)?.type).toBe('canceled');
     const view = await issueView(s.w.ctx, person(SARA), id);
     expect(view.issue).toMatchObject({
-      linearAssignee: { name: 'Basel' },
+      linearAssignee: { name: 'Jordan' },
       duplicateOf: original.identifier,
       closed: true,
     });

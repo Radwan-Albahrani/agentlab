@@ -26,6 +26,7 @@
 import { appendFileSync, mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { replaceFile } from '@agentlab/files/safe';
+import { refused } from './agentfolder.ts';
 import { DEFAULT_PATH, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
@@ -354,7 +355,10 @@ export async function job(cfg: Cluster, disk: string, sleep: Sleep = clock.sleep
       for (const a of cfg.agents) {
         // flagged before the copy writes them: the databases arrive without copy-on-write
         if (!u.stacks.includes(`agentlab-agent-${a.id}`)) continue;
-        for (const sub of disks.NOCOW) disks.nocow(`${s.mount}/${relative(u.mount, a.path)}/${sub}`);
+        for (const sub of disks.NOCOW)
+          refused(() => {
+            disks.nocow(s.mount, `${relative(u.mount, a.path)}/${sub}`);
+          });
       }
       p.passes = 0;
       await s.copy(false, floor, sleep, meter(cfg, disk, p, fresh));

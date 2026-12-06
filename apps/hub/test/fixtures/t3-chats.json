@@ -44,7 +44,7 @@
     },
     {
       "thread": "t2",
-      "title": "Review platform#6111: refactor(general)",
+      "title": "Review app#11: refactor(general)",
       "project": "platform",
       "payload": {
         "creationSource": "mcp",

@@ -6,6 +6,7 @@ import type {
   BoardRole,
   EstimateScale,
   Halt,
+  RunWait,
   Stage,
   StatusRole,
   StatusType,
@@ -357,8 +358,9 @@ export const notices = sqliteTable(
     person: text().notNull(),
     board: text().notNull(),
     issue: text().notNull().default(''), // '' : about the board (an invitation)
-    kind: text().$type<'mention' | 'reply' | 'assigned' | 'ask' | 'invite'>().notNull(),
+    kind: text().$type<'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status'>().notNull(),
     comment: text().notNull().default(''),
+    canceled: integer({ mode: 'boolean' }).notNull().default(false), // a status notice: canceled, else done
     by: text().notNull(),
     at: integer().notNull(),
     read: integer({ mode: 'boolean' }).notNull().default(false),
@@ -402,6 +404,7 @@ export const runs = sqliteTable(
     pr: text({ mode: 'json' }).$type<RunPr>(),
     ask: text({ mode: 'json' }).$type<RunAsk>(),
     halt: text({ mode: 'json' }).$type<RunHalt>(),
+    wait: text({ mode: 'json' }).$type<RunWait>(), // why a queued run has not started (null: nothing names why)
     mergeAt: integer().notNull().default(0), // a merge's yes: when its Undo ends (0 : none pending)
     by: text().notNull(), // who started it
     started: integer().notNull(),

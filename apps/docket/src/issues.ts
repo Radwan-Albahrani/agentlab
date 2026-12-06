@@ -32,7 +32,7 @@ import {
   type LinearRef,
 } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
-import { identifier } from './inbox.ts';
+import { identifier, tellClosed } from './inbox.ts';
 import { prOf } from './linear/api.ts';
 import { syncPeople } from './people.ts';
 import { positionBefore } from './positions.ts';
@@ -396,6 +396,7 @@ export async function applyMove(
     .run();
   log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
   const after = get(ctx, issue.id);
+  await tellClosed(ctx, after, board, from, to, by);
   await moved(ctx, after, board, to.role, who);
   if (!fromLinear) await pushLinear(ctx, board, after);
   return get(ctx, issue.id);
@@ -795,13 +796,4 @@ export function subscribed(ctx: Ctx, issue: string, email: string): boolean {
       .where(and(eq(subscribers.issue, issue), eq(subscribers.email, email)))
       .get()?.on ?? false
   );
-}
-
-export function followers(ctx: Ctx, issue: string): string[] {
-  return ctx.db
-    .select()
-    .from(subscribers)
-    .where(and(eq(subscribers.issue, issue), eq(subscribers.on, true)))
-    .all()
-    .map((s) => s.email);
 }

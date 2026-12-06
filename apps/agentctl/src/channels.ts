@@ -14,13 +14,14 @@ import {
 } from '@agentlab/contracts/channels';
 import { PREFIX } from '@agentlab/queue';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { SafeFolder } from '@agentlab/files/safe';
+import { basename, dirname, isAbsolute, relative } from 'node:path';
 import { person, type Cluster, type CompanionCfg } from './config.ts';
 import type { ClusterChannel } from '@agentlab/cluster';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import * as compose from './compose.ts';
-import { chown, exists, isDir, readText, writeAtomic, type Plan } from './util.ts';
+import { exists, isDir, readText, writeAtomic, type Plan } from './util.ts';
 import type { Doc } from './yaml.ts';
 
 export { CHANNELS_UID };
@@ -296,10 +297,14 @@ function token(bytes: number): string {
   return randomBytes(bytes).toString('hex');
 }
 
-function folder(path: string, uid: number, gid: number, mode: number): void {
-  mkdirSync(path, { recursive: true });
-  chown(path, uid, gid);
-  chmodSync(path, mode);
+// `path` below `data` made (root's folders above it as needed), its owner and mode set through its open handle: the
+// channels service and companions write in some of these folders, and a link swapped in is never followed.
+export function folder(data: string, path: string, uid: number, gid: number, mode: number): void {
+  const rel = relative(data, path);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${path} is not below ${data}`);
+  const up = dirname(rel);
+  using parent = new SafeFolder(data, up === '.' ? '' : up, { create: true, uid: 0 });
+  parent.makeFolder(basename(rel), uid, gid, mode);
 }
 
 function keyFile(path: string, gid: number): void {
@@ -342,7 +347,7 @@ export async function files(cfg: Cluster, plan: Plan): Promise<void> {
     for (const [path, uid, gid, mode] of want) {
       if (isDir(path)) continue;
       await plan.do(`create ${path}`, null, () => {
-        folder(path, uid, gid, mode);
+        folder(cfg.data, path, uid, gid, mode);
       });
     }
     if (!exists(`${keys}/control.key`)) {

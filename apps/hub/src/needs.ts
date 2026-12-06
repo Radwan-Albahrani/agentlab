@@ -7,6 +7,7 @@ import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';
 import { healthy, stackLabel, uptime } from './domains.ts';
 import { epoch, link, now, post, type Button } from './shapes.ts';
+import type { Reregister } from './notify/settings.ts';
 import type { Companion } from './store/companions.ts';
 import type { DocketNeeds } from './upstream/docket.ts';
 import type { Snapshot } from './upstream/host.ts';
@@ -437,6 +438,12 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
     const title = `${n} Docket issue${n !== 1 ? 's' : ''} wait${n !== 1 ? '' : 's'} on you`;
     yield item('overview.needs', 'warn', 'alert', title, why, [open], { count: n, to: open.href });
   }
+  if (d.stuck) {
+    const n = d.stuck;
+    const title = `${n} Docket run${n !== 1 ? 's' : ''} ${n !== 1 ? 'haven’t' : 'hasn’t'} started`;
+    const why = 'Queued with nothing holding it: open it and try again.';
+    yield item('overview.needs', 'bad', 'alert', title, why, [open], { count: n, to: open.href });
+  }
   if (d.unread) {
     // someone @mentioned them, a companion answered, an issue was assigned: counts only, the text stays on Docket
     const why = 'Someone mentioned you, assigned you an issue, or a companion answered you.';
@@ -515,6 +522,18 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   }
 }
 
+// The viewer's iPhone that Bark has no push token for: their pushes are held until they add the server again.
+function* phone(mark: Reregister | null): Generator<Need> {
+  if (!mark) return;
+  const why = 'Bark lost its push token. Allow notifications in Bark, then add this server again.';
+  const open = link('Notifications', '/notifications', 'arrow');
+  yield item('page.notifications', 'warn', 'bell', 'iPhone pushes on hold', why, [open], {
+    count: 1,
+    since: mark.at,
+    to: open.href,
+  });
+}
+
 export interface NeedSources {
   summaries: Map<string, Summary | null>;
   comps: Companion[];
@@ -522,6 +541,7 @@ export interface NeedSources {
   snapshot: Snapshot;
   docket: DocketNeeds | null;
   failed: FailedJobs;
+  phone: Reregister | null;
 }
 
 export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
@@ -538,6 +558,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...heldUpdates(s.snapshot),
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),
+    ...phone(s.phone),
   ];
   return all
     .filter(([about]) => shown(ctx, about))
@@ -561,5 +582,5 @@ export function count(
     ctx.cluster.storage.mode === 'shared' ? [[usage?.pool, 'storage.manage']] : [];
   for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
-  return asks + downs + fullDisks + (docket?.waiting ?? 0);
+  return asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0);
 }

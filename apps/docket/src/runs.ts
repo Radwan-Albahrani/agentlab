@@ -8,6 +8,7 @@ import {
   canMove,
   ROLE_OF_STAGE,
   RUNNING,
+  stuckQueued,
   UNDO_MS,
   type Ask,
   type Stage,
@@ -31,7 +32,7 @@ import {
   type RunHalt,
 } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
-import { addNotice, identifier } from './inbox.ts';
+import { addNotice, identifier, tellClosed } from './inbox.ts';
 import { positionBefore } from './positions.ts';
 
 export type RunRow = typeof runs.$inferSelect;
@@ -84,7 +85,7 @@ function fresh(ctx: Ctx, id: string): IssueRow {
 }
 
 // The issue's status follows its run's stage (blocked, stopped and failed leave it where it is).
-function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: string): void {
+async function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: string): Promise<void> {
   const role: StatusRole | undefined = ROLE_OF_STAGE[stage];
   if (!role) return;
   const to = roleStatus(ctx, board.id, role);
@@ -102,6 +103,7 @@ function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: st
     .where(eq(issues.id, issue.id))
     .run();
   log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
+  await tellClosed(ctx, fresh(ctx, issue.id), board, from, to, by);
 }
 
 function repoOf(ctx: Ctx, issue: IssueRow, board: BoardRow): string {
@@ -263,6 +265,7 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
     pr: null,
     ask: null,
     halt: null,
+    wait: null,
     mergeAt: 0,
     by,
     started: now,
@@ -271,10 +274,17 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
   ctx.db.insert(runs).values(run).run();
   ctx.db.update(issues).set({ run: run.id, start: null }).where(eq(issues.id, issue.id)).run();
   log(ctx, issue.id, 'stage', by, '', 'queued', `attempt ${attempt}`);
-  follow(ctx, issue, board, 'queued', by);
+  await follow(ctx, issue, board, 'queued', by);
+  await callStart(ctx, issue, board, run, repo);
+  return run;
+}
+
+// The call that has the agent start (or, for a run it has queued, look again at) the issue's run.
+async function callStart(ctx: Ctx, issue: IssueRow, board: BoardRow, run: RunRow, repo: string): Promise<void> {
+  if (issue.assignee?.kind !== 'agent') return;
   await ctx.jobs.dispatch({
     call: 'startRun',
-    agent,
+    agent: run.agent,
     issue: issue.id,
     input: {
       runId: run.id,
@@ -289,7 +299,25 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
       },
     },
   });
-  return run;
+}
+
+// A queued run that is stuck, started again by its owner: the agent is called again, and puts back its lost step or
+// looks at once whether what held it still does; its clock starts over, so it shows waiting until the agent says.
+async function restartQueued(ctx: Ctx, issue: IssueRow, board: BoardRow, run: RunRow, by: string): Promise<void> {
+  ctx.db.update(runs).set({ wait: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
+  log(ctx, issue.id, 'stage', by, 'queued', 'queued', 'tried again');
+  await callStart(ctx, issue, board, run, repoOf(ctx, issue, board));
+}
+
+// A try of the call that starts a run did not reach its agent: its queued run waits for the agent to come back.
+export function startMissed(ctx: Ctx, runId: string): void {
+  const run = ctx.db.select().from(runs).where(eq(runs.id, runId)).get();
+  if (run?.stage !== 'queued' || run.wait?.why === 'agent') return;
+  ctx.db
+    .update(runs)
+    .set({ wait: { why: 'agent', until: 0, ahead: 0 }, updated: ctx.now() })
+    .where(eq(runs.id, run.id))
+    .run();
 }
 
 export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {
@@ -444,15 +472,30 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
 }
 
 // A run of `agent` on `board` ended: the next issue waiting for a slot starts (urgent first, then by its place).
-export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Promise<void> {
-  if (activeRuns(ctx, agent, board.id).length >= board.pipeline.wip) return;
-  const waiting = ctx.db
+// The agent's issues on the board that wait for a free slot (wip), in the order they start: most urgent first.
+function inLine(ctx: Ctx, agent: string, board: string): IssueRow[] {
+  return ctx.db
     .select()
     .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
+    .where(and(eq(issues.board, board), eq(issues.archived, false)))
     .all()
     .filter((i) => i.start?.state === 'wip' && i.assignee?.kind === 'agent' && i.assignee.agent === agent)
     .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
+}
+
+// How many of its agent's issues start before this one, which waits for a free slot.
+export function slotsAhead(ctx: Ctx, issue: IssueRow): number {
+  if (issue.assignee?.kind !== 'agent') return 0;
+  const line = inLine(ctx, issue.assignee.agent, issue.board);
+  return Math.max(
+    0,
+    line.findIndex((i) => i.id === issue.id),
+  );
+}
+
+export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Promise<void> {
+  if (activeRuns(ctx, agent, board.id).length >= board.pipeline.wip) return;
+  const waiting = inLine(ctx, agent, board.id);
   const owner = ownerOf(ctx, agent) ?? '';
   for (const next of waiting) {
     const blockers = waitingOn(ctx, next.id);
@@ -521,6 +564,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
       ...(input.picked !== undefined ? { picked: input.picked } : {}),
       ask,
       halt,
+      wait: input.stage === 'queued' ? (input.wait ?? null) : null,
       ...(input.stage === 'merge_ok' ? {} : { mergeAt: 0 }),
       updated: ctx.now(),
     })
@@ -531,7 +575,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
   // detail: what the agent saw in T3 (its refusal raw, which the hub words plainly)
   if (halt && halt.state !== run.halt?.state)
     log(ctx, issue.id, 'halt', by, run.halt?.state ?? '', halt.state, halt.why);
-  if (issue.run === run.id) follow(ctx, issue, board, input.stage, by);
+  if (issue.run === run.id) await follow(ctx, issue, board, input.stage, by);
   if (input.stage === 'merged') await released(ctx, issue.id);
   const owner = ownerOf(ctx, agent);
   if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {
@@ -553,6 +597,11 @@ export async function start(ctx: Ctx, who: PersonWho, issue: IssueRow, board: Bo
   if (issue.assignee?.kind !== 'agent') throw new DocketError('Assign it to an agent first.');
   mustOwn(ctx, who, issue.assignee.agent);
   if (!board.pipeline.on) throw new DocketError('The pipeline is off on this board.');
+  const run = runOf(ctx, issue);
+  if (run && stuckQueued(run, ctx.now())) {
+    await restartQueued(ctx, issue, board, run, `person:${who.email}`);
+    return 'Tried again: its agent looks at it now.';
+  }
   await startRun(ctx, issue, board, `person:${who.email}`);
   approve(ctx, issue, who.email);
   return 'Started: it plans first.';
@@ -757,5 +806,6 @@ export function waitsOn(
   const asks = issue.start?.state === 'ask' || (isRunning(run) && run.ask !== null) || byHand;
   if (asks) return owner === viewer ? 'you' : 'someone';
   if (run?.stage === 'failed' || run?.halt?.state === 'stuck' || issue.linearSync.state === 'error') return 'stuck';
+  if (stuckQueued(run, ctx.now())) return 'stuck';
   return '';
 }

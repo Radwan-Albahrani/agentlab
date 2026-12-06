@@ -171,7 +171,7 @@ test('a stranger is refused in their app the way that app needs', async () => {
   expect(String(said[0]?.['text'])).toContain('only take tasks from my owner');
   expect(bot.messages).toEqual([]);
   expect(log.started).toEqual([]);
-  await onSlack('C_TECH', '100.2', 'U_SALAH', '<@BCOMPANION> do this', true);
+  await onSlack('C_TECH', '100.2', 'U_ALEX', '<@BCOMPANION> do this', true);
   expect(String(bot.messages.at(-1)?.['text'])).toContain(`<@${SLACK_OWNER}>`); // Slack names the owner
   expect(sendMessages()).toHaveLength(1);
 });
@@ -184,9 +184,9 @@ test('a stranger is refused once per person on Telegram and once per thread on S
   await joinGroup(group(-100777, 'Team'));
   await onTelegram(message('@companion_bot do this', { frm: user(2002, 'Mallory'), chat: group(-100777, 'Team') }));
   expect(sendMessages().filter((p) => String(p['text']).includes('only take tasks'))).toHaveLength(1);
-  await onSlack('C_TECH', '100.2', 'U_SALAH', '<@BCOMPANION> do this', true);
-  await onSlack('C_TECH', '100.3', 'U_SALAH', '<@BCOMPANION> and this', true);
-  await onSlack('C_TECH', '100.4', 'U_SALAH', '<@BCOMPANION> please?', true, '100.2'); // in the first thread again
+  await onSlack('C_TECH', '100.2', 'U_ALEX', '<@BCOMPANION> do this', true);
+  await onSlack('C_TECH', '100.3', 'U_ALEX', '<@BCOMPANION> and this', true);
+  await onSlack('C_TECH', '100.4', 'U_ALEX', '<@BCOMPANION> please?', true, '100.2'); // in the first thread again
   expect(bot.messages.filter((m) => String(m['text']).includes('I only take tasks from'))).toHaveLength(2);
 });
 
@@ -242,7 +242,7 @@ test('the heartbeat lists each app and its connection', async () => {
   for (const c of channels) expect(c['app']).toBe(chat.appOf(String(c['id'])));
 });
 
-const SALAH_DM = 'D_U_SALAH';
+const ALEX_DM = 'D_U_ALEX';
 
 // Set where kinds of notice go, as the hub would ({kind: dest}); every app reachable.
 function noticesTo(prefs: Record<string, string>): void {
@@ -250,17 +250,17 @@ function noticesTo(prefs: Record<string, string>): void {
   spyOn(config, 'noticePrefs').mockReturnValue(prefs);
 }
 
-// Salah wrote to the companion in his Slack DM: his task, its case in the owner's Slack DM.
+// Alex wrote to the companion in his Slack DM: his task, its case in the owner's Slack DM.
 async function slackCase(): Promise<Task> {
   agent();
-  const msg = { ts: '60.1', user: 'U_SALAH', text: 'I fixed them' };
-  bot.thread(SALAH_DM, '60.1').push(msg);
+  const msg = { ts: '60.1', user: 'U_ALEX', text: 'I fixed them' };
+  bot.thread(ALEX_DM, '60.1').push(msg);
   if (!slack) throw new Error('no Slack transport');
   spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(msg)]);
   spyOn(tasks, 'historyWith').mockReturnValue([]);
-  await tasks.start(SALAH_DM, '60.1', '60.1', 'I fixed them', null, 'U_SALAH');
+  await tasks.start(ALEX_DM, '60.1', '60.1', 'I fixed them', null, 'U_ALEX');
   await settled();
-  const t = state.tasks[key(SALAH_DM, '60.1')];
+  const t = state.tasks[key(ALEX_DM, '60.1')];
   if (!t) throw new Error('no task');
   return t;
 }
@@ -292,7 +292,7 @@ describe('notices across apps', () => {
     noticesTo({ question: 'telegram' });
     const t = await slackCase();
     api.calls = [];
-    await tasks.reply(t, 'Which branch should Salah use?', null, 'asked you');
+    await tasks.reply(t, 'Which branch should Alex use?', null, 'asked you');
     await settled();
     const priv = bot.messages.filter((m) => m['thread_ts'] === t.case?.private.ts);
     expect(json(priv)).toContain('Which branch');
@@ -307,7 +307,7 @@ describe('notices across apps', () => {
     noticesTo({});
     const t = await slackCase();
     api.calls = [];
-    await tasks.reply(t, 'Which branch should Salah use?', null, 'asked you');
+    await tasks.reply(t, 'Which branch should Alex use?', null, 'asked you');
     await settled();
     expect(telegramSends()).toEqual([]);
   });
@@ -369,7 +369,7 @@ describe('notices across apps', () => {
   test('an inbox ask card on Telegram still relays the owner reply', async () => {
     noticesTo({ approval: 'telegram' });
     setSettings({ requests_channel: 'C_REQ' });
-    await onSlack('C_REQ', '90.1', 'U_SALAH', '<@BCOMPANION> bigger logo', true);
+    await onSlack('C_REQ', '90.1', 'U_ALEX', '<@BCOMPANION> bigger logo', true);
     const [a] = Object.values(inbox.asks());
     expect(a?.dm).toBe(TG_OWNER);
     expect(bot.messages.filter((m) => m.channel === 'D_OWNER')).toEqual([]);
@@ -399,11 +399,11 @@ test("each channel offers the features its app can do, and the owner's choice ga
     noticed.push(ev);
     return Promise.resolve();
   });
-  await onSlack('C_TECH', '400.1', 'U_SALAH', '<@U_OWNER> can you look at this?');
+  await onSlack('C_TECH', '400.1', 'U_ALEX', '<@U_OWNER> can you look at this?');
   expect(noticed).toHaveLength(1); // errands on: the default
   const real = config.COMP.config();
   spyOn(config.COMP, 'config').mockReturnValue({ ...real, features: { slack: { errands: false } } });
-  await onSlack('C_TECH', '400.2', 'U_SALAH', '<@U_OWNER> and this?');
+  await onSlack('C_TECH', '400.2', 'U_ALEX', '<@U_OWNER> and this?');
   expect(noticed).toHaveLength(1);
   expect(config.feature('telegram', 'topics')).toBe(true);
   expect(config.feature('telegram', 'group_topics')).toBe(false); // the owner's to turn on

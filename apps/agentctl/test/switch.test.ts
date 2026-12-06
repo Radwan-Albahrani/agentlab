@@ -106,10 +106,10 @@ describe('SafeSwitch', () => {
   });
 
   test('the client session duration is set only while it has none', async () => {
-    fake.org = { auth_domain: 'example.cloudflareaccess.com', name: 'netzero', created_at: 'x' };
+    fake.org = { auth_domain: 'example.cloudflareaccess.com', name: 'acme', created_at: 'x' };
     await go(privateText);
     expect(fake.org['warp_auth_session_duration']).toBe('24h');
-    expect(fake.org['name']).toBe('netzero');
+    expect(fake.org['name']).toBe('acme');
     expect(fake.org).not.toHaveProperty('allow_authenticate_via_warp');
     fake.org['warp_auth_session_duration'] = '8h';
     const before = fake.writes.length;
@@ -198,7 +198,7 @@ describe('SafeSwitch', () => {
     expect(Math.min(...dns)).toBeGreaterThan(sw);
   });
 
-  test("netzero's half-switched state finishes on the next run", async () => {
+  test('a half-switched state from an earlier run finishes on the next run', async () => {
     fake.configs['t1'] = { config: { ingress: [{ service: 'http_status:404' }], 'warp-routing': { enabled: true } } };
     for (const host of ['agents.example.com', 'agents-hub.example.com'])
       fake.routes.push({ id: host, hostname: host, tunnel_id: 't1', comment: 'agentlab-test' });

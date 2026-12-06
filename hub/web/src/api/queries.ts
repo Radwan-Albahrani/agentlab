@@ -121,6 +121,8 @@ export function useChannels(asked = false) {
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15_000) });
+export const usePausedChats = (name: string) =>
+  useQuery({ queryKey: ['paused-chats', name], queryFn: () => api.pausedChats(name), refetchInterval: every(15_000) });
 export const useFailedChats = (name: string) =>
   useQuery({ queryKey: ['failed-chats', name], queryFn: () => api.failedChats(name), refetchInterval: every(15_000) });
 export const useCompanionCases = (name: string, show: string, limit: number) =>
@@ -247,7 +249,11 @@ export function useRestoreNudge(agent: string) {
   return useCallback(
     async (run: string) => {
       const said = await post(`/api/agents/${agent}/nudges/restore`, { run });
-      await qc.invalidateQueries({ queryKey: ['nudges', agent] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['nudges', agent] }),
+        qc.invalidateQueries({ queryKey: ['paused-chats', agent] }),
+        qc.invalidateQueries({ queryKey: ['now'] }),
+      ]);
       return said;
     },
     [agent, qc],

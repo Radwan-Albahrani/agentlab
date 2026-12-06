@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_PIPELINE, LINEAR_OFF } from '../src/boards.ts';
 import { MIGRATIONS, openDb } from '../src/db/index.ts';
 import { boards, comments, runs } from '../src/db/schema.ts';
 
@@ -51,6 +52,35 @@ describe('the database', () => {
     expect(readdirSync(join(dir, 'backups'))).toEqual(['docket-2.db']);
   });
 
+  test('a board still at the old default of one run at once moves to three; one set otherwise keeps its number', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    const before = join(dir, 'before');
+    const all = readdirSync(MIGRATIONS).sort();
+    for (const m of all.slice(0, all.indexOf('20261206143514_wip_three'))) {
+      cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+    }
+    const path = join(dir, 'docket.db');
+    const old = openDb(path, 1, before);
+    const pipeline = { ...DEFAULT_PIPELINE, repo: 'acme/app' };
+    const board = { kind: 'team', name: 'B', owner: 'sara@example.com', linear: LINEAR_OFF, created: 1 } as const;
+    for (const [id, wip] of [
+      ['one', 1],
+      ['two', 2],
+      ['five', 5],
+    ] as const) {
+      old
+        .insert(boards)
+        .values({ ...board, id, key: id.toUpperCase(), pipeline: { ...pipeline, wip } })
+        .run();
+    }
+    old.$client.close();
+    const db = openDb(path, 2);
+    const rows = db.select().from(boards).all();
+    expect(Object.fromEntries(rows.map((b) => [b.id, b.pipeline.wip]))).toEqual({ one: 3, two: 2, five: 5 });
+    expect(rows.find((b) => b.id === 'one')?.pipeline).toEqual({ ...pipeline, wip: 3 });
+    db.$client.close();
+  });
+
   test('a run saved stopped before stopping is stopping while its chats were not seen settled', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     const before = join(dir, 'before');
@@ -60,17 +90,17 @@ describe('the database', () => {
     }
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);
-    const run = { issue: 'i1', agent: 'sara', attempt: 1, stage: 'stopped' as const, by: 'x', started: 1, updated: 1 };
+    // in the columns runs had then: today's schema has more
+    const insert = (id: string, halt: string | null) =>
+      old.$client.run(
+        `insert into runs (id, issue, agent, attempt, stage, by, started, updated, halt)
+         values (?, 'i1', 'sara', 1, 'stopped', 'x', 1, 1, ?)`,
+        [id, halt],
+      );
     for (const state of ['requesting', 'confirming', 'stuck', 'halted'] as const) {
-      old
-        .insert(runs)
-        .values({ ...run, id: state, halt: { state, why: '', at: 1 } })
-        .run();
+      insert(state, JSON.stringify({ state, why: '', at: 1 }));
     }
-    old
-      .insert(runs)
-      .values({ ...run, id: 'before-halts', halt: null })
-      .run();
+    insert('before-halts', null);
     old.$client.close();
     const db = openDb(path, 2);
     const stages = Object.fromEntries(

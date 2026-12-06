@@ -30,10 +30,10 @@ export const STATES: LinearStateRow[] = [
   { id: 's-duplicate', name: 'Duplicate', type: 'duplicate', color: '#95a2b3', position: 6 },
 ];
 export const ME: LinearPerson = { id: 'u-me', name: 'Sara in Linear', email: 'sara@work.example', avatar: '' };
-export const BASEL: LinearPerson = {
-  id: 'u-basel',
-  name: 'Basel',
-  email: 'basel@work.example',
+export const JORDAN: LinearPerson = {
+  id: 'u-jordan',
+  name: 'Jordan',
+  email: 'jordan@work.example',
   avatar: 'https://a/b.png',
 };
 export const OMAR_L: LinearPerson = { id: 'u-omar', name: 'Omar', email: 'omar@example.com', avatar: '' };
@@ -45,7 +45,7 @@ export class FakeLinear implements LinearApi {
     { id: 'l-agent', name: 'agent' },
   ];
   readonly keys: string[] = [];
-  readonly people = [ME, BASEL, OMAR_L];
+  readonly people = [ME, JORDAN, OMAR_L];
   readonly calls: string[] = []; // the writes Docket asked of it
   clock = Date.parse('2026-12-01T00:00:00Z');
   private n = 0;

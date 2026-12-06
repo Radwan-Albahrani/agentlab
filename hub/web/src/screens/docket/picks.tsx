@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDocketAct, useDocketBoard } from '../../api/docket';
 import type { DocketActor, DocketBoard, DocketBoardSummary, DocketCard } from '../../api/types';
 import {
@@ -12,6 +12,7 @@ import {
   PRIORITIES,
   PRIORITY_LABEL,
   sharedLabels,
+  stopsRuns,
   ymd,
   type BulkValues,
 } from '../../lib/docket';
@@ -35,6 +36,25 @@ import {
 
 // Docket's property sheets over one issue or the picked ones: what they share is ticked. The keys S, P, A, L,
 // Shift+P and Shift+E open them on a desktop; a row's menu or the selection bar on a phone.
+
+/** Whether a change may go ahead: one taking the viewer's agent off an issue it works on asks "Stop the run?" first. */
+export function useStopFirst(d: Pick<DocketBoard, 'me'>) {
+  const { confirm } = useFeedback();
+  const agents = d.me.agents;
+  return useCallback(
+    (cards: DocketCard[], values: BulkValues): Promise<boolean> => {
+      const stopping = stopsRuns(cards, values, { agents });
+      if (!stopping.length) return Promise.resolve(true);
+      const [one] = stopping;
+      const text =
+        stopping.length === 1 && one
+          ? `Stop the run? ${one.assigneeName || 'Your agent'} works on ${one.identifier}; taking it off stops its run.`
+          : `Stop the runs? Your agent works on ${stopping.length} of them; taking it off stops their runs.`;
+      return confirm(text, { action: 'Stop', danger: true });
+    },
+    [confirm, agents],
+  );
+}
 
 export type PickKind = 'status' | 'priority' | 'assignee' | 'labels' | 'estimate' | 'due' | 'project' | 'board' | 'more' | 'day';
 export type BulkChange = (values: BulkValues) => unknown;
