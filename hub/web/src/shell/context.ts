@@ -10,8 +10,9 @@ export interface ShellApi {
   /** A sheet of a screen's own is up: the tab bar steps aside. */
   sheetUp: (up: boolean) => void;
   /** A screen's own foot (a pinned composer) on a phone: the tab bar gives it its place, and the live pin steps aside
-   * (it would cover the page's own parts). */
-  pageFoot: (foot: PageFoot) => void;
+   * (it would cover the page's own parts). Each `owner` holds its own claim, and 'none' gives back only that one, so an
+   * old screen letting go late never takes the place from the screen now showing. */
+  pageFoot: (owner: object, foot: PageFoot) => void;
 }
 
 export type PageFoot = 'none' | 'shut' | 'open';

@@ -222,7 +222,15 @@ describe('indexing a repository', () => {
     expect([shown.detail, shown.notIndexed]).toEqual(['Indexing is paused', []]);
     expect(shown.paused).toContain('agentctl doctor');
     const health = await job.health(ctx, undefined);
-    expect(health.attention?.title).toBe('Code index paused');
+    expect(health.attention?.title).toBe('code index paused');
+    // no paths on a phone's line
+    expect(health.attention?.detail).toBe('agent-throttle-run could not start; agentctl doctor says how to fix it');
+    expect(job.pausedLine(`repowise is not installed at ${ctx.env.repowise}`)).toBe(
+      'repowise is missing; agentctl update reinstalls it',
+    );
+    expect(job.pausedLine('repowise at /x/repowise does not start')).toBe(
+      'repowise does not start; agentctl update reinstalls it',
+    );
     expect(health.paused).not.toBeNull();
     // a new repowise lifts it
     writeFileSync(ctx.env.repowise, '#!/bin/sh\necho "repowise, version 0.63.0"\n', { mode: 0o755 });
@@ -256,8 +264,8 @@ describe('indexing a repository', () => {
     const health = await job.health(ctx, undefined);
     expect([health.indexed, health.notIndexed]).toEqual([1, 1]);
     expect(health.attention).toEqual({
-      title: "Code index: 1 project couldn't be indexed",
-      detail: 'Open Sign-ins to see which and why.',
+      title: '1 project not indexed',
+      detail: 'Open Sign-ins to see which and why',
     });
     expect(JSON.stringify(health)).not.toContain('secret-project');
     await codeindex.turn({ ...testCtx(), paths: ctx.paths }, false);

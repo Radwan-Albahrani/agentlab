@@ -6,6 +6,7 @@ import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import {
   accounts,
   KEY_HEADER as ACCOUNTS_KEY_HEADER,
+  type CodeIndexHealth,
   type Flow,
   type Nudge,
   type Page,
@@ -29,7 +30,8 @@ import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 
 // a code index paused by a missing repowise, in the Accounts app's words
 const MISSING = 'Repowise is not installed at /usr/local/bin/repowise';
-const FIX = 'Run agentctl doctor on the host to see how to fix it; indexing starts again on its own.';
+const FIX =
+  'agentctl update on the host reinstalls it, or agentctl doctor says what is wrong; indexing then starts again on its own.';
 
 export const AGENT_URL = 'http://agents/{id}';
 export const HOST_URL = 'http://host';
@@ -285,21 +287,35 @@ export class Upstream {
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
       toolsHeld: [],
-      // admin: repowise missing, so indexing is paused; lab: one project ran out of memory
-      codeIndex: {
-        on: true,
-        version: agent === 'admin' ? null : '0.62.0',
-        projects: 3,
-        indexed: agent === 'admin' ? 0 : 2,
-        building: 0,
-        queued: 0,
-        notIndexed: agent === 'admin' ? 0 : 1,
-        paused: agent === 'admin' ? 'repowise is not installed at /usr/local/bin/repowise' : null,
-        attention:
-          agent === 'admin'
-            ? { title: 'Code index paused', detail: `${MISSING}. ${FIX}` }
-            : { title: "Code index: 1 project couldn't be indexed", detail: 'Open Sign-ins to see which and why.' },
+      codeIndex: this.codeIndex[agent] ?? null,
+    };
+  }
+
+  // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
+  codeIndex: Record<string, CodeIndexHealth> = {};
+
+  // admin: repowise missing, so indexing is paused; lab and sara: one project ran out of memory each
+  codeIndexTrouble(): void {
+    const base = { on: true, projects: 3, building: 0, queued: 0 };
+    const oom: CodeIndexHealth = {
+      ...base,
+      version: '0.62.0',
+      indexed: 2,
+      notIndexed: 1,
+      paused: null,
+      attention: { title: '1 project not indexed', detail: 'Open Sign-ins to see which and why' },
+    };
+    this.codeIndex = {
+      admin: {
+        ...base,
+        version: null,
+        indexed: 0,
+        notIndexed: 0,
+        paused: 'repowise is not installed at /usr/local/bin/repowise',
+        attention: { title: 'code index paused', detail: 'repowise is missing; agentctl update reinstalls it' },
       },
+      lab: oom,
+      sara: oom,
     };
   }
 
@@ -533,7 +549,10 @@ export class Upstream {
       if (!found) throw refuse(404, 'That job is gone.');
       return found;
     };
-    serve(app, jobs.get, (input) => Promise.resolve({ job: known(input.id), log: [`log of ${input.id}`] }));
+    // what a job wrote with job.log(): a review its steps, most jobs (the code index's) nothing
+    const logOf = (j: JobView): string[] =>
+      j.name === 'review' ? ['Opened a chat for the review', 'Waiting for the chat to finish'] : [];
+    serve(app, jobs.get, (input) => Promise.resolve({ job: known(input.id), log: logOf(known(input.id)) }));
     serve(app, jobs.queues, () =>
       Promise.resolve({
         queues: [...new Set(list().map((j) => j.queue))].map((name) => ({
@@ -647,7 +666,9 @@ export class Upstream {
       return Promise.resolve({ ok: true as const });
     });
     serve(app, host.peek, () => Promise.resolve({ peek: null }));
-    serve(app, host.jobLog, (input) => Promise.resolve({ text: `log of ${input.id}\n` }));
+    serve(app, host.jobLog, () =>
+      Promise.resolve({ text: 'Pulling the new images\nRecreating the hub\nThe hub is healthy\n' }),
+    );
     serve(app, host.schedules, () =>
       Promise.resolve({ schedules: [{ name: 'janitor' as const, pattern: '0 4,16 * * *', next: null }] }),
     );

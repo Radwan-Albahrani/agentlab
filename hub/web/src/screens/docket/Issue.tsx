@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import {
@@ -1205,13 +1205,14 @@ function Activity({
   // a phone's composer, pinned at the foot, opens up while it has the focus
   const [opened, setOpened] = useState(false);
   const { pageFoot } = useShell();
-  useEffect(() => {
+  const [me] = useState(() => ({})); // this screen's claim on the foot
+  useLayoutEffect(() => {
     if (wide) return;
-    pageFoot(opened ? 'open' : 'shut');
+    pageFoot(me, opened ? 'open' : 'shut');
     return () => {
-      pageFoot('none');
+      pageFoot(me, 'none');
     };
-  }, [wide, opened, pageFoot]);
+  }, [wide, opened, pageFoot, me]);
   const send = async () => {
     const body = draft;
     if (!body.trim() || isUploading(body)) return;

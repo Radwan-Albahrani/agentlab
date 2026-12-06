@@ -10,7 +10,7 @@
 // agent's summary for the hub's Needs you), and a missing or broken program pauses every build until the setup changes.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
 import type { Job, Queue } from 'bullmq';
 import { add, obliterateAll } from '@agentlab/queue';
@@ -410,7 +410,12 @@ async function build(
   };
   const ran = await runner(argv, repo, progress, cancelled);
   if (ran.code === EXIT_MISSING) {
-    await pause(ctx, ran.out.split('\n').at(-1) || 'a program the index runs with could not start');
+    // the program by name ("agent-throttle-run could not start"), from Bun's "... '/path/to/it'" or "... "it""
+    const program = /['"]([^'"]+)['"]/.exec(ran.out)?.[1];
+    await pause(
+      ctx,
+      program ? `${basename(program)} could not start` : 'a program the index runs with could not start',
+    );
     return `paused: ${ran.out}`;
   }
   const left = [
@@ -528,7 +533,8 @@ function current(ctx: Ctx): [string, Entry][] {
   });
 }
 
-const FIX = 'Run agentctl doctor on the host to see how to fix it; indexing starts again on its own.';
+const FIX =
+  'agentctl update on the host reinstalls it, or agentctl doctor says what is wrong; indexing then starts again on its own.';
 
 // The switch and its line (the running job's repository and progress, else how many are indexed), and the
 // repositories that failed or ran out of memory.
@@ -568,15 +574,13 @@ export async function health(ctx: Ctx, queue: Queue | undefined): Promise<CodeIn
   const why = on(ctx) ? await paused(ctx) : '';
   const failed = all.filter(([, s]) => !s.ok).length;
   const plural = failed === 1 ? 'project' : 'projects';
+  // short enough for a phone after the agent's name; paths and details are on the Sign-ins rows
   const attention = !on(ctx)
     ? null
     : why
-      ? { title: 'Code index paused', detail: `${capital(why)}. ${FIX}` }
+      ? { title: 'code index paused', detail: pausedLine(why) }
       : failed
-        ? {
-            title: `Code index: ${failed} ${plural} couldn't be indexed`,
-            detail: 'Open Sign-ins to see which and why.',
-          }
+        ? { title: `${failed} ${plural} not indexed`, detail: 'Open Sign-ins to see which and why' }
         : null;
   return {
     on: on(ctx),
@@ -589,6 +593,13 @@ export async function health(ctx: Ctx, queue: Queue | undefined): Promise<CodeIn
     paused: why || null,
     attention,
   };
+}
+
+// A pause in a few plain words, without paths, and what fixes it: "repowise is missing; agentctl update reinstalls it".
+export function pausedLine(why: string): string {
+  if (why.startsWith('repowise is not installed')) return 'repowise is missing; agentctl update reinstalls it';
+  if (/^repowise .*does not start/.test(why)) return 'repowise does not start; agentctl update reinstalls it';
+  return `${why.replace(/ at \/\S+/g, '').slice(0, 80)}; agentctl doctor says how to fix it`;
 }
 
 function capital(text: string): string {

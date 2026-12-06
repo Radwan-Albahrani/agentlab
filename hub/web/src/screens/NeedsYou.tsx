@@ -34,6 +34,7 @@ import {
   Stack,
   Status,
   Text,
+  Wraps,
   say,
   sayError,
 } from '../ds';
@@ -160,6 +161,7 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
       }
       title={d ? d.title : need.title}
       detail={d ? [need.companion?.display, askedBy(d), ago(d.at)].filter(Boolean).join(' · ') : need.detail}
+      wrap
       chevron={!d}
       aria-current={selected ? 'true' : undefined}
       render={d && onSelect ? press(onSelect) : need.to ? opens(need.to) : undefined}
@@ -365,7 +367,8 @@ export default function NeedsYou() {
               key={n.title}
               icon={<GlyphTile icon={n.icon || 'info'} tone={toneIcon(n)} />}
               title={n.title}
-              detail={n.detail}
+              detail={n.detail ? <Wraps>{n.detail}</Wraps> : undefined}
+              wrap // title and detail in full, even at 320: what to do is often at the end
               chevron={!!n.to}
               render={n.to ? opens(n.to) : undefined}
             />

@@ -676,7 +676,7 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
           ))}
         </Group>
       )}
-      {log.length > 0 && <Console label="Log">{log.join('\n')}</Console>}
+      {log.some((l) => l.trim()) && <Console label="Log">{log.join('\n')}</Console>}
     </>
   );
 }

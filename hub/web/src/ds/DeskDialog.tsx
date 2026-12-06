@@ -33,9 +33,12 @@ const styles = stylex.create({
     fontFamily: font.sans,
     fontSize: type.section,
     fontWeight: 700,
+    // up to two lines, as on a phone
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
     overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    overflowWrap: 'anywhere',
   },
   close: { width: size.touch, height: size.touch, paddingInline: 0, flexShrink: 0 },
   // a long body scrolls under a header and footer that stay

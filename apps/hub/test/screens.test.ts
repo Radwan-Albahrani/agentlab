@@ -611,20 +611,21 @@ describe('needs', () => {
   test("an agent's code index is one calm item for its owner, opening Sign-ins, and never a failed job", async () => {
     const titles = async (email: string): Promise<Json[]> =>
       ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) =>
-        /code index|for code search/i.test(String(n['title'])),
+        /code index|not indexed|for code search/i.test(String(n['title'])),
       );
+    t.up.codeIndexTrouble(); // agents report none by default (golden.test.ts): no item then
     const admin = await titles('admin@example.com');
     expect(admin.map((n) => [n['title'], n['tone'], n['count'], n['to']])).toEqual([
-      ['admin: Code index paused', 'warn', 0, '/agents/admin/accounts'],
+      ['admin: code index paused', 'warn', 0, '/agents/admin/accounts'],
     ]);
-    expect(String(admin[0]?.['detail'])).toContain('agentctl doctor');
+    expect(admin[0]?.['detail']).toBe('repowise is missing; agentctl update reinstalls it');
     const sara = await titles('sara@example.com');
     // one per agent of hers, never admin's
     expect(sara.map((n) => String(n['title'])).toSorted((a, b) => a.localeCompare(b))).toEqual([
-      "lab: Code index: 1 project couldn't be indexed",
-      "sara: Code index: 1 project couldn't be indexed",
+      'lab: 1 project not indexed',
+      'sara: 1 project not indexed',
     ]);
-    expect(sara[0]?.['detail']).toBe('Open Sign-ins to see which and why.');
+    expect(sara[0]?.['detail']).toBe('Open Sign-ins to see which and why');
   });
 
   test('one needs-you number is the sum of the counted items', async () => {

@@ -93,9 +93,9 @@ describe('Judging a place', () => {
       '1 project not indexed (its build failed or ran out of memory)',
       HUB,
     ]);
-    const told = health({ notIndexed: 2, attention: { title: 'Two projects ran out of memory', detail: '' } });
-    expect(codeindex.judge(seen({ index: told }), PIN, HUB).problem).toBe(
-      '2 projects not indexed: Two projects ran out of memory',
+    const two = health({ notIndexed: 2, attention: { title: '2 projects not indexed', detail: '' } });
+    expect(codeindex.judge(seen({ index: two }), PIN, HUB).problem).toBe(
+      '2 projects not indexed (its build failed or ran out of memory)',
     );
     expect(codeindex.judge(seen({ index: undefined }), PIN, HUB).verdict).toBe('warn');
     expect(codeindex.judge(seen({ index: null }), PIN, HUB).problem).toContain('does not report');

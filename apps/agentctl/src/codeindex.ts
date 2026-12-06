@@ -146,8 +146,12 @@ export function judge(s: Seen, pin: string, hub: string): Place {
   if (!s.index.on) return at('off');
   if (s.index.paused) return at('bad', `its code index is paused: ${s.index.paused}`, s.fixBinary);
   if (s.index.notIndexed) {
-    const why = s.index.attention ? `: ${s.index.attention.title}` : ' (its build failed or ran out of memory)';
-    return at('warn', `${plural(s.index.notIndexed, 'project')} not indexed${why}`, hub);
+    // which and why are on its Sign-ins page
+    return at(
+      'warn',
+      `${plural(s.index.notIndexed, 'project')} not indexed (its build failed or ran out of memory)`,
+      hub,
+    );
   }
   return at('ok');
 }
