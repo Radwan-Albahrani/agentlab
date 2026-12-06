@@ -8,6 +8,7 @@ import {
   dc,
   dmOf,
   fresh,
+  got as present,
   ownerDm,
   press,
   say,
@@ -41,7 +42,7 @@ beforeEach(async () => {
 function onlyAsk(): Ask {
   const asks = Object.values(state.inbox ?? {});
   expect(asks.length).toBe(1);
-  return asks[0];
+  return present(asks[0], 'ask');
 }
 
 function firstKey(): string {

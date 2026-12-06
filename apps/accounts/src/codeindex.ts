@@ -1,7 +1,8 @@
 // The code index, on in every agent unless its owner turns it off (a switch on the hub's Sign-ins page): repowise, baked
-// into the image, serves an index of the agent's T3 project repositories over MCP, so the model asks where-is and
-// who-calls questions instead of reading files to find out. This module owns the switch: the setting, the `repowise`
-// server in Claude Code and Codex, and the notes that tell the model to use it. Indexing is codeindex-job.ts.
+// into the image (agentctl installs the host agent's), serves an index of the agent's T3 project repositories over MCP,
+// so the model asks where-is and who-calls questions instead of reading files to find out. This module owns the
+// switch: the setting, the `repowise` server in Claude Code and Codex, and the notes that tell the model to use it.
+// Indexing is codeindex-job.ts.
 import { existsSync } from 'node:fs';
 import { settings } from './codemode.ts';
 import type { Ctx } from './ctx.ts';
@@ -9,7 +10,6 @@ import { readText, writeText } from './files.ts';
 import { shQuote } from './shell.ts';
 
 export const NAME = 'repowise';
-export const REPOWISE = '/usr/local/bin/repowise';
 // offline (no telemetry, no update check) and writing nothing outside its index (the image's ENV has the REPOWISE_ ones)
 export const ENV: Record<string, string> = {
   REPOWISE_TELEMETRY_DISABLED: '1',
@@ -33,12 +33,20 @@ export function on(ctx: Ctx): boolean {
   return settings(ctx)['code_index'] !== false;
 }
 
-// Adds or removes the `repowise` server in Claude Code and Codex; '' or what went wrong.
+// Whether repowise is there to run (the host agent's comes with agentctl's setup, and may not have installed yet).
+export function installed(ctx: Ctx): boolean {
+  return existsSync(ctx.env.repowise);
+}
+
+// Adds or removes the `repowise` server in Claude Code and Codex, never one whose binary is missing; '' or what went
+// wrong.
 export async function register(ctx: Ctx, want: boolean): Promise<string> {
-  writeCodex(ctx, want);
+  const serve = want && installed(ctx);
+  writeCodex(ctx, serve);
   await ctx.sh.run(`claude mcp remove ${NAME} -s user`);
-  if (!want) return '';
-  const server = { type: 'stdio', command: REPOWISE, args: ARGS, env: ENV };
+  if (want && !serve) return `The code index waits: repowise is not installed at ${ctx.env.repowise}`;
+  if (!serve) return '';
+  const server = { type: 'stdio', command: ctx.env.repowise, args: ARGS, env: ENV };
   const r = await ctx.sh.run(`claude mcp add-json ${NAME} ${shQuote(JSON.stringify(server))} -s user`);
   return r.code ? `Claude Code did not take the code index: ${r.out.slice(0, 200)}` : '';
 }
@@ -59,6 +67,18 @@ export async function follow(ctx: Ctx): Promise<void> {
   if (why) ctx.log.warn(why);
 }
 
+// A check that registers or removes the server again once repowise appears or goes (the host agent's is installed by
+// agentctl, maybe after its Accounts app started); the index loop runs it every minute.
+export function followInstalled(ctx: Ctx): () => Promise<void> {
+  let had = installed(ctx);
+  return async () => {
+    if (installed(ctx) === had) return;
+    had = installed(ctx);
+    const why = await register(ctx, on(ctx));
+    if (why) ctx.log.warn(why);
+  };
+}
+
 export function writeCodex(ctx: Ctx, want: boolean): void {
   if (!want && !existsSync(ctx.paths.codexConfig)) return;
   let text = readText(ctx.paths.codexConfig) ?? '';
@@ -69,7 +89,7 @@ export function writeCodex(ctx: Ctx, want: boolean): void {
     const block = [
       CODEX_BEGIN,
       `[mcp_servers.${NAME}]`,
-      `command = ${JSON.stringify(REPOWISE)}`,
+      `command = ${JSON.stringify(ctx.env.repowise)}`,
       `args = ${JSON.stringify(ARGS)}`,
       `env = { ${env.join(', ')} }`,
       'startup_timeout_sec = 30',

@@ -145,29 +145,29 @@ export function jobCancelled(): AbortSignal {
 }
 
 // Waits `ms`; in a job whose worker stops meanwhile, lets the job go at once (ReleasedError), and in one a person
-// cancels, ends it (CancelledError). Long waits in a job use this, so a restart never leaves the job to stall.
-export async function idle(ms: number): Promise<void> {
+// cancels, ends it (CancelledError). Long waits in a job use this, so a restart never leaves the job to stall. `ends`
+// cuts the wait short (it returns, its timer cleared), in a job or outside one.
+export async function idle(ms: number, ends?: AbortSignal): Promise<void> {
   const run = running.getStore();
-  if (!run) {
-    await Bun.sleep(ms);
-    return;
-  }
-  const { stopping, cancelled } = run;
   const check = (): void => {
-    if (cancelled.aborted) throw new CancelledError(String(cancelled.reason ?? 'a person'));
-    if (stopping.aborted) throw new ReleasedError();
+    if (!run) return;
+    if (run.cancelled.aborted) throw new CancelledError(String(run.cancelled.reason ?? 'a person'));
+    if (run.stopping.aborted) throw new ReleasedError();
   };
   check();
+  const wakers = [run?.stopping, run?.cancelled, ends].filter((s) => s !== undefined);
+  if (wakers.some((s) => s.aborted)) {
+    check();
+    return;
+  }
   await new Promise<void>((resolve) => {
     const done = (): void => {
       clearTimeout(timer);
-      stopping.removeEventListener('abort', done);
-      cancelled.removeEventListener('abort', done);
+      for (const s of wakers) s.removeEventListener('abort', done);
       resolve();
     };
     const timer = setTimeout(done, ms);
-    stopping.addEventListener('abort', done, { once: true });
-    cancelled.addEventListener('abort', done, { once: true });
+    for (const s of wakers) s.addEventListener('abort', done, { once: true });
   });
   check();
 }

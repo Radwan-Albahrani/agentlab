@@ -71,6 +71,65 @@ describe('the alert machine', () => {
   });
 });
 
+describe('what an alert calls a container', () => {
+  const { cfg } = fakeHost();
+  const name = (container: string, seen: alerts.Seen): string => alerts.whoIs(cfg, container, seen).name;
+  const coolify = (resource: string, service: string): Record<string, string> => ({
+    'coolify.resourceName': resource,
+    'coolify.type': 'service',
+    'coolify.serviceName': service,
+    'com.docker.compose.service': service,
+  });
+
+  test('an agent, its other services, and whether a restart touches chats', () => {
+    expect(alerts.whoIs(cfg, 'agent-a1', { stack: 'agentlab-agent-sara', service: 'agent' })).toEqual({
+      name: 'sara (agent)',
+      agent: true,
+    });
+    expect(alerts.whoIs(cfg, 'files-a1', { stack: 'agentlab-agent-sara', service: 'files' })).toEqual({
+      name: "sara's files",
+      agent: false,
+    });
+  });
+
+  test('a companion by its display name, from its row or its labels alone', () => {
+    expect(name('companion-c1', { stack: 'agentlab-companion-helper', service: 'companion' })).toBe(
+      'Helper (companion)',
+    );
+    expect(name('companion-c2', { labels: coolify('agentlab-companion-boss-bot', 'companion') })).toBe(
+      'Boss (companion)',
+    );
+    expect(name('queue-c1', { labels: coolify('agentlab-companion-helper', 'queue') })).toBe("Helper's queue");
+  });
+
+  test("agentlab's own services", () => {
+    for (const s of ['hub', 'gate', 'edge']) {
+      expect(name(`${s}-k1`, { stack: 'agentlab-core', service: s })).toBe(s.charAt(0).toUpperCase() + s.slice(1));
+    }
+    expect(name('queue-k1', { stack: 'agentlab-core', service: 'queue' })).toBe("Core's queue");
+    expect(name('docket-d1', { stack: 'agentlab-docket', service: 'docket' })).toBe('Docket');
+    expect(name('queue-d1', { stack: 'agentlab-docket', service: 'queue' })).toBe("Docket's queue");
+    expect(name('channels-h1', { stack: 'agentlab-channels-sara-example-com', service: 'channels' })).toBe('Channels');
+    expect(name('queue-h1', { stack: 'agentlab-channels-sara-example-com', service: 'queue' })).toBe("Channels' queue");
+    expect(name('coolify', { stack: 'coolify', service: 'coolify' })).toBe('Coolify');
+  });
+
+  test('a Coolify app by its name there, a shown stack without labels by its service', () => {
+    expect(name('sonarr-m1', { stack: 'media', service: 'sonarr', labels: coolify('arr', 'sonarr') })).toBe('Sonarr');
+    expect(name('web-m2', { labels: { 'coolify.type': 'application', 'coolify.resourceName': 'jellyfin' } })).toBe(
+      'Jellyfin',
+    );
+    expect(name('radarr-m3', { stack: 'media', service: 'radarr' })).toBe('Radarr');
+  });
+
+  test('anything else keeps its container name', () => {
+    expect(name('mystery-1', {})).toBe('mystery-1');
+    expect(name('mystery-2', { stack: '', service: 'mystery-2', labels: { 'com.docker.compose.service': 'x' } })).toBe(
+      'mystery-2',
+    );
+  });
+});
+
 describe('sensors', () => {
   test('memory from PSI and meminfo', () => {
     const { host } = fakeHost();
@@ -116,6 +175,60 @@ describe('sensors', () => {
     ]);
   });
 
+  test('autoheal names a container gone by the time it fires from the last look, and keeps it until it recovers', async () => {
+    const fake = fakeHost();
+    const { host } = fake;
+    mkdirSync(host.paths.watch, { recursive: true });
+    const t = 1_000_000;
+    const row = {
+      service: 'agent',
+      stack: 'agentlab-agent-lab',
+      state: 'running',
+      status: 'Up',
+      image: null,
+      created: null,
+    };
+    host.store.dump('containers.json', { at: t, items: [{ name: 'agent-q9', ...row }], stacks: [] });
+    appendFileSync(
+      alerts.autohealLog(host),
+      `${JSON.stringify({ at: t, container: 'agent-q9', streak: 7, ok: true })}\n`,
+    );
+    fake.answer = () => ({ code: 1, out: 'No such object: agent-q9' });
+    const [first] = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 10);
+    expect(first?.title).toBe('lab (agent) restarted by autoheal');
+    expect(first?.body).toBe(
+      'Its health check failed 7 times in a row, so it was restarted. Chats in progress may need a nudge.',
+    );
+    expect(first?.key).toBe('autoheal:agent-q9');
+    host.store.dump('containers.json', { at: t + 20, items: [], stacks: [] });
+    expect(await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 20)).toEqual([]);
+    const [back] = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 200);
+    expect(back?.title).toBe('lab (agent) is healthy again');
+    await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 215);
+    expect(alerts.load(host).names).toEqual({}); // its incident closed
+  });
+
+  test('autoheal names a Coolify app from its labels', async () => {
+    const fake = fakeHost();
+    const { host } = fake;
+    mkdirSync(host.paths.watch, { recursive: true });
+    const t = 1_000_000;
+    appendFileSync(
+      alerts.autohealLog(host),
+      `${JSON.stringify({ at: t, container: 'tv-abc', streak: 3, ok: false })}\n`,
+    );
+    const labels = { 'coolify.type': 'service', 'coolify.serviceName': 'sonarr', 'coolify.resourceName': 'arr' };
+    fake.answer = (cmd) => ({
+      code: 0,
+      out: cmd.includes('{{json .Config.Labels}}') ? JSON.stringify(labels) : 'running unhealthy',
+    });
+    const [n] = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 10);
+    expect([n?.title, n?.body]).toEqual([
+      'Sonarr is unhealthy and would not restart',
+      'Its health check failed 3 times in a row, and restarting it failed.',
+    ]);
+  });
+
   test('services: crash loops and agentlab stacks exited with an error are down; a stop on purpose is not', () => {
     const c = (over: Partial<Container>): Container => ({
       name: 'x',
@@ -132,11 +245,42 @@ describe('sensors', () => {
     expect(alerts.down(c({ state: 'exited', status: 'Exited (143) 3 minutes ago' }))).toBe(false);
     expect(alerts.down(c({ state: 'exited', status: 'Exited (1) 3 minutes ago', stack: 'coolify' }))).toBe(false);
     expect(alerts.down(c({}))).toBe(false);
-    const file: alerts.AlertsFile = { machines: {}, notices: [], autoheal: { offset: 0 }, watchdog: { seen: null } };
+    const file = alerts.load(fakeHost().host);
+    const cluster = fakeHost().cfg;
     const at = 5000;
     const snap = { at, items: [c({ name: 'hub', state: 'restarting' }), c({ name: 'fine' })] };
-    expect(alerts.servicesReadings(snap, file, at).map((r) => [r.key, r.event])).toEqual([['services:hub', 'bad']]);
-    expect(alerts.servicesReadings({ ...snap, at: at - 1000 }, file, at)).toEqual([]); // a stale look says nothing
+    const readings = alerts.servicesReadings(snap, file, cluster, at);
+    expect(readings.map((r) => [r.key, r.event, r.alert.title])).toEqual([['services:hub', 'bad', 'Hub is down']]);
+    expect(alerts.servicesReadings({ ...snap, at: at - 1000 }, file, cluster, at)).toEqual([]); // a stale look says nothing
+  });
+
+  test('services: an agent down says what it touches; once removed it keeps the name it was given', () => {
+    const fake = fakeHost();
+    const { host } = fake;
+    const file = alerts.load(host);
+    const agent: Container = {
+      name: 'agent-x1',
+      service: 'agent',
+      stack: 'agentlab-agent-sara',
+      state: 'exited',
+      status: 'Exited (1) 6 minutes ago',
+      image: null,
+      created: null,
+    };
+    const t = 10_000;
+    alerts.apply(host, file, alerts.servicesReadings({ at: t, items: [agent] }, file, fake.cfg, t), t);
+    const [down] = alerts.apply(
+      host,
+      file,
+      alerts.servicesReadings({ at: t + 300, items: [agent] }, file, fake.cfg, t + 300),
+      t + 300,
+    );
+    expect(down?.title).toBe('sara (agent) is down');
+    expect(down?.body).toBe(
+      'It stopped with an error (exit 1) and has been down for five minutes. Chats in progress may need a nudge.',
+    );
+    const gone = alerts.servicesReadings({ at: t + 330, items: [] }, file, fake.cfg, t + 330);
+    expect(gone.map((r) => [r.key, r.recovered.title])).toEqual([['services:agent-x1', 'sara (agent) is back']]);
   });
 
   test('the watchdog: each new firing once, none from long ago, no recovery push', () => {

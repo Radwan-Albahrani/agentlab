@@ -2,7 +2,7 @@
 // deploys (GitHub Deployments, an Actions workflow, Releases or tags through the agent's own GitHub sign-in, or a
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
-import type { Mcp } from './mcp.ts';
+import { trustOf, type Mcp } from './mcp.ts';
 import { at, parsed } from './read.ts';
 import type { ReleaseSignal } from './spec.ts';
 
@@ -111,7 +111,19 @@ export async function prDiff(gh: Gh, repo: string, number: number, max = 60_000)
 }
 
 // The repository's newest production deploys by its signal, newest first.
-export async function deploys(gh: Gh, mcp: Mcp, repo: string, signal: ReleaseSignal): Promise<Deploy[]> {
+// The release signal names a connected tool code may not call (gone, not approved, or marked as changing things).
+export class SignalRefused extends Error {}
+
+// Whether the owner approved a connected tool for code to call (store.ts approvedTool).
+export type Approved = (server: string, tool: string) => boolean;
+
+export async function deploys(
+  gh: Gh,
+  mcp: Mcp,
+  repo: string,
+  signal: ReleaseSignal,
+  approved: Approved,
+): Promise<Deploy[]> {
   switch (signal.kind) {
     case 'github-deployment': {
       const env = encodeURIComponent(signal.environment);
@@ -188,6 +200,13 @@ export async function deploys(gh: Gh, mcp: Mcp, repo: string, signal: ReleaseSig
         .sort((a, b) => b.at - a.at);
     }
     case 'mcp': {
+      // looked at on every poll: a tool its server now marks as one that changes things is never called
+      const tool = (await mcp.tools(signal.server)).find((t) => t.name === signal.tool);
+      const trust = tool ? trustOf(tool, approved(signal.server, signal.tool)) : 'missing';
+      const { server, tool: name } = signal;
+      if (trust === 'missing') throw new SignalRefused(`${server} has no tool ${name}`);
+      if (trust === 'refused') throw new SignalRefused(`${server} marks ${name} as one that changes things`);
+      if (trust === 'asks') throw new SignalRefused(`${server}/${name} is not approved`);
       const doc = parsed(await mcp.call(signal.server, signal.tool, signal.args), 'json');
       const rows = at(doc, signal.rows);
       return list(rows)
@@ -217,8 +236,9 @@ export async function releaseSeen(
   signal: ReleaseSignal,
   merge: string,
   released: boolean,
+  approved: Approved,
 ): Promise<ReleaseSeen> {
-  const found = await deploys(gh, mcp, repo, signal);
+  const found = await deploys(gh, mcp, repo, signal, approved);
   const newest = found[0];
   if (!newest) return { kind: 'waiting', saw: 'no production deploy yet' };
   const has = await contains(gh, repo, merge, newest.sha);

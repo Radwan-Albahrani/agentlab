@@ -111,6 +111,7 @@ export const api = {
   failedChats: (name: string) => get<{ chats: T.FailedChat[] }>(`/api/agents/${name}/failed`),
   watches: (name: string) => get<T.WatchesPage>(`/api/agents/${name}/watches`),
   pausedChats: (name: string) => get<{ chats: T.PausedChat[] }>(`/api/agents/${name}/paused`),
+  agentNow: (name: string) => get<T.AgentNow>(`/api/agents/${name}/now`),
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   channels: () => get<T.ChannelsPage>('/api/channels'),
   companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),

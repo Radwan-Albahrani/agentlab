@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/contracts/accounts';
-import { idle, waitOutUsageLimit } from '@agentlab/queue';
+import { waitOutUsageLimit } from '@agentlab/queue';
 import type { Ctx } from '../ctx.ts';
 import * as companions from '../companions.ts';
 import { mentions, type RunsDb } from '../db/index.ts';
@@ -20,6 +20,7 @@ import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { mentionRun } from '../queue.ts';
 import { seen, type Chats } from './chats.ts';
 import type { Grants } from './grants.ts';
+import { going, pause } from './stopping.ts';
 import {
   freshMention,
   mentionState,
@@ -70,6 +71,7 @@ export interface MentionDeps {
   pollMs: number;
   checkMs: readonly number[]; // after a stop is sent, T3 is read after each in turn (HALT_CHECK_MS)
   retryMs: number; // another stop is sent after this (HALT_RETRY_MS)
+  stopped: AbortSignal; // the service stops: a run lets go (ReleasedError) at its next wait and reads nothing more
 }
 
 export function handoff(ctx: Ctx, mentionId: string): string {
@@ -216,8 +218,10 @@ export async function runMention(
   checkpoint: Checkpoint,
   cancelled?: AbortSignal,
 ): Promise<void> {
+  going(d.stopped);
   for (let run = mentionOf(d, m.mentionId) ?? freshMention(); ;) {
     if (cancelled?.aborted) return; // cancel() took the run over
+    going(d.stopped);
     switch (mentionState(run)) {
       case 'dispatched':
         run = await startChat(d, m, checkpoint);
@@ -248,9 +252,9 @@ async function startChat(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Pr
     return advance(d, m, { type: 'fail', why: `@${m.companion} is no companion of this agent any more` });
   for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
     await waitOutUsageLimit(until * 1000); // its slot is free until the reset
-    await idle(Math.max(d.pollMs, 1000));
+    await pause(d.stopped, Math.max(d.pollMs, 1000));
   }
-  while (chatsAtWork(d) >= MAX_CHATS) await idle(Math.max(d.pollMs, 1000));
+  while (chatsAtWork(d) >= MAX_CHATS) await pause(d.stopped, Math.max(d.pollMs, 1000));
   starting.set(d.db, (starting.get(d.db) ?? 0) + 1);
   try {
     return await openChat(d, m, who, checkpoint);
@@ -294,8 +298,9 @@ async function answer(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise
     const moved = movedOn();
     if (moved) return moved;
     if (d.ctx.now() - started > GIVE_UP_S) return advance(d, m, { type: 'overdue' });
-    await idle(d.pollMs);
+    await pause(d.stopped, d.pollMs);
   }
+  going(d.stopped);
   const moved = movedOn();
   if (moved) return moved;
   const got = readJsonLoose(handoff(d.ctx, m.mentionId));
@@ -321,8 +326,8 @@ async function answer(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise
 async function stopChat(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
   const { thread, halts = 0, checks = 0 } = run.context;
   const confirming = mentionState(run) === 'confirming';
-  if (confirming) await idle(d.checkMs[checks] ?? d.retryMs);
-  else if (halts) await idle(d.retryMs);
+  if (confirming) await pause(d.stopped, d.checkMs[checks] ?? d.retryMs);
+  else if (halts) await pause(d.stopped, d.retryMs);
   const runs = await d.chats.runs(thread);
   const saw = seen('the chat', thread, runs);
   if (!runs.going.length) return advance(d, m, { type: 'chat_settled', why: saw });

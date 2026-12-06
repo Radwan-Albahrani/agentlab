@@ -1,5 +1,5 @@
 // A PR review asked for in Discord (the GitHub side is the fake from reviews.test.ts).
-import { SERVER, api, body, dmOf, everything, fresh, ownerDm, say, sent, setSettings } from './harness.ts';
+import { SERVER, api, body, dmOf, everything, fresh, got, ownerDm, say, sent, setSettings } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -47,7 +47,7 @@ afterEach(() => {
 function onlyTask(): Task {
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 function heldPrs(): number[] {

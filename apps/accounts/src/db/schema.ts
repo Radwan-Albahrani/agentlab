@@ -171,6 +171,20 @@ export const watchSignins = sqliteTable('watch_signins', {
   updated: real('updated').notNull(),
 });
 
+// What the owner approved on a watch's confirm, kept for the next watches: each repository's release signal and notes,
+// and each tool ("server/tool") monitors may call. Only the owner's confirm writes these (watch/store.ts remember).
+export const watchRepos = sqliteTable('watch_repos', {
+  repo: text('repo').primaryKey(),
+  config: text('config', { mode: 'json' }).$type<RepoConfig>().notNull(),
+  by: text('by').notNull(),
+  at: real('at').notNull(),
+});
+export const watchTools = sqliteTable('watch_tools', {
+  key: text('key').primaryKey(), // server/tool
+  by: text('by').notNull(),
+  at: real('at').notNull(),
+});
+
 // A message for the owner, carried by the companion that was called (or the owner's routing when none): text only,
 // never raw log lines or event payloads; buttons the owner presses come back as the watch's actions.
 export const watchNotices = sqliteTable('watch_notices', {

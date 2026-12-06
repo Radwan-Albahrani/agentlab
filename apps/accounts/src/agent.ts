@@ -5,7 +5,7 @@ import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
 import { HALT_CHECK_MS, STALL_S } from '@agentlab/docket';
-import { add, handle, queueOf, workerOf } from '@agentlab/queue';
+import { add, handle, queueOf, ReleasedError, workerOf } from '@agentlab/queue';
 import { releaseWorktrees, triage } from './bridge.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
@@ -50,6 +50,7 @@ export interface Agent {
   watch: watchEngine.WatchDeps;
   pipeline: pipeline.PipelineDeps;
   mentions: mentions.MentionDeps;
+  stop(): void; // the service stops: pipeline steps, mention runs and watch steps waiting on their chats let go
 }
 
 const POOL_LOOK_S = 30; // how long one read of the pool's usage serves
@@ -100,6 +101,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     const data = { kind: 'stage' as const, runId, stage, at: ctx.now(), ...r };
     await add(docketQueue, docketReport, data, { jobId: `report-${safe(runId)}-${Date.now()}-${reports}` });
   };
+  const stopping = new AbortController();
   const pipe: pipeline.PipelineDeps = {
     ctx,
     db,
@@ -148,6 +150,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
     stallS: STALL_S,
+    stopped: stopping.signal,
   };
   const ment: mentions.MentionDeps = {
     ctx,
@@ -171,6 +174,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     pollMs: 5000,
     checkMs: HALT_CHECK_MS,
     retryMs: pipeline.HALT_RETRY_MS,
+    stopped: stopping.signal,
   };
   const watch: watchEngine.WatchDeps = {
     ctx,
@@ -183,6 +187,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     hasBot: () => companions.hasBot(ctx),
     pausedUntil,
     pollMs: 5000,
+    stopped: stopping.signal,
   };
   const agent: Agent = {
     ctx,
@@ -197,6 +202,9 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     watch,
     pipeline: pipe,
     mentions: ment,
+    stop: () => {
+      stopping.abort();
+    },
   };
   link.handlers = docketHandlers(agent);
   return agent;
@@ -272,7 +280,8 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
         try {
           await pipeline.runStep(a.pipeline, rolesOf(ctx), data, pipeline.checkpointOf(job, data));
         } catch (error) {
-          if (!cancelled.aborted && job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+          const letGo = error instanceof ReleasedError; // back in line, not a try
+          if (!cancelled.aborted && !letGo && job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
             await pipeline.stepFailed(a.pipeline, data, pipeline.plainWhy(error));
           }
           throw error;

@@ -1,6 +1,5 @@
 // The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
-import { join } from 'node:path';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { NoticeButton, NoticeKind } from '@agentlab/contracts/watch';
 import type { Ctx } from '../ctx.ts';
@@ -10,15 +9,16 @@ import {
   watchHits,
   watchMonitors,
   watchNotices,
+  watchRepos,
   watchSignins,
+  watchTools,
   type RunsDb,
 } from '../db/index.ts';
-import { readJsonLoose, writeText } from '../files.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from './claim-machine.ts';
 import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from './fix-machine.ts';
 import { moveMonitor, restoreMonitor, type MonitorEvent, type MonitorState } from './monitor-machine.ts';
 import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from './signin-machine.ts';
-import { Memory, toolKey, type RepoConfig } from './spec.ts';
+import { toolKey, type RepoConfig } from './spec.ts';
 import {
   moveWatch,
   restoreWatch,
@@ -175,26 +175,43 @@ export function noticeTaken(s: Store, id: string): void {
     .run();
 }
 
-// ~/.config/agent/watch.json: what the owner approved before (spec.ts Memory), written only here.
-export function memoryFile(ctx: Ctx): string {
-  return join(ctx.paths.config, 'watch.json');
+// What the owner approved for this repository before: its release signal and the exploration's notes.
+export function repoConfig(s: Store, repo: string): RepoConfig | undefined {
+  return s.db.select().from(watchRepos).where(eq(watchRepos.repo, repo)).get()?.config;
 }
 
-export function memory(ctx: Ctx): Memory {
-  const got = Memory.safeParse(readJsonLoose(memoryFile(ctx)) ?? {});
-  return got.success ? got.data : { repos: {}, tools: [] };
+export function approvedTool(s: Store, server: string, tool: string): boolean {
+  return (
+    s.db
+      .select()
+      .from(watchTools)
+      .where(eq(watchTools.key, toolKey(server, tool)))
+      .get() !== undefined
+  );
 }
 
-export function approvedTool(ctx: Ctx, server: string, tool: string): boolean {
-  return memory(ctx).tools.includes(toolKey(server, tool));
+export function approvedTools(s: Store): string[] {
+  return s.db
+    .select()
+    .from(watchTools)
+    .all()
+    .map((t) => t.key)
+    .sort();
 }
 
-// The owner approved a watch's plan: its repository's release signal and the tools it asked for.
-export function remember(ctx: Ctx, repo: string, config: RepoConfig, tools: string[]): void {
-  const now = memory(ctx);
-  const next: Memory = {
-    repos: { ...now.repos, [repo]: { ...config, confirmed: true } },
-    tools: [...new Set([...now.tools, ...tools])].sort(),
-  };
-  writeText(memoryFile(ctx), `${JSON.stringify(next, null, 1)}\n`, 0o600);
+// The owner approved a watch's plan on its confirm: its repository's release signal and the tools it asked for.
+export function remember(s: Store, repo: string, config: RepoConfig, tools: string[], by: string): void {
+  const at = s.ctx.now();
+  const kept = { config: { ...config, confirmed: true }, by, at };
+  s.db
+    .insert(watchRepos)
+    .values({ repo, ...kept })
+    .onConflictDoUpdate({ target: watchRepos.repo, set: kept })
+    .run();
+  for (const key of tools) s.db.insert(watchTools).values({ key, by, at }).onConflictDoNothing().run();
+}
+
+// A repository's release signal changed without the owner (a tool that may no longer be called): the next watches use it.
+export function replaceSignal(s: Store, repo: string, config: RepoConfig): void {
+  s.db.update(watchRepos).set({ config }).where(eq(watchRepos.repo, repo)).run();
 }

@@ -201,20 +201,22 @@ export function counts(hit: Pick<HitRow, 'value' | 'usual' | 'minutes' | 'title'
 
 // A hit as a chat app may show it (engine.ts chatHit).
 export interface ChatHit {
-  title: string;
+  title: string; // the monitor's own title, or the claim's words
+  claim: boolean; // a claim failing (said in its words), not a monitor's count against the usual
   value: number;
   usual: number;
   minutes: number;
   isNew: boolean;
-  counted: boolean; // a monitor's count against the usual (a claim's failure is said in its words)
   link: string;
 }
 
 const hitWords = (h: ChatHit) =>
-  h.counted
-    ? `${h.title}: ${round(h.value)} in ${Math.round(h.minutes)} min, ${h.isNew ? 'none before the release' : usualOf(h.usual)}`
-    : h.title;
+  h.claim
+    ? `"${h.title}" isn’t working`
+    : `${h.title}: ${round(h.value)} in ${Math.round(h.minutes)} min, ${h.isNew ? 'none before the release' : usualOf(h.usual)}`;
 const linked = (h: ChatHit) => (h.link ? ` ${h.link}` : '');
+// what a chat app never carries (a model's words, an error's text, a claim's details) is on the watch's card
+const onHub = (hub: string) => (hub ? ` Details on the hub: ${hub}` : ' Details on the hub.');
 
 // The watch's plan, for its confirm.
 export interface Plan {
@@ -244,10 +246,8 @@ export const say = {
   started: (w: WatchRow, hours: number) =>
     `Watching ${pr(w)} to production, then ${hours} h of checks that it does what it says. Reading it now. ${w.url}`,
   again: (w: WatchRow) => `Already watching ${pr(w)}. ${w.url}`,
-  armed: (w: WatchRow, usable: number, dropped: string[]) =>
-    dropped.length
-      ? `${pr(w)}: ${usable} monitor${usable === 1 ? '' : 's'} ready. Not used: ${dropped.join('; ')}.`
-      : '',
+  armed: (w: WatchRow, usable: number, dropped: number, hub: string) =>
+    dropped ? `${pr(w)}: ${usable} monitor${usable === 1 ? '' : 's'} ready, ${dropped} not used.${onHub(hub)}` : '',
   confirm: (w: WatchRow, plan: Plan) => `${planWords(w, plan)} Approve it, or change it on the hub.`,
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
@@ -255,20 +255,22 @@ export const say = {
     `I can't see production for ${w.repo}. Connect a log or error tool, or tell me how you check it (the hub's watch card takes your answer).`,
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,
   connect: (w: WatchRow, server: string) => `${pr(w)} needs ${server} connected: add it on the hub's Accounts page.`,
-  error: (w: WatchRow, detail: string) =>
-    `${pr(w)}'s watch stopped on an error: ${detail.slice(0, 160)}. Retry it from the hub.`,
-  confirmed: (w: WatchRow, claim: string, detail: string) => `${pr(w)} ${claim}: confirmed (${detail}).`,
-  looked: (w: WatchRow, claim: string, summary: string) => `${pr(w)} "${claim}": ${firstSentence(summary)}`,
+  error: (w: WatchRow, hub: string) => `${pr(w)}'s watch stopped on an error. Retry it from the hub.${onHub(hub)}`,
+  confirmed: (w: WatchRow, claim: string) => `${pr(w)} "${claim}": confirmed.`,
+  looked: (w: WatchRow, claim: string, hub: string) => `${pr(w)} "${claim}": looked into it.${onHub(hub)}`,
   severe: (w: WatchRow, h: ChatHit) => `${pr(w)} in production: ${hitWords(h)}. Looking into it.${linked(h)}`,
   reported: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}.${linked(h)}`,
   ours: (w: WatchRow, h: ChatHit) => `${pr(w)} caused it: ${hitWords(h)}. Drafting a fix.${linked(h)}`,
-  notOurs: (w: WatchRow, h: ChatHit, summary: string) =>
-    `${h.title} rose, but not from ${pr(w)}: ${firstSentence(summary)}${linked(h)}`,
+  notOurs: (w: WatchRow, h: ChatHit, hub: string) =>
+    `${pr(w)}: ${h.claim ? hitWords(h) : `${h.title} rose`}, but not because of this PR.${onHub(hub)}${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string) =>
     `Fix for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.title}. Merge it?`,
-  fixFailed: (w: WatchRow, detail: string) => `Couldn't draft a fix for ${pr(w)}: ${detail}`,
+  fixFailed: (w: WatchRow, hub: string) => `Couldn't draft a fix for ${pr(w)}.${onHub(hub)}`,
   merged: (w: WatchRow, fixUrl: string) => `Merged the fix for ${pr(w)}: ${fixUrl}`,
-  mergeFailed: (w: WatchRow, why: string) => `Couldn't merge the fix for ${pr(w)}: ${why.slice(0, 160)}`,
+  mergeFailed: (w: WatchRow, changed: boolean, hub: string) =>
+    changed
+      ? `Didn't merge the fix for ${pr(w)}: it changed since it was reviewed. Merge it on GitHub if you still want it.`
+      : `Couldn't merge the fix for ${pr(w)}.${onHub(hub)}`,
   rolledBack: (w: WatchRow, label: string) =>
     `${pr(w)} was rolled back (${label}). Paused until it's back in production.`,
   expired: (w: WatchRow, why: string) => `Stopped watching ${pr(w)}: ${why}.`,
@@ -290,20 +292,31 @@ const CLAIM_WORDS: Record<ClaimState, string> = {
   not_observable: 'can’t be checked',
 };
 
-// The summary when it is done: the verdict, each claim, and what broke.
-export function summaryText(o: {
+export interface Summary {
   number: number;
   hours: number;
   verdict: Verdict;
   claims: { text: string; state: ClaimState; detail: string }[];
-  broke: { title: string; outcome: string; isNew: boolean }[];
-}): string {
+  broke: { title: string; outcome: string; isNew: boolean }[]; // a monitor's title, and our words for how it ended
+}
+
+// The summary when it is done, as the hub shows it: the verdict, each claim with why, and what broke.
+export function summaryText(o: Summary): string {
   const claims = o.claims.map((c) => `${c.text}: ${CLAIM_WORDS[c.state]}${c.detail ? ` (${c.detail})` : ''}`);
-  const broke = o.broke.length
+  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o)].join('; ')}.`;
+}
+
+// The same for a chat app: each claim's state only (its why can quote a log), and a link to the rest.
+export function chatSummary(o: Summary, hub: string): string {
+  const claims = o.claims.map((c) => `"${c.text}": ${CLAIM_WORDS[c.state]}`);
+  const more = o.claims.some((c) => c.detail) ? onHub(hub) : '';
+  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o)].join('; ')}.${more}`;
+}
+
+const brokeWords = (o: Summary) =>
+  o.broke.length
     ? o.broke.map((b) => `${b.isNew ? 'new: ' : ''}${b.title} (${b.outcome})`).join('; ')
     : `no new issues in ${o.hours} h after release`;
-  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, broke].join('; ')}.`;
-}
 
 export function firstSentence(text: string): string {
   const m = /^(.{1,200}?[.!?])(\s|$)/.exec(text.trim());

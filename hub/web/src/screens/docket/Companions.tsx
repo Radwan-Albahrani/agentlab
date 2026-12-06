@@ -1,7 +1,6 @@
 // The viewer's agents' companions on a board: each agent's list, the tools its own agent may call, and one companion's page.
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { useAgentCompanions, useCompanionAct, useDocketTools, type CompanionAct } from '../../api/docket';
 import type { AgentCompanion, AgentCompanions, DocketBoard } from '../../api/types';
 import { chatApp } from '../../lib/companion';
@@ -42,6 +41,7 @@ import {
   Textarea,
   TextField,
 } from '../../ds';
+import { useBack } from '../../shell/history';
 
 /** The viewer's agents' companions (a picker when they have more than one): each agent keeps its own, and an @mention
  * of one runs on the writer's own agent. */
@@ -233,7 +233,7 @@ export function PersonaForm({
   connectors: AgentCompanions['connectors'];
   back: { label: string; to: string };
 }) {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const { confirm } = useFeedback();
   const act = useCompanionAct(agent);
   const [f, setF] = useState<PersonaDraft>(() =>
@@ -256,7 +256,9 @@ export function PersonaForm({
     setF((was) => ({ ...was, ...values }));
   };
   const problem = handleProblem(f.handle, taken);
-  const done = () => void navigate(back.to);
+  const done = () => {
+    goBack(back.to);
+  };
   const save = async () => {
     setError('');
     try {

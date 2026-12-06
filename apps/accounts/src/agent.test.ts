@@ -29,6 +29,9 @@ function agent(): Agent {
     () => a.indexQueue.close(),
     () => a.watchQueue.close(),
     () => a.watch.mcp.close(),
+    () => {
+      a.stop();
+    },
   );
   return a;
 }

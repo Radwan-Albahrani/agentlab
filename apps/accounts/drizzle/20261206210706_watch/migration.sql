@@ -62,11 +62,24 @@ CREATE TABLE `watch_points` (
 	`why` text DEFAULT '' NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE `watch_repos` (
+	`repo` text PRIMARY KEY,
+	`config` text NOT NULL,
+	`by` text NOT NULL,
+	`at` real NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `watch_signins` (
 	`server` text PRIMARY KEY,
 	`state` text NOT NULL,
 	`context` text NOT NULL,
 	`updated` real NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `watch_tools` (
+	`key` text PRIMARY KEY,
+	`by` text NOT NULL,
+	`at` real NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `watches` (

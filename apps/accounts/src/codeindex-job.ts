@@ -1,5 +1,5 @@
 // Keeps the code index (codeindex.ts) current: one job per T3 project repository on the agent's `code-index` queue, one
-// at a time, at the lowest priority (agent-throttle-run: nice 19 and the host broker's memory admission; ionice idle).
+// at a time, at the lowest priority (nice 19 and ionice idle; in an agent also the host broker's memory admission).
 // A repository is indexed the first time it is seen, again after a chat turn ends in its project with the repository
 // changed (at most every 10 minutes), and nightly. No watcher and no git hook: a resident process per agent costs RAM.
 // Every repository is indexed, big ones too: a build over its memory ceiling (memoryCeilingMb) is killed on its own,
@@ -15,7 +15,7 @@ import { add } from '@agentlab/queue';
 import { Project, readT3, Run, Thread, epoch } from '@agentlab/t3db';
 import { eq, isNull, max } from 'drizzle-orm';
 import { z } from 'zod';
-import { ENV, on, REPOWISE } from './codeindex.ts';
+import { ENV, followInstalled, installed, on } from './codeindex.ts';
 import type { Ctx } from './ctx.ts';
 import { readJsonLoose, writeText } from './files.ts';
 import { codeIndex, codeIndexNightly } from './queue.ts';
@@ -309,11 +309,15 @@ export const spawnRunner =
     return { code, out: `${why}\n${tail}`.trim(), written, oom: late.oom };
   };
 
-// repowise at the lowest priority: the host broker's memory admission and nice 19, and idle I/O
-export const realRunner = spawnRunner(['agent-throttle-run', 'repowise', 'ionice', '-c3', REPOWISE], () => ({
-  limitMs: RUN_LIMIT_MS,
-  memoryMb: memoryCeilingMb(),
-}));
+// repowise at the lowest priority: nice 19 and idle I/O, in an agent through agent-throttle-run (the host broker's
+// memory admission); the host agent runs beside the broker, not under it, so nice alone
+export function lowest(repowise: string, throttle: string | null = Bun.which('agent-throttle-run')): string[] {
+  const nice = throttle ? [throttle, 'repowise'] : ['nice', '-n', '19'];
+  return [...nice, 'ionice', '-c3', repowise];
+}
+
+export const realRunner = (repowise: string): Runner =>
+  spawnRunner(lowest(repowise), () => ({ limitMs: RUN_LIMIT_MS, memoryMb: memoryCeilingMb() }));
 
 export interface IndexData {
   repo: string;
@@ -326,9 +330,10 @@ export async function runIndex(
   data: IndexData,
   job: Pick<Job, 'updateProgress'> | undefined,
   cancelled: AbortSignal,
-  runner: Runner = realRunner,
+  runner: Runner = realRunner(ctx.env.repowise),
 ): Promise<string> {
   if (!on(ctx)) return 'the code index is off';
+  if (!installed(ctx)) return `repowise is not installed at ${ctx.env.repowise}`;
   const { repo } = data;
   const now = await fingerprint(ctx, repo);
   if (now === null) return `${repo} is no repository's main checkout`;
@@ -375,7 +380,7 @@ export async function runIndex(
 // The repositories to index now: new ones, and those changed since their index whose project had a chat turn end
 // since, once DEBOUNCE_S has passed (`nightly`: every changed one, and those that ran out of memory).
 export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
-  if (!on(ctx)) return [];
+  if (!on(ctx) || !installed(ctx)) return [];
   const seen = indexed(ctx);
   const out: IndexData[] = [];
   for (const p of projects(ctx)) {
@@ -400,10 +405,13 @@ export async function enqueue(queue: Queue, list: readonly IndexData[]): Promise
   for (const d of list) await add(queue, codeIndex, d, { deduplication: { id: dedupeId(d.repo) } });
 }
 
-// Each minute: the repositories due get their job (a repository already waiting is not added twice).
+// Each minute: the repositories due get their job (a repository already waiting is not added twice), and the server
+// follows repowise appearing or going (the host agent's installs after its Accounts app started).
 export function indexLoop(ctx: Ctx, queue: Queue): () => void {
+  const followInstall = followInstalled(ctx);
   const tick = async (): Promise<void> => {
     try {
+      await followInstall();
       await enqueue(queue, await due(ctx));
     } catch (error) {
       ctx.log.warn('code index: finding the repositories to index failed:', error);
@@ -436,6 +444,7 @@ export interface Status {
 export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status> {
   if (!on(ctx))
     return { on: false, detail: 'Chats find their way around repositories by reading files.', notIndexed: [] };
+  if (!installed(ctx)) return { on: true, detail: 'Waiting for repowise to be installed.', notIndexed: [] };
   const all = Object.entries(indexed(ctx)).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
   const notIndexed = all.flatMap(([repo, s]) => (s.oom ? [{ name: nameOf(repo), why: OUT_OF_MEMORY }] : []));
   const [job] = queue ? await queue.getActive(0, 0) : [];

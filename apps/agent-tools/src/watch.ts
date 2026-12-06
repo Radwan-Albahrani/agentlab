@@ -1,5 +1,6 @@
 // The `watch` command: the owner's PR watches from T3, through the Accounts app on loopback with the agent's Accounts
-// key (the same owner routes the hub uses). A watch started here says nothing in chat apps until it has news.
+// key (the same owner routes the hub uses). A watch started here posts to no chat app; its plan is approved by the owner
+// on the hub, never from here.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act
 
 export const USAGE = `watch <PR link or owner/repo#N> [hours]   watch a PR to production, then check it there (default 4 h)
 watch list                                show the watches and what each is doing
-watch stop|check|confirm|retry <watch>    stop it, check now, approve its plan, retry after an error
+watch stop|check|retry <watch>            stop it, check now, retry after an error
 watch extend <watch> <hours>              watch longer (until 24 h after release at most)
 watch answer <watch> <how you check production>
 <watch> is a watch's id, its PR link, or owner/repo#N.`;
@@ -75,7 +76,9 @@ export async function watch(args: string[], api: WatchCalls, now = Date.now() / 
     const { watches } = await api.list({});
     return watches.length ? watches.map((w) => line(w, now)).join('\n') : 'No watches yet.';
   }
-  const simple = ['stop', 'check', 'confirm', 'retry'] as const;
+  if (verb === 'confirm')
+    throw new Error('a watch’s plan is approved by the owner, on the hub or with its button in chat');
+  const simple = ['stop', 'check', 'retry'] as const;
   if ((simple as readonly string[]).includes(verb) || verb === 'extend' || verb === 'answer') {
     if (!target) throw new Error(`watch ${verb} needs a watch\n${USAGE}`);
     const { id } = pick((await api.list({})).watches, target);
