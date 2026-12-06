@@ -1248,9 +1248,12 @@ describe.skipIf(!socket)('the stall watch on a real queue', () => {
       () => w.started.length,
       (n) => n === 1,
     );
-    // armed: waiting out its delay, or being looked at right now on a slow machine
-    const armed = await queue.getJob('run1-a1-stall');
-    expect(['delayed', 'active']).toContain(armed ? await armed.getState() : 'missing');
+    // the step arms its watch just after the chat starts: wait for it, then it is waiting out its delay or being looked at
+    const armed = await until(
+      () => queue.getJob('run1-a1-stall'),
+      (j) => j !== undefined,
+    );
+    expect(['delayed', 'active']).toContain((await armed?.getState()) ?? 'missing');
     await until(
       () => w.lastAsk()?.kind,
       (k) => k === 'stalled',
