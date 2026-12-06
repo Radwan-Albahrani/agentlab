@@ -20,6 +20,7 @@ import { plural } from '../lib/format';
 import { ChipMenu } from './ChipMenu';
 import { cardActions, IssueCard, type CardHandlers } from './IssueCard';
 import { StatusMark } from './IssueMarks';
+import { page } from './page.stylex';
 import { captureFlip, useFlip } from './motion';
 import { ContextActions } from './RowMenu';
 
@@ -27,16 +28,8 @@ import { ContextActions } from './RowMenu';
 // a time on a phone with a swipe or the column menu to step and a grip to reorder.
 
 const styles = stylex.create({
-  // the columns side by side; a window too narrow for them scrolls them inside this box, never the page
-  columns: (n: number) => ({
-    display: 'grid',
-    gridTemplateColumns: `repeat(${n}, minmax(232px, 1fr))`,
-    gap: space.lg,
-    alignItems: 'stretch',
-    overflowX: 'auto',
-    paddingBlockEnd: space.sm,
-    minWidth: 0,
-  }),
+  // the columns' own wrapper lays nothing out: they are tracks of the row below
+  columns: { display: 'contents' },
   column: {
     display: 'flex',
     flexDirection: 'column',
@@ -82,11 +75,23 @@ const styles = stylex.create({
   dotOn: { backgroundColor: colors.fg },
   phoneColumn: { display: 'grid', gap: space.sm, minWidth: 0, touchAction: 'pan-y' },
   phone: { display: 'grid', gap: space.md, minWidth: 0 },
-  // the shown columns, then the hidden ones as a narrow list at the right
+  // the shown columns sharing the width, then the hidden ones as a narrow list in a track of its own; more than the
+  // window holds scroll sideways, out to the window's edge
   desk: { display: 'grid', gap: space.md, minWidth: 0 },
-  deskRow: { display: 'flex', alignItems: 'flex-start', gap: space.lg, minWidth: 0 },
-  deskColumns: { flexGrow: 1, minWidth: 0 },
-  hiddenList: { display: 'grid', gap: space.xs, flexShrink: 0, width: 220, paddingBlockStart: space.xs },
+  deskRow: (n: number, hidden: boolean) => ({
+    display: 'grid',
+    gridTemplateColumns: `repeat(${n}, minmax(280px, 1fr))${hidden ? ' 220px' : ''}`,
+    alignItems: 'stretch',
+    gap: space.lg,
+    minWidth: 0,
+    overflowX: 'auto',
+    marginInlineEnd: `calc(-1 * ${page.gutter})`,
+    paddingInlineEnd: page.gutter,
+    // a column cut by the window fades out over the gutter, so more to the right reads as a scroll, not a clip
+    maskImage: `linear-gradient(to right, black calc(100% - ${page.gutter}), transparent)`,
+    paddingBlockEnd: space.md,
+  }),
+  hiddenList: { display: 'grid', alignContent: 'start', gap: space.xs, minWidth: 0, paddingBlockStart: space.xs },
   hiddenHead: {
     margin: 0,
     paddingInline: space.xs,
@@ -378,7 +383,7 @@ export function DeskBoard(p: BoardProps) {
     </section>
   );
   const columns = !onMove ? (
-    <div {...stylex.props(styles.columns(ids.length))}>
+    <div {...stylex.props(styles.columns)}>
       {shownStatuses.map((s) => {
         const keys = lists[s.id] ?? [];
         return column(
@@ -400,7 +405,7 @@ export function DeskBoard(p: BoardProps) {
       })}
     </div>
   ) : (
-    <div {...stylex.props(styles.columns(ids.length))}>
+    <div {...stylex.props(styles.columns)}>
       <Board
         lists={lists}
         columns={ids}
@@ -428,8 +433,8 @@ export function DeskBoard(p: BoardProps) {
   );
   return (
     <div {...stylex.props(styles.desk)}>
-      <div ref={flipRoot} data-flip-root {...stylex.props(styles.deskRow)}>
-        <div {...stylex.props(styles.deskColumns)}>{columns}</div>
+      <div ref={flipRoot} data-flip-root {...stylex.props(styles.deskRow(ids.length, hiddenStatuses.length > 0))}>
+        {columns}
         {hiddenStatuses.length > 0 && (
           <section {...stylex.props(styles.hiddenList)} aria-labelledby="docket-hidden-columns" data-flip="hidden-columns">
             <h2 {...stylex.props(styles.hiddenHead)} id="docket-hidden-columns">

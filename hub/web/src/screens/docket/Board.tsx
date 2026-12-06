@@ -764,6 +764,7 @@ function BoardView({
   return (
     <Screen
       title={d.board.name}
+      width="wide"
       status={
         <>
           <span>{kindLine(d)}</span>

@@ -33,9 +33,9 @@ const styles = stylex.create({
   card: {
     position: 'relative',
     display: 'grid',
-    gap: space.sm,
-    paddingBlock: space.md,
-    paddingInline: space.lg,
+    gap: { default: space.sm, [media.desktop]: space.md },
+    paddingBlock: { default: space.md, [media.desktop]: space.lg },
+    paddingInline: { default: space.lg, [media.desktop]: space.xl },
     borderRadius: radius.md,
     borderWidth: 1,
     borderStyle: 'solid',
@@ -108,7 +108,8 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     color: colors.fg,
     fontFamily: font.sans,
-    fontSize: type.body,
+    // a desktop's card reads a step larger than its dense body text
+    fontSize: { default: type.body, [media.desktop]: '15px' },
     fontWeight: 500,
     lineHeight: 1.35,
     textAlign: 'start',
