@@ -46,6 +46,8 @@ class World implements Chats {
   stopIgnored = false; // T3 takes a stop, but the chat's run goes on
   bot = false;
   paused: number | undefined;
+  ahead: number | undefined; // steps ahead of a new one while every slot is busy
+  woken: string[] = []; // runs whose waiting steps were told to go now
   repos: WorkspaceRepo[] = [{ folder: 'app', github: 'acme/app' }]; // the workspace's
   files: Record<string, string[]> = {};
   asked: string[] = []; // what the model was asked
@@ -76,6 +78,12 @@ class World implements Chats {
         this.armed.push({ jobId, data, delayMs });
         return Promise.resolve();
       },
+      wake: (runId) => {
+        const waiting = this.queue.some((q) => q.data.runId === runId);
+        if (waiting) this.woken.push(runId);
+        return Promise.resolve(waiting);
+      },
+      line: () => Promise.resolve(this.ahead),
       report: (runId, stage, report) => {
         this.reports.push({ runId, stage, report });
         return Promise.resolve();
@@ -635,11 +643,51 @@ describe('the card pipeline', () => {
     expect(w.queue).toHaveLength(0);
   });
 
-  test('a re-sent dispatch of a run that goes on is a no-op', async () => {
+  test('a re-sent dispatch of a queued run wakes its one step', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
     await pipeline.startRun(w.deps, dispatch());
     expect(w.queue).toHaveLength(1);
+    expect(w.woken).toEqual(['run1']);
+  });
+
+  test('a re-sent dispatch of a run that is past queued is a no-op', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    const reports = w.reports.length;
+    await pipeline.startRun(w.deps, dispatch());
+    expect([w.queue.length, w.reports.length, w.woken]).toEqual([0, reports, []]);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+  });
+
+  test('a queued run whose step went missing gets it back when Docket calls again, and starts', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    w.queue.length = 0; // its queue lost the plan step
+    await pipeline.startRun(w.deps, dispatch());
+    expect(w.queue.map((q) => q.data.step)).toEqual(['plan']);
+    expect(w.reports.at(-1)).toMatchObject({ stage: 'queued', report: { detail: 'attempt 1' } });
+    expect(w.reports.at(-1)?.report.wait).toBeUndefined();
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+  });
+
+  test('a run queued while every slot is busy says how many wait before it', async () => {
+    const w = world();
+    w.ahead = 2;
+    await pipeline.startRun(w.deps, dispatch());
+    expect(w.reports.map((r) => r.report.wait)).toEqual([undefined, { why: 'slot', until: 0, ahead: 2 }]);
   });
 
   test('a step picked up again after a crash follows its chat instead of starting another', async () => {
@@ -722,6 +770,33 @@ describe('the card pipeline', () => {
       () => w.started.length,
       (n) => n === 1,
     );
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+  });
+
+  test('a queued run held by the usage limit tells Docket until when, once for each reset', async () => {
+    const w = world();
+    const reset = Math.floor(w.ctx.now()) + 3600;
+    w.paused = reset;
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await Bun.sleep(30); // it looks again each pollMs outside a worker: the same reset is told once
+    const usage = { why: 'usage' as const, until: reset * 1000, ahead: 0 };
+    expect(w.reports.filter((r) => r.report.wait)).toEqual([
+      { runId: 'run1', stage: 'queued', report: { detail: 'attempt 1', wait: usage } },
+    ]);
+    w.paused = reset + 60; // the pool says a later reset
+    await until(
+      () => w.reports.filter((r) => r.report.wait).length,
+      (n) => n === 2,
+    );
+    expect(w.reports.at(-1)?.report.wait).toEqual({ ...usage, until: (reset + 60) * 1000 });
+    w.paused = undefined;
+    await until(
+      () => w.stage(),
+      (s) => s === 'planning',
+    );
+    expect(w.reports.at(-1)?.report.wait).toBeUndefined(); // planning: Docket drops the wait
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await step;
   });

@@ -9,6 +9,7 @@ import {
   EstimateScale,
   HaltShown,
   Relation,
+  RunWait,
   Stage,
   StatusRole,
   StatusType,
@@ -225,7 +226,9 @@ export const IssueCard = z.object({
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
+  wait: RunWait.nullable(), // why its queued run has not started (null: not queued, or nothing names why)
   picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
+  ran: z.number().nullable(), // when its run last moved, ms (null: no run)
   waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
   linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
   archived: z.boolean(),
@@ -423,6 +426,7 @@ export const docket = {
       unread: z.number().int(),
       unreadAt: z.number().nullable(),
       failed: z.number().int(),
+      stuck: z.number().int().default(0), // their agents' runs queued with nothing holding them (QUEUED_STUCK_MS)
       version: z.string().default(''), // changes whenever anything in Docket does: the hub's live pages refetch on it
     }),
   }),

@@ -242,6 +242,33 @@ test('a failed call to the agent says why on its issue, and Retry sends it again
   await expect(main.getByRole('button', { name: 'Retry' })).toHaveCount(0);
 });
 
+test('a queued run says what holds it; one nothing holds is stuck, in Needs you, and Try again calls its agent @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const queue = async (data: Record<string, unknown>) => {
+    expect((await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/queue`, { data })).ok()).toBe(true);
+  };
+  await queue({ issue: 'ENG-2', wait: { why: 'usage', until: Date.now() + 3 * 3_600_000, ahead: 0 } });
+  await open(page, undefined, '/docket/ENG-2');
+  const main = page.getByRole('main');
+  await expect(main.getByText(/^Waiting for usage · starts /)).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  await queue({ issue: 'ENG-2', wait: { why: 'slot', until: 0, ahead: 2 } });
+  await page.reload();
+  await expect(main.getByText('Waiting for a free slot · 2 runs ahead')).toBeVisible();
+  await queue({ issue: 'ENG-2', ago: 6 * 60_000 }); // its agent said nothing of it for 6 minutes
+  await page.reload();
+  await expect(main.getByText(/^Hasn’t started · queued \d+ min ago$/)).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('main').getByText('1 Docket run hasn’t started')).toBeVisible();
+  await open(page, undefined, '/docket/ENG-2');
+  await main.getByRole('button', { name: 'Try again' }).click();
+  await expect(toast(page, 'Tried again: its agent looks at it now.')).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('select in the list, then change them all from the floating bar @one-theme', async ({ page }) => {
   const errors = await fresh(page);
   await open(page, 'List');

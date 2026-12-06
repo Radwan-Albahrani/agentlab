@@ -438,6 +438,12 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
     const title = `${n} Docket issue${n !== 1 ? 's' : ''} wait${n !== 1 ? '' : 's'} on you`;
     yield item('overview.needs', 'warn', 'alert', title, why, [open], { count: n, to: open.href });
   }
+  if (d.stuck) {
+    const n = d.stuck;
+    const title = `${n} Docket run${n !== 1 ? 's' : ''} ${n !== 1 ? 'haven’t' : 'hasn’t'} started`;
+    const why = 'Queued with nothing holding it: open it and try again.';
+    yield item('overview.needs', 'bad', 'alert', title, why, [open], { count: n, to: open.href });
+  }
   if (d.unread) {
     // someone @mentioned them, a companion answered, an issue was assigned: counts only, the text stays on Docket
     const why = 'Someone mentioned you, assigned you an issue, or a companion answered you.';
@@ -576,5 +582,5 @@ export function count(
     ctx.cluster.storage.mode === 'shared' ? [[usage?.pool, 'storage.manage']] : [];
   for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
-  return asks + downs + fullDisks + (docket?.waiting ?? 0);
+  return asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0);
 }

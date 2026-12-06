@@ -10,10 +10,14 @@ import {
   isRunning,
   myAgent,
   priorityRank,
+  queuedSince,
+  runHeld,
   runNote,
   sec,
   stageLabel,
   STILL_RUNNING,
+  stuckQueued,
+  waitLine,
   ymd,
   type BulkValues,
   type Me,
@@ -97,6 +101,7 @@ export function todoLine(
   if (card.waitsOn === 'stuck' || card.stage === 'failed') {
     if (card.halt?.state === 'stuck') return { ring: 'stuck', lead: 'Stuck', rest: STILL_RUNNING, tone: 'bad' };
     if (isHalting(card)) return { ring: 'stuck', lead: 'Failing…', rest: haltLine(card), tone: 'bad' };
+    if (stuckQueued(card)) return { ring: 'stuck', lead: 'Hasn’t started', rest: queuedSince(card, now), tone: 'bad' };
     const rest = card.stage === 'failed' ? firstLine(card.note) : card.linear.synced === 'error' ? 'Linear did not sync' : '';
     return { ring: 'stuck', lead: card.stage === 'failed' ? 'Failed' : 'Stuck', rest, tone: 'bad' };
   }
@@ -104,14 +109,19 @@ export function todoLine(
     return { ring: 'stuck', lead: 'Failed', rest: firstLine(job.failedReason ?? job.title), tone: 'bad' };
   if (card.waitsOn === 'someone') return { ring: 'started', lead: '', rest: join('Waiting on someone', pr), tone: '' };
   if (isHalting(card)) return { ring: 'working', lead: 'Stopping…', rest: haltLine(card), tone: '' };
-  if (isRunning(card))
-    return { ring: 'working', lead: '', rest: firstLine(runNote(card)) || join(stageLabel(card.stage), pr), tone: '' };
+  // a run held in the queue (a usage limit, a busy agent) is not working: its ring holds still
+  if (isRunning(card)) {
+    const ring = runHeld(card) ? 'started' : 'working';
+    return { ring, lead: '', rest: firstLine(runNote(card, now)) || join(stageLabel(card.stage), pr), tone: '' };
+  }
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
-  // handed to an agent in Ready: its run is starting, or waits for a free slot (the note says why)
-  if (agent && status?.role === 'ready')
-    return card.note
-      ? { ring: 'started', lead: '', rest: firstLine(card.note), tone: '' }
+  // handed to an agent in Ready: its run is starting, or waits for a free slot (its wait or note says why)
+  if (agent && status?.role === 'ready') {
+    const waits = waitLine(card, now) || firstLine(card.note);
+    return waits
+      ? { ring: 'started', lead: '', rest: waits, tone: '' }
       : { ring: 'working', lead: '', rest: `Starting · ${agent}`, tone: '' };
+  }
   const today = ymd(new Date(now * 1000));
   const started = status?.type === 'started';
   return {

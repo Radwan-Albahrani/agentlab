@@ -1,5 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { Actor, canHalt, canMove, Halt, handlesIn, IDENTIFIER, roleAtLeast, Stage, STAGES } from './model.ts';
+import {
+  Actor,
+  canHalt,
+  canMove,
+  Halt,
+  handlesIn,
+  IDENTIFIER,
+  QUEUED_STUCK_MS,
+  roleAtLeast,
+  type RunWait,
+  Stage,
+  STAGES,
+  stuckQueued,
+} from './model.ts';
 
 describe('roles', () => {
   test('owner covers member covers viewer, and no role covers nothing', () => {
@@ -73,5 +86,35 @@ describe('mentions', () => {
   test('identifiers are a board key and a number', () => {
     expect(IDENTIFIER.test('ENG-12')).toBe(true);
     expect(IDENTIFIER.test('eng-12')).toBe(false);
+  });
+});
+
+describe('a queued run that waits', () => {
+  const now = 10 * QUEUED_STUCK_MS;
+  const queued = (wait: RunWait | null, ago: number) => ({
+    stage: 'queued' as const,
+    wait,
+    updated: now - ago,
+  });
+
+  test('is stuck when nothing holds it for a while, not before', () => {
+    expect(stuckQueued(queued(null, QUEUED_STUCK_MS - 1), now)).toBe(false);
+    expect(stuckQueued(queued(null, QUEUED_STUCK_MS), now)).toBe(true);
+  });
+
+  test('waits out a usage limit until its reset, and is stuck a while after it', () => {
+    const later = { why: 'usage' as const, until: now + 3_600_000, ahead: 0 };
+    expect(stuckQueued(queued(later, 3 * QUEUED_STUCK_MS), now)).toBe(false);
+    const passed = { why: 'usage' as const, until: now - QUEUED_STUCK_MS, ahead: 0 };
+    expect(stuckQueued(queued(passed, 3 * QUEUED_STUCK_MS), now)).toBe(true);
+  });
+
+  test('waits for a slot or its agent as long as that takes', () => {
+    expect(stuckQueued(queued({ why: 'slot', until: 0, ahead: 2 }, 9 * QUEUED_STUCK_MS), now)).toBe(false);
+    expect(stuckQueued(queued({ why: 'agent', until: 0, ahead: 0 }, 9 * QUEUED_STUCK_MS), now)).toBe(false);
+  });
+
+  test('is never stuck once it started', () => {
+    expect(stuckQueued({ stage: 'planning', wait: null, updated: 0 }, now)).toBe(false);
   });
 });

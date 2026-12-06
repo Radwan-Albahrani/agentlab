@@ -141,6 +141,8 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  // a line that says what a run waits for ends in its time: it takes a second line before cutting that off
+  lineWraps: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', whiteSpace: 'normal' },
   lineWarn: { color: colors.warn },
   lineBad: { color: colors.bad },
   lead: { fontWeight: 600 },
@@ -448,7 +450,14 @@ const TodoRow = memo(function TodoRow({
           </span>
         </button>
         {(line.lead || line.rest) && (
-          <span {...stylex.props(styles.line, line.tone === 'warn' && styles.lineWarn, line.tone === 'bad' && styles.lineBad)}>
+          <span
+            {...stylex.props(
+              styles.line,
+              card.wait !== null && !closed && styles.lineWraps,
+              line.tone === 'warn' && styles.lineWarn,
+              line.tone === 'bad' && styles.lineBad,
+            )}
+          >
             {line.lead && <b {...stylex.props(styles.lead)}>{line.lead}</b>}
             {line.lead && line.rest ? ' · ' : ''}
             {line.rest}

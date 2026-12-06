@@ -2,7 +2,7 @@ import { useDocketBoard, useDocketBoards } from '../api/docket';
 import { useNav, useNowBoard } from '../api/queries';
 import { agentName, hostNames } from '../lib/hostAgent';
 import type { DocketCard } from '../api/types';
-import { isRunning, runLabel, runNote, STEPS, stepOf } from '../lib/docket';
+import { isRunning, runHeld, runLabel, runNote, STEPS, stepOf } from '../lib/docket';
 import { plural, span } from '../lib/format';
 import { useNow } from '../lib/useNow';
 
@@ -15,6 +15,8 @@ export interface Live {
   title: string;
   step: string;
   waiting: boolean;
+  /** Its run is held in the queue: paused until something passes, or stuck. */
+  held?: 'paused' | 'stuck';
   elapsed: string;
   steps?: readonly string[];
   at?: number;
@@ -24,12 +26,14 @@ export interface Live {
 const agentOf = (c: DocketCard) => (c.assignee?.kind === 'agent' ? c.assignee.agent : c.assigneeName || 'agent');
 
 function fromIssue(c: DocketCard, now: number): Live {
+  const held = runHeld(c);
   return {
     key: c.id,
     agent: agentOf(c),
     title: `${c.identifier} ${c.title}`,
-    step: c.waitsOn === 'you' ? (c.ask?.text ?? 'Waiting on you') : runNote(c) || runLabel(c),
+    step: c.waitsOn === 'you' ? (c.ask?.text ?? 'Waiting on you') : runNote(c, now) || runLabel(c),
     waiting: c.waitsOn === 'you',
+    ...(held ? { held } : {}),
     elapsed: span(Math.max(0, now - c.entered / 1000))
       .split(' ')
       .slice(0, 2)
@@ -48,9 +52,12 @@ export function useLive(): { live: Live[]; loading: boolean } {
   const now = useNowBoard();
   const hosts = hostNames(useNav().data?.agents);
   const at = useNow();
+  // what needs its owner first (a question, a run stuck in the queue), then what works, then what waits to start
+  const rank = (l: Live) => (l.waiting || l.held === 'stuck' ? 0 : l.held ? 2 : 1);
   const runs = (board.data?.issues ?? [])
     .filter((c) => isRunning(c) && !c.archived)
     .map((c) => fromIssue(c, at))
+    .toSorted((a, b) => rank(a) - rank(b))
     .map((l) => (hosts.has(l.agent) ? { ...l, host: true } : l));
   const chats = (now.data?.agents ?? [])
     .filter((a) => a.running + a.background > 0)

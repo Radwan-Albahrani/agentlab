@@ -37,6 +37,7 @@ import {
   type Halt,
   type PipelineEvent,
   type PipelineSnapshot,
+  type RunWait,
   type SavedRun,
   type Stage,
 } from '@agentlab/docket';
@@ -58,6 +59,7 @@ const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 const STOPPED: ReadonlySet<Stage> = new Set(['stopping', 'stopped', 'failed', 'merged']);
 export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
 export const CI_WAITS = 60; // minutes a merge waits for a running CI
+export const PAUSE_LOOK_MS = 5 * 60_000; // a step a usage limit holds looks again this often
 
 export interface Facts {
   project: string; // the workspace folder of the board's repository, or the one the agent picked
@@ -79,6 +81,7 @@ export interface Facts {
   ended: string; // what stopped or failed it, as its card says while its chats halt
   seq: number; // how many steps it has queued, for their job ids
   active: number; // when it last entered a chat stage or was nudged (epoch s): its stall watch counts from then at least
+  wait: string; // the queued wait last told to Docket ('' : none)
 }
 
 export function freshFacts(): Facts {
@@ -101,11 +104,13 @@ export function freshFacts(): Facts {
     ended: '',
     seq: 0,
     active: 0,
+    wait: '',
   };
 }
 
 export interface Report {
   detail?: string;
+  wait?: RunWait;
   pr?: { repo: string; number: number; url: string };
   ask?: { kind: Ask; text: string };
   picked?: string;
@@ -120,6 +125,8 @@ export interface PipelineDeps {
   release(worktree: string): Promise<void>; // a merged run's worktree goes, keeping anything unsaved as refs
   enqueue(jobId: string, data: StepInput, delayMs?: number): Promise<void>;
   arm(jobId: string, data: Stall, delayMs: number): Promise<void>; // the stall watch; a no-op while it is armed
+  wake(runId: string): Promise<boolean>; // its delayed steps go now; false: it has no step waiting or running
+  line(): Promise<number | undefined>; // the steps ahead of one just queued while every slot is busy (else undefined)
   report(runId: string, stage: Stage, report: Report): Promise<void>;
   hasBot(): boolean; // the owner has a companion bot that can review a PR as its GitHub App
   pausedUntil(): Promise<number | undefined>; // a usage limit holds the agent until then
@@ -464,12 +471,32 @@ async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: 
 }
 
 // While a usage limit holds the agent, the step's job waits delayed (its slot free) and runs again from its checkpoint
-// after the reset; outside a worker it waits here.
-export async function untilUnpaused(d: PipelineDeps): Promise<void> {
+// after the reset, or PAUSE_LOOK_MS on when that is sooner (the limit may lift early: an account added, a resume
+// dropped); outside a worker it waits here. held: told when the limit lifts, before each wait.
+export async function untilUnpaused(d: PipelineDeps, held?: (until: number) => Promise<void>): Promise<void> {
   for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
-    await waitOutUsageLimit(until * 1000);
+    await held?.(until);
+    await waitOutUsageLimit(Math.min(until * 1000, d.ctx.now() * 1000 + PAUSE_LOOK_MS));
     await idle(Math.max(d.pollMs, 1000));
   }
+}
+
+// A queued run's wait, told to Docket each time it changes.
+async function queuedWait(d: PipelineDeps, runId: string, wait: RunWait): Promise<void> {
+  const run = load(d, runId);
+  if (!run || stageOf(run.snapshot) !== 'queued') return;
+  const key = `${wait.why} ${wait.until} ${wait.ahead}`;
+  if (run.facts.wait === key) return;
+  patch(d, runId, (f) => {
+    f.wait = key;
+  });
+  await d.report(runId, 'queued', { detail: `attempt ${run.snapshot.context.attempt}`, wait });
+}
+
+// A run just queued here while every step's slot is busy waits for one, and says how many are ahead of it.
+async function waitInLine(d: PipelineDeps, runId: string): Promise<void> {
+  const ahead = await d.line();
+  if (ahead !== undefined) await queuedWait(d, runId, { why: 'slot', until: 0, ahead });
 }
 
 function span(s: number): string {
@@ -589,7 +616,7 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
   let stage = stageOf(run.snapshot);
   let thread = step.thread;
   if (stage === 'queued' && !thread) {
-    await untilUnpaused(d);
+    await untilUnpaused(d, (until) => queuedWait(d, step.runId, { why: 'usage', until: until * 1000, ahead: 0 }));
     const found = await projectOf(d, step.runId, run.dispatch);
     if ('error' in found) {
       await fail(d, step.runId, found.error);
@@ -973,12 +1000,14 @@ async function followMerge(d: PipelineDeps, step: Step): Promise<void> {
 
 // --- what the service sends ------------------------------------------------------------------------------------------
 
-// A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op.
+// A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op,
+// but one still queued here looks again (its owner tried again: see `again`).
 export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<void> {
   const settings = dispatch.settings;
   const old = load(d, dispatch.runId);
   if (old) {
     const stage = stageOf(old.snapshot);
+    if (stage === 'queued') return again(d, dispatch.runId);
     if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') return;
     old.snapshot = move(old.snapshot, { type: 'requeue' });
     old.dispatch = dispatch;
@@ -1003,6 +1032,19 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
   const attempt = load(d, dispatch.runId)?.snapshot.context.attempt ?? 1;
   await d.report(dispatch.runId, 'queued', { detail: `attempt ${attempt}` });
   await enqueue(d, dispatch.runId, 'plan');
+  await waitInLine(d, dispatch.runId);
+}
+
+// A queued run Docket calls about again: its delayed plan step looks now whether what held it still does, and one
+// that went missing (its queue lost it) is queued again, so a run never sits queued with nothing to start it.
+async function again(d: PipelineDeps, runId: string): Promise<void> {
+  const run = patch(d, runId, (f) => {
+    f.wait = '';
+  });
+  await d.report(runId, 'queued', { detail: `attempt ${run.snapshot.context.attempt}` });
+  if (await d.wake(runId)) return;
+  await enqueue(d, runId, 'plan');
+  await waitInLine(d, runId);
 }
 
 // The run is stopping and its chats halt in a `stop` step; a run already over (or merging) stays as it is.

@@ -269,6 +269,7 @@ export default function NeedsYou() {
                 title={l.title}
                 step={l.step}
                 waiting={l.waiting}
+                held={l.held}
                 elapsed={l.elapsed}
                 steps={l.steps}
                 at={l.at}

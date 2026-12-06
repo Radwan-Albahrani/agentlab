@@ -7,7 +7,7 @@ import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boards, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
-import { RUNNING, type Actor } from '@agentlab/docket';
+import { RUNNING, stuckQueued, type Actor } from '@agentlab/docket';
 
 export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
 
@@ -123,8 +123,19 @@ export function readInbox(ctx: Ctx, email: string, issue?: string): number {
   return unread;
 }
 
+// The queued runs (of these agents; all of them when none are named) that nothing holds any more: stuck.
+function stuckRuns(ctx: Ctx, agents?: string[]): number {
+  const now = ctx.now();
+  return ctx.db
+    .select({ stage: runs.stage, wait: runs.wait, updated: runs.updated, agent: runs.agent })
+    .from(runs)
+    .where(eq(runs.stage, 'queued'))
+    .all()
+    .filter((r) => (!agents || agents.includes(r.agent)) && stuckQueued(r, now)).length;
+}
+
 // Home's Needs-you numbers: runs of their agents that wait on them, unread notices (and the newest), failed calls to
-// their agents.
+// their agents, and their queued runs that are stuck.
 export async function needs(ctx: Ctx, email: string) {
   const mine = agentsOf(ctx, email);
   const asking = mine.length
@@ -154,6 +165,7 @@ export async function needs(ctx: Ctx, email: string) {
     unread: unreadOf(ctx, email),
     unreadAt: newest?.at ?? null,
     failed: mine.length ? await ctx.jobs.failedFor(mine) : 0,
+    stuck: mine.length ? stuckRuns(ctx, mine) : 0,
     version: version(ctx),
   };
 }
@@ -173,8 +185,9 @@ const SHOWN = `select
   (select json_array((select count(*) from labels), (select count(*) from views), (select count(*) from members),
     (select count(*) from reactions), (select count(*) from invites), (select count(*) from grants))) as rest`;
 
-// Changes whenever what Docket shows does (a hash of SHOWN; about 3 ms for a thousand issues).
+// Changes whenever what Docket shows does (a hash of SHOWN; about 3 ms for a thousand issues), and when a queued run
+// turns stuck with time alone.
 export function version(ctx: Ctx): string {
   const row = ctx.db.$client.query(SHOWN).get() as Record<string, string | null>;
-  return Bun.hash(Object.values(row).join('|')).toString(36);
+  return Bun.hash([...Object.values(row), stuckRuns(ctx)].join('|')).toString(36);
 }

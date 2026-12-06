@@ -271,6 +271,36 @@ export async function state(ctx: Ctx): Promise<z.infer<typeof Pool>> {
   return { running: Boolean(status), routes: wanted(list), accounts: list, flows };
 }
 
+// When the pool can serve Claude again (epoch s) while every Claude account in it rests at a usage limit, the earliest
+// reset of the windows that hold each one; `now` plus a minute when none says. undefined: one can serve now, or no
+// Claude account is pooled.
+export function claudeFreeAt(list: z.infer<typeof PoolAccount>[], now: number): number | undefined {
+  const usable = list.filter((a) => a.provider === 'claude' && !a.disabled && !a.problem);
+  if (!usable.length || usable.some((a) => !a.resting)) return undefined;
+  const frees = usable.map((a) => {
+    const full = a.windows.filter((w) => w.used >= 100 && w.resetsAt);
+    return full.length ? Math.max(...full.map((w) => w.resetsAt ?? 0)) : undefined;
+  });
+  const known = frees.filter((t): t is number => t !== undefined && t > now);
+  return known.length ? Math.min(...known) : now + 60;
+}
+
+// claudeFreeAt, read live from the pool (undefined while it is down).
+export async function freeAt(ctx: Ctx): Promise<number | undefined> {
+  try {
+    const res = await ctx.fetch(`${URL}/teamclaude/status`, { signal: AbortSignal.timeout(5000) });
+    const body: unknown = res.ok ? await res.json() : undefined;
+    if (!isRecord(body)) return undefined;
+    const current = isRecord(body['currentAccounts']) ? body['currentAccounts'] : {};
+    return claudeFreeAt(
+      rows(body).map((a) => row(a, current)),
+      ctx.now(),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 export class Refused extends Error {}
 
 // '' or a message to show; an unknown action or target throws Refused.
