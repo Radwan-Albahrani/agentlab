@@ -501,7 +501,11 @@ describe('Settle', () => {
   let views: Row[][];
   let errors: Record<string, string>; // container name -> the error Docker recorded starting it
   let runs: Record<string, string>; // container name -> the image id it runs, when not the tag's current 'new'
-  let tagged: string | null; // the id the image tag names now; null when the image is gone
+  let refs: Record<string, string>; // container name -> the image it was made from, when not 'img:latest'
+  let gone: Set<string>; // image tags removed from the host
+  let have: Set<string>; // images the rendered file names that are on the host
+  let pullable: boolean;
+  let pulled: string[];
   let slept: number;
   let t: number;
   let cfg: config.Cluster;
@@ -514,7 +518,12 @@ describe('Settle', () => {
     views = [];
     errors = {};
     runs = {};
-    tagged = 'new';
+    refs = {};
+    gone = new Set();
+    have = new Set(['agentlab/agent:latest', 'x']);
+    pullable = true;
+    pulled = [];
+    quiet();
     slept = 0;
     t = 0;
   });
@@ -535,9 +544,16 @@ describe('Settle', () => {
         return [0, last.map((r) => r.join('\t')).join('\n')];
       }
       const name = cmd.at(-1) ?? '';
-      if (cmd[1] === 'inspect' && cmd[3]?.includes('.Config.Image')) return [0, `img:latest\t${runs[name] ?? 'new'}`];
+      if (cmd[1] === 'inspect' && cmd[3]?.includes('.Config.Image')) {
+        return [0, `${refs[name] ?? 'img:latest'}\t${runs[name] ?? 'new'}`];
+      }
       if (cmd[1] === 'inspect') return [0, errors[name] ?? ''];
-      if (cmd[1] === 'image') return tagged === null ? [1, 'No such image'] : [0, tagged];
+      if (cmd[1] === 'image' && cmd[3] === '-f') return gone.has(name) ? [1, 'No such image'] : [0, 'new'];
+      if (cmd[1] === 'image') return have.has(name) ? [0, '[]'] : [1, 'No such image'];
+      if (cmd[1] === 'pull') {
+        pulled.push(name);
+        return pullable ? [0, ''] : [1, `Error response from daemon: manifest for ${name} not found`];
+      }
       return [0, ''];
     });
     await deploy.settle(cfg, 'agentlab-agent-sara', kind, AGENT_TEXT, {
@@ -656,18 +672,102 @@ describe('Settle', () => {
     expect(deploy.staleImages(cfg, 'agentlab-agent-sara')).toEqual(['img:latest']);
   });
 
-  test('a stack whose image is gone fails at once', async () => {
+  test('a container whose image is gone fails at once when the image its service wants is gone too', async () => {
     views = [
       [
         ['agent-x', 'running', 'Up 3 days', 'agent', 'abc123'],
         ['files-x', 'running', 'Up', 'files', 'abc123'],
       ],
     ];
-    tagged = null;
+    gone = new Set(['img:latest']);
+    have = new Set(['x']);
     const message = await failureOf(() => settle());
     expect(slept).toBe(0);
+    expect(pulled).toEqual([]); // agentlab's own images are built, never pulled
     expect(message).toContain('failed to start');
-    expect(message).toContain('img:latest no longer exists');
+    expect(message).toContain(
+      'agent-x running (its image img:latest is no longer on this host; agentlab/agent:latest is not on this host, ' +
+        'and only a build makes it',
+    );
+  });
+
+  // an upgrade (x:old -> x) whose old tag was removed while the old container still runs on it
+  const upgrading: Row[] = [
+    ['agent-x', 'running', 'Up', 'agent', 'abc123'],
+    ['files-x', 'running', 'Up 3 days', 'files', 'old999'],
+  ];
+  const upgraded: Row[] = [
+    ['agent-x', 'running', 'Up', 'agent', 'abc123'],
+    ['files-y', 'running', 'Up 1 second', 'files', 'abc123'],
+  ];
+
+  test('an old container on an image no longer on the host waits for the deploy to replace it', async () => {
+    views = [upgrading, upgrading, upgrading, upgraded];
+    refs = { 'files-x': 'x:old' };
+    gone = new Set(['x:old']);
+    await settle();
+    expect(slept).toBe(3);
+    expect(pulled).toEqual([]);
+  });
+
+  test('the image a service wants, missing from the host, is pulled once while its old container waits', async () => {
+    views = [upgrading, upgrading, upgrading, upgraded];
+    refs = { 'files-x': 'x:old' };
+    gone = new Set(['x:old']);
+    have = new Set(['agentlab/agent:latest']);
+    await settle();
+    expect(pulled).toEqual(['x']);
+    expect(slept).toBe(3);
+  });
+
+  test('an old container on a gone image still gets one replacement when the deploy never replaces it', async () => {
+    views = [upgrading];
+    refs = { 'files-x': 'x:old' };
+    gone = new Set(['x:old']);
+    const replaced: string[][] = [];
+    await failureOf(() =>
+      settle('agent', 20 * 60, (names) => {
+        replaced.push(names);
+        return Promise.resolve();
+      }),
+    );
+    expect(replaced).toEqual([['files-x']]);
+  });
+
+  test('an old container on a gone image fails at once when the image its service wants cannot be pulled', async () => {
+    views = [upgrading];
+    refs = { 'files-x': 'x:old' };
+    gone = new Set(['x:old']);
+    have = new Set(['agentlab/agent:latest']);
+    pullable = false;
+    const message = await failureOf(() => settle());
+    expect(slept).toBe(0);
+    expect(message).toContain(
+      'files-x running (its image x:old is no longer on this host; x is not on this host and cannot be pulled: ' +
+        'Error response from daemon: manifest for x not found)',
+    );
+  });
+
+  test('the deploy log says each change of the containers, once', async () => {
+    views = [upgrading, upgrading, upgraded];
+    await settle();
+    const progress = OUT.messages.filter((m) => m.startsWith('agentlab-agent-sara +'));
+    expect(progress).toEqual([
+      'agentlab-agent-sara +0s: agent-x running, files-x running; Coolify: -',
+      'agentlab-agent-sara +10s: agent-x running, files-y running; Coolify: -',
+    ]);
+  });
+
+  test('the services and images are read from the rendered file', () => {
+    expect(deploy.composeImages(AGENT_TEXT)).toEqual(
+      new Map([
+        ['agent', 'agentlab/agent:latest'],
+        ['files', 'x'],
+      ]),
+    );
+    expect(deploy.composeImages('# a.\nservices:\n  a:\n    image: "gtstef/filebrowser:2.1.0-stable"\n')).toEqual(
+      new Map([['a', 'gtstef/filebrowser:2.1.0-stable']]),
+    );
   });
 
   test('force remove kills the shim of a container that never exits', () => {

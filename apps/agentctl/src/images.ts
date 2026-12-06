@@ -33,6 +33,11 @@ export function needed(cfg: Cluster): ImageName[] {
   return [...agent, 'gate', 'hub', 'docket', ...(cfg.companions.length ? (['companion'] as const) : []), ...channels];
 }
 
+// Whether `image` is one agentlab builds on the host (agentlab/<name>, valkey too), never one to pull.
+export function builtHere(image: string): boolean {
+  return image.startsWith('agentlab/');
+}
+
 export function present(image: string): boolean {
   return run(['docker', 'image', 'inspect', image], { check: false })[0] === 0;
 }
