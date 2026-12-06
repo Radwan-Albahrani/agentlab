@@ -88,9 +88,11 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
             key={t.id}
             icon={<GlyphTile icon={KIND_ICON[t.kind] ?? 'bot'} tone={t.status === 'paused' ? 'warn' : 'info'} />}
             title={t.title}
+            // a pause leads the line: at the end a phone's row cut it off
             detail={[
+              t.status === 'paused' && capitalize(pausedLabel(t, now)),
               t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`,
-              t.status === 'paused' ? pausedLabel(t, now) : taskStep(t, now),
+              t.status !== 'paused' && taskStep(t, now),
               ago(lastMove(t), now),
             ]
               .filter(Boolean)

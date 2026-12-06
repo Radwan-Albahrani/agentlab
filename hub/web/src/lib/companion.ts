@@ -283,8 +283,8 @@ export function resumesLabel(at: number | null | undefined, now = Date.now() / 1
   return `resumes ${Math.abs(at - now) > 86_400 ? clock(at) : timeOfDay(at)}`;
 }
 
-/** A task or review paused because the agent's model sign-in expired: it carries on once the owner signs in again. */
-export const SIGNIN_LABEL = 'Waiting for you to sign in again';
+/** A task or review paused because the agent's model sign-in expired: short, so a phone's row still shows it. */
+export const SIGNIN_LABEL = 'sign in again';
 
 /** When a paused task goes on: once you sign in again, or when the usage limit resets. */
 export function pausedLabel(t: Pick<Task, 'waiting' | 'resumesAt'>, now = Date.now() / 1000): string {

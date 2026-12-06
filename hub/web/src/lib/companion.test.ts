@@ -135,7 +135,7 @@ describe('companion tasks', () => {
   });
 
   it('says a task paused for an expired sign-in waits for you, not for the limit', () => {
-    expect(pausedLabel({ waiting: 'signin', resumesAt: null }, now)).toBe('Waiting for you to sign in again');
+    expect(pausedLabel({ waiting: 'signin', resumesAt: null }, now)).toBe('sign in again');
     expect(pausedLabel({ waiting: '', resumesAt: now + 3600 }, now)).toBe(`resumes ${timeOfDay(now + 3600)}`);
   });
 });

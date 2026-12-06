@@ -38,7 +38,7 @@ function itemStep(it: CaseItem): string {
 export function taskStep(t: Task, now: number): string {
   if (t.status === 'waiting') return WAITING[t.waiting]?.label ?? 'Needs you';
   if (t.status === 'paused' || t.phase === 'paused')
-    return t.waiting === 'signin' ? SIGNIN_LABEL : `Usage limit, ${resumesLabel(t.resumesAt, now)}`;
+    return t.waiting === 'signin' ? capitalize(SIGNIN_LABEL) : `Usage limit, ${resumesLabel(t.resumesAt, now)}`;
   if (t.phase === 'waiting_answer') return 'Asked a question';
   const last = t.items.at(-1);
   return last ? itemStep(last) : '';
