@@ -24,6 +24,7 @@ import {
   Status,
   SwitchRow,
   TextField,
+  Wraps,
 } from '../ds';
 import { useAct, copyText } from './act';
 import {
@@ -149,7 +150,13 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           )}
           {d.codeIndex.on &&
             d.codeIndex.skipped.map((s) => (
-              <Row key={s.name} icon={<GlyphTile icon="alert" tone="warn" />} title={`Not indexed: ${s.name}, ${s.why}`} wrap />
+              <Row
+                key={s.name}
+                icon={<GlyphTile icon="alert" tone="warn" />}
+                title={`Not indexed: ${s.name}`}
+                detail={<Wraps>{s.why}</Wraps>}
+                wrap
+              />
             ))}
         </Group>
       )}

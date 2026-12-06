@@ -403,6 +403,9 @@ function nameOf(repo: string): string {
   return repo.split('/').at(-1) ?? repo;
 }
 
+// a word joiner (U+2060) after the hyphen keeps "3,000-file" on one line when the hub wraps it
+export const JOIN = String.fromCodePoint(0x2060);
+
 export function tooBig(files: number): string {
-  return `${files.toLocaleString('en-US')} files, over the ${MAX_FILES.toLocaleString('en-US')}-file limit`;
+  return `${files.toLocaleString('en-US')} files, over the ${MAX_FILES.toLocaleString('en-US')}-${JOIN}file limit`;
 }

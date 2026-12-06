@@ -148,7 +148,7 @@ describe('indexing a repository', () => {
     git(repo, 'commit', '-qm', 'many');
     const ran: string[][] = [];
     expect(await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, fake(ran))).toBe(
-      'Not indexed: 3,001 files, over the 3,000-file limit',
+      `Not indexed: 3,001 files, over the 3,000-${job.JOIN}file limit`,
     );
     expect(ran).toEqual([]);
     expect(existsSync(join(repo, '.repowise'))).toBe(false);
@@ -161,7 +161,7 @@ describe('indexing a repository', () => {
     await job.runIndex(ctx, { repo: setup().repo, why: 'first' }, undefined, never, fake(ran));
     const two = await job.status(ctx, undefined);
     expect([two.detail, two.updated]).toEqual(['2 projects indexed', ctx.now()]);
-    expect(shown.skipped).toEqual([{ name: 'shop', why: '3,001 files, over the 3,000-file limit' }]);
+    expect(shown.skipped).toEqual([{ name: 'shop', why: `3,001 files, over the 3,000-${job.JOIN}file limit` }]);
     t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock + 1) }]);
     ctx.clock += job.DEBOUNCE_S + 60;
     expect(await job.due(ctx)).toEqual([]); // not counted again until it changes
