@@ -85,6 +85,36 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   };
 }
 
+export const LATE = Symbol('late');
+
+// What `work` settles to, or LATE when it takes longer than ms.
+export async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(LATE);
+    }, ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Stops what a test world started (pipeline steps, mention runs), waits for it to end, then closes its database; one
+// still going after the stop fails the test instead of reaching tests that run after it.
+export async function stopAll(
+  stopping: AbortController,
+  started: Promise<unknown>[],
+  close: () => void,
+): Promise<void> {
+  stopping.abort();
+  const ended = await within(Promise.allSettled(started), 2000);
+  close();
+  if (ended === LATE) throw new Error('a loop went on after its test stopped it');
+}
+
 export async function until<T>(read: () => Promise<T> | T, ok: (value: T) => boolean, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
