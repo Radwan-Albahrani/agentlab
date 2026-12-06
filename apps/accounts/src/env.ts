@@ -19,6 +19,8 @@ export interface AgentEnv {
   supervisorConf: string;
   bind: string; // the address :8790 listens on
   codebaseMemory: string; // the code index's binary: the image's, or the one agentctl installs for the host agent
+  // its indexes and settings: in the agent's home, or a folder root owns for the host agent (agentctl's CBM_CACHE_DIR)
+  codeIndexCache: string;
 }
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
@@ -39,6 +41,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',
     codebaseMemory: env['AGENT_CODEBASE_MEMORY'] || '/usr/local/bin/codebase-memory-mcp',
+    codeIndexCache: env['CBM_CACHE_DIR'] || join(home, '.cache', 'codebase-memory-mcp'),
   };
 }
 

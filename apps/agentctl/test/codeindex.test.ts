@@ -6,6 +6,7 @@ import * as codeindex from '../src/codeindex.ts';
 import type { Cluster } from '../src/config.ts';
 import * as deploy from '../src/deploy.ts';
 import { Checks } from '../src/health.ts';
+import * as hostagent from '../src/hostagent.ts';
 import * as images from '../src/images.ts';
 import * as pins from '../src/pins.ts';
 import { Steps } from '../src/steps.ts';
@@ -198,6 +199,7 @@ describe('Finding each place', () => {
       id.includes('sara') ? 'codebase-memory-mcp 0.1.0' : null,
     );
     spyOn(codeindex.probe, 'host').mockReturnValue(`codebase-memory-mcp ${pin}`);
+    spyOn(codeindex.probe, 'hostCache').mockReturnValue('');
     spyOn(codeindex.probe, 'key').mockImplementation((_c, id) => `key-${id}`);
     spyOn(codeindex.probe, 'containerSummary').mockImplementation((id, key) => {
       asked.push(`${id} ${key}`);
@@ -239,6 +241,45 @@ describe('Finding each place', () => {
       'host key-host',
     ]);
     expect(slept).toEqual([codeindex.RETRY_S]);
+  });
+
+  test("doctor says why the host agent's code index fails when codebase-memory-mcp refuses its cache", async () => {
+    const { cfg } = faked();
+    spyOn(util, 'isRoot').mockReturnValue(true);
+    const why =
+      'codebase-memory-mcp refuses its cache /srv/x/.cache/codebase-memory-mcp (could not load saved runtime settings): ' +
+      '/srv/x is owned by uid 1000, and it takes only folders root owns';
+    const asked: string[] = [];
+    spyOn(codeindex.probe, 'hostCache').mockImplementation((bin) => {
+      asked.push(bin);
+      return why;
+    });
+    const c = new Checks();
+    await codeindex.checks(cfg, c, false);
+    expect(asked).toEqual([hostagent.codeIndexLink(cfg)]);
+    expect(c.items.find((x) => x.id === 'host-agent-code-index')).toMatchObject({
+      ok: false,
+      severity: 'error',
+      message: `code index: host agent: ${why}`,
+      fix: 'agentctl host-agent setup',
+    });
+  });
+
+  test('the host agent asks codebase-memory-mcp for a setting in its own cache, never its home', () => {
+    const cache = '/var/cache/agentlab/host-agent/codebase-memory-mcp';
+    expect(hostagent.host.codeIndexCache).toBe(cache);
+    const calls: [string[], string | undefined][] = [];
+    spyOn(util, 'exists').mockReturnValue(true);
+    spyOn(util, 'run').mockImplementation((cmd, opts) => {
+      calls.push([cmd, opts?.env?.['CBM_CACHE_DIR']]);
+      return [1, 'codebase-memory-mcp: could not load saved runtime settings\n'];
+    });
+    expect(codeindex.probe.hostCache('/srv/agentlab/hostagent/bin/codebase-memory-mcp')).toStartWith(
+      `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings)`,
+    );
+    expect(calls).toEqual([
+      [['/srv/agentlab/hostagent/bin/codebase-memory-mcp', 'config', 'get', 'auto_index'], cache],
+    ]);
   });
 
   test('without Docker only the host agent is checked', async () => {

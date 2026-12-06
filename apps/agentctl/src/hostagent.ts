@@ -123,6 +123,31 @@ export function codeIndexDir(cfg: Cluster, version: string): string {
   return `${folder(cfg)}/codebase-memory-mcp/${version}`;
 }
 
+// Its code index's indexes and settings (CBM_CACHE_DIR). codebase-memory-mcp refuses a cache under a folder neither
+// root nor its user owns, and the host agent's HOME may sit under one (data = "/opt/homelab", owned by its person), so
+// the cache lives in a folder root owns all the way up.
+export const CODE_INDEX_CACHE = '/var/cache/agentlab/host-agent/codebase-memory-mcp';
+
+// The first folder from `dir` up that neither root nor `uid` owns, with its owner; null when every one is fine.
+export function foreignOwner(dir: string, uid = 0): { path: string; uid: number } | null {
+  for (let p = resolvePath(dir); ; p = dirname(p)) {
+    try {
+      const owner = statSync(p).uid;
+      if (owner !== 0 && owner !== uid) return { path: p, uid: owner };
+    } catch {
+      // not there yet: codebase-memory-mcp creates it
+    }
+    if (p === dirname(p)) return null;
+  }
+}
+
+// Why codebase-memory-mcp can't keep its settings in `cache`, or ''.
+export function codeIndexCacheProblem(cache: string, out: string): string {
+  const foreign = foreignOwner(cache);
+  const why = foreign ? `: ${foreign.path} is owned by uid ${foreign.uid}, and it takes only folders root owns` : '';
+  return `codebase-memory-mcp refuses its cache ${cache} (${out.trim().slice(0, 120) || 'no output'})${why}`;
+}
+
 // The code index before it (repowise): its folder of versions and its link, removed once the new one is linked.
 export function oldCodeIndex(cfg: Cluster): string[] {
   return [`${folder(cfg)}/bin/repowise`, `${folder(cfg)}/repowise`];
@@ -147,6 +172,7 @@ export function environment(cfg: Cluster): Record<string, string> {
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_QUEUE: queueSocket(cfg),
     AGENT_CODEBASE_MEMORY: codeIndexLink(cfg),
+    CBM_CACHE_DIR: host.codeIndexCache,
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
     TZ: cfg.timezone,
   };
@@ -305,6 +331,7 @@ export function signedIn(home: string): Record<string, boolean> {
 export const host = {
   unitPath: UNIT_PATH,
   dropInPath: DROP_IN_PATH,
+  codeIndexCache: CODE_INDEX_CACHE,
   active: (): boolean => run(['systemctl', 'is-active', '-q', UNIT], { check: false })[0] === 0,
   // the cgroup its running processes are in ('' when stopped), e.g. /agentlab.slice/agentlab-host-agent.service
   cgroup: (): string => {
@@ -339,6 +366,17 @@ export const host = {
       return rc ? null : out.trim();
     } catch {
       return null; // timed out
+    }
+  },
+  // why `bin` can't keep its settings in `cache`, or '' (reading one creates the cache when it is missing)
+  codeIndexCacheRefused: (bin: string, cache: string): string => {
+    if (!exists(bin)) return '';
+    try {
+      const env = { ...process.env, CBM_CACHE_DIR: cache };
+      const [rc, out] = run([bin, 'config', 'get', 'auto_index'], { check: false, timeout: 60, env });
+      return rc ? codeIndexCacheProblem(cache, out) : '';
+    } catch {
+      return ''; // timed out: the version check says so
     }
   },
   // every container's writable bind mounts (none when Docker doesn't answer)
@@ -639,6 +677,8 @@ async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
         if (!kept.has(join(versions, v))) rmSync(join(versions, v), { recursive: true, force: true });
       }
     });
+  const refused = plan.dry ? '' : host.codeIndexCacheRefused(link, host.codeIndexCache);
+  if (refused) warn(`the host agent's code index waits: ${refused}`);
   const old = oldCodeIndex(cfg).filter((p) => lexists(p));
   if (old.length)
     await plan.do('remove repowise, the code index before', null, () => {
@@ -669,10 +709,12 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
       context: unsafe.some(([u]) => u === ha.context) ? '' : ha.context,
     },
   };
-  for (const f of [folder(cfg), ha.home, ha.workspace, `${folder(cfg)}/bin`, `${folder(cfg)}/run`, queueDir(cfg)]) {
+  const folders = [folder(cfg), ha.home, ha.workspace, `${folder(cfg)}/bin`, `${folder(cfg)}/run`, queueDir(cfg)];
+  for (const f of [...folders, host.codeIndexCache]) {
     if (!isDir(f)) await plan.do(`create ${f}`, null, () => mkdirSync(f, { recursive: true, mode: 0o700 }));
   }
   await chmod(plan, ha.home, 0o700);
+  await chmod(plan, host.codeIndexCache, 0o700);
   for (const name of WRAPPERS) {
     const link = `${folder(cfg)}/bin/${name}`;
     const target = join(REPO, 'image', name);
