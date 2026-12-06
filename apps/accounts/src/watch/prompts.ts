@@ -210,10 +210,15 @@ export interface ChatHit {
 }
 
 // Words a model wrote (a monitor's title, a claim) as a chat app shows them: letters, digits, spaces and plain
-// punctuation only, so no mention, link, markup or line break gets through, and at most `max` characters.
+// punctuation only, so no mention, link, markup or line break gets through, and at most `max` characters. A link's
+// scheme goes, a dot before a letter becomes a middle dot (no app links "evil·example"), and an underscore stays only
+// inside a word (payment_failed), never where it could start or end italics.
 export function chatText(s: string, max = 80): string {
   const plain = s
+    .replace(/\b[a-z][a-z\d+.-]*:\/\//giu, ' ')
     .replace(/[^\p{L}\p{N} .,:;()'’"/#%+=_-]/gu, ' ')
+    .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, ' ')
+    .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, '·')
     .replace(/\s+/g, ' ')
     .trim();
   return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;

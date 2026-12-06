@@ -96,6 +96,7 @@ export const NoticeButton = z.object({
   action: z.enum(BUTTON_ACTIONS),
   label: z.string(),
   hit: z.string().default(''), // a fix's hit, for merge and decline
+  seen: z.string().default(''), // what an Allow or Merge shows, for its value (approval.ts buttonOf)
 });
 export type NoticeButton = z.infer<typeof NoticeButton>;
 
@@ -233,6 +234,7 @@ export const HitView = z.object({
       review: z.enum(['', 'approve', 'changes', 'none']),
       reviewUrl: z.string(),
       why: z.string(),
+      sha: z.string(), // the reviewed commit: the only one a Merge merges, and what its approval is signed with
     })
     .nullable(),
 });
@@ -265,6 +267,7 @@ export const WatchView = z.object({
   release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
   // the calls its confirm asks for: each tool not marked read-only, with the exact arguments code would send it
   asks: z.array(z.object({ server: z.string(), tool: z.string(), args: z.string() })),
+  seen: z.string(), // the hash of those exact calls, which an Allow pressed on them is signed with (approval.ts buttonOf)
   claims: z.array(ClaimView),
   verdict: z.enum(VERDICTS).or(z.literal('')), // once it is done
   monitors: z.array(MonitorView),

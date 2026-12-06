@@ -179,13 +179,16 @@ export const watchRepos = sqliteTable('watch_repos', {
   by: text('by').notNull(),
   at: real('at').notNull(),
 });
-// The calls the owner approved: one tool with one argument template in one repository (spec.ts askKey).
+// The calls the owner approved: one tool with one argument template in one repository (spec.ts askKey). Each keeps the
+// owner's signed Allow and every call it was shown with, so a row written any other way approves nothing.
 export const watchTools = sqliteTable('watch_tools', {
   key: text('key').primaryKey(),
   repo: text('repo').notNull(),
   server: text('server').notNull(),
   tool: text('tool').notNull(),
   args: text('args', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+  approval: text('approval').notNull(),
+  calls: text('calls', { mode: 'json' }).$type<Ask[]>().notNull(),
   by: text('by').notNull(),
   at: real('at').notNull(),
 });

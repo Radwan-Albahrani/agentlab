@@ -14,6 +14,7 @@ import { openRuns, watches, watchHits } from '../db/index.ts';
 import { testCtx } from '../testing.ts';
 import type { WatchDeps } from './engine.ts';
 import { freshFix, moveFix, type FixEvent } from './fix-machine.ts';
+import { asksSeen } from './spec.ts';
 import { serveWatchBridge, serveWatchOwner } from './routes.ts';
 import * as store from './store.ts';
 import { freshWatch, moveWatch, restoreWatch } from './watch-machine.ts';
@@ -36,8 +37,13 @@ const keys = (() => {
   };
   return { hub: pair(), chat: pair(), chats: pair() /* one the agent's chats made themselves */ };
 })();
-const signed = (by: Signer, act: { id: string; action: string; hit?: string }, key = keys[by].private) =>
-  signApproval(key, by, buttonOf(act));
+// a press of the button for this act as it shows now: the watch's calls, or the fix's reviewed commit
+function signed(by: Signer, act: { id: string; action: string; hit?: string }, key = keys[by].private): string {
+  const w = store.watchRow(d, act.id);
+  const seen =
+    act.action === 'confirm' && w ? asksSeen(w.repo, w.asks) : (store.hitRow(d, act.hit ?? '')?.fixContext?.sha ?? '');
+  return signApproval(key, by, buttonOf({ ...act, seen }));
+}
 
 const PUBLISHED_PEER = '192.168.192.11'; // a chat reaching the host's published Accounts port is seen from there
 
@@ -129,7 +135,7 @@ function fixAt(watchId: string, events: FixEvent['type'][]): void {
           : type === 'review_skipped'
             ? { type, why: '' }
             : type === 'merge'
-              ? { type, by: 'the owner' }
+              ? { type, by: 'the owner', approval: '' }
               : ({ type } as FixEvent);
     return moveFix(s, e);
   }, freshFix());
@@ -247,14 +253,15 @@ describe('a confirm, merge or undo needs the owner’s signed approval, from whe
       }
     })();
     const good = signed('hub', CONFIRM);
-    expect([
+    const refusals = [
       await refusal(signed('hub', CONFIRM, keys.chats.private)),
       await refusal(signed('hub', { id: 'w-other', action: 'confirm' })),
       await refusal(signed('hub', { ...CONFIRM, action: 'stop' })),
       await refusal(old),
       await refusal(good),
-      await refusal(good),
-    ]).toEqual([
+    ];
+    waiting('w-mine'); // asking the same calls again: the same approval a second time
+    expect([...refusals, await refusal(good)]).toEqual([
       'Do that on the hub, or with its button in chat: its approval is not signed by the hub or your chat.',
       'Do that on the hub, or with its button in chat: its approval is for something else.',
       'Do that on the hub, or with its button in chat: its approval is for something else.',

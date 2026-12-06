@@ -17,20 +17,35 @@ export const Approval = z.strictObject({
   id: z.string().regex(/^[0-9a-f]{32}$/),
   at: z.number(), // epoch s
   action: z.string().max(100), // the button's action: watch_merge, watch_undo, watch_confirm
-  value: z.string().max(500), // the button's value: "<watch>|<hit>"
+  value: z.string().max(500), // the button's value: "<watch>|<hit>|<seen>"
 });
 export type Approval = z.infer<typeof Approval>;
 
-// What a watch's act is approved as: the companion's button for it ("watch_<action>", "<watch>|<hit>").
-export function buttonOf(act: { id: string; action: string; hit?: string }): { action: string; value: string } {
-  return { action: `watch_${act.action}`, value: `${act.id}|${act.hit ?? ''}` };
+// What a watch's act is approved as: the companion's button for it ("watch_<action>", "<watch>|<hit>|<seen>"), where
+// seen names what the button showed: a hash of the exact calls for an Allow, the reviewed commit for a Merge or Undo.
+export function buttonOf(act: { id: string; action: string; hit?: string; seen?: string }): {
+  action: string;
+  value: string;
+} {
+  return { action: `watch_${act.action}`, value: `${act.id}|${act.hit ?? ''}|${act.seen ?? ''}` };
+}
+
+// A button value's parts (buttonOf).
+export function partsOf(value: string): { id: string; hit: string; seen: string } {
+  const [id = '', hit = '', seen = ''] = value.split('|');
+  return { id, hit, seen };
 }
 
 const b64 = (b: Buffer) => b.toString('base64url');
 
 // The approval for a button press, signed with the signer's private key (PEM, PKCS#8).
-export function signApproval(privatePem: string, by: Signer, button: { action: string; value: string }): string {
-  const body: Approval = { v: 1, by, id: randomBytes(16).toString('hex'), at: Date.now() / 1000, ...button };
+export function signApproval(
+  privatePem: string,
+  by: Signer,
+  button: { action: string; value: string },
+  at = Date.now() / 1000,
+): string {
+  const body: Approval = { v: 1, by, id: randomBytes(16).toString('hex'), at, ...button };
   const data = Buffer.from(JSON.stringify(body));
   return `${b64(data)}.${b64(sign(null, data, createPrivateKey(privatePem)))}`;
 }
