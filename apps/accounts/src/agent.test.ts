@@ -27,6 +27,9 @@ function agent(): Agent {
     () => a.agentQueue.close(),
     () => a.docketQueue.close(),
     () => a.indexQueue.close(),
+    () => {
+      a.stop();
+    },
   );
   return a;
 }

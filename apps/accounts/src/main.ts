@@ -38,6 +38,7 @@ async function accounts(ctx: Ctx): Promise<void> {
     if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   const stop = async (): Promise<void> => {
+    agent.stop();
     await stopWorkers(running); // a step waiting on its chat goes back in line and follows it after the restart
     process.exit(0);
   };
