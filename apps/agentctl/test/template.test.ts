@@ -584,11 +584,33 @@ describe('Seed', () => {
       if (!sara) throw new Error('no agent');
       sara.path = `${tmp}/agents/sara`;
       const co = `${sara.path}/workspace/companions/helper`;
+      mkdirSync(sara.path, { recursive: true }); // disks.ensure made it
       spyOn(util, 'run').mockReturnValue([0, '']);
       apply.seedCompanion(cfg, companion('helper'));
       expect(existsSync(`${co}/package.json`)).toBe(true);
       expect(existsSync(`${co}/node_modules`)).toBe(false);
       expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
+    } finally {
+      done();
+    }
+  });
+
+  test("never written through a link the agent put in the checkout's way", () => {
+    const [tmp, done] = tempDir();
+    try {
+      const cfg = resolve(undefined, { cluster__data: tmp });
+      const sara = cfg.agents[0];
+      if (!sara) throw new Error('no agent');
+      sara.path = `${tmp}/agents/sara`;
+      mkdirSync(`${sara.path}/workspace`, { recursive: true });
+      mkdirSync(`${tmp}/outside`);
+      symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
+      const run = spyOn(util, 'run').mockReturnValue([0, '']);
+      expect(() => {
+        apply.seedCompanion(cfg, companion('helper'));
+      }).toThrow(`${sara.path}/workspace/companions is a symlink`);
+      expect(readdirSync(`${tmp}/outside`)).toEqual([]);
+      expect(run).not.toHaveBeenCalled(); // no git, no chown -R
     } finally {
       done();
     }
