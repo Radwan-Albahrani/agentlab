@@ -23,6 +23,7 @@ import * as secret from './secret.ts';
 import * as setup from './setup.ts';
 import * as sizing from './sizing.ts';
 import * as status from './status.ts';
+import * as steps from './steps.ts';
 import * as update from './update.ts';
 import {
   clock,
@@ -300,6 +301,11 @@ export const CLI: Command = {
           help: "don't wait for busy agents: restart them now and resume their chats",
         },
         { flag: '--force', kind: 'flag', help: 'deploy even while heavy work (checks, builds, low memory) runs' },
+        {
+          flag: '--verbose',
+          kind: 'flag',
+          help: 'print every step in detail, not one line per step (or set AGENTLAB_VERBOSE=1)',
+        },
         {
           ...dryRun,
           help: 'print the accepted dependency upgrades the next release would take, whether heavy work would hold it, change nothing',
@@ -596,6 +602,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
         argv: argv.filter((a) => a !== '--pulled'),
         resumeNow: args.flag('resume'),
         force: args.flag('force'),
+        verbose: steps.verbose(args.flag('verbose')),
       })),
     };
   }

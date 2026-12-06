@@ -187,17 +187,17 @@ export function holdBuilds(cfg: Cluster, before: Record<string, string>, check: 
   return held;
 }
 
-// Build our images; when the agent image doesn't build with build pins newer than the last image's, hold those and
-// build it again on the previous ones.
-export async function build(cfg: Cluster, plan: Plan, before: Record<string, string> | null): Promise<void> {
+// Build our images not yet built from this release; when the agent image doesn't build with build pins newer than the
+// last image's, hold those and build it again on the previous ones. The images built.
+export async function build(cfg: Cluster, plan: Plan, before: Record<string, string> | null): Promise<string[]> {
   try {
-    await images.build(cfg, plan, undefined, true);
+    return await images.build(cfg, plan, undefined, 'stale');
   } catch (error) {
     if (!(error instanceof Failed) || !before) throw error;
     const held = holdBuilds(cfg, before, 'build', error.message);
     if (!held.length) throw error;
     warn(`the agent image did not build with ${held.join(', ')}: held, building it on the versions before`);
-    await images.build(cfg, plan, undefined, true);
+    return await images.build(cfg, plan, undefined, 'stale');
   }
 }
 
