@@ -60,7 +60,7 @@ test("their trigger in their chat is their request, the owner sees it, and it's 
   const [, task] = onlyTask();
   expect(machine.party(task)).toEqual({ kind: 'colleague', user: FRIEND });
   expect(task.audit?.by).toBe(FRIEND);
-  expect(wa.name(FRIEND)).toBe('Salah');
+  expect(wa.name(FRIEND)).toBe('Alex');
   // as a colleague's on Slack: the owner follows it in their self chat, a copy of the talk and a private thread
   expect(task.case?.copy?.ch).toBe(OWNER);
   expect(task.case?.private.ch).toBe(OWNER);
@@ -152,7 +152,7 @@ test('their chat closes after the window, and at once when access goes', async (
 
 test('the owner allows and denies in their chat and hears back there and in the self chat', async () => {
   const log = agent();
-  gowa.history[FRIEND] = [{ id: 'X1', is_from_me: false, sender_display_name: 'Salah K', timestamp: 't' }];
+  gowa.history[FRIEND] = [{ id: 'X1', is_from_me: false, sender_display_name: 'Alex K', timestamp: 't' }];
   const allow = await say('/leafy /allow', { chat: FRIEND });
   expect(config.accessList()).toEqual([FRIEND]);
   expect(log.started).toEqual([]);
@@ -160,18 +160,18 @@ test('the owner allows and denies in their chat and hears back there and in the 
   // answered where the owner said it: ✅ on the command and one line, then logged in the self chat
   expect(inTheirChat(FRIEND)).toEqual([
     ['react', '✅'],
-    ['send', 'Salah K can now call me here: start a message with /leafy.'],
+    ['send', 'Alex K can now call me here: start a message with /leafy.'],
   ]);
   expect(gowa.sends(FRIEND)[0]?.[0]).toBe(`/message/${String(allow['id'])}/reaction`); // on the command itself
   let told = messages(OWNER);
   expect(told.length).toBe(1);
-  expect(String(told[0]?.['message'])).toContain('Salah K (+491700000002)');
+  expect(String(told[0]?.['message'])).toContain('Alex K (+491700000002)');
   expect(String(told[0]?.['message'])).toContain('can call me now');
   gowa.calls = [];
   await say('/leafy /allow', { chat: FRIEND });
   expect(inTheirChat(FRIEND)[1]).toEqual([
     'send',
-    'Salah K could already call me here: a message that starts with /leafy.',
+    'Alex K could already call me here: a message that starts with /leafy.',
   ]);
   await theirs('/leafy hi');
   expect(log.started.length).toBe(1);
@@ -223,8 +223,8 @@ test('the case says it is their WhatsApp chat with the owner', async () => {
   agent();
   await theirs('/leafy hi');
   const [, task] = onlyTask();
-  expect(task.audit?.via).toBe('in your WhatsApp chat with Salah (+491700000002)');
-  expect(messages(OWNER).some((m) => String(m['message']).includes('in your WhatsApp chat with Salah'))).toBe(true);
+  expect(task.audit?.via).toBe('in your WhatsApp chat with Alex (+491700000002)');
+  expect(messages(OWNER).some((m) => String(m['message']).includes('in your WhatsApp chat with Alex'))).toBe(true);
   expect(wa.via(OWNER)).toBe(''); // the self chat and groups read as any app's
   expect(wa.via(GROUP)).toBe('');
 });
@@ -307,7 +307,7 @@ function stored(text: string, ago: number, mid: string, sender = FRIEND, fromMe 
     is_from_me: fromMe,
     content: text,
     sender_jid: sender,
-    sender_display_name: fromMe ? 'Sam' : 'Salah',
+    sender_display_name: fromMe ? 'Sam' : 'Alex',
   };
 }
 
@@ -394,7 +394,7 @@ describe('after it was down an hour', () => {
     expect(messages(FRIEND)).toEqual([]);
     const moved = messages(OWNER).filter((m) => String(m['message']).includes('the 15th'));
     expect(moved.length).toBe(1);
-    expect(String(moved[0]?.['message'])).toContain('Not sent to Salah');
+    expect(String(moved[0]?.['message'])).toContain('Not sent to Alex');
     expect(String(moved[0]?.['message'])).toContain('writes only in a chat you called it from');
   });
 });
@@ -404,5 +404,5 @@ test('the hub lists them by name and number', async () => {
   agent();
   expect(wa.colleagues()).toEqual([{ id: FRIEND, name: '+491700000002', avatar: '' }]);
   await theirs('/leafy hi');
-  expect(wa.colleagues()[0]?.name).toBe('Salah (+491700000002)');
+  expect(wa.colleagues()[0]?.name).toBe('Alex (+491700000002)');
 });

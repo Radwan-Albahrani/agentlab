@@ -187,7 +187,7 @@ const ALI = user(4004, 'Ali');
 test('the author is told in a dm only when they have started the bot', async () => {
   await joinGroup(GROUP);
   await say('hi', { chat: GROUP, frm: ALI }); // known, but never wrote to the bot
-  setSettings({ github_people: [{ github: 'Sam-Albahrani', slack: '4004' }] });
+  setSettings({ github_people: [{ github: 'Sam-Example', slack: '4004' }] });
   await say(`${BOT} ${LINK}`);
   await q.poll();
   const task = onlyTask();
@@ -216,7 +216,7 @@ test('the author is told in a dm only when they have started the bot', async () 
 
 for (const setting of ['team', 'access']) {
   test(`a stored or default ${setting} setting lets only people with access ask for reviews`, async () => {
-    const colleague = user(3003, 'Salah');
+    const colleague = user(3003, 'Alex');
     setSettings({ review_requests: setting, access: ['3003'] });
     await say(`${BOT} ${LINK}`, { chat: priv(3003), frm: colleague });
     expect(heldPrs()).toEqual([5922]); // queued for the batch

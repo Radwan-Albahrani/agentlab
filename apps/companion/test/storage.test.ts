@@ -90,13 +90,13 @@ test('a card reflects the phase and what the task waits for', () => {
 test('the ledger is published for the hub', async () => {
   const t = state.newTask('C1', '5.1', 'T5', 'x', 'f5', '5.1', null, ROUTE);
   machine.beginTurn(t, 'owner', 'thread');
-  const it = ledger.add(t, 'message', null, { to: 'colleague', label: 'Salah', text: 'On it.' });
+  const it = ledger.add(t, 'message', null, { to: 'colleague', label: 'Alex', text: 'On it.' });
   ledger.move(t, it, 'sent');
   await publish.tick();
   const rows = COMP.db.select().from(itemTable).where(eq(itemTable.task, 'C1:5.1')).all();
   expect(rows.map((r) => [r.kind, r.state, r.seq])).toEqual([['message', 'sent', 1]]);
   const data = rows[0]?.data as { label: string; history: [string][] };
-  expect(data.label).toBe('Salah');
+  expect(data.label).toBe('Alex');
   expect(data.history.map((h) => h[0])).toEqual(['received', 'sent']);
 });
 
@@ -341,7 +341,7 @@ test('settings.json and receipts.json keep their bytes', () => {
   );
   const t = state.newTask('C1', '9.2', 'T9', 'x', 'f92', '9.2', null, ROUTE);
   machine.beginTurn(t, 'owner', 'thread');
-  const it = ledger.add(t, 'message', null, { to: 'colleague', label: 'Salah', text: 'Merci, ça marche' });
+  const it = ledger.add(t, 'message', null, { to: 'colleague', label: 'Alex', text: 'Merci, ça marche' });
   ledger.move(t, it, 'sent');
   const raw = readFileSync(join(FILES, 'outbox', 'f92', 'receipts.json'), 'utf8');
   expect(raw).toBe(JSON.stringify(JSON.parse(raw), null, 1));

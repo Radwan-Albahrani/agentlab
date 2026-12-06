@@ -923,7 +923,7 @@ describe('DiskSizes: the conversion job', () => {
   });
 
   test('without btrfs-progs nothing starts until it is installed', async () => {
-    // netzero: an earlier attempt's mkfs.btrfs failed, leaving a half-made image and a paused state
+    // an earlier attempt's mkfs.btrfs failed, leaving a half-made image and a paused state
     const got = await job({ state: 'paused', staged: '', lacks: ['mkfs.btrfs', 'btrfs'] });
     expect([got.calls, got.fs, got.staged, got.state]).toEqual([[], 'ext4', false, 'blocked']);
     expect(got.feed.length).toBe(1);

@@ -173,7 +173,7 @@ export function payload(text: string, opts: { chat?: string; fromMe?: boolean; s
     is_from_me: fromMe,
     chat_id: chat,
     from: sender ?? (fromMe ? OWNER : FRIEND),
-    from_name: fromMe ? 'Sam' : 'Salah',
+    from_name: fromMe ? 'Sam' : 'Alex',
     body: text,
     ...extra,
   };

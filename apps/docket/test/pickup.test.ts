@@ -90,10 +90,10 @@ describe('auto pickup', () => {
   test('never another person’s (Linear’s too), a blocked one or a closed one', async () => {
     const { w, board, role } = await setup({ wip: 5 });
     const omars = await ready(w, board, role, 'Omar’s', { assignee: { kind: 'person', email: OMAR } });
-    const linears = await ready(w, board, role, 'Basel’s in Linear', { assignee: null });
+    const linears = await ready(w, board, role, 'Jordan’s in Linear', { assignee: null });
     w.ctx.db
       .update(issues)
-      .set({ linearAssignee: { id: 'u-b', name: 'Basel', email: 'basel@x', avatar: '' } })
+      .set({ linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } })
       .where(eq(issues.id, linears.id))
       .run();
     const blocker = await createIssue(w.ctx, person(SARA), board, { title: 'Blocker' });

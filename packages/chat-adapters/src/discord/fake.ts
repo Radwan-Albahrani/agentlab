@@ -38,7 +38,7 @@ export function user(id: string = OWNER_ID, name = 'Sam', bot = false): Person {
 
 export const OWNER = user(OWNER_ID, 'Sam');
 export const STRANGER = user('1100000000000000002', 'Mallory');
-export const FRIEND = user('1100000000000000003', 'Salah');
+export const FRIEND = user('1100000000000000003', 'Alex');
 
 export interface Channel {
   id: string;

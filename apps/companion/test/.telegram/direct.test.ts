@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 const STRANGER = user(2002, 'Mallory');
-const FRIEND = user(3003, 'Salah');
+const FRIEND = user(3003, 'Alex');
 const BOT = '@companion_bot';
 
 function onlyTask(): Task {

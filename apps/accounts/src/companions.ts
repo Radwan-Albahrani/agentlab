@@ -55,7 +55,7 @@ export function ofContainer(ctx: Ctx, name: string): Companion | undefined {
   return name ? list(ctx).find((c) => c.container === name) : undefined;
 }
 
-// How the owner is @mentioned: their address's name (radwan for radwan@...), or 'owner'.
+// How the owner is @mentioned: their address's name (sam for sam@...), or 'owner'.
 export function ownerHandle(owner: string): string {
   const name = (owner.split('@')[0] ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
   return HANDLE.test(name) ? name : 'owner';

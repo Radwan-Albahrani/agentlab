@@ -36,14 +36,14 @@ test("the owner's own tasks are theirs", async () => {
 });
 
 test('a colleague with access is named', async () => {
-  setSettings({ access: ['U_SALAH'] });
+  setSettings({ access: ['U_ALEX'] });
   await receive(
     routing.route,
-    { channel: 'C_RANDOM', ts: '12.1', user: 'U_SALAH', text: '<@BCOMPANION> make the logo bigger' },
+    { channel: 'C_RANDOM', ts: '12.1', user: 'U_ALEX', text: '<@BCOMPANION> make the logo bigger' },
     true,
   );
-  expect(auditOf('C_RANDOM', '12.1')).toEqual(['Salah', 'in #random', '']); // C1: the bot is not in it here
-  expect(publish.card(key('C_RANDOM', '12.1'), taskAt('C_RANDOM', '12.1')).requester).toBe('Salah');
+  expect(auditOf('C_RANDOM', '12.1')).toEqual(['Alex', 'in #random', '']); // C1: the bot is not in it here
+  expect(publish.card(key('C_RANDOM', '12.1'), taskAt('C_RANDOM', '12.1')).requester).toBe('Alex');
 });
 
 test('an approved request names who asked, where, and who approved', async () => {
@@ -51,25 +51,25 @@ test('an approved request names who asked, where, and who approved', async () =>
   delete state.inbox;
   await receive(
     routing.route,
-    { channel: 'C_TECH', ts: '13.1', user: 'U_SALAH', text: '<@BCOMPANION> rename the report' },
+    { channel: 'C_TECH', ts: '13.1', user: 'U_ALEX', text: '<@BCOMPANION> rename the report' },
     true,
   );
   await inbox.decide(key('C_TECH', '13.1'), true);
-  expect(auditOf('C_TECH', '13.1')).toEqual(['Salah', 'in the requests channel #ask-tech', 'Sam']);
+  expect(auditOf('C_TECH', '13.1')).toEqual(['Alex', 'in the requests channel #ask-tech', 'Sam']);
 });
 
 test('an errand is for the colleague and started by whoever triggered it', async () => {
   spyOn(t3, 'startThread').mockResolvedValue(['T_E', '']);
-  const p = { ch: 'C1', ts: '14.1', thread_ts: null, user: 'U_SALAH', im: false, texts: ['the invoices'] };
-  await errands.track({ ...p, tagged: true } as never, 'D_OWNER', '14.2', 'T_E', 'Salah: invoices', 'f', '', ROUTE);
-  await errands.track(p as never, 'D_OWNER', '14.3', 'T_E', 'Salah: invoices', 'f', '', ROUTE);
+  const p = { ch: 'C1', ts: '14.1', thread_ts: null, user: 'U_ALEX', im: false, texts: ['the invoices'] };
+  await errands.track({ ...p, tagged: true } as never, 'D_OWNER', '14.2', 'T_E', 'Alex: invoices', 'f', '', ROUTE);
+  await errands.track(p as never, 'D_OWNER', '14.3', 'T_E', 'Alex: invoices', 'f', '', ROUTE);
   const tagged = publish.card('a', taskAt('D_OWNER', '14.2'));
   const noticed = publish.card('b', taskAt('D_OWNER', '14.3'));
   expect([tagged.kind, tagged.requester, tagged.started_by, tagged.via]).toEqual([
     'errand',
-    'Salah',
+    'Alex',
     '',
     'by your tag on their message',
   ]);
-  expect([noticed.started_by, noticed.via]).toEqual(['Salah', 'noticed in team mode']);
+  expect([noticed.started_by, noticed.via]).toEqual(['Alex', 'noticed in team mode']);
 });

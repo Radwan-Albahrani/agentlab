@@ -18,7 +18,7 @@ import * as tasks from '../src/tasks.ts';
 import { agentSends, receipts } from './helpers-decisions.ts';
 import { knowPeople } from './helpers-routing.ts';
 
-const SALAH_DM = 'D_U_SALAH'; // Salah's DM with the bot
+const ALEX_DM = 'D_U_ALEX'; // Alex's DM with the bot
 const route = (m: Message) => routing.route(m);
 let sent: string[] = [];
 let now = Date.now();
@@ -66,14 +66,14 @@ afterEach(() => {
   setSystemTime();
 });
 
-// Salah messaged the bot in his DM: his task, with its case head in the owner's DM.
+// Alex messaged the bot in his DM: his task, with its case head in the owner's DM.
 async function aCase(): Promise<Task> {
-  const message: Json = { ts: '60.1', user: 'U_SALAH', text: 'I fixed them' };
-  bot.thread(SALAH_DM, '60.1').push(message);
+  const message: Json = { ts: '60.1', user: 'U_ALEX', text: 'I fixed them' };
+  bot.thread(ALEX_DM, '60.1').push(message);
   if (slack) spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(message)]);
-  await tasks.start(SALAH_DM, '60.1', '60.1', 'I fixed them', null, 'U_SALAH');
+  await tasks.start(ALEX_DM, '60.1', '60.1', 'I fixed them', null, 'U_ALEX');
   await settled();
-  return taskAt(SALAH_DM, '60.1');
+  return taskAt(ALEX_DM, '60.1');
 }
 
 function posted(ch: string, thread?: string): Json[] {
@@ -97,7 +97,7 @@ async function ownerSays(t: Task, ts: string, text: string, thread = t.case?.pri
 
 test("a colleague's message opens a case with every state named", async () => {
   const t = await aCase();
-  expect(t.party).toEqual({ kind: 'colleague', user: 'U_SALAH' });
+  expect(t.party).toEqual({ kind: 'colleague', user: 'U_ALEX' });
   const c = t.case;
   expect([c?.head, c?.mode, c?.copy?.ch, c?.private.ch]).toEqual(['own', 'private', 'D_OWNER', 'D_OWNER']);
   expect(machine.split(t)).toBe(true);
@@ -107,7 +107,7 @@ test("a colleague's message opens a case with every state named", async () => {
   const heads = bot.messages.filter((m) => m['thread_ts'] === undefined && m.channel === 'D_OWNER');
   expect(heads).toHaveLength(2);
   const [copy, priv] = heads.map(textOf) as [string, string];
-  expect(copy).toContain('Salah ↔ Leafy');
+  expect(copy).toContain('Alex ↔ Leafy');
   expect(copy).toContain('I fixed them');
   expect(copy).toContain('live copy');
   expect(priv).toContain('You ↔ Leafy'); // the private thread, below it
@@ -117,9 +117,9 @@ test("a colleague's message opens a case with every state named", async () => {
 
 test("the colleague hears only what the agent sends, and its final message is the owner's", async () => {
   const t = await aCase();
-  await agentSends(t, [{ type: 'message', to: 'Salah', text: 'All 16 PRs check out.' }]);
-  await finish(t, 'Told Salah the stack is fine; #6257 still needs a test.');
-  const theirs = textOf(posted(SALAH_DM, '60.1'));
+  await agentSends(t, [{ type: 'message', to: 'Alex', text: 'All 16 PRs check out.' }]);
+  await finish(t, 'Told Alex the stack is fine; #6257 still needs a test.');
+  const theirs = textOf(posted(ALEX_DM, '60.1'));
   expect(theirs).toContain('All 16 PRs');
   expect(theirs).not.toContain('needs a test');
   const copy = inCopy(t);
@@ -150,18 +150,18 @@ test("the colleague hears only what the agent sends, and its final message is th
 
 test('a turn that sent the colleague nothing says so in the case', async () => {
   const t = await aCase();
-  await finish(t, 'Salah wants the logs; asking you first.');
-  expect(textOf(posted(SALAH_DM, '60.1'))).not.toContain('asking you first');
-  expect(inPrivate(t)).toContain('Nothing was sent to Salah this turn');
+  await finish(t, 'Alex wants the logs; asking you first.');
+  expect(textOf(posted(ALEX_DM, '60.1'))).not.toContain('asking you first');
+  expect(inPrivate(t)).toContain('Nothing was sent to Alex this turn');
 });
 
 test("a message for anyone else waits for the owner's preview", async () => {
   const t = await aCase();
   await agentSends(t, [
-    { type: 'message', to: 'Salah', text: 'On it.' },
+    { type: 'message', to: 'Alex', text: 'On it.' },
     { type: 'message', to: '#random', text: 'Release today!' },
   ]);
-  expect(textOf(posted(SALAH_DM, '60.1'))).toContain('On it.');
+  expect(textOf(posted(ALEX_DM, '60.1'))).toContain('On it.');
   const preview = bot.messages.find((m) => m['text'] === 'Post this?');
   expect([preview?.channel, preview?.['thread_ts']]).toEqual(['D_OWNER', t.case?.private.ts]);
   expect(bot.messages.some((m) => m.channel === 'C_RANDOM')).toBe(false);
@@ -174,7 +174,7 @@ test("a message for anyone else waits for the owner's preview", async () => {
 test('the owner talks to the agent privately in the case', async () => {
   const t = await aCase();
   await finish(t, 'Done.');
-  const before = posted(SALAH_DM).length;
+  const before = posted(ALEX_DM).length;
   await ownerSays(t, '90.1', 'is the engine real?');
   expect(sent.at(-1)).toContain('is the engine real?');
   expect(sent.at(-1)).toContain('sees none of this');
@@ -183,15 +183,15 @@ test('the owner talks to the agent privately in the case', async () => {
   expect([last?.kind, last?.private, last?.by]).toEqual(['in', true, OWNER]);
   await finish(t, 'No: the engine repo does not exist.');
   expect(inPrivate(t)).toContain('engine repo');
-  expect(posted(SALAH_DM)).toHaveLength(before); // nothing reached Salah, not even a thinking line
+  expect(posted(ALEX_DM)).toHaveLength(before); // nothing reached Alex, not even a thinking line
 });
 
 test("on the owner's word the agent sends the colleague a message", async () => {
   const t = await aCase();
   const box = await agentSends(t, [
-    { type: 'message', to: 'Salah', text: 'The stack is on hold until the engine is in a repo.' },
+    { type: 'message', to: 'Alex', text: 'The stack is on hold until the engine is in a repo.' },
   ]);
-  expect(textOf(posted(SALAH_DM, '60.1'))).toContain('on hold');
+  expect(textOf(posted(ALEX_DM, '60.1'))).toContain('on hold');
   expect(inCopy(t)).toContain('*Leafy*  ·  ');
   expect(inCopy(t)).toContain('on hold');
   expect(existsSync(join(box, 'send.json'))).toBe(false);
@@ -199,7 +199,7 @@ test("on the owner's word the agent sends the colleague a message", async () => 
     {
       id: '2',
       type: 'message',
-      to: 'Salah',
+      to: 'Alex',
       state: 'sent',
       meaning: 'sent',
       note: '',
@@ -214,15 +214,15 @@ test('a colleague writing while the owner talks waits their turn', async () => {
   await finish(t, 'Done.');
   await ownerSays(t, '91.1', 'hold on');
   const n = sent.length;
-  slack?.noticed(bot.say(SALAH_DM, '60.1', '92.1', 'U_SALAH', 'the staging log is attached now'));
-  await tasks.followUp(t, 'the staging log is attached now', null, '92.1', 'thread', 'U_SALAH');
+  slack?.noticed(bot.say(ALEX_DM, '60.1', '92.1', 'U_ALEX', 'the staging log is attached now'));
+  await tasks.followUp(t, 'the staging log is attached now', null, '92.1', 'thread', 'U_ALEX');
   await settled();
   expect(sent).toHaveLength(n);
   expect(t.queue?.[0]?.text).toBe('the staging log is attached now');
   expect(inCopy(t)).toContain('the staging log is attached now'); // the owner sees it at once
-  await finish(t, 'Holding.'); // the owner's turn ends: Salah's message goes to the agent now, as his turn
+  await finish(t, 'Holding.'); // the owner's turn ends: Alex's message goes to the agent now, as his turn
   expect(sent).toHaveLength(n + 1);
-  expect(sent.at(-1)).toContain('Salah');
+  expect(sent.at(-1)).toContain('Alex');
   expect(sent.at(-1)).toContain('the staging log is attached now');
   expect([t.turn?.by, t.turn?.state]).toEqual(['colleague', 'running']);
 });
@@ -319,7 +319,7 @@ test("the agent's question comes to the owner and their reply answers it", async
   await tasks.tick(t);
   await settled();
   expect(inPrivate(t)).toContain('Merge #6257 too?');
-  expect(textOf(posted(SALAH_DM))).not.toContain('Merge #6257');
+  expect(textOf(posted(ALEX_DM))).not.toContain('Merge #6257');
   expect(t.phase).toBe('waiting_answer');
   spyOn(t3, 'waitingQuestion').mockReturnValue(true);
   const answered: string[] = [];
@@ -344,13 +344,13 @@ test('a colleague talking in a review they asked for opens a shared case', async
     { ...ROUTE },
     { party: machine.partyOf() },
   );
-  t.audit = tasks.audit('U_SALAH', 'in #tech');
+  t.audit = tasks.audit('U_ALEX', 'in #tech');
   machine.beginTurn(t, 'system', 'thread');
   machine.endTurn(t, 'answered');
-  bot.say('C_TECH', '80.1', '81.1', 'U_SALAH', 'why did it fail the migration check?');
-  await tasks.followUp(t, 'why did it fail the migration check?', null, '81.1', 'thread', 'U_SALAH');
+  bot.say('C_TECH', '80.1', '81.1', 'U_ALEX', 'why did it fail the migration check?');
+  await tasks.followUp(t, 'why did it fail the migration check?', null, '81.1', 'thread', 'U_ALEX');
   await settled();
-  expect(t.party).toEqual({ kind: 'colleague', user: 'U_SALAH' });
+  expect(t.party).toEqual({ kind: 'colleague', user: 'U_ALEX' });
   expect(t.case?.mode).toBe('shared');
   expect(inCopy(t)).toContain('migration check');
   await tasks.reply(t, 'The migration drops a column still read by the map.');
@@ -374,7 +374,7 @@ test("the owner's own task keeps no case", async () => {
   t.audit = tasks.audit(OWNER, 'in #tech');
   machine.beginTurn(t, 'owner', 'thread');
   machine.endTurn(t, 'answered');
-  await tasks.followUp(t, 'make it blue too', null, '83.1', 'thread', 'U_SALAH');
+  await tasks.followUp(t, 'make it blue too', null, '83.1', 'thread', 'U_ALEX');
   await settled();
   expect('case' in t && t.case).toBeFalsy();
   expect(t.party?.kind).toBe('owner');
@@ -385,19 +385,19 @@ test("a colleague's side question goes to the agent and never gets the record", 
   const t = await aCase();
   await finish(t, 'Done.');
   const n = sent.length;
-  await tasks.followUp(t, '/btw what is it doing?', null, '94.1', 'thread', 'U_SALAH');
+  await tasks.followUp(t, '/btw what is it doing?', null, '94.1', 'thread', 'U_ALEX');
   await settled();
   expect(sent).toHaveLength(n + 1);
   expect(sent.at(-1)).toContain('what is it doing?');
-  expect(textOf(posted(SALAH_DM))).not.toContain('It is checking the stack.');
+  expect(textOf(posted(ALEX_DM))).not.toContain('It is checking the stack.');
 });
 
 test("a colleague's queued message gets a plain receipt", async () => {
   const t = await aCase();
   spyOn(t3, 'send').mockResolvedValue({ ok: true, delivery: 'queued' });
-  await tasks.followUp(t, 'one more thing: the client is the ministry', null, '96.1', 'thread', 'U_SALAH');
+  await tasks.followUp(t, 'one more thing: the client is the ministry', null, '96.1', 'thread', 'U_ALEX');
   await settled();
-  const theirs = textOf(posted(SALAH_DM));
+  const theirs = textOf(posted(ALEX_DM));
   expect(theirs).toContain("Got it. I'll read this as soon as I finish the step I'm on.");
   expect(theirs).not.toContain('Right now');
   expect(theirs).not.toContain('It is checking the stack.');
@@ -413,7 +413,7 @@ test("the owner's side questions are answered on the side and start no turn", as
   expect(t.turn).toEqual(turn as typeof t.turn);
   expect(ledger.items(t).at(-1)?.to).toBe('owner');
   expect(inPrivate(t)).toContain('It is checking the stack.');
-  expect(textOf(posted(SALAH_DM))).not.toContain('It is checking the stack.');
+  expect(textOf(posted(ALEX_DM))).not.toContain('It is checking the stack.');
 });
 
 test('moves the state machine does not allow are bugs, not states', async () => {
@@ -472,7 +472,7 @@ test.each([
   ['card', null],
   ['errand', { ch: 'D_OWNER', ts: '0.9' }],
 ] as const)('a case has a copy exactly when it is not an errand: %s', (head, copy) => {
-  const t = newTask('D_X', '1.1', 'T', 'x', 'x-box', '1.1', null, { ...ROUTE }, { party: machine.partyOf('U_SALAH') });
+  const t = newTask('D_X', '1.1', 'T', 'x', 'x-box', '1.1', null, { ...ROUTE }, { party: machine.partyOf('U_ALEX') });
   expect(() => {
     machine.openCase(t, head, { ch: 'D_OWNER', ts: '1.0' }, copy);
   }).toThrow('copy thread');
@@ -508,18 +508,18 @@ test("a case opened with one thread takes the owner's words there, as before", a
   expect(inPrivate(t)).not.toContain('moved to');
 });
 
-// Each message is answered where it was written: the owner's word in Salah's thread is answered there, not in the
+// Each message is answered where it was written: the owner's word in Alex's thread is answered there, not in the
 // owner's DM, and is in the case like everyone's.
 test("the owner asking in the colleague's thread is answered in that thread", async () => {
   const t = await aCase();
   await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
   await settled();
   expect([t.turn?.by, t.turn?.place, machine.finalGoesTo(t)]).toEqual(['owner', 'thread', 'thread']);
-  expect(sent.at(-1)).toContain('your final message is posted there, so Salah reads it');
+  expect(sent.at(-1)).toContain('your final message is posted there, so Alex reads it');
   bot.messages.length = 0;
   await tasks.followUp(t, '<@BCOMPANION> updates?', null, '60.4', 'thread');
   await settled();
-  const side = posted(SALAH_DM, '60.1').filter((m) => textOf(m).includes('It is checking the stack.'));
+  const side = posted(ALEX_DM, '60.1').filter((m) => textOf(m).includes('It is checking the stack.'));
   expect(side.length).toBeGreaterThan(0);
   expect(textOf(side)).toContain('Side answer');
   expect(posted('D_OWNER').some((m) => textOf(m).includes('Side answer'))).toBe(false);
@@ -536,17 +536,17 @@ test('the owner asking privately is answered privately', async () => {
   expect(posted('D_OWNER', t.case?.private.ts ?? '').some((m) => textOf(m).includes('It is checking the stack.'))).toBe(
     true,
   );
-  expect(posted(SALAH_DM).some((m) => textOf(m).includes('It is checking the stack.'))).toBe(false);
+  expect(posted(ALEX_DM).some((m) => textOf(m).includes('It is checking the stack.'))).toBe(false);
 });
 
 test('the thinking line is edited where it was posted and follows the turn', async () => {
   const t = await aCase();
-  expect(t.line?.ch).toBe(SALAH_DM);
+  expect(t.line?.ch).toBe(ALEX_DM);
   const old = t.line?.ts;
   await tasks.followUp(t, 'look at the logs first', null, '61.6', 'case'); // the owner, privately, mid-turn
   await settled();
   expect(t.line?.ch).toBe('D_OWNER');
-  expect(bot.updates.some((u) => u.channel === SALAH_DM && u['ts'] === old)).toBe(true);
+  expect(bot.updates.some((u) => u.channel === ALEX_DM && u['ts'] === old)).toBe(true);
   bot.updates.length = 0;
   spyOn(t3, 'snapshot').mockReturnValue(snapshot('running', 'Reading the logs', { running: true }));
   wait(60); // past STATUS_EVERY (Python's test set it to 0)
@@ -558,14 +558,14 @@ test('the thinking line is edited where it was posted and follows the turn', asy
 
 test('an edit that adds the tag is a message to the companion', async () => {
   await aCase();
-  setSettings({ access: ['U_SALAH'] });
+  setSettings({ access: ['U_ALEX'] });
   const calls: [string, string | null][] = [];
   spyOn(tasks, 'followUp').mockImplementation((_task, _text, _files, ts, _place, by) => {
     calls.push([ts, by ?? null]);
     return Promise.resolve();
   });
-  const msg = { ts: '60.7', thread_ts: '60.1', user: 'U_SALAH' };
-  const edit = { channel: SALAH_DM, subtype: 'message_changed', channel_type: 'im' };
+  const msg = { ts: '60.7', thread_ts: '60.1', user: 'U_ALEX' };
+  const edit = { channel: ALEX_DM, subtype: 'message_changed', channel_type: 'im' };
   await receive(route, {
     ...edit,
     message: { ...msg, text: 'updates? (typo fixed)' },
@@ -579,24 +579,24 @@ test('an edit that adds the tag is a message to the companion', async () => {
   };
   await receive(route, tagged);
   await receive(route, { ...tagged }); // Slack may send it twice
-  expect(calls).toEqual([['60.7', 'U_SALAH']]);
+  expect(calls).toEqual([['60.7', 'U_ALEX']]);
 });
 
 // Ali's case from #engineering-core: the thread so far, his ask in a message of its own, then "@leafy" alone.
 test('a case in a thread syncs the whole thread, and an ask written before the tag', async () => {
-  setSettings({ access: ['U_SALAH'] });
+  setSettings({ access: ['U_ALEX'] });
   const thread: Json[] = [
     { ts: '70.1', user: 'U_ALI', text: 'Vercel Board looks neat' },
-    { ts: '70.2', user: 'U_SALAH', text: 'compare it with the rust one' },
-    { ts: '70.3', user: 'U_SALAH', text: 'its readme is too long, please read it all' },
-    { ts: '70.4', user: 'U_SALAH', text: '<@BCOMPANION>' },
+    { ts: '70.2', user: 'U_ALEX', text: 'compare it with the rust one' },
+    { ts: '70.3', user: 'U_ALEX', text: 'its readme is too long, please read it all' },
+    { ts: '70.4', user: 'U_ALEX', text: '<@BCOMPANION>' },
   ];
   if (slack) {
     const s = slack;
     spyOn(s, 'threadMessages').mockImplementation(() => Promise.resolve(thread.map((m) => s.threadMessage(m))));
   }
   bot.thread('C_TECH', '70.1').push(...thread.map((m) => ({ ...m })));
-  await tasks.start('C_TECH', '70.1', '70.4', '<@BCOMPANION>', null, 'U_SALAH');
+  await tasks.start('C_TECH', '70.1', '70.4', '<@BCOMPANION>', null, 'U_ALEX');
   await settled();
   const t = taskAt('C_TECH', '70.1');
   const said = () =>
@@ -606,7 +606,7 @@ test('a case in a thread syncs the whole thread, and an ask written before the t
       .map((i) => [i.label, i.text]);
   expect(said()).toEqual([
     ['Ali', 'Vercel Board looks neat'],
-    ['Salah', 'compare it with the rust one\nits readme is too long, please read it all'],
+    ['Alex', 'compare it with the rust one\nits readme is too long, please read it all'],
   ]);
   expect(t.title.startsWith('compare it with the rust one')).toBe(true);
   let copy = inCopy(t);
@@ -615,12 +615,12 @@ test('a case in a thread syncs the whole thread, and an ask written before the t
 
   bot.messages.length = 0;
   await receive(route, bot.say('C_TECH', '70.1', '70.6', 'U_ALI', 'nice'));
-  const later = bot.say('C_TECH', '70.1', '70.7', 'U_SALAH', '<@BCOMPANION>');
+  const later = bot.say('C_TECH', '70.1', '70.7', 'U_ALEX', '<@BCOMPANION>');
   await receive(route, later, true);
   await receive(route, { ...later }, true); // Slack sends a tag as app_mention and as message
   expect(said().slice(2)).toEqual([
     ['Ali', 'nice'],
-    ['Salah', '@BCOMPANION'],
+    ['Alex', '@BCOMPANION'],
   ]);
   copy = inCopy(t);
   expect(copy).toContain('nice');

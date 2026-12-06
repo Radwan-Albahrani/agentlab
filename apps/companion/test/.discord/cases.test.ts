@@ -28,7 +28,7 @@ import * as t3 from '../../src/t3.ts';
 import { BOT_ID, FRIEND, apiError } from '@agentlab/chat-adapters/discord/fake';
 
 const BOT = `<@${BOT_ID}>`;
-const SALAH = `discord:${FRIEND.id}`;
+const ALEX = `discord:${FRIEND.id}`;
 const raw = (id: string): string => id.replace(/^discord:/, '');
 
 let t3log: ReturnType<typeof agent>;
@@ -36,7 +36,7 @@ let t3log: ReturnType<typeof agent>;
 beforeEach(async () => {
   await fresh();
   t3log = agent();
-  setSettings({ mode: 'tag', access: [SALAH] });
+  setSettings({ mode: 'tag', access: [ALEX] });
   spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'It is checking.', error: '' });
 });
 afterEach(() => {
@@ -77,21 +77,21 @@ function copyState(task: Task, mid: string): string | undefined {
 test("a colleague writing privately opens a case of two chains in the owner's DM", async () => {
   const mid = await say('Hi, how many trees offset 1 MW?', { channel: dmOf(FRIEND), by: FRIEND });
   const task = onlyTask();
-  expect(machine.party(task)).toEqual({ kind: 'colleague', user: SALAH });
+  expect(machine.party(task)).toEqual({ kind: 'colleague', user: ALEX });
   expect([task.thread_ts, task.channel]).toEqual([mid, dmOf(FRIEND)]);
   // the owner's DM gets the case's two chains: the copy and the private one, each rooted at its head message
   const c = task.case;
   expect([c?.copy?.ch, c?.private.ch]).toEqual([OWNER === ownerDm() ? OWNER : ownerDm(), ownerDm()]);
   const heads = sent(raw(ownerDm())).map(([, b]) => body(b));
-  expect(heads.some((h) => h.includes('📋') && h.includes('Salah'))).toBe(true);
-  expect(heads.some((h) => h.includes('🔒') && h.includes('Salah'))).toBe(true);
+  expect(heads.some((h) => h.includes('📋') && h.includes('Alex'))).toBe(true);
+  expect(heads.some((h) => h.includes('🔒') && h.includes('Alex'))).toBe(true);
   expect(machine.split(task)).toBe(true);
   expect(t3log.started[0]?.[2]).toContain('trees offset');
   // the copy: the colleague's message as it was, who wrote it and where
   const lines = copies(task).filter((b) => b.includes('trees offset'));
   expect(lines).toHaveLength(1);
   expect(lines[0]).toStartWith(
-    `**Salah**  ·  [DM with ${NAME}](https://discord.com/channels/@me/${raw(dmOf(FRIEND))}/${mid})`,
+    `**Alex**  ·  [DM with ${NAME}](https://discord.com/channels/@me/${raw(dmOf(FRIEND))}/${mid})`,
   ); // Discord can link a DM
   expect(lines[0]).toContain('> Hi, how many trees offset 1 MW?');
   expect(copyState(task, mid)).toBe('copied');
@@ -179,7 +179,7 @@ test('a colleague tagging the bot in a server channel is a case with a real thre
   expect(task.case?.copy?.ch).toBe(ownerDm()); // the owner's two chains are in their own DM
   const lines = copies(task).filter((b) => b.includes('build status'));
   expect(lines).toHaveLength(1);
-  expect(lines[0]?.startsWith('**Salah**')).toBe(true);
+  expect(lines[0]?.startsWith('**Alex**')).toBe(true);
   expect(lines[0]).toContain('general'); // where: the channel's name
   // their follow-up in the thread reaches the copy
   await say(`${BOT} and the deploy?`, { channel: mid, by: FRIEND });

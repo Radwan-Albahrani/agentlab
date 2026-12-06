@@ -1,6 +1,6 @@
 // A board's (or a project's) repository setting as an agent's workspace has it. The setting names a repository by its
-// workspace folder (netzero-platform), its path there (/workspace/netzero-platform), its GitHub owner/name
-// (netzerosa/platform) or GitHub URL, which is matched against each folder's origin remote.
+// workspace folder (acme-app), its path there (/workspace/acme-app), its GitHub owner/name
+// (example/app) or GitHub URL, which is matched against each folder's origin remote.
 
 export interface WorkspaceRepo {
   folder: string;

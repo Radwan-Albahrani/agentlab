@@ -193,7 +193,7 @@ test('each disk says its filesystem, and when it became btrfs', () => {
 test('disk images say their real size and whether an agent uses them', () => {
   const { host, cfg } = fakeHost();
   mkdirSync(host.paths.disks, { recursive: true });
-  for (const name of ['sara-example-com', 'albaraa-netzero-sa']) {
+  for (const name of ['sara-example-com', 'alex-example-org']) {
     const fd = openSync(join(host.paths.disks, `${name}.img`), 'w');
     ftruncateSync(fd, 10 * 2 ** 30); // sparse
     closeSync(fd);
@@ -202,9 +202,9 @@ test('disk images say their real size and whether an agent uses them', () => {
   if (!base) throw new Error('no agent');
   const agents = [{ ...base, id: 'sara', path: '/p/s/sara', storage_unit: '/p/sara-example-com' }];
   const got = new Map(storage.images(host.paths.disks, agents, true, '').map((i) => [i.person, i]));
-  expect([got.get('sara-example-com')?.used, got.get('albaraa-netzero-sa')?.used]).toEqual([true, false]);
-  expect(got.get('albaraa-netzero-sa')?.size).toBe(10 * 2 ** 30);
-  expect(got.get('albaraa-netzero-sa')?.real ?? 0).toBeLessThan(2 ** 20); // what it takes on the host, not what ls shows
+  expect([got.get('sara-example-com')?.used, got.get('alex-example-org')?.used]).toEqual([true, false]);
+  expect(got.get('alex-example-org')?.size).toBe(10 * 2 ** 30);
+  expect(got.get('alex-example-org')?.real ?? 0).toBeLessThan(2 ** 20); // what it takes on the host, not what ls shows
   const pooled = storage.images(host.paths.disks, agents, false, join(host.paths.disks, 'sara-example-com.img'));
   expect(pooled.map((i) => i.used)).toEqual([false, true]); // shared storage: only the pool image is in use
 });

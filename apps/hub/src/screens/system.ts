@@ -383,7 +383,7 @@ function cleanupRun(v: View, r: CleanupRun): Json {
   };
 }
 
-// The step a cleanup's job last reported ({step: "Checking netzero's processes…"}).
+// The step a cleanup's job last reported ({step: "Checking demo's processes…"}).
 function stepOf(progress: JobView['progress']): string | null {
   const step = progress && typeof progress === 'object' ? progress['step'] : undefined;
   return typeof step === 'string' && step ? step : null;

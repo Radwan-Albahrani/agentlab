@@ -158,7 +158,7 @@ const ALI = user('1100000000000000004', 'Ali');
 
 test('the author is told in a dm only when Discord opens one', async () => {
   await say('hi', { channel: SERVER, by: ALI }); // known, but never wrote to the bot
-  setSettings({ github_people: [{ github: 'Sam-Albahrani', slack: `discord:${ALI.id}` }] });
+  setSettings({ github_people: [{ github: 'Sam-Example', slack: `discord:${ALI.id}` }] });
   await say(`${BOT} ${LINK}`);
   await q.poll();
   const task = onlyTask();

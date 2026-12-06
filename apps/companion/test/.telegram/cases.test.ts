@@ -28,7 +28,7 @@ import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import { apiError, edited, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
-const SALAH = user(3003, 'Salah');
+const ALEX = user(3003, 'Alex');
 const BOT = '@companion_bot';
 
 let t3log: ReturnType<typeof agent>;
@@ -80,15 +80,15 @@ function copyState(task: Task, mid: string): string | undefined {
 }
 
 test("a colleague writing privately opens a case of two topics in the owner's chat", async () => {
-  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: SALAH, mid: 60 });
+  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();
   expect(machine.party(task)).toEqual({ kind: 'colleague', user: '3003' });
   // their own chat gets the task's topic, the owner's chat the case's two: the copy and the private one
   const made = topics();
   const [theirs, mineCopy, minePrivate] = [got(made[0]), got(made[1]), got(made[2])];
   expect(theirs[0]).toBe(3003);
-  expect(mineCopy.slice(0, 2)).toEqual([1001, '📋 Salah']);
-  expect(minePrivate.slice(0, 2)).toEqual([1001, '🔒 Salah']);
+  expect(mineCopy.slice(0, 2)).toEqual([1001, '📋 Alex']);
+  expect(minePrivate.slice(0, 2)).toEqual([1001, '🔒 Alex']);
   expect([task.thread_ts, task.channel]).toEqual([String(theirs[2]), '3003']);
   const c = task.case;
   expect([c?.copy?.ch, c?.copy?.ts]).toEqual([OWNER, String(mineCopy[2])]);
@@ -98,26 +98,26 @@ test("a colleague writing privately opens a case of two topics in the owner's ch
   // the copy topic: its head, then the colleague's message as it was, who wrote it and where
   const lines = copies(task).filter((b) => b.includes('trees offset'));
   expect(lines).toHaveLength(1);
-  expect(lines[0]?.startsWith(`**Salah**  ·  DM with ${NAME}`)).toBe(true);
+  expect(lines[0]?.startsWith(`**Alex**  ·  DM with ${NAME}`)).toBe(true);
   expect(lines[0]).toContain('> Hi, how many trees offset 1 MW?');
   expect(copyState(task, '60')).toBe('copied');
 });
 
 test('what is said in the thread afterwards is copied in order and edits follow', async () => {
-  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: SALAH, mid: 60 });
+  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();
   const topic = Number(task.thread_ts);
   api.calls.length = 0;
-  await feed(message('and per year?', { chat: priv(3003), frm: SALAH, mid: 61, message_thread_id: topic }));
+  await feed(message('and per year?', { chat: priv(3003), frm: ALEX, mid: 61, message_thread_id: topic }));
   await agentSends(task, [{ type: 'message', to: 'colleague', text: 'About 3,000 trees a year.' }]);
   const seen = copies(task);
   expect(seen.map((b) => ['per year', '3,000'].find((w) => b.includes(w)))).toEqual(['per year', '3,000']);
-  expect(seen[0]).toStartWith('**Salah**');
+  expect(seen[0]).toStartWith('**Alex**');
   expect(seen[1]).toStartWith(`**${NAME}**`);
   expect(new Set(Object.values(task.mirror?.copies ?? {}).map((c) => c.state))).toEqual(new Set(['copied'])); // its own lines too
   // the colleague edits their message: its copy is changed in place and marked edited
   api.calls.length = 0;
-  await feed(edited(61, 'and per month?', { chat: priv(3003), frm: SALAH, message_thread_id: topic }));
+  await feed(edited(61, 'and per month?', { chat: priv(3003), frm: ALEX, message_thread_id: topic }));
   await settled(task);
   const edits = api.of('editMessageText').filter((p) => body(p).includes('per month'));
   expect(edits).toHaveLength(1);
@@ -132,13 +132,13 @@ test('what is said in the thread afterwards is copied in order and edits follow'
 });
 
 test('a copy Telegram says is gone is posted again once', async () => {
-  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: SALAH, mid: 60 });
+  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();
   const topic = Number(task.thread_ts);
-  await feed(message('and per year?', { chat: priv(3003), frm: SALAH, mid: 61, message_thread_id: topic }));
+  await feed(message('and per year?', { chat: priv(3003), frm: ALEX, mid: 61, message_thread_id: topic }));
   api.calls.length = 0;
   api.fail['editMessageText'] = [apiError(400, 'Bad Request: message to edit not found')];
-  await feed(edited(61, 'and per month?', { chat: priv(3003), frm: SALAH, message_thread_id: topic }));
+  await feed(edited(61, 'and per month?', { chat: priv(3003), frm: ALEX, message_thread_id: topic }));
   await settled(task);
   expect(copies(task).filter((b) => b.includes('per month'))).toHaveLength(1); // posted again, as the copy was gone
   expect(copyState(task, '61')).toBe('edited');
@@ -147,7 +147,7 @@ test('a copy Telegram says is gone is posted again once', async () => {
 });
 
 test('the owner talking in the private topic is not sent to the colleague', async () => {
-  await say('Please summarise the invoices', { chat: priv(3003), frm: SALAH, mid: 60 });
+  await say('Please summarise the invoices', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();
   const privateTopic = Number(task.case?.private.ts);
   machine.endTurn(task, 'answered'); // while a turn runs, the owner's words queue
@@ -162,29 +162,29 @@ test('the owner talking in the private topic is not sent to the colleague', asyn
 
 test('a colleague tagging the bot in a group is a case with a reply chain in the group', async () => {
   await joinGroup(GROUP);
-  const mid = await say(`${BOT} what is the build status?`, { chat: GROUP, frm: SALAH, mid: 700 });
+  const mid = await say(`${BOT} what is the build status?`, { chat: GROUP, frm: ALEX, mid: 700 });
   const task = onlyTask();
   expect([task.channel, task.thread_ts]).toEqual([String(GROUP['id']), String(mid)]);
   // the colleague's side is a reply chain in the group; the owner's two topics are in their own chat
   expect(topics().map((t) => t.slice(0, 2))).toEqual([
-    [1001, '📋 Salah'],
-    [1001, '🔒 Salah'],
+    [1001, '📋 Alex'],
+    [1001, '🔒 Alex'],
   ]);
   expect(task.case?.copy?.ch).toBe(OWNER);
   const lines = copies(task).filter((b) => b.includes('build status'));
   expect(lines).toHaveLength(1);
-  expect(lines[0]?.startsWith('**Salah**')).toBe(true);
+  expect(lines[0]?.startsWith('**Alex**')).toBe(true);
   expect(lines[0]).toContain('Team'); // where: the group's name
   // their follow-up in the chain reaches the copy
   api.calls.length = 0;
   await feed(
-    message(`${BOT} and the deploy?`, { chat: GROUP, frm: SALAH, mid: 701, reply_to_message: { message_id: mid } }),
+    message(`${BOT} and the deploy?`, { chat: GROUP, frm: ALEX, mid: 701, reply_to_message: { message_id: mid } }),
   );
   expect(copies(task).some((b) => b.includes('and the deploy?'))).toBe(true);
 });
 
 test('the copy of a thread the bot cannot read back is skipped, not deleted', async () => {
-  await say('Hi there', { chat: priv(3003), frm: SALAH, mid: 60 });
+  await say('Hi there', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();
   tg.logs.clear(); // the log lost the thread: nothing to compare with, so no copy is called deleted
   await mirror.sync(task);
@@ -193,7 +193,7 @@ test('the copy of a thread the bot cannot read back is skipped, not deleted', as
 
 test("a busy group does not push a live case's root out of the log nor make its copy deleted", async () => {
   await joinGroup(GROUP);
-  const mid = await say(`${BOT} what is the build status?`, { chat: GROUP, frm: SALAH, mid: 700 });
+  const mid = await say(`${BOT} what is the build status?`, { chat: GROUP, frm: ALEX, mid: 700 });
   const task = onlyTask();
   const omar = user(4004, 'Omar');
   for (let i = 0; i < LIMITS.logPerThread + 50; i++) {
@@ -207,7 +207,7 @@ test("a busy group does not push a live case's root out of the log nor make its 
 });
 
 test('the head of a case topic is edited where it was posted', async () => {
-  await say('Hi there', { chat: priv(3003), frm: SALAH, mid: 60 });
+  await say('Hi there', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();
   const c = task.case;
   if (!c?.private || !c.copy) throw new Error('no case topics');

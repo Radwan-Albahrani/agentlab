@@ -22,7 +22,7 @@ import { state } from '../../src/state.ts';
 import { BOT_ID, FRIEND, GENERAL, STRANGER } from '@agentlab/chat-adapters/discord/fake';
 
 const BOT = `<@${BOT_ID}>`;
-const SALAH = `discord:${FRIEND.id}`;
+const ALEX = `discord:${FRIEND.id}`;
 const raw = (id: string): string => id.replace(/^discord:/, '');
 const got: Message[] = []; // every message the transport hands on, for the test of its shape
 dc.onMessage((m) => {
@@ -58,13 +58,13 @@ function labels(channel: string, id: string): string[] {
 test('a tagged ask in the channel comes to the owner as a card with approve and decline', async () => {
   const mid = await say(`${BOT} please make the logo bigger`, { channel: SERVER, by: FRIEND });
   const ask = onlyAsk();
-  expect([ask.ch, ask.ts, ask.user, ask.status]).toEqual([SERVER, mid, SALAH, 'pending']);
+  expect([ask.ch, ask.ts, ask.user, ask.status]).toEqual([SERVER, mid, ALEX, 'pending']);
   // the card is a message in the owner's DM (a reply chain of its own); its buttons are on its head message
   expect(ask.card).toBeTruthy();
   const dm = raw(ownerDm());
   const card = api.in(dm).find((m) => m['id'] === ask.card);
   expect(labels(dm, String(ask.card))).toEqual(['Approve', 'Decline']);
-  expect(String(card?.['content'])).toContain('Salah');
+  expect(String(card?.['content'])).toContain('Alex');
   expect(String(card?.['content'])).toContain('logo bigger');
   expect(String(card?.['content'])).toContain(`<#${GENERAL}>`);
   expect(api.of('POST', /threads$/)).toEqual([]); // nothing but the ask itself: the colleague is not given a thread yet
@@ -85,7 +85,7 @@ test('approving runs it as their task in the channel and the card shows it', asy
   const tasks = Object.values(state.tasks);
   expect(tasks.length).toBe(1);
   expect([tasks[0]?.channel, tasks[0]?.thread_ts]).toEqual([SERVER, mid]);
-  expect(tasks[0]?.party).toEqual({ kind: 'colleague', user: SALAH });
+  expect(tasks[0]?.party).toEqual({ kind: 'colleague', user: ALEX });
   expect(t3.started[0]?.[2]).toContain('logo bigger');
   expect(sent(GENERAL).some(([, b]) => body(b).includes('approved this'))).toBe(true);
   expect(body(api.of('PATCH').find(([, r]) => r.includes(raw(ownerDm())))?.[2])).toContain('Approved');
@@ -141,7 +141,7 @@ test('the message object a channel ask arrives as', async () => {
   expect([m?.channel, m?.thread, m?.user, m?.text, m?.mentioned, m?.dm]).toEqual([
     SERVER,
     null,
-    SALAH,
+    ALEX,
     'hello',
     true,
     false,

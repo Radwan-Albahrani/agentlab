@@ -178,7 +178,7 @@ export function ThreadRow({
 /** Who wrote it, in a row's head. */
 export const ThreadName = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.name)}>{children}</span>;
 
-/** A quiet part of a row's head: "→ Reem", "edited". */
+/** A quiet part of a row's head: "→ Riley", "edited". */
 export const ThreadDim = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.dim)}>{children}</span>;
 
 /** A small mark beside a name: APP on a bot, "side answer", "question". */

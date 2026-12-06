@@ -31,7 +31,7 @@ beforeEach(() => {
   cfg = resolve(undefined, { storage__mode: 'per-person', storage__person_size: '60g' });
   cfg.data = tmp;
   mkdirSync(`${tmp}/disks`);
-  for (const name of ['sara-example-com', 'albaraa-netzero-sa']) {
+  for (const name of ['sara-example-com', 'alex-example-org']) {
     const fd = openSync(`${tmp}/disks/${name}.img`, 'w');
     ftruncateSync(fd, 60 * 2 ** 30); // sparse: 60 GiB to `ls`
     writeSync(fd, Buffer.alloc(2 ** 20, 'x'), 0, 2 ** 20, 0); // 1 MiB really written
@@ -57,7 +57,7 @@ interface Remove {
 }
 
 async function remove(
-  name = 'albaraa-netzero-sa',
+  name = 'alex-example-org',
   { mounted = false, attached = null, busy = '', yes = false, dry = false, archive = null }: Remove = {},
 ): Promise<string[]> {
   const calls: string[] = [];
@@ -94,10 +94,10 @@ describe('UnusedDisks', () => {
   test('each image says its real size and who uses it', () => {
     const rows = Object.fromEntries(diskimages.listing(cfg).map((i) => [i.person, i]));
     expect(rows['sara-example-com']?.agents).toEqual(['sara']);
-    expect(rows['albaraa-netzero-sa']?.agents).toEqual([]); // nobody's: their last agent was removed
-    expect(rows['albaraa-netzero-sa']?.size).toBe(60 * 2 ** 30);
-    expect(rows['albaraa-netzero-sa']?.real ?? Infinity).toBeLessThan(2 * 2 ** 20); // what it takes, not what `ls` says
-    expect(diskimages.orphans(cfg).map((i) => i.person)).toEqual(['albaraa-netzero-sa']);
+    expect(rows['alex-example-org']?.agents).toEqual([]); // nobody's: their last agent was removed
+    expect(rows['alex-example-org']?.size).toBe(60 * 2 ** 30);
+    expect(rows['alex-example-org']?.real ?? Infinity).toBeLessThan(2 * 2 ** 20); // what it takes, not what `ls` says
+    expect(diskimages.orphans(cfg).map((i) => i.person)).toEqual(['alex-example-org']);
     const checks = new Checks();
     spyOn(util, 'isMount').mockReturnValue(true);
     doctor.storage(cfg, checks);
@@ -105,23 +105,23 @@ describe('UnusedDisks', () => {
     expect(unused.length).toBe(1);
     expect(unused[0]?.severity).toBe('warning');
     expect(unused[0]?.message).toContain('not used by any agent');
-    expect(unused[0]?.fix).toContain('sudo agentctl disk remove albaraa-netzero-sa');
+    expect(unused[0]?.fix).toContain('sudo agentctl disk remove alex-example-org');
     expect(unused[0]?.fix).toContain('agentlab never deletes a disk itself');
   });
 
   test('an unused disk is deleted only when asked, and free', async () => {
-    const img = `${tmp}/disks/albaraa-netzero-sa.img`;
+    const img = `${tmp}/disks/alex-example-org.img`;
     await remove(undefined, { dry: true });
     expect(remove()).rejects.toBeInstanceOf(Needs); // no --yes
     expect(existsSync(img)).toBe(true);
     expect(remove(undefined, { mounted: true, busy: '4242', yes: true })).rejects.toThrow(/in use .pids 4242./);
     expect(remove(undefined, { attached: '/dev/loop7', yes: true })).rejects.toThrow(/still attached to a loop device/);
     expect(existsSync(img)).toBe(true); // refused: nothing touched
-    expect(feed().at(-1)).toEqual(['albaraa-netzero-sa disk not removed', false]);
+    expect(feed().at(-1)).toEqual(['alex-example-org disk not removed', false]);
     const calls = await remove(undefined, { mounted: true, yes: true }); // left mounted by its last agent, nothing open on it
-    expect(calls).toContain(`unmount ${tmp}/people/albaraa-netzero-sa`);
+    expect(calls).toContain(`unmount ${tmp}/people/alex-example-org`);
     expect(existsSync(img)).toBe(false);
-    expect(feed().at(-1)).toEqual(['albaraa-netzero-sa disk deleted', true]);
+    expect(feed().at(-1)).toEqual(['alex-example-org disk deleted', true]);
   });
 
   test('a disk in use is never removed', () => {
@@ -134,8 +134,8 @@ describe('UnusedDisks', () => {
     await remove(undefined, { yes: true, archive: `${tmp}/archive` });
     const kept = readdirSync(`${tmp}/archive`);
     expect(kept.length).toBe(1);
-    expect(kept[0]).toMatch(/^albaraa-netzero-sa-\d{8}-\d{6}\.img$/);
-    expect(existsSync(`${tmp}/disks/albaraa-netzero-sa.img`)).toBe(false);
+    expect(kept[0]).toMatch(/^alex-example-org-\d{8}-\d{6}\.img$/);
+    expect(existsSync(`${tmp}/disks/alex-example-org.img`)).toBe(false);
   });
 
   test("removing a person's last agent says their disk stays, and how to remove it", () => {

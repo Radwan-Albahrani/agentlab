@@ -206,9 +206,9 @@ test('a button poll in a channel counts votes and closes', async () => {
   const edit = api.of('PATCH').at(-1);
   expect(edit?.[1]).toBe(`/channels/${OTHER}/messages/${poll.ts}`);
   const text = body(edit?.[2]);
-  for (const w of ['Thai', '1 vote', 'Mallory', 'Salah']) expect(text).toContain(w);
+  for (const w of ['Thai', '1 vote', 'Mallory', 'Alex']) expect(text).toContain(w);
   expect(buttons(OTHER, poll.ts)).toHaveLength(3); // still open: buttons stay
-  expect(polls.counts(poll)).toEqual([1, 1, 0]); // single choice: Salah's second tap moved the vote
+  expect(polls.counts(poll)).toEqual([1, 1, 0]); // single choice: Alex's second tap moved the vote
   // only the owner closes it, from the button in the thread
   api.calls.length = 0;
   await press(`poll_close|${poll.id}`, dm, closeId, STRANGER);

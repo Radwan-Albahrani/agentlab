@@ -235,10 +235,10 @@ test('a person with access can start a task, in a DM and in a server', async () 
   const [k, task] = onlyTask();
   expect(task.party).toEqual({ kind: 'colleague', user: FRIEND_Q });
   expect(k).toBe(`${SERVER}:${mid}`);
-  expect(t3log.started[0]?.[2]).toContain('Salah');
+  expect(t3log.started[0]?.[2]).toContain('Alex');
   // their follow-up in the thread reaches the same chat, labelled with who wrote it
   await say(`${BOT} and closed ones?`, { channel: mid, by: FRIEND });
-  expect(t3log.sent[0]?.[1].startsWith('Salah: and closed ones?')).toBe(true);
+  expect(t3log.sent[0]?.[1].startsWith('Alex: and closed ones?')).toBe(true);
   // privately they get a task of their own
   await say('what about merged ones?', { channel: dmOf(FRIEND), by: FRIEND });
   expect(Object.keys(state.tasks)).toHaveLength(2);

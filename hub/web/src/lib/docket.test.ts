@@ -45,8 +45,8 @@ import {
   stepOf,
 } from './docket';
 
-const ME = { email: 'radwan@example.com', agents: ['admin'] };
-const radwan = { kind: 'person' as const, email: ME.email };
+const ME = { email: 'casey@example.com', agents: ['admin'] };
+const casey = { kind: 'person' as const, email: ME.email };
 const sam = { kind: 'person' as const, email: 'sam@example.com' };
 
 const card = (over: Partial<DocketCard>): DocketCard => ({
@@ -76,7 +76,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   links: 0,
   linearAssignee: null,
   mine: false,
-  creator: radwan,
+  creator: casey,
   stage: null,
   halt: null,
   ask: null,
@@ -210,7 +210,7 @@ describe('docket', () => {
   it('groups the list by status (open ones always, closed when they hold some), priority, assignee or label', () => {
     const board = [
       card({ id: 'u', priority: 1, position: 2, labels: ['ui', 'api'], assignee: sam, assigneeName: 'Sam' }),
-      card({ id: 'n', priority: 0, position: 1, updated: 9, assignee: radwan, assigneeName: 'Radwan' }),
+      card({ id: 'n', priority: 0, position: 1, updated: 9, assignee: casey, assigneeName: 'Casey' }),
       card({ id: 'y', status: 'working', priority: 3, labels: ['api'] }),
       card({ id: 'd', status: 'done', due: '2026-12-01' }),
     ];
@@ -291,7 +291,7 @@ describe('docket', () => {
     expect(mentionQuery('@', 1)).toEqual({ start: 0, query: '' });
     expect(mentionQuery('mail a@b', 8)).toBeNull(); // an address, not a mention
     expect(mentionQuery('hey @qa now', 11)).toBeNull();
-    const me = { email: ME.email, name: 'Radwan', handle: 'radwan' };
+    const me = { email: ME.email, name: 'Casey', handle: 'casey' };
     const list = mentionables({
       members: [
         { ...me, role: 'owner' },
@@ -301,7 +301,7 @@ describe('docket', () => {
       companions: [{ agent: 'admin', handle: 'qa', name: 'QA', tools: [], bot: '' }],
       me: { ...me, agents: ['admin'] },
     });
-    expect(list.map((m) => m.handle)).toEqual(['radwan', 'sam', 'maya', 'qa', 'admin']);
+    expect(list.map((m) => m.handle)).toEqual(['casey', 'sam', 'maya', 'qa', 'admin']);
     expect(matchMentions(list, 'q').map((m) => m.handle)).toEqual(['qa', 'maya']); // a handle first, then a name's word
     expect(matchMentions(list, 'lee').map((m) => m.handle)).toEqual(['sam']);
     expect(matchMentions(list, '')).toHaveLength(5);
@@ -327,7 +327,7 @@ describe('docket', () => {
   it('says each history line as a sentence, and leaves comments and reorders to the timeline', () => {
     const issue = (id: string) => (id === 'c2' ? 'ADM-2' : id);
     const line = (kind: string, over: Partial<{ by: string; from: string; to: string; detail: string }> = {}) =>
-      historyLine({ at: 0, kind, by: 'Radwan', from: '', to: '', detail: '', ...over }, issue, 'Radwan')?.text;
+      historyLine({ at: 0, kind, by: 'Casey', from: '', to: '', detail: '', ...over }, issue, 'Casey')?.text;
     expect(line('moved', { from: 'Ready', to: 'Working' })).toBe('You moved it from Ready to Working');
     expect(line('moved', { by: 'Sam', from: 'Ready', to: 'Working' })).toBe('Sam moved it from Ready to Working');
     // a stop asked for, then the run's chats halting: each change says what the agent saw in T3
