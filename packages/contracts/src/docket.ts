@@ -336,9 +336,10 @@ export const Notice = z.object({
   id: z.number().int(),
   issue: z.string(), // identifier
   board: z.string(),
-  kind: z.enum(['mention', 'reply', 'assigned', 'ask', 'invite']),
+  kind: z.enum(['mention', 'reply', 'assigned', 'ask', 'invite', 'status']),
   by: z.string(),
   comment: z.string(),
+  canceled: z.boolean(), // a status notice: canceled, else done
   at: z.number(),
   read: z.boolean(),
 });

@@ -185,6 +185,15 @@ describe("Docket's notices", () => {
     const invite = { person: 'sara@example.com', kind: 'invite', issue: '', board: 'eng', unread: 5 };
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: invite });
     expect(t.background.pushes.at(-1)?.message).toMatchObject({ title: 'Docket · eng', url: '/docket?inbox=1' });
+    const closed = { person: 'sara@example.com', kind: 'status', issue: 'ENG-12', board: 'eng', unread: 6 };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: closed });
+    expect(t.background.pushes.at(-1)?.message).toEqual({
+      title: 'Docket · ENG-12',
+      body: 'An issue you follow is closed',
+      url: '/docket?issue=ENG-12',
+      tag: 'docket/eng/ENG-12',
+      badge: 6,
+    });
   });
 
   test("only Docket's own address is heard: an agent on the same network pushes to nobody", async () => {

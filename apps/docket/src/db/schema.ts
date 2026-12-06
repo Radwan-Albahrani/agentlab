@@ -357,8 +357,9 @@ export const notices = sqliteTable(
     person: text().notNull(),
     board: text().notNull(),
     issue: text().notNull().default(''), // '' : about the board (an invitation)
-    kind: text().$type<'mention' | 'reply' | 'assigned' | 'ask' | 'invite'>().notNull(),
+    kind: text().$type<'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status'>().notNull(),
     comment: text().notNull().default(''),
+    canceled: integer({ mode: 'boolean' }).notNull().default(false), // a status notice: canceled, else done
     by: text().notNull(),
     at: integer().notNull(),
     read: integer({ mode: 'boolean' }).notNull().default(false),

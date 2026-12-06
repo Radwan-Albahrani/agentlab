@@ -548,14 +548,14 @@ export function ViewOptions({
   );
 }
 
-const NOTICE_ICON: Record<DocketNotice['kind'], string> = {
+const NOTICE_ICON: Record<Exclude<DocketNotice['kind'], 'status'>, string> = {
   mention: 'at',
   reply: 'reply',
   assigned: 'person',
   ask: 'alert',
   invite: 'people',
 };
-const NOTICE_WHAT: Record<DocketNotice['kind'], string> = {
+const NOTICE_WHAT: Record<Exclude<DocketNotice['kind'], 'status'>, string> = {
   mention: 'mentioned you',
   reply: 'replied',
   assigned: 'assigned you',
@@ -563,8 +563,14 @@ const NOTICE_WHAT: Record<DocketNotice['kind'], string> = {
   invite: 'asked you in',
 };
 
-/** Who did what, short enough for a phone's row: "Sara mentioned you"; the issue or board goes on the line below. */
-export const noticeLine = (n: DocketNotice) => `${n.by === 'pipeline' ? 'Docket' : byName(n.by, '')} ${NOTICE_WHAT[n.kind]}`;
+const noticeBy = (n: DocketNotice) => (n.by === 'pipeline' ? 'Docket' : byName(n.by, ''));
+
+/** What happened, short enough for a phone's row: "Sara mentioned you" (the issue or board goes on the line below), or
+ * "ENG-4 is done" (who moved it goes below). */
+export const noticeLine = (n: DocketNotice) =>
+  n.kind === 'status' ? `${n.issue} ${n.canceled ? 'was canceled' : 'is done'}` : `${noticeBy(n)} ${NOTICE_WHAT[n.kind]}`;
+
+const noticeIcon = (n: DocketNotice) => (n.kind === 'status' ? (n.canceled ? 'close' : 'check') : NOTICE_ICON[n.kind]);
 
 /** The viewer's Docket inbox, newest first: a tap opens the issue (or the board) and marks the notice read. */
 export function InboxSheet({ open, onClose, onBoard }: { open: boolean; onClose: () => void; onBoard: (key: string) => void }) {
@@ -591,16 +597,16 @@ export function InboxSheet({ open, onClose, onBoard }: { open: boolean; onClose:
         <SkeletonRows count={5} />
       ) : items.length === 0 ? (
         <EmptyState icon={<Icon name="bell" />} title="Nothing new">
-          Mentions, replies, assignments and asks show here.
+          Mentions, replies, assignments, asks and issues you follow closing show here.
         </EmptyState>
       ) : (
         <Group>
           {items.map((n) => (
             <Row
               key={n.id}
-              icon={<GlyphTile icon={NOTICE_ICON[n.kind]} tone={n.kind === 'ask' ? 'warn' : n.read ? undefined : 'accent'} />}
+              icon={<GlyphTile icon={noticeIcon(n)} tone={n.kind === 'ask' ? 'warn' : n.read ? undefined : 'accent'} />}
               title={noticeLine(n)}
-              detail={`${n.issue || n.board} · ${ago(n.at / 1000, now)}${n.read ? '' : ' · new'}`}
+              detail={`${n.kind === 'status' ? noticeBy(n) : n.issue || n.board} · ${ago(n.at / 1000, now)}${n.read ? '' : ' · new'}`}
               chevron
               render={press(() => {
                 go(n);

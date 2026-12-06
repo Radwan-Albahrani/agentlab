@@ -2,12 +2,12 @@
 // reactions toggled per person, people mentioned told (or invited), companions mentioned run on the writer's own agent,
 // and the hub hearing counts and identifiers only.
 import { describe, expect, test } from 'bun:test';
-import { setGrant, setMember } from '../src/boards.ts';
+import { setGrant, setMember, statusesOf } from '../src/boards.ts';
 import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
 import { DocketError } from '../src/ctx.ts';
 import { inbox, needs, readInbox } from '../src/inbox.ts';
-import { createIssue } from '../src/issues.ts';
+import { createIssue, moveIssue } from '../src/issues.ts';
 import { mentionReport, mentionsOf } from '../src/mentions.ts';
 import { retrying, unreached } from '../src/unreached.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
@@ -145,6 +145,25 @@ describe('mentions of people', () => {
     expect(await needs(w.ctx, SARA)).toMatchObject({ unread: 1, waiting: 0, failed: 0 });
     expect(readInbox(w.ctx, SARA)).toBe(1);
     expect(await needs(w.ctx, SARA)).toMatchObject({ unread: 0, unreadAt: null });
+  });
+
+  test('followers hear when an issue is done or canceled, never the one who moved it', async () => {
+    const { w, board, issue } = await setup();
+    const statuses = statusesOf(w.ctx, board.id);
+    const type = (t: string) => statuses.find((s) => s.type === t)?.id ?? '';
+    await comment(w.ctx, person(OMAR), issue.id, 'On it'); // omar follows now, sara made it
+    w.jobs.notified.length = 0;
+    await moveIssue(w.ctx, person(OMAR), issue.id, type('started'));
+    expect(w.jobs.notified).toEqual([]);
+    await moveIssue(w.ctx, person(OMAR), issue.id, type('completed'));
+    await moveIssue(w.ctx, person(SARA), issue.id, type('canceled'));
+    await moveIssue(w.ctx, person(SARA), issue.id, type('canceled')); // already canceled: nothing new
+    expect(w.jobs.notified.map((n) => [n.person, n.kind, n.issue])).toEqual([
+      [SARA, 'status', 'ENG-1'],
+      [OMAR, 'status', 'ENG-1'],
+    ]);
+    expect(inbox(w.ctx, SARA).items[0]).toMatchObject({ kind: 'status', canceled: false, by: 'Omar' });
+    expect(inbox(w.ctx, OMAR).items[0]).toMatchObject({ kind: 'status', canceled: true, by: 'Sara' });
   });
 });
 

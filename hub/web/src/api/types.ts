@@ -1486,9 +1486,10 @@ export interface DocketNotice {
   id: number;
   issue: string; // identifier ('' : a board's, such as an invitation)
   board: string; // its key
-  kind: 'mention' | 'reply' | 'assigned' | 'ask' | 'invite';
+  kind: 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
   by: string;
   comment: string;
+  canceled: boolean; // a status notice: canceled, else done
   at: number;
   read: boolean;
 }

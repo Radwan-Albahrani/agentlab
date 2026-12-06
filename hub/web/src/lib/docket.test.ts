@@ -17,6 +17,7 @@ import {
   savedFilters,
   selectRange,
   sharedLabels,
+  stopsRuns,
   targetsOf,
   toggleIn,
   viewFilters,
@@ -431,5 +432,17 @@ describe('docket', () => {
       expect(shownFileUrl('b1', other)).toBe(other);
       expect(isDocketFile(other)).toBe(false);
     }
+  });
+
+  it('a change stops a run only when it takes the viewer’s own agent off an issue it works on', () => {
+    const mine = { kind: 'agent', agent: 'ada' } as const;
+    const working = card({ id: 'a', stage: 'working', assignee: mine });
+    const theirs = card({ id: 'b', stage: 'working', assignee: { kind: 'agent', agent: 'sam' } });
+    const ended = card({ id: 'c', stage: 'merged', assignee: mine });
+    const me = { agents: ['ada'] };
+    expect(stopsRuns([working, theirs, ended], { assignee: null }, me).map((c) => c.id)).toEqual(['a']);
+    expect(stopsRuns([working], { assignee: { kind: 'person', email: 'ada@example.com' } }, me)).toHaveLength(1);
+    expect(stopsRuns([working], { assignee: mine }, me)).toEqual([]);
+    expect(stopsRuns([working], { priority: 1 }, me)).toEqual([]);
   });
 });

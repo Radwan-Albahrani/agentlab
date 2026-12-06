@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
-export const NOTICE_KINDS = ['mention', 'reply', 'assigned', 'ask', 'invite'] as const;
+export const NOTICE_KINDS = ['mention', 'reply', 'assigned', 'ask', 'invite', 'status'] as const;
 
 export const notify = call({
   method: 'POST',
