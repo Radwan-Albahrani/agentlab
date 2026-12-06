@@ -84,18 +84,21 @@ test('watch <PR> [hours], in the owner words; anything else is not one', () => {
 });
 
 test('the owner starts a watch where they asked; its first notice is posted there', async () => {
-  waiting = [notice('n1', { kind: 'started', text: 'Watching #7 (3 h).' })];
+  const called = { companion: ID, app: 'slack', channel: 'D_OWNER', thread: `${seq + 1}.1` };
+  waiting = [notice('n1', { kind: 'started', text: 'Watching #7 to production.', called })];
   const said = await say('watch https://github.com/acme/api/pull/7 3h');
-  expect(started).toEqual([
-    {
-      pr: 'https://github.com/acme/api/pull/7',
-      hours: 3,
-      called: { companion: ID, app: 'slack', channel: 'D_OWNER', thread: `${seq}.1` },
-      by: 'the owner in Slack',
-    },
-  ]);
-  // a notice of a watch asked from T3 or the hub: its start is not said again here
-  expect([said, taken]).toEqual(['', ['n1']]);
+  expect(started).toEqual([{ pr: 'https://github.com/acme/api/pull/7', hours: 3, called, by: 'the owner in Slack' }]);
+  expect([said, taken]).toEqual(['Watching #7 to production.', ['n1']]);
+});
+
+test('a notice of a watch asked from T3, the hub or another companion is never posted here', async () => {
+  waiting = [
+    notice('n1'),
+    notice('n2', { called: { companion: 'another', app: 'slack', channel: 'C_TEAM', thread: null } }),
+  ];
+  const before = bot.messages.length;
+  await watches.tick();
+  expect([bot.messages.length - before, taken]).toEqual([0, []]);
 });
 
 test('a watch already going is said so', async () => {
@@ -135,4 +138,9 @@ test('notices go where their watch was asked, with the owner buttons; only the o
   await click('watch_merge');
   expect(acted).toEqual([{ id: 'w1', action: 'merge', hit: 'h1', by: 'the owner in Slack' }]);
   expect(bot.messages.at(-1)?.['text']).toBe('Merging.');
+  // the merge waits 6 s on the agent: its answer has an Undo, the owner's only
+  expect(JSON.stringify(bot.messages.at(-1)?.['blocks'])).toContain('watch_undo');
+  await click('watch_undo', 'U_COLLEAGUE');
+  await click('watch_undo');
+  expect(acted.at(-1)).toEqual({ id: 'w1', action: 'undo', hit: 'h1', by: 'the owner in Slack' });
 });

@@ -12,7 +12,9 @@ const view = (id: string, state: WatchView['state'], number = 7): WatchView =>
     need: null,
     releasedAt: 0,
     endsAt: 0,
-  }) as WatchView;
+    claims: [],
+    verdict: '',
+  }) as unknown as WatchView;
 
 function fake(watches: WatchView[]): WatchCalls & { acted: unknown[]; started: unknown[] } {
   const acted: unknown[] = [];
@@ -49,6 +51,19 @@ describe('the watch command', () => {
       { id: 'now', action: 'extend', hours: 2, by: 'the owner in T3' },
       { id: 'old', action: 'answer', text: 'the errors board', by: 'the owner in T3' },
     ]);
+  });
+
+  test('the list says each claim and, when done, the verdict', async () => {
+    const done = {
+      ...view('w1', 'done'),
+      verdict: 'partly',
+      claims: [
+        { text: 'speeds up the board query', state: 'not_confirmed', detail: 'no real change: 420 ms → 415 ms' },
+      ],
+    } as unknown as WatchView;
+    expect(await watch(['list'], fake([done]))).toBe(
+      'w1  acme/api#7  done, partly verified  Faster checkout\n    speeds up the board query: not confirmed (no real change: 420 ms → 415 ms)',
+    );
   });
 
   test('says what went wrong and exits 1', async () => {

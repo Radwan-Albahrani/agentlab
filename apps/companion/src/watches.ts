@@ -1,7 +1,7 @@
 // PR watches from chat: the owner's `watch <PR link> [4h]` (read by code, where they called the companion) asks their
-// agent to watch the PR through its release; the agent's notices about it come back here, posted where it was asked
-// (or in the owner's DM for a watch asked from T3 or the hub), with the owner's buttons only. The agent owns every
-// watch (apps/accounts/src/watch); the companion only starts them and carries their notices.
+// agent to watch the PR to production and check it there; the agent's notices about it come back here, posted only
+// where it was asked, with the owner's buttons only. The agent owns every watch (apps/accounts/src/watch); the
+// companion only starts them and carries their notices.
 import { client, CallError, type Client } from '@agentlab/contracts';
 import { KEY_HEADER } from '@agentlab/contracts/bridge';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/contracts/watch';
@@ -9,7 +9,6 @@ import type { Button } from '@agentlab/chat-adapters';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { BRIDGE, ID, log, secret } from './config.ts';
-import * as notices from './notices.ts';
 
 export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices
 
@@ -77,12 +76,11 @@ function buttonsOf(n: Notice): Button[] {
   ]);
 }
 
-// Where a notice goes: where its watch was asked, when that is one of this companion's apps; the owner's DM for one
-// asked from T3 or the hub. Its `started` notice is not posted then: T3 or the hub already said it.
-function placeOf(n: Notice): [string, string | null] | 'skip' | null {
-  if (n.called) return chat.KEYS.includes(n.called.app) ? [n.called.channel, n.called.thread] : null;
-  if (n.kind === 'started') return 'skip';
-  return [notices.dm(), null];
+// Where a notice goes: where its watch was asked, when that was this companion on one of its apps; else it's left for
+// the companion it was asked of. A watch asked from T3 or the hub has no notices here: it reports on the hub.
+function placeOf(n: Notice): [string, string | null] | null {
+  if (!n.called || n.called.companion !== ID || !chat.KEYS.includes(n.called.app)) return null;
+  return [n.called.channel, n.called.thread];
 }
 
 // The scheduler's run: post each waiting notice, then mark it taken. One that can't be posted stays for the next run.
@@ -97,39 +95,44 @@ export async function tick(): Promise<void> {
   for (const n of items) {
     const at = placeOf(n);
     if (at === null) continue;
-    if (at !== 'skip') {
-      const sent = await chat.post(at[0], at[1], n.text, { buttons: buttonsOf(n) });
-      if (!sent) {
-        log.warn('watch notice not posted:', n.id, chat.lastError());
-        continue;
-      }
+    const sent = await chat.post(at[0], at[1], n.text, { buttons: buttonsOf(n) });
+    if (!sent) {
+      log.warn('watch notice not posted:', n.id, chat.lastError());
+      continue;
     }
     await api().taken({ id: n.id });
   }
 }
 
-const DONE: Record<NoticeButton['action'], string> = {
+type Action = NoticeButton['action'] | 'undo';
+
+const DONE: Record<Action, string> = {
   merge: 'Merging the fix',
   decline: 'Left the fix unmerged',
-  confirm: 'Setup confirmed',
+  confirm: 'Watching it to production',
   stop: 'Stopped watching',
+  undo: 'Undone: nothing was merged',
 };
 
 // The owner pressed a notice's button: relayed to the agent (which refuses a second press), its answer said below.
+// A merge waits 6 s on the agent, so its answer carries an Undo.
 async function pressed(a: { action: string; value: string; channel: string; ts: string; thread: string | null }) {
-  const action = a.action.replace(/^watch_/, '') as NoticeButton['action'];
+  const action = a.action.replace(/^watch_/, '') as Action;
   const [id = '', hit = ''] = a.value.split('|');
   const by = `the owner in ${chat.appName(a.channel)}`;
-  const input = action === 'merge' || action === 'decline' ? { id, action, hit, by } : { id, action, by };
+  const input =
+    action === 'merge' || action === 'decline' || action === 'undo' ? { id, action, hit, by } : { id, action, by };
   let line: string;
+  let undo: Button[] = [];
   try {
     line = (await api().act(input)).message || DONE[action];
+    if (action === 'merge') undo = [['watch_undo', 'Undo', a.value, null]];
   } catch (error) {
     line = `Couldn't do that: ${why(error).slice(0, 200)}`;
   }
-  await chat.post(a.channel, a.thread, line);
+  await chat.post(a.channel, a.thread, line, { buttons: undo });
 }
 
 export function register(): void {
-  chat.onAction(/watch_(merge|decline|confirm|stop)/, buttons.ownerOnly(pressed));
+  chat.onAction(/watch_(merge|decline|confirm|stop|undo)/, buttons.ownerOnly(pressed));
 }

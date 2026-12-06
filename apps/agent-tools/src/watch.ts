@@ -5,13 +5,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { KEY_HEADER, PORT } from '@agentlab/contracts/accounts';
 import { CallError, client, type Client } from '@agentlab/contracts';
-import { watchOwner, type ActInput, type WatchView } from '@agentlab/contracts/watch';
+import { watchOwner, type ActInput, type Verdict, type WatchView } from '@agentlab/contracts/watch';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
 
-export const USAGE = `watch <PR link or owner/repo#N> [hours]   watch a PR once it reaches production (default 4 h)
+export const USAGE = `watch <PR link or owner/repo#N> [hours]   watch a PR to production, then check it there (default 4 h)
 watch list                                show the watches and what each is doing
-watch stop|check|confirm|retry <watch>    stop it, check now, confirm the repo's setup, retry after an error
+watch stop|check|confirm|retry <watch>    stop it, check now, approve its plan, retry after an error
 watch extend <watch> <hours>              watch longer (until 24 h after release at most)
 watch answer <watch> <how you check production>
 <watch> is a watch's id, its PR link, or owner/repo#N.`;
@@ -39,6 +39,8 @@ function hoursOf(word: string | undefined): number | undefined {
   return Number(m[1]);
 }
 
+const VERDICT: Record<Verdict, string> = { verified: 'verified', partly: 'partly verified', failed: 'didn’t work' };
+
 const ago = (s: number, now: number) => `${Math.max(0, Math.round((now - s) / 60))} min ago`;
 
 function line(w: WatchView, now: number): string {
@@ -47,7 +49,11 @@ function line(w: WatchView, now: number): string {
     w.state === 'watching'
       ? `, released ${ago(w.releasedAt, now)}, until ${new Date(w.endsAt * 1000).toISOString()}`
       : '';
-  return `${w.id}  ${w.repo}#${w.number}  ${w.state.replace('_', ' ')}${need}${when}  ${w.title}`;
+  const verdict = w.verdict ? `, ${VERDICT[w.verdict]}` : '';
+  const claims = w.claims.map(
+    (c) => `\n    ${c.text}: ${c.state.replace('_', ' ')}${c.detail ? ` (${c.detail})` : ''}`,
+  );
+  return `${w.id}  ${w.repo}#${w.number}  ${w.state.replace('_', ' ')}${need}${when}${verdict}  ${w.title}${claims.join('')}`;
 }
 
 // The watch a word names: its id, its PR link or owner/repo#N (a running one first).
@@ -84,7 +90,7 @@ export async function watch(args: string[], api: WatchCalls, now = Date.now() / 
   const hours = hoursOf(target || undefined);
   const r = await api.start({ pr: verb, by: BY, ...(hours !== undefined && { hours }) });
   if (r.again) return `Already watching ${r.repo}#${r.number} (${r.id}).`;
-  return `Watching ${r.repo}#${r.number} once it's in production (${r.hours} h): ${r.id}. Mapping its logs and errors now; watch list or the hub's agent page shows it.`;
+  return `Watching ${r.repo}#${r.number} to production, then ${r.hours} h of checks that it does what it says: ${r.id}. Reading its claims now; watch list or the hub's agent page shows it.`;
 }
 
 // The command's run: 0 or 1, what went wrong on stderr.
