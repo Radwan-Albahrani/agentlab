@@ -438,7 +438,7 @@ export default function Agents() {
   );
   const list = (
     <Stack>
-      {mine.length > 0 && <Group header={others.length || host ? 'Yours' : undefined}>{mine.map(row)}</Group>}
+      {mine.length > 0 && <Group header="Yours">{mine.map(row)}</Group>}
       {others.length > 0 && (
         <Group header={mine.length ? 'Others' : 'Agents'} footer="You see whether they’re up, never their chats.">
           {others.map((a) => (
