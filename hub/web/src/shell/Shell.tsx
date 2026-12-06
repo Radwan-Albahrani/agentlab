@@ -125,9 +125,15 @@ export function Shell() {
   const newIssue = useCallback((preset: IssuePreset = {}) => {
     setIssue({ open: true, preset });
   }, []);
+  const feet = useRef(new Map<object, PageFoot>());
+  const pageFoot = useCallback((owner: object, claim: PageFoot) => {
+    if (claim === 'none') feet.current.delete(owner);
+    else feet.current.set(owner, claim);
+    setFoot([...feet.current.values()].at(-1) ?? 'none');
+  }, []);
   const shell = useMemo<ShellApi>(
-    () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet, pageFoot: setFoot }),
-    [openPalette, newIssue, decisions],
+    () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet, pageFoot }),
+    [openPalette, newIssue, decisions, pageFoot],
   );
   useNewVersion(useCallback<Offer>((text, label, run, id) => say(text, { action: { label, run }, id, for: Infinity }), []));
 

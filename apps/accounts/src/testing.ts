@@ -65,10 +65,11 @@ export interface TestCtx extends Ctx {
 
 export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   const home = mkdtempSync(join(tmpdir(), 'agent-home-'));
-  const repowise = join(home, 'repowise'); // installed, as in the image; a test of a missing one names another path
-  writeFileSync(repowise, '');
+  // installed and starting, as in the image; a test of a missing one names another path
+  const program = join(home, 'codebase-memory-mcp');
+  writeFileSync(program, '#!/bin/sh\necho "codebase-memory-mcp 0.12.1"\n', { mode: 0o755 });
   const base = {
-    ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_REPOWISE: repowise }),
+    ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_CODEBASE_MEMORY: program }),
     ...env,
   };
   const paths = { ...pathsOf(home, base.codexHome), ghWired: join(home, 'gh-post-done'), flash: join(home, 'flash') };

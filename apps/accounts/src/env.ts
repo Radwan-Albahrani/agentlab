@@ -18,7 +18,7 @@ export interface AgentEnv {
   workspace: string;
   supervisorConf: string;
   bind: string; // the address :8790 listens on
-  repowise: string; // the code index's binary: the image's, or the one agentctl installs for the host agent
+  codebaseMemory: string; // the code index's binary: the image's, or the one agentctl installs for the host agent
 }
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
@@ -38,7 +38,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     workspace: env['AGENT_WORKSPACE'] || '/workspace',
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',
-    repowise: env['AGENT_REPOWISE'] || '/usr/local/bin/repowise',
+    codebaseMemory: env['AGENT_CODEBASE_MEMORY'] || '/usr/local/bin/codebase-memory-mcp',
   };
 }
 
@@ -77,6 +77,7 @@ export interface Paths {
   oldPersonas: string;
   codeMode: string;
   codeIndex: string; // what the code index job last indexed in each repository
+  codeIndexPause: string; // why no index build runs (a program that could not start), until the setup changes
   throttleStatus: string;
   t3Update: string;
   tools: string; // the tools updater's state: versions, and the releases it held back
@@ -122,6 +123,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     oldPersonas: join(config, 'docket-personas.json'),
     codeMode: join(config, 'code-mode'),
     codeIndex: join(state, 'code-index.json'),
+    codeIndexPause: join(state, 'code-index-pause.json'),
     throttleStatus: join(home, '.local', 'state', 'agent-throttle', 'status.json'),
     t3Update: join(config, 't3-update.json'),
     tools: join(config, 'tools.json'),

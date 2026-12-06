@@ -1,7 +1,7 @@
 // Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/releases):
 // npm packages (Drizzle on its rc/beta line), Bun from its GitHub releases, and the third-party pins in versions.json:
 // images by their project's GitHub releases (Node's from nodejs.org), each new tag checked to exist in its registry,
-// and what the agent image builds from (git by its tags, ttyd and pctx by their releases).
+// and what the agent image builds from (git by its tags, ttyd, pctx and codebase-memory-mcp by their releases).
 import {
   FEEDS,
   GRACE_MS,
@@ -12,7 +12,6 @@ import {
   npmVersions,
   parseImage,
   pick,
-  pypiVersions,
   registryDigest,
   shapeOf,
   tagFor,
@@ -39,7 +38,8 @@ export const IMAGE_FEEDS: Record<string, string> = {
   valkey: 'valkey-io/valkey',
 };
 export const PCTX_ASSET = 'pctx-x86_64-unknown-linux-gnu.tar.gz';
-export const UV_ASSET = 'uv-x86_64-unknown-linux-gnu.tar.gz';
+// the static build: the agent image's glibc (bookworm) is older than the standard build needs
+export const CBM_ASSET = 'codebase-memory-mcp-linux-amd64-portable.tar.gz';
 
 // The newest version of an npm package past `current` and older than the grace period, or undefined.
 export async function npmCandidate(
@@ -90,8 +90,8 @@ export async function imageCandidate(
   return undefined;
 }
 
-// The newest version of one of the agent image's build pins past `current` (pctx and uv with their archive's checksum,
-// repowise from PyPI).
+// The newest version of one of the agent image's build pins past `current` (pctx and codebase-memory-mcp with their
+// archive's checksum).
 export async function buildCandidate(
   src: Sources,
   name: string,
@@ -106,11 +106,10 @@ export async function buildCandidate(
     const got = pick(await githubReleases(src, 'portofcontext/pctx', { asset: PCTX_ASSET }), version, now);
     return got?.digest ? `${got.version}@${got.digest}` : undefined;
   }
-  if (name === 'uv') {
+  if (name === 'codebase-memory-mcp') {
     const [version = ''] = current.split('@');
-    const got = pick(await githubReleases(src, 'astral-sh/uv', { asset: UV_ASSET }), version, now);
+    const got = pick(await githubReleases(src, 'DeusData/codebase-memory-mcp', { asset: CBM_ASSET }), version, now);
     return got?.digest ? `${got.version}@${got.digest}` : undefined;
   }
-  if (name === 'repowise') return pick(await pypiVersions(src, 'repowise'), current, now)?.version;
   return undefined;
 }

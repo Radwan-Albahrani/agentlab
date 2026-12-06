@@ -15,9 +15,13 @@ const styles = stylex.create({
     fontFamily: font.sans,
     fontSize: type.headline,
     fontWeight: 600,
+    // up to two lines, so a long title still says what it is about
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
     overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    overflowWrap: 'anywhere',
+    textAlign: 'start', // a second line starts under the first, not centred
   },
 });
 
