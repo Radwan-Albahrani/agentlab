@@ -29,6 +29,7 @@ import { byHandle, person as personRow, setHandle } from '../src/people.ts';
 import { setCompanions } from '../src/companions.ts';
 import { boardView } from '../src/shown.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
+import { clusterOf } from './memory.ts';
 
 describe('team boards and their members', () => {
   test('its maker owns it; an owner adds members, a member cannot, and a key is taken once', async () => {
@@ -101,6 +102,26 @@ describe('private boards', () => {
     expect(() => boardFor(w.ctx, person(ADA, true), 'ME', 'viewer')).toThrow('No such board.');
     await refused(setMember(w.ctx, person(SARA), 'ME', OMAR, 'member'), 'A private board is yours');
     expect(await invite(w.ctx, mine, OMAR, SARA)).toBe(false);
+  });
+
+  test('give their person’s own agents work on them, and nobody else’s', async () => {
+    const w = world(
+      clusterOf([
+        ['sara', SARA],
+        ['sara-2', SARA],
+        ['omar', OMAR],
+      ]),
+    );
+    const mine = createBoard(w.ctx, person(SARA), 'private', 'ME', 'Mine');
+    expect(agentLevel(w.ctx, mine, 'sara')).toBe('work');
+    expect(agentLevel(w.ctx, mine, 'sara-2')).toBe('work');
+    expect(agentLevel(w.ctx, mine, 'omar')).toBeUndefined();
+    expect((await boardView(w.ctx, person(SARA), mine.id)).grants).toEqual([
+      { agent: 'sara', owner: SARA, level: 'work' },
+      { agent: 'sara-2', owner: SARA, level: 'work' },
+    ]);
+    const team = createBoard(w.ctx, person(SARA), 'team', 'TEAM', 'Team');
+    expect(agentLevel(w.ctx, team, 'sara')).toBeUndefined(); // a team board's grants stay each person’s choice
   });
 });
 

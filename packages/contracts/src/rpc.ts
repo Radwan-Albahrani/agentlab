@@ -19,8 +19,8 @@ export function call<I extends z.ZodType, O extends z.ZodType>(spec: Call<I, O>)
   return spec;
 }
 
-// What every failed call answers (any status but 200).
-export const Failure = z.object({ error: z.string() });
+// What every failed call answers (any status but 200); `offer`: a way through it, in the shape its contract names.
+export const Failure = z.object({ error: z.string(), offer: z.record(z.string(), z.unknown()).optional() });
 export type Failure = z.infer<typeof Failure>;
 
 // A call that worked and has nothing else to say.
@@ -30,12 +30,14 @@ export const Done = z.object({ ok: z.literal(true) });
 export class CallError extends Error {
   readonly status: number;
   readonly path: string;
+  readonly offer: Record<string, unknown> | undefined;
 
-  constructor(status: number, message: string, path: string) {
+  constructor(status: number, message: string, path: string, offer?: Record<string, unknown>) {
     super(message);
     this.name = 'CallError';
     this.status = status;
     this.path = path;
+    this.offer = offer;
   }
 }
 
@@ -62,12 +64,12 @@ function query(input: unknown): string {
   return text ? `?${text}` : '';
 }
 
-async function failure(res: Response): Promise<string> {
+async function failure(res: Response): Promise<Failure> {
   const text = await res.text();
   try {
-    return Failure.parse(JSON.parse(text)).error;
+    return Failure.parse(JSON.parse(text));
   } catch {
-    return text.slice(0, 300) || res.statusText;
+    return { error: text.slice(0, 300) || res.statusText };
   }
 }
 
@@ -87,7 +89,10 @@ export async function invoke<C extends Call>(spec: C, input: Input<C>, opts: Cli
   } catch (error) {
     throw new CallError(0, `unreachable: ${String(error)}`, spec.path);
   }
-  if (!res.ok) throw new CallError(res.status, await failure(res), spec.path);
+  if (!res.ok) {
+    const failed = await failure(res);
+    throw new CallError(res.status, failed.error, spec.path, failed.offer);
+  }
   const parsed = spec.output.safeParse(await res.json().catch(() => undefined));
   if (!parsed.success) {
     throw new CallError(502, `the answer broke the contract: ${z.prettifyError(parsed.error)}`, spec.path);

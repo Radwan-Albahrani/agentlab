@@ -6,7 +6,7 @@ import { NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { findBoard } from '../src/access.ts';
+import { agentLevel, findBoard } from '../src/access.ts';
 import { setGrant, statusesOf, type StatusRow } from '../src/boards.ts';
 import { comment, commentsOf, deleteComment, editComment, resolveThread, shareComment } from '../src/comments.ts';
 import { issues } from '../src/db/schema.ts';
@@ -91,6 +91,9 @@ describe('importing a board from Linear', () => {
 
     const mine = await importBoard(w.ctx, deps, person(SARA), { ...IMPORT, kind: 'private', name: 'Mine' });
     expect(mine.board).toMatchObject({ key: 'LIN2', kind: 'private' }); // LIN is taken
+    expect(agentLevel(w.ctx, mine.board, 'sara')).toBe('work'); // a private import is hers: her agent works on it
+    expect(agentLevel(w.ctx, mine.board, 'omar')).toBeUndefined();
+    expect(agentLevel(w.ctx, board, 'sara')).toBeUndefined(); // a team import's grants stay her choice
     await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, team: 'nope' }), 'does not see this team');
     await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, key: 'lin_api_bad' }), 'did not accept');
     expect(findBoard(w.ctx, 'LIN3')).toBeUndefined(); // a refused import makes no board

@@ -1,7 +1,7 @@
 // Comments as people and agents write them: @mentions resolved at write (a person on the board gets a notice, one not
 // on a team board an invitation for its owners to accept; the writer's own companions run on the writer's agent),
 // edits and deletes of one's own, and reactions.
-import { REACTIONS, handlesIn, type Actor, type Stage } from '@agentlab/docket';
+import { REACTIONS, handlesIn, roleAtLeast, type Actor, type Stage } from '@agentlab/docket';
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import {
   actorOf,
@@ -90,8 +90,19 @@ export async function comment(
   }
   for (const a of asked) {
     if (!issueLevel(ctx, agentWho(ctx, a.agent), issue, board)) {
+      // the writer's own agent: they give it as much as their role allows, in one tap
+      const role = who.kind === 'person' ? roleOn(ctx, board, who.email) : undefined;
       throw new DocketError(
         `${a.agent} can’t read this board: grant your agent ${board.key} first, then ask @${a.companion || a.agent}.`,
+        400,
+        {
+          kind: 'grant',
+          board: board.id,
+          key: board.key,
+          agent: a.agent,
+          name: a.name,
+          level: role && roleAtLeast(role, 'member') ? 'work' : 'read',
+        },
       );
     }
   }

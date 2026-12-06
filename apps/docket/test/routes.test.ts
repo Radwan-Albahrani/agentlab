@@ -2,6 +2,7 @@
 // scoped to the boards they are on, admins get counts of the others and never their contents, and the jobs API shows
 // each person only what is theirs to see.
 import { describe, expect, test } from 'bun:test';
+import { Refused } from '@agentlab/contracts/docket';
 import { proof } from '@agentlab/scope';
 import { AuthenticationLinearError } from '@linear/sdk';
 import type { FastifyInstance } from 'fastify';
@@ -182,6 +183,20 @@ describe('scope', () => {
     const seen = await get(a, '/api/docket/tools', as(OMAR));
     expect((seen.body['agents'] as { agent: string }[]).map((x) => x.agent)).toEqual(['omar']);
     expect((seen.body['tools'] as unknown[]).length).toBe(11);
+  });
+});
+
+describe('refusals', () => {
+  test('a mention of an agent with no grant answers the error and its one-tap offer', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    await createIssue(w.ctx, person(SARA), board, { title: 'X' });
+    const said = await post(app(w), '/api/docket/comment', as(SARA), { issue: 'ENG-1', body: '@agent look' });
+    expect(said.status).toBe(400);
+    expect(Refused.parse(said.body)).toEqual({
+      error: 'sara can’t read this board: grant your agent ENG first, then ask @sara.',
+      offer: { kind: 'grant', board: board.id, key: 'ENG', agent: 'sara', name: 'sara', level: 'work' },
+    });
   });
 });
 

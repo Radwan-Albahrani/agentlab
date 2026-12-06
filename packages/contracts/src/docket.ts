@@ -16,7 +16,7 @@ import {
 } from '@agentlab/docket';
 import { z } from 'zod';
 import { JobView } from './jobs.ts';
-import { call } from './rpc.ts';
+import { Failure, call } from './rpc.ts';
 
 const Id = z.string().min(1).max(100);
 const Ref = z.string().trim().min(1).max(100); // an issue's id or its identifier (ENG-12)
@@ -332,6 +332,21 @@ export const Notice = z.object({
 
 export const Acted = z.object({ message: z.string(), issue: IssueCard.nullable() });
 export type Acted = z.infer<typeof Acted>;
+
+// A refusal's one-tap way through: the person gives their agent this level on the board (setGrant), then tries again.
+export const GrantOffer = z.object({
+  kind: z.literal('grant'),
+  board: z.string(), // its id
+  key: z.string(), // ENG
+  agent: z.string(),
+  name: z.string(), // the companion or agent as the person @mentioned it
+  level: z.enum(['read', 'work']),
+});
+export type GrantOffer = z.infer<typeof GrantOffer>;
+
+// What a refused Docket call answers: the error, and an offer when one tap clears it.
+export const Refused = Failure.extend({ offer: GrantOffer.optional() });
+export type Refused = z.infer<typeof Refused>;
 
 const IssueFields = z.object({
   title: z.string().max(300),

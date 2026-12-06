@@ -9,7 +9,10 @@ export function useContracts(app: FastifyInstance): void {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.setErrorHandler((error: unknown, _req, reply) => {
-    if (error instanceof CallError) return reply.code(error.status || 502).send({ error: error.message });
+    if (error instanceof CallError) {
+      const offer = error.offer ? { offer: error.offer } : {};
+      return reply.code(error.status || 502).send({ error: error.message, ...offer });
+    }
     const fastifyError = error as { statusCode?: number; validation?: unknown; message?: string };
     if (fastifyError.validation) return reply.code(400).send({ error: fastifyError.message ?? 'bad request' });
     const status = fastifyError.statusCode ?? 500;
@@ -37,6 +40,6 @@ export function serve<C extends Call>(app: FastifyInstance, spec: C, handler: Ha
 }
 
 // A refusal a handler throws: its status and message reach the caller as a Failure.
-export function refuse(status: number, message: string): CallError {
-  return new CallError(status, message, '');
+export function refuse(status: number, message: string, offer?: Record<string, unknown>): CallError {
+  return new CallError(status, message, '', offer);
 }

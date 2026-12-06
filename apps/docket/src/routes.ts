@@ -73,7 +73,7 @@ async function guarded<T>(fn: () => Promise<T> | T): Promise<T> {
   try {
     return await fn();
   } catch (error) {
-    if (error instanceof DocketError) throw refuse(error.status, error.message);
+    if (error instanceof DocketError) throw refuse(error.status, error.message, error.offer);
     throw error;
   }
 }
