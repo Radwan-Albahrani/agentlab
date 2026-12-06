@@ -103,6 +103,7 @@ export const Page = z.object({
     on: z.boolean(),
     detail: z.string(),
     skipped: z.array(z.object({ name: z.string(), why: z.string() })),
+    updated: z.number().optional(), // epoch seconds of the newest index
   }),
 });
 export type Page = z.infer<typeof Page>;

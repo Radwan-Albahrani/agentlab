@@ -3,7 +3,7 @@ import { useParams } from 'react-router';
 import { useAccounts, useEnvValue, useNav } from '../api/queries';
 import type { AccountsPage } from '../api/types';
 import { agentName } from '../lib/hostAgent';
-import { plural } from '../lib/format';
+import { ago, plural } from '../lib/format';
 import {
   BarButton,
   BodyField,
@@ -135,13 +135,22 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           <SwitchRow
             icon={<GlyphTile icon="search" />}
             title="Code index"
-            detail={d.codeIndex.detail}
             checked={d.codeIndex.on}
             onCheckedChange={(on) => void act({ action: 'code-index', on })}
           />
-          {d.codeIndex.skipped.map((s) => (
-            <Row key={s.name} icon={<GlyphTile icon="alert" tone="warn" />} title={`Not indexed: ${s.name}`} detail={s.why} />
-          ))}
+          {/* status and skipped repositories get rows of their own so their lines wrap instead of being cut */}
+          {d.codeIndex.on && (
+            <Row
+              icon={d.codeIndex.updated ? <GlyphTile icon="check" tone="ok" /> : <GlyphTile icon="clock" />}
+              title={d.codeIndex.detail}
+              detail={d.codeIndex.updated ? `Updated ${ago(d.codeIndex.updated)}` : undefined}
+              wrap
+            />
+          )}
+          {d.codeIndex.on &&
+            d.codeIndex.skipped.map((s) => (
+              <Row key={s.name} icon={<GlyphTile icon="alert" tone="warn" />} title={`Not indexed: ${s.name}, ${s.why}`} wrap />
+            ))}
         </Group>
       )}
       {d.env && <EnvVars agent={agent} env={d.env} />}

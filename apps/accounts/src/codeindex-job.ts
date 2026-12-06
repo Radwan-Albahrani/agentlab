@@ -369,9 +369,10 @@ export interface Status {
   on: boolean;
   detail: string; // the switch's line: what the index is doing
   skipped: { name: string; why: string }[]; // the repositories too big to index, each a line of its own
+  updated?: number; // epoch seconds of the newest index, which the page shows as "updated 4 min ago"
 }
 
-// The switch and its line (the running job's repository and progress, else the repositories indexed), and the
+// The switch and its line (the running job's repository and progress, else how many are indexed), and the
 // repositories it skipped.
 export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status> {
   if (!on(ctx)) return { on: false, detail: 'Chats find their way around repositories by reading files.', skipped: [] };
@@ -385,8 +386,13 @@ export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status
     const progress = typeof job.progress === 'number' ? ` · ${job.progress}%` : '';
     return { on: true, detail: `Indexing ${nameOf(parsed.data.repo)}${progress}`, skipped };
   }
-  const done = all.filter(([repo, s]) => s.ok && hasIndex(repo)).map(([repo]) => nameOf(repo));
-  if (done.length) return { on: true, detail: `Indexed: ${done.join(', ')}`, skipped };
+  const done = all.filter(([repo, s]) => s.ok && hasIndex(repo));
+  const [first] = done;
+  if (first) {
+    const what = done.length === 1 ? nameOf(first[0]) : `${done.length} projects`;
+    const updated = Math.max(...done.map(([, s]) => s.at));
+    return { on: true, detail: `${what} indexed`, skipped, updated };
+  }
   const waiting = skipped.length
     ? 'Nothing indexed yet.'
     : 'Your T3 projects’ repositories get indexed in the background.';

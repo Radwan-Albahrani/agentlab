@@ -155,7 +155,12 @@ describe('indexing a repository', () => {
     const small = setup().repo;
     await job.runIndex(ctx, { repo: small, why: 'first' }, undefined, never, fake(ran));
     const shown = await job.status(ctx, undefined);
-    expect(shown.detail).toBe(`Indexed: ${small.split('/').at(-1) ?? ''}`);
+    expect(shown.detail).toBe(`${small.split('/').at(-1) ?? ''} indexed`);
+    expect(shown.updated).toBe(ctx.now());
+    ctx.clock += 60;
+    await job.runIndex(ctx, { repo: setup().repo, why: 'first' }, undefined, never, fake(ran));
+    const two = await job.status(ctx, undefined);
+    expect([two.detail, two.updated]).toEqual(['2 projects indexed', ctx.now()]);
     expect(shown.skipped).toEqual([{ name: 'shop', why: '3,001 files, over the 3,000-file limit' }]);
     t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock + 1) }]);
     ctx.clock += job.DEBOUNCE_S + 60;

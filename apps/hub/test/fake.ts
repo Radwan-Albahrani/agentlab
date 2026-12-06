@@ -342,8 +342,9 @@ export class Upstream {
       codeMode: false,
       codeIndex: {
         on: true,
-        detail: agent === 'admin' ? 'Indexing agentlab · 40%' : 'Indexed: agentlab, liquid-glass-ui',
+        detail: agent === 'admin' ? 'Indexing agentlab · 40%' : '2 projects indexed',
         skipped: agent === 'admin' ? [] : [{ name: 'django', why: '7,105 files, over the 3,000-file limit' }],
+        ...(agent === 'admin' ? {} : { updated: Date.now() / 1000 - 240 }),
       },
     };
   }
