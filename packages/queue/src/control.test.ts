@@ -18,6 +18,8 @@ import {
   idle,
   jobsApi,
   listJobs,
+  markOf,
+  obliterateAll,
   onStopRunning,
   pauseJob,
   pauseQueue,
@@ -255,6 +257,19 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       ['admin@x.io', 'Paused the queue'],
       ['admin@x.io', 'Resumed the queue'],
     ]);
+  });
+
+  test('a queue obliterated with its controls: a new job that takes an old id is neither cancelled nor paused', async () => {
+    const { queue, work } = fresh();
+    const cancelled = must(await add(queue, work, { n: 20 }, { delay: 60_000 }));
+    const paused = must(await add(queue, work, { n: 21 }, { delay: 60_000 }));
+    await cancelJob(queue, cancelled.id ?? '', 'owner@x.io', view(queue));
+    await pauseJob(queue, paused.id ?? '', 'owner@x.io');
+    await obliterateAll(queue);
+    const again = [must(await add(queue, work, { n: 22 })), must(await add(queue, work, { n: 23 }))];
+    expect(again.map((j) => j.id)).toEqual([cancelled.id, paused.id]); // ids start over
+    for (const job of again) expect(await markOf(queue, job.id ?? '')).toBe('run');
+    expect(await auditOf(queue, cancelled.id ?? '')).toEqual([]);
   });
 
   test('a schedule paused stays out until resumed, and runs now once while paused', async () => {

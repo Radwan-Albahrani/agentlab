@@ -288,6 +288,19 @@ export async function pauseQueue(queue: Queue, paused: boolean, by: string): Pro
   await audit(queue, null, by, paused ? 'Paused the queue' : 'Resumed the queue');
 }
 
+// A queue emptied of everything: BullMQ's obliterate, then the controls kept beside it, which obliterate leaves. Job ids
+// start over after it, so a cancel or pause left on an old id would fall on the new job that takes that id.
+export async function obliterateAll(queue: Queue): Promise<void> {
+  await queue.obliterate({ force: true });
+  const client = await redis(queue);
+  let cursor = '0';
+  do {
+    const [next, keys] = await client.scan(cursor, 'MATCH', key(queue, '*'), 'COUNT', 1000);
+    if (keys.length) await client.del(...keys);
+    cursor = next;
+  } while (cursor !== '0');
+}
+
 // --- schedules -------------------------------------------------------------------------------------------------------
 
 const Held = z.object({

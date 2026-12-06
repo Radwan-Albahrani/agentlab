@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
-import { connection, queueOf } from '@agentlab/queue';
+import { connection, obliterateAll, queueOf } from '@agentlab/queue';
 import * as companions from './companions.ts';
 import { owns } from './bridge.ts';
 import { bridgedThreads, grants, openRuns } from './db/index.ts';
@@ -60,9 +60,7 @@ describe('the resumer', () => {
     const q = queueOf(AGENT, connection(socket));
     queue = q;
     closers.push(() => q.close()); // this test's queue: `queue` is the last test's by afterAll
-    await queue.obliterate({ force: true });
-    // a job id recorded cancelled is never added again, and obliterate leaves that record
-    await (await queue.getBackend().client).del(queue.toKey('x:cancelled'));
+    await obliterateAll(queue); // with the record of cancelled job ids, which are never added again
   });
 
   test.skipIf(!socket)(

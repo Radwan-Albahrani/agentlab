@@ -18,7 +18,7 @@ export default defineConfig({
   reporter: [['list']],
   outputDir: '/tmp/test-results',
   // the hub's service worker would take requests past page.route: only its own test lets it run
-  use: { baseURL: hub, screenshot: 'off', serviceWorkers: 'block' },
+  use: { baseURL: hub, screenshot: 'only-on-failure', serviceWorkers: 'block' },
   // the phones first: their every-screen walks are the longest tests, so they start while the short ones fill in
   projects: [
     { name: 'phone-dark', use: { ...phone, colorScheme: 'dark' }, grep: /@phone/ },

@@ -9,7 +9,7 @@
 #                    7239), sign-in off and no phone pushes
 #                    (HUBS=<n>: n of them, on 7189 and up; SLOT=<k>: a separate set, on 7189+100k)
 #   e2e [url,...] [spec ...]   Playwright click-through, a worker per hub (default: the throwaway hubs and every
-#                    spec; SHOTS=<dir> saves screenshots)
+#                    spec; SHOTS=<dir> saves screenshots; RESULTS=<dir> keeps each failure's page and screenshot)
 #   browser          build, start throwaway hubs in a free slot, e2e, stop them (when `check` already ran, e.g. in
 #                    scripts/check.sh); runs side by side with others (HUBS=<n>, default 6)
 #   all              check, then browser
@@ -117,7 +117,7 @@ cmd_e2e() {
   local only="${SHARD:+--shard=${SHARD}} ${TEST_LIST:+--test-list=/e2e/${TEST_LIST}} ${REPORT:+--reporter=list,json}"
   docker run "${POOL[@]}" --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
     -e PLAYWRIGHT_JSON_OUTPUT_NAME="${REPORT:+/e2e/${REPORT}}" -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" "${modules[@]}" \
-    ${SHOTS:+-v "${SHOTS}:/shots"} -w /e2e "${PLAYWRIGHT}" \
+    ${SHOTS:+-v "${SHOTS}:/shots"} ${RESULTS:+-v "${RESULTS}:/tmp/test-results"} -w /e2e "${PLAYWRIGHT}" \
     sh -c "${install} /opt/bun/bun x playwright test ${only} \"\$@\"" _ "${specs[@]}"
   rc=$?
   rmdir "${HUB}/web/e2e/node_modules" 2>/dev/null || true
@@ -137,7 +137,7 @@ cmd_browser() {
   listening=$(ss -Hltn | awk '{print $4}' | sed 's/.*://')
   for SLOT in $(seq 1 30); do
     # a slot whose ports something else listens on is skipped
-    seq $((7189 + 100 * SLOT)) $((7189 + 100 * SLOT + HUBS - 1)) | grep -qxF "${listening}" && continue
+    grep -qxF "${listening}" < <(seq $((7189 + 100 * SLOT)) $((7189 + 100 * SLOT + HUBS - 1))) && continue
     docker create "${POOL[@]}" --label agentlab.check=1 --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
   done
   [ -n "${claimed}" ] || die "no free slot: docker ps -a --filter label=agentlab.check=1"

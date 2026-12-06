@@ -401,7 +401,16 @@ jobs:
           REPORT: ${{ env.MEASURE == 'true' && '.report.json' || '' }}
           SHARD_NAME: ${{ matrix.shard }}/${{ strategy.job-total }}
           HUBS: 4
+          RESULTS: ${{ runner.temp }}/e2e-results
         run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- hub/test.sh browser
+      # a flaky failure is found from what the page showed: each failed test's page snapshot and screenshot
+      - if: failure() && steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-failures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-results
+          if-no-files-found: ignore
+          retention-days: 7
       - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:

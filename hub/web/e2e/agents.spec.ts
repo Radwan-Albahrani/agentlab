@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { group, guard, settled, shotName, shots, withHostAgent } from './support';
+import { group, guard, opened, settled, shotName, shots, withHostAgent } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -80,7 +80,7 @@ test('pair the T3 app: a name, then a QR code and link that expires; or why it c
   await expect(page).toHaveURL(/\/agents\/admin#devices$/);
   await expect(page.getByRole('main')).toContainText('iPhone');
   await page.getByRole('main').getByRole('button', { name: 'Pair the T3 app' }).click();
-  const naming = page.getByRole('dialog', { name: 'Pair the T3 app' });
+  const naming = await opened(page.getByRole('dialog', { name: 'Pair the T3 app' }));
   await naming.getByRole('textbox', { name: 'Device name' }).fill('Laptop');
   await naming.getByRole('button', { name: 'Make a code' }).click();
   await expect.poll(() => asked).toEqual([expect.objectContaining({ kind: 'app', label: 'Laptop' })]);
@@ -91,7 +91,7 @@ test('pair the T3 app: a name, then a QR code and link that expires; or why it c
   await expect(code).toBeHidden();
   answer = { available: false, reason: 'No pair_domain on this cluster.' };
   await page.getByRole('main').getByRole('button', { name: 'Pair the T3 app' }).click();
-  await page.getByRole('dialog', { name: 'Pair the T3 app' }).getByRole('button', { name: 'Make a code' }).click();
+  await (await opened(naming)).getByRole('button', { name: 'Make a code' }).click();
   await expect(page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' })).toBeVisible();
 });
 

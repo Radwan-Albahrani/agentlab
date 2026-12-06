@@ -1,4 +1,4 @@
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 // What every browser test shares: the screens, the guard that keeps writes off the fixture hub, and waiting for a page.
 
@@ -136,6 +136,23 @@ export const menuItem = (
   name: string | RegExp,
   { role = 'menuitem', exact }: { role?: 'menuitem' | 'menuitemradio'; exact?: boolean } = {},
 ) => page.locator('[role="menu"][data-settled]').getByRole(role, { name, exact });
+
+/** A sheet or dialog once it has finished opening: a sheet slides on the compositor, which Playwright's stable check
+ * can miss, and a click aimed at a button while it still slides lands beside it. */
+export async function opened(dialog: Locator) {
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toHaveAttribute('data-starting-style');
+  // the slide only: animations on a scroll or view timeline never finish
+  await dialog.evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations()
+        .filter((a) => a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+  return dialog;
+}
 
 /** The toast that says `text`. */
 export const toast = (page: Page, text: string | RegExp) => page.locator('[data-slot="toast"]').filter({ hasText: text });

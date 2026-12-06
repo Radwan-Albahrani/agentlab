@@ -4,7 +4,7 @@
 // waits its Undo window, Linear pushes collapse, and failed jobs are counted, retried and dismissed.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { CallError } from '@agentlab/contracts';
-import { cancelledJob, connection } from '@agentlab/queue';
+import { cancelledJob, connection, obliterateAll } from '@agentlab/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Jobs } from '../src/ctx.ts';
 import type { DispatchData } from '../src/jobs/defs.ts';
@@ -58,7 +58,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     for (const seen of [reachable, refusing]) seen.clear();
     for (const list of [called, merged, pushed, gaveUp, imported, resyncs]) list.length = 0;
     repairing = new Promise<void>((done) => (release = done)); // a repair runs until the test ends
-    await queue.obliterate({ force: true });
+    await obliterateAll(queue);
     worker = startWorker(conn, world().ctx, {
       call: (d) => {
         if (refusing.has(d.agent)) return Promise.reject(new CallError(404, `No run ${idOf(d)}.`, ''));
@@ -96,7 +96,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   afterEach(async () => {
     release();
     await worker.close();
-    await queue.obliterate({ force: true });
+    await obliterateAll(queue);
   });
 
   afterAll(async () => {
