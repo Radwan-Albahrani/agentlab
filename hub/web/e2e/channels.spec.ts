@@ -42,18 +42,24 @@ const at = (companion: string, display: string, extra: object = {}) => ({
   access: [],
   ...extra,
 });
-const channel = (id: string, app: string, label: string, state: string, attach: object[], secrets: object[] = []) => ({
-  id,
-  app,
-  label,
-  state,
-  reason: null,
-  retries: 0,
-  detail: '',
-  link: null,
-  attach,
-  secrets,
-});
+const channel = (id: string, app: string, label: string, state: string, attach: object[], secrets: object[] = []) => {
+  // on the owner's own account several companions share it; a bot holds one
+  const shared = APPS.find((a) => a.id === app)?.account === 'self';
+  return {
+    id,
+    app,
+    label,
+    state,
+    reason: null,
+    retries: 0,
+    detail: '',
+    link: null,
+    attach,
+    shared,
+    takesMore: shared || attach.length === 0,
+    secrets,
+  };
+};
 const MINE = [
   channel('ch-work', 'slack', 'Work Slack', 'live', [at('scout', 'Scout')], [token('Bot token', true), token('App token', true)]),
   channel('ch-team', 'slack', 'Team Slack', 'unconfigured', [], [token('Bot token'), token('App token')]),
