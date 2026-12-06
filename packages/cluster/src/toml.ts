@@ -976,7 +976,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
   const wsl = wslSection(raw['wsl'] ?? {}, problems);
-  const vols = volumes(raw['volumes'] ?? {}, data, agents, c['isolation'], problems);
+  const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1125,7 +1125,7 @@ function wslSection(given: unknown, problems: string[]): WslCfg {
 }
 
 export const AGENT_HOME = '/home/agent'; // the agent user's home in the image
-const VOLUME_KEYS = new Set(['target', 'source', 'read_only', 'owners', 'agents', 'cross_owner']);
+const VOLUME_KEYS = new Set(['target', 'source', 'read_only', 'owners', 'agents']);
 const MOUNT_PATH = /^(\/[\w.@+-]+)+$/; // no ':' or ',' (Compose's separators), no spaces
 // Where a volume may appear in an agent: its home, or folders the image leaves empty.
 const TARGET_ROOTS = [AGENT_HOME, '/mnt', '/srv', '/data', '/shared'];
@@ -1165,13 +1165,7 @@ function badPath(p: string): boolean {
 }
 
 // [volumes]: each [volumes.<name>] a folder on the host and where it appears in the agents it is given to.
-function volumes(
-  given: unknown,
-  data: string,
-  agents: readonly Agent[],
-  isolation: unknown,
-  problems: string[],
-): VolumeCfg[] {
+function volumes(given: unknown, data: string, agents: readonly Agent[], problems: string[]): VolumeCfg[] {
   if (!isTable(given)) {
     problems.push('[volumes] must be tables, one [volumes.<name>] each');
     return [];
@@ -1213,9 +1207,6 @@ function volumes(
     if ('read_only' in entry && typeof entry['read_only'] !== 'boolean') {
       problems.push(`${where} read_only must be true or false`);
     } else if (entry['read_only'] === false) readOnly = false;
-    if ('cross_owner' in entry && typeof entry['cross_owner'] !== 'boolean') {
-      problems.push(`${where} cross_owner must be true or false`);
-    }
     const list = (key: string, valid: (x: string) => boolean, what: string): string[] => {
       const v = entry[key] ?? [];
       if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) {
@@ -1232,14 +1223,12 @@ function volumes(
       .filter((a) => (!owners.length && !ids.length) || owners.includes(a.owner) || ids.includes(a.id))
       .map((a) => a.id);
     const people = [...new Set(agents.filter((a) => chosen.includes(a.id)).map((a) => a.owner))].sort();
-    if (!readOnly && people.length > 1 && entry['cross_owner'] !== true) {
+    // One person's agents never reach into another's: only a read-only volume may cross people.
+    if (!readOnly && people.length > 1) {
       problems.push(
-        `${where} is writable by agents of ${people.length} people (${people.join(', ')}): what one writes there ` +
-          'the others run (skills, scripts); give each person their own volume, or set cross_owner = true',
+        `${where} is writable and goes to agents of ${people.length} people (${people.join(', ')}): a writable ` +
+          "volume may only go to one person's agents (owners = [...]); share it read-only instead",
       );
-    }
-    if (!readOnly && people.length > 1 && isolation === 'unconfined') {
-      problems.push(`${where}: a volume several people write to needs isolation = "sysbox"`);
     }
     out.push({ name, source, target, read_only: readOnly, agents: chosen, default_source: !own });
   }

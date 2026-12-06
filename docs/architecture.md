@@ -249,8 +249,8 @@ naming an agent you may not open is ignored.
    even a routing mistake doesn't open someone's chats.
 7. **Volumes are the only folders agents share** (`[volumes.<name>]`, none by default): a host folder bind-mounted
    into the agents it names (every agent unless `owners` or `agents` narrow it), read-only unless `read_only = false`.
-   One that agents of different people can write needs `cross_owner = true`, because what one agent writes there
-   (a skill in `~/.agents`, a script) runs in the others; with `isolation = "unconfined"` it is refused. Targets stay
+   A writable one may only go to one person's agents: what an agent writes there (a skill in `~/.agents`, a script)
+   runs in the others, so only a read-only volume crosses people. Targets stay
    out of the agent's own state (`~/.claude`, `~/.t3`, `~/.config`, ...), sources out of system folders and out of
    `<data>` except `<data>/volumes` and `<data>/shared`. A writable volume is container-writable, so the host agent
    never loads from it.

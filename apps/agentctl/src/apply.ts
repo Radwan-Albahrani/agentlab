@@ -1,6 +1,7 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { AGENT_HOME, within } from '@agentlab/cluster';
+import { SafeFolder } from '@agentlab/files/safe';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -166,11 +167,31 @@ export async function volumeFolders(cfg: Cluster, a: AgentCfg, plan: Plan): Prom
         });
     }
     if (!within(v.target, AGENT_HOME)) continue;
-    const point = `${a.path}/home${v.target.slice(AGENT_HOME.length)}`;
-    if (!isDir(point))
-      await plan.do(`create ${point} (where ${a.id} mounts volume ${v.name})`, null, () => {
-        owned(point);
-      });
+    // The home is the agent's to write: every part is opened without following links, so root never creates or
+    // chowns a folder through a link the agent planted.
+    const home = `${a.path}/home`;
+    const rel = v.target.slice(AGENT_HOME.length + 1);
+    const state = mountPoint(home, rel);
+    if (state === 'ok') continue;
+    if (state !== 'missing') {
+      warn(`volume ${v.name}: ~/${rel} in ${a.id}'s home is not a plain folder (${state}); left as it is`);
+      continue;
+    }
+    await plan.do(`create ${home}/${rel} (where ${a.id} mounts volume ${v.name})`, null, () => {
+      new SafeFolder(home, rel, { create: true }).close();
+    });
+  }
+}
+
+// 'ok' when ~/rel is a real folder all the way down, 'missing' when a part is absent, else why it was refused.
+export function mountPoint(home: string, rel: string): string {
+  try {
+    new SafeFolder(home, rel).close();
+    return 'ok';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return 'missing';
+    return code === 'ELOOP' || code === 'ENOTDIR' ? 'a link or a file is in its path' : String(error);
   }
 }
 

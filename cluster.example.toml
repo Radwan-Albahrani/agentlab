@@ -97,9 +97,9 @@ owner = "sara@example.com"
 # target = "~/notes"
 # read_only = false
 # owners = ["sara@example.com"]     # only these people's agents (or agents = ["sara", "sara-mobile"])
-# Writable by agents of different people only with cross_owner = true: what one writes there (a skill, a script)
-# runs in the others, past the walls between them. agentctl never creates a source you name (an unmounted disk
-# would turn into an empty folder); doctor flags one that is missing.
+# A writable volume may only go to one person's agents (one person's agents never reach into another's); share
+# with several people read-only. agentctl never creates a source you name (an unmounted disk would turn into an
+# empty folder); doctor flags one that is missing.
 
 # [hub]
 # publish = 7190                   # one-person setups only, like [agents.publish]

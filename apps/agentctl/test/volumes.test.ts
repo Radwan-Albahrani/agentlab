@@ -1,7 +1,7 @@
 // [volumes.<name>]: host folders mounted into agents. What cluster.toml accepts, what each agent's stack mounts, the
 // folders apply makes, and that a writable volume counts as container-writable for the host agent.
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
 import * as config from '../src/config.ts';
 import * as hostagent from '../src/hostagent.ts';
@@ -79,19 +79,18 @@ describe('Volumes: cluster.toml', () => {
     expect(pick({ owners: ['sara@example.com'], agents: ['lina'] })).toEqual(['sara', 'lina']);
   });
 
-  test('a writable volume across people needs cross_owner', () => {
+  test('a writable volume goes to one person only; read-only ones cross people', () => {
     expect(problemsOf({ notes: { target: '~/notes', read_only: false } })).toContain(
-      'writable by agents of 2 people (omar@example.com, sara@example.com)',
+      "goes to agents of 2 people (omar@example.com, sara@example.com): a writable volume may only go to one person's",
     );
-    expect(problemsOf({ notes: { target: '~/notes', read_only: false, cross_owner: true } })).toBe('');
+    expect(problemsOf({ notes: { target: '~/notes', read_only: false, agents: ['sara', 'omar'] } })).toContain(
+      'goes to agents of 2 people',
+    );
     expect(problemsOf({ notes: { target: '~/notes', read_only: false, owners: ['sara@example.com'] } })).toBe('');
     expect(problemsOf({ notes: { target: '~/notes', read_only: false } }, SARA_ALONE)).toBe('');
-  });
-
-  test('never across people without Sysbox', () => {
-    const unconfined = BASE.replace('deploy = "compose"', 'deploy = "compose"\nisolation = "unconfined"');
-    expect(problemsOf({ n: { target: '~/n', read_only: false, cross_owner: true } }, unconfined)).toContain(
-      'needs isolation = "sysbox"',
+    expect(problemsOf({ skills: { target: '~/.agents' } })).toBe('');
+    expect(problemsOf({ n: { target: '~/n', read_only: false, cross_owner: true } })).toContain(
+      "unknown key 'cross_owner'",
     );
   });
 
@@ -193,5 +192,33 @@ describe('Volumes: rendering and apply', () => {
       `create ${data}/agents/sara/home/.agents (where sara mounts volume skills)`,
     ]);
     expect(OUT.warnings.join('\n')).toContain(`[volumes.nas] source ${tmp}/not-mounted is missing`);
+  });
+
+  // The attack: the agent turns a parent of a mount point into a link to a host folder, so a root apply would make
+  // and chown a folder there. It must be refused, and nothing created through the link.
+  test('a link the agent planted in the mount point path is refused, nothing made through it', async () => {
+    const data = `${tmp}/attack`;
+    const victim = `${tmp}/victim`;
+    mkdirSync(victim, { recursive: true });
+    mkdirSync(`${data}/agents/sara/home`, { recursive: true });
+    mkdirSync(`${data}/volumes/skills`, { recursive: true });
+    symlinkSync(victim, `${data}/agents/sara/home/tools`);
+    writeFileSync(`${data}/agents/sara/home/afile`, '');
+    const text = BASE.replace('data = "/srv/agentlab"', `data = "${data}"`);
+    const cfg = withVolumes(
+      { skills: { target: '~/tools/skills' }, other: { target: '~/afile/x', source: `${data}/volumes/other` } },
+      text,
+    );
+    mkdirSync(`${data}/volumes/other`);
+    const sara = cfg.agents.find((a) => a.id === 'sara');
+    if (!sara) throw new Error('no sara');
+    await apply.volumeFolders(cfg, sara, new Plan(false));
+    expect(OUT.changes).toEqual([]);
+    expect(readdirSync(victim)).toEqual([]);
+    const warned = OUT.warnings.join('\n');
+    expect(warned).toContain("volume skills: ~/tools/skills in sara's home is not a plain folder");
+    expect(warned).toContain("volume other: ~/afile/x in sara's home is not a plain folder");
+    expect(apply.mountPoint(`${data}/agents/sara/home`, 'tools')).toBe('a link or a file is in its path');
+    expect(apply.mountPoint(`${data}/agents/sara/home`, 'missing/deeper')).toBe('missing');
   });
 });
