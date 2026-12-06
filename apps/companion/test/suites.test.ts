@@ -1,8 +1,9 @@
 // The suites with other chat apps: the apps (COMPANION_TEST_APPS) are fixed when config.ts first loads, so each runs in a
-// `bun test --isolate` of its own, from a hidden folder a plain `bun test` passes over. Each runs from the repo root, so
-// the test guard (bunfig.toml) watches it too, and a suite that hangs is killed, never left running on.
+// `bun test --isolate` of its own, from a hidden folder a plain `bun test` passes over. Each runs from the folder with
+// the bunfig.toml (agentlab's root, or a companion checkout's own, where these tests sit at its root), so the test guard
+// watches it too, and a suite that hangs is killed, never left running on.
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { expect, test } from 'bun:test';
 
 const SUITES: Record<string, string> = {
@@ -12,7 +13,13 @@ const SUITES: Record<string, string> = {
   '.apps': 'slack,telegram,whatsapp',
   '.remote': 'slack', // its channels come from COMPANION_CHANNELS (.remote/channels.ts)
 };
-const ROOT = join(import.meta.dir, '..', '..', '..');
+function rootOf(dir: string): string {
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, 'bunfig.toml'))) return d;
+    if (dirname(d) === d) return dir;
+  }
+}
+const ROOT = rootOf(import.meta.dir);
 const SUITE_MS = 120_000; // each takes seconds
 
 for (const [folder, apps] of Object.entries(SUITES)) {
@@ -24,7 +31,7 @@ for (const [folder, apps] of Object.entries(SUITES)) {
       const env: Record<string, string | undefined> = { ...process.env, COMPANION_TEST_APPS: apps };
       delete env['COMPANION_TEST_ROOT']; // a fresh root of its own
       delete env['COMPANION_CHANNELS']; // its channels are its apps' (env.ts), or its own (.remote)
-      const proc = Bun.spawn([process.execPath, 'test', '--isolate', `./apps/companion/test/${folder}`], {
+      const proc = Bun.spawn([process.execPath, 'test', '--isolate', `./${relative(ROOT, dir)}`], {
         cwd: ROOT,
         env,
         stdout: 'pipe',

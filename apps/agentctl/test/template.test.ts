@@ -594,3 +594,23 @@ describe('Seed', () => {
     }
   });
 });
+
+// A checkout runs `bun test` with the template's bunfig.toml: every file it preloads has to come with it, or no test
+// in the checkout can run.
+describe('the template tree', () => {
+  test('carries every file its bunfig.toml preloads', () => {
+    const [dst, done] = tempDir();
+    try {
+      template.writeTemplate(dst);
+      const bunfig = readFileSync(join(dst, 'bunfig.toml'), 'utf8');
+      const preloads = [...bunfig.matchAll(/^preload\s*=\s*\[([^\]]*)\]/gmu)].flatMap((m) =>
+        [...(m[1] ?? '').matchAll(/"([^"]+)"/gu)].map((p) => p[1] ?? ''),
+      );
+      expect(preloads.length).toBeGreaterThan(0);
+      for (const p of preloads) expect(existsSync(join(dst, p))).toBe(true);
+      expect(existsSync(join(dst, 'scripts', 'test-watch.ts'))).toBe(true); // the guard's watch thread
+    } finally {
+      done();
+    }
+  });
+});
