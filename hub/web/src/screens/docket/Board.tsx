@@ -69,7 +69,7 @@ import {
   SelectionBar,
   SkeletonRows,
   Status,
-  StatusSep,
+  StatusPart,
   press,
   say,
   TodoList,
@@ -767,12 +767,7 @@ function BoardView({
       status={
         <>
           <span>{kindLine(d)}</span>
-          {d.issues.length > 0 && (
-            <>
-              <StatusSep />
-              <span>{`${openCount} open · ${started} in progress`}</span>
-            </>
-          )}
+          {d.issues.length > 0 && <StatusPart>{`${openCount} open · ${started} in progress`}</StatusPart>}
           {running.size > 0 && (
             <Status tone="info" live>
               {plural(running.size, 'agent running', 'agents running')}
