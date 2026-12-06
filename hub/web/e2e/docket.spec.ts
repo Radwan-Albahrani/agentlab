@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { isPhone, menuItem, toast } from './support';
+import { isPhone, menuItem, sheetsSettled, toast } from './support';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -52,6 +52,7 @@ async function allIssues(page: Pick<Page, 'addInitScript'>) {
 
 /** A board in a layout, or an issue's page. */
 async function open(page: Page, layout?: 'To do' | 'Board' | 'List', path = '/docket/ENG') {
+  await sheetsSettled(page);
   await page.goto(path);
   // the screen says Docket until the board or issue is in
   await expect(page.getByRole('main').getByRole('heading', { level: 1 })).not.toHaveText('Docket');
