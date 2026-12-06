@@ -132,6 +132,7 @@ export interface NowAgent {
   waiting: number; // asking a question or an approval
   done: number; // finished in the last 6 hours
   failed: number; // failed in the last 6 hours, not counting usage-limit stops
+  recovered: number; // of the failed, those that finished a run since
   limited: number; // paused by a usage limit; the resumer continues them once it resets
   resumesAt: number | null; // the soonest of their resets, when one says
 }
@@ -181,6 +182,17 @@ export interface Nudge {
   tries: number;
   note: string;
   by: 'schedule' | 'hub';
+  link: string; // opens the chat in the T3 app ('' when unknown)
+}
+
+// A chat that failed in the last 6 hours (apps/hub/src/notify/t3.ts failedChats), for the agent's owner alone
+export interface FailedChat {
+  thread: string;
+  title: string;
+  at: number; // epoch: when it failed
+  reason: string;
+  background: boolean; // started through T3's API, e.g. a companion's review
+  since: 'failed' | 'working' | 'recovered';
   link: string; // opens the chat in the T3 app ('' when unknown)
 }
 

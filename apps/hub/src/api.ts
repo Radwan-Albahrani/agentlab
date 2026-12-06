@@ -86,6 +86,11 @@ export const GET: readonly Route[] = [
     v.hub.agents.get(m[0] ?? '', 'devices', {}),
   ),
   route('GET', `/api/agents/${AGENT}/nudges`, OWN(), (v, m) => nudges(v, m[0] ?? '')),
+  // the agent's chats that failed in the last 6 hours, each with why and whether it has worked since
+  route('GET', `/api/agents/${AGENT}/failed`, OWN(), (v, m) => {
+    const id = m[0] ?? '';
+    return { chats: v.hub.t3.failed(id).map((c) => ({ ...c, link: v.hub.t3.threadLink(id, c.thread) })) };
+  }),
   // the agent's companions as its owner keeps them: role, prompt, model, connectors and Docket tools
   route('GET', `/api/agents/${AGENT}/companions`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'companions', {})),
   // the agent's background jobs (its owner's to see, retry or dismiss)

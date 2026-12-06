@@ -10,6 +10,7 @@ const idle: NowAgent = {
   waiting: 0,
   done: 0,
   failed: 0,
+  recovered: 0,
   limited: 0,
   resumesAt: null,
 };
@@ -29,6 +30,17 @@ describe('agentState', () => {
     expect(agentState({ ...idle, failed: 1, limited: 2 }).step).toBe(
       '1 chat failed in the last 6 h · 2 chats paused for the usage limit · resumes when the limit resets',
     );
+  });
+
+  it('is no longer stuck once every failed chat has recovered', () => {
+    expect(agentState({ ...idle, failed: 3, recovered: 1 })).toEqual({
+      state: 'stuck',
+      step: '2 failing · 1 recovered',
+    });
+    expect(agentState({ ...idle, failed: 2, recovered: 2, done: 4 })).toEqual({
+      state: 'done',
+      step: '4 done in the last 6 h',
+    });
   });
 
   it('working and waiting on you come first', () => {

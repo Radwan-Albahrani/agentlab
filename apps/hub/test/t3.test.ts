@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addT3, type T3Rows } from '../src/db/testing.ts';
 import type { Ping } from '../src/notify/bark.ts';
-import { requestItem, requestItems, runningChats, T3Files, workerRuns } from '../src/notify/t3.ts';
+import { failedChats, requestItem, requestItems, runningChats, T3Files, workerRuns } from '../src/notify/t3.ts';
 import { Watcher } from '../src/notify/watcher.ts';
 import { testHub, type TestHub } from './harness.ts';
 
@@ -258,6 +258,7 @@ describe('T3 reads', () => {
       waiting: 2,
       done: 2,
       failed: 2,
+      recovered: 0,
       limited: 0,
       resumesAt: null,
     });
@@ -284,6 +285,40 @@ describe('T3 reads', () => {
     });
     const live = t.hub.t3.live('lab');
     expect([live.failed, live.limited, live.resumesAt]).toEqual([2, 1, epoch(resets)]); // the subagent folds into its lead
+  });
+
+  test('failed chats say why and whether they worked since', () => {
+    add({
+      threads: [
+        { threadId: 'fixed', projectId: 'p', title: 'fixed', payload: PAYLOADS.user },
+        { threadId: 'again', projectId: 'p', title: 'again', payload: PAYLOADS.user },
+      ],
+      runs: [
+        { runId: 'r-fixed', threadId: 'fixed', status: 'failed', requestedAt: ago(900), completedAt: ago(800) },
+        { runId: 'r-fixed2', threadId: 'fixed', status: 'completed', requestedAt: ago(700), completedAt: ago(500) },
+        { runId: 'r-again', threadId: 'again', status: 'failed', requestedAt: ago(900), completedAt: ago(400) },
+        { runId: 'r-again2', threadId: 'again', status: 'running', requestedAt: ago(100) },
+      ],
+      turnItems: [
+        {
+          turnItemId: 'e-fixed',
+          threadId: 'fixed',
+          ordinal: 1,
+          type: 'error',
+          payload: { runId: 'r-fixed', failure: { class: 'auth', message: 'Your sign-in expired' } },
+        },
+      ],
+    });
+    const chats = readT3(db, (d) => failedChats(d));
+    expect(chats.map((c) => [c.thread, c.since, c.background])).toEqual([
+      ['again', 'working', false],
+      ['failed', 'failed', false],
+      ['w-failed', 'failed', true],
+      ['fixed', 'recovered', false],
+    ]);
+    expect(chats.find((c) => c.thread === 'fixed')?.reason).toBe('Your sign-in expired');
+    expect(chats.find((c) => c.thread === 'failed')?.reason).toBe('It stopped with an error.');
+    expect(t.hub.t3.live('lab')).toMatchObject({ failed: 4, recovered: 1 });
   });
 
   test('running chats and worker runs', () => {

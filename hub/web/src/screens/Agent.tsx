@@ -32,7 +32,7 @@ import {
   sayError,
   useAsk,
 } from '../ds';
-import { Devices, devicesLine, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
+import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
 import { ContainerRow, stackTitle } from './containers';
 import { Conversion } from './Storage';
 
@@ -47,6 +47,7 @@ function readiness(a: AgentCard): string {
 const PARTS = {
   devices: 'Devices',
   restarts: 'Usage-limit restarts',
+  failed: 'Failed chats',
   containers: 'Containers',
   resources: 'Memory and disk',
 };
@@ -91,6 +92,7 @@ export default function Agent() {
 function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
   if (part === 'devices') return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
+  if (part === 'failed') return <FailedChats agent={name} />;
   if (part === 'containers')
     return d.containers?.length ? (
       <>
@@ -213,9 +215,20 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
               title={AGENT_STATES[work.state].label}
               step={work.step}
               waiting={work.state === 'you'}
+              to={own && work.state === 'stuck' ? `/agents/${name}#failed` : undefined}
             />
           )}
-          {now && <RightNow name={name} chat={now.chat} line={nowLine(now)} own={own} limited={now.limited} />}
+          {now && (
+            <RightNow
+              name={name}
+              chat={now.chat}
+              line={nowLine(now)}
+              own={own}
+              limited={now.limited}
+              failed={now.failed}
+              recovered={now.recovered}
+            />
+          )}
           <Companions name={name} d={d} />
           <Settings name={name} d={d} own={own} />
           {!d.mine && a.accounts && a.accounts.length > 0 && (
@@ -244,16 +257,30 @@ function RightNow({
   line,
   own,
   limited,
+  failed,
+  recovered,
 }: {
   name: string;
   chat: string;
   line: string;
   own: boolean;
   limited: number;
+  failed: number;
+  recovered: number;
 }) {
+  const failing = failed - recovered;
   return (
     <Group header="Right now">
       <Row icon={<GlyphTile icon="chat" />} title="Open the chat" detail={line} chevron render={link(chat)} />
+      {own && failed > 0 && (
+        <Row
+          icon={<GlyphTile icon={failing ? 'alert' : 'check'} tone={failing ? 'bad' : 'ok'} />}
+          title={failing ? `${plural(failing, 'chat')} still failing` : 'Every failed chat works again'}
+          detail={recovered ? `${recovered} of ${failed} recovered since` : 'In the last 6 h'}
+          chevron
+          render={page(`/agents/${name}#failed`)}
+        />
+      )}
       {own && limited > 0 && <NudgeAllRow name={name} />}
     </Group>
   );

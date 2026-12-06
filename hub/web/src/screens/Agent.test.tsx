@@ -72,11 +72,12 @@ const answers: Record<string, unknown> = {
   },
 };
 
-function show(path: string) {
+function show(path: string, more: Record<string, unknown> = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
-      const body = answers[new URL(url, 'http://hub.example.com').pathname];
+      const at = new URL(url, 'http://hub.example.com').pathname;
+      const body = more[at] ?? answers[at];
       return Promise.resolve(body === undefined ? Response.json({}, { status: 404 }) : Response.json(body));
     }),
   );
@@ -94,6 +95,65 @@ function show(path: string) {
     </ApiProvider>,
   );
 }
+
+describe('failed chats', () => {
+  const stuck = {
+    agents: [
+      {
+        name: 'host',
+        chat: '',
+        running: 0,
+        background: 0,
+        waiting: 0,
+        done: 1,
+        failed: 2,
+        recovered: 1,
+        limited: 0,
+        resumesAt: null,
+      },
+    ],
+  };
+  const failed = {
+    chats: [
+      {
+        thread: 't1',
+        title: 'Bump dependencies',
+        at: 1_790_000_000,
+        reason: 'Your sign-in expired',
+        background: false,
+        since: 'failed',
+        link: 't3code://threads/e/t1',
+      },
+      {
+        thread: 't2',
+        title: 'Fix the login test',
+        at: 1_790_000_000,
+        reason: 'It stopped',
+        background: false,
+        since: 'recovered',
+        link: '',
+      },
+    ],
+  };
+
+  it('the Stuck card opens the list of what failed', async () => {
+    show('/agents/host', { '/api/now': stuck });
+    const card = await screen.findByRole('link', { name: /Stuck/ });
+    expect(card.getAttribute('href')).toBe('/agents/host#failed');
+    expect(within(card).getByText('1 failing · 1 recovered')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /1 chat still failing/ }).getAttribute('href')).toBe('/agents/host#failed');
+  });
+
+  it('lists each failed chat with why, apart from those that work again', async () => {
+    show('/agents/host#failed', { '/api/now': stuck, '/api/agents/host/failed': failed });
+    const link = await screen.findByRole('link', { name: /Bump dependencies/ });
+    expect(link.getAttribute('href')).toBe('t3code://threads/e/t1');
+    expect(within(link).getByText(/Your sign-in expired/)).toBeTruthy();
+    expect(screen.getByText('Still failing · 1')).toBeTruthy();
+    expect(screen.getByText('Working again · 1')).toBeTruthy();
+    expect(screen.getByText(/^Recovered · failed/)).toBeTruthy();
+  });
+});
 
 describe('the host agent', () => {
   it('has a page of its own: chat and pair, admins only, and none of a container agent’s parts', async () => {

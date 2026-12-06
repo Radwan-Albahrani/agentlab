@@ -54,6 +54,12 @@ describe('routes', () => {
     expect((await post(t, '/api/agents/admin/nudges/now', { run: 'r1' }, ADMIN)).status).toBe(400); // already sent
   });
 
+  test("an agent's failed chats, each with a link to it", async () => {
+    const chats = ((await get(t, '/api/agents/admin/failed', ADMIN)).json as { chats: Json[] }).chats;
+    expect(chats.map((c) => [c['title'], c['since']])).toEqual([['Bump dependencies', 'failed']]);
+    expect('link' in (chats[0] ?? {})).toBe(true);
+  });
+
   test('nudge all says continue to every open one, then has nothing left', async () => {
     expect(said(await post(t, '/api/agents/admin/nudges/all', {}, ADMIN))).toBe('Said continue to 2 chats.');
     expect((await post(t, '/api/agents/admin/nudges/all', {}, ADMIN)).status).toBe(400);

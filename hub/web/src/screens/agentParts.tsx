@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import { useDevices, useNudges, useRestoreNudge } from '../api/queries';
-import type { Device, Nudge, NudgeState, PairLink } from '../api/types';
+import { useDevices, useFailedChats, useNudges, useRestoreNudge } from '../api/queries';
+import type { Device, FailedChat, Nudge, NudgeState, PairLink } from '../api/types';
 import { ago, clock, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {
@@ -10,6 +10,7 @@ import {
   GlyphTile,
   Group,
   Icon,
+  link,
   PageSheet,
   page,
   press,
@@ -17,7 +18,9 @@ import {
   Row,
   RowMenu,
   Inline,
+  SkeletonRows,
   Status,
+  Text,
   TextField,
   say,
   sayError,
@@ -25,8 +28,8 @@ import {
 } from '../ds';
 import { copyText, useAct } from './act';
 
-// An agent's own parts that open from its page: the devices signed in to its chat, and the chats a usage limit
-// stopped.
+// An agent's own parts that open from its page: the devices signed in to its chat, the chats a usage limit stopped,
+// and the chats that failed.
 
 /** "T3 app", "T3 desktop", "Chrome on a phone": what a device is, from its user-agent string. */
 export function deviceKind(ua: string): string {
@@ -389,6 +392,80 @@ export function Restarts({ agent }: { agent: string }) {
           chevron
           render={page(`/jobs?where=${encodeURIComponent(`agent:${agent}`)}`)}
         />
+      </Group>
+    </>
+  );
+}
+
+// since -> (icon, tone, word)
+const SINCE: Record<FailedChat['since'], [string, Tone, string]> = {
+  failed: ['alert', 'bad', 'Failed'],
+  working: ['bot', 'info', 'Working now'],
+  recovered: ['check', 'ok', 'Recovered'],
+};
+
+/** The agent's chats that failed in the last 6 hours: why each failed, and which work again since. */
+export function FailedChats({ agent }: { agent: string }) {
+  const read = useFailedChats(agent);
+  if (read.isPending) return <SkeletonRows count={3} />;
+  const all = read.data?.chats ?? [];
+  if (!all.length)
+    return (
+      <EmptyState icon={<Icon name="check" />} tone="ok" title="Nothing failed">
+        No chat failed in the last 6 hours.
+      </EmptyState>
+    );
+  const failing = all.filter((c) => c.since === 'failed');
+  const back = all.filter((c) => c.since !== 'failed');
+  const row = (c: FailedChat) => {
+    const [icon, tone, word] = SINCE[c.since];
+    return (
+      <Row
+        key={c.thread}
+        icon={<GlyphTile icon={icon} tone={tone === 'idle' ? undefined : tone} />}
+        title={
+          <>
+            {c.title || 'Untitled chat'}
+            <Text as="div" variant="footnote" tone={c.since === 'failed' ? 'bad' : 'muted'}>
+              {c.reason}
+            </Text>
+          </>
+        }
+        detail={[c.since === 'failed' ? `Failed ${ago(c.at)}` : `${word} · failed ${ago(c.at)}`, c.background ? 'background' : '']
+          .filter(Boolean)
+          .join(' · ')}
+        wrap
+        chevron={!!c.link}
+        render={c.link ? link(c.link) : undefined}
+      />
+    );
+  };
+  return (
+    <>
+      <Group
+        header={`Still failing · ${failing.length}`}
+        footer={failing.length ? 'Open a chat to read the whole error and pick it up from there.' : undefined}
+      >
+        {failing.length ? (
+          failing.map(row)
+        ) : (
+          <Row icon={<GlyphTile icon="check" tone="ok" />} title="None: every failed chat works again" />
+        )}
+      </Group>
+      {back.length > 0 && (
+        <Group header={`Working again · ${back.length}`} footer="Each ran again after it failed.">
+          {back.map(row)}
+        </Group>
+      )}
+      <Group footer="A chat a usage limit stopped isn’t failed: it continues once the limit resets.">
+        <Row
+          icon={<GlyphTile icon="key" />}
+          title="Sign-ins and connectors"
+          detail="An expired sign-in fails every chat"
+          chevron
+          render={page(`/agents/${agent}/accounts`)}
+        />
+        <Row icon={<GlyphTile icon="clock" />} title="Usage-limit restarts" chevron render={page(`/agents/${agent}#restarts`)} />
       </Group>
     </>
   );

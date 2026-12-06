@@ -121,6 +121,8 @@ export function useChannels(asked = false) {
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15_000) });
+export const useFailedChats = (name: string) =>
+  useQuery({ queryKey: ['failed-chats', name], queryFn: () => api.failedChats(name), refetchInterval: every(15_000) });
 export const useCompanionCases = (name: string, show: string, limit: number) =>
   useQuery({
     queryKey: ['companion-cases', name, show, limit],
