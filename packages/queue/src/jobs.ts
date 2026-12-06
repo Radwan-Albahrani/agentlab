@@ -73,10 +73,13 @@ export function queueOf(name: string, connection: ConnectionOptions): Queue {
   return track(new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS }));
 }
 
-// A queue's events, for waiting on a job's result (Job.waitUntilFinished).
+// A queue's events, for waiting on a job's result (Job.waitUntilFinished). They are read from a little before now, not
+// from whenever the first read reaches Valkey: a job finishing in between would never be heard.
 export function eventsOf(name: string, connection: ConnectionOptions): QueueEvents {
-  return new QueueEvents(name, { connection, prefix: PREFIX });
+  return new QueueEvents(name, { connection, prefix: PREFIX, lastEventId: `${Date.now() - EVENTS_BACK_MS}-0` });
 }
+
+const EVENTS_BACK_MS = 5_000;
 
 // Adds a job after checking its data; `opts.jobId` makes adding the same job twice a no-op (BullMQ refuses ':' in it),
 // and a job id a person cancelled is never added again (null then).
