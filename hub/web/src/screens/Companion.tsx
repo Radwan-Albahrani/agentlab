@@ -25,16 +25,7 @@ import {
 } from '../ds';
 import { useAct } from './act';
 import { CaseList, CaseView } from './cases';
-import {
-  FieldPage,
-  Health,
-  healthOf,
-  Instructions,
-  Logs,
-  Secrets,
-  SettingsList,
-  settingsTitle,
-} from './companionSettings';
+import { FieldPage, Health, healthOf, Instructions, Logs, Secrets, SettingsList, settingsTitle } from './companionSettings';
 import { historyKinds, Polls, Sent, TaskHistory, Work, WorkingRows } from './companionWork';
 import { PullRequests } from './pulls';
 import { RoutingPage } from './routing';
@@ -111,10 +102,7 @@ function useRemove(d: Data) {
 /** Its state in the bar: Live, Offline (last seen), or where a restart asked for here stands. */
 function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'down' | null }) {
   const now = useNow(5000);
-  const [word, tone] = statePill(
-    d.state,
-    d.health.down.map((a) => chatApp(a).name).join(' and ') || chatApp(d.app).name,
-  );
+  const [word, tone] = statePill(d.state, d.health.down.map((a) => chatApp(a).name).join(' and ') || chatApp(d.app).name);
   const working = d.tasks.filter((t) => t.status === 'working').length;
   if (restarting === 'restarting')
     return (
@@ -166,10 +154,7 @@ function ChannelsPage({ d }: { d: Data }) {
         />
       </Group>
       {d.apps.length > 0 && (
-        <Group
-          header="Chat apps"
-          footer={`Where people reach ${d.display}. It answers in the app each message came from.`}
-        >
+        <Group header="Chat apps" footer={`Where people reach ${d.display}. It answers in the app each message came from.`}>
           {d.apps.map((a) => {
             const [label, tone] = CHANNEL_STATE[a.state];
             return (
@@ -257,9 +242,7 @@ function Overview({ d }: { d: Data }) {
               render={page(`/companions/${d.name}/settings`)}
             />
             <Row
-              icon={
-                <GlyphTile icon="info" tone={health.tone === 'bad' || health.tone === 'warn' ? 'warn' : undefined} />
-              }
+              icon={<GlyphTile icon="info" tone={health.tone === 'bad' || health.tone === 'warn' ? 'warn' : undefined} />}
               title="Diagnostics"
               detail={health.line}
               chevron

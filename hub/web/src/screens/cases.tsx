@@ -62,8 +62,7 @@ const RUN = 300; // seconds: one person's messages this close together read as o
 const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
 const running = (t: Task) => t.status === 'working' || t.status === 'paused';
 // a brief task keeps only its last item: not its first ask
-const firstAsk = (t: Task) =>
-  t.brief ? t.title : (t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title);
+const firstAsk = (t: Task) => (t.brief ? t.title : (t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title));
 
 /** An errand's saved thread is the one in your DM, whatever side its lines say. */
 const errandDm = (t: Task) => t.party === 'errand';
@@ -94,8 +93,7 @@ interface Look {
 
 /** Someone's picture as the chat app has it: theirs, the companion's own icon (else its agent's mark), yours. */
 function Face({ name, src, look }: { name: string; src?: string; look: Look }) {
-  const known =
-    src || (name === look.me ? look.faces?.companion : name === 'You' ? look.faces?.owner : look.faces?.people[name]);
+  const known = src || (name === look.me ? look.faces?.companion : name === 'You' ? look.faces?.owner : look.faces?.people[name]);
   if (!known && name === look.me) return <AgentMark name={look.profile} size="small" />;
   return <PersonMark name={name} src={known || undefined} />;
 }
@@ -156,9 +154,7 @@ export function CaseList({ d }: { d: Companion }) {
         }}
       />
       {shown.length ? (
-        <Group
-          footer={`Conversations colleagues start with ${d.display}, and errands. Your own requests are under Tasks.`}
-        >
+        <Group footer={`Conversations colleagues start with ${d.display}, and errands. Your own requests are under Tasks.`}>
           {shown.map((t) => (
             <CaseRow key={t.id} to={`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`} t={t} look={look} />
           ))}
@@ -248,15 +244,7 @@ function Item({ it, t, who, look }: { it: CaseItem; t: Task; who: string; look: 
         gutter={<Face name={line.from} look={look} />}
         time={time}
         label={`${line.from} to ${line.to}`}
-        tint={
-          line.audience === 'you'
-            ? 'private'
-            : line.audience === 't3'
-              ? 't3'
-              : line.from === look.me
-                ? 'ours'
-                : undefined
-        }
+        tint={line.audience === 'you' ? 'private' : line.audience === 't3' ? 't3' : line.from === look.me ? 'ours' : undefined}
         head={
           <>
             <ThreadName>{line.from}</ThreadName>
@@ -408,8 +396,7 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
       {shown.map((e, i) => {
         const prev = shown[i - 1];
         const newDay = !prev || dayLabel(prev.at) !== dayLabel(e.at);
-        const run =
-          e.kind === 'said' && prev?.kind === 'said' && !newDay && prev.line.who === e.line.who && e.at - prev.at < RUN;
+        const run = e.kind === 'said' && prev?.kind === 'said' && !newDay && prev.line.who === e.line.who && e.at - prev.at < RUN;
         return (
           <div key={e.key}>
             {newDay && <ThreadDay>{dayLabel(e.at)}</ThreadDay>}
@@ -437,21 +424,13 @@ function CopyState({ t, app }: { t: Task; app: string }) {
       {total > copied && (
         <Row
           title={
-            <Progress
-              value={Math.round((100 * copied) / total)}
-              label={`Copying into your ${app} DM · ${copied} of ${total}`}
-            />
+            <Progress value={Math.round((100 * copied) / total)} label={`Copying into your ${app} DM · ${copied} of ${total}`} />
           }
         />
       )}
       {old > 0 && (
         <Row
-          title={
-            <Progress
-              value={Math.round((100 * cleared) / old)}
-              label={`Removing the old copy · ${cleared} of ${old}`}
-            />
-          }
+          title={<Progress value={Math.round((100 * cleared) / old)} label={`Removing the old copy · ${cleared} of ${old}`} />}
         />
       )}
     </Group>
@@ -511,9 +490,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
             <Row
               key={it.seq}
               icon={<GlyphTile icon="alert" tone="warn" />}
-              title={
-                it.kind === 'approval' ? (it.action ?? '') : `${it.label ? `To ${it.label}: ` : ''}${it.text ?? ''}`
-              }
+              title={it.kind === 'approval' ? (it.action ?? '') : `${it.label ? `To ${it.label}: ` : ''}${it.text ?? ''}`}
               wrap
             />
           ))}

@@ -89,8 +89,7 @@ export default function Agent() {
 }
 
 function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
-  if (part === 'devices')
-    return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
+  if (part === 'devices') return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'containers')
     return d.containers?.length ? (
@@ -116,10 +115,7 @@ function PartView({ part, name, d, pairing }: { part: Part; name: string; d: Age
         >
           <Row
             title={
-              <Meter
-                value={pct(r.usedMB, r.limitMB || 1)}
-                label={`${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB`}
-              />
+              <Meter value={pct(r.usedMB, r.limitMB || 1)} label={`${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB`} />
             }
           />
         </Group>
@@ -229,9 +225,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
                   key={acc.key}
                   icon={<GlyphTile icon="key" tone={acc.signedIn ? undefined : 'warn'} />}
                   title={acc.label}
-                  trailing={
-                    <Status tone={acc.signedIn ? 'ok' : 'idle'}>{acc.signedIn ? 'Signed in' : 'Not signed in'}</Status>
-                  }
+                  trailing={<Status tone={acc.signedIn ? 'ok' : 'idle'}>{acc.signedIn ? 'Signed in' : 'Not signed in'}</Status>}
                 />
               ))}
             </Group>
@@ -378,12 +372,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
         <Row icon={<GlyphTile icon="gear" />} title="Settings" detail="[host_agent] in cluster.toml" />
       ) : (
         canSee('/config') && (
-          <Row
-            icon={<GlyphTile icon="gear" />}
-            title="Config"
-            chevron
-            render={page(`/config/agentlab-agent-${name}`)}
-          />
+          <Row icon={<GlyphTile icon="gear" />} title="Config" chevron render={page(`/config/agentlab-agent-${name}`)} />
         )
       )}
     </Group>
