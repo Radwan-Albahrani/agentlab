@@ -990,21 +990,18 @@ describe('reminders', () => {
     spyOn(t3, 'runError').mockReturnValue(
       '{"failure":{"message":"Failed to authenticate: this login cannot be renewed"}}',
     );
-    spyOn(t3, 'snapshot').mockImplementation(
-      () =>
-        ({
-          running: false,
-          last_status: 'failed',
-          last_done: '2026-12-02T09:00:00.000Z',
-          messages: [],
-          requests: [],
-          asked: [],
-          workers: [],
-          prs: [],
-          interrupted_at: null,
-          typed: null,
-        }) as t3.Snapshot,
-    );
+    spyOn(t3, 'snapshot').mockImplementation(() => ({
+      running: false,
+      last_status: 'failed',
+      last_done: '2026-12-02T09:00:00.000Z',
+      messages: [],
+      requests: [],
+      asked: [],
+      workers: [],
+      prs: [],
+      interrupted_at: null,
+      typed: null,
+    }));
     await idleTick(task);
     await poll();
     expect(machine.running(task)).toBe(true);
