@@ -343,10 +343,8 @@ export class Upstream {
       codeIndex: {
         on: true,
         detail: agent === 'admin' ? 'Indexing agentlab · 40%' : '2 projects indexed',
-        skipped:
-          agent === 'admin'
-            ? []
-            : [{ name: 'django', why: `7,105 files, over the 3,000-${String.fromCodePoint(0x2060)}file limit` }],
+        notIndexed:
+          agent === 'admin' ? [] : [{ name: 'django', why: 'Ran out of memory while indexing; tries again tonight' }],
         ...(agent === 'admin' ? {} : { updated: Date.now() / 1000 - 240 }),
       },
     };

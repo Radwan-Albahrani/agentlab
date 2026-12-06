@@ -139,7 +139,7 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
             checked={d.codeIndex.on}
             onCheckedChange={(on) => void act({ action: 'code-index', on })}
           />
-          {/* status and skipped repositories get rows of their own so their lines wrap instead of being cut */}
+          {/* the status and each repository not indexed get rows of their own so their lines wrap instead of being cut */}
           {d.codeIndex.on && (
             <Row
               icon={d.codeIndex.updated ? <GlyphTile icon="check" tone="ok" /> : <GlyphTile icon="clock" />}
@@ -149,7 +149,7 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
             />
           )}
           {d.codeIndex.on &&
-            d.codeIndex.skipped.map((s) => (
+            d.codeIndex.notIndexed.map((s) => (
               <Row
                 key={s.name}
                 icon={<GlyphTile icon="alert" tone="warn" />}

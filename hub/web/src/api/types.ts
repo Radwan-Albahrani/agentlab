@@ -316,7 +316,7 @@ export interface AccountsPage {
   browserUp: boolean;
   browserUrl: string | null;
   codeMode?: boolean; // absent on older agents
-  codeIndex?: { on: boolean; detail: string; skipped: { name: string; why: string }[]; updated?: number }; // absent on older agents
+  codeIndex?: { on: boolean; detail: string; notIndexed: { name: string; why: string }[]; updated?: number }; // absent on older agents
 }
 
 export type CompanionState = 'live' | 'disconnected' | 'offline' | 'unconfigured';

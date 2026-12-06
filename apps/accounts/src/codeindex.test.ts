@@ -96,7 +96,7 @@ describe('the code index switch', () => {
     expect((await page.page(ctx, new SignIns(ctx))).codeIndex).toEqual({
       on: true,
       detail: 'Your T3 projects’ repositories get indexed in the background.',
-      skipped: [],
+      notIndexed: [],
     });
     await codeindex.turn(ctx, false);
     expect((await page.page(ctx, new SignIns(ctx))).codeIndex.on).toBe(false);

@@ -141,35 +141,58 @@ describe('indexing a repository', () => {
     ]);
   });
 
-  test('a repository over the file limit is skipped, and its line says why', async () => {
+  test('a build killed at its memory ceiling fails on its own, its line says so, and only the nightly run retries', async () => {
     const { ctx, repo } = setup();
-    for (let i = 0; i < job.MAX_FILES; i++) writeFileSync(join(repo, `f${i}.ts`), '');
-    git(repo, 'add', '.');
-    git(repo, 'commit', '-qm', 'many');
-    const ran: string[][] = [];
-    expect(await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, fake(ran))).toBe(
-      `Not indexed: 3,001 files, over the 3,000-${job.JOIN}file limit`,
-    );
-    expect(ran).toEqual([]);
-    expect(existsSync(join(repo, '.repowise'))).toBe(false);
-    const small = setup().repo;
-    await job.runIndex(ctx, { repo: small, why: 'first' }, undefined, never, fake(ran));
+    const big = join(dirname(repo), 'django');
+    git(repo, 'clone', '-q', repo, big);
+    const oom: job.Runner = async (...args) => ({ ...(await fake([])(...args)), code: 137, oom: true });
+    const outcome = await job.runIndex(ctx, { repo: big, why: 'first' }, undefined, never, oom).then(String, String);
+    expect(outcome).toStartWith('UnrecoverableError: repowise init');
+    expect(outcome).toEndWith('the nightly run tries again');
+    await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, fake([]));
     const shown = await job.status(ctx, undefined);
-    expect(shown.detail).toBe(`${small.split('/').at(-1) ?? ''} indexed`);
-    expect(shown.updated).toBe(ctx.now());
+    expect([shown.detail, shown.updated]).toEqual(['shop indexed', ctx.now()]);
+    expect(shown.notIndexed).toEqual([{ name: 'django', why: job.OUT_OF_MEMORY }]);
     ctx.clock += 60;
-    await job.runIndex(ctx, { repo: setup().repo, why: 'first' }, undefined, never, fake(ran));
+    await job.runIndex(ctx, { repo: setup().repo, why: 'first' }, undefined, never, fake([]));
     const two = await job.status(ctx, undefined);
     expect([two.detail, two.updated]).toEqual(['2 projects indexed', ctx.now()]);
-    expect(shown.skipped).toEqual([{ name: 'shop', why: `3,001 files, over the 3,000-${job.JOIN}file limit` }]);
-    t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock + 1) }]);
+    t3(ctx, [{ id: 'p1', root: big, ended: iso(ctx.clock + 1) }]);
     ctx.clock += job.DEBOUNCE_S + 60;
-    expect(await job.due(ctx)).toEqual([]); // not counted again until it changes
+    writeFileSync(join(big, 'app.ts'), 'export const a = 9;\n');
+    expect(await job.due(ctx)).toEqual([]); // not after a turn, even changed
+    expect(await job.due(ctx, true)).toEqual([{ repo: big, why: 'nightly' }]);
+  });
+
+  test('the memory watch kills a build over its ceiling and nothing else', async () => {
+    const { repo } = setup();
+    const hungry = `const b = Buffer.alloc(${300 * 2 ** 20}, 1); await Bun.sleep(30_000); console.log(b.length);`;
+    const runner = job.spawnRunner([process.execPath, '-e', hungry, 'repowise'], () => ({
+      limitMs: 20_000,
+      memoryMb: 150,
+      watchMs: 100,
+    }));
+    const started = Date.now();
+    const ran = await runner(['init'], repo, () => undefined, never);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(ran.oom).toBe(true);
+    expect(ran.out).toContain('killed over its 150 MB memory ceiling');
+  });
+
+  test("the ceiling is 2.5 GB, or 40% of the agent's own memory limit when that is lower", () => {
+    const cgroup = tmp();
+    expect(job.memoryCeilingMb(join(cgroup, 'none'))).toBe(2560);
+    writeFileSync(join(cgroup, 'memory.max'), 'max\n');
+    expect(job.memoryCeilingMb(cgroup)).toBe(2560);
+    writeFileSync(join(cgroup, 'memory.max'), `${4 * 2 ** 30}\n`);
+    expect(job.memoryCeilingMb(cgroup)).toBe(1638);
+    writeFileSync(join(cgroup, 'memory.max'), `${24 * 2 ** 30}\n`);
+    expect(job.memoryCeilingMb(cgroup)).toBe(2560);
   });
 
   test('an index still running at the time limit is stopped, and the job fails saying so', async () => {
     const { repo } = setup();
-    const slow = job.spawnRunner(['bash', '-c', 'sleep 30', 'repowise'], 200);
+    const slow = job.spawnRunner(['bash', '-c', 'sleep 30', 'repowise'], () => ({ limitMs: 200, memoryMb: 2560 }));
     const started = Date.now();
     const ran = await slow(['init'], repo, () => undefined, never);
     expect(Date.now() - started).toBeLessThan(10_000);

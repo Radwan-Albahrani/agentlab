@@ -82,7 +82,8 @@ from an index of each T3 project's repository. `apps/accounts/src/codeindex.ts` 
 notes (`<!-- code-index -->`). `apps/accounts/src/codeindex-job.ts` builds and updates the indexes on the agent's queue
 `code-index`, one repository at a time with one parse worker, through `agent-throttle-run` and `ionice -c3`: the first
 time, after a chat turn ends with the repository changed (at most every 10 minutes), and nightly, each run stopped
-after 45 minutes. A repository over 3,000 tracked files is skipped (it would need more than ~1.5 GB). The index is
+after 45 minutes. Every repository is indexed; a build whose processes use more than 2.5 GB (or 40% of the agent's
+memory limit, when lower) is killed on its own and that repository waits for the nightly run. The index is
 `.repowise/` in the repository, hidden by its `.git/info/exclude` (which its worktrees share; a worktree answers from
 its main checkout's index), and a run that leaves anything of repowise's in `git status` fails.
 

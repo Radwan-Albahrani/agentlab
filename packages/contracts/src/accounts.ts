@@ -98,11 +98,11 @@ export const Page = z.object({
   env: z.record(z.string(), Masked),
   browserUp: z.boolean(),
   codeMode: z.boolean(),
-  // detail: what the index is doing; skipped: the repositories too big to index, and why
+  // detail: what the index is doing; notIndexed: the repositories whose build failed, and why
   codeIndex: z.object({
     on: z.boolean(),
     detail: z.string(),
-    skipped: z.array(z.object({ name: z.string(), why: z.string() })),
+    notIndexed: z.array(z.object({ name: z.string(), why: z.string() })),
     updated: z.number().optional(), // epoch seconds of the newest index
   }),
 });

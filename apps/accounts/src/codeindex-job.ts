@@ -2,11 +2,12 @@
 // at a time, at the lowest priority (agent-throttle-run: nice 19 and the host broker's memory admission; ionice idle).
 // A repository is indexed the first time it is seen, again after a chat turn ends in its project with the repository
 // changed (at most every 10 minutes), and nightly. No watcher and no git hook: a resident process per agent costs RAM.
-// A repository over MAX_FILES is skipped: indexing it would take more memory than the host can spare.
+// Every repository is indexed, big ones too: a build over its memory ceiling (memoryCeilingMb) is killed on its own,
+// never the agent, and that repository waits for the nightly run.
 // The index never reaches a repository: `.repowise/` is hidden by the repository's .git/info/exclude (its worktrees
 // share it), and a run that leaves anything of repowise's in `git status` fails.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Job, Queue } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
@@ -24,8 +25,11 @@ export const NIGHTLY = '30 3 * * *';
 export const LOOP_MS = 60_000;
 // a wedged index is stopped so it can't hold the queue (django, 7,105 files, took 12 min on 2 CPUs)
 export const RUN_LIMIT_MS = 45 * 60_000;
-// one parse worker peaked at 1167 MB for 1,033 files and 1872 MB for 7,105: about 1.4 GB at this many tracked files
-export const MAX_FILES = 3000;
+// one parse worker peaked at 1167 MB on agentlab (1,033 files) and 1872 MB on django (7,105): room for both
+export const MEMORY_CEILING_MB = 2560;
+export const MEMORY_SHARE = 0.4; // of the agent's own memory limit, when that is lower
+export const WATCH_MS = 2000;
+export const OUT_OF_MEMORY = 'Ran out of memory while indexing; tries again tonight';
 export const INDEX_DIR = '.repowise';
 export const EXCLUDE_LINE = `/${INDEX_DIR}/`;
 // What repowise writes into a repository when nothing stops it (its editor setup, agent files and hook).
@@ -61,10 +65,10 @@ const STAGES = ['ingestion', 'analysis', 'generation', 'persistence'];
 // one parse and one git worker: the peaks above; more workers took agentlab to 1652 MB
 const INDEX_ENV = { ...ENV, REPOWISE_PARSE_WORKERS: '1', REPOWISE_GIT_WORKERS: '1' };
 
-// skipped: the tracked files of a repository too big to index
+// oom: its last build was killed at the memory ceiling, so only the nightly run tries it again
 const Indexed = z.record(
   z.string(),
-  z.object({ fingerprint: z.string(), at: z.number(), ok: z.boolean(), skipped: z.number().optional() }),
+  z.object({ fingerprint: z.string(), at: z.number(), ok: z.boolean(), oom: z.boolean().optional() }),
 );
 type Indexed = z.infer<typeof Indexed>;
 
@@ -73,14 +77,38 @@ export function indexed(ctx: Ctx): Indexed {
   return parsed.success ? parsed.data : {};
 }
 
-function remember(ctx: Ctx, repo: string, fingerprint: string, ok: boolean, skipped?: number): void {
-  const entry = { fingerprint, at: ctx.now(), ok, ...(skipped === undefined ? {} : { skipped }) };
+function remember(ctx: Ctx, repo: string, fingerprint: string, ok: boolean, oom = false): void {
+  const entry = { fingerprint, at: ctx.now(), ok, ...(oom ? { oom } : {}) };
   writeText(ctx.paths.codeIndex, JSON.stringify({ ...indexed(ctx), [repo]: entry }));
 }
 
-async function trackedFiles(ctx: Ctx, repo: string): Promise<number> {
-  const out = (await git(ctx, repo, 'ls-files', '-z')) ?? '';
-  return out.split('\0').filter(Boolean).length;
+// The most a build may use: MEMORY_CEILING_MB, or MEMORY_SHARE of the agent's own limit when that is lower.
+export function memoryCeilingMb(cgroup = '/sys/fs/cgroup'): number {
+  try {
+    const limit = readFileSync(join(cgroup, 'memory.max'), 'utf8').trim();
+    if (/^\d+$/.test(limit)) return Math.min(MEMORY_CEILING_MB, Math.floor((Number(limit) / 2 ** 20) * MEMORY_SHARE));
+  } catch {
+    // no limit to read
+  }
+  return MEMORY_CEILING_MB;
+}
+
+// The memory a process group holds, in MB: its processes' proportional share (so shared pages count once) of anonymous
+// and shared memory, which can't be dropped the way mapped files can; the measured peaks above are the same kind.
+export function groupMemoryMb(pgid: number, proc = '/proc'): number {
+  let kb = 0;
+  for (const pid of readdirSync(proc).filter((d) => /^\d+$/.test(d))) {
+    try {
+      const stat = readFileSync(join(proc, pid, 'stat'), 'utf8');
+      // after the command's closing parenthesis: state, parent, process group
+      if (Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]) !== pgid) continue;
+      const rollup = readFileSync(join(proc, pid, 'smaps_rollup'), 'utf8');
+      for (const kind of ['Anon', 'Shmem']) kb += Number(new RegExp(`^Pss_${kind}:\\s+(\\d+)`, 'm').exec(rollup)?.[1] ?? 0);
+    } catch {
+      // ended meanwhile, or not ours to read
+    }
+  }
+  return kb / 1024;
 }
 
 export function hasIndex(repo: string): boolean {
@@ -167,6 +195,7 @@ export interface Ran {
   code: number;
   out: string; // the tail of what it printed on stderr
   written: string[]; // files its summary says it wrote
+  oom?: boolean; // killed at its memory ceiling
 }
 
 // Runs repowise in `repo`, telling `progress` its percentage; ends it when `cancelled` aborts.
@@ -207,10 +236,17 @@ export function readProgress(lines: Iterable<string>, at: { stage: number }): { 
   return { percent, written };
 }
 
-// A runner of `command` (repowise, or a stand-in in tests) that is stopped after `limitMs`.
+export interface Limits {
+  limitMs: number; // stopped after this long
+  memoryMb: number; // killed once its process group uses more
+  watchMs?: number; // how often its memory is read
+}
+
+// A runner of `command` (repowise, or a stand-in in tests) that is stopped at its limits.
 export const spawnRunner =
-  (command: readonly string[], limitMs: number): Runner =>
+  (command: readonly string[], limits: () => Limits): Runner =>
   async (argv, repo, progress, cancelled) => {
+    const { limitMs, memoryMb, watchMs = WATCH_MS } = limits();
     const proc = Bun.spawn([...command, ...argv, '--progress', 'json'], {
       cwd: repo,
       env: { ...process.env, ...INDEX_ENV },
@@ -228,11 +264,18 @@ export const spawnRunner =
     };
     cancelled.addEventListener('abort', stop, { once: true });
     process.once('exit', stop);
-    const late = { timedOut: false };
+    const late = { timedOut: false, oom: false };
     const timer = setTimeout(() => {
       late.timedOut = true;
       stop();
     }, limitMs);
+    // the container's cgroup is read-only and an address-space limit (ulimit -v) stops its threads starting, so the
+    // memory is watched from here
+    const watch = setInterval(() => {
+      if (groupMemoryMb(proc.pid) <= memoryMb) return;
+      late.oom = true;
+      stop();
+    }, watchMs);
     const at = { stage: 0 };
     let written: string[] = [];
     let rest = '';
@@ -246,15 +289,23 @@ export const spawnRunner =
     }
     const code = await proc.exited;
     clearTimeout(timer);
+    clearInterval(watch);
     cancelled.removeEventListener('abort', stop);
     process.removeListener('exit', stop);
     const tail = (await stderr).trim().split('\n').slice(-20).join('\n');
-    const out = late.timedOut ? `stopped after ${Math.round(limitMs / 1000)} s, still running\n${tail}`.trim() : tail;
-    return { code, out, written };
+    const why = late.oom
+      ? `killed over its ${memoryMb} MB memory ceiling`
+      : late.timedOut
+        ? `stopped after ${Math.round(limitMs / 1000)} s, still running`
+        : '';
+    return { code, out: `${why}\n${tail}`.trim(), written, oom: late.oom };
   };
 
 // repowise at the lowest priority: the host broker's memory admission and nice 19, and idle I/O
-export const realRunner = spawnRunner(['agent-throttle-run', 'repowise', 'ionice', '-c3', REPOWISE], RUN_LIMIT_MS);
+export const realRunner = spawnRunner(['agent-throttle-run', 'repowise', 'ionice', '-c3', REPOWISE], () => ({
+  limitMs: RUN_LIMIT_MS,
+  memoryMb: memoryCeilingMb(),
+}));
 
 export interface IndexData {
   repo: string;
@@ -276,11 +327,6 @@ export async function runIndex(
   const last = indexed(ctx)[repo];
   const fresh = hasIndex(repo);
   if (fresh && last?.ok && last.fingerprint === now) return 'already up to date';
-  const files = await trackedFiles(ctx, repo);
-  if (files > MAX_FILES) {
-    remember(ctx, repo, now, false, files);
-    return `Not indexed: ${tooBig(files)}`;
-  }
   await hideIndex(ctx, repo);
   const before = await statusPaths(ctx, repo);
   const hadHook = (await hookLeft(ctx, repo)).length > 0;
@@ -305,6 +351,10 @@ export async function runIndex(
     await failed();
     throw new UnrecoverableError(`repowise wrote into ${repo}: ${left.join(', ')}`);
   }
+  if (ran.oom) {
+    remember(ctx, repo, now, false, true);
+    throw new UnrecoverableError(`repowise ${argv[0] ?? ''} ${ran.out}; the nightly run tries again`);
+  }
   // 2: finished with gaps it names (a file it could not parse); the index answers for the rest
   if (ran.code !== 0 && ran.code !== 2) {
     await failed();
@@ -315,19 +365,20 @@ export async function runIndex(
 }
 
 // The repositories to index now: new ones, and those changed since their index whose project had a chat turn end
-// since, once DEBOUNCE_S has passed (`nightly`: every changed one).
+// since, once DEBOUNCE_S has passed (`nightly`: every changed one, and those that ran out of memory).
 export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
   if (!on(ctx)) return [];
   const seen = indexed(ctx);
   const out: IndexData[] = [];
   for (const p of projects(ctx)) {
     const last = seen[p.repo];
+    if (last?.oom && !nightly) continue;
     if (last && !nightly && (p.turnEnded <= last.at || ctx.now() - last.at < DEBOUNCE_S)) continue;
     const now = await fingerprint(ctx, p.repo);
     if (now === null) continue;
     // a run that failed is tried again once the repository changes (or its index went missing after it worked)
     if (!last) out.push({ repo: p.repo, why: 'first' });
-    else if (last.fingerprint !== now || (last.ok && !hasIndex(p.repo)))
+    else if (last.oom || last.fingerprint !== now || (last.ok && !hasIndex(p.repo)))
       out.push({ repo: p.repo, why: nightly ? 'nightly' : 'changed' });
   }
   return out;
@@ -368,44 +419,36 @@ export async function scheduleNightly(queue: Queue): Promise<void> {
 export interface Status {
   on: boolean;
   detail: string; // the switch's line: what the index is doing
-  skipped: { name: string; why: string }[]; // the repositories too big to index, each a line of its own
+  notIndexed: { name: string; why: string }[]; // the repositories whose build ran out of memory, a line each
   updated?: number; // epoch seconds of the newest index, which the page shows as "updated 4 min ago"
 }
 
 // The switch and its line (the running job's repository and progress, else how many are indexed), and the
-// repositories it skipped.
+// repositories that ran out of memory.
 export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status> {
-  if (!on(ctx)) return { on: false, detail: 'Chats find their way around repositories by reading files.', skipped: [] };
+  if (!on(ctx))
+    return { on: false, detail: 'Chats find their way around repositories by reading files.', notIndexed: [] };
   const all = Object.entries(indexed(ctx)).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
-  const skipped = all.flatMap(([repo, s]) =>
-    s.skipped === undefined ? [] : [{ name: nameOf(repo), why: tooBig(s.skipped) }],
-  );
+  const notIndexed = all.flatMap(([repo, s]) => (s.oom ? [{ name: nameOf(repo), why: OUT_OF_MEMORY }] : []));
   const [job] = queue ? await queue.getActive(0, 0) : [];
   const parsed = codeIndex.schema.safeParse(job?.data);
   if (job && parsed.success) {
     const progress = typeof job.progress === 'number' ? ` · ${job.progress}%` : '';
-    return { on: true, detail: `Indexing ${nameOf(parsed.data.repo)}${progress}`, skipped };
+    return { on: true, detail: `Indexing ${nameOf(parsed.data.repo)}${progress}`, notIndexed };
   }
   const done = all.filter(([repo, s]) => s.ok && hasIndex(repo));
   const [first] = done;
   if (first) {
     const what = done.length === 1 ? nameOf(first[0]) : `${done.length} projects`;
     const updated = Math.max(...done.map(([, s]) => s.at));
-    return { on: true, detail: `${what} indexed`, skipped, updated };
+    return { on: true, detail: `${what} indexed`, notIndexed, updated };
   }
-  const waiting = skipped.length
+  const waiting = notIndexed.length
     ? 'Nothing indexed yet.'
     : 'Your T3 projects’ repositories get indexed in the background.';
-  return { on: true, detail: waiting, skipped };
+  return { on: true, detail: waiting, notIndexed };
 }
 
 function nameOf(repo: string): string {
   return repo.split('/').at(-1) ?? repo;
-}
-
-// a word joiner (U+2060) after the hyphen keeps "3,000-file" on one line when the hub wraps it
-export const JOIN = String.fromCodePoint(0x2060);
-
-export function tooBig(files: number): string {
-  return `${files.toLocaleString('en-US')} files, over the ${MAX_FILES.toLocaleString('en-US')}-${JOIN}file limit`;
 }
