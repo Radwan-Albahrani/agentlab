@@ -1,5 +1,5 @@
 import { OWNER, bot, click, fresh, setSettings } from './harness.ts';
-import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -19,6 +19,9 @@ import { agentSends, errand, receipts, toAlex } from './helpers-decisions.ts';
 beforeEach(async () => {
   mock.restore();
   await fresh();
+});
+
+afterEach(() => {
   errands.creds.clear();
 });
 

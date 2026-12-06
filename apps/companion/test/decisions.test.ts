@@ -26,12 +26,12 @@ const APPROVAL = { type: 'approval', action: 'Give Alex access', details: 'To th
 beforeEach(async () => {
   mock.restore();
   await fresh();
-  decisions.answers.clear();
-  errands.creds.clear();
 });
 
 afterEach(() => {
   rmSync(join(drafts.DRAFTS, 'weekly'), { recursive: true, force: true });
+  decisions.reset();
+  errands.creds.clear();
 });
 
 function only(t: Task): DecisionRow {
