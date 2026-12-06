@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { isPhone, menuItem, toast } from './support';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
@@ -26,15 +26,21 @@ function docketOf(base: string): string {
   return url.origin;
 }
 
+async function reset(request: APIRequestContext, empty = false) {
+  const said = await request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/reset`, { data: { empty } });
+  expect(said.ok()).toBe(true);
+}
+
 async function fresh(page: Page, empty = false, mine = false) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const base = test.info().project.use.baseURL ?? '';
-  const reset = await page.request.post(`${docketOf(base)}/test/reset`, { data: { empty } });
-  expect(reset.ok()).toBe(true);
+  await reset(page.request, empty);
   if (!mine) await allIssues(page);
   return errors;
 }
+
+// the worker's other specs read this hub's Docket as seeded (Needs you, the menu): put back what a test changed
+test.afterEach(({ request }) => reset(request));
 
 // A board opens on the person's own issues (Assigned to me); these tests start from All, until a view is picked.
 async function allIssues(page: Pick<Page, 'addInitScript'>) {

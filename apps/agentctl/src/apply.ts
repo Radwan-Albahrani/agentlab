@@ -31,6 +31,7 @@ import { queueFolders } from './queuefolders.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safeguards from './safeguards.ts';
+import { progress } from './steps.ts';
 import * as template from './template.ts';
 import {
   AGENT_UID,
@@ -683,8 +684,9 @@ export async function apply(
   await hostsfile.ensure([], plan);
   await wslhost.ensure(cfg, plan);
   await images.ensure(cfg, plan, build);
-  for (const [name, [kind, key]] of render.stacks(cfg)) {
-    if (only && !only.has(name)) continue;
+  const stacks = [...render.stacks(cfg)].filter(([name]) => !only || only.has(name));
+  for (const [i, [name, [kind, key]]] of stacks.entries()) {
+    progress({ done: i, total: stacks.length, item: name.replace(/^agentlab-/, '') });
     if (dry) {
       const why = deploy.whyDeploy(
         cfg,

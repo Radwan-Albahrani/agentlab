@@ -174,7 +174,7 @@ describe('Migration (operations)', () => {
       expect(() => {
         backup.copyDb(agent, `${backup.T3_DIR}/userdata/other.sqlite`, `${d}/out/other.sqlite`);
       }).toThrow();
-      expect(existsSync(`${d}/out`)).toBe(false);
+      expect(readdirSync(`${d}/out`)).toEqual([]);
       // the whole .t3 a link: nothing is backed up from it
       rmSync(`${agent}/home/.t3`, { recursive: true });
       symlinkSync(`${d}/outside`, `${agent}/home/.t3`);
@@ -183,6 +183,27 @@ describe('Migration (operations)', () => {
       expect(out.databases).toBe(0);
       expect(existsSync(`${d}/backups/2026-01-02/agents`)).toBe(false);
     } finally {
+      done();
+    }
+  });
+
+  test('a copy that hangs (a FIFO swapped in) is stopped and fails only that database', () => {
+    const [d, done] = tempDir();
+    const run = spyOn(util, 'run').mockImplementation((cmd) => {
+      if (cmd.some((c) => c.endsWith('vacuum.ts'))) {
+        writeFileSync(`${d}/out/a.db.tmp`, 'half');
+        throw new util.TimeoutExpired(`${cmd.join(' ')} timed out`);
+      }
+      return [0, ''];
+    });
+    try {
+      expect(() => {
+        backup.copyDb(d, 'a.db', `${d}/out/a.db`, 1);
+      }).toThrow(`its copy hung (stopped after ${1 + backup.HANG_S} s)`);
+      expect(run.mock.calls[0]?.[1]).toMatchObject({ timeout: 1 + backup.HANG_S });
+      expect(readdirSync(`${d}/out`)).toEqual([]);
+    } finally {
+      run.mockRestore();
       done();
     }
   });
