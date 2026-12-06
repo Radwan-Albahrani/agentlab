@@ -730,6 +730,19 @@ describe('the card pipeline', () => {
     expect(text).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
   });
 
+  test('runs at once on one repository each work in a worktree and a branch of their own', () => {
+    const w = world();
+    const facts = { ...pipeline.freshFacts(), project: 'app' };
+    const one = dispatch();
+    const two = dispatch({ runId: 'run2', issue: { ...one.issue, identifier: 'AGE-2' } }); // the same title
+    const tree = (text: string) => /worktree add (\S+) -b (\S+)`/.exec(text)?.slice(1);
+    const a = tree(pipeline.workPrompt(w.deps, 'run1', one, facts));
+    const b = tree(pipeline.workPrompt(w.deps, 'run2', two, facts));
+    expect(a).toEqual([`${w.ctx.env.workspace}/worktrees/app/AGE-1`, 'docket/age-1-fix-login']);
+    expect(b).toEqual([`${w.ctx.env.workspace}/worktrees/app/AGE-2`, 'docket/age-2-fix-login']);
+    expect(pipeline.folder(w.deps, 'run1')).not.toBe(pipeline.folder(w.deps, 'run2'));
+  });
+
   test('a run that fails stops a chat of it still going', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());

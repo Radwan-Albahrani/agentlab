@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_PIPELINE, LINEAR_OFF } from '../src/boards.ts';
 import { MIGRATIONS, openDb } from '../src/db/index.ts';
 import { boards, comments, runs } from '../src/db/schema.ts';
 
@@ -49,6 +50,35 @@ describe('the database', () => {
     ]);
     db.$client.close();
     expect(readdirSync(join(dir, 'backups'))).toEqual(['docket-2.db']);
+  });
+
+  test('a board still at the old default of one run at once moves to three; one set otherwise keeps its number', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    const before = join(dir, 'before');
+    const all = readdirSync(MIGRATIONS).sort();
+    for (const m of all.slice(0, all.indexOf('20261206143514_wip_three'))) {
+      cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+    }
+    const path = join(dir, 'docket.db');
+    const old = openDb(path, 1, before);
+    const pipeline = { ...DEFAULT_PIPELINE, repo: 'acme/app' };
+    const board = { kind: 'team', name: 'B', owner: 'sara@example.com', linear: LINEAR_OFF, created: 1 } as const;
+    for (const [id, wip] of [
+      ['one', 1],
+      ['two', 2],
+      ['five', 5],
+    ] as const) {
+      old
+        .insert(boards)
+        .values({ ...board, id, key: id.toUpperCase(), pipeline: { ...pipeline, wip } })
+        .run();
+    }
+    old.$client.close();
+    const db = openDb(path, 2);
+    const rows = db.select().from(boards).all();
+    expect(Object.fromEntries(rows.map((b) => [b.id, b.pipeline.wip]))).toEqual({ one: 3, two: 2, five: 5 });
+    expect(rows.find((b) => b.id === 'one')?.pipeline).toEqual({ ...pipeline, wip: 3 });
+    db.$client.close();
   });
 
   test('a run saved stopped before stopping is stopping while its chats were not seen settled', () => {

@@ -248,9 +248,16 @@ naming an agent you may not open is ignored.
    watcher runs each as `agentctl` in its own systemd unit, one at a time, with the log streamed back to the page.
 6. **T3 has its own sign-in too.** T3 only answers paired devices (bearer sessions from one-time pairing links), so
    even a routing mistake doesn't open someone's chats.
-7. **The admin sees everything.** Admins (listed in `auth.admins`) can open every agent and the hub. People should be
+7. **Volumes are the only folders agents share** (`[volumes.<name>]`, none by default): a host folder bind-mounted
+   into the agents it names (every agent unless `owners` or `agents` narrow it), read-only unless `read_only = false`.
+   A writable one may only go to one person's agents: what an agent writes there (a skill in `~/.agents`, a script)
+   runs in the others, so only a read-only volume crosses people. Targets stay
+   out of the agent's own state (`~/.claude`, `~/.t3`, `~/.config`, ...), sources out of system folders and out of
+   `<data>` except `<data>/volumes` and `<data>/shared`. A writable volume is container-writable, so the host agent
+   never loads from it.
+8. **The admin sees everything.** Admins (listed in `auth.admins`) can open every agent and the hub. People should be
    told this.
-8. **The host agent is root on the host** (`[host_agent]`, off by default): only admins see it on the hub, T3 answers
+9. **The host agent is root on the host** (`[host_agent]`, off by default): only admins see it on the hub, T3 answers
    only devices paired from there (or `agentctl host-agent pair`), and trust flows host → containers only: it never
    reads a container-writable path or routes through a container, and containers can't reach its ports.
 
@@ -526,6 +533,7 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 <agent dir>                         home/ workspace/ linuxbrew/ — <data>/agents/<id> (shared) or <data>/people/<person>/<id>
                                     (per-person); cluster.json agents[].path is the resolved host path, use it everywhere
 <data>/shared/android-sdk/          one Android SDK + system image, mounted read-only into every agent
+<data>/volumes/<name>/              a [volumes.<name>] without its own source, mounted into the agents it names
 <data>/companions/<name>/           a companion's data (companion.db, heartbeat, settings); removed ones in .removed/
 <data>/files/<id>/                  the agent's file manager config and database
 <data>/state/                       agentctl's own state (companions.json, subnet numbers, seeded companions)
