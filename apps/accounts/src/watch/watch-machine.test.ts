@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  FIX_WAIT_S,
   freshWatch,
   LIMITS,
   MAX_HOURS,
@@ -293,6 +294,16 @@ describe('the watch machine', () => {
     expect(watchState(moveWatch(fixing, { type: 'fix_over' }))).toBe('done');
     const extended = run([{ type: 'extend', endsAt: ENDS + 3600 }, { type: 'fix_over' }], fixing);
     expect(watchState(extended)).toBe('watching');
+  });
+
+  test('a fix nobody answers holds the watch a day past the window at most: then it is done', () => {
+    const fixing = run(
+      [{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }, { type: 'window_over', at: ENDS }],
+      at('watching', RELEASED),
+    );
+    expect(watchState(moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_S - 1 }))).toBe('fixing');
+    const capped = moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_S });
+    expect([watchState(capped), capped.context.why]).toEqual(['done', 'the fix waited a day after the window']);
   });
 
   test('a rollback pauses it only after release, and a deploy with the PR again resumes it', () => {

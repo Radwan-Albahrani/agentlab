@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "0f9e192e-8970-4b19-9faf-b04e19a30f8e",
+  "id": "03a0d743-9707-43ea-aa3c-dc2ecc0997be",
   "prevIds": ["2ac6b321-4694-4abe-b1c9-51be5f47b222"],
   "ddl": [
     {
@@ -1071,6 +1071,26 @@
     {
       "table": "watch_tools",
       "name": "args",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_tools",
+      "name": "approval",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_tools",
+      "name": "calls",
       "type": "text",
       "notNull": true,
       "autoincrement": false,

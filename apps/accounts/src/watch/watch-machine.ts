@@ -25,6 +25,7 @@ const RESUMABLE = ['mapping', 'validating', 'armed', 'watching', 'hit', 'fixing'
 type Resumable = (typeof RESUMABLE)[number];
 
 export const LIMITS = { wakes: 3, fixes: 1, repairs: 1 };
+export const FIX_WAIT_S = 24 * 3600; // a fix still not merged or declined this long after the window: the watch ends
 
 export interface WatchContext {
   hours: number; // the window after release
@@ -118,6 +119,8 @@ export const watchMachine = setup({
       event.type === 'triaged' && event.verdict === 'ours' && context.fixes < LIMITS.fixes,
     windowEnded: ({ context, event }) =>
       event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt,
+    fixWaitOver: ({ context, event }) =>
+      event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt + FIX_WAIT_S,
     windowWasOver: ({ context }) => context.windowOver,
     rolledBack: ({ context }) => context.rollbackAt > 0,
     inWindow: ({ context, event }) =>
@@ -243,7 +246,14 @@ export const watchMachine = setup({
       on: {
         fix_over: { target: 'watching' },
         hit: { actions: 'reported' },
-        window_over: { guard: 'windowEnded', actions: 'windowOver' },
+        window_over: [
+          {
+            guard: 'fixWaitOver',
+            target: 'done',
+            actions: { type: 'why', params: { why: 'the fix waited a day after the window' } },
+          },
+          { guard: 'windowEnded', actions: 'windowOver' },
+        ],
         extend: { guard: 'inWindow', actions: 'extend' },
         rolled_back: { actions: 'rolledBack' },
         redeployed: { actions: 'redeployed' },

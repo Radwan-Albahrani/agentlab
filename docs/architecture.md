@@ -471,7 +471,18 @@ PR's footprint in production into monitors; code runs them with no model until s
   one use, for that act, 10 minutes, signed by the hub or by the person's channels service for the owner's own button
   press. `apply` keeps the private keys in the hub's secrets (`secrets/approvals/hub.key`) and the channels keys
   (`approval.key`), and gives each agent only the public keys, read-only (`<data>/approvers/<id>` at
-  `/etc/agentlab-approvers`), so nothing in the agent, its chats or its companions can sign one.
+  `/etc/agentlab-approvers`; the host agent reads its folder in place through `AGENT_APPROVERS`), so nothing in the
+  agent, its chats or its companions can sign one. An approval names what its button showed: a hash of the exact calls
+  for an Allow, the reviewed commit for a Merge or Undo. One for something that changed since is refused with "this
+  changed since you saw it" and the card is shown again. It is kept with what it approved (each approved call's row,
+  the fix) and its signature is read again each time that is used, so a row written into `runs.db` or a job put on the
+  queue approves nothing. The channels service signs only presses of watch buttons it posted itself.
+- **What the gate protects, and what it doesn't**: it stops acts through Accounts that the owner didn't approve,
+  whether from the agent's chats, its companions or anything reaching the Accounts port, and forged or replayed
+  approvals. It doesn't stop something running inside the agent that holds the agent's own sign-ins: that can call a
+  connector or `gh pr merge` directly, as the agent's chats always could. The host agent runs on the host as a user
+  with root, so it could read the private keys too. The gate decides what the watch does, not what the agent's
+  sign-ins can do.
 - **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, kept from its last watch): a
   GitHub deployment, a workflow run, a release, a tag, or a connected tool's deploys, counted when its commit contains
   the PR's merge commit; a newer deploy without it is a rollback and pauses the watch.

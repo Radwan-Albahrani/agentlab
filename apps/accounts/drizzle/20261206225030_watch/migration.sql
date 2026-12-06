@@ -87,6 +87,8 @@ CREATE TABLE `watch_tools` (
 	`server` text NOT NULL,
 	`tool` text NOT NULL,
 	`args` text NOT NULL,
+	`approval` text NOT NULL,
+	`calls` text NOT NULL,
 	`by` text NOT NULL,
 	`at` real NOT NULL
 );

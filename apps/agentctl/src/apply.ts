@@ -4,7 +4,17 @@ import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { AGENT_HOME, within } from '@agentlab/cluster';
 import { SafeFolder } from '@agentlab/files/safe';
 import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentDir, NotAFolder, refused, withAgentFolder } from './agentfolder.ts';
 import * as channels from './channels.ts';
@@ -327,7 +337,10 @@ export async function approvalKeys(cfg: Cluster, plan: Plan): Promise<void> {
       });
   }
   const root = `${cfg.data}/${render.APPROVERS_DIR}`;
-  for (const a of cfg.agents) {
+  // each agent, and the host agent (its owner the first admin), which reads its folder in place
+  const approvers = cfg.agents.map((a) => ({ id: a.id, owner: a.owner }));
+  if (cfg.host_agent.enabled) approvers.push({ id: HOST_AGENT_ID, owner: cfg.auth.admins[0] ?? '' });
+  for (const a of approvers) {
     const who = person(a.owner);
     const want: Record<string, string> = {
       'hub.pub': publicOf(hubKey),
@@ -342,6 +355,12 @@ export async function approvalKeys(cfg: Cluster, plan: Plan): Promise<void> {
       });
     }
   }
+  // an agent that is gone keeps no keys that would still check approvals
+  const kept = new Set(approvers.map((a) => a.id));
+  for (const id of (isDir(root) ? readdirSync(root) : []).filter((n) => !kept.has(n)))
+    await plan.do(`remove the approvals of agent ${id}, which is gone`, null, () => {
+      rmSync(`${root}/${id}`, { recursive: true, force: true });
+    });
 }
 
 function bridgeKey(cfg: Cluster, comp: CompanionCfg): string {

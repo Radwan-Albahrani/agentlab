@@ -215,6 +215,12 @@ export function askKey(repo: string, a: Ask): string {
   return `${repo} ${a.server}/${a.tool} ${hash}`;
 }
 
+// What an Allow was shown: a hash of the repository and every exact call it asks for, whatever their order.
+export function asksSeen(repo: string, asks: Ask[]): string {
+  const calls = asks.map((a) => canonical({ server: a.server, tool: a.tool, args: a.args })).sort();
+  return new Bun.CryptoHasher('sha256').update(canonical({ repo, calls })).digest('hex').slice(0, 32);
+}
+
 // Whether the window can be placed in the past ({{start}}, {{end}}, ...), not only "the last N minutes".
 export function absolute(args: unknown): boolean {
   return strings(args).some((s) => ABSOLUTE.test(s));
