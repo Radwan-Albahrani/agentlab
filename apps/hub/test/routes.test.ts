@@ -145,6 +145,35 @@ describe('routes', () => {
     expect((await post(t, '/api/agents/admin/nudges/cancel', { run: 'r2' }, ADMIN)).status).toBe(400); // already sent
   });
 
+  test("an agent's PR watches are its owner's: read, started and acted on as the owner on the hub", async () => {
+    const list = (await get(t, '/api/agents/admin/watches', ADMIN)).json as { watches: { id: string; link: string }[] };
+    expect(list.watches.length).toBeGreaterThan(5);
+    expect(list.watches[0]?.link).toBe(''); // no T3 environment in a test hub: no thread link to make
+    expect((await get(t, '/api/agents/admin/watches', SARA)).status).toBe(403);
+    const pr = 'https://github.com/acme/shop/pull/420';
+    expect(
+      said(await post(t, '/api/agents/admin/watches/start', { pr, hours: 3, called: { companion: 'x' } }, ADMIN)),
+    ).toBe('Watching acme/shop#420 once it’s in production (3 h).');
+    expect(
+      said(await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'stop', by: 'me' }, ADMIN)),
+    ).toBe('Stopped watching #400.');
+    expect(said(await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'explode' }, ADMIN))).toBe(
+      'That is not something a watch does.',
+    );
+    expect(said(await post(t, '/api/agents/admin/watches/start', { pr: 'the PR' }, ADMIN))).toBe(
+      'Give a pull request link or owner/repo#123.',
+    );
+    expect(t.up.acts.filter((a) => a.path.includes('watches'))).toEqual([
+      { agent: 'admin', path: '/api/watches/start', body: { pr, hours: 3, by: 'the owner on the hub' } },
+      {
+        agent: 'admin',
+        path: '/api/watches/act',
+        body: { id: 'w-watching', action: 'stop', by: 'the owner on the hub' },
+      },
+      { agent: 'admin', path: '/api/watches/start', body: { pr: 'the PR', by: 'the owner on the hub' } },
+    ]);
+  });
+
   test('a deploy is a job for the host', async () => {
     expect(await actions.configDeploy(t.hub, local().ctx, { id: 'agentlab-agent-sara' })).toContain('Deploying');
     expect(t.up.manageAsked).toEqual([{ by: 'local', job: { op: 'stack.deploy', stack: 'agentlab-agent-sara' } }]);

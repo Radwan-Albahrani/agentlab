@@ -472,6 +472,11 @@ PR's footprint in production into monitors; code runs them with no model until s
 - **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
   companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
   for, and `act` for the owner's buttons only, on its own watches).
+- **The hub** passes the owner's calls on (`/api/agents/<id>/watches`, `…/start`, `…/act`, the owner's only, the
+  hub naming them as the actor) and shows each watch as a card on the agent page (PR watches): its state, what it
+  needs (sign in, connect, confirm the setup, say how production is checked, retry), the hit and its fix with Merge,
+  and each monitor's last ticks against its usual. A pull request's menu on a companion's Pull requests page starts
+  one ("Watch after release").
 
 ## Your hub
 

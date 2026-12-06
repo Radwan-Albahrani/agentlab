@@ -109,6 +109,7 @@ export const api = {
   devices: (name: string) => get<{ devices: T.Device[] }>(`/api/agents/${name}/devices`),
   nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
   failedChats: (name: string) => get<{ chats: T.FailedChat[] }>(`/api/agents/${name}/failed`),
+  watches: (name: string) => get<T.WatchesPage>(`/api/agents/${name}/watches`),
   pausedChats: (name: string) => get<{ chats: T.PausedChat[] }>(`/api/agents/${name}/paused`),
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   channels: () => get<T.ChannelsPage>('/api/channels'),

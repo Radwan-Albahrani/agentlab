@@ -70,7 +70,8 @@ function reviewWord(p: Pull, starting: boolean): ReviewWord | null {
   return { word, tone: verdict(r)[1], more: [...rest, ...(outdated(p) ? ['new commits'] : [])] };
 }
 
-function PullRow({ p, name, onOpen }: { p: Pull; name: string; onOpen: () => void }) {
+/** `agent`: the companion's agent when the viewer owns it, who may watch a PR through its release; '' otherwise. */
+function PullRow({ p, name, agent, onOpen }: { p: Pull; name: string; agent: string; onOpen: () => void }) {
   const act = useAct();
   const r = p.review;
   // the review task shown at click time; "Starting…" until a newer one is queued or running
@@ -131,6 +132,15 @@ function PullRow({ p, name, onOpen }: { p: Pull; name: string; onOpen: () => voi
                 ]),
             ...(r?.t3
               ? [{ label: 'Open the review chat', icon: 'terminal', onSelect: () => window.open(r.t3, '_blank', 'noopener') }]
+              : []),
+            ...(agent
+              ? [
+                  {
+                    label: 'Watch after release',
+                    icon: 'eye',
+                    onSelect: () => void act(`/api/agents/${agent}/watches/start`, { pr: p.url }),
+                  },
+                ]
               : []),
             { label: 'Open on GitHub', icon: 'globe', onSelect: () => window.open(p.url, '_blank', 'noopener') },
           ]}
@@ -195,7 +205,19 @@ function Batch({ items }: { items: Pull[] }) {
   );
 }
 
-function PullGroup({ title, items, name, onOpen }: { title: string; items: Pull[]; name: string; onOpen: (p: Pull) => void }) {
+function PullGroup({
+  title,
+  items,
+  name,
+  agent,
+  onOpen,
+}: {
+  title: string;
+  items: Pull[];
+  name: string;
+  agent: string;
+  onOpen: (p: Pull) => void;
+}) {
   const [shown, setShown] = useState(PAGE);
   if (!items.length) return null;
   return (
@@ -205,6 +227,7 @@ function PullGroup({ title, items, name, onOpen }: { title: string; items: Pull[
           key={p.id}
           p={p}
           name={name}
+          agent={agent}
           onOpen={() => {
             onOpen(p);
           }}
@@ -345,6 +368,7 @@ function ReviewSheet({ p, onClose }: { p: Pull | null; onClose: () => void }) {
 export function PullRequests({ d }: { d: Companion }) {
   const pulls = d.pulls;
   const name = d.name;
+  const agent = d.mine ? d.profile : '';
   const [refreshing, refresh] = usePullsRefresh(name, pulls?.github.at ?? 0);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<PullSort>('updated');
@@ -424,6 +448,7 @@ export function PullRequests({ d }: { d: Companion }) {
             title="Authored"
             items={mine}
             name={name}
+            agent={agent}
             onOpen={(p) => {
               set('pr', String(p.number));
             }}
@@ -432,6 +457,7 @@ export function PullRequests({ d }: { d: Companion }) {
             title="Others"
             items={others}
             name={name}
+            agent={agent}
             onOpen={(p) => {
               set('pr', String(p.number));
             }}

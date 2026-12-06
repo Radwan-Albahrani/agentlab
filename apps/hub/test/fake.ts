@@ -24,8 +24,10 @@ import {
 } from '@agentlab/contracts/host';
 import { channels, type ChannelStatus } from '@agentlab/contracts/channels';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
+import { watchOwner, type WatchView } from '@agentlab/contracts/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
+import { fakeWatches } from './watches.ts';
 
 export const AGENT_URL = 'http://agents/{id}';
 export const HOST_URL = 'http://host';
@@ -102,6 +104,7 @@ export class Upstream {
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
+  watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW) }; // each agent's PR watches
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
@@ -478,6 +481,20 @@ export class Upstream {
     serve(app, accounts.setTools, (input) => {
       did('/api/companions/tools', input);
       return Promise.resolve({ ok: true as const });
+    });
+    serve(app, watchOwner.list, () =>
+      Promise.resolve({ watches: this.watches[agent] ?? [], connectors: ['errors', 'logs'] }),
+    );
+    serve(app, watchOwner.start, (input) => {
+      did(watchOwner.start.path, input);
+      if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|^[\w.-]+\/[\w.-]+#\d+$/.test(input.pr))
+        throw refuse(400, 'Give a pull request link or owner/repo#123.');
+      return Promise.resolve({ id: 'w-new', repo: 'acme/shop', number: 420, hours: input.hours ?? 4, again: false });
+    });
+    serve(app, watchOwner.act, (input) => {
+      did(watchOwner.act.path, input);
+      if (!(this.watches[agent] ?? []).some((w) => w.id === input.id)) throw refuse(404, 'No such watch.');
+      return Promise.resolve({ message: input.action === 'stop' ? 'Stopped watching #400.' : 'Done.' });
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.agentJobs[agent] ?? [] }));
     this.jobControls(app, agent, () => this.agentJobs[agent] ?? []);

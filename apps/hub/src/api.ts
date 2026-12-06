@@ -1,6 +1,7 @@
 // The hub's routes: what each answers and the display keys it needs. Agents' routes call their Accounts app (scoped to
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
+import { ActInput } from '@agentlab/contracts/watch';
 import * as actions from './actions.ts';
 import { chatApps, companions, displayName } from './cluster.ts';
 import { cancelledRuns } from './notify/t3.ts';
@@ -35,6 +36,7 @@ import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './s
 
 const AGENT = '([\\w-]+)';
 const OWN = (extra: string[] = []): string[] => ['profile.{0}', 'own.{0}', ...extra];
+const HUB_OWNER = 'the owner on the hub';
 const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'owncompanion.{0}', ...extra];
 
 function str(v: unknown): string {
@@ -129,6 +131,13 @@ export const GET: readonly Route[] = [
   route('GET', `/api/agents/${AGENT}/companions`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'companions', {})),
   // the agent's background jobs (its owner's to see, retry or dismiss)
   route('GET', `/api/agents/${AGENT}/jobs`, OWN(), async (v, m) => ({ jobs: await v.hub.agents.jobs(m[0] ?? '') })),
+  // the agent's PR watches: each one's machine state, monitors and ticks, hits and fixes (its owner's only)
+  route('GET', `/api/agents/${AGENT}/watches`, OWN(), async (v, m) => {
+    const id = m[0] ?? '';
+    const r = await v.hub.agents.watches(id);
+    const link = (thread: string) => (thread ? v.hub.t3.threadLink(id, thread) : '');
+    return { ...r, watches: r.watches.map((w) => ({ ...w, link: link(w.thread) })) };
+  }),
   route('GET', '/api/companions/([\\w-]+)', 'companion.{0}', (v, m) => companionPage(v, m[0] ?? '')),
   route('GET', '/api/companions/([\\w-]+)/secrets', COMPANION_OWN(), (v, m) => companionSecrets(v.hub, m[0] ?? '')),
   // ?show=you|open|all&limit=25: a page of the cases and every filter's count
@@ -292,6 +301,16 @@ export const POST: readonly Route[] = [
   route('POST', `/api/agents/${AGENT}/companions/save`, OWN(), (v, m, b) =>
     v.hub.agents.post(m[0] ?? '', 'saveCompanion', b),
   ),
+  // a PR watch, started or acted on as the owner from the hub (where a watch's notices go is never the hub's to say)
+  route('POST', `/api/agents/${AGENT}/watches/start`, OWN(), (v, m, b) => {
+    const hours = typeof b['hours'] === 'number' ? b['hours'] : undefined;
+    return v.hub.agents.watch(m[0] ?? '', { start: { pr: str(b['pr']), hours, by: HUB_OWNER } });
+  }),
+  route('POST', `/api/agents/${AGENT}/watches/act`, OWN(), (v, m, b) => {
+    const input = ActInput.safeParse({ ...b, by: HUB_OWNER });
+    if (!input.success) throw new Refusal('That is not something a watch does.');
+    return v.hub.agents.watch(m[0] ?? '', { act: input.data });
+  }),
   route('POST', `/api/agents/${AGENT}/companions/delete`, OWN(), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'deleteCompanion', { id: str(b['id']) }), 'Removed.'),
   ),

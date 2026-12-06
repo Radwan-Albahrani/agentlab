@@ -5,6 +5,7 @@
 import { client, CallError, type Client, type Input, type Output } from '@agentlab/contracts';
 import { accounts, KEY_HEADER, type Summary } from '@agentlab/contracts/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/contracts/jobs';
+import { watchOwner } from '@agentlab/contracts/watch';
 import { Refusal } from '../store/files.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
@@ -132,6 +133,35 @@ export class Agents {
     } catch (error) {
       if (error instanceof CallError && error.status >= 400 && error.status < 500)
         throw new Refusal(error.message, { cause: error });
+      throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
+    }
+  }
+
+  // The agent's PR watches (contracts' `watchOwner`): its read is "not reachable" when it doesn't answer.
+  async watches(agent: string): Promise<Output<typeof watchOwner.list>> {
+    try {
+      return await client(watchOwner, this.options(agent, 15_000)).list({});
+    } catch (error) {
+      throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
+    }
+  }
+
+  // Starts a watch or acts on one; a refusal carries the agent's why.
+  async watch(
+    agent: string,
+    input: { start: Input<typeof watchOwner.start> } | { act: Input<typeof watchOwner.act> },
+  ): Promise<string> {
+    const api = client(watchOwner, this.options(agent, 30_000));
+    try {
+      if ('act' in input) return (await api.act(input.act)).message;
+      const r = await api.start(input.start);
+      return r.again
+        ? `Already watching ${r.repo}#${r.number}.`
+        : `Watching ${r.repo}#${r.number} once it’s in production (${r.hours} h).`;
+    } catch (error) {
+      if (error instanceof CallError && error.status !== 0 && error.status !== 502) {
+        throw new Refusal(error.message || 'That did not work.', { cause: error });
+      }
       throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
     }
   }

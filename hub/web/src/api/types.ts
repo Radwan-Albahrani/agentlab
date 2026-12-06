@@ -1706,3 +1706,99 @@ export interface ListensOn {
   default: boolean;
   words: string[];
 }
+
+// A PR watch (contracts' watch.ts): the states are its machines', read as they are, never inferred
+export type WatchState =
+  | 'mapping'
+  | 'validating'
+  | 'armed'
+  | 'waiting_release'
+  | 'watching'
+  | 'hit'
+  | 'fixing'
+  | 'paused_rollback'
+  | 'needs_you'
+  | 'done'
+  | 'stopped'
+  | 'expired';
+export type WatchNeed = 'signin' | 'connect' | 'confirm_setup' | 'no_signal' | 'error';
+export type MonitorState = 'proposed' | 'validating' | 'armed' | 'quiet' | 'firing' | 'disabled';
+export type SigninState = 'not_connected' | 'ok' | 'refreshing' | 'expired' | 'needs_signin';
+export type FixState =
+  'triage' | 'drafting' | 'pr_open' | 'reviewed' | 'waiting_owner' | 'merging' | 'merged' | 'dismissed' | 'declined' | 'failed';
+
+export interface WatchPoint {
+  to: number; // epoch: the tick's window end
+  value: number;
+  usual: number;
+  verdict: 'quiet' | 'fired' | 'missed';
+}
+
+export interface WatchMonitor {
+  id: string;
+  title: string;
+  why: string;
+  server: string;
+  state: MonitorState;
+  note: string;
+  maybeNotThisPr: boolean;
+  points: WatchPoint[];
+}
+
+export interface WatchHit {
+  id: string;
+  monitor: string;
+  title: string;
+  value: number;
+  usual: number;
+  minutes: number;
+  total: number;
+  severe: boolean;
+  link: string;
+  first: number;
+  last: number;
+  fix: {
+    state: FixState;
+    summary: string;
+    pr: { repo: string; number: number; url: string } | null;
+    review: '' | 'approve' | 'changes' | 'none';
+    reviewUrl: string;
+    why: string;
+  } | null;
+}
+
+export interface Watch {
+  id: string;
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  by: string;
+  app: string;
+  state: WatchState;
+  need: { kind: WatchNeed; server: string; detail: string } | null;
+  hours: number;
+  created: number;
+  releasedAt: number;
+  endsAt: number;
+  rollbackAt: number;
+  why: string;
+  thread: string;
+  link: string; // opens its T3 chat ('' when unknown)
+  release: string;
+  proposal: string;
+  monitors: WatchMonitor[];
+  hits: WatchHit[];
+  signins: { server: string; state: SigninState; why: string }[];
+  next: { tick: number | null; release: number | null };
+  lastTick: number;
+  budget: { wakes: number; maxWakes: number; fixes: number; maxFixes: number; reported: number };
+  noSignal: string[];
+  summary: string;
+  log: { at: number; by: string; what: string }[];
+}
+
+export interface WatchesPage {
+  watches: Watch[];
+  connectors: string[];
+}

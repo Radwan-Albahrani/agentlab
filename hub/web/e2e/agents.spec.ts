@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { group, guard, opened, settled, shotName, shots, withHostAgent } from './support';
+import { group, guard, isPhone, menuItem, opened, settled, shotName, shots, toast, withHostAgent } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -302,4 +302,93 @@ test('an admin sees how someone else’s agent and companion are, never their in
     await expect(main.getByRole('link', { name: insides })).toHaveCount(0);
   expect(errors).toEqual([]);
   await context.close();
+});
+
+// PR watches: an agent's owner sees each watch as a card read from its machines, acts on it, and starts one.
+
+test('PR watches: a card for each state, its need, its fix and its monitors’ ticks', async ({ page }, info) => {
+  const errors = await guard(page);
+  await page.goto('/agents/admin');
+  await settled(page);
+  const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
+  await expect(row).toContainText('13 running · 6 need you');
+  await row.click();
+  await expect(page).toHaveURL(/\/agents\/admin#watches$/);
+  await settled(page);
+  const card = (n: number) => group(page, `acme/shop #${n}`);
+  await expect(card(412)).toContainText('Something rose');
+  await expect(card(412)).toContainText('41 in 15 min · usually 2');
+  await expect(card(412).getByRole('img', { name: /^Checkout errors: 48 checks, latest 41, usually 2$/ })).toBeVisible();
+  await expect(card(400)).toContainText('Nothing unusual · until');
+  await expect(card(405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute('href', '/agents/admin/accounts');
+  await expect(card(403)).toContainText('Releases show as a GitHub deployment to "production"');
+  await expect(card(402)).toContainText('I can’t see production for acme/shop');
+  await expect(group(page, 'Finished')).toContainText('Watched 4 h after release: nothing unusual.');
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
+  // the fix waits on the owner: merging asks first and goes to the agent
+  await card(409)
+    .getByRole('button', { name: /^Merge the fix/ })
+    .click();
+  const ask = page.getByRole('alertdialog', { name: 'Merge #415?' });
+  await opened(ask);
+  await ask.getByRole('button', { name: 'Merge' }).click();
+  await expect(toast(page, '(test) not sent')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
+  const errors = await guard(page);
+  await page.route(/\/api\/agents\/admin\/watches$/, (route) => route.fulfill({ json: { watches: [], connectors: [] } }));
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await expect(page.getByRole('main').getByText('No PR watches yet')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Watch a PR…' })).toBeVisible();
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches-empty'), fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: the cards fit, the sheets ride the keyboard @phone @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    const errors = await guard(page);
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto('/agents/admin#watches');
+    await settled(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-${width}`), fullPage: true });
+    await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).tap();
+    const start = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
+    await start.getByRole('textbox', { name: 'Pull request' }).fill('https://github.com/acme/shop/pull/420');
+    // the sheet holds the focus over the tab bar (the shell moves the bar aside once a real keyboard is up)
+    await expect(start.getByRole('textbox', { name: 'Pull request' })).toBeFocused();
+    await expect(page.getByRole('navigation', { name: 'Places' })).toHaveAttribute('inert', '');
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-start-${width}`) });
+    await start.getByRole('button', { name: 'Watch', exact: true }).tap();
+    await expect(start).toBeHidden();
+    await group(page, 'acme/shop #402')
+      .getByRole('button', { name: /^Tell me how…/ })
+      .tap();
+    const answer = await opened(page.getByRole('dialog', { name: 'How do you check it?' }));
+    await answer.getByRole('textbox', { name: 'How you check production' }).fill('The API errors board');
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-answer-${width}`) });
+    expect(errors).toEqual([]);
+  });
+
+test('a pull request is watched after release from its menu @one-theme', async ({ page }) => {
+  const errors = await guard(page);
+  const asked: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: 'Watching example/app#13 once it’s in production (4 h).' } });
+  });
+  await page.goto('/companions/scout/pulls');
+  await settled(page);
+  await page.getByRole('main').getByRole('button', { name: '#13: actions' }).click();
+  await menuItem(page, 'Watch after release').click();
+  await expect(toast(page, 'Watching example/app#13')).toBeVisible();
+  expect(asked).toEqual([{ pr: expect.stringContaining('/pull/13') }]);
+  expect(errors).toEqual([]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

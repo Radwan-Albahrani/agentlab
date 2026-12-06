@@ -101,3 +101,4 @@ export { ThreadFoot, ThreadReaction } from './Thread';
 export { ContextActions } from './RowMenu';
 export { revealRow } from 'liquid-glass-ui-sdk';
 export { ColorPicker, RingMark } from './Swatches';
+export { Sparkline } from './Sparkline';

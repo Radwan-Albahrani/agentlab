@@ -41,7 +41,7 @@ export const SCREENS = [
 
 // Only reads, a logs request and display settings may reach the server; anything else is answered here.
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|channels(\/[\w-]+\/[\w-]+)?$|companions\/[\w-]+\/(restart|remove|settings|ask|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|inbox\/snooze|jobs\/(act|bulk|schedule)|manage\/(add|address|disks|remove|resize)|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke|restart|nudges\/\w+|companions(\/[\w-]+)?)$|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|channels(\/[\w-]+\/[\w-]+)?$|companions\/[\w-]+\/(restart|remove|settings|ask|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|inbox\/snooze|jobs\/(act|bulk|schedule)|manage\/(add|address|disks|remove|resize)|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke|restart|nudges\/\w+|companions(\/[\w-]+)?|watches\/(start|act))$|agents\/[\w-]+\/accounts\/(act|env\/))/;
 
 export const shots = process.env.SHOTS;
 
