@@ -60,6 +60,8 @@ describe('the resumer', () => {
     queue = q;
     closers.push(() => q.close()); // this test's queue: `queue` is the last test's by afterAll
     await queue.obliterate({ force: true });
+    // a job id recorded cancelled is never added again, and obliterate leaves that record
+    await (await queue.getBackend().client).del(queue.toKey('x:cancelled'));
   });
 
   test.skipIf(!socket)(

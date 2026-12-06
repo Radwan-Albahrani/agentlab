@@ -1,5 +1,5 @@
 // The resumer on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one delayed resume job per stopped run.
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Queue, Worker } from 'bullmq';
 import { CANCELLED_KEEP_MS, connection, handle, queueOf, workerOf } from '@agentlab/queue';
 import { AGENT, resume } from './queue.ts';
@@ -121,13 +121,21 @@ describe('the nudge', () => {
 
 describe.skipIf(!socket)('resume jobs', () => {
   let queue: Queue;
-  beforeEach(async () => {
-    queue = queueOf(AGENT, connection(socket));
-    open.push(queue);
+
+  async function empty(): Promise<void> {
     await queue.obliterate({ force: true });
     // the record of cancelled jobs sits beside the queue's own keys, which obliterate leaves
     await (await resumer.valkey(queue)).del(resumer.CANCELLED, queue.toKey('x:cancelled'));
+  }
+
+  beforeEach(async () => {
+    queue = queueOf(AGENT, connection(socket));
+    open.push(queue);
+    await empty();
   });
+
+  // a run left cancelled here would keep its job from being added in the next file on the agent queue (migrate's)
+  afterEach(empty);
 
   async function delays(): Promise<Record<string, number>> {
     const out: Record<string, number> = {};
