@@ -63,6 +63,14 @@ export const bridge = {
     input: z.object({ message: z.string().max(MAX_TRIAGE) }),
     output: z.object({ text: z.string() }),
   }),
+  // when the agent's model login was last written (a sign-in or a token refresh), epoch seconds; 0 when it has none.
+  // A companion asks while a chat waits for sign-in, and says "continue" once it is newer than the failure.
+  login: call({
+    method: 'GET',
+    path: '/api/t3/login',
+    input: z.object({}),
+    output: z.object({ changedAt: z.number() }),
+  }),
   // Docket's pipeline hands a card's pull request to the companion to review as its GitHub App; the companion asks for
   // them on its poll and hands each back once
   handovers: call({

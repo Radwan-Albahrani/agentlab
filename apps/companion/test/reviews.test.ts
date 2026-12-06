@@ -981,6 +981,54 @@ describe('reminders', () => {
     expect(messages().at(-1)?.['text']).toBe(`${REPO}#5922: approved`);
   });
 
+  test('a review whose run failed on an expired sign-in waits for it, then goes on and posts as usual', async () => {
+    const sent = t3QuietSends();
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(1000);
+    const task = await started();
+    const card = cardTs();
+    const e = batchPrs().at(0);
+    spyOn(t3, 'runError').mockReturnValue(
+      '{"failure":{"message":"Failed to authenticate: this login cannot be renewed"}}',
+    );
+    spyOn(t3, 'snapshot').mockImplementation(() => ({
+      running: false,
+      last_status: 'failed',
+      last_done: '2026-12-02T09:00:00.000Z',
+      messages: [],
+      requests: [],
+      asked: [],
+      workers: [],
+      prs: [],
+      interrupted_at: null,
+      typed: null,
+    }));
+    await idleTick(task);
+    await poll();
+    expect(machine.running(task)).toBe(true);
+    expect([e?.state, e?.signin]).toEqual(['paused', true]);
+    expect(cardNow(card)).toContain(':double_vertical_bar:');
+    expect(cardNow(card)).toContain('waiting for you to sign in again');
+    expect(cardNow(card)).not.toContain(':x:');
+    const notice = messages().filter((m) => m['text'] === 'Waiting for you to sign in again');
+    expect(notice).toHaveLength(1);
+    pullsListed(5922);
+    const row = reviews.rows(publish.card).find((r) => r.number === 5922);
+    expect(row?.review).toMatchObject({ status: 'paused', signin: true }); // the hub's PR list says it too
+    await poll();
+    expect(messages().filter((m) => m['text'] === 'Waiting for you to sign in again')).toHaveLength(1);
+
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() / 1000 + 5); // signed in again
+    await idleTick(task);
+    expect(sent).toEqual([tasks.SIGNIN_NUDGE]);
+    leadChat(false); // the chat ran again
+    await finish(task, CLEAN);
+    await idleTick(task);
+    await poll();
+    expect(e?.state).toBe('approved');
+    expect(e?.signin).toBeUndefined();
+    expect(cardNow(card)).toContain(':white_check_mark:');
+  });
+
   // A review whose T3 run failed, its batch over and its card saying so, that the owner then continued in T3.
   async function continuedInT3(rebuilt: boolean): Promise<[Task, string]> {
     const task = await started();

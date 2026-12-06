@@ -69,7 +69,15 @@ export const Audit = z.strictObject({
 });
 export type Audit = z.infer<typeof Audit>;
 
-export const Pause = z.strictObject({ at: z.number(), resumes_at: z.number().nullable(), run: z.string().nullable() });
+// why: a usage limit (T3's resumer carries on at the reset) or an expired sign-in (the companion carries on once the
+// agent's login changes); told: when the companion last said "continue" to a sign-in wait.
+export const Pause = z.strictObject({
+  at: z.number(),
+  resumes_at: z.number().nullable(),
+  run: z.string().nullable(),
+  why: z.enum(['limit', 'signin']).default('limit'),
+  told: z.number().optional(),
+});
 export type Pause = z.infer<typeof Pause>;
 
 export const Retry = z.strictObject({
@@ -380,6 +388,7 @@ export const ReviewEntry = z.strictObject({
   link: z.string().optional(),
   ended: z.number().optional(),
   paused: z.number().optional(),
+  signin: z.boolean().optional(), // paused until the agent's model sign-in works again
   counts: Counts.optional(),
   nudged: z.boolean().optional(),
   job: z.string().optional(),
@@ -406,6 +415,7 @@ export const ReviewBatch = z.strictObject({
   card: z.string().nullable().optional(),
   prs: z.array(ReviewEntry).optional(),
   limit_told: z.boolean().optional(),
+  signin_told: z.boolean().optional(),
 });
 export type ReviewBatch = z.infer<typeof ReviewBatch>;
 

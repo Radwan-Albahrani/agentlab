@@ -10,7 +10,7 @@
 //          place  where the message the agent answers was written: thread | case | t3 (answered in T3 only)
 //          state  running -> ended; outcome answered | asked | silent | nothing_to_do | failed | stopped
 // question  the agent waits on an answer to its question
-// paused    {at, resumes_at, run} while a running turn waits out a usage limit
+// paused    {at, resumes_at, run, why} while a running turn waits out a usage limit or an expired sign-in
 // phase     derived from the above plus the ledger, stored for the hub
 import type { Phase } from '@agentlab/companion-store';
 import { PHASES } from '@agentlab/companion-store';
@@ -187,10 +187,17 @@ export function paused(task: Task): Pause | null {
   return task.paused ?? null;
 }
 
-// The turn waits for T3 to resume the chat at the usage limit's reset (resumesAt: epoch, or null if unknown).
-export function pause(task: Task, at: number, resumesAt: number | null, run: string | null): void {
+// The turn waits for T3 to resume the chat at the usage limit's reset (resumesAt: epoch, or null if unknown), or for
+// the agent's model sign-in to work again (why 'signin').
+export function pause(
+  task: Task,
+  at: number,
+  resumesAt: number | null,
+  run: string | null,
+  why: Pause['why'] = 'limit',
+): void {
   if (!running(task)) throw new IllegalStateError('only a running turn can pause');
-  task.paused = { at, resumes_at: resumesAt, run };
+  task.paused = { at, resumes_at: resumesAt, run, why };
   settle(task);
 }
 

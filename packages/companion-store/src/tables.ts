@@ -262,7 +262,7 @@ export interface CardRow {
   kind: 'task' | 'errand' | 'review';
   requester: string;
   status: TaskStatus;
-  waiting: string;
+  waiting: string; // what it waits on: the owner's decision or answer, or 'signin' while paused for sign-in
   outcome: string;
   started: string;
   ended: string;
@@ -417,6 +417,7 @@ export interface PullReview {
   url?: string;
   counts?: Counts;
   resumes_at?: number | null;
+  signin?: boolean; // paused until the agent's model sign-in works again, not for a usage limit
   detail?: Detail;
   run?: RunPos;
   job?: string; // its review job's id: the hub reads its state (waiting, retrying, failed) from the jobs API

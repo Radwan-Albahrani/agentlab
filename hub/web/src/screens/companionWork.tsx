@@ -6,8 +6,8 @@ import {
   askers,
   chatApp,
   delivery,
+  pausedLabel,
   pollSummary,
-  resumesLabel,
   SENT_FILTERS,
   sentTo,
   slackPlain,
@@ -88,9 +88,11 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
             key={t.id}
             icon={<GlyphTile icon={KIND_ICON[t.kind] ?? 'bot'} tone={t.status === 'paused' ? 'warn' : 'info'} />}
             title={t.title}
+            // a pause leads the line: at the end a phone's row cut it off
             detail={[
+              t.status === 'paused' && capitalize(pausedLabel(t, now)),
               t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`,
-              t.status === 'paused' ? resumesLabel(t.resumesAt, now) : taskStep(t, now),
+              t.status !== 'paused' && taskStep(t, now),
               ago(lastMove(t), now),
             ]
               .filter(Boolean)
@@ -361,7 +363,7 @@ export function TaskHistory({ d }: { d: Companion }) {
                 detail={
                   <>
                     {[capitalize(t.kind), taskWho(t), ago(t.startedAt, now), taskAge(t, now)].filter(Boolean).join(' · ')}
-                    {t.status === 'paused' && ` · ${resumesLabel(t.resumesAt, now)}`}
+                    {t.status === 'paused' && ` · ${pausedLabel(t, now)}`}
                     {t.outcome && (
                       <>
                         {' · '}

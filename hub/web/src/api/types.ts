@@ -353,7 +353,7 @@ export interface Task {
   where?: string;
   approvedBy?: string;
   status: TaskStatus;
-  waiting: string;
+  waiting: string; // what it waits on; 'signin' while paused for the agent's sign-in
   outcome: string;
   startedAt: number;
   endedAt: number | null;
@@ -703,6 +703,7 @@ export interface PullReview {
   counts?: { findings: number; blocking: number; open: number; open_blocking: number; qa: string } | null;
   run?: { n: number; of: number; done: boolean }; // its place in the batch being reviewed now
   resumes_at?: number | null; // epoch, while paused
+  signin?: boolean; // paused until the agent's sign-in works again, not for a usage limit
   detail?: ReviewDetail; // only once the review is done
 }
 

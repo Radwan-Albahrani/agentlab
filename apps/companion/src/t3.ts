@@ -43,6 +43,7 @@ export function useFetch(f: typeof fetch | undefined): void {
   fetcher = f;
   calls = null;
   up = [-UP_FOR, false];
+  login = [-LOGIN_FOR, null];
 }
 
 function why(error: unknown): string {
@@ -92,6 +93,23 @@ export async function agentUp(): Promise<boolean> {
   }
   up = [performance.now(), ok];
   return ok;
+}
+
+const LOGIN_FOR = 30_000; // ms one login read answers for
+let login: [number, number | null] = [-LOGIN_FOR, null];
+
+// When the agent's model login was last written (epoch seconds), or null when the agent can't say; asked only while a
+// turn waits for sign-in.
+export async function loginChangedAt(): Promise<number | null> {
+  if (performance.now() - login[0] < LOGIN_FOR) return login[1];
+  let at: number | null;
+  try {
+    at = (await api().login({})).changedAt;
+  } catch {
+    at = null;
+  }
+  login = [performance.now(), at];
+  return at;
 }
 
 // Start a chat (standard: on Sonnet, which hands bigger work to the default model) -> [threadId, error]. requestId

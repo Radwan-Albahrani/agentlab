@@ -77,7 +77,9 @@ export function card(k: string, t: Task): CardRow {
   let status = STATUS[phase];
   if (status === 'done' && pollOpen) status = 'working';
   const closed = (t.closed ?? '').replace(/:[a-z_]+:\s*/g, '');
-  const outcome = phase === 'paused' ? 'Paused for the usage limit' : closed || machine.outcome(t).replaceAll('_', ' ');
+  const signin = phase === 'paused' && machine.paused(t)?.why === 'signin';
+  let outcome = closed || machine.outcome(t).replaceAll('_', ' ');
+  if (phase === 'paused') outcome = signin ? 'Waiting for you to sign in again' : 'Paused for the usage limit';
   const p = machine.party(t);
   const a = t.audit;
   const by = a?.by ?? '';
@@ -95,7 +97,7 @@ export function card(k: string, t: Task): CardRow {
     kind: p.kind === 'errand' ? 'errand' : Object.keys(reviewOf(t)).length ? 'review' : 'task',
     requester,
     status,
-    waiting: status === 'waiting' ? waiting(t) : '',
+    waiting: status === 'waiting' ? waiting(t) : signin ? 'signin' : '', // paused: 'signin' waits for the owner too
     outcome: poll && pollOpen ? polls.summary(poll) : outcome,
     started: t.start || '',
     ended: t.ended ?? '',

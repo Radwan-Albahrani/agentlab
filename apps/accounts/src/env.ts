@@ -57,7 +57,9 @@ export interface Paths {
   mcpRemote: string;
   mcpRemoteClient: string;
   codexConfig: string;
+  codexAuth: string;
   claudeSettings: string;
+  claudeCredentials: string;
   t3Home: string;
   t3Settings: string;
   t3Secrets: string;
@@ -100,7 +102,9 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     mcpRemote: join(home, '.bun', 'bin', 'mcp-remote'),
     mcpRemoteClient: join(home, '.bun', 'bin', 'mcp-remote-client'),
     codexConfig: join(codexHome, 'config.toml'),
+    codexAuth: join(codexHome, 'auth.json'),
     claudeSettings: join(home, '.claude', 'settings.json'),
+    claudeCredentials: join(home, '.claude', '.credentials.json'),
     t3Home,
     t3Settings: join(t3Home, 'userdata', 'settings.json'),
     t3Secrets: join(t3Home, 'userdata', 'secrets'),
