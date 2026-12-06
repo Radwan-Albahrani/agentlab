@@ -70,6 +70,20 @@ describe('forwarding', () => {
     expect(t.up.docketAsked).toHaveLength(1);
   });
 
+  test("a board's version passes both ways: the browser keeps it and a same version is a 304 with no body", async () => {
+    const first = await get(t, '/api/docket/board?board=ENG', proved());
+    expect([first.status, first.headers['etag'], first.headers['cache-control']]).toEqual([
+      200,
+      'W/"v1"',
+      'private, no-cache',
+    ]);
+    const again = await get(t, '/api/docket/board?board=ENG', { ...proved(), 'if-none-match': 'W/"v1"' });
+    expect([again.status, again.body, again.headers['etag']]).toEqual([304, '', 'W/"v1"']);
+    expect(t.up.docketAsked.at(-1)?.headers['if-none-match']).toBe('W/"v1"');
+    const other = await get(t, '/api/docket/boards', proved()); // an answer with no version is never kept
+    expect([other.headers['etag'], other.headers['cache-control']]).toEqual([undefined, 'no-store']);
+  });
+
   test("only the published listener reaches Docket's listener for the published port's person", async () => {
     const hub = testHub({
       HUB_PUBLISHED_OWNER: 'sara@example.com',

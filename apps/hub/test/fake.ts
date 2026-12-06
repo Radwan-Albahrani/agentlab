@@ -677,6 +677,11 @@ export class Upstream {
       for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
       const body = typeof req.body === 'string' ? req.body : req.body === undefined ? '' : JSON.stringify(req.body);
       this.docketAsked.push({ method: req.method, url: req.url, headers, body });
+      // a board answers with its version, as Docket does
+      if (req.url.startsWith('/api/docket/board?')) {
+        void reply.header('etag', 'W/"v1"');
+        if (req.headers['if-none-match'] === 'W/"v1"') return reply.code(304).send();
+      }
       return reply.code(200).send({ echo: { method: req.method, url: req.url } });
     });
     this.docketApp = app;

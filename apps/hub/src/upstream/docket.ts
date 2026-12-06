@@ -21,6 +21,7 @@ export interface Forwarded {
   status: number;
   type: string;
   body: Uint8Array;
+  etag: string; // '' : none
 }
 
 export class Docket {
@@ -50,17 +51,23 @@ export class Docket {
     return asked;
   }
 
-  // One request to /api/docket/*, passed on with only the identity headers and the body's type.
+  // One request to /api/docket/*, passed on with only the identity headers, the body's type and the page's
+  // If-None-Match.
   async forward(
     method: string,
     pathAndQuery: string,
     identity: Record<string, string>,
     body?: Uint8Array,
+    ifNoneMatch?: string,
   ): Promise<Forwarded> {
     try {
       const res = await this.fetcher(this.base + pathAndQuery, {
         method,
-        headers: { ...identity, ...(body ? { 'content-type': 'application/json' } : {}) },
+        headers: {
+          ...identity,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}),
+        },
         ...(body ? { body } : {}),
         signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
@@ -68,10 +75,11 @@ export class Docket {
         status: res.status,
         type: res.headers.get('content-type') ?? 'application/json',
         body: new Uint8Array(await res.arrayBuffer()),
+        etag: res.headers.get('etag') ?? '',
       };
     } catch {
       const said = JSON.stringify({ error: 'Docket is not reachable right now.' });
-      return { status: 502, type: 'application/json', body: new TextEncoder().encode(said) };
+      return { status: 502, type: 'application/json', body: new TextEncoder().encode(said), etag: '' };
     }
   }
 }

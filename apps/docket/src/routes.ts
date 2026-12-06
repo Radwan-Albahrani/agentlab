@@ -50,7 +50,7 @@ import { catalogue } from './mcp/tools.ts';
 import { moveIssues } from './move.ts';
 import { setHandle } from './people.ts';
 import { decide, pickUp, start, stop, undo } from './runs.ts';
-import { boardsView, boardView, card, issueView, toolsView } from './shown.ts';
+import { boardsView, boardView, card, closedPage, issueView, toolsView } from './shown.ts';
 import { retrying } from './unreached.ts';
 
 export interface RouteDeps {
@@ -67,6 +67,12 @@ function viewerOf(ctx: Ctx, deps: RouteDeps, req: FastifyRequest): PersonWho {
   if (!found.ok) throw refuse(401, found.why);
   if (!found.viewer.email || found.viewer.email === 'local') throw refuse(403, 'Docket is for the cluster’s people.');
   return { kind: 'person', email: found.viewer.email, admin: found.viewer.admin };
+}
+
+// Whether an If-None-Match names this version (weak or strong, alone or in a list).
+function unchanged(asked: string | undefined, version: string): boolean {
+  if (!asked) return false;
+  return asked.split(',').some((tag) => tag.trim().replace(/^W\//, '') === `"${version}"` || tag.trim() === '*');
 }
 
 async function guarded<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -88,7 +94,17 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
 
   // reads
   serve(app, docket.boards, async (_i, req) => guarded(() => boardsView(ctx, viewerOf(ctx, deps, req))));
-  serve(app, docket.board, async (i, req) => guarded(() => boardView(ctx, viewerOf(ctx, deps, req), i.board)));
+  serve(app, docket.board, async (i, req, reply) =>
+    guarded(async () => {
+      const view = await boardView(ctx, viewerOf(ctx, deps, req), i.board);
+      void reply.header('etag', `W/"${view.version}"`);
+      if (unchanged(req.headers['if-none-match'], view.version)) return reply.code(304).send() as never;
+      return view;
+    }),
+  );
+  serve(app, docket.closed, async (i, req) =>
+    guarded(() => closedPage(ctx, viewerOf(ctx, deps, req), i.board, i.before)),
+  );
   serve(app, docket.issue, async (i, req) => guarded(() => issueView(ctx, viewerOf(ctx, deps, req), i.ref)));
   serve(app, docket.search, async (i, req) =>
     guarded(() => ({ ids: searchText(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer'), i.q) })),

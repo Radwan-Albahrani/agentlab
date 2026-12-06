@@ -181,8 +181,18 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req))
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
     const body = Buffer.isBuffer(req.body) && req.body.length ? new Uint8Array(req.body) : undefined;
-    const out = await docket.forward(req.method, req.url, identityOf(header(req)), body);
-    return send(h, req, reply, out.status, out.body, out.type);
+    const out = await docket.forward(req.method, req.url, identityOf(header(req)), body, header(req)('if-none-match'));
+    if (!out.etag) return send(h, req, reply, out.status, out.body, out.type);
+    // a versioned answer: the browser keeps it and asks again with If-None-Match, a 304 while it is the same
+    void reply.header('ETag', out.etag);
+    if (out.status === 304)
+      return reply
+        .code(304)
+        .header('Cache-Control', 'private, no-cache')
+        .header('Vary', 'Accept-Encoding')
+        .header('X-Hub-Build', h.build)
+        .send();
+    return send(h, req, reply, out.status, out.body, out.type, 'private, no-cache');
   });
 
   const api = async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {

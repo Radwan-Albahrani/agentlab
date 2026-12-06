@@ -20,6 +20,8 @@ import { Failure, call } from './rpc.ts';
 
 const Id = z.string().min(1).max(100);
 const Ref = z.string().trim().min(1).max(100); // an issue's id or its identifier (ENG-12)
+// where a page of closed issues starts: "<closed at>:<issue id>" ('' : nothing more)
+const ClosedCursor = z.string().regex(/^(\d+:[^:]{0,100})?$/);
 const BoardRef = z.string().trim().min(1).max(100); // a board's id or its key (ENG)
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -235,7 +237,7 @@ export const Board = z.object({
     pipeline: Pipeline,
     linear: LinearState,
   }),
-  statuses: z.array(Status.extend({ count: z.number().int() })),
+  statuses: z.array(Status.extend({ count: z.number().int() })), // count: all its issues, also the closed ones left out
   labels: z.array(Label),
   projects: z.array(Project),
   views: z.array(View),
@@ -245,7 +247,10 @@ export const Board = z.object({
   grants: z.array(Grant),
   assignable: z.array(Assignable),
   companions: z.array(Companion), // the viewer's own, the ones their @mentions reach
-  issues: z.array(IssueCard),
+  issues: z.array(IssueCard), // the open ones and the ones closed since `closed.since`
+  // closed issues closed before `since` are left out: `older` of them, newest first from `closed` with before=`next`
+  closed: z.object({ since: z.number(), older: z.number().int(), next: ClosedCursor }),
+  version: z.string(), // a hash of the rest: the board's ETag, so a page asking with If-None-Match gets a 304
   // the issues' calls to agents that wait on another try or ran out of them, newest first
   jobs: z.array(z.object({ issue: Id, job: JobView })),
   me: Person.extend({ agents: z.array(z.string()) }), // the viewer and their own agents
@@ -371,6 +376,13 @@ export const docket = {
     output: z.object({ boards: z.array(BoardSummary), others: z.array(BoardCounts), me: Person }),
   }),
   board: call({ method: 'GET', path: '/api/docket/board', input: z.object({ board: BoardRef }), output: Board }),
+  // the board's closed issues closed before `before` (a board's `closed.next`; '' : its window's start), newest first
+  closed: call({
+    method: 'GET',
+    path: '/api/docket/closed',
+    input: z.object({ board: BoardRef, before: ClosedCursor.default('') }),
+    output: z.object({ issues: z.array(IssueCard), next: ClosedCursor }), // next '' : no more
+  }),
   issue: call({ method: 'GET', path: '/api/docket/issue', input: z.object({ ref: Ref }), output: Issue }),
   // the board's issues whose description or comments hold the words (titles the page matches itself)
   search: call({
