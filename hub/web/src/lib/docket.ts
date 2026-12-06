@@ -203,7 +203,7 @@ export const STEPS = ['Plan', 'Work', 'PR', 'Review', 'Merge'] as const;
 
 /** Which step of Plan → Work → PR → Review → Merge the run is on (5: all done, -1: not started). A side stage keeps
  * the step its card had reached, read from what it has. */
-export function stepOf(c: Pick<DocketCard, 'stage' | 'pr'>): number {
+export function stepOf(c: Pick<DocketCard, 'stage'> & { pr: unknown }): number {
   switch (c.stage) {
     case 'queued':
     case 'planning':

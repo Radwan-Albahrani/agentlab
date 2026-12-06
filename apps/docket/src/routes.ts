@@ -56,6 +56,7 @@ import { setHandle } from './people.ts';
 import { decide, pickUp, start, stop, undo } from './runs.ts';
 import { boardsView, boardView, card, closedPage, issueView, toolsView } from './shown.ts';
 import { retrying } from './unreached.ts';
+import { work } from './work.ts';
 
 export interface RouteDeps {
   trust: () => Trust;
@@ -116,6 +117,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   );
   serve(app, docket.inbox, async (_i, req) => guarded(() => inbox(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.needs, async (_i, req) => guarded(() => needs(ctx, viewerOf(ctx, deps, req).email)));
+  serve(app, docket.work, async (_i, req) => guarded(() => work(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.tools, async (_i, req) => guarded(() => toolsView(ctx, viewerOf(ctx, deps, req), catalogue())));
 
   // boards
@@ -463,7 +465,8 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     guarded(() => {
       const who = viewerOf(ctx, deps, req);
       const issue = i.issue ? findIssue(ctx, i.issue) : undefined;
-      readInbox(ctx, who.email, issue?.id);
+      // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
+      if (!i.issue || issue) readInbox(ctx, who.email, issue?.id);
       return { message: '', issue: null };
     }),
   );
