@@ -110,7 +110,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       async () => (await jobs.find('stop-r1'))?.view,
       (v) => v?.state === 'retrying',
     );
-    expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, failedReason: 'omar is not reachable' });
+    expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, failedReason: 'omar isn’t reachable right now' });
     expect((await jobs.ofIssue('issue-r1')).map((v) => v.id)).toEqual(['stop-r1']);
     reachable.add('omar');
     await promoteFor(queue, 'omar');
@@ -129,8 +129,8 @@ describe.skipIf(!socket)('on a real queue', () => {
       async () => (await jobs.find('stop-r2'))?.view,
       (v) => v?.state === 'failed',
     );
-    expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: '404: No run r2.' });
-    expect(gaveUp).toEqual([['r2', '404: No run r2.']]); // its last try: the issue shows it
+    expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: 'sara turned it down: No run r2.' });
+    expect(gaveUp).toEqual([['r2', 'sara turned it down: No run r2.']]); // its last try: the issue shows it
     expect(await jobs.failedFor(['sara'])).toBe(1);
     expect(await jobs.failedFor(['omar'])).toBe(0);
     expect((await jobs.list('failed')).map((j) => [j.view.id, j.agent, j.issue])).toEqual([

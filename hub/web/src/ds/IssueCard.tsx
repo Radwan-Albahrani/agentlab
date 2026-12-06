@@ -19,6 +19,7 @@ import {
 } from '../lib/docket';
 import { DEFAULT_DISPLAY, type CardProp, type Display } from '../lib/docketPrefs';
 import { ago, dayMonth } from '../lib/format';
+import { couldNot } from '../lib/jobs';
 import { useNowFor } from '../lib/useNow';
 import { LabelPill, PriorityIcon, StatusMark, TaskRing } from './IssueMarks';
 import { AgentMark, PersonMark } from './marks';
@@ -375,7 +376,7 @@ function JobLine({ d, card }: { d: Pick<DocketBoard, 'jobs'>; card: Pick<DocketC
     <span {...stylex.props(styles.status, failed ? styles.bad : styles.warn)} title={job.failedReason ?? undefined}>
       <Icon name={failed ? 'alert' : 'restart'} size={13} />
       <span {...stylex.props(styles.statusText)}>
-        {failed ? `${job.title} failed` : `Retrying ${job.title.toLowerCase()} · try ${job.attempt + 1} of ${job.attempts}`}
+        {failed ? couldNot(job) : `Retrying ${job.title.toLowerCase()} · try ${job.attempt + 1} of ${job.attempts}`}
         {failed && job.failedReason ? `: ${job.failedReason}` : ''}
       </span>
     </span>

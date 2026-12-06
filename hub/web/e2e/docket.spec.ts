@@ -102,7 +102,7 @@ test('the board: a column per status, a drag between columns with Undo; a failed
   await expect(
     column(page, 'Backlog').getByRole('button', { name: 'Dark mode for the settings page', exact: true }),
   ).toBeVisible();
-  await expect(column(page, 'Ready').getByText(/failed: admin is not reachable/)).toBeVisible();
+  await expect(column(page, 'Ready').getByText('Couldn’t start admin’s work: admin isn’t reachable right now')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -194,7 +194,8 @@ test('a failed call to the agent says why on its issue, and Retry sends it again
   await fresh(page);
   await open(page, undefined, '/docket/ENG-6');
   const main = page.getByRole('main');
-  await expect(main.getByText(/admin is not reachable/).first()).toBeVisible();
+  await expect(main.getByText('Couldn’t start admin’s work')).toBeVisible();
+  await expect(main.getByText('admin isn’t reachable right now').first()).toBeVisible();
   await main.getByRole('button', { name: 'Retry' }).click();
   await expect(main.getByRole('button', { name: 'Retry' })).toHaveCount(0);
 });
@@ -521,7 +522,7 @@ test('@mention a companion that can’t read the board: one tap gives it access 
   const box = main.getByRole('textbox', { name: 'Comment' });
   await box.fill('@qa which sizes do we ship?');
   await main.getByRole('button', { name: 'Comment', exact: true }).click();
-  const refused = toast(page, /can’t read this board/);
+  const refused = toast(page, 'QA can’t see this board yet.');
   await expect(box).toHaveValue('@qa which sizes do we ship?');
   await refused.getByRole('button', { name: 'Give QA access' }).click();
   await expect(

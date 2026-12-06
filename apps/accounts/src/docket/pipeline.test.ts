@@ -613,12 +613,17 @@ describe('the card pipeline', () => {
       (n) => n === 1,
     );
     w.stopRefused = 'T3 closed the connection (1006)';
-    await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'it broke');
+    const why = pipeline.plainWhy(new Error('ECONNRESET from T3'));
+    expect(why).not.toContain('ECONNRESET');
+    expect(pipeline.plainWhy(new pipeline.StepError('T3 did not take it: try again.'))).toBe(
+      'T3 did not take it: try again.',
+    );
+    await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, why);
     await step;
     expect(w.stage()).toBe('failed');
     await w.next();
     expect(w.reports.at(-1)?.report).toEqual({
-      detail: 'plan failed: it broke',
+      detail: `Couldn’t plan the work: ${why}`,
       halt: { state: 'requesting', why: 'the chat: T3 closed the connection (1006)' },
     });
     w.stopRefused = '';

@@ -343,8 +343,8 @@ describe('docket', () => {
     expect(line('halt', { to: 'stuck', detail: 'the chat: runtime_mode_escalation_denied' })).toBe(
       'Its T3 chat didn’t stop: T3 refused: the chat runs in auto mode — stop it in T3 yourself.',
     );
-    expect(line('unreached', { detail: 'Your comment did not reach the run (down).' })).toBe(
-      'Your comment did not reach the run (down).',
+    expect(line('unreached', { detail: 'Your comment didn’t get through (omar isn’t reachable right now).' })).toBe(
+      'Your comment didn’t get through (omar isn’t reachable right now).',
     );
     expect(line('edited', { by: 'linear', detail: 'priority', to: '2' })).toBe('Linear set the priority to High');
     expect(line('edited', { detail: 'body' })).toBe('You changed the description');

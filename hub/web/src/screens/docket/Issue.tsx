@@ -34,6 +34,7 @@ import {
 import { isUploading, toggleTask } from '../../lib/editing';
 import { useFeedback } from '../../lib/feedback';
 import { ago, dayMonth, plural } from '../../lib/format';
+import { couldNot } from '../../lib/jobs';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import {
@@ -687,7 +688,7 @@ function Jobs({ card, d, whole, act }: { card: DocketCard; d: DocketBoard; whole
           <Row
             key={`${j.queue}/${j.id}`}
             icon={<GlyphTile icon={failed ? 'alert' : 'restart'} tone={failed ? 'bad' : 'warn'} />}
-            title={failed ? `${j.title} failed` : `Retrying: ${j.title}`}
+            title={failed ? couldNot(j) : `Retrying: ${j.title}`}
             detail={
               failed
                 ? j.failedReason || undefined

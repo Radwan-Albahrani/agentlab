@@ -64,7 +64,7 @@ export const STEPS = [
   'follow-merge',
   'stop',
 ] as const;
-const STEP_WORDS: Record<(typeof STEPS)[number], string> = {
+export const STEP_WORDS: Record<(typeof STEPS)[number], string> = {
   plan: 'Plan the work',
   work: 'Do the work',
   review: 'Review the PR',

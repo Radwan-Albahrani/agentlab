@@ -107,6 +107,11 @@ export function stateWords(j: JobView, now = Date.now()): string {
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** A job that ran out of tries, from its title: "Couldn’t start admin’s work". */
+export function couldNot(j: Pick<JobView, 'title'>): string {
+  return `Couldn’t ${j.title.charAt(0).toLowerCase()}${j.title.slice(1)}`;
+}
+
 /** A time on a job (ms): the clock on the day it is, else with its weekday; in the viewer's own time. */
 export function clockAt(ms: number, now = Date.now()): string {
   const sameDay = new Date(ms).toDateString() === new Date(now).toDateString();
