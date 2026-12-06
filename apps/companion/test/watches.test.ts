@@ -119,8 +119,8 @@ test('notices go where their watch was asked, with the owner buttons; only the o
       text: 'Fix for #7 is ready. Merge it?',
       called,
       buttons: [
-        { action: 'merge', label: 'Merge', hit: 'h1' },
-        { action: 'decline', label: 'Not now', hit: 'h1' },
+        { action: 'merge', label: 'Merge', hit: 'h1', seen: 'c1' },
+        { action: 'decline', label: 'Not now', hit: 'h1', seen: '' },
       ],
     }),
     notice('n3', { called: { ...called, app: 'telegram' } }), // an app this companion doesn't run: left for later
@@ -133,6 +133,8 @@ test('notices go where their watch was asked, with the owner buttons; only the o
     'Fix for #7 is ready. Merge it?',
     ['n2'],
   ]);
+  // the Merge button's value names the commit it shows, which its approval is signed with
+  expect(JSON.stringify(last?.['blocks'])).toContain('"value":"w1|h1|c1"');
   await click('watch_merge', 'U_COLLEAGUE');
   expect(acted).toEqual([]);
   await click('watch_merge');
@@ -157,4 +159,11 @@ test('Allow, Merge and Undo carry the approval their press came with; Not now an
     { id: 'w1', action: 'decline', hit: 'h1', by: 'the owner in Slack' },
     { id: 'w1', action: 'stop', by: 'the owner in Slack' },
   ]);
+});
+
+test('a press the channels service could not sign says why at once, and nothing is asked of the agent', async () => {
+  const at = { channel: 'C_TEAM', thread: '50.1' };
+  const unsigned = 'approval key not installed: run agentctl update';
+  await watches.pressed({ ...at, action: 'watch_merge', value: 'w1|h1|c1', unsigned });
+  expect([acted, bot.messages.at(-1)?.['text']]).toEqual([[], `Couldn't do that: ${unsigned}.`]);
 });

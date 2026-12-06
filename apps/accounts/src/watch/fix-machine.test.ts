@@ -19,7 +19,7 @@ const EVENTS: FixEvent[] = [
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
   { type: 'offered' },
-  { type: 'merge', by: 'the owner' },
+  { type: 'merge', by: 'the owner', approval: 'signed' },
   { type: 'undo' },
   { type: 'run' },
   { type: 'merged' },

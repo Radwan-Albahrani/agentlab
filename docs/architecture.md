@@ -489,8 +489,20 @@ something new rises. It ends with a verdict: verified, partly verified, or didn'
   one use, for that act, 10 minutes, signed by the hub or by the person's channels service for the owner's own button
   press; the network address proves nothing. `apply` keeps the private keys in the hub's secrets
   (`secrets/approvals/hub.key`) and the channels keys (`approval.key`), and gives each agent only the public keys,
-  read-only (`<data>/approvers/<id>` at `/etc/agentlab-approvers`), so nothing in the agent, its chats or its
-  companions can sign one.
+  read-only (`<data>/approvers/<id>` at `/etc/agentlab-approvers`; the host agent reads its folder in place through
+  `AGENT_APPROVERS`), so nothing in the agent, its chats or its companions can sign one. An approval names what its
+  button showed: a hash of the exact calls for an Allow, the reviewed commit for a Merge or Undo. One for something
+  that changed since is refused with "this changed since you saw it" and the card is shown again. It is kept with what
+  it approved (each approved call's row, the fix) and its signature is read again each time that is used, so a row
+  written into `runs.db` or a job put on the queue approves nothing. The channels service signs only presses of watch
+  buttons it posted itself. A missing key says "approval key not installed: run agentctl update", on the hub and in
+  chat, and in the log.
+- **What the gate protects, and what it doesn't**: it stops acts through Accounts that the owner didn't approve,
+  whether from the agent's chats, its companions or anything reaching the Accounts port, and forged or replayed
+  approvals. It doesn't stop something running inside the agent that holds the agent's own sign-ins: that can call a
+  connector or `gh pr merge` directly, as the agent's chats always could. The host agent runs on the host as a user
+  with root, so it could read the private keys too. The gate decides what the watch does, not what the agent's
+  sign-ins can do.
 - **Release** is a signal from the watch's plan ("I'll know it's live when …"; kept per repository in
   `~/.config/agent/watch.json`, an internal cache): a GitHub deployment, a workflow run, a release, a tag (newest by
   commit date), or a connected tool's deploys (the same tool rule as monitors), counted from the oldest deploy whose
@@ -499,7 +511,8 @@ something new rises. It ends with a verdict: verified, partly verified, or didn'
 - **The fix** is one draft PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
   `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
   started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
-  of the reviewed commit only (`--match-head-commit`), with 6 s to undo.
+  of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
+  declined; one nobody answers ends its watch a day after the window, freeing its slot.
 - **Notices**: a watch started from a chat posts there (its companion only), with the PR's number, a monitor's own
   title, counts against the usual and links on the connected tool's or GitHub's site, never a log's raw values. A watch
   started in T3 or the hub posts to no chat app: it shows in the hub's Needs you and on its card.

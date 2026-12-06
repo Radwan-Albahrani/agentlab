@@ -4,11 +4,11 @@
 // as agentctl renders them (config.ts) at start and whenever that file changes.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { signApproval } from '@agentlab/contracts/approval';
 import { Channel, SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/contracts/channels';
 import { logger } from '@agentlab/log';
 import { connection, stopWorkers } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
+import { keyApprover } from './actor.ts';
 import { buildApp } from './api.ts';
 import { ConfigFile } from './config.ts';
 import { channels, openDb } from './db/index.ts';
@@ -46,16 +46,7 @@ async function main(): Promise<void> {
     const key = companion ? readKeys(env.keys).companions.get(companion) : undefined;
     return key ? { authorization: `Bearer ${key}` } : {};
   };
-  // read at each press, so a key apply makes later works without a restart
-  const approve = (button: { action: string; value: string }): string => {
-    let pem = '';
-    try {
-      pem = readFileSync(env.approvalKey, 'utf8');
-    } catch {
-      return ''; // no key yet: the press goes on without an approval, and Accounts refuses what needs one
-    }
-    return signApproval(pem, 'chat', button);
-  };
+  const approve = keyApprover(env.approvalKey, log);
   const service: ChannelsService = new ChannelsService({
     db,
     log,

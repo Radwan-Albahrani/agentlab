@@ -6,6 +6,7 @@ import { watchPoints } from '../db/index.ts';
 import { measureOf } from './claims.ts';
 import { verdictFor, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
+import { asksSeen } from './spec.ts';
 import * as store from './store.ts';
 import { LIMITS } from './watch-machine.ts';
 
@@ -44,6 +45,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     thread: w.thread,
     release: config ? signalWords(config.release) : '',
     asks: w.asks.map((a) => ({ server: a.server, tool: a.tool, args: JSON.stringify(a.args, null, 1) })),
+    seen: w.asks.length ? asksSeen(w.repo, w.asks) : '',
     claims: store.claimsOf(d, w.id).map((c) => ({
       id: c.spec.id,
       kind: c.spec.kind,
@@ -98,6 +100,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
                 review: h.fixContext.review,
                 reviewUrl: h.fixContext.reviewUrl,
                 why: h.fixContext.why,
+                sha: h.fixContext.sha,
               }
             : null,
       })),

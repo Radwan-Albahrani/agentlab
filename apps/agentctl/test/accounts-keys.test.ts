@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync
 import { sign, verify } from 'node:crypto';
 import * as apply from '../src/apply.ts';
 import * as channels from '../src/channels.ts';
-import type { Cluster } from '../src/config.ts';
+import { HOST_AGENT_ID, type Cluster } from '../src/config.ts';
+import * as hostagent from '../src/hostagent.ts';
 import * as render from '../src/render.ts';
 import * as template from '../src/template.ts';
 import { Plan } from '../src/util.ts';
@@ -130,6 +131,16 @@ describe("the owner's approval keys", () => {
     const before = readFileSync(hubKey, 'utf8');
     await apply.approvalKeys(cfg, new Plan(false));
     expect(readFileSync(hubKey, 'utf8')).toBe(before); // kept
+  });
+
+  test('the host agent gets its public keys and reads them in place; an agent that is gone keeps none', async () => {
+    const withHost = { ...cfg, host_agent: { ...cfg.host_agent, enabled: true } };
+    await apply.approvalKeys(withHost, new Plan(false));
+    const pubs = `${tmp}/${render.APPROVERS_DIR}`;
+    expect(readdirSync(`${pubs}/${HOST_AGENT_ID}`)).toContain('hub.pub');
+    expect(hostagent.environment(withHost)['AGENT_APPROVERS']).toBe(`${pubs}/${HOST_AGENT_ID}`);
+    await apply.approvalKeys({ ...cfg, agents: cfg.agents.filter((a) => a.id !== 'omar') }, new Plan(false));
+    expect(readdirSync(pubs).sort()).toEqual(['sara']); // omar's and the host agent's went
   });
 });
 

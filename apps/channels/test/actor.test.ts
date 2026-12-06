@@ -25,7 +25,7 @@ import {
 } from '@agentlab/contracts/channels';
 import type { Worker } from 'bullmq';
 import { logger } from '@agentlab/log';
-import { ChannelActor, type Opener, type Sink } from '../src/actor.ts';
+import { ChannelActor, keyApprover, NO_APPROVAL_KEY, type Opener, type Sink } from '../src/actor.ts';
 import { buildApp } from '../src/api.ts';
 import { openDb, ownThread, threadOwner, type Db } from '../src/db/index.ts';
 import { NotLive } from '../src/errors.ts';
@@ -587,6 +587,50 @@ describe('Telegram, through its fake', () => {
     expect(fake.sent().some((s) => s.includes('Three meetings.'))).toBe(true);
   });
 
+  test("the owner's press of a watch button the service posted is signed; anyone else's, another button, or a button it never posted, not", async () => {
+    const keys = generateKeyPairSync('ed25519');
+    const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const pub = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const fakes: FakeChannel[] = [];
+    const w = world(fakeOpener(telegramFake, fakes));
+    secrets(w, 'home-telegram', { 'telegram-owner.txt': '1001', 'telegram-bot-token.txt': '123:TEST' });
+    w.deps.approve = (button) => ({ approval: signApproval(pem, 'chat', button) });
+    const actor = run(TG, w);
+    await actor.start();
+    const chat = (fakes[0] as FakeChannel).ownerChat;
+    const MERGE = 'w1|h1|c1';
+    const look = { buttons: [['watch_merge', 'Merge', MERGE, 'primary'] as [string, string, string, 'primary']] };
+    const card = await actor.send('leafy', { op: 'post', conversation: chat, thread: null, text: 'Merge it?', look });
+    // a message of the companion's own with no buttons the service rendered (as a raw API call would post one)
+    const plain = await actor.send('leafy', { op: 'post', conversation: chat, thread: null, text: 'Allow it?' });
+    const press = (user: string, action: string, value: string, ts = card.ts ?? '') =>
+      actor.pressed({ action, value, user, channel: chat, ts, thread: null });
+    await press('1001', 'watch_merge', MERGE);
+    await press('2002', 'watch_merge', MERGE); // someone else in the chat
+    await press('1001', 'help_more', MERGE);
+    await press('1001', 'watch_merge', 'w1|h1|c0'); // a value it never posted
+    await press('1001', 'watch_confirm', 'w1||s1', plain.ts ?? ''); // on a message it posted no watch button on
+    const actions = [...w.sink.jobs.values()].flatMap(([, i]) => (i.kind === 'action' ? [i.action] : []));
+    expect(actions.map((a) => [a.user, a.action, Boolean(a.approval)])).toEqual([
+      ['1001', 'watch_merge', true],
+      ['2002', 'watch_merge', false],
+      ['1001', 'help_more', false],
+      ['1001', 'watch_merge', false],
+      ['1001', 'watch_confirm', false],
+    ]);
+    const approved = readApproval(actions[0]?.approval ?? '', () => pub);
+    expect([approved?.by, approved?.action, approved?.value]).toEqual(['chat', 'watch_merge', MERGE]);
+  });
+
+  test('with no approval key the press says so and the log too, instead of going on unsigned', () => {
+    const lines: string[] = [];
+    const caught = { ...log, error: (...a: unknown[]) => lines.push(a.join(' ')) } as typeof log;
+    const approve = keyApprover(join(tmpdir(), 'channels-no-such-dir', 'approval.key'), caught);
+    expect(approve({ action: 'watch_merge', value: 'w1|h1|c1' })).toEqual({ unsigned: NO_APPROVAL_KEY });
+    expect(NO_APPROVAL_KEY).toBe('approval key not installed: run agentctl update');
+    expect(lines.join('\n')).toContain(NO_APPROVAL_KEY);
+  });
+
   test('a companion that is not attached can neither send nor read through it', async () => {
     const fakes: FakeChannel[] = [];
     const w = world(fakeOpener(telegramFake, fakes));
@@ -715,29 +759,6 @@ describe('a shared WhatsApp channel: Leafy and Sage on their own triggers', () =
       native: null,
     });
     expect(w.sink.messages().at(-1)).toEqual({ companion: 'sage', text: 'thanks' });
-  });
-
-  test("the owner's own press of a watch's button carries their signed approval; anyone else's, or another button, none", async () => {
-    const keys = generateKeyPairSync('ed25519');
-    const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    const pub = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    const [actor, w, wa] = await open();
-    w.deps.approve = (button) => signApproval(pem, 'chat', button);
-    await ownerSays(wa, '/leafy watch acme/api#123');
-    const card = await actor.send('leafy', { op: 'post', conversation: OWNER, thread: null, text: 'Merge it?' });
-    const press = (user: string, action: string) =>
-      actor.pressed({ action, value: 'w1|h1', user, channel: OWNER, ts: card.ts ?? '', thread: null });
-    await press(wa.ctx.policy.owner(), 'watch_merge');
-    await press('966500000000@s.whatsapp.net', 'watch_merge'); // someone else in the chat
-    await press(wa.ctx.policy.owner(), 'help_more');
-    const actions = [...w.sink.jobs.values()].flatMap(([, i]) => (i.kind === 'action' ? [i.action] : []));
-    expect(actions.map((a) => [a.user === wa.ctx.policy.owner(), a.action, Boolean(a.approval)])).toEqual([
-      [true, 'watch_merge', true],
-      [false, 'watch_merge', false],
-      [true, 'help_more', false],
-    ]);
-    const approved = readApproval(actions[0]?.approval ?? '', () => pub);
-    expect([approved?.by, approved?.action, approved?.value]).toEqual(['chat', 'watch_merge', 'w1|h1']);
   });
 
   test('the floor holds whatever a companion asks: no chat that never wrote', async () => {

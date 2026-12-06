@@ -1,6 +1,7 @@
 // The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
 import { and, desc, eq, isNull } from 'drizzle-orm';
+import { partsOf } from '@agentlab/contracts/approval';
 import type { NoticeButton, NoticeKind } from '@agentlab/contracts/watch';
 import type { Ctx } from '../ctx.ts';
 import {
@@ -14,11 +15,12 @@ import {
   watchTools,
   type RunsDb,
 } from '../db/index.ts';
+import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from './claim-machine.ts';
 import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from './fix-machine.ts';
 import { moveMonitor, restoreMonitor, type MonitorEvent, type MonitorState } from './monitor-machine.ts';
 import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from './signin-machine.ts';
-import { askKey, type Ask, type RepoConfig } from './spec.ts';
+import { askKey, asksSeen, type Ask, type RepoConfig } from './spec.ts';
 import {
   moveWatch,
   restoreWatch,
@@ -196,14 +198,17 @@ export function repoConfig(s: Store, repo: string): RepoConfig | undefined {
   return s.db.select().from(watchRepos).where(eq(watchRepos.repo, repo)).get()?.config;
 }
 
-// Whether the owner approved this exact call (the tool with these arguments) for this repository.
+// Whether the owner approved this exact call (the tool with these arguments) for this repository: its row's signed
+// Allow is read again and must have shown this call, so a row written into runs.db any other way approves nothing.
 export function approvedTool(s: Store, repo: string, a: Ask): boolean {
+  const key = askKey(repo, a);
+  const row = s.db.select().from(watchTools).where(eq(watchTools.key, key)).get();
+  if (!row) return false;
+  const allow = signedApproval(s, row.approval);
   return (
-    s.db
-      .select()
-      .from(watchTools)
-      .where(eq(watchTools.key, askKey(repo, a)))
-      .get() !== undefined
+    allow?.action === 'watch_confirm' &&
+    partsOf(allow.value).seen === asksSeen(repo, row.calls) &&
+    row.calls.some((c) => askKey(repo, c) === key)
   );
 }
 
@@ -216,15 +221,17 @@ export function approvedTools(s: Store): (Ask & { repo: string })[] {
     .map((t) => ({ repo: t.repo, server: t.server, tool: t.tool, args: t.args }));
 }
 
-// The owner approved a watch's plan on its confirm: the exact calls it asked for.
-export function approve(s: Store, repo: string, asks: Ask[], by: string): void {
+// The owner approved a watch's plan on its confirm: the exact calls it asked for, each kept with their signed Allow.
+export function approve(s: Store, repo: string, asks: Ask[], by: string, approval: string): void {
   const at = s.ctx.now();
-  for (const a of asks)
+  for (const a of asks) {
+    const kept = { approval, calls: asks, by, at };
     s.db
       .insert(watchTools)
-      .values({ key: askKey(repo, a), repo, server: a.server, tool: a.tool, args: a.args, by, at })
-      .onConflictDoNothing()
+      .values({ key: askKey(repo, a), repo, server: a.server, tool: a.tool, args: a.args, ...kept })
+      .onConflictDoUpdate({ target: watchTools.key, set: kept })
       .run();
+  }
 }
 
 // The release signal that worked for a repository, for its next watches.

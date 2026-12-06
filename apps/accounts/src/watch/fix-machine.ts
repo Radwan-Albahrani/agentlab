@@ -24,6 +24,7 @@ export interface FixContext {
   reviewUrl: string;
   why: string; // why it failed, or the last merge refusal
   by: string; // who merged or declined
+  approval: string; // the owner's signed Merge (approval.ts), read again before GitHub is asked to merge
 }
 
 export type FixEvent =
@@ -32,7 +33,7 @@ export type FixEvent =
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; url: string; sha: string } // sha: the commit the review saw
   | { type: 'review_skipped'; why: string } // no companion could review it: the owner reads it themselves
   | { type: 'offered' } // the owner's card is out
-  | { type: 'merge'; by: string }
+  | { type: 'merge'; by: string; approval: string } // approval: the owner's signed Merge, checked again when it runs
   | { type: 'undo' } // the owner took the merge back within its 6 s
   | { type: 'run' } // the 6 s are over: GitHub is asked to merge, too late for an Undo
   | { type: 'merged' }
@@ -59,13 +60,19 @@ export const fixMachine = setup({
           ? { review: 'none' as const, why: event.why.slice(0, 500) }
           : {},
     ),
-    by: assign(({ event }) => (event.type === 'merge' || event.type === 'decline' ? { by: event.by } : {})),
+    by: assign(({ event }) =>
+      event.type === 'merge'
+        ? { by: event.by, approval: event.approval }
+        : event.type === 'decline'
+          ? { by: event.by }
+          : {},
+    ),
     why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500) } : {})),
   },
 }).createMachine({
   id: 'fix',
   initial: 'triage',
-  context: { verdict: '', summary: '', pr: null, sha: '', review: '', reviewUrl: '', why: '', by: '' },
+  context: { verdict: '', summary: '', pr: null, sha: '', review: '', reviewUrl: '', why: '', by: '', approval: '' },
   states: {
     triage: {
       on: {

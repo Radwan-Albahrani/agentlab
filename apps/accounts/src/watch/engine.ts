@@ -11,6 +11,7 @@ import { getDomain } from 'tldts';
 import type { ActInput, Called, ClaimKind, NoticeButton } from '@agentlab/contracts/watch';
 import { repoFolder } from '@agentlab/docket';
 import { refuse } from '@agentlab/contracts/fastify';
+import { buttonOf } from '@agentlab/contracts/approval';
 import * as connectors from '../connectors.ts';
 import type { Ctx } from '../ctx.ts';
 import { handovers, watchClaims, watches, watchHits, watchMonitors, watchPoints } from '../db/index.ts';
@@ -18,6 +19,7 @@ import type { Chats } from '../docket/chats.ts';
 import { handoverOver, moveHandover } from '../docket/handover-machine.ts';
 import type { Workspace } from '../docket/repos.ts';
 import { going, pause } from '../docket/stopping.ts';
+import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { freshClaim } from './claim-machine.ts';
 import { brokeBy, decide, verdictOf } from './claims.ts';
 import { freshMonitor, monitorLive } from './monitor-machine.ts';
@@ -30,6 +32,7 @@ import { signinUsable, type SigninState } from './signin-machine.ts';
 import {
   absolute,
   askKey,
+  asksSeen,
   fill,
   FixHandover,
   Handover,
@@ -600,13 +603,16 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const state = store.move(d, w.id, { type: 'validated', confirm });
   const dropped = prompts.say.armed(must(d, w.id), usable, failures.length, hubOf(d.ctx));
   if (dropped) store.notify(d, w.id, 'started', dropped);
-  if (state === 'needs_you') {
-    store.notify(d, w.id, 'needs', prompts.say.confirm(must(d, w.id), hubOf(d.ctx)), [
-      { action: 'confirm', label: 'Allow', hit: '' },
-      { action: 'stop', label: 'Stop watching', hit: '' },
-    ]);
-  }
+  if (state === 'needs_you') askConfirm(d, must(d, w.id));
   await afterMove(d, w.id);
+}
+
+// The confirm's card: the exact calls, and an Allow whose value carries their hash, so it approves only those.
+function askConfirm(d: store.Store, w: store.WatchRow): void {
+  store.notify(d, w.id, 'needs', prompts.say.confirm(w, hubOf(d.ctx)), [
+    { action: 'confirm', label: 'Allow', hit: '', seen: asksSeen(w.repo, w.asks) },
+    { action: 'stop', label: 'Stop watching', hit: '', seen: '' },
+  ]);
 }
 
 // --- release ---------------------------------------------------------------------------------------------------------
@@ -665,7 +671,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   await afterMove(d, w.id);
 }
 
-// A fix the owner merged on GitHub ends its wait.
+// A fix the owner merged on GitHub ends its wait; one closed there unmerged is declined.
 async function followFixes(d: WatchDeps, id: string): Promise<void> {
   for (const hit of store.hitsOf(d, id)) {
     if (hit.fixState !== 'waiting_owner' || !hit.fixContext?.pr) continue;
@@ -674,6 +680,10 @@ async function followFixes(d: WatchDeps, id: string): Promise<void> {
       store.moveFixRow(d, hit.id, { type: 'merged' });
       store.moveIf(d, id, { type: 'fix_over' });
       store.log(d, id, 'the owner', `merged the fix ${pr.url} on GitHub`);
+    } else if (pr?.state === 'CLOSED') {
+      store.moveFixRow(d, hit.id, { type: 'decline', by: 'the owner on GitHub' });
+      store.moveIf(d, id, { type: 'fix_over' });
+      store.log(d, id, 'the owner', `closed the fix ${pr.url} on GitHub without merging`);
     }
   }
 }
@@ -706,6 +716,12 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
     await d.jobs.unschedule(tickKey);
     for (const m of store.monitorsOf(d, id)) {
       if (m.state !== 'disabled') store.moveMonitorRow(d, m, { type: 'retire' });
+    }
+    // a fix still waiting (the owner never answered it) ends with its watch, its card no longer good
+    for (const hit of store.hitsOf(d, id)) {
+      if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
+      if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
+      store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch ended: ${w.context.why}` });
     }
     if (w.state === 'done' && !w.summary) await finish(d, id);
     return;
@@ -1245,15 +1261,21 @@ function offer(d: store.Store, watchId: string, hitId: string): void {
   const hit = store.hitRow(d, hitId);
   if (hit?.fixState !== 'reviewed' || !hit.fixContext?.pr) return;
   store.moveFixRow(d, hit.id, { type: 'offered' });
-  const c = hit.fixContext;
+  fixCard(d, must(d, watchId), hit.id);
+}
+
+// A fix's card: Merge (its value carries the reviewed commit, the only one it merges) and Not now.
+function fixCard(d: store.Store, w: store.WatchRow, hitId: string): void {
+  const hit = store.hitRow(d, hitId);
+  const c = hit?.fixContext;
+  if (!hit || !c?.pr) return;
   const words =
     c.review === 'approve' ? 'review: approved' : c.review === 'changes' ? 'review: changes asked' : 'not reviewed';
   const buttons: NoticeButton[] = [
-    { action: 'merge', label: 'Merge', hit: hit.id },
-    { action: 'decline', label: 'Not now', hit: hit.id },
+    { action: 'merge', label: 'Merge', hit: hit.id, seen: c.sha },
+    { action: 'decline', label: 'Not now', hit: hit.id, seen: '' },
   ];
-  const w = must(d, watchId);
-  store.notify(d, w.id, 'fix', prompts.say.fixReady(w, chatHit(d, hit), prLink(hit.fixContext.pr), words), buttons);
+  store.notify(d, w.id, 'fix', prompts.say.fixReady(w, chatHit(d, hit), prLink(c.pr), words), buttons);
 }
 
 // The commit a GitHub review saw (its `commit_id`), from the review's link ("…/pull/131#pullrequestreview-77"); ''
@@ -1313,6 +1335,13 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
     mergeFailed(d, w, hit.id, 'no reviewed commit to pin the merge to', false);
     return;
   }
+  // the owner's signed Merge, read again (not its age): one written into runs.db or the queue merges nothing
+  const allow = signedApproval(d, hit.fixContext?.approval ?? '');
+  const want = buttonOf({ id: w.id, action: 'merge', hit: hit.id, seen: sha });
+  if (allow?.action !== want.action || allow.value !== want.value) {
+    mergeFailed(d, w, hit.id, 'it carries no signed Merge of this commit', false);
+    return;
+  }
   store.moveFixRow(d, hit.id, { type: 'run' }); // from here an Undo is refused
   const r = await d
     .gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash', '--match-head-commit', sha])
@@ -1334,11 +1363,12 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
   if (now !== 'merging' && now !== 'merge_running') return;
   const detail = changed ? `it changed since it was reviewed (${said})` : said;
   store.moveFixRow(d, hitId, { type: 'merge_failed', why: detail.slice(0, 300) });
+  const sha = store.hitRow(d, hitId)?.fixContext?.sha ?? '';
   const buttons: NoticeButton[] = changed
-    ? [{ action: 'decline', label: 'Not now', hit: hitId }]
+    ? [{ action: 'decline', label: 'Not now', hit: hitId, seen: '' }]
     : [
-        { action: 'merge', label: 'Try again', hit: hitId },
-        { action: 'decline', label: 'Not now', hit: hitId },
+        { action: 'merge', label: 'Try again', hit: hitId, seen: sha },
+        { action: 'decline', label: 'Not now', hit: hitId, seen: '' },
       ];
   store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, hubOf(d.ctx)), buttons);
 }
@@ -1641,6 +1671,15 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
   const refused = (text: string): never => {
     throw refuse(409, text);
   };
+  // a confirm, merge or undo goes on only with the owner's signed approval of what it shows now (approval.ts)
+  const gate = (approval: string, seen: string, hit?: string, again?: () => void): void => {
+    const why = approvalRefused(d, { id: w.id, action: input.action, seen, ...(hit && { hit }) }, approval);
+    if (why === CHANGED) {
+      again?.();
+      refused('This changed since you saw it: look at it again before you say yes.');
+    }
+    if (why) throw refuse(403, `Do that on the hub, or with its button in chat: ${why}.`);
+  };
   switch (input.action) {
     case 'stop': {
       if (!store.moveIf(d, w.id, { type: 'stop', by })) refused('It is already over.');
@@ -1674,8 +1713,13 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       return 'Checking now.';
     }
     case 'confirm': {
-      if (!w.asks.length || !store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
-      store.approve(d, w.repo, w.asks, by);
+      if (!w.asks.length || w.context.need?.kind !== 'confirm') refused('Nothing to approve.');
+      // an Allow shown other calls (the plan was mapped again since) approves nothing: the new calls are asked for
+      gate(input.approval, asksSeen(w.repo, w.asks), undefined, () => {
+        askConfirm(d, w);
+      });
+      if (!store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
+      store.approve(d, w.repo, w.asks, by, input.approval);
       store.patchWatch(d, w.id, { asks: [] });
       const calls = w.asks.map((a) => `${a.server}/${a.tool}`).join(', ');
       store.log(d, w.id, by, `approved ${calls} for #${w.number}`);
@@ -1715,9 +1759,13 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'decline': {
       const hit = store.hitRow(d, input.hit);
       if (hit?.watchId !== w.id || !hit.fixState) throw refuse(404, 'No such fix.');
+      if (input.action !== 'decline')
+        gate(input.approval, hit.fixContext?.sha ?? '', hit.id, () => {
+          if (hit.fixState === 'waiting_owner') fixCard(d, w, hit.id);
+        });
       const event =
         input.action === 'merge'
-          ? { type: 'merge' as const, by }
+          ? { type: 'merge' as const, by, approval: input.approval }
           : input.action === 'undo'
             ? { type: 'undo' as const }
             : { type: 'decline' as const, by };
