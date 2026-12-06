@@ -23,7 +23,7 @@ export function CompanionsOrChannels({ value }: { value: 'companions' | 'channel
 export function useCompanionList() {
   const agents = useAgents();
   const list = (agents.data?.agents ?? []).flatMap((a) =>
-    (a.companions ?? []).map((c) => ({ ...c, agent: a.name, mine: a.mine !== false })),
+    (a.companions ?? []).map((c) => ({ ...c, agent: a.name, mine: a.mine === true })),
   );
   return { list, loading: agents.isPending };
 }
