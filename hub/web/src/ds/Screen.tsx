@@ -72,7 +72,14 @@ const styles = stylex.create({
     fontSize: type.subhead,
   },
   // a part and its dot wrap together, so a line never ends on a dot
-  part: { display: 'inline-flex', alignItems: 'center', gap: `calc(${space.md} / 2)`, minWidth: 0 },
+  // pulled back by half the line's gap, so its dot sits as far from the part before it as from its own text
+  part: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: `calc(${space.md} / 2)`,
+    marginInlineStart: `calc(${space.md} / -2)`,
+    minWidth: 0,
+  },
 });
 
 /** A later part of a screen's status line, after its dot: Live · Slack. */
