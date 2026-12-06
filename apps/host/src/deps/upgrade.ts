@@ -347,6 +347,8 @@ export function copyDepFiles(from: string, to: string): void {
 
 // Main's own dependency files, kept in BASE by the launcher's overlay.ts when it applied the overlay to the base.
 export const BASE = '.deps-base';
+// This install's own pins in env.dir, which the launcher's overlay.ts keeps and applies to every release and base.
+export const PINS = 'pins.json';
 
 export function commitFiles(env: DepsEnv): string {
   const kept = join(baseTree(env), BASE);
@@ -363,19 +365,25 @@ export function accept(env: DepsEnv, passing: string): void {
     .update(readFileSync(join(base, 'bun.lock')))
     .digest('hex');
   const was = versionsOf(base);
+  const installed = versionsOf(baseTree(env)); // this install's pins the run started from (agentctl's overlay.ts)
   const now = versionsOf(passing);
-  const moved = (from: Record<string, string>, to: Record<string, string>): Record<string, string> =>
-    Object.fromEntries(Object.entries(to).filter(([name, v]) => from[name] !== v));
+  // what differs from main, and what the run moved: an upgrade that lands on main's version must still reach the
+  // install, whose own pins (state/deps/pins.json) win over main's
+  const moved = (kind: 'images' | 'builds'): Record<string, string> =>
+    Object.fromEntries(
+      Object.entries(now[kind]).filter(([name, v]) => was[kind][name] !== v || installed[kind][name] !== v),
+    );
   const pinnedBefore = pinned(base);
   const bun = bunVersionOf(passing);
+  const bunMoved = bun !== bunVersionOf(base) || bun !== bunVersionOf(baseTree(env));
   // what agentctl needs to build a release from it: the versions, and main's lock they were tried against
   writeJsonAtomic(join(next, 'overlay.json'), {
     at: Date.now(),
     baseLock,
     npm: Object.fromEntries([...pinned(passing)].filter(([name, v]) => pinnedBefore.get(name) !== v)),
-    bun: bun === bunVersionOf(base) ? null : bun,
-    images: moved(was.images, now.images),
-    builds: moved(was.builds, now.builds),
+    bun: bunMoved ? bun : null,
+    images: moved('images'),
+    builds: moved('builds'),
   });
   const current = join(env.dir, 'overlay');
   const previous = join(env.dir, 'overlay.prev');
@@ -531,15 +539,15 @@ function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Re
   return report;
 }
 
-// The base for main: its tree checked out with the accepted overlay applied by the release's own overlay.ts (the
-// launcher's, so a run tries exactly what a release would build), main's own files kept in BASE.
+// The base for main: its tree checked out with this install's pins and the accepted overlay applied by the release's
+// own overlay.ts (the launcher's, so a run tries exactly what a release would build), main's own files kept in BASE.
 async function buildBase(host: Host, env: DepsEnv, ci: Ci, main: string): Promise<void> {
   const tree = baseTree(env);
   rmSync(tree, { recursive: true, force: true });
   mkdirSync(tree, { recursive: true });
   await ci.checkout(main, tree);
   const overlay = join(env.dir, 'overlay');
-  if (!existsSync(join(overlay, 'overlay.json'))) return;
+  if (!existsSync(join(overlay, 'overlay.json')) && !existsSync(join(env.dir, PINS))) return;
   const script = join(env.release, 'apps', 'agentctl', 'src', 'overlay.ts');
   const ran = await host.run([env.bun, script, tree, overlay]);
   if (ran.code !== 0) throw new Error(`the accepted upgrades could not be applied to main: ${why(ran)}`);

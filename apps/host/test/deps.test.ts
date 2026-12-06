@@ -369,6 +369,29 @@ test('a second accepted run keeps what the first one took: the overlay is all th
   });
 });
 
+test("an upgrade that lands on main's version still reaches an install whose own pin was older", () => {
+  // the install pins valkey 9.1.0 (state/deps/pins.json, applied to the base); main is at 9.2.0
+  const env: DepsEnv = withBase({
+    release: release(),
+    dir: mkdtempSync(join(tmpdir(), 'deps-')),
+    sources: sources({}),
+    bun: 'bun',
+    ci: '',
+  });
+  const kept = join(baseTree(env), '.deps-base');
+  copyDepFiles(baseTree(env), kept);
+  const pins = versionsOf(baseTree(env));
+  writeFileSync(
+    join(baseTree(env), 'versions.json'),
+    `${JSON.stringify({ ...pins, images: { ...pins.images, valkey: 'valkey/valkey:9.1.0-alpine' } }, null, 2)}\n`,
+  );
+  const passing = join(env.dir, 'passing');
+  copyDepFiles(prepare(env, [{ kind: 'image', name: 'valkey', from: 'a', to: 'valkey/valkey:9.2.0-alpine' }]), passing);
+  accept(env, passing);
+  const got = JSON.parse(readFileSync(join(env.dir, 'overlay', 'overlay.json'), 'utf8')) as { images: object };
+  expect(got.images).toEqual({ valkey: 'valkey/valkey:9.2.0-alpine' });
+});
+
 // A fake GitHub. main is `head`, checked out as the fixture; each commit records the pins in its files and each push
 // starts a CI run that stays pending for `pending` looks. Its jobs: tests red while the set pins any of
 // `bad`; a `mainRed` job red everywhere (on the base too); a `flaky` job red the first time it runs only. A commit

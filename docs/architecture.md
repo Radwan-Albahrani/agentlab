@@ -833,6 +833,13 @@ Two layers, both of which never cut off a running T3 turn by default:
     on), the release (`-partial`) still takes the image, build and Bun pins (the health-checked rollout holds a failing
     one) and leaves the packages out, naming them; `update` then asks the watcher to run `deps-upgrade`, which makes
     them again on the new main (or joins the run in flight). `update --dry-run` says the same.
+  - **A pull brings code, never versions.** The `versions.json` pins and Bun are each install's own state
+    (`<data>/state/deps/pins.json`, seeded from the release it ran before, rewritten with each release the launcher
+    builds): a release takes the commit's list of pins (one it adds starts at the commit's version, one it drops
+    goes), each at the install's version, the accepted overlay over them, and Bun never below the commit's. So pulling
+    main changes no image or tool version; only `deps-upgrade` does, and its base is main with these pins, so its
+    7-day rule holds for every version an install runs. Packages follow the commit's `bun.lock`, which its code needs.
+    The launcher prints a `deps:` line only for what changes against the release the install ran before.
   - **One calm card.** Each run ends with one event (taken N, held M, flaky K) and `status.json`; the hub's Overview
     shows one card for the dependency job's holds and the last run's flakes ("Dependencies: 1 update held back, 1 flaky
     check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. Every branch is
