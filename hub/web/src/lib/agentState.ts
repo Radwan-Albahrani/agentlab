@@ -52,8 +52,13 @@ export function agentState(a: NowAgent): { state: AgentState; step: string } {
   if (a.waiting) return { state: 'you', step: `${plural(a.waiting, 'chat')} asking you${busy ? ` · ${busy} working` : ''}` };
   if (busy) return { state: 'working', step: plural(busy, 'chat') };
   const paused = a.limited ? `${plural(a.limited, 'chat')} paused for the usage limit · ${resumesLabel(a.resumesAt)}` : '';
-  if (a.failed)
-    return { state: 'stuck', step: `${plural(a.failed, 'chat')} failed in the last 6 h${paused ? ` · ${paused}` : ''}` };
+  // a failed chat that finished a run since is no longer stuck
+  if (a.failed > a.recovered) {
+    const failed = a.recovered
+      ? `${a.failed - a.recovered} failing · ${a.recovered} recovered`
+      : `${plural(a.failed, 'chat')} failed in the last 6 h`;
+    return { state: 'stuck', step: [failed, paused].filter(Boolean).join(' · ') };
+  }
   if (paused) return { state: 'someone', step: paused };
   return { state: 'done', step: a.done ? `${a.done} done in the last 6 h` : 'nothing running' };
 }

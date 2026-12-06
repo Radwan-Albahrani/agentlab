@@ -108,6 +108,7 @@ export const api = {
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
   devices: (name: string) => get<{ devices: T.Device[] }>(`/api/agents/${name}/devices`),
   nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
+  failedChats: (name: string) => get<{ chats: T.FailedChat[] }>(`/api/agents/${name}/failed`),
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   channels: () => get<T.ChannelsPage>('/api/channels'),
   companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),

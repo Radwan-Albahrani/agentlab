@@ -1,6 +1,7 @@
 // Reading an agent's T3 database (statev2.sqlite, read-only through @agentlab/t3db) for what a ping says and how busy
-// the agent is: counts only, never what a chat is about.
+// the agent is (counts only), and its failed chats for its owner alone.
 import {
+  epoch,
   field,
   isActive,
   isOpen,
@@ -148,9 +149,27 @@ export class T3Files {
       return { ...NO_LIVE };
     }
   }
+
+  // The chats that failed in the last hours (failedChats), for the agent's owner; none when T3 can't be read.
+  failed(profile: string): FailedChat[] {
+    try {
+      return this.read(profile, (db) => failedChats(db));
+    } catch {
+      return [];
+    }
+  }
 }
 
-const NO_LIVE: Live = { running: 0, background: 0, waiting: 0, done: 0, failed: 0, limited: 0, resumesAt: null };
+const NO_LIVE: Live = {
+  running: 0,
+  background: 0,
+  waiting: 0,
+  done: 0,
+  failed: 0,
+  recovered: 0,
+  limited: 0,
+  resumesAt: null,
+};
 export const LIVE_FRESH = 2_000; // ms
 
 type LiveAnswer = { id: number; ok: true; live: Live } | { id: number; ok: false; error: string };
@@ -222,14 +241,10 @@ export function readLive(db: T3, at = Date.now() / 1000): Live {
     .where(and(recent, eq(Run.status, 'completed')))
     .get();
   out.done = done?.n ?? 0;
-  const failed = db
-    .select({ run: Run.runId, thread: Run.threadId, status: Run.status, done: Run.completedAt })
-    .from(Run)
-    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-    .where(and(recent, eq(Run.status, 'failed')))
-    .all();
-  const stops = limitStops(db, failed);
-  out.failed = new Set(failed.filter((r) => !stops.get(r.run)?.[0]).map((r) => r.thread)).size;
+  const failed = failedRuns(db, cutoff);
+  const since = sinceFailing(db, failed);
+  out.failed = failed.length;
+  out.recovered = [...since.values()].filter((s) => s === 'recovered').length;
   const paused = limited(db, at);
   const subagents = new Set(
     db
@@ -254,6 +269,102 @@ export function readLive(db: T3, at = Date.now() / 1000): Live {
   return out;
 }
 
+interface FailedRun {
+  run: string;
+  thread: string;
+  status: string | null;
+  done: string | null;
+  title: string | null;
+  worker: number;
+}
+
+// Each chat's newest run that failed since `cutoff`, newest first; a usage-limit stop is no failure.
+function failedRuns(db: T3, cutoff: string): FailedRun[] {
+  const rows = db
+    .select({
+      run: Run.runId,
+      thread: Run.threadId,
+      status: Run.status,
+      done: Run.completedAt,
+      title: Thread.title,
+      worker: sql<number>`${isWorker()}`,
+    })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), eq(Run.status, 'failed')))
+    .orderBy(desc(Run.completedAt))
+    .all();
+  const stops = limitStops(db, rows);
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    if (stops.get(r.run)?.[0] || seen.has(r.thread)) return false;
+    seen.add(r.thread);
+    return true;
+  });
+}
+
+export type SinceFailing = 'failed' | 'working' | 'recovered';
+
+// What each failed chat did after its failure: working again now, finished a run since, or nothing yet.
+function sinceFailing(db: T3, failed: readonly FailedRun[]): Map<string, SinceFailing> {
+  const out = new Map<string, SinceFailing>(failed.map((r) => [r.thread, 'failed']));
+  if (!failed.length) return out;
+  const threads = [...out.keys()];
+  const later = db
+    .select({ thread: Run.threadId, status: Run.status, done: Run.completedAt, active: sql<number>`${isActive()}` })
+    .from(Run)
+    .where(inArray(Run.threadId, threads))
+    .all();
+  const failedAt = new Map(failed.map((r) => [r.thread, r.done ?? '']));
+  for (const r of later) {
+    if (r.active) out.set(r.thread, 'working');
+    else if (
+      r.status === 'completed' &&
+      (r.done ?? '') > (failedAt.get(r.thread) ?? '') &&
+      out.get(r.thread) !== 'working'
+    )
+      out.set(r.thread, 'recovered');
+  }
+  return out;
+}
+
+// A chat that failed in the last hours: what it is, when and why it failed, and whether it has worked since.
+export interface FailedChat {
+  thread: string;
+  title: string;
+  at: number; // epoch seconds
+  reason: string;
+  background: boolean; // started through T3's API, e.g. a companion's review
+  since: SinceFailing;
+}
+
+// The chats behind Live.failed, newest failure first.
+export function failedChats(db: T3, at = Date.now() / 1000): FailedChat[] {
+  const failed = failedRuns(db, stamp(at - RECENT_S));
+  if (!failed.length) return [];
+  const since = sinceFailing(db, failed);
+  const runs = new Set(failed.map((r) => r.run));
+  const errors = runErrors(db, new Set(failed.map((r) => r.thread)), runs);
+  const said = lastTexts(db, runs);
+  return failed.map((r) => ({
+    thread: r.thread,
+    title: r.title ?? '',
+    at: epoch(r.done),
+    reason: errorReason(errors.get(r.run)) || short(plain(said.get(r.run)), 200) || 'It stopped with an error.',
+    background: Boolean(r.worker),
+    since: since.get(r.thread) ?? 'failed',
+  }));
+}
+
+// The words of a T3 `error` turn item: its failure's message, else its own message or title.
+function errorReason(item: Json | undefined): string {
+  if (!item) return '';
+  const failure = item['failure'];
+  const f = typeof failure === 'object' && failure !== null ? (failure as Json) : {};
+  const words = [f['message'], item['message'], item['title']].find((w) => typeof w === 'string' && w.trim());
+  return typeof words === 'string' ? short(plain(words), 200) : '';
+}
+
 export const NEWEST_TTL = 10; // s
 export const RECENT_S = 6 * 3600;
 
@@ -263,6 +374,7 @@ export interface Live {
   waiting: number;
   done: number;
   failed: number;
+  recovered: number; // of the failed, those that finished a run since
   limited: number; // paused by a usage limit until it resets
   resumesAt: number | null; // the soonest reset among them, when one says
 }
