@@ -83,7 +83,7 @@ export interface UpdateRecord {
   steps?: safe.Step[];
   release?: string; // the release it ran, by name
   rolled_back_to?: string;
-  code_index?: codeindex.Report; // repowise and the indexes in each place a coding agent runs, after the deploy
+  code_index?: codeindex.Report; // the code index's program and indexes in each place a coding agent runs, after the deploy
   next?: NextStep[]; // what is left to do (nextSteps), for --json; not kept in update.json
 }
 
@@ -622,8 +622,8 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   return close(summaryLine(clock.now() - started, rolledOut, armed && rolledOut), out, tone);
 }
 
-// After the deploy, repowise in every place a coding agent runs, and their indexes: a wrong or missing repowise or a
-// paused index is a failed line (the deploy stays), projects still building are fine. Null when there is no place.
+// After the deploy, the code index's program in every place a coding agent runs, and their indexes: a wrong or missing
+// program or a paused index is a failed line (the deploy stays), projects still building are fine. Null when there is no place.
 export async function codeIndex(cfg: Cluster, steps: Steps, sleep?: Sleep): Promise<codeindex.Report | null> {
   const places = await codeindex.survey(cfg, { tries: 3, ...(sleep ? { sleep } : {}) });
   if (!places.length) return null;

@@ -1,5 +1,5 @@
-// repowise, the program behind the code index every coding agent's chats ask over MCP, in each place a coding agent
-// runs: the agent image, each agent's container (which runs that image) and the host agent (its own install,
+// codebase-memory-mcp, the program behind the code index every coding agent's chats ask over MCP, in each place a coding
+// agent runs: the agent image, each agent's container (which runs that image) and the host agent (its own install,
 // hostagent.ts). versions.json pins one version for all of them (pins.ts), so a place that runs another version, or
 // none, is a failure to fix, never a silent warning. Each place's Accounts app reports its projects' indexes (counts
 // only, `Summary.codeIndex`): `agentctl update` shows them as one line and `agentctl doctor` as a check per place.
@@ -21,7 +21,7 @@ export type Verdict = 'ok' | 'off' | 'warn' | 'bad';
 export interface Place {
   id: string; // its doctor check
   name: string; // "agent image", "sara", "host agent"
-  version: string | null; // what `repowise --version` printed there; null when it is missing or does not run
+  version: string | null; // what `codebase-memory-mcp --version` printed there; null when missing or it does not run
   runs: boolean; // that output names the pin
   index: CodeIndexHealth | null; // its Accounts app's report; null for the image or when there is none
   verdict: Verdict;
@@ -37,11 +37,12 @@ export interface Seen {
   projects: boolean; // it has projects to index (not the image)
   index?: CodeIndexHealth | null | undefined; // undefined: its Accounts app did not answer; null: one from before the report
   down?: string; // why nothing could be asked there
-  lag?: string; // why its repowise may be another version (it runs an older image)
-  fixBinary: string; // what puts the pinned repowise there
+  lag?: string; // why its program may be another version (it runs an older image)
+  fixBinary: string; // what puts the pinned program there
 }
 
 export const RETRY_S = 10;
+const PROGRAM = 'codebase-memory-mcp';
 const SUMMARY_PATH = '/api/summary';
 
 function quietly(cmd: string[], input?: string): [number, string] {
@@ -72,9 +73,9 @@ function summary(cmd: string[], key: string): unknown {
 
 // How agentctl reaches each place; tests replace these.
 export const probe = {
-  image: (image: string): string | null => images.repowiseVersion(image),
-  container: (id: string): string | null => version(['docker', 'exec', '-u', 'agent', id, 'repowise', '--version']),
-  host: (bin: string): string | null => hostagent.host.repowiseVersion(bin),
+  image: (image: string): string | null => images.codeIndexVersion(image),
+  container: (id: string): string | null => version(['docker', 'exec', '-u', 'agent', id, PROGRAM, '--version']),
+  host: (bin: string): string | null => hostagent.host.codeIndexVersion(bin),
   // inside the agent's container, where its Accounts app listens on every address
   containerSummary: (id: string, key: string): unknown =>
     summary(
@@ -137,8 +138,8 @@ export function judge(s: Seen, pin: string, hub: string): Place {
   });
   if (s.down) return at('warn', `not checked: ${s.down}`, 'agentctl apply');
   const lag = s.lag ? ` (${s.lag})` : '';
-  if (s.version === null) return at('bad', `no working repowise ${pin}${lag}`, s.fixBinary);
-  if (!runs) return at('bad', `runs ${s.version.slice(0, 60)}, not repowise ${pin}${lag}`, s.fixBinary);
+  if (s.version === null) return at('bad', `no working ${PROGRAM} ${pin}${lag}`, s.fixBinary);
+  if (!runs) return at('bad', `runs ${s.version.slice(0, 60)}, not ${PROGRAM} ${pin}${lag}`, s.fixBinary);
   if (!s.projects) return at('ok');
   if (s.index === undefined)
     return at('warn', 'its Accounts app did not answer about its code index', 'agentctl doctor');
@@ -161,7 +162,7 @@ function agentSeen(cfg: Cluster, a: AgentCfg, pin: string): Omit<Seen, 'index'> 
   const base = { id: `code-index-${a.id}`, name: a.id, projects: true, container };
   if (!container) return { ...base, version: null, down: 'its container is not running', fixBinary: '' };
   if (a.image) {
-    return { ...base, version: probe.container(container), fixBinary: `put repowise ${pin} in its image ${a.image}` };
+    return { ...base, version: probe.container(container), fixBinary: `put ${PROGRAM} ${pin} in its image ${a.image}` };
   }
   const older = deploy.imageLag(container).startsWith('runs an older ');
   return {
@@ -181,7 +182,7 @@ export interface SurveyOptions {
 
 // Every place a coding agent runs, judged against the pin.
 export async function survey(cfg: Cluster, opts: SurveyOptions = {}): Promise<Place[]> {
-  const pin = pins.builds(cfg).repowise;
+  const pin = pins.codeIndexVersion(pins.builds(cfg));
   const hub = hubUrls(cfg).url;
   const tries = opts.tries ?? 1;
   const sleep = opts.sleep ?? clock.sleep;
@@ -205,9 +206,9 @@ export async function survey(cfg: Cluster, opts: SurveyOptions = {}): Promise<Pl
       id: 'host-agent-code-index',
       name: 'host agent',
       projects: true,
-      version: probe.host(hostagent.repowiseLink(cfg)),
+      version: probe.host(hostagent.codeIndexLink(cfg)),
       index: await ask(() => probe.hostSummary(cfg, key), tries, sleep),
-      fixBinary: 'agentctl host-agent setup', // it installs the pinned repowise again
+      fixBinary: 'agentctl host-agent setup', // it installs the pinned program again
     };
     out.push(judge(seen, pin, hub));
   }
@@ -252,10 +253,10 @@ export function report(places: Place[]): Report {
 // doctor: a check per place, each with its fix.
 export async function checks(cfg: Cluster, c: Checks, docker: boolean): Promise<void> {
   if (!isRoot()) {
-    c.sudo('code-index', "repowise and the code index in each agent's container and the host agent");
+    c.sudo('code-index', "the code index in each agent's container and the host agent");
     return;
   }
-  const pin = pins.builds(cfg).repowise;
+  const pin = pins.codeIndexVersion(pins.builds(cfg));
   for (const p of await survey(cfg, { docker })) {
     const i = p.index;
     const counts = i?.on
@@ -263,9 +264,9 @@ export async function checks(cfg: Cluster, c: Checks, docker: boolean): Promise<
       : '';
     const message =
       p.verdict === 'ok'
-        ? `code index: ${p.name} runs repowise ${pin}${counts}`
+        ? `code index: ${p.name} runs ${PROGRAM} ${pin}${counts}`
         : p.verdict === 'off'
-          ? `code index: ${p.name} runs repowise ${pin}; its code index is turned off`
+          ? `code index: ${p.name} runs ${PROGRAM} ${pin}; its code index is turned off`
           : `code index: ${p.name}: ${p.problem}`;
     c.add(p.id, p.verdict === 'ok' || p.verdict === 'off', message, p.fix, p.verdict === 'bad' ? 'error' : 'warning');
   }

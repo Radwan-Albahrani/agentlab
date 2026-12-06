@@ -72,21 +72,16 @@ RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/
  && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /usr/local/bin/pctx \
  && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
 
-# repowise: the code index every agent's chats ask over MCP (apps/accounts/src/codeindex.ts), installed with uv (pinned by
-# version and checksum) into /opt/repowise with its own Python. --exclude-newer holds its dependencies to the 7-day rule.
-ARG UV_VERSION
-ARG UV_SHA256
-ARG REPOWISE_VERSION
-RUN test -n "${UV_VERSION}" && test -n "${UV_SHA256}" && test -n "${REPOWISE_VERSION}" && curl -fsSL -o /tmp/uv.tar.gz \
-      "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
- && echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/uv.tar.gz -C /tmp \
- && install -m 755 /tmp/uv-x86_64-unknown-linux-gnu/uv /tmp/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/ \
- && rm -rf /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu \
- && UV_TOOL_DIR=/opt/repowise/tools UV_TOOL_BIN_DIR=/opt/repowise/bin UV_PYTHON_INSTALL_DIR=/opt/repowise/python \
-    UV_CACHE_DIR=/tmp/uv-cache uv tool install --quiet "repowise==${REPOWISE_VERSION}" --python 3.12 \
-      --exclude-newer "$(date -u -d '7 days ago' +%FT%TZ)" \
- && rm -rf /tmp/uv-cache && ln -s /opt/repowise/bin/repowise /usr/local/bin/repowise && repowise --version
+# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/accounts/src/codeindex.ts), one static
+# binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
+ARG CBM_VERSION
+ARG CBM_SHA256
+RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cbm.tar.gz \
+      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v${CBM_VERSION}/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
+ && echo "${CBM_SHA256}  /tmp/cbm.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cbm.tar.gz -C /tmp codebase-memory-mcp \
+ && install -m 755 /tmp/codebase-memory-mcp /usr/local/bin/codebase-memory-mcp \
+ && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
 
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
@@ -171,12 +166,6 @@ ENV HOME=/home/agent \
     # no GPU here: PyTorch's CPU build (~0.2 GB) instead of the CUDA one (~5 GB with its nvidia and triton wheels)
     PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu \
     UV_TORCH_BACKEND=cpu \
-    # repowise offline (no telemetry, no update check), writing nothing but its index, and one parse at a time (RAM)
-    REPOWISE_TELEMETRY_DISABLED=1 \
-    REPOWISE_OFFLINE=1 \
-    REPOWISE_SKIP_EDITOR_SETUP=1 \
-    REPOWISE_PARSE_WORKERS=1 \
-    REPOWISE_GIT_WORKERS=1 \
     ANDROID_SDK_ROOT=/opt/android-sdk \
     ANDROID_HOME=/opt/android-sdk \
     ANDROID_AVD_HOME=/home/agent/.android/avd \

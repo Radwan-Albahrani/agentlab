@@ -43,15 +43,15 @@ describe('build when stale', () => {
         return [0, format.includes(images.SOURCE_LABEL) ? (labels.get(image) ?? '') : ''];
       }
       if (cmd[1] === 'build') builds.push(cmd);
-      if (cmd[1] === 'run' && cmd.includes(images.REPOWISE_IN_IMAGE)) {
-        return [0, `repowise ${pins.versions().builds.repowise}`];
+      if (cmd[1] === 'run' && cmd.includes(images.CODE_INDEX_IN_IMAGE)) {
+        return [0, `codebase-memory-mcp ${pins.codeIndexVersion(pins.versions().builds)}`];
       }
       return [0, ''];
     });
     return builds;
   }
 
-  test('an agent image without the pinned repowise fails its build, and its tag goes back to the image before', async () => {
+  test('an agent image without the pinned codebase-memory-mcp fails its build, and its tag goes back to the image before', async () => {
     const cfg = resolve(BASE);
     spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     const calls: string[][] = [];
@@ -59,7 +59,7 @@ describe('build when stale', () => {
       calls.push(cmd);
       if (cmd[0] === 'git') return [0, 'a'.repeat(40)];
       if (cmd[1] === 'image' && cmd[2] === 'inspect') return cmd[4] === '{{.Id}}' ? [0, 'sha256:before\n'] : [0, ''];
-      if (cmd[1] === 'run') return [0, 'repowise 0.1.0'];
+      if (cmd[1] === 'run') return [0, 'codebase-memory-mcp 0.1.0'];
       return [0, ''];
     });
     const image = images.ref(cfg, 'agent');
@@ -69,8 +69,8 @@ describe('build when stale', () => {
     } catch (e) {
       error = e instanceof util.Failed ? e.message : String(e);
     }
-    expect(error).toContain(`${image} does not run repowise ${pins.builds(cfg).repowise}`);
-    expect(error).toContain('repowise 0.1.0');
+    expect(error).toContain(`${image} does not run codebase-memory-mcp ${pins.codeIndexVersion(pins.builds(cfg))}`);
+    expect(error).toContain('codebase-memory-mcp 0.1.0');
     const verify = calls.find((c) => c[1] === 'run');
     expect(verify).toEqual([
       'docker',
@@ -79,14 +79,14 @@ describe('build when stale', () => {
       '--network',
       'none',
       '--entrypoint',
-      images.REPOWISE_IN_IMAGE,
+      images.CODE_INDEX_IN_IMAGE,
       image,
       '--version',
     ]);
     expect(calls.at(-1)).toEqual(['docker', 'tag', 'sha256:before', image]);
   });
 
-  test('an agent image with the pinned repowise builds; a missing one fails too', async () => {
+  test('an agent image with the pinned codebase-memory-mcp builds; a missing one fails too', async () => {
     const cfg = resolve(BASE);
     spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     docker(new Map());

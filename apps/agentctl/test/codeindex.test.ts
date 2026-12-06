@@ -1,5 +1,5 @@
-// repowise and the code index in every place a coding agent runs: the agent image, each agent's container and the
-// host agent, as agentctl update's line, its next steps and doctor's checks show them.
+// codebase-memory-mcp and the code index in every place a coding agent runs: the agent image, each agent's container and
+// the host agent, as agentctl update's line, its next steps and doctor's checks show them.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
 import * as codeindex from '../src/codeindex.ts';
@@ -19,12 +19,12 @@ afterEach(() => {
 });
 
 const HUB = 'https://hub.example.com';
-const PIN = '0.62.0';
+const PIN = '0.12.1';
 
 function health(over: Partial<CodeIndexHealth> = {}): CodeIndexHealth {
   return {
     on: true,
-    version: `repowise ${PIN}`,
+    version: PIN,
     projects: 3,
     indexed: 3,
     building: 0,
@@ -40,7 +40,7 @@ function seen(over: Partial<codeindex.Seen> = {}): codeindex.Seen {
   return {
     id: 'code-index-sara',
     name: 'sara',
-    version: `repowise, version ${PIN}`,
+    version: `codebase-memory-mcp ${PIN}`,
     projects: true,
     index: health(),
     fixBinary: 'agentctl update --resume',
@@ -50,14 +50,18 @@ function seen(over: Partial<codeindex.Seen> = {}): codeindex.Seen {
 
 describe('The version a place runs', () => {
   test('its --version output names the pin exactly', () => {
-    expect(pins.names('repowise, version 0.62.0', '0.62.0')).toBe(true);
-    expect(pins.names('v0.62.0\n', '0.62.0')).toBe(true);
-    expect(pins.names('repowise 0.62.0.', '0.62.0')).toBe(true);
-    expect(pins.names('repowise 0.62.01', '0.62.0')).toBe(false);
-    expect(pins.names('repowise 10.62.0', '0.62.0')).toBe(false);
-    expect(pins.names('repowise 0.62.0.1', '0.62.0')).toBe(false);
-    expect(pins.names('repowise 0.6200', '0.62.0')).toBe(false);
-    expect(pins.names(null, '0.62.0')).toBe(false);
+    expect(pins.names('codebase-memory-mcp 0.12.1', '0.12.1')).toBe(true);
+    expect(pins.names('v0.12.1\n', '0.12.1')).toBe(true);
+    expect(pins.names('codebase-memory-mcp 0.12.1.', '0.12.1')).toBe(true);
+    expect(pins.names('codebase-memory-mcp 0.12.11', '0.12.1')).toBe(false);
+    expect(pins.names('codebase-memory-mcp 10.12.1', '0.12.1')).toBe(false);
+    expect(pins.names('codebase-memory-mcp 0.12.1.1', '0.12.1')).toBe(false);
+    expect(pins.names('codebase-memory-mcp 0.1210', '0.12.1')).toBe(false);
+    expect(pins.names(null, '0.12.1')).toBe(false);
+  });
+
+  test("the pin is its version without the archive's checksum", () => {
+    expect(pins.codeIndexVersion(pins.versions().builds)).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
 
@@ -70,15 +74,18 @@ describe('Judging a place', () => {
     expect(codeindex.judge(seen({ index: health({ on: false }) }), PIN, HUB).verdict).toBe('off');
   });
 
-  test('a missing or wrong repowise, or a paused index, fails with its fix', () => {
+  test('a missing or wrong program, or a paused index, fails with its fix', () => {
     const missing = codeindex.judge(seen({ version: null, lag: 'it runs an older agent image' }), PIN, HUB);
     expect([missing.verdict, missing.problem, missing.fix]).toEqual([
       'bad',
-      `no working repowise ${PIN} (it runs an older agent image)`,
+      `no working codebase-memory-mcp ${PIN} (it runs an older agent image)`,
       'agentctl update --resume',
     ]);
-    const wrong = codeindex.judge(seen({ version: 'repowise 0.61.0' }), PIN, HUB);
-    expect([wrong.verdict, wrong.problem]).toEqual(['bad', `runs repowise 0.61.0, not repowise ${PIN}`]);
+    const wrong = codeindex.judge(seen({ version: 'codebase-memory-mcp 0.11.0' }), PIN, HUB);
+    expect([wrong.verdict, wrong.problem]).toEqual([
+      'bad',
+      `runs codebase-memory-mcp 0.11.0, not codebase-memory-mcp ${PIN}`,
+    ]);
     const paused = codeindex.judge(seen({ index: health({ paused: 'agent-throttle-run is missing' }) }), PIN, HUB);
     expect([paused.verdict, paused.problem]).toEqual([
       'bad',
@@ -104,7 +111,7 @@ describe('Judging a place', () => {
     );
   });
 
-  test('the image has no projects: its repowise is all there is to it', () => {
+  test('the image has no projects: its program is all there is to it', () => {
     const image = {
       id: 'code-index-image',
       name: 'agent image',
@@ -134,14 +141,14 @@ describe('The update line', () => {
 
   test('a warning or a failure names the place, and what fixes it goes to the next steps', () => {
     const r = codeindex.report([
-      codeindex.judge(seen({ version: 'repowise 0.61.0', lag: 'it runs an older agent image' }), PIN, HUB),
+      codeindex.judge(seen({ version: 'codebase-memory-mcp 0.11.0', lag: 'it runs an older agent image' }), PIN, HUB),
       codeindex.judge(seen({ name: 'host agent', index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB),
       codeindex.judge(seen({ name: 'omar', index: health({ on: false }) }), PIN, HUB),
     ]);
     expect(r.tone).toBe('bad');
     expect(r.result).toBe('2/3 environments · 5 projects indexed, 1 not indexed, 1 off');
     expect(r.notes).toEqual([
-      `sara: runs repowise 0.61.0, not repowise ${PIN} (it runs an older agent image)`,
+      `sara: runs codebase-memory-mcp 0.11.0, not codebase-memory-mcp ${PIN} (it runs an older agent image)`,
       'host agent: 1 project not indexed (its build failed or ran out of memory)',
     ]);
     expect(r.next.map((n) => n.run)).toEqual(['agentctl update --resume', HUB]);
@@ -160,7 +167,7 @@ describe('The update line', () => {
       `✗ code index           0/1 environments · 3 projects indexed\n  ! sara: no working`,
     );
     expect(update.nextSteps(cfg, { result: 'ok', ...(r ? { code_index: r } : {}) })).toContainEqual({
-      what: `code index, sara: no working repowise ${PIN}`,
+      what: `code index, sara: no working codebase-memory-mcp ${PIN}`,
       run: 'agentctl update --resume',
     });
     out.length = 0;
@@ -183,12 +190,14 @@ describe('Finding each place', () => {
       agents: base.agents.map((a) => (a.id === 'omar' ? { ...a, image: 'example/agent:1' } : a)),
     };
     const asked: string[] = [];
-    const pin = pins.builds(cfg).repowise;
+    const pin = pins.codeIndexVersion(pins.builds(cfg));
     spyOn(deploy, 'containers').mockImplementation((_c, stack) => [`${stack}-c1`]);
     spyOn(deploy, 'imageLag').mockReturnValue('runs an older agentlab/agent:latest');
-    spyOn(codeindex.probe, 'image').mockReturnValue(`repowise ${pin}`);
-    spyOn(codeindex.probe, 'container').mockImplementation((id) => (id.includes('sara') ? 'repowise 0.1.0' : null));
-    spyOn(codeindex.probe, 'host').mockReturnValue(`repowise ${pin}`);
+    spyOn(codeindex.probe, 'image').mockReturnValue(`codebase-memory-mcp ${pin}`);
+    spyOn(codeindex.probe, 'container').mockImplementation((id) =>
+      id.includes('sara') ? 'codebase-memory-mcp 0.1.0' : null,
+    );
+    spyOn(codeindex.probe, 'host').mockReturnValue(`codebase-memory-mcp ${pin}`);
     spyOn(codeindex.probe, 'key').mockImplementation((_c, id) => `key-${id}`);
     spyOn(codeindex.probe, 'containerSummary').mockImplementation((id, key) => {
       asked.push(`${id} ${key}`);
@@ -217,10 +226,12 @@ describe('Finding each place', () => {
       ['code-index-omar', 'bad'],
       ['host-agent-code-index', 'ok'],
     ]);
-    const pin = pins.builds(cfg).repowise;
-    expect(places[1]?.problem).toBe(`runs repowise 0.1.0, not repowise ${pin} (it runs an older agent image)`);
+    const pin = pins.codeIndexVersion(pins.builds(cfg));
+    expect(places[1]?.problem).toBe(
+      `runs codebase-memory-mcp 0.1.0, not codebase-memory-mcp ${pin} (it runs an older agent image)`,
+    );
     expect(places[1]?.fix).toBe('agentctl update --resume'); // apply recreates it on the current image, even mid-turn
-    expect(places[2]?.fix).toBe(`put repowise ${pin} in its image example/agent:1`);
+    expect(places[2]?.fix).toBe(`put codebase-memory-mcp ${pin} in its image example/agent:1`);
     expect(asked).toEqual([
       'agentlab-agent-sara-c1 key-sara',
       'agentlab-agent-omar-c1 key-omar',
@@ -242,10 +253,10 @@ describe('Finding each place', () => {
     const c = new Checks();
     await codeindex.checks(cfg, c, true);
     const by = new Map(c.items.map((x) => [x.id, x]));
-    const pin = pins.builds(cfg).repowise;
+    const pin = pins.codeIndexVersion(pins.builds(cfg));
     expect(by.get('code-index-image')).toMatchObject({
       ok: true,
-      message: `code index: agent image runs repowise ${pin}`,
+      message: `code index: agent image runs codebase-memory-mcp ${pin}`,
     });
     expect(by.get('code-index-sara')).toMatchObject({ ok: false, severity: 'error', fix: 'agentctl update --resume' });
     expect(by.get('host-agent-code-index')?.message).toBe(
@@ -274,6 +285,6 @@ describe('Finding each place', () => {
     expect(calls[1]?.[0].slice(0, 5)).toEqual(['docker', 'exec', '-i', 'hub1', 'bun']);
     expect(calls[1]?.[0].join(' ')).toContain('http://10.207.0.1:8790/api/summary');
     expect(codeindex.probe.hostSummary(cfg, '')).toBeNull(); // no key yet: nothing asked
-    expect(images.REPOWISE_IN_IMAGE).toBe('/usr/local/bin/repowise');
+    expect(images.CODE_INDEX_IN_IMAGE).toBe('/usr/local/bin/codebase-memory-mcp');
   });
 });

@@ -618,7 +618,7 @@ describe('needs', () => {
     expect(admin.map((n) => [n['title'], n['tone'], n['count'], n['to']])).toEqual([
       ['admin: code index paused', 'warn', 0, '/agents/admin/accounts'],
     ]);
-    expect(admin[0]?.['detail']).toBe('repowise is missing; agentctl update reinstalls it');
+    expect(admin[0]?.['detail']).toBe('the code index is missing; agentctl update reinstalls it');
     const sara = await titles('sara@example.com');
     // one per agent of hers, never admin's
     expect(sara.map((n) => String(n['title'])).toSorted((a, b) => a.localeCompare(b))).toEqual([

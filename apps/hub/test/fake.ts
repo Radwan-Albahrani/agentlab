@@ -28,8 +28,8 @@ import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs'
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 
-// a code index paused by a missing repowise, in the Accounts app's words
-const MISSING = 'Repowise is not installed at /usr/local/bin/repowise';
+// a code index paused by a missing program, in the Accounts app's words
+const MISSING = 'The code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp';
 const FIX =
   'agentctl update on the host reinstalls it, or agentctl doctor says what is wrong; indexing then starts again on its own.';
 
@@ -294,12 +294,12 @@ export class Upstream {
   // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
   codeIndex: Record<string, CodeIndexHealth> = {};
 
-  // admin: repowise missing, so indexing is paused; lab and sara: one project ran out of memory each
+  // admin: its program missing, so indexing is paused; lab and sara: one project ran out of memory each
   codeIndexTrouble(): void {
     const base = { on: true, projects: 3, building: 0, queued: 0 };
     const oom: CodeIndexHealth = {
       ...base,
-      version: '0.62.0',
+      version: '0.12.1',
       indexed: 2,
       notIndexed: 1,
       paused: null,
@@ -311,8 +311,8 @@ export class Upstream {
         version: null,
         indexed: 0,
         notIndexed: 0,
-        paused: 'repowise is not installed at /usr/local/bin/repowise',
-        attention: { title: 'code index paused', detail: 'repowise is missing; agentctl update reinstalls it' },
+        paused: 'the code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp',
+        attention: { title: 'code index paused', detail: 'the code index is missing; agentctl update reinstalls it' },
       },
       lab: oom,
       sara: oom,

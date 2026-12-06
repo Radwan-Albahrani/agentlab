@@ -111,7 +111,7 @@ export type Page = z.infer<typeof Page>;
 
 export const CodeIndexHealth = z.object({
   on: z.boolean(),
-  version: z.string().nullable(), // what `repowise --version` printed; null when it is missing or does not run
+  version: z.string().nullable(), // what `codebase-memory-mcp --version` printed; null when it is missing or does not run
   projects: z.number().int(), // T3 projects with a repository
   indexed: z.number().int(),
   building: z.number().int(),

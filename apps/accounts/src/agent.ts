@@ -303,7 +303,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const indexWorker = workerOf(
     CODE_INDEX,
     [
-      handle(codeIndex, (data, job, cancelled) => runIndex(ctx, data, job, cancelled)),
+      handle(codeIndex, (data, _job, cancelled) => runIndex(ctx, data, cancelled)),
       handle(codeIndexNightly, async () => {
         await enqueue(a.indexQueue, await due(ctx, true));
       }),

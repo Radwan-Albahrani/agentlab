@@ -187,16 +187,16 @@ async function companionTemplate(plan: Plan): Promise<void> {
   ]);
 }
 
-export const REPOWISE_IN_IMAGE = '/usr/local/bin/repowise';
+export const CODE_INDEX_IN_IMAGE = '/usr/local/bin/codebase-memory-mcp';
 
 function imageId(image: string): string {
   const [rc, out] = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', image], { check: false });
   return rc ? '' : out.trim();
 }
 
-// What the image's repowise prints for --version, or null when it has none or it does not run.
-export function repowiseVersion(image: string): string | null {
-  const cmd = ['docker', 'run', '--rm', '--network', 'none', '--entrypoint', REPOWISE_IN_IMAGE, image, '--version'];
+// What the image's codebase-memory-mcp prints for --version, or null when it has none or it does not run.
+export function codeIndexVersion(image: string): string | null {
+  const cmd = ['docker', 'run', '--rm', '--network', 'none', '--entrypoint', CODE_INDEX_IN_IMAGE, image, '--version'];
   try {
     const [rc, out] = run(cmd, { check: false, timeout: 120 });
     return rc ? null : out.trim();
@@ -206,15 +206,15 @@ export function repowiseVersion(image: string): string | null {
   }
 }
 
-// Every agent's chats ask the code index, so an agent image without the pinned repowise never keeps the tag: it goes
-// back to the image before (if any) and the build fails (an update's build then holds a new repowise pin, rollout.ts).
-function checkRepowise(cfg: Cluster, image: string, before: string): void {
-  const want = pins.builds(cfg).repowise;
-  const got = repowiseVersion(image);
+// Every agent's chats ask the code index, so an agent image without the pinned codebase-memory-mcp never keeps the tag:
+// it goes back to the image before (if any) and the build fails (an update's build then holds the new pin, rollout.ts).
+function checkCodeIndex(cfg: Cluster, image: string, before: string): void {
+  const want = pins.codeIndexVersion(pins.builds(cfg));
+  const got = codeIndexVersion(image);
   if (pins.names(got, want)) return;
   if (before) run(['docker', 'tag', before, image], { check: false });
   throw new Failed(
-    `${image} does not run repowise ${want} (${REPOWISE_IN_IMAGE} --version: ${got ?? 'missing or failed'}); ` +
+    `${image} does not run codebase-memory-mcp ${want} (${CODE_INDEX_IN_IMAGE} --version: ${got ?? 'missing or failed'}); ` +
       `${before ? 'the tag is back on the image before' : 'no image before it to keep'}. See the build log above`,
   );
 }
@@ -254,7 +254,7 @@ export async function build(
       ...args,
       REPO,
     ]);
-    if (name === 'agent' && !plan.dry) checkRepowise(cfg, image, before);
+    if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
     built.push(name);
     progress({ done: i + 1, total: todo.length, item: name });
   }
