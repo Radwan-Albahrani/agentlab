@@ -383,7 +383,14 @@ export interface AccountsPage {
   browserUp: boolean;
   browserUrl: string | null;
   codeMode?: boolean; // absent on older agents
-  codeIndex?: { on: boolean; detail: string; notIndexed: { name: string; why: string }[]; updated?: number }; // absent on older agents
+  // absent on older agents
+  codeIndex?: {
+    on: boolean;
+    detail: string;
+    paused?: string; // why no build runs at all, and how it gets fixed
+    notIndexed: { name: string; why: string }[];
+    updated?: number;
+  };
 }
 
 export type CompanionState = 'live' | 'disconnected' | 'offline' | 'unconfigured';

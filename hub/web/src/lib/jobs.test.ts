@@ -1,5 +1,17 @@
 import type { HubJob } from '../api/types';
-import { actionsFor, clockAt, filtered, grouped, jobKey, lastRun, parseJobKey, repeats, stateWords, timeline } from './jobs';
+import {
+  actionsFor,
+  clockAt,
+  filtered,
+  grouped,
+  jobKey,
+  lastRun,
+  parseJobKey,
+  repeats,
+  stateLabel,
+  stateWords,
+  timeline,
+} from './jobs';
 
 const NOW = 1_800_000_000_000;
 
@@ -67,6 +79,13 @@ describe('jobs', () => {
     // cancelled while it ran: never said cancelled before its worker stopped it
     const stopping = job('e', 'cancelling', { why: 'cancelled by sara@example.com' });
     expect(stateWords(stopping, NOW)).toBe('Cancelling: cancelled by sara@example.com · its worker is stopping it');
+    // the sheet's State value: a word or two that fits a phone, whatever the job says besides
+    expect([limit, job('b', 'failed'), stopping, job('d', 'retrying')].map(stateLabel)).toEqual([
+      'Waiting',
+      'Failed',
+      'Cancelling',
+      'Retrying',
+    ]);
     expect(actionsFor(stopping)).toEqual([]);
   });
 

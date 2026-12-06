@@ -107,7 +107,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
     if (name && Object.hasOwn(connectors.load(ctx), name)) return connectors.loginState(ctx, name);
     throw refuse(404, 'no such sign-in');
   });
-  serve(app, accounts.summary, () => summary(ctx, signIns));
+  serve(app, accounts.summary, () => summary(ctx, signIns, a.indexQueue));
   serve(app, accounts.t3App, () => Promise.resolve(appIds(ctx)));
   serve(app, accounts.onboarding, () => onboarding.state(ctx, signIns));
   serve(app, accounts.finishOnboarding, async () => {

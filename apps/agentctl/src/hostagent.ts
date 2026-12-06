@@ -24,7 +24,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './config.ts';
 import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
-import { buildArgs, builds } from './pins.ts';
+import { buildArgs, builds, codeIndexVersion, names } from './pins.ts';
 import * as render from './render.ts';
 import {
   differs,
@@ -56,7 +56,7 @@ export const POOL_SLICE = 'agentlab.slice';
 export const DROP_IN_PATH = `/etc/systemd/system/${UNIT}.d/10-agents-pool.conf`;
 export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
-export const REPOWISE_SCRIPT = join(REPO, 'host', 'hostagent', 'repowise.sh');
+export const CODE_INDEX_SCRIPT = join(REPO, 'host', 'hostagent', 'codebase-memory.sh');
 export const WRAPPERS = ['agent-teamclaude']; // the image's scripts the Accounts app runs by name
 export const TOOLS: Record<string, string> = {
   claude: '.local/bin/claude',
@@ -113,14 +113,19 @@ export function queueDir(cfg: Cluster): string {
   return `${folder(cfg)}/queue`;
 }
 
-// Its code index's repowise (the Accounts app's AGENT_REPOWISE): a folder per version, the pinned one linked from its
-// bin only once it is installed, so its Claude Code and Codex never get a server that isn't there.
-export function repowiseLink(cfg: Cluster): string {
-  return `${folder(cfg)}/bin/repowise`;
+// Its code index's codebase-memory-mcp (the Accounts app's AGENT_CODEBASE_MEMORY): a folder per version, the pinned one
+// linked from its bin only once it is installed, so its Claude Code and Codex never get a server that isn't there.
+export function codeIndexLink(cfg: Cluster): string {
+  return `${folder(cfg)}/bin/codebase-memory-mcp`;
 }
 
-export function repowiseDir(cfg: Cluster, version: string): string {
-  return `${folder(cfg)}/repowise/${version}`;
+export function codeIndexDir(cfg: Cluster, version: string): string {
+  return `${folder(cfg)}/codebase-memory-mcp/${version}`;
+}
+
+// The code index before it (repowise): its folder of versions and its link, removed once the new one is linked.
+export function oldCodeIndex(cfg: Cluster): string[] {
+  return [`${folder(cfg)}/bin/repowise`, `${folder(cfg)}/repowise`];
 }
 
 // What the image's processes read from the agent container's environment (render.agent), for the host.
@@ -141,7 +146,7 @@ export function environment(cfg: Cluster): Record<string, string> {
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_QUEUE: queueSocket(cfg),
-    AGENT_REPOWISE: repowiseLink(cfg),
+    AGENT_CODEBASE_MEMORY: codeIndexLink(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
     TZ: cfg.timezone,
   };
@@ -319,12 +324,22 @@ export const host = {
     }
   },
   projects: (home: string): LiveProject[] => liveProjects(home),
-  // host/hostagent/repowise.sh into `dir`; '' or why it failed
-  installRepowise: (cfg: Cluster, dir: string, version: string): string => {
-    const { UV_VERSION, UV_SHA256 } = buildArgs(builds(cfg));
-    const env = { ...process.env, UV_VERSION, UV_SHA256, REPOWISE_VERSION: version };
-    const [rc, out] = run(['bash', REPOWISE_SCRIPT, dir], { check: false, env, cwd: folder(cfg) });
+  // host/hostagent/codebase-memory.sh into `dir`; '' or why it failed
+  installCodeIndex: (cfg: Cluster, dir: string): string => {
+    const { CBM_VERSION, CBM_SHA256 } = buildArgs(builds(cfg));
+    const env = { ...process.env, CBM_VERSION, CBM_SHA256 };
+    const [rc, out] = run(['bash', CODE_INDEX_SCRIPT, dir], { check: false, env, cwd: folder(cfg) });
     return rc ? `exit ${rc}: ${out.trim().slice(-300)}` : '';
+  },
+  // what `bin --version` prints, or null when it is missing or does not run
+  codeIndexVersion: (bin: string): string | null => {
+    if (!exists(bin)) return null;
+    try {
+      const [rc, out] = run([bin, '--version'], { check: false, timeout: 60 });
+      return rc ? null : out.trim();
+    } catch {
+      return null; // timed out
+    }
   },
   // every container's writable bind mounts (none when Docker doesn't answer)
   dockerMounts: (): string[] => {
@@ -587,30 +602,48 @@ async function safeDirectories(cfg: Cluster, plan: Plan): Promise<void> {
   await chmod(plan, gitconfig, 0o600);
 }
 
-// The pinned repowise installed and linked for its code index; the version it replaces stays for the chats still
-// running its server, older ones go. A failed install is a warning and leaves the link as it was (none at first).
+// The pinned codebase-memory-mcp installed and linked for its code index; the version it replaces stays for the chats
+// still running its server, older ones go, as does the code index before it (repowise). One that is missing, does not
+// run or reports another version is installed again. A failed install is a warning and leaves the link as it was (none
+// at first); the update's code index line fails.
 async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
-  const version = builds(cfg).repowise;
-  const dir = repowiseDir(cfg, version);
-  const bin = `${dir}/bin/repowise`;
-  const link = repowiseLink(cfg);
-  if (!exists(bin)) {
-    const why = await plan.do(`install repowise ${version} for the host agent's code index`, null, () =>
-      host.installRepowise(cfg, dir, version),
+  const version = codeIndexVersion(builds(cfg));
+  const dir = codeIndexDir(cfg, version);
+  const bin = `${dir}/codebase-memory-mcp`;
+  const link = codeIndexLink(cfg);
+  if (!names(host.codeIndexVersion(bin), version)) {
+    const again = exists(bin) ? ' again (it did not run as that version)' : '';
+    const why = await plan.do(
+      `install codebase-memory-mcp ${version} for the host agent's code index${again}`,
+      null,
+      () => host.installCodeIndex(cfg, dir),
     );
-    if (why) warn(`the host agent's code index waits: repowise ${version} did not install (${why})`);
-    if (!plan.dry && !exists(bin)) return;
+    if (why) {
+      warn(`the host agent's code index waits: codebase-memory-mcp ${version} did not install (${why})`);
+      return;
+    }
+    if (!plan.dry && !names(host.codeIndexVersion(bin), version)) {
+      warn(
+        `the host agent's code index waits: codebase-memory-mcp ${version} installed but does not run as that version`,
+      );
+      return;
+    }
   }
   const was = lexists(link) ? readlinkSync(link) : '';
-  if (was === bin) return;
-  await plan.do(`link repowise ${version} for the host agent`, null, () => {
-    replaceLink(bin, link);
-    const versions = dirname(dir);
-    const kept = new Set([dir, dirname(dirname(was))]);
-    for (const v of readdirSync(versions)) {
-      if (!kept.has(join(versions, v))) rmSync(join(versions, v), { recursive: true, force: true });
-    }
-  });
+  if (was !== bin)
+    await plan.do(`link codebase-memory-mcp ${version} for the host agent`, null, () => {
+      replaceLink(bin, link);
+      const versions = dirname(dir);
+      const kept = new Set([dir, dirname(was)]);
+      for (const v of readdirSync(versions)) {
+        if (!kept.has(join(versions, v))) rmSync(join(versions, v), { recursive: true, force: true });
+      }
+    });
+  const old = oldCodeIndex(cfg).filter((p) => lexists(p));
+  if (old.length)
+    await plan.do('remove repowise, the code index before', null, () => {
+      for (const p of old) rmSync(p, { recursive: true, force: true });
+    });
 }
 
 // Make the host match [host_agent]: on, its folders, tools, settings and running unit; off, no unit. start=false
@@ -914,14 +947,7 @@ export function checks(cfg: Cluster, c: Checks): void {
     missing.length ? `host agent: ${missing.join(', ')} not installed` : 'host agent: tools installed',
     `agentctl host-agent setup (installer logs in ${ha.home}/logs)`,
   );
-  const indexed = exists(repowiseLink(cfg));
-  c.add(
-    'host-agent-code-index',
-    indexed,
-    indexed ? 'host agent: repowise installed for its code index' : 'host agent: no repowise, so no code index',
-    'agentctl host-agent setup',
-    'warning',
-  );
+  // its code index (host-agent-code-index) is codeindex.ts's, with every other place a coding agent runs
   const out = Object.entries(signedIn(ha.home))
     .filter(([name, ok]) => !ok && !(name === 'codex' && codexOff(ha.home)))
     .map(([name]) => name);
