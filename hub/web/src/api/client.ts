@@ -110,7 +110,6 @@ export const api = {
   nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
   failedChats: (name: string) => get<{ chats: T.FailedChat[] }>(`/api/agents/${name}/failed`),
   pausedChats: (name: string) => get<{ chats: T.PausedChat[] }>(`/api/agents/${name}/paused`),
-  agentNow: (name: string) => get<T.AgentNow>(`/api/agents/${name}/now`),
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   channels: () => get<T.ChannelsPage>('/api/channels'),
   companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),

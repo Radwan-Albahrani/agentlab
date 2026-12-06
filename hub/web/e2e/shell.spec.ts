@@ -190,20 +190,12 @@ test('search finds cases and people on the hub, and runs a decision (intercepted
   await expect.poll(() => decided).toEqual([{ id: 'item|t2|4', approve: true }]);
 });
 
-test('the agents list never shows what chats are about, nor does search; the open agent shows its owner @one-theme', async ({
-  page,
-}) => {
+test('the live board never shows what chats are about, nor does search @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents');
   await settled(page);
-  const titles = ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'];
-  for (const title of titles) await expect(group(page, 'Yours').getByText(title)).toHaveCount(0);
-  await expect(
-    page
-      .getByRole('main')
-      .getByRole('region', { name: 'admin' })
-      .getByText(titles[0] ?? ''),
-  ).toBeVisible();
+  for (const title of ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'])
+    await expect(page.getByText(title)).toHaveCount(0);
   await (await openSearch(page)).fill('billing');
   await expect(page.getByRole('dialog').getByRole('option', { name: /Migrate billing/ })).toHaveCount(0);
 });

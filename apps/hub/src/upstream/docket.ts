@@ -2,7 +2,7 @@
 // through the hub, which forwards /api/docket/* as it came with the edge's identity headers and the gate's proof: the
 // service finds the viewer itself, so a hub bug can't widen anyone's view.
 import { client, type Client } from '@agentlab/contracts';
-import { docket, type AgentWork } from '@agentlab/contracts/docket';
+import { docket } from '@agentlab/contracts/docket';
 
 export const IDENTITY = ['x-agentlab-user', 'x-agentlab-admin', 'x-agentlab-agent', 'x-agentlab-proof'] as const;
 export const FORWARD_TIMEOUT_MS = 60_000;
@@ -33,7 +33,7 @@ export interface Forwarded {
 export class Docket {
   readonly base: string;
   private readonly fetcher: typeof fetch;
-  private readonly looked = new Map<string, [number, Promise<unknown>]>(); // what + viewer -> (when asked, answer)
+  private readonly looked = new Map<string, [number, Promise<DocketNeeds | null>]>(); // viewer -> (when asked, answer)
 
   constructor(base: string, fetcher: typeof fetch = fetch) {
     this.base = base;
@@ -44,25 +44,17 @@ export class Docket {
     return client(docket, { base: this.base, headers: identity, timeoutMs: 10_000, fetch: this.fetcher });
   }
 
-  // One read for the viewer, asked at most once every NEEDS_FRESH ms; null when Docket doesn't answer (the page goes on).
-  private kept<T>(what: string, identity: Record<string, string>, ask: () => Promise<T>): Promise<T | null> {
-    const key = `${what} ${JSON.stringify(identity)}`;
-    const kept = this.looked.get(key);
-    if (kept && performance.now() - kept[0] < NEEDS_FRESH) return kept[1] as Promise<T | null>;
-    const asked = ask().catch(() => null);
-    this.looked.set(key, [performance.now(), asked]);
+  // Home's Docket rows for the viewer the identity headers prove; null when Docket doesn't answer (Home goes on).
+  needs(identity: Record<string, string>): Promise<DocketNeeds | null> {
+    const who = JSON.stringify(identity);
+    const kept = this.looked.get(who);
+    if (kept && performance.now() - kept[0] < NEEDS_FRESH) return kept[1];
+    const asked = this.api(identity)
+      .needs({})
+      .catch(() => null);
+    this.looked.set(who, [performance.now(), asked]);
     for (const [k, [at]] of this.looked) if (performance.now() - at >= NEEDS_FRESH) this.looked.delete(k);
     return asked;
-  }
-
-  // Home's Docket rows for the viewer the identity headers prove.
-  needs(identity: Record<string, string>): Promise<DocketNeeds | null> {
-    return this.kept('needs', identity, () => this.api(identity).needs({}));
-  }
-
-  // The Agents page's runs: each of the viewer's own agents' going now and ended in the last six hours.
-  work(identity: Record<string, string>): Promise<AgentWork[] | null> {
-    return this.kept('work', identity, async () => (await this.api(identity).work({})).agents);
   }
 
   // One request to /api/docket/*, passed on with only the identity headers, the body's type (JSON unless said) and

@@ -5,8 +5,6 @@ export const HOST_AGENT = 'Host agent';
 export const THIS_MACHINE = 'This machine';
 /** What it is, in a line under its name. */
 export const HOST_AGENT_LINE = 'Root on this machine · manages agentlab';
-/** The same, short enough for a phone's list row. */
-export const HOST_AGENT_ROLE = 'Root on this machine';
 /** Who sees it and where it runs, its page's status line. */
 export const HOST_AGENT_WHERE = 'Admins only · on this machine';
 

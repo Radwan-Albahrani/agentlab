@@ -189,7 +189,7 @@ describe('the host agent', () => {
     t.up.down.add('host');
     const page = (await agent(viewAs(t, 'admin@example.com'), 'host')) as { up: boolean; agent: object };
     expect(page.up).toBe(false);
-    expect(page.agent).toEqual({ name: 'host', online: false, host: true, state: 'offline', since: null });
+    expect(page.agent).toEqual({ name: 'host', online: false, host: true, state: 'offline' });
   });
 
   test('is left out of the agents tile and shown on its own, up or down', async () => {

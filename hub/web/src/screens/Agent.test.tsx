@@ -222,7 +222,12 @@ describe('paused chats', () => {
     await vi.waitFor(() => {
       expect(sara.getAttribute('href')).toBe('/agents/sara#restarts');
     });
-    expect(screen.getByRole('link', { name: /^Host agent/ }).getAttribute('href')).toBe('/agents/host#restarts');
+    const host = screen.getByRole('region', { name: 'Host agent' });
+    expect(
+      within(host)
+        .getAllByRole('link')
+        .map((l) => l.getAttribute('href')),
+    ).toContain('/agents/host#restarts');
   });
 
   it('lists each paused chat with when it resets and who continues it', async () => {
@@ -263,13 +268,22 @@ describe('the host agent', () => {
     expect(document.querySelector('[data-mark="host"]')).not.toBeNull();
   });
 
-  it('is under This machine on Agents, apart from the people’s agents', async () => {
+  it('is a card above the people’s agents on Agents, and never counted among them', async () => {
     show('/agents');
-    const host = await screen.findByRole('link', { name: /^Host agent/ });
-    expect(within(host).getByText('Root on this machine')).toBeTruthy();
-    expect(host.getAttribute('href')).toBe('/agents/host');
-    expect(within(screen.getByRole('list', { name: 'This machine' })).getAllByRole('link')).toEqual([host]);
+    const host = await screen.findByRole('region', { name: 'Host agent' });
+    expect(within(host).getByText('Root on this machine · manages agentlab')).toBeTruthy();
+    expect(within(host).getByRole('link', { name: /Chat/ }).getAttribute('href')).toBe('http://box.example.com:7181/');
+    expect(screen.getByText('1 of 2 agents online')).toBeTruthy();
+    expect(screen.queryByText('Host')).toBeNull();
     expect(screen.queryByText('host')).toBeNull();
+  });
+
+  it('leaves your agents under Yours on Agents even when nobody else has one', async () => {
+    const yours = { agents: [card('host', true, { host: true, mine: true }), card('sara', true, { mine: true })] };
+    show('/agents', { '/api/agents': yours });
+    const list = await screen.findByRole('list', { name: 'Yours' });
+    expect(within(list).getByRole('link', { name: /^sara/ }).getAttribute('href')).toBe('/agents/sara');
+    expect(screen.queryByRole('list', { name: 'Agents' })).toBeNull();
   });
 
   it('sits at the top of System, outside the agents’ count', async () => {
