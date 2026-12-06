@@ -1,10 +1,21 @@
 // Ported from cli/tests/test_hostagent.py: the host agent's config, rendering, apply and status.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { chmodSync, chownSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as config from '../src/config.ts';
 import { Checks } from '../src/health.ts';
 import * as hostagent from '../src/hostagent.ts';
+import { versions } from '../src/pins.ts';
 import * as render from '../src/render.ts';
 import * as util from '../src/util.ts';
 import { OUT, Plan, REPO, writeIfChanged } from '../src/util.ts';
@@ -190,8 +201,57 @@ describe('Setup', () => {
     spyOn(hostagent.host, 'addProject').mockImplementation((_cfg, p) => {
       added.push(p.path);
     });
+    spyOn(hostagent.host, 'installRepowise').mockImplementation((_cfg, dir) => {
+      mkdirSync(`${dir}/bin`, { recursive: true });
+      writeFileSync(`${dir}/bin/repowise`, '');
+      return '';
+    });
     return { added };
   }
+
+  test('repowise for its code index: the pinned version installed, then linked where its Accounts app looks', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      const version = versions().builds.repowise;
+      const bin = `${hostagent.repowiseDir(cfg, version)}/bin/repowise`;
+      const link = hostagent.repowiseLink(cfg);
+      expect(hostagent.environment(cfg)['AGENT_REPOWISE']).toBe(link);
+      // an older version linked, and one older still
+      for (const old of ['0.1.0', '0.2.0']) {
+        mkdirSync(`${hostagent.repowiseDir(cfg, old)}/bin`, { recursive: true });
+        writeFileSync(`${hostagent.repowiseDir(cfg, old)}/bin/repowise`, '');
+      }
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(`${hostagent.repowiseDir(cfg, '0.2.0')}/bin/repowise`, link);
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(readlinkSync(link)).toBe(bin);
+      expect(util.exists(hostagent.repowiseDir(cfg, '0.2.0'))).toBe(true); // chats still running its server
+      expect(util.exists(hostagent.repowiseDir(cfg, '0.1.0'))).toBe(false);
+      quiet();
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.changes.filter((c) => c.change.includes('repowise'))).toEqual([]); // installed once
+    } finally {
+      done();
+    }
+  });
+
+  test('a failed repowise install is a warning and links nothing, so no server is registered', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      spyOn(hostagent.host, 'installRepowise').mockReturnValue('exit 1: no network');
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.warnings.some((w) => w.includes('code index waits') && w.includes('no network'))).toBe(true);
+      expect(() => lstatSync(hostagent.repowiseLink(cfg))).toThrow();
+    } finally {
+      done();
+    }
+  });
 
   test('--root writes a whole setup under a throwaway folder, root-only, and touches no systemd', async () => {
     const [d, done] = tempDir();
@@ -487,6 +547,10 @@ describe('Apply', () => {
         mkdirSync(f, { recursive: true });
       }
       symlinkSync(join(REPO, 'image', 'agent-teamclaude'), `${d}/hostagent/bin/agent-teamclaude`);
+      const repowise = `${hostagent.repowiseDir(cfg, versions().builds.repowise)}/bin/repowise`;
+      mkdirSync(dirname(repowise), { recursive: true });
+      writeFileSync(repowise, '');
+      symlinkSync(repowise, hostagent.repowiseLink(cfg));
       chmodSync(ha.home, 0o700);
       writeIfChanged(hostagent.supervisorConf(cfg), hostagent.supervisord(cfg));
       writeIfChanged(`${d}/unit`, hostagent.unit(cfg));

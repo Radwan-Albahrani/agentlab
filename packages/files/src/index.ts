@@ -1,6 +1,16 @@
 // Files written whole or not at all: a temporary file beside the target, flushed, then renamed over it. A secret's
 // temporary file is 0600 from its creation, so its value is never readable by anyone else, even for a moment.
-import { closeSync, fchownSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  fchownSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeSync,
+} from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 
@@ -21,6 +31,18 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, opts: W
     } finally {
       closeSync(fd);
     }
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+// A symlink at `path` to `target`, swapped in whole: whoever opens `path` gets the old target or the new, never none.
+export function replaceLink(target: string, path: string): void {
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  symlinkSync(target, tmp);
+  try {
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });

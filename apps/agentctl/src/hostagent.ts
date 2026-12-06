@@ -4,6 +4,7 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay.
 import { hubAddress } from '@agentlab/cluster';
+import { replaceLink } from '@agentlab/files';
 import { serverArgs } from '@agentlab/queue';
 import { Project, readT3 } from '@agentlab/t3db';
 import {
@@ -11,7 +12,10 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
+  readlinkSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -20,6 +24,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './config.ts';
 import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
+import { buildArgs, builds } from './pins.ts';
 import * as render from './render.ts';
 import {
   differs,
@@ -51,6 +56,7 @@ export const POOL_SLICE = 'agentlab.slice';
 export const DROP_IN_PATH = `/etc/systemd/system/${UNIT}.d/10-agents-pool.conf`;
 export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
+export const REPOWISE_SCRIPT = join(REPO, 'host', 'hostagent', 'repowise.sh');
 export const WRAPPERS = ['agent-teamclaude']; // the image's scripts the Accounts app runs by name
 export const TOOLS: Record<string, string> = {
   claude: '.local/bin/claude',
@@ -107,6 +113,16 @@ export function queueDir(cfg: Cluster): string {
   return `${folder(cfg)}/queue`;
 }
 
+// Its code index's repowise (the Accounts app's AGENT_REPOWISE): a folder per version, the pinned one linked from its
+// bin only once it is installed, so its Claude Code and Codex never get a server that isn't there.
+export function repowiseLink(cfg: Cluster): string {
+  return `${folder(cfg)}/bin/repowise`;
+}
+
+export function repowiseDir(cfg: Cluster, version: string): string {
+  return `${folder(cfg)}/repowise/${version}`;
+}
+
 // What the image's processes read from the agent container's environment (render.agent), for the host.
 export function environment(cfg: Cluster): Record<string, string> {
   const ha = cfg.host_agent;
@@ -125,6 +141,7 @@ export function environment(cfg: Cluster): Record<string, string> {
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_QUEUE: queueSocket(cfg),
+    AGENT_REPOWISE: repowiseLink(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
     TZ: cfg.timezone,
   };
@@ -302,6 +319,13 @@ export const host = {
     }
   },
   projects: (home: string): LiveProject[] => liveProjects(home),
+  // host/hostagent/repowise.sh into `dir`; '' or why it failed
+  installRepowise: (cfg: Cluster, dir: string, version: string): string => {
+    const { UV_VERSION, UV_SHA256 } = buildArgs(builds(cfg));
+    const env = { ...process.env, UV_VERSION, UV_SHA256, REPOWISE_VERSION: version };
+    const [rc, out] = run(['bash', REPOWISE_SCRIPT, dir], { check: false, env, cwd: folder(cfg) });
+    return rc ? `exit ${rc}: ${out.trim().slice(-300)}` : '';
+  },
   // every container's writable bind mounts (none when Docker doesn't answer)
   dockerMounts: (): string[] => {
     const [rc, ids] = run(['docker', 'ps', '-aq'], { check: false });
@@ -563,6 +587,32 @@ async function safeDirectories(cfg: Cluster, plan: Plan): Promise<void> {
   await chmod(plan, gitconfig, 0o600);
 }
 
+// The pinned repowise installed and linked for its code index; the version it replaces stays for the chats still
+// running its server, older ones go. A failed install is a warning and leaves the link as it was (none at first).
+async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
+  const version = builds(cfg).repowise;
+  const dir = repowiseDir(cfg, version);
+  const bin = `${dir}/bin/repowise`;
+  const link = repowiseLink(cfg);
+  if (!exists(bin)) {
+    const why = await plan.do(`install repowise ${version} for the host agent's code index`, null, () =>
+      host.installRepowise(cfg, dir, version),
+    );
+    if (why) warn(`the host agent's code index waits: repowise ${version} did not install (${why})`);
+    if (!plan.dry && !exists(bin)) return;
+  }
+  const was = lexists(link) ? readlinkSync(link) : '';
+  if (was === bin) return;
+  await plan.do(`link repowise ${version} for the host agent`, null, () => {
+    replaceLink(bin, link);
+    const versions = dirname(dir);
+    const kept = new Set([dir, dirname(dirname(was))]);
+    for (const v of readdirSync(versions)) {
+      if (!kept.has(join(versions, v))) rmSync(join(versions, v), { recursive: true, force: true });
+    }
+  });
+}
+
 // Make the host match [host_agent]: on, its folders, tools, settings and running unit; off, no unit. start=false
 // writes everything but never touches systemd (a setup into a throwaway root).
 export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<void> {
@@ -605,6 +655,7 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
     await plan.do(`install the host agent's ${missing.join(', ')}`, null, () => {
       installTools(cfg);
     });
+  await codeIndexTool(cfg, plan);
   const settings = `${ha.home}/.claude/settings.json`;
   if (!exists(settings)) {
     const text = `${JSON.stringify(CLAUDE_SETTINGS, null, 2)}\n`;
@@ -862,6 +913,14 @@ export function checks(cfg: Cluster, c: Checks): void {
     !missing.length,
     missing.length ? `host agent: ${missing.join(', ')} not installed` : 'host agent: tools installed',
     `agentctl host-agent setup (installer logs in ${ha.home}/logs)`,
+  );
+  const indexed = exists(repowiseLink(cfg));
+  c.add(
+    'host-agent-code-index',
+    indexed,
+    indexed ? 'host agent: repowise installed for its code index' : 'host agent: no repowise, so no code index',
+    'agentctl host-agent setup',
+    'warning',
   );
   const out = Object.entries(signedIn(ha.home))
     .filter(([name, ok]) => !ok && !(name === 'codex' && codexOff(ha.home)))

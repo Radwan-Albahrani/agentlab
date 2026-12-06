@@ -27,6 +27,8 @@ import {
   Status,
   TextField,
   type Question,
+  UsageBars,
+  type UsageWindow,
 } from '../ds';
 import { copyText, useAct } from './act';
 
@@ -551,14 +553,19 @@ export function AddConnector({ agent }: { agent: string }) {
 
 const PROVIDER = { claude: 'Claude', codex: 'Codex' };
 
-/** "In use · 5-hour 34% · resets in 2 h": how much of its windows an account used. */
-function usage(a: PoolAccount, now: number): string {
-  const state = a.problem || (a.disabled ? 'Paused' : a.current ? 'In use' : a.resting || PROVIDER[a.provider]);
-  const windows = a.windows.map((w) => {
+/** Each usage window of an account as a bar: how much is used and when it resets. */
+export function usageWindows(a: PoolAccount, now: number): UsageWindow[] {
+  return a.windows.map((w) => {
     const left = w.resetsAt ? w.resetsAt - now : 0;
-    return `${w.label} ${Math.round(w.used)}%${left > 0 ? `, resets in ${span(left)}` : ''}`;
+    return { label: w.label, used: w.used, resets: left > 0 ? span(left) : '' };
   });
-  return [state, ...windows].join(' · ');
+}
+
+/** Why an account is in the state it is, else its provider; before its first use, that its quota is coming. */
+export function poolDetail(a: PoolAccount): string {
+  if (a.problem) return a.problem;
+  if (a.resting) return a.resting;
+  return a.windows.length ? PROVIDER[a.provider] : 'Quota shows after its first use';
 }
 
 function PoolRow({ agent, a }: { agent: string; a: PoolAccount }) {
@@ -574,67 +581,72 @@ function PoolRow({ agent, a }: { agent: string; a: PoolAccount }) {
         : a.resting
           ? ['Resting', 'warn' as const]
           : ['Ready', 'idle' as const];
+  const bars = a.problem ? [] : usageWindows(a, now);
   return (
-    <Row
-      icon={<BrandTile name={a.provider} label={PROVIDER[a.provider]} />}
-      title={a.name}
-      detail={a.windows.length || a.problem ? usage(a, now) : 'Quota shows after its first use'}
-      wrap
-      trailing={
-        <Inline gap="sm">
-          <Status tone={tone}>{word}</Status>
-          <RowMenu
-            label={`${a.name} options`}
-            actions={[
-              ...(a.problem
-                ? [
-                    {
-                      label: 'Sign in again',
-                      icon: 'key',
-                      onSelect: () => void run({ action: 'pool-add', p: `pool-${a.provider}` }),
-                    },
-                  ]
-                : []),
-              {
-                label: 'Use first',
-                icon: 'up',
-                disabled: a.disabled,
-                onSelect: () => {
-                  act('pool-first');
-                },
-              },
-              a.disabled
-                ? {
-                    label: 'Resume',
-                    icon: 'play',
-                    onSelect: () => {
-                      act('pool-enable');
-                    },
-                  }
-                : {
-                    label: 'Pause',
-                    icon: 'pause',
-                    onSelect: () => {
-                      act('pool-disable');
-                    },
+    <>
+      <Row
+        icon={<BrandTile name={a.provider} label={PROVIDER[a.provider]} />}
+        title={a.name}
+        detail={poolDetail(a)}
+        wrap
+        last={bars.length > 0}
+        trailing={
+          <Inline gap="sm">
+            <Status tone={tone}>{word}</Status>
+            <RowMenu
+              label={`${a.name} options`}
+              actions={[
+                ...(a.problem
+                  ? [
+                      {
+                        label: 'Sign in again',
+                        icon: 'key',
+                        onSelect: () => void run({ action: 'pool-add', p: `pool-${a.provider}` }),
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Use first',
+                  icon: 'up',
+                  disabled: a.disabled,
+                  onSelect: () => {
+                    act('pool-first');
                   },
-              {
-                label: 'Sign out',
-                icon: 'close',
-                danger: true,
-                onSelect: () => {
-                  act('pool-remove', {
-                    title: `Sign ${a.name} out of ${agent}’s account pool?`,
-                    confirm: 'Sign out',
-                    danger: true,
-                  });
                 },
-              },
-            ]}
-          />
-        </Inline>
-      }
-    />
+                a.disabled
+                  ? {
+                      label: 'Resume',
+                      icon: 'play',
+                      onSelect: () => {
+                        act('pool-enable');
+                      },
+                    }
+                  : {
+                      label: 'Pause',
+                      icon: 'pause',
+                      onSelect: () => {
+                        act('pool-disable');
+                      },
+                    },
+                {
+                  label: 'Sign out',
+                  icon: 'close',
+                  danger: true,
+                  onSelect: () => {
+                    act('pool-remove', {
+                      title: `Sign ${a.name} out of ${agent}’s account pool?`,
+                      confirm: 'Sign out',
+                      danger: true,
+                    });
+                  },
+                },
+              ]}
+            />
+          </Inline>
+        }
+      />
+      {bars.length > 0 && <UsageBars windows={bars} />}
+    </>
   );
 }
 

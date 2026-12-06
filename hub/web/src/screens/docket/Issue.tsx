@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import {
   useDocketAct,
@@ -98,6 +98,7 @@ import {
   type Upload,
 } from '../../ds';
 import { useShell } from '../../shell/context';
+import { useBack } from '../../shell/history';
 import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 
 // One issue whole, as Linear's app lays it out: its key small in the bar and its title as the heading, its properties
@@ -183,7 +184,7 @@ function Body({
 }) {
   const act = useDocketAct(d.board.key);
   const upload = useIssueUpload(d, card);
-  const navigate = useNavigate();
+  const goBack = useBack();
   const { confirm, undoable } = useFeedback();
   const stopFirst = useStopFirst(d);
   const { newIssue } = useShell();
@@ -247,7 +248,7 @@ function Body({
       { action: 'Archive', danger: true },
     );
     if (!ok || !(await act('archive-issue', { issue: card.id }, { quiet: true }))) return;
-    void navigate(back.to);
+    goBack(back.to);
     undoable(`Archived ${card.identifier}.`, Date.now() + 6000, async () => {
       await act('unarchive-issue', { issue: card.id }, { quiet: true, rethrow: true });
       return `${card.identifier} is back.`;
@@ -595,7 +596,7 @@ function Body({
             onDone={(moved) => {
               setMovingTo(null);
               setMoving(null);
-              if (moved) void navigate(back.to);
+              if (moved) goBack(back.to);
             }}
           />
         </>

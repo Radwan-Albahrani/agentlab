@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { readJson, writeJsonAtomic, writeSecret } from './index.ts';
+import { readJson, replaceLink, writeJsonAtomic, writeSecret } from './index.ts';
 
 let dir = '';
 beforeEach(() => {
@@ -29,4 +29,13 @@ test('JSON round trip through a schema; missing is undefined; a wrong shape is a
   expect(readJson(path, Shape)).toEqual({ n: 1 });
   writeFileSync(path, '{"n": "one"}');
   expect(() => readJson(path, Shape)).toThrow();
+});
+
+test('a link is created, then swapped to a new target, with no temporary link left', () => {
+  const path = join(dir, 'tool');
+  replaceLink('/opt/tool/1/bin', path);
+  expect(readlinkSync(path)).toBe('/opt/tool/1/bin');
+  replaceLink('/opt/tool/2/bin', path);
+  expect(readlinkSync(path)).toBe('/opt/tool/2/bin');
+  expect(readdirSync(dir)).toEqual(['tool']);
 });

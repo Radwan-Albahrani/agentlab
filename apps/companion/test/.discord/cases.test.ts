@@ -11,6 +11,7 @@ import {
   dmOf,
   feed,
   fresh,
+  got,
   ownerDm,
   say,
   sent,
@@ -53,7 +54,7 @@ async function settled(task: Task): Promise<void> {
 function onlyTask(): Task {
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 // What the bot wrote into the owner's DM, as one chain's messages: the replies to a head message.

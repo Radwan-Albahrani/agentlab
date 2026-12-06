@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/cluster';
 import type { AlertKind, AlertNotice, Container } from '@agentlab/contracts/host';
 import { assign, setup, transition } from 'xstate';
 import type { Host } from '../context.ts';
@@ -140,6 +141,7 @@ export interface AlertsFile {
   notices: AlertNotice[];
   autoheal: { offset: number };
   watchdog: { seen: number | null }; // the newest firing already reported (epoch s)
+  names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
 }
 
 export function load(host: Host): AlertsFile {
@@ -149,8 +151,93 @@ export function load(host: Host): AlertsFile {
     notices: raw?.notices ?? [],
     autoheal: raw?.autoheal ?? { offset: 0 },
     watchdog: raw?.watchdog ?? { seen: null },
+    names: raw?.names ?? {},
   };
 }
+
+// A container as the owner knows it, and whether it is an agent (its chats are what a restart touches).
+export interface Who {
+  name: string;
+  agent: boolean;
+}
+
+export interface Seen {
+  stack?: string; // containers.json's
+  service?: string;
+  labels?: Record<string, string>; // Docker's, while the container exists
+}
+
+const COMPOSE_SERVICE = 'com.docker.compose.service';
+const CORE_SERVICES = new Set(['edge', 'gate', 'hub']);
+const OWN_STACKS: Readonly<Record<string, string>> = { 'agentlab-docket': 'docket', 'agentlab-bark': 'bark' };
+const CHANNELS_STACK = 'agentlab-channels-';
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const whose = (owner: string): string => (owner.endsWith('s') ? `${owner}'` : `${owner}'s`);
+const plain = (name: string): Who => ({ name, agent: false });
+
+// An agent as "sara (agent)", a companion by its display name, agentlab's services by name, a Coolify app by its name in
+// Coolify; any other service of those stacks as its owner's ("sara's queue"); anything else keeps its container name.
+export function whoIs(c: ClusterJson, container: string, seen: Seen = {}): Who {
+  const labels = seen.labels ?? {};
+  const stack = seen.stack || labels['coolify.resourceName'] || '';
+  const service = (seen.stack ? seen.service : '') || labels[COMPOSE_SERVICE] || ''; // a row outside a stack holds its name
+  const owned = (owner: string, main: boolean): Who => plain(main || !service ? owner : `${whose(owner)} ${service}`);
+  if (stack.startsWith(AGENT_STACK)) {
+    const id = stack.slice(AGENT_STACK.length);
+    return service === 'agent' ? { name: `${id} (agent)`, agent: true } : owned(id, false);
+  }
+  if (stack.startsWith(COMPANION_STACK)) {
+    const name = displayName(c, stack.slice(COMPANION_STACK.length));
+    return service === 'companion' ? plain(`${name} (companion)`) : owned(name, false);
+  }
+  if (stack === 'agentlab-core') return CORE_SERVICES.has(service) ? plain(capital(service)) : owned('Core', false);
+  if (stack.startsWith(CHANNELS_STACK)) return owned('Channels', service === 'channels');
+  const own = OWN_STACKS[stack];
+  if (own) return owned(capital(own), service === own);
+  if (stack === 'coolify') return plain(container === 'coolify' ? 'Coolify' : container);
+  const coolify = labels['coolify.type'] === 'service' ? labels['coolify.serviceName'] : labels['coolify.resourceName'];
+  if (coolify) return plain(capital(coolify));
+  if (stack && service) return plain(capital(service)); // one of hub.extra_stacks, seen without its labels
+  return plain(container);
+}
+
+async function labelsOf(host: Host, container: string): Promise<Record<string, string>> {
+  const { code, out } = await host.run(['docker', 'inspect', '-f', '{{json .Config.Labels}}', container]);
+  if (code !== 0) return {};
+  try {
+    const parsed = JSON.parse(out) as unknown;
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+interface Snapshot {
+  at: number;
+  items: Container[];
+}
+
+// The name kept for a container, else worked out now from the containers.json row and its labels, and kept.
+async function named(host: Host, file: AlertsFile, container: string): Promise<Who> {
+  const kept = file.names[container];
+  if (kept) return kept;
+  const snapshot = host.store.load('containers.json') as Snapshot | undefined;
+  const row = snapshot?.items.find((r) => r.name === container);
+  const seen = { stack: row?.stack ?? '', service: row?.service ?? '', labels: await labelsOf(host, container) };
+  const who = whoIs(host.cluster(), container, seen);
+  file.names[container] = who;
+  return who;
+}
+
+// Names of containers whose incidents have all closed are dropped.
+function forget(file: AlertsFile): void {
+  const open = new Set(Object.keys(file.machines).map((k) => k.slice(k.indexOf(':') + 1)));
+  for (const container of Object.keys(file.names)) if (!open.has(container)) delete file.names[container];
+}
+
+const AFFECTED = ' Chats in progress may need a nudge.';
+const affected = (who: Who): string => (who.agent ? AFFECTED : '');
 
 // Feeds the readings to their machines; an incident back at ok is forgotten. The notices it wrote.
 export function apply(host: Host, file: AlertsFile, readings: readonly Reading[], at = now()): AlertNotice[] {
@@ -301,56 +388,73 @@ export async function containerHealth(host: Host, name: string): Promise<'up' | 
 export async function autohealReadings(host: Host, file: AlertsFile, at = now()): Promise<Reading[]> {
   const [restarts, offset] = newRestarts(autohealLog(host), file.autoheal.offset);
   file.autoheal.offset = offset;
-  const texts = (c: string, r?: Restart): Pick<Reading, 'alert' | 'recovered'> => ({
-    alert: {
-      title: r?.ok === false ? `${c} is unhealthy and would not restart` : `${c} restarted by autoheal`,
-      body: `Its health check failed ${r?.streak ?? 'several'} times in a row${r?.ok === false ? '; the restart failed' : ''}.`,
-    },
-    recovered: { title: `${c} is healthy again`, body: 'It came back after the restart.' },
-  });
+  const texts = (who: Who, r?: Restart): Pick<Reading, 'alert' | 'recovered'> => {
+    const failed = `Its health check failed ${r?.streak ? `${r.streak} times in a row` : 'over and over'}`;
+    const alert =
+      r === undefined
+        ? { title: `${who.name} is unhealthy again`, body: 'Its health check is failing again after the restart.' }
+        : r.ok
+          ? { title: `${who.name} restarted by autoheal`, body: `${failed}, so it was restarted.` }
+          : { title: `${who.name} is unhealthy and would not restart`, body: `${failed}, and restarting it failed.` };
+    return {
+      alert: { title: alert.title, body: alert.body + affected(who) },
+      recovered: { title: `${who.name} is healthy again`, body: 'It came back after the restart.' },
+    };
+  };
   const out: Reading[] = [];
   const fired = new Set<string>();
   for (const r of restarts) {
     if (at - r.at > ALERT_BACKLOG_S) continue;
     const key = `autoheal:${r.container}`;
     fired.add(key);
-    out.push({ key, kind: 'autoheal', event: 'fire', ...texts(r.container, r) });
+    out.push({ key, kind: 'autoheal', event: 'fire', ...texts(await named(host, file, r.container), r) });
   }
   for (const key of open(file, 'autoheal')) {
     if (fired.has(key)) continue;
     const name = key.slice('autoheal:'.length);
     const health = await containerHealth(host, name);
     if (health === 'starting') continue;
-    out.push({ key, kind: 'autoheal', event: health === 'down' ? 'bad' : 'good', ...texts(name) });
+    const event = health === 'down' ? 'bad' : 'good';
+    out.push({ key, kind: 'autoheal', event, ...texts(await named(host, file, name)) });
   }
   return out;
 }
 
 const CLEAN_STOP = new Set([0, 137, 143]); // exited on its own, or stopped (SIGKILL/SIGTERM) on purpose
 
+const exitCode = (c: Container): number => Number(/^Exited \((\d+)\)/.exec(c.status ?? '')?.[1] ?? 0);
+
 // Down: restarting over and over, dead, or (one of agentlab's own stacks, which all restart unless stopped) exited
 // with an error. A container stopped on purpose, or a one-off that finished, is not down.
 export function down(c: Container): boolean {
   if (c.state === 'restarting' || c.state === 'dead') return true;
   if (c.state !== 'exited' || !c.stack.startsWith('agentlab-')) return false;
-  const code = Number(/^Exited \((\d+)\)/.exec(c.status ?? '')?.[1] ?? 0);
-  return !CLEAN_STOP.has(code);
+  return !CLEAN_STOP.has(exitCode(c));
 }
 
 const SNAPSHOT_STALE_S = 300;
 
+function whatHappened(c: Container): string {
+  if (c.state === 'restarting') return 'It has kept crashing and restarting for five minutes.';
+  if (c.state === 'exited') return `It stopped with an error (exit ${exitCode(c)}) and has been down for five minutes.`;
+  return 'It has not been running for five minutes.';
+}
+
+// Containers of the stacks the hub shows, named from their containers.json row (labels are not needed there); a
+// container removed while down keeps the name it was given.
 export function servicesReadings(
-  snapshot: { at: number; items: Container[] } | undefined,
+  snapshot: Snapshot | undefined,
   file: AlertsFile,
+  cluster: ClusterJson,
   at = now(),
 ): Reading[] {
   if (!snapshot || at - snapshot.at > SNAPSHOT_STALE_S) return []; // the watcher's look is old: say nothing
-  const texts = (c: Container | undefined, name: string): Pick<Reading, 'alert' | 'recovered'> => ({
+  const texts = (who: Who, c?: Container): Pick<Reading, 'alert' | 'recovered'> => ({
     alert: {
-      title: `${c?.service || name} is down`,
-      body: `${name}${c?.stack ? ` (${c.stack})` : ''}: ${c?.status ?? c?.state ?? 'not running'}, for five minutes.`,
+      title: `${who.name} is down`,
+      body: (c ? whatHappened(c) : 'It is not running.') + affected(who),
     },
-    recovered: { title: `${c?.service || name} is back`, body: `${name} is running again.` },
+    recovered: { title: `${who.name} is back`, body: c ? 'It is running again.' : 'It was removed.' },
   });
   const out: Reading[] = [];
   const seen = new Set<string>();
@@ -359,11 +463,15 @@ export function servicesReadings(
     const key = `services:${c.name}`;
     seen.add(key);
     const isDown = down(c);
-    if (isDown || file.machines[key])
-      out.push({ key, kind: 'services', event: isDown ? 'bad' : 'good', ...texts(c, c.name) });
+    if (!isDown && !file.machines[key]) continue;
+    file.names[c.name] ??= whoIs(cluster, c.name, { stack: c.stack, service: c.service });
+    const who = file.names[c.name] ?? plain(c.name);
+    out.push({ key, kind: 'services', event: isDown ? 'bad' : 'good', ...texts(who, c) });
   }
   for (const key of open(file, 'services')) {
-    if (!seen.has(key)) out.push({ key, kind: 'services', event: 'good', ...texts(undefined, key.slice(9)) }); // removed
+    if (seen.has(key)) continue;
+    const name = key.slice('services:'.length);
+    out.push({ key, kind: 'services', event: 'good', ...texts(file.names[name] ?? plain(name)) }); // removed
   }
   return out;
 }
@@ -456,10 +564,11 @@ export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at =
   });
   await sense('autoheal', () => autohealReadings(host, file, at));
   await sense('services', () =>
-    servicesReadings(host.store.load('containers.json') as { at: number; items: Container[] } | undefined, file, at),
+    servicesReadings(host.store.load('containers.json') as Snapshot | undefined, file, host.cluster(), at),
   );
   await sense('watchdog', () => watchdogReadings(host.cluster().alerts.watchdog_log, file, at));
   const notices = apply(host, file, readings, at);
+  forget(file);
   host.store.dump('alerts.json', file);
   if (failed.length) throw new Error(failed.join('; '));
   return notices;
