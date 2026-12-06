@@ -9,7 +9,7 @@
         "@tanstack/react-query": "5.108.4",
         "@tanstack/react-virtual": "3.14.26",
         "@ui-sdk/core": "0.1.0-beta.19",
-        "@ui-sdk/react": "0.1.0-beta.19",
+        "@ui-sdk/react": "0.1.0-beta.24",
         "liquid-glass-ui-sdk": "github:Radwan-Albahrani/liquid-glass-ui#v0.3.5",
         "qrcode": "1.5.4",
         "react": "19.3.1",
@@ -245,7 +245,7 @@
 
     "@ui-sdk/core": ["@ui-sdk/core@0.1.0-beta.19", "", {}, "sha512-4OoLU8aRmNcY5m1ncJXxk7hfLI3qnhOUBD37ksaMKlEsjj7qMbqEe+NO4rijhJii3U/xrS4Iar4ZiA+GtvANZg=="],
 
-    "@ui-sdk/react": ["@ui-sdk/react@0.1.0-beta.19", "", { "peerDependencies": { "@types/react": ">=19.2.10", "@ui-sdk/core": "^0.1.0-beta.19", "react": ">=19", "react-dom": ">=19" }, "optionalPeers": ["@types/react"] }, "sha512-+2qHX6IaP4Akkj4Scq4FFmvuq7WPN/hSTx8/qWh9lBwuG1ovlVIDiBA7bFLGcJHazklv0boKqWaT2hTWLfIJdA=="],
+    "@ui-sdk/react": ["@ui-sdk/react@0.1.0-beta.24", "", { "peerDependencies": { "@types/react": ">=19.2.10", "@ui-sdk/core": "^0.1.0-beta.24", "react": ">=19", "react-dom": ">=19" }, "optionalPeers": ["@types/react"] }, "sha512-6vYEgrOlZV+pj9JD4+f2WSAgLlq1ILoX6COdzfB0dawks/mnlcOUWGRVlWJd2mFVYkf5YMfMA841D6rrrCPHcA=="],
 
     "@ungap/structured-clone": ["@ungap/structured-clone@1.4.0", "", {}, "sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ=="],
 
