@@ -43,7 +43,7 @@ import {
 import type { Ctx } from '../ctx.ts';
 import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
-import type { pipelineStall, pipelineStep } from '../queue.ts';
+import { STEP_WORDS, type pipelineStall, type pipelineStep } from '../queue.ts';
 import { seen, type ChatRuns, type Chats } from './chats.ts';
 import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
@@ -1168,9 +1168,17 @@ export async function steer(d: PipelineDeps, runId: string, text: string): Promi
   return d.chats.send(run.facts.thread, said);
 }
 
-// A step that ran out of tries fails its run, with why.
+// Why a step failed, in words for its card: a StepError's own; anything else is technical, kept in the job and the log.
+export function plainWhy(error: unknown): string {
+  return error instanceof StepError
+    ? error.message
+    : 'something went wrong on the agent (its Jobs page has the detail)';
+}
+
+// A step that ran out of tries fails its run, with why in plain words.
 export async function stepFailed(d: PipelineDeps, step: Step, why: string): Promise<void> {
-  await fail(d, step.runId, `${step.step} failed: ${why}`);
+  const words = STEP_WORDS[step.step];
+  await fail(d, step.runId, `Couldn’t ${words.charAt(0).toLowerCase()}${words.slice(1)}: ${why}`);
 }
 
 // The job's checkpoint: what it started, kept in its data for a run picked up again after a crash.

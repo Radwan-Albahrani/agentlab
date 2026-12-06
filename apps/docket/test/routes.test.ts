@@ -199,7 +199,7 @@ describe('refusals', () => {
     const said = await post(app(w), '/api/docket/comment', as(SARA), { issue: 'ENG-1', body: '@agent look' });
     expect(said.status).toBe(400);
     expect(Refused.parse(said.body)).toEqual({
-      error: 'sara can’t read this board: grant your agent ENG first, then ask @sara.',
+      error: 'sara can’t see this board yet.',
       offer: { kind: 'grant', board: board.id, key: 'ENG', agent: 'sara', name: 'sara', level: 'work' },
     });
   });
@@ -214,12 +214,12 @@ describe('jobs', () => {
       queue: 'docket',
       id,
       name: 'dispatch',
-      title: 'startRun on omar',
+      title: 'Start omar’s work',
       state: 'failed' as const,
       attempt: 8,
       attempts: 8,
       nextTryAt: null,
-      failedReason: 'omar is not reachable',
+      failedReason: 'omar isn’t reachable right now',
       progress: null,
       createdAt: 1,
       finishedAt: 2,

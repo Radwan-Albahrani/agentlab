@@ -5,6 +5,7 @@ import {
   useDocketAct,
   useDocketBoard,
   useDocketBoards,
+  useDocketClosed,
   useDocketInbox,
   useDocketSearch,
   usePrefetchBoard,
@@ -36,6 +37,7 @@ import {
   targetsOf,
   toggleIn,
   viewFilters,
+  withOlder,
   type BulkValues,
   type Filters,
   type IssuePreset,
@@ -67,7 +69,9 @@ import {
   SelectionBar,
   SkeletonRows,
   Status,
+  StatusPart,
   press,
+  say,
   TodoList,
   type BoardProps,
   type RowAction,
@@ -205,7 +209,30 @@ function BoardPage({
   useEffect(() => {
     if (query.data) keepBoard(query.data.board.key);
   }, [query.data]);
-  if (query.data) return <BoardView d={query.data} all={all} inbox={inbox} making={making} onMade={onMade} />;
+  // the closed issues older than the board's window, paged in on asking
+  const [paging, setPaging] = useState(false);
+  const pages = useDocketClosed(boardKey, query.data?.closed.next ?? '', paging);
+  const loaded = useMemo(() => pages.data?.pages.flatMap((p) => p.issues) ?? [], [pages.data]);
+  const d = useMemo(() => query.data && withOlder(query.data, loaded), [query.data, loaded]);
+  const pageError = pages.error?.message;
+  useEffect(() => {
+    if (pageError) say(pageError, { bad: true, id: 'older-closed' });
+  }, [pageError]);
+  if (d) {
+    const older: Older = {
+      count: d.closed.older,
+      shown: loaded.length,
+      more: !paging || pages.isFetching || pages.hasNextPage || pages.isError,
+      loading: pages.isFetching,
+      // with no page yet (the first one failed), asks for the first again
+      onMore: () => {
+        if (!paging) setPaging(true);
+        else if (!pages.data) void pages.refetch();
+        else void pages.fetchNextPage();
+      },
+    };
+    return <BoardView d={d} older={older} all={all} inbox={inbox} making={making} onMade={onMade} />;
+  }
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
     <Screen title={all.boards.find((b) => b.key === boardKey)?.name ?? 'Docket'}>
@@ -221,6 +248,41 @@ function BoardPage({
         <SkeletonRows count={8} />
       )}
     </Screen>
+  );
+}
+
+/** The board's closed issues older than its window: how many, how many are paged in, and the next page. */
+interface Older {
+  count: number;
+  shown: number;
+  more: boolean;
+  loading: boolean;
+  onMore: () => void;
+}
+
+const CLOSED_PAGE = 50;
+
+/** The row under a board or list that pages in its older closed issues, 50 at a time. */
+function OlderClosed({ older }: { older: Older }) {
+  const rest = Math.max(0, older.count - older.shown);
+  const next = Math.min(CLOSED_PAGE, rest);
+  return (
+    <Group>
+      <Row
+        icon={<GlyphTile icon="archive" />}
+        title={plural(older.count, 'older closed issue')}
+        detail={
+          !older.shown ? 'Closed over two weeks ago' : rest && older.more ? `${older.shown} shown, ${rest} more` : 'All shown'
+        }
+        trailing={
+          older.more && rest > 0 ? (
+            <Button variant="gray" size="sm" disabled={older.loading} onClick={older.onMore}>
+              {older.loading ? 'Loading…' : older.shown ? `Show ${next} more` : `Show ${next}`}
+            </Button>
+          ) : undefined
+        }
+      />
+    </Group>
   );
 }
 
@@ -249,12 +311,14 @@ function useLatest<T>(value: T) {
 
 function BoardView({
   d,
+  older,
   all,
   inbox,
   making,
   onMade,
 }: {
   d: DocketBoard;
+  older: Older;
   all: DocketBoards;
   inbox: boolean;
   making: boolean;
@@ -703,7 +767,7 @@ function BoardView({
       status={
         <>
           <span>{kindLine(d)}</span>
-          {d.issues.length > 0 && <span>{`${openCount} open · ${started} in progress`}</span>}
+          {d.issues.length > 0 && <StatusPart>{`${openCount} open · ${started} in progress`}</StatusPart>}
           {running.size > 0 && (
             <Status tone="info" live>
               {plural(running.size, 'agent running', 'agents running')}
@@ -768,7 +832,7 @@ function BoardView({
           />
         </Group>
       )}
-      {d.issues.length === 0 ? (
+      {d.issues.length === 0 && d.closed.older === 0 ? (
         <EmptyState
           icon={<Icon name="board" />}
           title="No issues yet"
@@ -873,6 +937,8 @@ function BoardView({
           ) : (
             <Phone {...props} column={column} onColumn={setColumn} />
           )}
+          {/* To do shows the past week's closed only: the older ones page into the board and the list */}
+          {older.count > 0 && shownView !== 'todo' && !nothingMine && <OlderClosed older={older} />}
         </>
       )}
       <OtherBoards others={all.others} />

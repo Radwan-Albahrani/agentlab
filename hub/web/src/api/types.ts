@@ -1210,7 +1210,7 @@ export interface DocketCompanion {
 }
 
 export interface DocketAsk {
-  kind: 'plan' | 'merge' | 'start' | 'stop' | 'question';
+  kind: 'plan' | 'merge' | 'start' | 'stop' | 'question' | 'stalled'; // stalled: its chat went quiet (yes nudges, no stops)
   text: string;
   at: number;
   to: string; // the agent owner it waits on
@@ -1386,7 +1386,10 @@ export interface DocketBoard {
   people: DocketPerson[]; // the cluster's people not on it, whom its owners can add ([] : not an owner)
   assignable: DocketAssignable[];
   companions: DocketCompanion[]; // the viewer's own, the ones their @mentions reach
-  issues: DocketCard[];
+  issues: DocketCard[]; // the open ones and the ones closed since `closed.since`
+  // the closed ones closed before `since` are left out: `older` of them, paged newest first from `next`
+  closed: { since: number; older: number; next: string };
+  version: string; // the board's ETag: asked again with If-None-Match, an unchanged board answers 304
   jobs: { issue: string; job: JobView }[]; // calls about its issues that wait on another try or ran out of them
   me: DocketPerson & { agents: string[] };
   repos: { agent: string; folder: string; github: string }[]; // in the viewer's agents' workspaces (owners only)
@@ -1468,6 +1471,33 @@ export interface DocketNotice {
 export interface DocketInbox {
   unread: number;
   items: DocketNotice[];
+}
+
+/** A page of a board's older closed issues, newest first (GET /api/docket/closed); `next` '' : no more. */
+export interface DocketClosedPage {
+  issues: DocketCard[];
+  next: string;
+}
+
+/** A refusal's one-tap way through: give the person's agent this level on the board, then try again. */
+export interface DocketGrantOffer {
+  kind: 'grant';
+  board: string; // its id
+  key: string;
+  agent: string;
+  name: string; // the companion or agent as the person @mentioned it
+  level: 'read' | 'work';
+}
+
+/** A file put on a board (POST /api/docket/upload): `markdown` goes into the text, `attached` also links it to the issue. */
+export interface DocketUploaded {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  url: string;
+  markdown: string;
+  attached: boolean;
 }
 
 /** A board's archived issues, last archived first; `linear`: Linear archived it, so it is unarchived there. */

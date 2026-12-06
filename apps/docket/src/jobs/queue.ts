@@ -192,11 +192,15 @@ export interface Workers {
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
-function final(error: unknown): unknown {
-  if (error instanceof CallError && [400, 403, 404, 409].includes(error.status)) {
-    return new UnrecoverableError(`${error.status}: ${error.message}`);
-  }
-  return error;
+function refusedForGood(error: unknown): error is CallError {
+  return error instanceof CallError && [400, 403, 404, 409].includes(error.status);
+}
+
+// Why a call did not go through, in words for the people who see it on the issue; the technical reason goes to the log.
+export function plainWhy(d: DispatchData, error: unknown): string {
+  if (error instanceof CallError && error.status === 0) return `${d.agent} isn’t reachable right now`;
+  if (refusedForGood(error)) return `${d.agent} turned it down: ${error.message}`;
+  return `${d.agent} couldn’t take it`;
 }
 
 export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers): Worker {
@@ -207,9 +211,14 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
         try {
           await w.call(data);
         } catch (error) {
-          const out = final(error);
+          ctx.log.warn(
+            `${data.call} to ${data.agent} did not go through:`,
+            error instanceof Error ? error.message : error,
+          );
+          const why = plainWhy(data, error);
+          const out = refusedForGood(error) ? new UnrecoverableError(why) : new Error(why);
           if (out instanceof UnrecoverableError || job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
-            await w.unreached(data, out instanceof Error ? out.message : String(out)).catch((e: unknown) => {
+            await w.unreached(data, why).catch((e: unknown) => {
               ctx.log.error(`showing the failed ${data.call} on its issue failed:`, e);
             });
           }

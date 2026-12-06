@@ -51,12 +51,30 @@ export function MenuActions({ actions }: { actions: readonly RowAction[] }) {
 }
 
 /** `icon`: the trigger's glyph when it is not the row's other actions (a reaction's smile). */
-export function RowMenu({ label, actions, icon = 'more' }: { label: string; actions: RowAction[]; icon?: string }) {
+export function RowMenu({
+  label,
+  actions,
+  icon = 'more',
+  text,
+}: {
+  label: string;
+  actions: RowAction[];
+  icon?: string;
+  /** Its label shown beside the icon, on a tinted pill ("Add relation"). */
+  text?: boolean;
+}) {
   return (
     <Menu>
-      <MenuTrigger variant="circle" size="sm" bare aria-label={label}>
-        <Icon name={glyph(icon)} />
-      </MenuTrigger>
+      {text ? (
+        <MenuTrigger variant="tinted" size="sm">
+          <Icon name={glyph(icon)} />
+          {label}
+        </MenuTrigger>
+      ) : (
+        <MenuTrigger variant="circle" size="sm" bare aria-label={label}>
+          <Icon name={glyph(icon)} />
+        </MenuTrigger>
+      )}
       <MenuContent align="end">
         <MenuActions actions={actions} />
       </MenuContent>

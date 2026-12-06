@@ -272,7 +272,7 @@ for (const gap of [0, 80])
     const sheet = page.getByRole('dialog', { name: 'New issue' });
     await expect(sheet).toBeVisible();
     await page.waitForTimeout(600);
-    await sheet.getByRole('button', { name: 'Cancel' }).tap();
+    await sheet.getByRole('button', { name: 'Close' }).tap();
     if (gap) await page.waitForTimeout(gap);
     await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
     await expect(page.getByRole('menuitem', { name: 'System' })).toBeVisible({ timeout: 2000 });

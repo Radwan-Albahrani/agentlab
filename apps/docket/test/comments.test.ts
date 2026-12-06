@@ -151,7 +151,10 @@ describe('mentions of people', () => {
 describe('mentions of companions', () => {
   test('a person’s @companion is their own, runs on their own agent with the issue, once granted', async () => {
     const { w, board, issue } = await setup();
-    await refused(comment(w.ctx, person(SARA), issue.id, '@reviewer please check'), 'grant your agent ENG first');
+    await refused(
+      comment(w.ctx, person(SARA), issue.id, '@reviewer please check'),
+      'Reviewer can’t see this board yet.',
+    );
     setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     const out = await comment(w.ctx, person(SARA), issue.id, '@reviewer please check');
     expect(out.asked).toEqual(['Reviewer']);
@@ -270,14 +273,9 @@ describe('mentions of companions', () => {
     await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
     const call = w.jobs.calls('runMention')[0];
     if (!call) throw new Error('no mention call');
-    await unreached(w.ctx, call, 'sara is not reachable');
-    expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({
-      state: 'failed',
-      reason: 'sara did not take it: sara is not reachable',
-    });
-    expect(commentsOf(w.ctx, issue.id).at(-1)?.body).toBe(
-      '_I could not answer: sara did not take it: sara is not reachable._',
-    );
+    await unreached(w.ctx, call, 'sara isn’t reachable right now');
+    expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({ state: 'failed', reason: 'sara isn’t reachable right now' });
+    expect(commentsOf(w.ctx, issue.id).at(-1)?.body).toBe('_I could not answer: sara isn’t reachable right now._');
     retrying(w.ctx, call);
     expect(mentionsOf(w.ctx, issue.id)[0]?.state).toBe('queued');
   });

@@ -51,6 +51,7 @@ const ASK_LINE: Record<NonNullable<DocketCard['ask']>['kind'], string> = {
   start: 'say Start',
   stop: 'stop the run?',
   question: 'a question',
+  stalled: 'its chat went quiet',
 };
 
 const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');

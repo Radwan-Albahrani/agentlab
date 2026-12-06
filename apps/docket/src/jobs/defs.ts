@@ -30,9 +30,9 @@ export const dispatch = defineJob({
   title: (d) => {
     switch (d.call) {
       case 'runMention':
-        return `Pass the @mention on ${d.input.issue.identifier} to ${d.agent}`;
+        return `Pass the @mention to ${d.agent}`;
       case 'startRun':
-        return `Start ${d.agent}'s work on ${d.input.issue.identifier}`;
+        return `Start ${d.agent}’s work`;
       case 'decide':
         return `Pass your answer on to ${d.agent}'s run`;
       case 'stopRun':

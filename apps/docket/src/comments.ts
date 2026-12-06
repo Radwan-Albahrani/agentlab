@@ -92,18 +92,20 @@ export async function comment(
     if (!issueLevel(ctx, agentWho(ctx, a.agent), issue, board)) {
       // the writer's own agent: they give it as much as their role allows, in one tap
       const role = who.kind === 'person' ? roleOn(ctx, board, who.email) : undefined;
-      throw new DocketError(
-        `${a.agent} can’t read this board: grant your agent ${board.key} first, then ask @${a.companion || a.agent}.`,
-        400,
-        {
-          kind: 'grant',
-          board: board.id,
-          key: board.key,
-          agent: a.agent,
-          name: a.name,
-          level: role && roleAtLeast(role, 'member') ? 'work' : 'read',
-        },
-      );
+      if (!role) {
+        throw new DocketError(
+          `${a.name} can’t see this board yet, and only people on it can give their agents access: ask one of its owners to add you.`,
+          400,
+        );
+      }
+      throw new DocketError(`${a.name} can’t see this board yet.`, 400, {
+        kind: 'grant',
+        board: board.id,
+        key: board.key,
+        agent: a.agent,
+        name: a.name,
+        level: roleAtLeast(role, 'member') ? 'work' : 'read',
+      });
     }
   }
   const row = insertComment(ctx, issue, author, body, parent, { id });

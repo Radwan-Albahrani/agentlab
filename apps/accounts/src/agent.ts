@@ -203,13 +203,13 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
         // cancelled by its owner: the step's chat stops and its run fails, saying who stopped it
         stopChatOn(cancelled, ctx, a.pipeline.chats, () => (job.data as { thread?: string }).thread);
         cancelled.addEventListener('abort', () => {
-          void pipeline.stepFailed(a.pipeline, data, `Cancelled by ${String(cancelled.reason)}`).catch(() => undefined);
+          void pipeline.stepFailed(a.pipeline, data, `cancelled by ${String(cancelled.reason)}`).catch(() => undefined);
         });
         try {
           await pipeline.runStep(a.pipeline, rolesOf(ctx), data, pipeline.checkpointOf(job, data));
         } catch (error) {
           if (!cancelled.aborted && job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
-            await pipeline.stepFailed(a.pipeline, data, error instanceof Error ? error.message : String(error));
+            await pipeline.stepFailed(a.pipeline, data, pipeline.plainWhy(error));
           }
           throw error;
         }

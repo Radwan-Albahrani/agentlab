@@ -19,6 +19,7 @@ import {
 } from '../lib/docket';
 import { DEFAULT_DISPLAY, type CardProp, type Display } from '../lib/docketPrefs';
 import { ago, dayMonth } from '../lib/format';
+import { couldNot } from '../lib/jobs';
 import { useNowFor } from '../lib/useNow';
 import { LabelPill, PriorityIcon, StatusMark, TaskRing } from './IssueMarks';
 import { AgentMark, PersonMark } from './marks';
@@ -170,6 +171,7 @@ const styles = stylex.create({
   handle: { marginInlineStart: `calc(-1 * ${space.lg})`, marginBlock: `calc(-1 * ${space.md})` },
   status: { display: 'inline-flex', alignItems: 'center', gap: space.xxs, minWidth: 0, whiteSpace: 'nowrap' },
   statusText: { whiteSpace: 'normal' },
+  statusIcon: { flexShrink: 0 },
   statusWraps: { flexWrap: 'wrap' },
   you: { color: colors.warn, fontWeight: 600 },
   stuck: { color: colors.bad, fontWeight: 600 },
@@ -373,9 +375,9 @@ function JobLine({ d, card }: { d: Pick<DocketBoard, 'jobs'>; card: Pick<DocketC
   const failed = job.state === 'failed';
   return (
     <span {...stylex.props(styles.status, failed ? styles.bad : styles.warn)} title={job.failedReason ?? undefined}>
-      <Icon name={failed ? 'alert' : 'restart'} size={13} />
+      <Icon name={failed ? 'alert' : 'restart'} size={13} {...stylex.props(styles.statusIcon)} />
       <span {...stylex.props(styles.statusText)}>
-        {failed ? `${job.title} failed` : `Retrying ${job.title.toLowerCase()} · try ${job.attempt + 1} of ${job.attempts}`}
+        {failed ? couldNot(job) : `Retrying ${job.title.toLowerCase()} · try ${job.attempt + 1} of ${job.attempts}`}
         {failed && job.failedReason ? `: ${job.failedReason}` : ''}
       </span>
     </span>

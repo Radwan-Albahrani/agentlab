@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
-import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, useDocketIssue, type DocketAct } from '../../api/docket';
+import {
+  useDocketAct,
+  useDocketBoard,
+  useDocketBoards,
+  useDocketInbox,
+  useDocketIssue,
+  useDocketUpload,
+  type DocketAct,
+} from '../../api/docket';
 import type { DocketAsk, DocketBoard, DocketCard, DocketComment, DocketIssue, DocketMentionRun } from '../../api/types';
 import {
   bulkShown,
@@ -23,37 +31,53 @@ import {
   type IssuePreset,
   estimateLabel,
 } from '../../lib/docket';
-import { toggleTask } from '../../lib/editing';
+import { isUploading, toggleTask } from '../../lib/editing';
 import { useFeedback } from '../../lib/feedback';
 import { ago, dayMonth, plural } from '../../lib/format';
+import { couldNot } from '../../lib/jobs';
+import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import {
   AgentMark,
+  AgentPanel,
   BarButton,
   Button,
   DecisionCard,
   Disclosure,
   Editor,
   EmptyState,
+  FieldRow,
+  FORMAT_KEYS,
+  FormatBar,
   GlyphTile,
   Group,
   Icon,
   Inline,
+  IssueHead,
+  IssueLayout,
+  IssueSection,
+  IssueTitle,
+  LabelDot,
   LabelPill,
   link,
   Markdown,
   page,
   PersonMark,
   PickerSheet,
+  PinnedComposer,
   PriorityIcon,
-  Progress,
-  press,
   Prose,
+  RailGroup,
+  RailRow,
+  ScrollRow,
+  SendButton,
+  Row,
   RowMenu,
   RunLine,
   RunSteps,
-  Row,
+  say,
   Screen,
+  SheetChip,
   SkeletonRows,
   Stack,
   StatusMark,
@@ -67,19 +91,20 @@ import {
   ThreadReaction,
   ThreadRow,
   ThreadTag,
-  TitleField,
   Waits,
-  FieldRow,
-  ChipMenu,
-  say,
+  type EditorHandle,
   type RowAction,
+  type Upload,
 } from '../../ds';
 import { useShell } from '../../shell/context';
-import { IssuePick, MoveIssues, moveTargets, PropSheet, type PickKind } from './picks';
+import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, type PickKind } from './picks';
 
-// One issue whole, as Linear's app lays it out: its title and description edited in place, what waits on you, its
-// properties as rows, the agent's run, its sub-issues, relations and links, and one activity of history and comment
-// threads with a composer at its foot. A viewer reads it all and comments; the rest stays still.
+// One issue whole, as Linear's app lays it out: its key small in the bar and its title as the heading, its properties
+// as chips right under it (a rail at the right on a desktop), what waits on you, the description, the agent's card,
+// its sub-issues, relations and links, and one activity of history and comment threads, the composer pinned at the
+// foot on a phone. A viewer reads it all and comments; the rest stays still.
+
+const ATTACH = { value: 'attach', label: 'Attach an image or a PDF', icon: 'photo' } as const;
 
 const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }> = {
   plan: { title: 'The plan waits for your OK', yes: 'Approve the plan', no: 'Not this plan' },
@@ -87,6 +112,7 @@ const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }>
   start: { title: 'Start it?', yes: 'Start', no: 'Not now' },
   stop: { title: 'Stop the run?', yes: 'Stop it', no: 'Keep going' },
   question: { title: 'A question for you', yes: 'Answer', no: 'Skip' },
+  stalled: { title: 'Its chat went quiet', yes: 'Nudge', no: 'Stop' },
 };
 
 // S, P, A and L change the issue, as on the board; E edits its description
@@ -106,6 +132,12 @@ const openStatus = (d: DocketBoard, card: DocketCard) =>
 
 const linkTo = (card: DocketCard) => `${window.location.origin}/docket/${card.identifier}`;
 
+/** A file put on the issue's board from one of its editors, and linked to the issue (on a board synced with Linear). */
+function useIssueUpload(d: DocketBoard, card: DocketCard): Upload {
+  const up = useDocketUpload(d.board.key);
+  return useCallback<Upload>((file, onProgress) => up(file, card.id, onProgress), [up, card.id]);
+}
+
 export default function IssuePage() {
   const { ref = '' } = useParams();
   const upper = ref.toUpperCase();
@@ -118,7 +150,7 @@ export default function IssuePage() {
   const missing = whole.error instanceof ApiError && whole.error.status === 404;
   if (!card || !d)
     return (
-      <Screen title={upper} back={back}>
+      <Screen inline title={upper} back={back}>
         {whole.error || board.error ? (
           <EmptyState
             icon={<Icon name={missing ? 'key' : 'alert'} />}
@@ -149,6 +181,7 @@ function Body({
   back: { label: string; to: string };
 }) {
   const act = useDocketAct(d.board.key);
+  const upload = useIssueUpload(d, card);
   const navigate = useNavigate();
   const { confirm, undoable } = useFeedback();
   const { newIssue } = useShell();
@@ -156,6 +189,8 @@ function Body({
   const canEdit = roleAtLeast(d.board.role, 'member');
   const [kind, setKind] = useState<PickKind | null>(null);
   const [editing, setEditing] = useState(false);
+  const [addingLink, setAddingLink] = useState(false);
+  const wide = useWide();
   const [moving, setMoving] = useState<DocketCard[] | null>(null);
   const [movingTo, setMovingTo] = useState<Parameters<typeof MoveIssues>[0]['to']>(null);
   const status = d.statuses.find((s) => s.id === card.status);
@@ -222,6 +257,17 @@ function Body({
     ...(card.linear.url
       ? [{ label: 'Open in Linear', icon: 'external', onSelect: () => window.open(card.linear.url, '_blank', 'noopener') }]
       : []),
+    ...(canEdit
+      ? [
+          {
+            label: 'Add link…',
+            icon: 'link',
+            onSelect: () => {
+              setAddingLink(true);
+            },
+          },
+        ]
+      : []),
     ...(canEdit && elsewhere.length
       ? [
           {
@@ -250,28 +296,92 @@ function Body({
   const assigneeName = card.assignee
     ? card.assigneeName || (card.assignee.kind === 'agent' ? card.assignee.agent : '')
     : (card.linearAssignee?.name ?? '');
-  const prop = (k: PickKind) =>
+  const open = (k: PickKind | 'parent') =>
     canEdit
-      ? {
-          chevron: true,
-          render: press(() => {
-            setKind(k);
-          }),
+      ? () => {
+          setKind(k as PickKind);
         }
-      : {};
+      : undefined;
+  // each property once, for a phone's chips and a desktop's rail: its icon, its value, whether it is unset
+  const labelDots = card.labels
+    .slice(0, 3)
+    .map((l) => <LabelDot key={l} color={d.labels.find((x) => x.name === l)?.color || 'currentColor'} />);
+  const props: { kind: PickKind | 'parent'; name: string; icon: ReactNode; value: string; empty: boolean }[] = [
+    {
+      kind: 'status',
+      name: 'Status',
+      icon: <StatusMark status={status} decorative />,
+      value: status?.name ?? 'Status',
+      empty: !status,
+    },
+    {
+      kind: 'priority',
+      name: 'Priority',
+      icon: <PriorityIcon priority={card.priority} label={PRIORITY_LABEL[card.priority]} decorative />,
+      value: card.priority ? PRIORITY_LABEL[card.priority] : 'Priority',
+      empty: !card.priority,
+    },
+    {
+      kind: 'assignee',
+      name: 'Assignee',
+      icon: card.assignee ? actorMark(card.assignee, assigneeName, true) : <Icon name="person" />,
+      value: assigneeName ? (card.assignee?.kind === 'agent' ? `${assigneeName} · Agent` : assigneeName) : 'Assignee',
+      empty: !assigneeName,
+    },
+    {
+      kind: 'labels',
+      name: 'Labels',
+      icon: labelDots.length ? labelDots : <Icon name="tag" />,
+      value:
+        card.labels.length === 1 ? (card.labels[0] ?? '') : card.labels.length ? plural(card.labels.length, 'label') : 'Labels',
+      empty: !card.labels.length,
+    },
+    ...(d.scale.length > 0
+      ? [
+          {
+            kind: 'estimate' as const,
+            name: 'Estimate',
+            icon: <Icon name="hash" />,
+            value: card.estimate === null ? 'Estimate' : estimateLabel(d, card.estimate),
+            empty: card.estimate === null,
+          },
+        ]
+      : []),
+    {
+      kind: 'due',
+      name: 'Due',
+      icon: <Icon name="calendar" />,
+      value: card.due ? dayMonth(card.due) : 'Due date',
+      empty: !card.due,
+    },
+    {
+      kind: 'parent',
+      name: 'Parent',
+      icon: <Icon name="library" />,
+      value: parent ? `Under ${parent.identifier}` : parentRef ? `Under ${parentRef.identifier}` : 'Parent issue',
+      empty: !parent && !parentRef,
+    },
+    ...(d.projects.length > 0
+      ? [
+          {
+            kind: 'project' as const,
+            name: 'Project',
+            icon: <Icon name="folder" />,
+            value: d.projects.find((p) => p.id === card.project)?.name ?? 'Project',
+            empty: !card.project,
+          },
+        ]
+      : []),
+  ];
+  // a viewer sees only what is set
+  const shownProps = canEdit ? props : props.filter((p) => !p.empty);
+  const description = whole?.issue.body ?? '';
 
   return (
     <Screen
+      inline
       title={card.identifier}
       back={back}
-      status={
-        <>
-          {/* a run's stage says where it is ("In review"); its status would say it again */}
-          {status && !card.stage && <span>{status.name}</span>}
-          <Waits card={card} />
-          {card.stage && <RunLine card={card} />}
-        </>
-      }
       actions={
         whole ? (
           <BarButton icon="bell" label={subscribed ? 'Unsubscribe' : 'Subscribe'} onClick={() => void subscribe()} />
@@ -279,15 +389,58 @@ function Body({
       }
       menu={more}
     >
-      <Stack gap="tight" label="Title">
-        {canEdit ? (
-          <EditTitle key={card.title} title={card.title} onSave={(title) => edit({ title })} />
-        ) : (
-          <Text variant="title">{card.title}</Text>
-        )}
-        {(parent ?? parentRef) && (
-          <Group>
-            {parent ? (
+      <IssueLayout
+        rail={
+          wide && (
+            <>
+              {card.pr && (
+                <RailGroup label="Pull request">
+                  <RailRow
+                    name="Pull request"
+                    icon={<Icon name="branch" />}
+                    onPress={() => window.open(card.pr?.url, '_blank', 'noopener')}
+                  >
+                    {`#${card.pr.number} · ${card.pr.repo}`}
+                  </RailRow>
+                </RailGroup>
+              )}
+              <RailGroup label="Issue properties">
+                {shownProps.map((p) =>
+                  p.kind === 'labels' && card.labels.length ? (
+                    <RailRow key={p.kind} name={p.name} wrap onPress={open(p.kind)}>
+                      {card.labels.map((l) => (
+                        <LabelPill key={l} name={l} color={d.labels.find((x) => x.name === l)?.color || 'currentColor'} />
+                      ))}
+                    </RailRow>
+                  ) : (
+                    <RailRow key={p.kind} name={p.name} icon={p.icon} empty={p.empty} onPress={open(p.kind)}>
+                      {p.value}
+                    </RailRow>
+                  ),
+                )}
+                {plans.map((p) => (
+                  <RailRow key={p} name="Cycle" icon={<Icon name="clock" />}>
+                    {p}
+                  </RailRow>
+                ))}
+              </RailGroup>
+            </>
+          )
+        }
+      >
+        <IssueHead>
+          <IssueTitle title={card.title} onSave={canEdit ? (title) => edit({ title }) : undefined} />
+          {!wide && (
+            <ScrollRow label="Properties" wrap>
+              {shownProps.map((p) => (
+                <SheetChip key={p.kind} icon={p.icon} empty={p.empty} label={`${p.name}: ${p.value}`} onPress={open(p.kind)}>
+                  {p.value}
+                </SheetChip>
+              ))}
+            </ScrollRow>
+          )}
+          {parent && (
+            <Group>
               <Row
                 icon={<StatusMark status={d.statuses.find((s) => s.id === parent.status)} />}
                 title={parent.title}
@@ -295,140 +448,94 @@ function Body({
                 chevron
                 render={page(`/docket/${parent.identifier}`)}
               />
+            </Group>
+          )}
+          {!parent && parentRef && (
+            <Group>
+              <Row
+                icon={<GlyphTile icon="link" />}
+                title={parentRef.identifier}
+                detail="Parent, in Linear"
+                chevron
+                render={link(parentRef.url)}
+              />
+            </Group>
+          )}
+          {card.duplicateOf && (
+            <Group>
+              <Row
+                icon={<GlyphTile icon="copy" />}
+                title={`Duplicate of ${card.duplicateOf}`}
+                detail={dupCard?.title ?? duplicate?.title}
+                chevron
+                render={dupCard ? page(`/docket/${dupCard.identifier}`) : duplicate?.url ? link(duplicate.url) : undefined}
+              />
+            </Group>
+          )}
+        </IssueHead>
+        {whole && (
+          <Stack gap="none" label="Description">
+            {editing ? (
+              <Description
+                d={d}
+                body={description}
+                upload={upload}
+                onDone={() => {
+                  setEditing(false);
+                }}
+                onSave={(body) => edit({ body })}
+              />
             ) : (
-              parentRef && (
-                <Row
-                  icon={<GlyphTile icon="link" />}
-                  title={parentRef.identifier}
-                  detail="Parent, in Linear"
-                  chevron
-                  render={link(parentRef.url)}
+              <>
+                <Prose
+                  text={description}
+                  board={d.board.id}
+                  empty="Add a description…"
+                  onEdit={
+                    canEdit
+                      ? () => {
+                          setEditing(true);
+                        }
+                      : undefined
+                  }
+                  onToggleTask={canEdit ? (n) => edit({ body: toggleTask(description, n) }) : undefined}
                 />
-              )
+                {canEdit && description.trim() && (
+                  <Inline>
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      onClick={() => {
+                        setEditing(true);
+                      }}
+                    >
+                      <Icon name="edit" />
+                      Edit the description
+                    </Button>
+                  </Inline>
+                )}
+              </>
             )}
-          </Group>
+          </Stack>
         )}
-        {card.duplicateOf && (
-          <Group>
-            <Row
-              icon={<GlyphTile icon="copy" />}
-              title={`Duplicate of ${card.duplicateOf}`}
-              detail={dupCard?.title ?? duplicate?.title}
-              chevron
-              render={dupCard ? page(`/docket/${dupCard.identifier}`) : duplicate?.url ? link(duplicate.url) : undefined}
-            />
-          </Group>
-        )}
-      </Stack>
-      {card.ask && <Decision card={card} d={d} act={act} />}
-      <Stack gap="tight" label="Description">
-        {whole &&
-          (editing ? (
-            <Description
-              d={d}
-              body={whole.issue.body}
-              onDone={() => {
-                setEditing(false);
-              }}
-              onSave={(body) => edit({ body })}
-            />
-          ) : (
-            <Prose
-              text={whole.issue.body}
-              empty="Add a description…"
-              onEdit={
-                canEdit
-                  ? () => {
-                      setEditing(true);
-                    }
-                  : undefined
-              }
-              onToggleTask={canEdit ? (n) => edit({ body: toggleTask(whole.issue.body, n) }) : undefined}
-            />
-          ))}
-      </Stack>
-      <Group header="Properties">
-        <Row icon={<StatusMark status={status} />} title="Status" value={status?.name ?? 'None'} {...prop('status')} />
-        <Row
-          icon={<PriorityIcon priority={card.priority} label={PRIORITY_LABEL[card.priority]} decorative />}
-          title="Priority"
-          value={PRIORITY_LABEL[card.priority]}
-          {...prop('priority')}
+        {/* what waits on the viewer, then the run it is part of */}
+        {card.ask && <Decision card={card} d={d} act={act} />}
+        <Jobs card={card} d={d} whole={whole} act={act} />
+        {agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
+        <SubIssues card={card} d={d} whole={whole} canEdit={canEdit} act={act} onCreate={create} />
+        <Relations card={card} d={d} whole={whole} canEdit={canEdit} act={act} />
+        <Links
+          card={card}
+          whole={whole}
+          canEdit={canEdit}
+          adding={addingLink}
+          onAdded={() => {
+            setAddingLink(false);
+          }}
+          act={act}
         />
-        <Row
-          icon={
-            card.assignee?.kind === 'agent' ? (
-              <AgentMark name={assigneeName} size="small" />
-            ) : (
-              <PersonMark name={assigneeName || '?'} />
-            )
-          }
-          title="Assignee"
-          value={assigneeName || 'No one'}
-          {...prop('assignee')}
-        />
-        <Row
-          icon={<GlyphTile icon="tag" />}
-          title="Labels"
-          detail={
-            card.labels.length ? (
-              <Inline gap="sm" wrap>
-                {card.labels.map((l) => (
-                  <LabelPill key={l} name={l} color={d.labels.find((x) => x.name === l)?.color || 'currentColor'} />
-                ))}
-              </Inline>
-            ) : undefined
-          }
-          value={card.labels.length ? undefined : 'None'}
-          {...prop('labels')}
-        />
-        {d.scale.length > 0 && (
-          <Row
-            icon={<GlyphTile icon="hash" />}
-            title="Estimate"
-            value={card.estimate === null ? 'None' : estimateLabel(d, card.estimate)}
-            {...prop('estimate')}
-          />
-        )}
-        <Row icon={<GlyphTile icon="calendar" />} title="Due" value={card.due ? dayMonth(card.due) : 'None'} {...prop('due')} />
-        {d.projects.length > 0 && (
-          <Row
-            icon={<GlyphTile icon="folder" />}
-            title="Project"
-            value={d.projects.find((p) => p.id === card.project)?.name ?? 'None'}
-            {...prop('project')}
-          />
-        )}
-        {canEdit && (
-          <Row
-            icon={<GlyphTile icon="library" />}
-            title="Parent"
-            value={parent?.identifier ?? 'None'}
-            chevron
-            render={press(() => {
-              setKind('parent' as PickKind);
-            })}
-          />
-        )}
-        {plans.map((p) => (
-          <Row key={p} icon={<GlyphTile icon="clock" />} title={p} />
-        ))}
-        {card.pr && (
-          <Row
-            icon={<GlyphTile icon="branch" />}
-            title={`Pull request #${card.pr.number}`}
-            detail={card.pr.repo}
-            chevron
-            render={link(card.pr.url)}
-          />
-        )}
-      </Group>
-      <Jobs card={card} d={d} whole={whole} act={act} />
-      {agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
-      <SubIssues card={card} d={d} whole={whole} canEdit={canEdit} act={act} onCreate={create} />
-      <Relations card={card} d={d} whole={whole} canEdit={canEdit} act={act} />
-      <Links card={card} whole={whole} canEdit={canEdit} act={act} />
-      <Activity card={card} d={d} whole={whole} act={act} subscribed={subscribed} onSubscribe={whole ? subscribe : undefined} />
+        <Activity card={card} d={d} whole={whole} act={act} subscribed={subscribed} onSubscribe={whole ? subscribe : undefined} />
+      </IssueLayout>
       {canEdit && (
         <>
           <PropSheet
@@ -494,42 +601,17 @@ function Body({
   );
 }
 
-/** The title, edited in place: saved when it loses focus or on Enter. */
-function EditTitle({ title, onSave }: { title: string; onSave: (title: string) => unknown }) {
-  const [value, setValue] = useState(title);
-  const save = () => {
-    const next = value.trim();
-    if (next && next !== title) void onSave(next);
-    else setValue(title);
-  };
-  return (
-    <TitleField
-      aria-label="Title"
-      value={value}
-      spellCheck
-      onChange={(e) => {
-        setValue(e.target.value.replace(/\n/g, ' '));
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
-      }}
-      onBlur={save}
-    />
-  );
-}
-
 /** The description in its editor: saved when the editor is left or on Cmd+Enter, Escape drops the change. */
 function Description({
   d,
   body,
+  upload,
   onDone,
   onSave,
 }: {
   d: DocketBoard;
   body: string;
+  upload: Upload;
   onDone: () => void;
   onSave: (body: string) => unknown;
 }) {
@@ -543,6 +625,7 @@ function Description({
       d={d}
       value={value}
       onChange={setValue}
+      upload={upload}
       label="Description"
       placeholder="What it is, and what done looks like"
       hint="Saved when you leave it · Esc drops the change"
@@ -574,7 +657,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
         <Row icon={<GlyphTile icon="alert" tone="warn" />} title={words.title} wrap />
         {a.text && (
           <Disclosure summary="What it asks">
-            <Markdown text={a.text} />
+            <Markdown text={a.text} board={d.board.id} />
           </Disclosure>
         )}
       </Group>
@@ -663,12 +746,9 @@ function Jobs({ card, d, whole, act }: { card: DocketCard; d: DocketBoard; whole
           <Row
             key={`${j.queue}/${j.id}`}
             icon={<GlyphTile icon={failed ? 'alert' : 'restart'} tone={failed ? 'bad' : 'warn'} />}
-            title={failed ? `${j.title} failed` : `Retrying: ${j.title}`}
-            detail={
-              failed
-                ? j.failedReason || undefined
-                : `Try ${j.attempt + 1} of ${j.attempts}${next !== null ? `, in ${next} s` : ''}`
-            }
+            // a failure's reason is in its title, which wraps where a detail line would cut it off
+            title={failed ? `${couldNot(j)}${j.failedReason ? `: ${j.failedReason}` : ''}` : `Retrying: ${j.title}`}
+            detail={failed ? undefined : `Try ${j.attempt + 1} of ${j.attempts}${next !== null ? `, in ${next} s` : ''}`}
             wrap
             trailing={
               failed ? (
@@ -687,6 +767,7 @@ function Jobs({ card, d, whole, act }: { card: DocketCard; d: DocketBoard; whole
 /** The agent's work on it: Plan → Work → PR → Review → Merge, where its run stands, and Start and Stop for the agent's
  * owner. Merges run as the owner, after their OK. */
 function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; canEdit: boolean; act: DocketAct }) {
+  const wide = useWide();
   const running = isRunning(card);
   const closed = isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog');
   const agent = card.assignee?.kind === 'agent' ? card.assignee.agent : '';
@@ -700,54 +781,69 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
       : `${card.assigneeName || agent} starts once its owner says so.`
     : 'No agent on it.';
   const tone = card.waitsOn === 'you' ? 'waits' : card.stage === 'failed' || card.waitsOn === 'stuck' ? 'failed' : 'now';
+  const notes = [card.note, haltLine(card), card.linear.synced === 'error' ? 'Not synced with Linear.' : ''].filter(Boolean);
+  const pr = card.pr;
+  const actions = [
+    canEdit && !agent && mine && (
+      <Button
+        key="assign"
+        variant="gray"
+        size="sm"
+        onClick={() => void act('edit-issue', { issue: card.id, assignee: { kind: 'agent', agent: mine } })}
+      >
+        <Icon name="bot" />
+        {`Assign to ${mine}`}
+      </Button>
+    ),
+    // a start it already asks for is answered in Needs you
+    canEdit && owns && !running && !closed && d.board.pipeline.on && card.ask?.kind !== 'start' && (
+      <Button key="start" variant="gray" size="sm" onClick={() => void act('start', { issue: card.id })}>
+        <Icon name="play" />
+        Start now
+      </Button>
+    ),
+    canEdit && owns && running && (
+      <Button key="stop" variant="gray" size="sm" onClick={() => void act('stop', { issue: card.id })}>
+        <Icon name="pause" />
+        Stop
+      </Button>
+    ),
+    // a desktop's pull request sits atop the rail
+    pr && !wide && (
+      <Button key="pr" variant="gray" size="sm" onClick={() => window.open(pr.url, '_blank', 'noopener')}>
+        <Icon name="branch" />
+        {`Open #${pr.number}`}
+      </Button>
+    ),
+  ].filter(Boolean);
   return (
-    <Group
-      header="Agent"
-      footer={
-        [card.note, haltLine(card), card.linear.synced === 'error' ? 'Not synced with Linear.' : '']
-          .filter(Boolean)
-          .join(' · ') || undefined
-      }
-    >
-      <Row title={<RunSteps names={STEPS} at={stepOf(card)} tone={tone} />} wrap />
-      <Row
-        icon={<GlyphTile icon="bot" tone={running ? 'info' : undefined} />}
-        title={card.stage ? <RunLine card={card} /> : idle}
-        detail={
-          !card.ask && card.halt?.state !== 'stuck' && !isHalting(card) && card.waitsOn ? (
-            <Waits card={card} />
-          ) : card.picked && card.stage ? (
-            card.picked
-          ) : undefined
-        }
-        wrap
-      />
-      {canEdit && !agent && mine && (
-        <Row
-          variant="action"
-          icon={<Icon name="bot" />}
-          title={`Assign to ${mine}`}
-          render={press(() => void act('edit-issue', { issue: card.id, assignee: { kind: 'agent', agent: mine } }))}
-        />
-      )}
-      {/* a start it already asks for is answered in Needs you */}
-      {canEdit && owns && !running && !closed && d.board.pipeline.on && card.ask?.kind !== 'start' && (
-        <Row
-          variant="action"
-          icon={<Icon name="play" />}
-          title="Start now"
-          render={press(() => void act('start', { issue: card.id }))}
-        />
-      )}
-      {canEdit && owns && running && (
-        <Row
-          variant="action"
-          icon={<Icon name="pause" />}
-          title="Stop"
-          render={press(() => void act('stop', { issue: card.id }))}
-        />
-      )}
-    </Group>
+    <AgentPanel label="The agent's run" actions={actions.length ? actions : undefined}>
+      <RunSteps names={STEPS} at={stepOf(card)} tone={tone} />
+      <Stack gap="tight">
+        <Inline gap="sm" wrap>
+          {/* a chat being stopped, or that would not stop, says so in its run line, not again here */}
+          {!card.ask && card.halt?.state !== 'stuck' && !isHalting(card) && card.waitsOn && <Waits card={card} />}
+          {card.stage ? (
+            <RunLine card={card} />
+          ) : (
+            <Text variant="subhead" tone="muted">
+              {idle}
+            </Text>
+          )}
+        </Inline>
+        {card.picked && card.stage && (
+          <Text variant="footnote" tone="muted">
+            {card.picked}
+          </Text>
+        )}
+        {pr && !wide && <Text variant="footnote" tone="muted">{`Pull request #${pr.number} · ${pr.repo}`}</Text>}
+        {notes.map((n) => (
+          <Text key={n} variant="footnote" tone={n === 'Not synced with Linear.' ? 'bad' : 'muted'}>
+            {n}
+          </Text>
+        ))}
+      </Stack>
+    </AgentPanel>
   );
 }
 
@@ -767,27 +863,44 @@ function SubIssues({
   act: DocketAct;
   onCreate: (preset: IssuePreset) => void;
 }) {
+  const wide = useWide();
   const kids = (whole?.children ?? []).map((id) => d.issues.find((c) => c.id === id)).filter((c): c is DocketCard => !!c);
   const done = kids.filter((k) => k.closed).length;
   const statusFor = openStatus(d, card);
   if (!canEdit && !kids.length) return null;
+  const details = () => {
+    onCreate({ parent: card.id, status: statusFor });
+  };
   return (
-    <Group header={kids.length ? `Sub-issues · ${done}/${kids.length}` : 'Sub-issues'}>
+    <IssueSection
+      title="Sub-issues"
+      count={kids.length}
+      done={done}
+      // a desktop types one in the line below; More… opens the whole form
+      action={
+        canEdit && wide ? (
+          <Button variant="plain" size="sm" onClick={details}>
+            More…
+          </Button>
+        ) : undefined
+      }
+    >
       {kids.length > 0 && (
-        <Row title={<Progress value={(100 * done) / kids.length} label={`${done} of ${kids.length} done`} />} />
+        <Group>
+          {kids.map((k) => (
+            <Row
+              key={k.id}
+              icon={<StatusMark status={d.statuses.find((s) => s.id === k.status)} />}
+              title={k.title}
+              detail={k.identifier}
+              chevron
+              render={page(`/docket/${k.identifier}`)}
+            />
+          ))}
+        </Group>
       )}
-      {kids.map((k) => (
-        <Row
-          key={k.id}
-          icon={<StatusMark status={d.statuses.find((s) => s.id === k.status)} />}
-          title={k.title}
-          detail={k.identifier}
-          chevron
-          render={page(`/docket/${k.identifier}`)}
-        />
-      ))}
-      {canEdit && (
-        <>
+      {canEdit &&
+        (wide ? (
           <FieldRow
             label="New sub-issue"
             placeholder="Add a sub-issue…"
@@ -800,17 +913,15 @@ function SubIssues({
               ))
             }
           />
-          <Row
-            variant="action"
-            icon={<Icon name="plus" />}
-            title="New sub-issue with details…"
-            render={press(() => {
-              onCreate({ parent: card.id, status: statusFor });
-            })}
-          />
-        </>
-      )}
-    </Group>
+        ) : (
+          <Inline>
+            <Button variant="plain" size="sm" onClick={details}>
+              <Icon name="plus" />
+              Add sub-issue
+            </Button>
+          </Inline>
+        ))}
+    </IssueSection>
   );
 }
 
@@ -833,48 +944,51 @@ function Relations({
   const relations = whole?.relations ?? [];
   if (!canEdit && !relations.length) return null;
   return (
-    <Group header="Relations">
-      {relations.map((r) => {
-        const c = r.issue ? d.issues.find((x) => x.id === r.issue) : undefined;
-        const remove = canEdit
-          ? [
-              {
-                label: 'Remove',
-                icon: 'close',
-                danger: true,
-                onSelect: () => void act('unrelate', { issue: card.id, relation: r.id }),
+    <IssueSection
+      title="Relations"
+      count={relations.length}
+      action={
+        canEdit ? (
+          <RowMenu
+            label="Add relation"
+            icon="plus"
+            text
+            actions={RELATION_KINDS.map((k) => ({
+              label: `${RELATION_LABEL[k]}…`,
+              onSelect: () => {
+                setRelation(k);
               },
-            ]
-          : [];
-        return (
-          <Row
-            key={r.id}
-            icon={c ? <StatusMark status={d.statuses.find((s) => s.id === c.status)} /> : <GlyphTile icon="link" />}
-            title={c?.title ?? r.title}
-            detail={`${RELATION_LABEL[r.type]} · ${r.identifier}${c ? '' : ` · ${r.state}`}`}
-            render={c ? page(`/docket/${c.identifier}`) : r.url ? link(r.url) : undefined}
-            accessory={remove.length ? <RowMenu label={`More for ${r.identifier}`} actions={remove} /> : undefined}
+            }))}
           />
-        );
-      })}
-      {canEdit && (
-        <Row
-          icon={<GlyphTile icon="plus" />}
-          title="Add a relation"
-          trailing={
-            <ChipMenu
-              label="Kind"
-              value={relation ?? ''}
-              options={[
-                { value: '', label: 'Pick a kind' },
-                ...RELATION_KINDS.map((k) => ({ value: k, label: `${RELATION_LABEL[k]}…` })),
-              ]}
-              onChange={(k) => {
-                setRelation(k === '' ? null : k);
-              }}
-            />
-          }
-        />
+        ) : undefined
+      }
+    >
+      {relations.length > 0 && (
+        <Group>
+          {relations.map((r) => {
+            const c = r.issue ? d.issues.find((x) => x.id === r.issue) : undefined;
+            const remove = canEdit
+              ? [
+                  {
+                    label: 'Remove',
+                    icon: 'close',
+                    danger: true,
+                    onSelect: () => void act('unrelate', { issue: card.id, relation: r.id }),
+                  },
+                ]
+              : [];
+            return (
+              <Row
+                key={r.id}
+                icon={c ? <StatusMark status={d.statuses.find((s) => s.id === c.status)} /> : <GlyphTile icon="link" />}
+                title={c?.title ?? r.title}
+                detail={`${RELATION_LABEL[r.type]} · ${r.identifier}${c ? '' : ` · ${r.state}`}`}
+                render={c ? page(`/docket/${c.identifier}`) : r.url ? link(r.url) : undefined}
+                accessory={remove.length ? <RowMenu label={`More for ${r.identifier}`} actions={remove} /> : undefined}
+              />
+            );
+          })}
+        </Group>
       )}
       {canEdit && (
         <IssuePick
@@ -892,7 +1006,7 @@ function Relations({
           }}
         />
       )}
-    </Group>
+    </IssueSection>
   );
 }
 
@@ -901,50 +1015,63 @@ function Links({
   card,
   whole,
   canEdit,
+  adding,
+  onAdded,
   act,
 }: {
   card: DocketCard;
   whole: DocketIssue | undefined;
   canEdit: boolean;
+  /** Add link… was picked in the bar's menu: a line takes the address. */
+  adding: boolean;
+  onAdded: () => void;
   act: DocketAct;
 }) {
   const links = whole?.links ?? [];
-  if (!canEdit && !links.length) return null;
+  if (!links.length && !(canEdit && adding)) return null;
   return (
-    <Group header="Links">
-      {links.map((l) => (
-        <Row
-          key={l.id}
-          icon={<GlyphTile icon={l.pr ? 'branch' : 'link'} />}
-          title={l.title || (l.pr ? `${l.pr.repo}#${l.pr.number}` : l.url)}
-          detail={l.pr?.state}
-          render={link(l.url)}
-          accessory={
-            canEdit ? (
-              <RowMenu
-                label={`More for ${l.title || l.url}`}
-                actions={[
-                  {
-                    label: 'Remove',
-                    icon: 'close',
-                    danger: true,
-                    onSelect: () => void act('remove-link', { issue: card.id, link: l.id }),
-                  },
-                ]}
-              />
-            ) : undefined
-          }
-        />
-      ))}
-      {canEdit && (
+    <IssueSection title="Links" count={links.length}>
+      {links.length > 0 && (
+        <Group>
+          {links.map((l) => (
+            <Row
+              key={l.id}
+              icon={<GlyphTile icon={l.pr ? 'branch' : 'link'} />}
+              title={l.title || (l.pr ? `${l.pr.repo}#${l.pr.number}` : l.url)}
+              detail={l.pr?.state}
+              render={link(l.url)}
+              accessory={
+                canEdit ? (
+                  <RowMenu
+                    label={`More for ${l.title || l.url}`}
+                    actions={[
+                      {
+                        label: 'Remove',
+                        icon: 'close',
+                        danger: true,
+                        onSelect: () => void act('remove-link', { issue: card.id, link: l.id }),
+                      },
+                    ]}
+                  />
+                ) : undefined
+              }
+            />
+          ))}
+        </Group>
+      )}
+      {canEdit && adding && (
         <FieldRow
           label="Add a link"
           placeholder="https://…"
           button="Add"
-          onSubmit={async (url) => !!(await act('add-link', { issue: card.id, url }))}
+          onSubmit={async (url) => {
+            const added = !!(await act('add-link', { issue: card.id, url }));
+            if (added) onAdded();
+            return added;
+          }}
         />
       )}
-    </Group>
+    </IssueSection>
   );
 }
 
@@ -974,10 +1101,12 @@ function timeline(whole: DocketIssue, d: DocketBoard): Entry[] {
   return out.toSorted((a, b) => a.at - b.at);
 }
 
-/** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. */
+/** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. When the refusal
+ * is an @mentioned agent that can't read the board, its toast gives the agent access in one tap and sends the comment
+ * again; `later` then clears the composer. */
 function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
   const issueRef = card.identifier;
-  const send = async (body: string, parent = '') => {
+  const send = async (body: string, parent = '', later?: () => void): Promise<boolean> => {
     const c: DocketComment = {
       id: crypto.randomUUID(),
       parent,
@@ -993,13 +1122,38 @@ function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
       resolved: 0,
       resolvedBy: '',
     };
-    const reply = await act(
-      'comment',
-      { issue: card.id, body: c.body, id: c.id, ...(parent ? { parent } : {}) },
-      { issue: { ref: issueRef, shown: (i) => ({ ...i, comments: [...i.comments, c] }) }, quiet: true },
-    );
-    if (reply?.message.startsWith('Asked')) say(reply.message);
-    return !!reply;
+    try {
+      const reply = await act(
+        'comment',
+        { issue: card.id, body: c.body, id: c.id, ...(parent ? { parent } : {}) },
+        { issue: { ref: issueRef, shown: (i) => ({ ...i, comments: [...i.comments, c] }) }, quiet: true, rethrow: true },
+      );
+      if (reply?.message.startsWith('Asked')) say(reply.message);
+      return !!reply;
+    } catch (e) {
+      const offer = e instanceof ApiError ? e.offer : undefined;
+      const why = e instanceof Error ? e.message : String(e);
+      say(
+        why,
+        offer
+          ? {
+              bad: true,
+              action: {
+                label: `Give ${offer.name} access`,
+                run: async () => {
+                  const granted = await act(
+                    'set-grant',
+                    { board: offer.board, agent: offer.agent, level: offer.level },
+                    { quiet: true },
+                  );
+                  if (granted && (await send(body, parent, later))) later?.();
+                },
+              },
+            }
+          : { bad: true },
+      );
+      return false;
+    }
   };
   const patch = (id: string, change: (c: DocketComment) => DocketComment) => ({
     ref: issueRef,
@@ -1025,25 +1179,43 @@ function Activity({
   onSubscribe?: () => unknown;
 }) {
   const comments = useComments(act, card, d);
+  const upload = useIssueUpload(d, card);
   const now = useNow(60_000);
+  const wide = useWide();
   const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
   const [draft, setDraft] = useState('');
+  const editor = useRef<EditorHandle>(null);
+  // a phone's composer, pinned at the foot, opens up while it has the focus
+  const [opened, setOpened] = useState(false);
+  const { pageFoot } = useShell();
+  useEffect(() => {
+    if (wide) return;
+    pageFoot(opened ? 'open' : 'shut');
+    return () => {
+      pageFoot('none');
+    };
+  }, [wide, opened, pageFoot]);
   const send = async () => {
     const body = draft;
-    if (!body.trim()) return;
+    if (!body.trim() || isUploading(body)) return;
     setDraft('');
-    if (!(await comments.send(body))) setDraft(body);
+    const sent = await comments.send(body, '', () => {
+      setDraft((kept) => (kept === body ? '' : kept));
+    });
+    if (!sent) setDraft(body);
   };
+  const canSend = !!draft.trim() && !isUploading(draft);
   return (
-    <Stack gap="tight" label="Activity">
-      <Inline justify="between">
-        <Text variant="section">Activity</Text>
-        {onSubscribe && (
+    <IssueSection
+      title="Activity"
+      action={
+        onSubscribe && (
           <Button variant="plain" size="sm" onClick={() => void onSubscribe()}>
             {subscribed ? 'Unsubscribe' : 'Subscribe'}
           </Button>
-        )}
-      </Inline>
+        )
+      }
+    >
       {entries.length > 0 && (
         <Thread label="History and comments">
           {entries.map((e) =>
@@ -1057,21 +1229,60 @@ function Activity({
           )}
         </Thread>
       )}
-      <Editor
-        d={d}
-        value={draft}
-        onChange={setDraft}
-        label="Comment"
-        placeholder="Leave a comment…"
-        hint="@ to mention someone"
-        onSubmit={send}
-        actions={
-          <Button variant="filled" size="sm" disabled={!draft.trim()} onClick={() => void send()}>
-            Comment
-          </Button>
-        }
-      />
-    </Stack>
+      {wide ? (
+        <Editor
+          d={d}
+          value={draft}
+          onChange={setDraft}
+          upload={upload}
+          label="Comment"
+          placeholder="Leave a comment…"
+          hint="@ to mention someone"
+          onSubmit={send}
+          actions={
+            <Button variant="filled" size="sm" disabled={!canSend} onClick={() => void send()}>
+              Comment
+            </Button>
+          }
+        />
+      ) : (
+        // a phone's composer waits on the foot of the page and rides the keyboard, its keys under it while written in
+        <PinnedComposer
+          label="Comment on the issue"
+          trailing={<SendButton label="Comment" disabled={!canSend} onClick={send} />}
+          tools={
+            opened && (
+              <FormatBar
+                keys={[...FORMAT_KEYS, ATTACH]}
+                onPress={(k) => {
+                  if (k === 'attach') editor.current?.attach();
+                  else editor.current?.format(k);
+                }}
+              />
+            )
+          }
+        >
+          <Editor
+            d={d}
+            value={draft}
+            onChange={setDraft}
+            upload={upload}
+            label="Comment"
+            placeholder="Leave a comment…"
+            size="line"
+            plain
+            handle={editor}
+            onSubmit={send}
+            onFocus={() => {
+              setOpened(true);
+            }}
+            onBlur={() => {
+              setOpened(false);
+            }}
+          />
+        </PinnedComposer>
+      )}
+    </IssueSection>
   );
 }
 
@@ -1119,15 +1330,20 @@ function CommentThread({
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
+  const upload = useIssueUpload(d, card);
   // a resolved thread folds to one line, as in Linear; a tap opens it
   const [opened, setOpened] = useState(false);
   const { root } = entry;
   const resolved = root.resolved > 0;
   const send = async () => {
     const body = draft;
-    if (!body.trim()) return;
+    if (!body.trim() || isUploading(body)) return;
     setDraft('');
-    if (!(await comments.send(body, root.id))) setDraft(body);
+    const sent = await comments.send(body, root.id, () => {
+      setDraft((kept) => (kept === body ? '' : kept));
+      setReplying(false);
+    });
+    if (!sent) setDraft(body);
     else setReplying(false);
   };
   const resolve = async (on: boolean) => {
@@ -1195,6 +1411,7 @@ function CommentThread({
             d={d}
             value={draft}
             onChange={setDraft}
+            upload={upload}
             label="Reply"
             placeholder="Reply…"
             focusOnMount
@@ -1213,7 +1430,7 @@ function CommentThread({
                 >
                   Cancel
                 </Button>
-                <Button variant="tinted" size="sm" disabled={!draft.trim()} onClick={() => void send()}>
+                <Button variant="tinted" size="sm" disabled={!draft.trim() || isUploading(draft)} onClick={() => void send()}>
                   Reply
                 </Button>
               </>
@@ -1278,6 +1495,7 @@ function OneComment({
   const { confirm } = useFeedback();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(c.body);
+  const upload = useIssueUpload(d, card);
   const a = c.author;
   const mine = a.kind === 'person' && a.email === d.me.email;
   const name = authorName(d, c);
@@ -1349,6 +1567,7 @@ function OneComment({
           d={d}
           value={value}
           onChange={setValue}
+          upload={upload}
           label="Edit the comment"
           focusOnMount
           onSubmit={save}
@@ -1373,7 +1592,7 @@ function OneComment({
           }
         />
       ) : (
-        <Markdown text={c.body} />
+        <Markdown text={c.body} board={d.board.id} />
       )}
       {!c.deleted && !editing && (
         <ThreadFoot>

@@ -490,10 +490,10 @@ describe('a call the agent never took', () => {
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     const call = w.jobs.calls('startRun')[0];
     if (!call) throw new Error('no start');
-    await unreached(w.ctx, call, 'omar is not reachable');
+    await unreached(w.ctx, call, 'omar isn’t reachable right now');
     expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({
       stage: 'failed',
-      detail: 'omar did not take it: omar is not reachable',
+      detail: 'Couldn’t start: omar isn’t reachable right now',
     });
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).waitsOn).toBe('stuck');
     retrying(w.ctx, call);
@@ -510,10 +510,10 @@ describe('a call the agent never took', () => {
     await stop(w.ctx, person(OMAR), get(w.ctx, issue.id));
     const call = w.jobs.calls('stopRun')[0];
     if (!call) throw new Error('no stop');
-    await unreached(w.ctx, call, 'omar is not reachable');
+    await unreached(w.ctx, call, 'omar isn’t reachable right now');
     const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
     expect([shown().halt, shown().waitsOn]).toEqual([
-      { state: 'stuck', why: 'the stop did not reach omar: omar is not reachable' },
+      { state: 'stuck', why: 'the stop did not reach omar: omar isn’t reachable right now' },
       'stuck',
     ]);
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'halt', from: 'requesting', to: 'stuck' });
@@ -533,9 +533,9 @@ describe('a call the agent never took', () => {
     const sent = w.jobs.calls('decide').at(-1);
     if (!sent) throw new Error('no decide');
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask).toBeNull();
-    await unreached(w.ctx, sent, 'omar is not reachable');
+    await unreached(w.ctx, sent, 'omar isn’t reachable right now');
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({
-      ask: { kind: 'plan', text: 'Your answer did not reach omar (omar is not reachable): answer again.' },
+      ask: { kind: 'plan', text: 'Your answer didn’t get through (omar isn’t reachable right now): answer again.' },
       waitsOn: 'you',
     });
     retrying(w.ctx, sent);
