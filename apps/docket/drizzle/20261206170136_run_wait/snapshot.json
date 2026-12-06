@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d5ccb5c7-ae3f-43d7-82a9-634484e5609a",
-  "prevIds": ["e35d46e2-9ae0-4ef5-9711-35a3709f50dd"],
+  "id": "9c466737-da25-4ab4-8e8c-c5646e131833",
+  "prevIds": ["bb20805a-ab08-42cb-bf5b-f964c755a464"],
   "ddl": [
     {
       "name": "agents",

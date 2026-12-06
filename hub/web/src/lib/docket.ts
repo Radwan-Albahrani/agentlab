@@ -108,7 +108,7 @@ const agentWord = (c: Pick<DocketCard, 'assignee' | 'assigneeName'>) =>
   (c.assignee?.kind === 'agent' ? c.assigneeName || c.assignee.agent : '') || 'its agent';
 
 /** A queued run nothing holds any more, in words: its agent never took it up. */
-export const QUEUED_STUCK = 'Hasn’t started · nothing is holding it';
+export const QUEUED_STUCK = 'Hasn’t started · try again';
 
 /** Why a queued run, or a start waiting for a slot, has not started, with a time when there is one; '' when nothing
  * names why. `now` in seconds. */
@@ -116,10 +116,8 @@ export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName
   const w = c.wait;
   if (!w) return '';
   if (w.why === 'usage') {
-    if (!w.until) return 'Waiting for the usage limit';
-    return sec(w.until) > now
-      ? `Waiting for the usage limit · starts ${upcoming(sec(w.until), now)}`
-      : 'Starting · the usage limit reset';
+    if (!w.until) return 'Waiting for usage · starts when it resets';
+    return sec(w.until) > now ? `Waiting for usage · starts ${upcoming(sec(w.until), now)}` : 'Starting · usage reset';
   }
   if (w.why === 'slot') return `Waiting for a free slot · ${w.ahead ? `${plural(w.ahead, 'run')} ahead` : 'next in line'}`;
   return `Waiting for ${agentWord(c)} to come back online`;

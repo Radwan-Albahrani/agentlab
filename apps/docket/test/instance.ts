@@ -477,7 +477,13 @@ app.post('/test/queue', async (req) => {
   if (!found.run) await act(ADMIN, 'start', { issue: found.id });
   found = findIssue(ctx, b.issue);
   const runId = found?.run ?? '';
-  await report(ctx, 'admin', { runId, stage: 'queued', detail: 'attempt 1', at: Date.now(), ...(b.wait ? { wait: b.wait } : {}) });
+  await report(ctx, 'admin', {
+    runId,
+    stage: 'queued',
+    detail: 'attempt 1',
+    at: Date.now(),
+    ...(b.wait ? { wait: b.wait } : {}),
+  });
   ctx.db
     .update(runs)
     .set({ updated: Date.now() - (b.ago ?? 0) })

@@ -785,7 +785,13 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     : 'No agent on it.';
   const tone = card.waitsOn === 'you' ? 'waits' : card.stage === 'failed' || card.waitsOn === 'stuck' ? 'failed' : 'now';
   const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
-  const notes = [runNote(card), haltLine(card), card.linear.synced === 'error' ? 'Not synced with Linear.' : ''].filter(Boolean);
+  // the run's line above already says what a queued run waits for
+  const said = card.stage === 'queued' && card.wait !== null && card.waitsOn !== 'stuck';
+  const notes = [
+    said ? '' : runNote(card),
+    haltLine(card),
+    card.linear.synced === 'error' ? 'Not synced with Linear.' : '',
+  ].filter(Boolean);
   const pr = card.pr;
   const actions = [
     canEdit && !agent && mine && (

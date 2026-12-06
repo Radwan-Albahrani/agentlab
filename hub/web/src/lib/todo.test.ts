@@ -94,7 +94,7 @@ describe('the To do ring and line', () => {
     const queued = card({ assignee: myAgent, assigneeName: 'Mine', stage: 'queued', note: 'attempt 1' });
     const soon = NOW + 2 * 3600;
     const usage = todoLine({ ...queued, wait: { why: 'usage', until: soon * 1000, ahead: 0 } }, S.working, NOW);
-    expect(usage).toMatchObject({ ring: 'started', rest: `Waiting for the usage limit · starts ${timeOfDay(soon)}` });
+    expect(usage).toMatchObject({ ring: 'started', rest: `Waiting for usage · starts ${timeOfDay(soon)}` });
     const slot = todoLine({ ...queued, wait: { why: 'slot', until: 0, ahead: 2 } }, S.working, NOW);
     expect(slot).toMatchObject({ ring: 'started', rest: 'Waiting for a free slot · 2 runs ahead' });
     const away = todoLine({ ...queued, wait: { why: 'agent', until: 0, ahead: 0 } }, S.working, NOW);

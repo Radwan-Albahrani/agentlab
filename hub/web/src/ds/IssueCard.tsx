@@ -13,6 +13,7 @@ import {
   PRIORITY_LABEL,
   runLabel,
   sec,
+  waitLine,
   stageTone,
   WAITS_LABEL,
   ymd,
@@ -174,6 +175,8 @@ const styles = stylex.create({
   statusText: { whiteSpace: 'normal' },
   statusIcon: { flexShrink: 0 },
   statusWraps: { flexWrap: 'wrap' },
+  // a line that may wrap keeps its icon by the first line
+  statusFirstLine: { alignItems: 'baseline' },
   you: { color: colors.warn, fontWeight: 600 },
   stuck: { color: colors.bad, fontWeight: 600 },
   someone: { color: colors.muted },
@@ -332,11 +335,21 @@ export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn'> }) {
 /** Where its run stands: "Planning · 2 min", "Stopping…", "Still running in T3 — couldn't stop it", or nothing before
  * a run. */
 export function RunLine({ card }: { card: DocketCard }) {
+  // a queued run that waits on something says what, in place of how long it has been queued
+  const waits = (now: number) => (card.stage === 'queued' && card.waitsOn !== 'stuck' ? waitLine(card, now) : '');
   const since = (now: number) => (isRunning(card) ? ago(sec(card.updated), now) : '');
-  const now = useNowFor(since);
+  const now = useNowFor((n) => waits(n) || since(n));
   if (!card.stage) return null;
   const tone = stageTone(card);
   const unstopped = card.halt?.state === 'stuck';
+  const waiting = waits(now);
+  if (waiting)
+    return (
+      <span {...stylex.props(styles.status, styles.idle, styles.statusFirstLine)}>
+        <Icon name="clock" size={13} />
+        <span {...stylex.props(styles.statusText)}>{waiting}</span>
+      </span>
+    );
   return (
     <span {...stylex.props(styles.status, styles[tone])}>
       {isRunning(card) && card.waitsOn !== 'you' ? <Icon name="bot" size={13} /> : null}

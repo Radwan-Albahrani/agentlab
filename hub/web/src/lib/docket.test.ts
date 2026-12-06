@@ -47,7 +47,7 @@ import {
   stepFocus,
   stepOf,
 } from './docket';
-import { timeOfDay } from './format';
+import { clock } from './format';
 
 const ME = { email: 'casey@example.com', agents: ['admin'] };
 const casey = { kind: 'person' as const, email: ME.email };
@@ -456,12 +456,14 @@ describe('a queued run, in words', () => {
   const NOW = new Date(2026, 11, 7, 12, 0).getTime() / 1000;
   const queued = card({ assignee: { kind: 'agent', agent: 'netzero' }, stage: 'queued', note: 'attempt 1' });
 
-  it('says the usage limit with when it starts, and that it is starting once that passed', () => {
+  it('says it waits for usage with when it starts, and that it is starting once that passed', () => {
     const at = (s: number) => ({ ...queued, wait: { why: 'usage' as const, until: s * 1000, ahead: 0 } });
     const tomorrow = new Date(2026, 11, 8, 18, 0).getTime() / 1000;
-    expect(runNote(at(tomorrow), NOW)).toBe(`Waiting for the usage limit · starts tomorrow ${timeOfDay(tomorrow)}`);
-    expect(runNote({ ...queued, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe('Waiting for the usage limit');
-    expect(runNote(at(NOW - 60), NOW)).toBe('Starting · the usage limit reset');
+    expect(runNote(at(tomorrow), NOW)).toBe(`Waiting for usage · starts ${clock(tomorrow)}`);
+    expect(runNote({ ...queued, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe(
+      'Waiting for usage · starts when it resets',
+    );
+    expect(runNote(at(NOW - 60), NOW)).toBe('Starting · usage reset');
   });
 
   it('says a free slot with how many are ahead, and the agent coming back online', () => {
@@ -471,8 +473,8 @@ describe('a queued run, in words', () => {
     );
   });
 
-  it('says nothing holds one that is stuck, and who starts one just queued', () => {
-    expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · nothing is holding it');
+  it('says to try again one that is stuck, and who starts one just queued', () => {
+    expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · try again');
     expect(runNote(queued, NOW)).toBe('Queued · waiting for netzero to start it');
   });
 
