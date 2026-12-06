@@ -145,7 +145,14 @@ test('the host agent: a card of its own above the people’s agents, never count
   await expect(host.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
   // the people's agents below it, counted without it
   await expect(main.getByText('3 of 3 agents online')).toBeVisible();
-  await expect(group(page, 'Agents').getByRole('link', { name: /^sara/ })).toBeVisible();
+  const agents = main.getByRole('region', { name: 'Agents' });
+  await expect(agents.getByRole('link', { name: /^sara/ })).toBeVisible();
+  // each card with its companions joined under it, and the fleet's counts above
+  await expect(agents.getByRole('list', { name: 'sara’s companions' }).getByRole('link', { name: /Helper/ })).toHaveAttribute(
+    'href',
+    '/companions/helper',
+  );
+  await expect(main.getByRole('list', { name: 'At a glance' })).toContainText('Agents online');
   await expect(main.getByRole('list', { name: 'Host' })).toHaveCount(0);
   if (shots) await page.screenshot({ path: shotName(info, '/agents_host'), fullPage: true });
   await host.getByRole('link', { name: /^Host agent/ }).click();

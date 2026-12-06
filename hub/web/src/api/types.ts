@@ -135,6 +135,7 @@ export interface NowAgent {
   recovered: number; // of the failed, those that finished a run since
   limited: number; // paused by a usage limit; the resumer continues them once it resets
   resumesAt: number | null; // the soonest of their resets, when one says
+  lastAt?: number | null; // when a chat last started or finished a run (epoch s); absent from older hubs
 }
 
 export interface NowBoard {
