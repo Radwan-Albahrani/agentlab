@@ -244,17 +244,19 @@ export async function waitForAgents(
   };
 }
 
-// What the next release would take from the accepted dependency upgrades, onto the checkout's HEAD as it is (no
-// fetch): read only, for `agentctl update --dry-run`.
-export function preview(cfg: Cluster): { deps: string[]; guard: string[] } {
+// What the next release would change of this install's dependency versions, onto the checkout's HEAD as it is (no
+// fetch): read only, for `agentctl update --dry-run`. `before`: the release the install runs now.
+export function preview(
+  cfg: Cluster,
+  before: string = join(safe.releases.dir, 'current'),
+): { deps: string[]; guard: string[] } {
   const dir = join(deps.dir(cfg), 'overlay');
-  const got = overlay.read(dir);
   const show = (rel: string): string | undefined => {
     const p = Bun.spawnSync(['git', '-C', CHECKOUT, 'show', `HEAD:${rel}`], { stdout: 'pipe', stderr: 'ignore' });
     return p.success ? p.stdout.toString() : undefined;
   };
-  let lines = got ? overlay.plan(got, show, dir) : ['deps: no accepted upgrades'];
-  if (!lines.length) lines = ['deps: the accepted upgrades change nothing'];
+  let lines = overlay.plan(show, dir, isFile(join(before, 'versions.json')) ? overlay.reader(before) : null).lines;
+  if (!lines.length) lines = ["deps: none change: this install's versions stay as they are"];
   say(`  dry run: the release for ${head()} would take (nothing pulled, built or deployed)`);
   for (const l of lines) say(`  ${l}`);
   const guard = guardPreview();

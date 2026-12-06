@@ -55,7 +55,11 @@ afterEach(() => {
   done();
 });
 
-const versions = (): typeof PINS => JSON.parse(readFileSync(join(release, 'versions.json'), 'utf8')) as typeof PINS;
+interface Versions {
+  images: Record<string, string>;
+  builds: Record<string, string>;
+}
+const versions = (): Versions => JSON.parse(readFileSync(join(release, 'versions.json'), 'utf8')) as Versions;
 
 test('applied when made against the release bun.lock: the listed pins merged, one line each', () => {
   accepted({ images: { traefik: 'traefik:v3.8.0' }, builds: { git: '2.56.1' }, bun: '1.4.6' });
@@ -161,16 +165,80 @@ test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take
   const snapshot = (): string[] => readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort();
   accepted({ images: { traefik: 'traefik:v9.9.9' }, builds: { git: '9.9.9' } }, overlay.lockHash(head('bun.lock')));
   const before = snapshot();
-  expect(update.preview(cfg).deps).toEqual([
+  expect(update.preview(cfg, join(dir, 'no-release')).deps).toEqual([
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
     `deps: git ${pins.builds.git} -> 9.9.9`,
   ]);
   expect(snapshot()).toEqual(before);
 
   accepted({ npm: { zod: '9.9.9' }, images: { traefik: 'traefik:v9.9.9' } }, overlay.lockHash('an older lock'));
-  expect(update.preview(cfg).deps).toEqual([
+  expect(update.preview(cfg, join(dir, 'no-release')).deps).toEqual([
     overlay.stale({ zod: '9.9.9' }),
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
   ]);
   expect(snapshot()).toEqual(before);
+});
+
+// This install's own pins (state/deps/pins.json): a pull brings code, never other versions.
+const pinsFile = (): string => join(dir, 'state', 'deps', overlay.PINS);
+const NEWER = {
+  images: { ...PINS.images, traefik: 'traefik:v3.8.0', bark: 'finab/bark-server:v2.4.0' },
+  builds: { ...PINS.builds, git: '2.56.1' },
+};
+
+test("a commit with newer pins changes none of the install's: the release keeps them and says nothing", () => {
+  write(dir, 'state/deps/pins.json', JSON.stringify({ ...PINS, bun: '1.4.5' }));
+  tree(release, NEWER, '4.6.7', LOCK);
+  expect(overlay.apply(release, over, { record: true })).toEqual([]);
+  expect(versions()).toEqual(PINS);
+  // the commit's own files are kept for the deps job, which accepts all the install differs from them by
+  expect(JSON.parse(readFileSync(join(release, overlay.BASE, 'versions.json'), 'utf8'))).toEqual(NEWER);
+});
+
+test('the first build seeds the pins from the release the install runs now, and keeps them', () => {
+  const before = join(dir, 'before');
+  tree(before, PINS, '4.6.7', LOCK);
+  tree(release, NEWER, '4.6.7', LOCK);
+  expect(overlay.apply(release, over, { record: true, before })).toEqual([]);
+  expect(versions()).toEqual(PINS);
+  expect(overlay.readPins(pinsFile())).toEqual({ ...PINS, bun: '1.4.5' });
+  // the next commit, with no release to compare with: still the install's
+  tree(release, NEWER, '4.6.7', LOCK);
+  overlay.apply(release, over, { record: true });
+  expect(versions()).toEqual(PINS);
+});
+
+test('the accepted upgrades go over the install’s pins; the lines compare with what it ran, so a re-applied overlay is quiet', () => {
+  write(dir, 'state/deps/pins.json', JSON.stringify({ ...PINS, bun: '1.4.5' }));
+  accepted({ images: { traefik: 'traefik:v3.8.0' } });
+  const before = join(dir, 'before');
+  tree(before, PINS, '4.6.7', LOCK);
+  expect(overlay.apply(release, over, { record: true, before })).toEqual(['deps: traefik v3.3.4 -> v3.8.0']);
+  expect(versions().images.traefik).toBe('traefik:v3.8.0');
+  // the next pull: that release is what runs now, so nothing changes and nothing is printed
+  tree(before, versions(), '4.6.7', LOCK);
+  tree(release, PINS, '4.6.7', LOCK);
+  expect(overlay.apply(release, over, { record: true, before })).toEqual([]);
+  expect(versions().images.traefik).toBe('traefik:v3.8.0');
+});
+
+test('a pin the commit adds starts at its version, one it drops goes, and Bun never falls below the commit’s', () => {
+  write(dir, 'state/deps/pins.json', JSON.stringify({ ...PINS, bun: '1.4.4' }));
+  const added = { images: { ...PINS.images, gowa: 'gowa:v1.0.0' }, builds: { git: '2.50.1' } };
+  tree(release, added, '4.6.7', LOCK);
+  expect(overlay.apply(release, over, { record: true })).toEqual([
+    'deps: gowa (new) -> v1.0.0',
+    'deps: bun 1.4.4 -> 1.4.5',
+  ]);
+  expect(versions()).toEqual(added);
+  expect(readFileSync(join(release, '.bun-version'), 'utf8')).toBe('1.4.5\n');
+  expect(overlay.readPins(pinsFile())).toEqual({ ...added, bun: '1.4.5' });
+});
+
+test('the deps job’s trial base takes the install’s pins but never records them', () => {
+  write(dir, 'state/deps/pins.json', JSON.stringify({ ...PINS, bun: '1.4.5' }));
+  tree(release, { ...NEWER, images: { ...NEWER.images, gowa: 'gowa:v1.0.0' } }, '4.6.7', LOCK);
+  overlay.apply(release, over);
+  expect(versions()).toEqual({ ...PINS, images: { ...PINS.images, gowa: 'gowa:v1.0.0' } });
+  expect(overlay.readPins(pinsFile())).toEqual({ ...PINS, bun: '1.4.5' });
 });
