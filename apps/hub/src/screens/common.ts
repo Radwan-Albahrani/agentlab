@@ -96,9 +96,19 @@ export function docketNeeds(v: View): Promise<DocketNeeds | null> {
   return v.docket.needs(v.identity);
 }
 
-// The PR watches of the viewer's own agents (the host agent runs none); an agent that doesn't answer has none here.
+// The viewer's own agents that run PR watches (the host agent runs none).
+const watchingAgents = (v: View) => shownProfiles(v).filter((p) => mine(v.ctx, p) && !isHostAgent(v.ctx.cluster, p));
+
+// How many asks each own agent's PR watches have waiting: its kept count, for the menu's Needs you number.
+export async function ownWatchAsks(v: View): Promise<Map<string, number>> {
+  const own = watchingAgents(v);
+  const counts = await Promise.all(own.map((p) => v.hub.agents.watchAsks(p)));
+  return new Map(own.map((p, i) => [p, counts[i] ?? 0]));
+}
+
+// The PR watches of the viewer's own agents; an agent that doesn't answer has none here.
 export async function ownWatches(v: View): Promise<Map<string, WatchView[]>> {
-  const own = shownProfiles(v).filter((p) => mine(v.ctx, p) && !isHostAgent(v.ctx.cluster, p));
+  const own = watchingAgents(v);
   const read = async (p: string): Promise<[string, WatchView[]]> => {
     try {
       return [p, (await v.hub.agents.watches(p)).watches];

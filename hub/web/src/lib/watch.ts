@@ -134,6 +134,7 @@ export const FIX_STATE: Record<FixState, Pill> = {
   reviewed: { label: 'Fix reviewed', tone: 'info', icon: 'branch' },
   waiting_owner: { label: 'Fix ready', tone: 'warn', icon: 'branch' },
   merging: { label: 'Merging', tone: 'info', live: true, icon: 'branch' },
+  merge_running: { label: 'Merging', tone: 'info', live: true, icon: 'branch' },
   merged: { label: 'Fix merged', tone: 'ok', icon: 'check' },
   dismissed: { label: 'Not this PR', tone: 'idle', icon: 'info' },
   declined: { label: 'Left unmerged', tone: 'idle', icon: 'close' },
@@ -184,8 +185,10 @@ interface Stage {
   time: string;
   note?: string;
   noteTone?: 'bad' | 'warn';
-  state: 'done' | 'now' | 'next' | 'bad';
+  state: 'done' | 'now' | 'next' | 'warn' | 'bad';
 }
+
+const VERDICT_STAGE: Record<Verdict, Stage['state']> = { verified: 'done', partly: 'warn', failed: 'bad' };
 
 const REVIEW: Record<Watch['pr']['review'], string> = {
   '': '',
@@ -239,7 +242,7 @@ export function stagesOf(w: Watch, now = Date.now() / 1000): Stage[] {
     {
       label: ending?.label ?? (broke ? 'New issues' : 'Verdict'),
       time: ending && w.endsAt ? at(Math.min(w.endsAt, now)) : '',
-      state: ending ? (w.verdict === 'verified' ? 'done' : 'bad') : broke ? 'bad' : 'next',
+      state: ending && w.verdict ? VERDICT_STAGE[w.verdict] : broke ? 'bad' : 'next',
     },
   ];
 }
@@ -282,9 +285,12 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
 /** Over: done, stopped or ended (the list's second group). */
 export const watchOver = (w: Pick<Watch, 'state'>) => OVER.has(w.state);
 
-/** How many wait on the owner: a need, or a fix ready to merge. */
+/** How many asks wait on the owner: one per watch held for a need, one per fix ready to merge (as Needs you counts). */
 export const watchesWaiting = (watches: Watch[]) =>
-  watches.filter((w) => w.state === 'needs_you' || w.hits.some((h) => h.fix?.state === 'waiting_owner')).length;
+  watches.reduce(
+    (n, w) => n + (w.state === 'needs_you' && w.need ? 1 : 0) + w.hits.filter((h) => h.fix?.state === 'waiting_owner').length,
+    0,
+  );
 
 /** The agent page's row detail: how many are live and how many wait on the owner. */
 export function watchesLine(watches: Watch[]): string {

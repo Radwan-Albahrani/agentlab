@@ -486,6 +486,12 @@ export class Upstream {
     serve(app, watchOwner.list, () =>
       Promise.resolve({ watches: this.watches[agent] ?? [], connectors: ['errors', 'logs'] }),
     );
+    serve(app, watchOwner.needs, () => {
+      const list = this.watches[agent] ?? [];
+      const needs = list.filter((w) => w.state === 'needs_you' && w.need).length;
+      const fixes = list.flatMap((w) => w.hits).filter((h) => h.fix?.state === 'waiting_owner').length;
+      return Promise.resolve({ asks: needs + fixes });
+    });
     serve(app, watchOwner.start, (input) => {
       did(watchOwner.start.path, input);
       if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|^[\w.-]+\/[\w.-]+#\d+$/.test(input.pr))

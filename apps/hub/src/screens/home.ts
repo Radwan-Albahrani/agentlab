@@ -37,6 +37,7 @@ import {
   docketNeeds,
   failedJobs,
   myDisk,
+  ownWatchAsks,
   ownWatches,
   shownCompanions,
   shownProfiles,
@@ -62,7 +63,11 @@ export async function nav(v: View): Promise<Json> {
   const items = snapshot.containers.items;
   const profiles = shownProfiles(v);
   const comps = shownCompanions(v);
-  const [sums, docket, watches] = await Promise.all([v.hub.agents.summaries(profiles), docketNeeds(v), ownWatches(v)]);
+  const [sums, docket, watchAsks] = await Promise.all([
+    v.hub.agents.summaries(profiles),
+    docketNeeds(v),
+    ownWatchAsks(v),
+  ]);
   const states = agentStates(snapshot, sums);
   const agents = profiles.map((p) => {
     const host = isHostAgent(v.ctx.cluster, p);
@@ -100,7 +105,7 @@ export async function nav(v: View): Promise<Json> {
     if (color) colors[p] = color;
   }
   return {
-    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watches),
+    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks),
     agents,
     colors,
     allAgents: shown(v.ctx, 'page.agents'),

@@ -1780,7 +1780,17 @@ export type ClaimState = 'proposed' | 'watching' | 'confirmed' | 'not_confirmed'
 export type Verdict = 'verified' | 'partly' | 'failed';
 export type SigninState = 'not_connected' | 'ok' | 'refreshing' | 'expired' | 'needs_signin';
 export type FixState =
-  'triage' | 'drafting' | 'pr_open' | 'reviewed' | 'waiting_owner' | 'merging' | 'merged' | 'dismissed' | 'declined' | 'failed';
+  | 'triage'
+  | 'drafting'
+  | 'pr_open'
+  | 'reviewed'
+  | 'waiting_owner'
+  | 'merging'
+  | 'merge_running'
+  | 'merged'
+  | 'dismissed'
+  | 'declined'
+  | 'failed';
 
 export interface WatchPoint {
   to: number; // epoch: the tick's window end

@@ -616,14 +616,14 @@ export function companionItems(ctx: Ctx, comps: Companion[]): NeedItem[] {
 
 // The one "needs you" number (menu, phone title, Overview headline): companion tasks and requests waiting on the owner,
 // T3 chats asking them, companions down, disks filling, Docket issues waiting on them and their PR watches' asks: the
-// counted items `needs` lists, from the cheap sources only.
+// counted items `needs` lists, from the cheap sources only (each own agent's watch asks are its kept count).
 export function count(
   ctx: Ctx,
   comps: Companion[],
   chats: Asking,
   usage: Usage | null,
   docket: DocketNeeds | null,
-  watches: Map<string, WatchView[]>,
+  watchAsks: Map<string, number>,
 ): number {
   const asks = comps.reduce((a, c) => a + waiting(ctx, c), 0) + [...chats.values()].reduce((a, [n]) => a + n, 0);
   const downs = comps.filter(down).length;
@@ -631,6 +631,6 @@ export function count(
     ctx.cluster.storage.mode === 'shared' ? [[usage?.pool, 'storage.manage']] : [];
   for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
-  const watchAsks = [...watchNeeds(watches)].filter(([about]) => shown(ctx, about)).length;
-  return asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0) + watchAsks;
+  const watching = [...watchAsks].reduce((a, [agent, n]) => a + (shown(ctx, `own.${agent}`) ? n : 0), 0);
+  return asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0) + watching;
 }

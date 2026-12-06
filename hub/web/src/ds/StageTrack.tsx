@@ -1,11 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
 import { colors, space, text } from 'liquid-glass-ui-sdk/tokens.stylex';
 
-// A journey's stages in a line, one row of a Group: each a dot on a track (done filled, the current one ringed, a
-// failed one in the bad colour), its name under it, the time it was reached and a short word under that. Names wrap
-// on a narrow phone rather than shrink.
+// A journey's stages in a line, one row of a Group: each a dot on a track (done filled, the current one ringed, one
+// that only partly went well in the warning colour, a failed one in the bad colour), its name under it, the time it was
+// reached and a short word under that. Names wrap on a narrow phone rather than shrink.
 
-type StageState = 'done' | 'now' | 'next' | 'bad';
+type StageState = 'done' | 'now' | 'next' | 'warn' | 'bad';
 
 interface Stage {
   label: string;
@@ -15,7 +15,13 @@ interface Stage {
   state: StageState;
 }
 
-const SAY: Record<StageState, string> = { done: 'done', now: 'now', next: 'not yet', bad: 'went wrong' };
+const SAY: Record<StageState, string> = {
+  done: 'done',
+  now: 'now',
+  next: 'not yet',
+  warn: 'partly',
+  bad: 'went wrong',
+};
 
 const DOT = 12;
 
@@ -81,6 +87,7 @@ const styles = stylex.create({
   },
   done: { borderColor: colors.ok, backgroundColor: colors.ok },
   now: { borderColor: colors.accent, boxShadow: `inset 0 0 0 2px ${colors.panel}, inset 0 0 0 6px ${colors.accent}` },
+  warn: { borderColor: colors.warn, backgroundColor: colors.warn },
   bad: { borderColor: colors.bad, backgroundColor: colors.bad },
   label: {
     color: colors.fg,

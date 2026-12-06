@@ -216,12 +216,27 @@ describe('a watch in words', () => {
     expect(hitCounts({ value: 41, usual: 2, minutes: 15, isNew: false })).toBe('41 in 15 min · usually 2');
     expect(hitCounts({ value: 3, usual: 0.2, minutes: 5, isNew: false })).toBe('3 in 5 min · usually under 1');
     expect(hitCounts({ value: 12, usual: 0, minutes: 15, isNew: true })).toBe('12 in 15 min · none before release');
-    const all = [watch('watching'), watch('needs_you'), watch('done')];
+    const need = { kind: 'confirm' as const, server: '', detail: '' };
+    const all = [watch('watching'), watch('needs_you', { need }), watch('done')];
     expect([watchesWaiting(all), watchesLine(all), watchesLine([]), watchesLine([watch('done')])]).toEqual([
       1,
       '2 running · 1 needs you',
       'None yet',
       'None running',
+    ]);
+    // a watch held on a need with a fix waiting too is two asks, as Needs you lists them
+    const fix = { state: 'waiting_owner' as const, summary: '', pr: null, review: '' as const, reviewUrl: '', why: '' };
+    const both = watch('needs_you', { need, hits: [hit({ fix })] });
+    expect([watchesWaiting([both]), watchesLine([both])]).toEqual([2, '1 running · 2 need you']);
+  });
+
+  it('draws a partly verified watch in the warning colour, apart from one that didn’t work', () => {
+    const pr = { openedAt: NOW - 9000, mergedAt: NOW - 7200, review: 'approved' as const, checks: 'passing' as const };
+    const ended = (verdict: 'partly' | 'failed') =>
+      stagesOf(watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict }), NOW)[4];
+    expect([ended('partly'), ended('failed')].map((s) => [s?.label, s?.state])).toEqual([
+      ['Partly verified', 'warn'],
+      ['Didn’t work', 'bad'],
     ]);
   });
 });
