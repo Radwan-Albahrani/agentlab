@@ -15,8 +15,8 @@ import { jobs, type JobView } from '@agentlab/contracts/jobs';
 import { Refusal } from '../store/files.ts';
 
 export const SNAPSHOT_MS = 1500;
-export const NO_WATCHER = 'The host watcher (agentlab-watch) is not running, so nothing can change right now.';
-export const NO_HOST = 'The host is not answering right now.';
+export const NO_WATCHER = 'This machine’s watcher (agentlab-watch) is not running, so nothing can change right now.';
+export const NO_HOST = 'This machine is not answering right now.';
 
 type HostCalls = typeof host & typeof jobs;
 

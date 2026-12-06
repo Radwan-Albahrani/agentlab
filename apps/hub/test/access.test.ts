@@ -184,6 +184,28 @@ describe('the host agent', () => {
     expect(page.up).toBe(false);
     expect(page.agent).toEqual({ name: 'host', online: false, host: true, state: 'offline' });
   });
+
+  test('is left out of the agents tile and shown on its own, up or down', async () => {
+    editCluster(t, (conf) => {
+      conf['host_agent'] = { id: 'host', owner: 'admin@example.com', upstream: 'http://10.207.0.1', publish: {} };
+    });
+    // summaries are cached a while, so it is down from the start
+    t.up.down.add('host');
+    const v = viewAs(t, 'admin@example.com');
+    const { tiles } = (await overview(v)) as {
+      tiles: { agents: { online: number; total: number; off: { name: string }[] }; host?: { state: string } };
+    };
+    expect(tiles.host).toEqual({ state: 'offline' });
+    const people = ((await nav(v)) as { agents: { host?: boolean; state: string }[] }).agents.filter((a) => !a.host);
+    expect([tiles.agents.online, tiles.agents.total]).toEqual([
+      people.filter((a) => a.state === 'online').length,
+      people.length,
+    ]);
+    expect(tiles.agents.off.map((a) => a.name)).not.toContain('host');
+    // a person who isn't an admin never hears of it
+    const hers = ((await overview(viewAs(t, 'sara@example.com'))) as { tiles?: object }).tiles ?? {};
+    expect('host' in hers).toBe(false);
+  });
 });
 
 describe('the short address', () => {

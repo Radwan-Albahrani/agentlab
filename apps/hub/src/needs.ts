@@ -251,7 +251,7 @@ function* storage(ctx: Ctx, usage: Usage | null): Generator<Need> {
 function* watcher(snapshot: Snapshot): Generator<Need> {
   if (!watcherAlive(snapshot)) {
     const why = 'Storage numbers, secret changes and restarts wait for it (systemd agentlab-watch).';
-    yield item('page.services', 'bad', 'clock', 'The host watcher is not running', why);
+    yield item('page.services', 'bad', 'clock', 'This machine’s watcher is not running', why);
   }
 }
 

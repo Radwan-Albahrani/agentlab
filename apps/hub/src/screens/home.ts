@@ -128,14 +128,18 @@ export async function overview(v: View): Promise<Json> {
   const comps = shownCompanions(v);
   const out: Json = {};
   if (shown(v.ctx, 'overview.tiles')) {
+    // the people's agents are counted; the host agent is shown on its own, up or down
+    const people = [...states].filter(([name]) => !isHostAgent(v.ctx.cluster, name));
+    const hostState = [...states].find(([name]) => isHostAgent(v.ctx.cluster, name))?.[1];
     const tiles: Json = {
       agents: {
-        online: [...states.values()].filter((s) => s === 'online').length,
-        total: sums.size,
+        online: people.filter(([, s]) => s === 'online').length,
+        total: [...sums.keys()].filter((name) => !isHostAgent(v.ctx.cluster, name)).length,
         link: shown(v.ctx, 'page.agents'),
-        off: [...states].filter(([, s]) => s !== 'online').map(([name, state]) => ({ name, state })), // named on the tile
+        off: people.filter(([, s]) => s !== 'online').map(([name, state]) => ({ name, state })), // named on the tile
       },
     };
+    if (hostState !== undefined) tiles['host'] = { state: hostState };
     const first = comps[0];
     if (first) {
       const appNames = new Set(comps.flatMap((c) => c.apps.filter((a) => a.connected !== false).map((a) => a.name)));

@@ -52,7 +52,7 @@ export function myDisk(v: View, usage: Usage | null): [Disk | null, string] {
     if (v.ctx.viewer.admin) return [null, ''];
     return [peopleDisks(usage).get(v.ctx.viewer.email) ?? null, 'Your disk'];
   }
-  return shown(v.ctx, 'storage.manage') ? [usage?.pool ?? null, 'Server disk'] : [null, ''];
+  return shown(v.ctx, 'storage.manage') ? [usage?.pool ?? null, 'This machine’s disk'] : [null, ''];
 }
 
 export const CONVERT_FIELDS = [
