@@ -51,7 +51,7 @@ export { ChipMenu, SheetChip, ToggleChip } from './ChipMenu';
 export { DecisionCard, type DecisionCardProps } from './DecisionCard';
 export { QuickActions } from './QuickActions';
 export { say, sayError } from './feedback';
-export { BodyField, FieldRow, TextField, TitleField } from './fields';
+export { BodyField, FieldRow, SettingRow, TextField, TitleField } from './fields';
 export { FormSheet } from './FormSheet';
 export { TypedConfirm } from './TypedConfirm';
 export { Hidden, Inline, Kbd, LongValue, Mono, SectionHeader, Split, Stack, Text, Tiles } from './layout';

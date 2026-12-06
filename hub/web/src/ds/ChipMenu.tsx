@@ -16,7 +16,8 @@ export function ChipMenu<V extends string>({
   label: string;
   icon?: string;
   value: V;
-  options: { value: V; label: string }[];
+  /** `short`: what the chip says once picked, where the label is too long for it. */
+  options: { value: V; label: string; short?: string }[];
   onChange: (value: V) => void;
 }) {
   const current = options.find((o) => o.value === value);
@@ -24,7 +25,7 @@ export function ChipMenu<V extends string>({
     <Menu>
       <MenuTrigger variant="gray" size="sm" aria-label={`${label}: ${current?.label ?? 'none'}`}>
         {icon && <Icon name={icon} />}
-        {current?.label ?? label}
+        {current?.short ?? current?.label ?? label}
       </MenuTrigger>
       <MenuContent align="start">
         <MenuRadioGroup

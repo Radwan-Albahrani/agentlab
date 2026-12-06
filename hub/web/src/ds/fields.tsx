@@ -136,3 +136,44 @@ export function FieldRow({
     </form>
   );
 }
+
+/** A saved value edited in place, as a group's single row: its field fills the row, Save at its end. */
+export function SettingRow({
+  label,
+  value,
+  placeholder,
+  disabled,
+  onChange,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  disabled: boolean;
+  onChange: (text: string) => void;
+  onSave: () => unknown;
+}) {
+  return (
+    <form
+      {...stylex.props(row.form)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!disabled) void onSave();
+      }}
+    >
+      <input
+        aria-label={label}
+        value={value}
+        placeholder={placeholder}
+        autoComplete="off"
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+        {...stylex.props(styles.base, row.input)}
+      />
+      <Button type="submit" variant="tinted" size="sm" disabled={disabled}>
+        Save
+      </Button>
+    </form>
+  );
+}
