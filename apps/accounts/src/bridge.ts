@@ -47,7 +47,7 @@ export function companionOf(ctx: Ctx, key: string): string {
 }
 
 // Whether `companion` started chat `thread` through the bridge, or Docket granted it to that companion's record.
-export function owns(b: BridgeDeps, companion: string, thread: string): boolean {
+export function owns(b: Pick<BridgeDeps, 'ctx' | 'db'>, companion: string, thread: string): boolean {
   const started = b.db.select().from(bridgedThreads).where(eq(bridgedThreads.thread, thread)).get();
   if (started) return started.companion === companion;
   const granted = b.db.select().from(grants).where(eq(grants.thread, thread)).get()?.companion;

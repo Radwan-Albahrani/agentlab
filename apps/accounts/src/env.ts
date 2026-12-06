@@ -50,6 +50,7 @@ export interface Paths {
   settings: string; // code_mode and the agent's own chats' Docket tools
   companions: string;
   liveCompanions: string; // the host's list of this agent's companion bots
+  bridgedSeed: string; // the host's list of the chats each bot started before bridged_threads, read once
   onboarded: string;
   mcpStore: string;
   mcpAuth: string;
@@ -92,6 +93,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     settings: join(config, 'settings.json'),
     companions: join(config, 'companions.json'),
     liveCompanions: join(home, '.agentlab', 'companions.json'),
+    bridgedSeed: join(home, '.agentlab', 'bridged-threads.json'),
     onboarded: join(config, 'onboarded'),
     mcpStore: join(config, 'mcp.json'),
     mcpAuth: join(home, '.mcp-auth'),

@@ -208,6 +208,7 @@ export async function waitForAgents(
       if (!deploy.agentBusy(cfg, a)) {
         say(`  ${a.id} is idle: updating it`);
         const [kind, key] = kindOf(a);
+        await apply.bridgedSeeds(cfg, plan); // with the chats its companions started while it was busy
         await rollout.deployStack(cfg, `agentlab-agent-${a.id}`, kind, key, plan, true);
         step.set(a.id, moveTo(STEP, step.get(a.id), 'updated'));
         went.push(a.id);
@@ -226,6 +227,7 @@ export async function waitForAgents(
       const waited = waitHours ? `still busy after ${g(waitHours)} h` : 'busy';
       say(`  ${a.id} ${waited}: restarting it (T3 resumes its turns)`);
       const [kind, key] = kindOf(a);
+      await apply.bridgedSeeds(cfg, plan);
       resumed[a.id] = await resume(cfg, a, kind, key, plan);
       step.set(a.id, moveTo(STEP, step.get(a.id), 'resumed'));
       went.push(a.id);

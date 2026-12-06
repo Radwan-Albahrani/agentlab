@@ -16,6 +16,7 @@ import {
   type CompanionCfg,
 } from './config.ts';
 import * as convert from './convert.ts';
+import { companionThreads } from './db/sqlite.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
 import * as earlyoom from './earlyoom.ts';
@@ -246,6 +247,47 @@ export async function staleBridgeKeys(cfg: Cluster, plan: Plan): Promise<void> {
           f.remove(name);
         });
       });
+  }
+}
+
+export const BRIDGED_SEED = 'bridged-threads.json'; // in the agent's ~/.agentlab
+const ACCOUNTS_STATE = '.local/state/agent/accounts';
+
+// Once per agent: its Accounts app is handed the chats each of its companions started through the bridge before it
+// kept them, from the companion's own companion.db, so they stay the companion's. Its Accounts app reads the list on
+// start, records that it did (.migrations.json) and removes it; from then on this does nothing.
+export async function bridgedSeeds(cfg: Cluster, plan: Plan): Promise<void> {
+  for (const a of cfg.agents) {
+    const home = `${a.path}/home`;
+    if (!isDir(home) || accountsStepDone(home, 'bridged-threads')) continue;
+    const seed: Record<string, string[]> = {};
+    for (const c of cfg.companions.filter((c) => render.agentOf(cfg, c).id === a.id)) {
+      const threads = companionThreads(`${cfg.data}/companions/${c.name}/companion.db`);
+      if (threads.length) seed[c.name] = threads;
+    }
+    const count = Object.values(seed).flat().length;
+    if (!count) continue;
+    const text = `${JSON.stringify(seed)}\n`;
+    try {
+      if (withAgentFolder(home, '.agentlab', false, (f) => f.read(BRIDGED_SEED, 16 * 2 ** 20)) === text) continue;
+    } catch {
+      // no folder yet: written below
+    }
+    await plan.do(`hand agent ${a.id} the ${count} chats its companions started`, null, () => {
+      withAgentFolder(home, '.agentlab', true, (f) => {
+        f.write(BRIDGED_SEED, text);
+      });
+    });
+  }
+}
+
+// Whether the agent's Accounts app recorded one-time step `step` in its .migrations.json.
+function accountsStepDone(home: string, step: string): boolean {
+  try {
+    const did = withAgentFolder(home, ACCOUNTS_STATE, false, (f) => f.readJson('.migrations.json'));
+    return isObject(did) && typeof did[step] === 'string';
+  } catch {
+    return false; // its Accounts app never started
   }
 }
 
@@ -549,6 +591,7 @@ export async function apply(
   await accountsKeys(cfg, plan);
   for (const comp of cfg.companions) await companionFiles(cfg, comp, plan);
   await staleBridgeKeys(cfg, plan);
+  await bridgedSeeds(cfg, plan); // before the agents' stacks deploy: their Accounts app reads it on start
   await channels.files(cfg, plan);
   await deploy.ensureNetworks(cfg, plan);
   const files = render.allFiles(cfg);

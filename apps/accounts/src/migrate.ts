@@ -10,13 +10,14 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Queue } from 'bullmq';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import { add } from '@agentlab/queue';
 import { settings } from './codemode.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import { grants, type RunsDb } from './db/index.ts';
+import { bridgedThreads, grants, type RunsDb } from './db/index.ts';
 import { oldGrants } from './db/old-docket.ts';
 import { isRecord, readJsonLoose, writeText } from './files.ts';
 import { MAX_TRIES, resume } from './queue.ts';
@@ -162,6 +163,36 @@ export async function migrate(ctx: Ctx, agentQueue: Queue, db: RunsDb): Promise<
   }
   for (const name of botRecords(ctx, did))
     ctx.log.info(`migrate: companion bot ${name} has its record, @${name} on Docket`);
+  if (!did['bridged-threads']) {
+    const carried = bridgedFromHost(ctx, db);
+    done(ctx, 'bridged-threads');
+    rmSync(ctx.paths.bridgedSeed, { force: true });
+    if (carried) ctx.log.info(`migrate: ${carried} chats companion bots started stay theirs on the bridge`);
+  }
+}
+
+// The host's list of the chats each companion bot started (agentctl reads them from the bot's own companion.db).
+const BridgedSeed = z.record(z.string(), z.array(z.string().min(1).max(200)));
+
+// The chats each companion bot started through the bridge before bridged_threads kept them, so the bot goes on
+// sending to them; one Docket granted to another companion's record stays out. Number of chats.
+export function bridgedFromHost(ctx: Ctx, db: RunsDb): number {
+  const seed = BridgedSeed.safeParse(readJsonLoose(ctx.paths.bridgedSeed));
+  if (!seed.success) return 0;
+  let carried = 0;
+  db.transaction((tx) => {
+    for (const [name, threads] of Object.entries(seed.data)) {
+      if (!companions.CONTAINER.test(name)) continue;
+      const record = companions.ofContainer(ctx, name)?.id;
+      for (const thread of threads) {
+        const granted = tx.select().from(grants).where(eq(grants.thread, thread)).get()?.companion;
+        if (granted && granted !== record) continue;
+        const row = { thread, companion: name, at: ctx.now() };
+        carried += tx.insert(bridgedThreads).values(row).onConflictDoNothing().run().changes;
+      }
+    }
+  });
+  return carried;
 }
 
 // The display names of the agent's companion bots, from the host's list (the bot's name when it gives none).
