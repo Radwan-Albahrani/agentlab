@@ -10,6 +10,9 @@
 
 export type Markup = 'slack' | 'markdown';
 export type Pairing = 'bot' | 'device';
+// How a channel of it signs in: as a bot of its own (one companion, addressed by @mention, DM or a reply), or as the
+// owner's own account (several companions, each called by its trigger words).
+export type Account = 'bot' | 'self';
 
 export interface ChatAdapter {
   readonly id: string;
@@ -21,7 +24,7 @@ export interface ChatAdapter {
   readonly rawId: RegExp; // one raw person id (no prefix) of this app: what settings and inputs may hold
   // A message file's field only this app's files carry (Slack's none: the fallback app has fileKey '').
   readonly fileKey: string;
-  // Secret files in the companion's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking);
+  // Secret files in the channel's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking);
   // `optional` ones it uses when there (Slack's owner token and Web API base).
   readonly secrets: {
     readonly owner: string;
@@ -42,11 +45,12 @@ export interface ChatAdapter {
   };
   readonly markup: Markup;
   readonly pairing: Pairing;
+  readonly account: Account;
   readonly byNumber: boolean; // its people are added by phone number (WhatsApp)
   readonly workspace: boolean; // has a workspace: team mode, errands as the owner, "everyone" review requests (Slack)
   readonly requestsChannel: boolean; // can hold the review-requests channel
-  // The steps agent-tools prints for setting it up (`companion create/connect`); `link` is the checkout's one-click
-  // app link where the app has one (Slack's manifest), else ''. '' = nothing to print.
+  // The steps agent-tools prints for setting up a channel of it (`channel add`); `link` says where its one-click app
+  // link is, where the app has one (Slack's manifest), else ''. '' = nothing to print.
   setup(name: string, displayName: string, link?: string): string;
 }
 
@@ -75,6 +79,7 @@ const SLACK: ChatAdapter = {
   },
   markup: 'slack',
   pairing: 'bot',
+  account: 'bot',
   byNumber: false,
   workspace: true,
   requestsChannel: true,
@@ -107,6 +112,7 @@ const TELEGRAM: ChatAdapter = {
   },
   markup: 'markdown',
   pairing: 'bot',
+  account: 'bot',
   byNumber: false,
   workspace: false,
   requestsChannel: true,
@@ -115,7 +121,7 @@ const TELEGRAM: ChatAdapter = {
      BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
   2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
      so each task gets its own topic in the chat with the bot.
-  3. They open the bot and press Start (/start): before the companion runs, its getUpdates shows their numeric
+  3. They open the bot and press Start (/start): before the channel connects, its getUpdates shows their numeric
      user id (from.id), so you don't ask for it: telegram-owner.txt (the companion skill has the exact steps).
   4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
      stay on: it sees messages that mention it or reply to it).`,
@@ -142,17 +148,15 @@ const WHATSAPP: ChatAdapter = {
   },
   markup: 'markdown',
   pairing: 'device',
+  account: 'self',
   byNumber: true,
   workspace: false,
   requestsChannel: false,
-  setup: (
-    name,
-    displayName,
-  ) => `WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
+  setup: () => `WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
   It becomes a linked device of the person's own WhatsApp number, so it acts as them: it answers only them, in their
-  "Message yourself" chat or in a chat where they start a message with /${name}, and never writes to anyone else.
-  The person links their phone on the hub: ${displayName}'s page -> Channels -> WhatsApp -> Show a QR code (scan it
-  in WhatsApp -> Settings -> Linked devices) or Link with a code (on the phone itself).`,
+  "Message yourself" chat or in a chat where they start a message with a companion's word (/<companion>), and never
+  writes to anyone else. The person links their phone on the hub's Channels page: the channel -> Link WhatsApp, with a
+  QR code (scanned in WhatsApp -> Settings -> Linked devices) or a code (on the phone itself).`,
 };
 
 const DISCORD: ChatAdapter = {
@@ -179,6 +183,7 @@ const DISCORD: ChatAdapter = {
   },
   markup: 'markdown',
   pairing: 'bot',
+  account: 'bot',
   byNumber: false,
   workspace: false,
   requestsChannel: true,
@@ -212,6 +217,26 @@ export function adapter(app: string): ChatAdapter {
 
 export function isChatApp(app: string): app is ChatApp {
   return BY_ID.has(app);
+}
+
+// May a channel of `app` hold several companions: only one that signs in as the owner's own account.
+export function sharable(app: string): boolean {
+  return adapter(app).account === 'self';
+}
+
+// Why these attachments can't be on a channel of `app`, or '': a bot channel holds at most one companion and has no
+// trigger words, since its companion is addressed by @mention, a DM or a reply to the bot.
+export function accountProblem(
+  app: string,
+  attach: readonly { companion: string; triggers: readonly string[] }[],
+): string {
+  const a = adapter(app);
+  if (a.account === 'self') return '';
+  if (attach.length > 1)
+    return `a ${a.name} channel signs in as its own bot, so it holds one companion (${attach.map((x) => x.companion).join(', ')})`;
+  if (attach.some((x) => x.triggers.length))
+    return `a ${a.name} channel has no trigger words: its companion is addressed by @mention, a DM or a reply to the bot`;
+  return '';
 }
 
 // "discord:123" for a qualified app; bare ids stay bare for legacy apps.

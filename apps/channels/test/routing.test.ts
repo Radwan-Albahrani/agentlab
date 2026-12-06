@@ -1,6 +1,7 @@
-// Routing: the thread's owner, then a trigger word or name, then the default for a message to the channel itself, else
-// nobody; a shared channel with two companions on different triggers; collisions refused when attachments are
-// applied; and hooks that take a concern over, or fail and leave it to the default.
+// Routing: a bot channel's one companion takes everything; on a shared channel the thread's owner, then a trigger word
+// or name, then the default for a message to the channel itself, else nobody; collisions (and a second companion or a
+// trigger on a bot channel) refused when attachments are applied; and hooks that take a concern over, or fail and
+// leave it to the default.
 import { describe, expect, test } from 'bun:test';
 import { collision, type Attachment, type Channel, type HookAnswer, type HookAsk } from '@agentlab/contracts/channels';
 import type { AnswerOf, AskOf, Hooks } from '../src/hooks.ts';
@@ -15,7 +16,13 @@ function attach(companion: string, more: Partial<Attachment> = {}): Attachment {
   return { companion, name, default: false, triggers: [], access: [], hooks: null, ...more };
 }
 
+// A channel on the owner's own account (WhatsApp), which companions share through trigger words.
 function channel(...attachments: Attachment[]): Channel {
+  return { id: 'home-whatsapp', app: 'whatsapp', owner: 'sam', label: 'Home', attach: attachments };
+}
+
+// A channel signed in as its own bot (Slack): one companion, no trigger words.
+function botChannel(...attachments: Attachment[]): Channel {
   return { id: 'home-slack', app: 'slack', owner: 'sam', label: 'Home', attach: attachments };
 }
 
@@ -85,6 +92,33 @@ describe("a channel's only companion hears everything, as in its own stack", () 
   });
 });
 
+describe("a bot channel's one companion takes what reaches the bot, without trigger words", () => {
+  test('a mention, a DM or a reply reaches it with its text as given; nothing is matched as a trigger', async () => {
+    const c = botChannel(attach('leafy'));
+    for (const m of [
+      msg('/sage hi', { mentioned: true }),
+      msg('hello', { dm: true }),
+      msg('and?', { thread: '9.0' }),
+    ]) {
+      const r = await route(NO_HOOKS, input(c, m, { '9.0': 'sage' }));
+      expect([r?.companion, r?.why, r?.message.text]).toEqual(['leafy', 'only', m.text]);
+    }
+  });
+
+  test('with nobody attached, nobody gets it', async () => {
+    expect(await route(NO_HOOKS, input(botChannel(), msg('hi', { dm: true })))).toBeNull();
+  });
+
+  test('a second companion or a trigger word is refused when attachments are applied', () => {
+    expect(collision('slack', [attach('leafy'), attach('sage')])).toBe(
+      'a Slack channel signs in as its own bot, so it holds one companion (leafy, sage)',
+    );
+    expect(collision('telegram', [attach('leafy', { triggers: ['/leafy'] })])).toContain('has no trigger words');
+    expect(collision('discord', [attach('leafy', { default: true })])).toBe('');
+    expect(invalid([botChannel(attach('leafy'), attach('sage'))])).toContain('home-slack: a Slack channel');
+  });
+});
+
 describe('a shared channel: two companions with their own triggers', () => {
   const c = channel(
     attach('leafy', { default: true, triggers: ['/leafy', '/l'] }),
@@ -143,22 +177,33 @@ describe('a shared channel: two companions with their own triggers', () => {
 
 describe('collisions are refused when attachments are applied', () => {
   test('one trigger word for two companions', () => {
-    const why = collision([attach('leafy', { triggers: ['/ask'] }), attach('sage', { triggers: ['/Ask'] })]);
+    const why = collision('whatsapp', [
+      attach('leafy', { triggers: ['/ask'] }),
+      attach('sage', { triggers: ['/Ask'] }),
+    ]);
     expect(why).toContain('/Ask would address both leafy and sage');
   });
 
   test("a trigger that is another companion's default trigger or name", () => {
-    expect(collision([attach('leafy'), attach('sage', { triggers: ['/leafy'] })])).toContain('both leafy and sage');
-    expect(collision([attach('leafy'), attach('sage', { name: 'Leafy' })])).toContain('both leafy and sage');
+    expect(collision('whatsapp', [attach('leafy'), attach('sage', { triggers: ['/leafy'] })])).toContain(
+      'both leafy and sage',
+    );
+    expect(collision('whatsapp', [attach('leafy'), attach('sage', { name: 'Leafy' })])).toContain(
+      'both leafy and sage',
+    );
   });
 
   test('two defaults, or one companion attached twice', () => {
-    expect(collision([attach('leafy', { default: true }), attach('sage', { default: true })])).toContain('one default');
-    expect(collision([attach('leafy'), attach('leafy')])).toContain('attached twice');
+    expect(collision('whatsapp', [attach('leafy', { default: true }), attach('sage', { default: true })])).toContain(
+      'one default',
+    );
+    expect(collision('whatsapp', [attach('leafy'), attach('leafy')])).toContain('attached twice');
   });
 
   test('different triggers on one channel, and the same trigger on two channels, are fine', () => {
-    expect(collision([attach('leafy', { triggers: ['/leafy'] }), attach('sage', { triggers: ['/sage'] })])).toBe('');
+    expect(
+      collision('whatsapp', [attach('leafy', { triggers: ['/leafy'] }), attach('sage', { triggers: ['/sage'] })]),
+    ).toBe('');
     const a = channel(attach('leafy'));
     const b = { ...channel(attach('leafy')), id: 'work-slack' };
     expect(invalid([a, b])).toBe('');
@@ -166,7 +211,7 @@ describe('collisions are refused when attachments are applied', () => {
 
   test('the whole set is refused, naming the channel', () => {
     const bad = channel(attach('leafy', { triggers: ['/x'] }), attach('sage', { triggers: ['/x'] }));
-    expect(invalid([bad])).toBe('home-slack: /x would address both leafy and sage');
+    expect(invalid([bad])).toBe('home-whatsapp: /x would address both leafy and sage');
     expect(invalid([channel(), channel()])).toContain('listed twice');
   });
 });

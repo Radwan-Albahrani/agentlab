@@ -634,7 +634,7 @@ export interface Companion {
   channels?: Channel[]; // only when the companion takes asks
   polls?: Poll[];
   pulls?: Pulls; // only when the companion has a GitHub App slot
-  listensOn?: ListensOn[] | null; // null: it still runs its own chat apps, not its person's channels
+  listensOn?: ListensOn[];
 }
 
 export interface Pulls {
@@ -1580,6 +1580,8 @@ export interface MyChannel {
   detail: string;
   link: WhatsappLink | null; // a WhatsApp channel's linking, while one is asked for
   attach: ChannelAttach[];
+  shared: boolean; // on the owner's own account: several companions, each called by its trigger words
+  takesMore: boolean; // can take another companion (a bot channel holds one)
   secrets: ChannelSecret[];
 }
 
@@ -1598,7 +1600,7 @@ export interface ChannelsPage {
   reachable: boolean;
   apps: ChannelApp[];
   mine: MyChannel[];
-  companions: { name: string; display: string; moved: boolean }[];
+  companions: { name: string; display: string }[];
   others: OtherChannel[];
 }
 

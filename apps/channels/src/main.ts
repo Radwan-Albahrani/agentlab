@@ -1,29 +1,42 @@
 // The channels service: the person's chat-app connections, each a channel actor with its lifecycle, inbound events on
-// their companions' queues, sends from each channel's queue, the HTTP API, and the webhook server every WhatsApp
-// channel's GOWA posts to. It starts with the channels last applied (channels.db), then applies the person's channels
+// their companions' queues, sends from each attached companion's queue on a channel, the HTTP API, and the webhook
+// server every WhatsApp channel's GOWA posts to. It starts with the channels last applied (channels.db), then applies the person's channels
 // as agentctl renders them (config.ts) at start and whenever that file changes.
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Channel, WEBHOOK_PORT } from '@agentlab/contracts/channels';
+import { Channel, SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/contracts/channels';
 import { logger } from '@agentlab/log';
 import { connection, stopWorkers } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import { buildApp } from './api.ts';
-import { carried } from './carry.ts';
 import { ConfigFile } from './config.ts';
 import { channels, openDb } from './db/index.ts';
 import { readEnv, readKeys } from './env.ts';
 import { HttpHooks } from './hooks.ts';
 import { QueueSink, sendWorker } from './queues.ts';
 import { ChannelsService } from './service.ts';
+import { clearStaging, STAGING_KEPT_MS } from './spool.ts';
 import { webhookServer } from './webhook.ts';
 
 async function main(): Promise<void> {
   const env = readEnv();
   const log = logger('channels');
   const db = openDb(join(env.data, 'channels.db'));
-  const conn = connection();
+  const conn = connection(undefined, {
+    username: SERVICE_QUEUE_USER,
+    password: readFileSync(env.queueKey, 'utf8').trim(),
+  });
   const sink = new QueueSink(conn);
   const workers: Worker[] = [];
+  // copies left by sends and reads a crash or a stop cut short: all of them now, then any an hour old
+  const spool = join(env.data, 'spool');
+  const cleared = (names: string[]): void => {
+    if (names.length) log.info(`cleared ${names.length} staging copies left over`);
+  };
+  cleared(clearStaging(spool, 0));
+  const clearing = setInterval(() => {
+    cleared(clearStaging(spool, STAGING_KEPT_MS));
+  }, STAGING_KEPT_MS / 6);
   // a companion's hooks know the service by that companion's own key
   const hookHeaders = (base: string): Record<string, string> => {
     const companion = [...service.actors.values()]
@@ -37,10 +50,9 @@ async function main(): Promise<void> {
     log,
     sink,
     hooks: new HttpHooks(log, { headers: hookHeaders }),
-    paths: { secrets: env.secrets, spool: join(env.data, 'spool') },
-    carry: carried(db, env.data, log),
-    worker: (actor) => {
-      const w = sendWorker(actor.channel.id, conn, async (job) => actor.send(job.companion, job.send));
+    paths: { secrets: env.secrets, spool },
+    worker: (actor, companion) => {
+      const w = sendWorker(actor.channel.id, companion, conn, async (job) => actor.sendQueued(companion, job.send));
       workers.push(w);
       return w;
     },
@@ -63,6 +75,7 @@ async function main(): Promise<void> {
   log.info(`listening on ${env.port} (webhooks on ${WEBHOOK_PORT}) with ${service.actors.size} channel(s)`);
   const stop = async (): Promise<void> => {
     config.stop();
+    clearInterval(clearing);
     await hooks.stop(true);
     await app.close();
     await stopWorkers(workers.filter((w) => !w.closing));

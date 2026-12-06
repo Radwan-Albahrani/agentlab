@@ -7,7 +7,7 @@
     "build": "bun run verify && vite build",
     "verify": "bun run typecheck && bun run lint && bun run format:check",
     "typecheck": "bun check --no-script",
-    "lint": "oxlint --type-aware --deny-warnings src vite.config.ts",
+    "lint": "oxlint --type-aware --deny-warnings src vite.config.ts e2e",
     "format": "bun fmt --no-script",
     "format:check": "bun fmt --no-script --check",
     "test": "vitest run"

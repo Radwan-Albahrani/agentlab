@@ -65,8 +65,8 @@ describe('pins', () => {
     });
     const deployed = spyOn(deploy, 'deploy').mockResolvedValue(true);
     const state = spyOn(health, 'state').mockReturnValue(['healthy', '']);
-    // a companion's cutover failed: the agents are fine, nothing is held
-    expect(await rollout.rollBackAgentImage(cfg, new Plan(false), before, 'cutover failed')).toEqual([]);
+    // a companion failed to come up: the agents are fine, nothing is held
+    expect(await rollout.rollBackAgentImage(cfg, new Plan(false), before, 'companion failed')).toEqual([]);
     expect(ran.filter((c) => c[1] === 'tag')).toHaveLength(1);
     expect(deployed).not.toHaveBeenCalled();
     expect(pins.builds(cfg).node).toBe(pins.versions().builds.node);

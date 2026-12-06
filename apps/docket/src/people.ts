@@ -1,9 +1,9 @@
 // The cluster's people as Docket knows them: agent owners and admins, each with an @handle (the address's name unless
 // taken; their own choice once they set one) and a display name. Docket has no accounts of its own.
 import { HANDLE } from '@agentlab/docket';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { DocketError, type Ctx } from './ctx.ts';
-import { people } from './db/schema.ts';
+import { boards, people } from './db/schema.ts';
 
 export type PersonRow = typeof people.$inferSelect;
 
@@ -59,14 +59,27 @@ export function syncPeople(ctx: Ctx): void {
   synced.set(ctx.db, stamp);
 }
 
-// A person who chose a handle but never a name goes by the handle, not the name made from their email.
-function shown(row: PersonRow | undefined): PersonRow | undefined {
-  return row?.handleSet && row.name === nameOf(row.email) ? { ...row, name: row.handle } : row;
+// The person's own name in Linear, from a board they connected with their key ('' : none).
+function linearName(ctx: Ctx, email: string): string {
+  const rows = ctx.db
+    .select({ linear: boards.linear })
+    .from(boards)
+    .where(sql`lower(json_extract(${boards.linear}, '$.by')) = ${email}`)
+    .all();
+  return rows.map((r) => r.linear.me?.name.trim() ?? '').find(Boolean) ?? '';
+}
+
+// A person goes by the name they chose; until they choose one, by their name in Linear when they connected a board
+// with their key, else by the name the hub has for them (from their address). Never by their handle.
+function shown(ctx: Ctx, row: PersonRow | undefined): PersonRow | undefined {
+  if (!row || row.name !== nameOf(row.email)) return row;
+  const linear = linearName(ctx, row.email);
+  return linear ? { ...row, name: linear } : row;
 }
 
 export function person(ctx: Ctx, email: string): PersonRow | undefined {
   syncPeople(ctx);
-  return shown(ctx.db.select().from(people).where(eq(people.email, email.toLowerCase())).get());
+  return shown(ctx, ctx.db.select().from(people).where(eq(people.email, email.toLowerCase())).get());
 }
 
 // Whoever holds the handle, also someone who left the cluster (their row keeps it, so nobody else takes it).
@@ -78,7 +91,7 @@ function holder(ctx: Ctx, handle: string): PersonRow | undefined {
 // One of the cluster's people now by their handle; someone who left is nobody to mention or assign.
 export function byHandle(ctx: Ctx, handle: string): PersonRow | undefined {
   const row = holder(ctx, handle);
-  return row && inCluster(ctx, row.email) ? shown(row) : undefined;
+  return row && inCluster(ctx, row.email) ? shown(ctx, row) : undefined;
 }
 
 // Whether `email` is one of the cluster's people now (an agent owner or an admin).

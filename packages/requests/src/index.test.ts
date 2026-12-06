@@ -35,8 +35,8 @@ describe('request files', () => {
       ok: false,
       why: 'the request id does not match its file name',
     });
-    const twice = { id, companion: 'leafy', at: 1, action: 'create', displayName: 'L', apps: ['slack', 'slack'] };
-    expect(parseRequest(name, encode(twice))).toMatchObject({ ok: false, id });
+    const nameless = { id, companion: 'leafy', at: 1, action: 'create', displayName: ' ' };
+    expect(parseRequest(name, encode(nameless))).toMatchObject({ ok: false, id });
     const outside = { id, companion: '../etc', at: 1, action: 'stop' };
     expect(parseRequest(name, encode(outside))).toMatchObject({ ok: false, id });
     expect(parseRequest(name, new Uint8Array(64 * 1024 + 1))).toEqual({

@@ -16,6 +16,7 @@ import type { Companion } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/requests';
 import { Command, Exit, options, run, SLACK_MANIFEST, SLACK_NEW_APP, type Deps, type Records } from './command.ts';
+import { ChannelCommand, run as runChannel } from './channel.ts';
 import { accountsRecords } from './records.ts';
 
 let home = '';
@@ -28,26 +29,9 @@ let store: FakeAccounts;
 // The Accounts app's records as the command sees them: what it keeps and the checks it makes on a save.
 class FakeAccounts implements Records {
   rows: Companion[] = [];
-  live: string;
-  constructor(live: string) {
-    this.live = live;
-  }
   list(): ReturnType<Records['list']> {
-    let live: unknown = [];
-    try {
-      live = JSON.parse(readFileSync(this.live, 'utf8'));
-    } catch {
-      live = [];
-    }
-    const apps = new Map<string, string[]>();
-    for (const x of Array.isArray(live) ? (live as unknown[]) : []) {
-      if (typeof x === 'object' && x !== null && 'name' in x) {
-        const entry = x as { name: string; apps?: string[] };
-        apps.set(entry.name, entry.apps ?? ['slack']);
-      } else if (typeof x === 'string') apps.set(x, ['slack']);
-    }
     return Promise.resolve({
-      companions: this.rows.map((p) => ({ ...p, apps: p.container ? (apps.get(p.container) ?? []) : [] })),
+      companions: this.rows,
       connectors: [{ name: 'sentry', what: 'Errors' }],
       own: [...TOOLS],
     });
@@ -133,8 +117,8 @@ beforeEach(() => {
   err = [];
   stdin = '';
   spawned = [];
-  store = new FakeAccounts(join(home, 'companions.json'));
-  setLive(['helper', 'bad/name', 'other']);
+  store = new FakeAccounts();
+  setLive([{ name: 'helper' }, { name: 'bad/name' }, { name: 'other' }]);
   mkdirSync(join(home, RESULTS_DIR), { recursive: true });
 });
 afterEach(() => {
@@ -181,7 +165,7 @@ test('names come from the live list, and none without it', async () => {
   expect(
     (await new Command(deps()).main(['list']).then(() => printed())).split('\n').filter((l) => l.startsWith('helper')),
   ).toHaveLength(1);
-  setLive([{ name: 'scout' }, 'helper']);
+  setLive([{ name: 'scout' }, { name: 'helper' }]);
   out = [];
   await companion(['list']);
   expect(printed()).toContain('scout: no status yet');
@@ -211,48 +195,33 @@ test('a failed action exits non-zero, and silence times out with the request lef
 });
 
 test('a secret comes from stdin in a private file, and is dropped if unanswered', async () => {
-  stdin = 'xoxb-example\n';
+  stdin = 'Jira at acme.example\n';
   const seen = watcher({ ok: true });
-  expect(await companion(['secret', 'helper', 'bot-token.txt'])).toBe(0);
+  expect(await companion(['secret', 'helper', 'work-tools.md'])).toBe(0);
   expect(seen.mode).toBe(0o600);
-  expect(asked(seen)).toEqual({ companion: 'helper', action: 'secret', key: 'bot-token.txt', value: 'xoxb-example' });
-  stdin = 'xapp-1';
+  expect(asked(seen)).toEqual({
+    companion: 'helper',
+    action: 'secret',
+    key: 'work-tools.md',
+    value: 'Jira at acme.example',
+  });
+  stdin = '123';
   const quiet = new Command({ ...deps(), waitS: 0.3 });
-  expect(await run(quiet, ['secret', 'helper', 'app-token.txt'], (t) => err.push(t))).toBe(1);
+  expect(await run(quiet, ['secret', 'helper', 'github-app-id.txt'], (t) => err.push(t))).toBe(1);
   expect(readdirSync(join(home, REQUESTS_DIR))).toEqual([]); // the value is not left on disk
   expect(await companion(['secret', 'helper', '../../etc/passwd'])).toBe(1);
   stdin = '  \n';
-  expect(await companion(['secret', 'helper', 'bot-token.txt'])).toBe(1);
+  expect(await companion(['secret', 'helper', 'work-tools.md'])).toBe(1);
   expect(err.join('')).toContain('empty value');
 });
 
-test("secrets are checked against the companion's apps", async () => {
-  setLive([
-    { name: 'helper', apps: ['slack'] },
-    { name: 'tg', apps: ['telegram'] },
-    { name: 'both', apps: ['telegram', 'slack'] },
-    { name: 'bare' },
-  ]);
-  stdin = '123456:ABC-example\n';
-  const seen = watcher({ ok: true });
-  expect(await companion(['secret', 'tg', 'telegram-bot-token.txt'])).toBe(0);
-  expect(asked(seen)).toMatchObject({ key: 'telegram-bot-token.txt', value: '123456:ABC-example' });
-  for (const key of ['app-token.txt', 'user-token.txt', 'bot-token.txt']) {
+test("a companion's secrets are its own: a chat app's are its channel's", async () => {
+  for (const key of ['bot-token.txt', 'telegram-bot-token.txt', 'owner.txt']) {
     stdin = 'x';
     err = [];
-    expect(await companion(['secret', 'tg', key])).toBe(1);
-    expect(err.join('')).toContain('not a secret of tg on telegram');
+    expect(await companion(['secret', 'helper', key])).toBe(1);
+    expect(err.join('')).toContain('`channel secret`');
   }
-  // each app's own secrets, app by app, then the shared ones
-  const slack = ['owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'];
-  const telegram = ['telegram-owner.txt', 'telegram-bot-token.txt'];
-  const shared = ['github-app-id.txt', 'github-app-key.pem', 'work-tools.md'];
-  const c = cmd();
-  expect(c.secretsOf(['slack'])).toEqual([...slack, ...shared]);
-  expect(c.secretsOf(['telegram'])).toEqual([...telegram, ...shared]);
-  expect(c.secretsOf(['telegram', 'slack'])).toEqual([...telegram, ...slack, ...shared]);
-  expect(c.secretsOf(['telegram'], false)).toEqual(telegram);
-  expect(c.secretsOf(['discord'], false)).toEqual(['discord-owner.txt', 'discord-bot-token.txt']);
 });
 
 test('a pem key keeps its value as pasted', async () => {
@@ -260,24 +229,6 @@ test('a pem key keeps its value as pasted', async () => {
   const seen = watcher({ ok: true });
   expect(await companion(['secret', 'helper', 'github-app-key.pem'])).toBe(0);
   expect(String(asked(seen)['value'])).toContain('-----BEGIN KEY-----\nabc\n-----END KEY-----');
-});
-
-test('a Slack and a Telegram companion side by side', async () => {
-  setLive([
-    { name: 'helper', apps: ['slack'] },
-    { name: 'tg', apps: ['telegram'] },
-  ]);
-  await companion(['list']);
-  expect(printed()).toContain('helper');
-  expect(printed()).toContain('tg');
-  stdin = '123456:ABC-example\n';
-  const seenTg = watcher({ ok: true });
-  await companion(['secret', 'tg', 'telegram-bot-token.txt']);
-  stdin = 'xapp-1\n';
-  const seenSlack = watcher({ ok: true });
-  await companion(['secret', 'helper', 'app-token.txt']);
-  expect(asked(seenTg)).toMatchObject({ companion: 'tg', key: 'telegram-bot-token.txt', value: '123456:ABC-example' });
-  expect(asked(seenSlack)).toMatchObject({ companion: 'helper', key: 'app-token.txt', value: 'xapp-1' });
 });
 
 test('settings are sent as the object itself', async () => {
@@ -294,110 +245,67 @@ function manifest(name: string, text: string): void {
   writeFileSync(join(home, 'code', name, SLACK_MANIFEST), text);
 }
 
-test('create prints the checkout and a renamed Slack manifest link', async () => {
+test('create --bot asks the host for its bot, then points to a channel to attach it to', async () => {
+  const seen = watcher({ ok: true });
+  expect(await companion(['create', 'scout', '--display-name', 'Scout Bot', '--bot'])).toBe(0);
+  expect(asked(seen)).toEqual({ companion: 'scout', action: 'create', displayName: 'Scout Bot' });
+  expect(printed()).toContain(`checkout: ${join(home, 'code', 'scout')}`);
+  expect(printed()).toContain('channel attach <id> scout');
+  expect(store.byHandle('scout')?.container).toBe('scout');
+});
+
+test('the manifest command gives a renamed link and the YAML to paste', async () => {
   manifest(
-    'scout',
+    'helper',
     '# comment\ndisplay_information:\n  name: Companion\nfeatures:\n  bot_user:\n    display_name: Companion\n' +
       'oauth_config:\n  scopes:\n    bot:\n      - chat:write\n',
   );
-  const seen = watcher({ ok: true });
-  expect(await companion(['create', 'scout', '--display-name', 'Scout Bot', '--app', 'slack'])).toBe(0);
-  expect(asked(seen)).toEqual({ companion: 'scout', action: 'create', displayName: 'Scout Bot', apps: ['slack'] });
+  expect(await companion(['manifest', 'helper', '--display-name', 'Helper Bot'])).toBe(0);
   const link = printed()
     .split('\n')
     .find((line) => line.startsWith(SLACK_NEW_APP));
   const yaml = decodeURIComponent((link ?? '').slice(SLACK_NEW_APP.length));
-  expect(yaml).toContain('  name: "Scout Bot"');
-  expect(yaml).toContain('    display_name: "Scout Bot"');
+  expect(yaml).toContain('  name: "Helper Bot"');
+  expect(yaml).toContain('    display_name: "Helper Bot"');
   expect(yaml).not.toContain('# comment');
   expect(yaml).toContain('- chat:write');
-  expect(store.byHandle('scout')?.container).toBe('scout');
+  expect(printed().endsWith('      - chat:write\n')).toBe(true); // or paste this
 });
 
-test('the manifest command gives the link and the YAML to paste', async () => {
-  manifest('helper', 'display_information:\n  name: Companion\n');
-  expect(await companion(['manifest', 'helper', '--display-name', 'Helper Bot'])).toBe(0);
-  expect(
-    printed()
-      .split('\n')
-      .some((line) => line.startsWith(SLACK_NEW_APP)),
-  ).toBe(true); // one click
-  expect(printed().endsWith('display_information:\n  name: "Helper Bot"\n')).toBe(true); // or paste this
-  setLive([{ name: 'helper', apps: ['telegram'] }]);
-  expect(await companion(['manifest', 'helper'])).toBe(1);
-  expect(err.join('')).toContain('not on Slack');
+test("a companion with no app and no checkout yet gets the template's Slack app, under its record's name", async () => {
+  expect(await companion(['create', 'qa', '--display-name', 'QA Bot'])).toBe(0);
+  out = [];
+  expect(await companion(['manifest', 'qa'])).toBe(0);
+  const link = printed()
+    .split('\n')
+    .find((line) => line.startsWith(SLACK_NEW_APP));
+  const yaml = decodeURIComponent((link ?? '').slice(SLACK_NEW_APP.length));
+  expect(yaml).toContain('  name: "QA Bot"');
+  expect(yaml).toContain('    display_name: "QA Bot"');
+  expect(yaml).toContain('- app_mentions:read');
+  expect(yaml).not.toContain('# Slack app');
+  expect(await companion(['manifest', 'nobody'])).toBe(1);
+  expect(err.join('')).toContain('no companion "nobody"');
 });
 
-test("create on both apps prints each app's steps", async () => {
-  manifest('tg', 'display_information:\n  name: Companion\n');
+test('a companion with no bot goes on its first channel: the host makes its bot, and its record names it', async () => {
+  expect(await companion(['create', 'qa', '--display-name', 'QA'])).toBe(0);
   const seen = watcher({ ok: true });
-  await companion(['create', 'tg', '--display-name', 'Tg Bot', '--app', 'telegram', '--app', 'slack']);
-  expect(asked(seen)).toMatchObject({ displayName: 'Tg Bot', apps: ['telegram', 'slack'] });
-  for (const part of ['@BotFather', '/newbot', '"Tg Bot"', '/start', 'telegram-bot-token.txt', SLACK_NEW_APP]) {
-    expect(printed()).toContain(part);
-  }
+  const channels = new ChannelCommand(deps());
+  expect(await runChannel(channels, ['attach', 'home-slack', 'qa'], (t) => err.push(t))).toBe(0);
+  expect(asked(seen)).toMatchObject({ channel: 'home-slack', action: 'channel-attach', companion: 'qa' });
+  expect(store.byHandle('qa')?.container).toBe('qa');
 });
 
-test('create on Discord prints its portal steps and the owner file', async () => {
-  const seen = watcher({ ok: true });
-  await companion(['create', 'dc', '--display-name', 'Dc Bot', '--app', 'discord']);
-  expect(asked(seen)).toMatchObject({ displayName: 'Dc Bot', apps: ['discord'] });
-  for (const part of [
-    'discord.com/developers',
-    '"Dc Bot"',
-    'Message Content Intent',
-    'Copy User ID',
-    'discord-bot-token.txt',
-    'discord-owner.txt',
-  ]) {
-    expect(printed()).toContain(part);
-  }
-  expect(printed()).not.toContain('@BotFather');
-});
-
-test('create refuses bad or taken names and app lists, and asks the host nothing', async () => {
-  for (const [name, apps] of [
-    ['Bad Name', ['slack']],
-    ['a'.repeat(31), ['slack']], // the host's rule: 2-30 characters
-    ['x', ['slack']],
-    ['helper', ['slack']],
-    ['fresh', ['irc']],
-    ['fresh', ['slack', 'slack']],
-  ] as const) {
-    expect(await companion(['create', name, ...apps.flatMap((a) => ['--app', a])])).toBe(1);
+test('create refuses bad or taken names, and asks the host nothing', async () => {
+  for (const name of ['Bad Name', 'a'.repeat(31), 'x', 'helper']) {
+    expect(await companion(['create', name, '--bot'])).toBe(1);
   }
   const requests = join(home, REQUESTS_DIR);
   expect(!existsSync(requests) || readdirSync(requests).length === 0).toBe(true);
 });
 
-test('connect adds an app and prints its steps; disconnect keeps the last', async () => {
-  setLive([{ name: 'helper', apps: ['slack'] }]);
-  let seen = watcher({ ok: true });
-  expect(await companion(['connect', 'helper', 'telegram'])).toBe(0);
-  expect(asked(seen)).toEqual({ companion: 'helper', action: 'connect', app: 'telegram' });
-  for (const part of ['@BotFather', 'telegram-owner.txt', 'the app it came from']) expect(printed()).toContain(part);
-  for (const argv of [
-    ['connect', 'helper', 'slack'],
-    ['connect', 'helper', 'irc'],
-    ['disconnect', 'helper', 'slack'],
-  ]) {
-    expect(await companion(argv)).toBe(1);
-  }
-  setLive([{ name: 'helper', apps: ['slack', 'telegram'] }]);
-  seen = watcher({ ok: true });
-  expect(await companion(['disconnect', 'helper', 'slack'])).toBe(0);
-  expect(asked(seen)).toEqual({ companion: 'helper', action: 'disconnect', app: 'slack' });
-});
-
-test('connecting WhatsApp asks for no secret: agentctl makes its bridge keys', async () => {
-  setLive([{ name: 'helper', apps: ['slack'] }]);
-  watcher({ ok: true });
-  expect(await companion(['connect', 'helper', 'whatsapp'])).toBe(0);
-  expect(printed()).toContain('linked device');
-  expect(printed()).not.toContain('Next: set');
-});
-
-test('a companion without apps is a record only, then gets a bot, and goes', async () => {
+test('a companion without a bot is a record only, then gets one, and goes', async () => {
   writeFileSync(join(home, 'prompt.md'), 'You look for what breaks.');
   const args = ['--display-name', 'QA', '--role', 'Finds bugs', '--prompt', `@${join(home, 'prompt.md')}`];
   expect(await companion(['create', 'qa', ...args, '--model', 'fast'])).toBe(0);
@@ -415,17 +323,17 @@ test('a companion without apps is a record only, then gets a bot, and goes', asy
   expect(err.join('')).toContain('no tool merge');
   err = [];
   expect(await companion(['restart', 'qa'])).toBe(1);
-  expect(err.join('')).toContain('has no apps, so no bot');
+  expect(err.join('')).toContain('has no bot');
   out = [];
   await companion(['list']);
-  expect(printed()).toContain('@qa (QA): no apps, T3 chats here · tools: get_issue, comment');
+  expect(printed()).toContain('@qa (QA): no bot, T3 chats here · tools: get_issue, comment');
   const seen = watcher({ ok: true });
-  expect(await companion(['connect', 'qa', 'telegram'])).toBe(0); // its first app: the same record gets its bot
-  expect(asked(seen)).toEqual({ companion: 'qa', action: 'create', displayName: 'QA', apps: ['telegram'] });
+  expect(await companion(['bot', 'qa'])).toBe(0); // the same record gets its bot
+  expect(asked(seen)).toEqual({ companion: 'qa', action: 'create', displayName: 'QA' });
   expect(store.byHandle('qa')?.container).toBe('qa');
-  expect(printed()).toContain('@BotFather');
-  setLive(['helper', { name: 'qa', apps: ['telegram'] }]);
-  expect((await store.list()).companions[0]?.apps).toEqual(['telegram']);
+  expect(printed()).toContain('channel attach <id> qa');
+  setLive([{ name: 'helper' }, { name: 'qa' }]);
+  expect(await companion(['bot', 'qa'])).toBe(1);
   const removed = watcher({ ok: true });
   out = [];
   expect(await companion(['remove', 'qa'])).toBe(0);
@@ -434,10 +342,10 @@ test('a companion without apps is a record only, then gets a bot, and goes', asy
   expect(printed()).toContain('Docket no longer asks it');
 });
 
-test('an app companion gets its record with its bot, and an older bot gets one by edit', async () => {
+test('a bot companion gets its record with its bot, and an older bot gets one by edit', async () => {
   mkdirSync(join(home, 'code', 'scout'), { recursive: true });
   watcher({ ok: true });
-  await companion(['create', 'scout', '--app', 'slack', '--role', 'Scouts', '--tools', 'none']);
+  await companion(['create', 'scout', '--bot', '--role', 'Scouts', '--tools', 'none']);
   expect([store.byHandle('scout')?.container, store.byHandle('scout')?.tools]).toEqual(['scout', []]);
   await companion(['edit', 'helper', '--role', 'Helps']); // a bot from before records: its record is made
   expect([store.byHandle('helper')?.container, store.byHandle('helper')?.role]).toEqual(['helper', 'Helps']);
@@ -448,13 +356,11 @@ test('an app companion gets its record with its bot, and an older bot gets one b
   expect(err.join('')).toContain('already exists');
 });
 
-test('create takes one --app per app, and an unknown flag prints the usage', () => {
-  expect(options([])).toMatchObject({ displayName: '', apps: [] }); // no app: no bot
-  expect(options(['--app', 'telegram', '--display-name', 'T', '--app', 'slack'])).toMatchObject({
-    displayName: 'T',
-    apps: ['telegram', 'slack'],
-  });
-  for (const argv of [['--kind', 'telegram'], ['--chat', 'telegram'], ['--app']]) {
+test('--bot takes no value, and an unknown flag prints the usage', () => {
+  expect(options([])).toMatchObject({ displayName: '', bot: false }); // no --bot: no bot
+  expect(options(['--bot', '--display-name', 'T'])).toMatchObject({ displayName: 'T', bot: true });
+  expect(options(['--display-name', 'T', '--bot'])).toMatchObject({ displayName: 'T', bot: true });
+  for (const argv of [['--app', 'telegram'], ['--kind', 'telegram'], ['--display-name']]) {
     expect(() => options(argv)).toThrow(Exit);
   }
 });
@@ -509,10 +415,13 @@ test('a wrong command prints the usage and exits 2', async () => {
   expect(err.join('')).toContain('companion list');
 });
 
-test('the records come from the Accounts app; its refusal and its silence are said as such', async () => {
+test('the records come from the Accounts app with the agent key; its refusal and its silence are said as such', async () => {
+  mkdirSync(join(home, '.config', 'agent'), { recursive: true });
+  writeFileSync(join(home, '.config', 'agent', 'accounts-key'), 'the-key\n');
   const server = Bun.serve({
     port: 0,
     fetch: async (req) => {
+      if (req.headers.get('x-accounts-key') !== 'the-key') return Response.json({ error: 'no key' }, { status: 403 });
       const path = new URL(req.url).pathname;
       if (path === '/api/companions') return Response.json({ companions: [], connectors: [], own: [...READ_TOOLS] });
       if (path === '/api/companions/save') {
@@ -524,7 +433,8 @@ test('the records come from the Accounts app; its refusal and its silence are sa
   });
   const url = `http://127.0.0.1:${server.port}`;
   try {
-    const records = accountsRecords(url);
+    expect(await failure(accountsRecords(url, join(home, 'elsewhere')).list())).toBe('companion: no key');
+    const records = accountsRecords(url, home);
     expect((await records.list()).own).toEqual([...READ_TOOLS]);
     expect(await failure(records.save({ handle: 'taken' }))).toBe('companion: @taken is taken.');
   } finally {

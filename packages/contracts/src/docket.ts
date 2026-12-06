@@ -16,10 +16,12 @@ import {
 } from '@agentlab/docket';
 import { z } from 'zod';
 import { JobView } from './jobs.ts';
-import { call } from './rpc.ts';
+import { Failure, call } from './rpc.ts';
 
 const Id = z.string().min(1).max(100);
 const Ref = z.string().trim().min(1).max(100); // an issue's id or its identifier (ENG-12)
+// where a page of closed issues starts: "<closed at>:<issue id>" ('' : nothing more)
+const ClosedCursor = z.string().regex(/^(\d+:[^:]{0,100})?$/);
 const BoardRef = z.string().trim().min(1).max(100); // a board's id or its key (ENG)
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -235,7 +237,7 @@ export const Board = z.object({
     pipeline: Pipeline,
     linear: LinearState,
   }),
-  statuses: z.array(Status.extend({ count: z.number().int() })),
+  statuses: z.array(Status.extend({ count: z.number().int() })), // count: all its issues, also the closed ones left out
   labels: z.array(Label),
   projects: z.array(Project),
   views: z.array(View),
@@ -245,7 +247,10 @@ export const Board = z.object({
   grants: z.array(Grant),
   assignable: z.array(Assignable),
   companions: z.array(Companion), // the viewer's own, the ones their @mentions reach
-  issues: z.array(IssueCard),
+  issues: z.array(IssueCard), // the open ones and the ones closed since `closed.since`
+  // closed issues closed before `since` are left out: `older` of them, newest first from `closed` with before=`next`
+  closed: z.object({ since: z.number(), older: z.number().int(), next: ClosedCursor }),
+  version: z.string(), // a hash of the rest: the board's ETag, so a page asking with If-None-Match gets a 304
   // the issues' calls to agents that wait on another try or ran out of them, newest first
   jobs: z.array(z.object({ issue: Id, job: JobView })),
   me: Person.extend({ agents: z.array(z.string()) }), // the viewer and their own agents
@@ -333,6 +338,21 @@ export const Notice = z.object({
 export const Acted = z.object({ message: z.string(), issue: IssueCard.nullable() });
 export type Acted = z.infer<typeof Acted>;
 
+// A refusal's one-tap way through: the person gives their agent this level on the board (setGrant), then tries again.
+export const GrantOffer = z.object({
+  kind: z.literal('grant'),
+  board: z.string(), // its id
+  key: z.string(), // ENG
+  agent: z.string(),
+  name: z.string(), // the companion or agent as the person @mentioned it
+  level: z.enum(['read', 'work']),
+});
+export type GrantOffer = z.infer<typeof GrantOffer>;
+
+// What a refused Docket call answers: the error, and an offer when one tap clears it.
+export const Refused = Failure.extend({ offer: GrantOffer.optional() });
+export type Refused = z.infer<typeof Refused>;
+
 const IssueFields = z.object({
   title: z.string().max(300),
   body: z.string().max(50_000),
@@ -356,6 +376,13 @@ export const docket = {
     output: z.object({ boards: z.array(BoardSummary), others: z.array(BoardCounts), me: Person }),
   }),
   board: call({ method: 'GET', path: '/api/docket/board', input: z.object({ board: BoardRef }), output: Board }),
+  // the board's closed issues closed before `before` (a board's `closed.next`; '' : its window's start), newest first
+  closed: call({
+    method: 'GET',
+    path: '/api/docket/closed',
+    input: z.object({ board: BoardRef, before: ClosedCursor.default('') }),
+    output: z.object({ issues: z.array(IssueCard), next: ClosedCursor }), // next '' : no more
+  }),
   issue: call({ method: 'GET', path: '/api/docket/issue', input: z.object({ ref: Ref }), output: Issue }),
   // the board's issues whose description or comments hold the words (titles the page matches itself)
   search: call({
@@ -551,3 +578,64 @@ export const docket = {
   readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),
   retryJob: act('retry-job', z.object({ issue: Ref, job: Id })),
 } as const;
+
+// --- files: bytes in and out, beside the JSON calls ---------------------------------------------------------------
+
+export const UPLOAD_MAX = 10 * 1024 * 1024; // bytes per uploaded file
+export const LINEAR_UPLOADS = 'uploads.linear.app'; // the only host the Linear file route fetches from
+// What an upload may be, known from its first bytes (never from the name or type the browser sent)
+export const FileType = z.enum([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/heic',
+  'application/pdf',
+]);
+export type FileType = z.infer<typeof FileType>;
+export const FileId = z.string().regex(/^[a-f0-9]{32}$/);
+
+export const Uploaded = z.object({
+  id: FileId,
+  name: z.string(), // the file's name, its extension the one its bytes are
+  type: FileType,
+  size: z.number().int(),
+  url: z.string(), // what the Markdown links to: the attachment route, or Linear's own address on a synced board
+  markdown: z.string(), // ![name](url) for an image, [name](url) for a PDF
+  attached: z.boolean(), // also added to the issue as a link (on a synced board, a Linear attachment)
+});
+export type Uploaded = z.infer<typeof Uploaded>;
+
+// Raw routes: their query is checked against `input`; the answer is the file's bytes (upload: Uploaded as JSON).
+export const docketFiles = {
+  // a Linear upload this board shows (its issues, comments or links), fetched with the board's Linear key
+  linear: { method: 'GET', path: '/api/docket/file', input: z.object({ board: BoardRef, url: z.string().max(2000) }) },
+  // the body is the file's bytes (any content type); `issue` also adds it to that issue
+  upload: {
+    method: 'POST',
+    path: '/api/docket/upload',
+    input: z.object({ board: BoardRef, issue: Ref.optional(), name: z.string().max(200).default('') }),
+    output: Uploaded,
+  },
+  attachment: { method: 'GET', path: '/api/docket/attachment', input: z.object({ id: FileId }) },
+} as const;
+
+// A Linear upload's address, strictly: https, Linear's upload host exactly, no user, no port; undefined otherwise.
+export function linearUpload(raw: string): URL | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== LINEAR_UPLOADS || url.port || url.username || url.password)
+    return undefined;
+  return url;
+}
+
+// How a page shows an address in Markdown on a board: a Linear upload through the Linear file route, else as it is.
+export function shownFileUrl(board: string, raw: string): string {
+  if (!linearUpload(raw)) return raw;
+  return `${docketFiles.linear.path}?${new URLSearchParams({ board, url: raw }).toString()}`;
+}

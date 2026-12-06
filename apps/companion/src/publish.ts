@@ -12,7 +12,6 @@ import type {
   TaskStatus,
 } from '@agentlab/companion-store';
 import * as chat from './chat/index.ts';
-import * as config from './config.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
 import * as decisions from './decisions.ts';
 import { CHANNEL, POLL } from './fsm.ts';
@@ -168,16 +167,11 @@ async function heartbeat(): Promise<void> {
   });
 }
 
-// Each chat app's connection, moved through CHANNEL from where it stood on the last beat: the apps it runs, then those
-// waiting for their secrets. Exported for tests.
+// Each channel's connection, moved through CHANNEL from where it stood on the last beat. Exported for tests.
 export function channels(at: number): ChannelData[] {
-  const apps = [...chat.KEYS, ...config.NEEDS_SETUP];
+  const apps = [...chat.KEYS];
   for (const app of apps) {
-    const start: ChannelState = config.NEEDS_SETUP.includes(app)
-      ? 'needs_setup'
-      : chat.PAUSED.has(app)
-        ? 'paused'
-        : 'connecting';
+    const start: ChannelState = chat.PAUSED.has(app) ? 'paused' : 'connecting';
     const row = channelRows.get(app) ?? { app, state: start, detail: '', since: at, link: '', features: [] };
     const [want, detail] = channelState(app, row, at);
     row.detail = detail;
@@ -187,7 +181,7 @@ export function channels(at: number): ChannelData[] {
       row.state = CHANNEL.to(row.state, step);
       row.since = at;
     }
-    row.link = chat.KEYS.includes(app) ? chat.workspace(app) : '';
+    row.link = chat.workspace(app);
     row.features = chat.features(app);
     channelRows.set(app, row);
   }
@@ -196,7 +190,6 @@ export function channels(at: number): ChannelData[] {
 
 // Where an app stands now, and why ('' when all is well).
 function channelState(app: string, old: ChannelData, at: number): [ChannelState, string] {
-  if (config.NEEDS_SETUP.includes(app)) return ['needs_setup', ''];
   if (chat.PAUSED.has(app)) return ['paused', ''];
   if (chat.connected(app)) return chat.paired(app) ? ['live', ''] : ['pairing', chat.pairingDetail(app)];
   const why = chat.connectionError(app);

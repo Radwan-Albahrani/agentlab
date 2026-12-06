@@ -1,22 +1,22 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
+import { companionThreads } from '@agentlab/companion-store';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { withAgentFolder } from './agentfolder.ts';
 import * as channels from './channels.ts';
 import * as cloudflare from './cloudflare.ts';
 import {
+  HOST_AGENT_ID,
   persistSeeds,
   privateHttps,
   privateNetwork,
   type AgentCfg,
   type Cluster,
-  type CompanionApp,
   type CompanionCfg,
 } from './config.ts';
 import * as convert from './convert.ts';
-import * as cutover from './cutover.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
 import * as earlyoom from './earlyoom.ts';
@@ -57,14 +57,12 @@ export interface Applied {
   changed_files: string[];
   companion_templates: Record<string, template.Result>;
   conversions: convert.Launch[]; // the btrfs conversions launched, each with whether it came up
-  cluster: Cluster; // the cluster as it is after (a companion's channels cutover changes it)
 }
 
 // One line of an agent's ~/.agentlab/companions.json.
 export interface CompanionEntry {
   name: string;
   display_name: string;
-  apps: CompanionApp[];
 }
 
 export async function folders(cfg: Cluster, plan: Plan): Promise<void> {
@@ -166,12 +164,12 @@ export async function docketFiles(cfg: Cluster, plan: Plan): Promise<void> {
   for (const a of cfg.agents) {
     const mine = `${secrets}/links/${a.id}.key`;
     const home = `${a.path}/home`;
-    const theirs = linkKeyOf(home);
+    const theirs = agentKeyOf(home, render.DOCKET_LINK_KEY);
     if (read(mine) && read(mine) === theirs) continue;
     await plan.do(`create the Docket link key of agent ${a.id}`, null, () => {
       const key = read(mine) || theirs || token(32);
       secretFile(mine, `${key}\n`, render.DOCKET_UID);
-      writeLinkKey(home, key);
+      writeAgentKey(home, render.DOCKET_LINK_KEY, key);
     });
   }
   const links = `${secrets}/links`;
@@ -192,22 +190,121 @@ export async function docketFiles(cfg: Cluster, plan: Plan): Promise<void> {
     });
 }
 
-// The agent's copy of its Docket link key, read without following the agent's links; '' when it has none.
-function linkKeyOf(home: string): string {
+// Each agent's Accounts key, which only the hub (root) and the gate (its group) have besides the agent:
+// <data>/secrets/accounts/<id>.key and the agent's ~/.config/agent/accounts-key (0600), the host agent's too.
+export async function accountsKeys(cfg: Cluster, plan: Plan): Promise<void> {
+  const dir = `${cfg.data}/${render.ACCOUNTS_KEYS_DIR}`;
+  if (!isDir(dir))
+    await plan.do(`create ${dir}`, null, () => {
+      mkdirSync(dir, { recursive: true, mode: 0o750 });
+      chownSync(dir, 0, render.GATE_UID);
+      chmodSync(dir, 0o750);
+    });
+  const homes: [string, string][] = cfg.agents.map((a) => [a.id, `${a.path}/home`]);
+  if (cfg.host_agent.enabled) homes.push([HOST_AGENT_ID, cfg.host_agent.home]);
+  for (const [id, home] of homes) {
+    const mine = `${dir}/${id}.key`;
+    const host = id === HOST_AGENT_ID;
+    const theirs = host ? read(`${home}/${render.ACCOUNTS_KEY}`) : agentKeyOf(home, render.ACCOUNTS_KEY);
+    if (read(mine) && read(mine) === theirs) continue;
+    await plan.do(`create the Accounts key of agent ${id}`, null, () => {
+      const key = read(mine) || theirs || token(32);
+      writeAtomic(mine, `${key}\n`, 0o640, { uid: 0, gid: render.GATE_UID });
+      if (host) {
+        mkdirSync(dirname(`${home}/${render.ACCOUNTS_KEY}`), { recursive: true, mode: 0o700 });
+        secretFile(`${home}/${render.ACCOUNTS_KEY}`, `${key}\n`);
+      } else writeAgentKey(home, render.ACCOUNTS_KEY, key);
+    });
+  }
+  const ids = new Set(homes.map(([id]) => id));
+  for (const name of isDir(dir) ? readdirSync(dir) : []) {
+    // a removed agent's key: nobody calls it with that any more
+    if (name.endsWith('.key') && !ids.has(name.slice(0, -4)))
+      await plan.do(`remove the Accounts key of ${name.slice(0, -4)}`, null, () => {
+        unlinkSync(join(dir, name));
+      });
+  }
+}
+
+function bridgeKey(cfg: Cluster, comp: CompanionCfg): string {
+  return read(`${cfg.data}/secrets/companions/${comp.name}/agent-key.txt`);
+}
+
+// Removes the bridge keys of companions no longer on the agent: they never call it again.
+export async function staleBridgeKeys(cfg: Cluster, plan: Plan): Promise<void> {
+  for (const a of cfg.agents) {
+    const home = `${a.path}/home`;
+    const names = new Set(cfg.companions.filter((c) => render.agentOf(cfg, c).id === a.id).map((c) => `${c.name}.key`));
+    let stale: string[] = [];
+    try {
+      stale = withAgentFolder(home, render.BRIDGE_KEYS, false, (f) => f.names('.key')).filter((n) => !names.has(n));
+    } catch {
+      continue; // none yet
+    }
+    for (const name of stale)
+      await plan.do(`remove the bridge key of ${name.slice(0, -4)} from agent ${a.id}`, null, () => {
+        withAgentFolder(home, render.BRIDGE_KEYS, false, (f) => {
+          f.remove(name);
+        });
+      });
+  }
+}
+
+export const BRIDGED_SEED = 'bridged-threads.json'; // in the agent's ~/.agentlab
+const ACCOUNTS_STATE = '.local/state/agent/accounts';
+
+// Once per agent: its Accounts app is handed the chats each of its companions started through the bridge before it
+// kept them, from the companion's own companion.db, so they stay the companion's. Its Accounts app reads the list on
+// start, records that it did (.migrations.json) and removes it; from then on this does nothing.
+export async function bridgedSeeds(cfg: Cluster, plan: Plan): Promise<void> {
+  for (const a of cfg.agents) {
+    const home = `${a.path}/home`;
+    if (!isDir(home) || accountsStepDone(home, 'bridged-threads')) continue;
+    const seed: Record<string, string[]> = {};
+    for (const c of cfg.companions.filter((c) => render.agentOf(cfg, c).id === a.id)) {
+      const threads = companionThreads(`${cfg.data}/companions/${c.name}/companion.db`);
+      if (threads.length) seed[c.name] = threads;
+    }
+    const count = Object.values(seed).flat().length;
+    if (!count) continue;
+    const text = `${JSON.stringify(seed)}\n`;
+    try {
+      if (withAgentFolder(home, '.agentlab', false, (f) => f.read(BRIDGED_SEED, 16 * 2 ** 20)) === text) continue;
+    } catch {
+      // no folder yet: written below
+    }
+    await plan.do(`hand agent ${a.id} the ${count} chats its companions started`, null, () => {
+      withAgentFolder(home, '.agentlab', true, (f) => {
+        f.write(BRIDGED_SEED, text);
+      });
+    });
+  }
+}
+
+// Whether the agent's Accounts app recorded one-time step `step` in its .migrations.json.
+function accountsStepDone(home: string, step: string): boolean {
+  try {
+    const did = withAgentFolder(home, ACCOUNTS_STATE, false, (f) => f.readJson('.migrations.json'));
+    return isObject(did) && typeof did[step] === 'string';
+  } catch {
+    return false; // its Accounts app never started
+  }
+}
+
+// A key file in the agent's home (`rel`), read without following the agent's links; '' when there is none.
+function agentKeyOf(home: string, rel: string): string {
   if (!isDir(home)) return '';
   try {
-    return withAgentFolder(home, dirname(render.DOCKET_LINK_KEY), false, (f) =>
-      (f.read('docket-link-key') ?? '').trim(),
-    );
+    return withAgentFolder(home, dirname(rel), false, (f) => (f.read(basename(rel)) ?? '').trim());
   } catch {
     return '';
   }
 }
 
-function writeLinkKey(home: string, key: string): void {
+function writeAgentKey(home: string, rel: string, key: string): void {
   if (!isDir(home)) owned(home);
-  withAgentFolder(home, dirname(render.DOCKET_LINK_KEY), true, (f) => {
-    f.write('docket-link-key', `${key}\n`, AGENT_UID, 0o600);
+  withAgentFolder(home, dirname(rel), true, (f) => {
+    f.write(basename(rel), `${key}\n`, AGENT_UID, 0o600);
   });
 }
 
@@ -298,13 +395,18 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
       seedCompanion(cfg, comp);
     });
   }
+  // its own bridge key, which tells the agent which companion calls; one an earlier companion has too (they once
+  // shared one) is made new
   const mine = `${data}/secrets/companions/${name}/agent-key.txt`;
-  const theirs = `${home}/home/.config/agent/bridge-key`;
-  if (!exists(mine) || !exists(theirs)) {
-    await plan.do(`create the bridge key shared by ${name} and agent ${a.id}`, null, () => {
-      const key = read(mine) || read(theirs) || token(32);
+  const kept = read(mine);
+  const earlier = cfg.companions.slice(0, cfg.companions.indexOf(comp));
+  const shared = earlier.some((c) => render.agentOf(cfg, c).id === a.id && bridgeKey(cfg, c) === kept);
+  const rel = `${render.BRIDGE_KEYS}/${name}.key`;
+  if (!kept || shared || agentKeyOf(`${home}/home`, rel) !== kept) {
+    await plan.do(`give ${name} its own bridge key into agent ${a.id}`, null, () => {
+      const key = kept && !shared ? kept : token(32);
       secretFile(mine, key, AGENT_UID);
-      secretFile(theirs, key, AGENT_UID);
+      writeAgentKey(`${home}/home`, rel, key);
     });
   }
   const hubKey = `${data}/secrets/companions/${name}/${HUB_KEY_FILE}`;
@@ -313,33 +415,10 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
       secretFile(hubKey, token(32), AGENT_UID);
     });
   }
-  if (comp.apps.includes('whatsapp') && !channels.movedOf(cfg, comp)) await whatsappFiles(cfg, comp, plan);
-}
-
-// A WhatsApp companion's bridge: its session folder (the linked account's keys, root-only parent, never in the folder
-// the hub mounts) and its keys file, written once.
-export async function whatsappFiles(cfg: Cluster, comp: CompanionCfg, plan: Plan): Promise<void> {
-  const session = render.whatsappData(cfg, comp);
-  if (!isDir(session)) {
-    await plan.do(`create ${session}`, null, () => {
-      mkdirSync(dirname(session), { recursive: true, mode: 0o700 });
-      mkdirSync(session, 0o700);
-      chown(session, render.GOWA_UID);
-    });
-  }
-  const keys = render.whatsappSecret(cfg, comp);
-  if (!exists(keys)) {
-    const text = `APP_BASIC_AUTH=companion:${token(16)}\nWHATSAPP_WEBHOOK_SECRET=${token(32)}\n`;
-    await plan.do(`create ${comp.name}'s WhatsApp bridge keys`, null, () => {
-      secretFile(keys, text, AGENT_UID);
-    });
-  }
 }
 
 export function companionList(cfg: Cluster, a: AgentCfg): CompanionEntry[] {
-  return cfg.companions
-    .filter((c) => c.agent === a.id)
-    .map((c) => ({ name: c.name, display_name: c.display_name, apps: c.apps }));
+  return cfg.companions.filter((c) => c.agent === a.id).map((c) => ({ name: c.name, display_name: c.display_name }));
 }
 
 // ~/.agentlab/companions.json in each agent, read by the in-container `companion` command.
@@ -509,7 +588,10 @@ export async function apply(
   await coreFiles(cfg, plan);
   await queueFolders(cfg, plan);
   await docketFiles(cfg, plan);
+  await accountsKeys(cfg, plan);
   for (const comp of cfg.companions) await companionFiles(cfg, comp, plan);
+  await staleBridgeKeys(cfg, plan);
+  await bridgedSeeds(cfg, plan); // before the agents' stacks deploy: their Accounts app reads it on start
   await channels.files(cfg, plan);
   await deploy.ensureNetworks(cfg, plan);
   const files = render.allFiles(cfg);
@@ -547,11 +629,8 @@ export async function apply(
     await finishHttps(cfg, plan);
     deploy.orphans(cfg);
     templates = await template.updateAll(cfg, plan);
-    // after the merge: a companion moving onto its channels service already runs the code for it
-    cfg = await cutover.moveAll(cfg, plan, { configPath, templates });
-    await deploy.connect(cfg, plan);
   }
   if (!dry && !changed.length) say('  rendered files unchanged');
   if (!dry && only === null) await health.waitReady(cfg);
-  return { changed_files: changed, companion_templates: templates, conversions, cluster: cfg };
+  return { changed_files: changed, companion_templates: templates, conversions };
 }

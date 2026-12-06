@@ -11,7 +11,6 @@ import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
 import type { Transport } from '@agentlab/chat-adapters';
 import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
-import * as config from '../src/config.ts';
 import * as drafts from '../src/drafts.ts';
 import { settled } from '../src/later.ts';
 import * as posts from '../src/posts.ts';
@@ -145,7 +144,6 @@ test('Slack implements everything chat calls', () => {
   expect([t.APP, t.HISTORY, t.ACTS_AS_OWNER, t.KNOWS_DELETIONS]).toEqual(['Slack', true, true, true]);
   expect([t.PUBLIC_BOT, t.TOPICS]).toEqual([false, false]);
   expect(chat.KEYS).toEqual(['slack']);
-  expect(config.APP_IDS).toEqual(['slack']);
   expect(chat.APP()).toBe('Slack');
   expect(chat.slackTransport()).toBe(s());
 });

@@ -1,6 +1,6 @@
 // The companion's side of a channel, end to end in one process: RemoteTransports (as the companion runs them) on top of
 // the service's channel actors, with Telegram's fake underneath. What the owner writes reaches the companion with the
-// ids it stored before (its legacy channel) or qualified by channel (any other), the sync calls are answered from what
+// ids it stored (a channel with bare ids) or qualified by channel (any other), the sync calls are answered from what
 // the service said, answers go back through the actor to the app, a send never throws, files travel through the
 // spool, and the companion's policy decides who may give work.
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -112,7 +112,7 @@ function world(): World {
 }
 
 // A Telegram channel with Leafy attached, and Leafy's RemoteTransport for it.
-async function side(w: World, id: string, legacy: boolean): Promise<Side> {
+async function side(w: World, id: string, bare: boolean): Promise<Side> {
   const fakes: FakeChannel[] = [];
   const open: Opener = async (ctx) => {
     const fake = await telegramFake(ctx);
@@ -136,7 +136,7 @@ async function side(w: World, id: string, legacy: boolean): Promise<Side> {
   const t = new RemoteTransport({
     channel: id,
     app: 'telegram',
-    legacy,
+    bare,
     link,
     spool: join(w.dir, 'spool', 'leafy'),
     files: join(w.dir, 'files'),
@@ -156,7 +156,7 @@ async function side(w: World, id: string, legacy: boolean): Promise<Side> {
   return s;
 }
 
-describe("a companion's own channel from before (legacy): the ids it stored keep resolving", () => {
+describe('a channel with bare ids: the ids the companion stored keep resolving', () => {
   test('the owner writes, the companion hears it with bare ids and answers in the same chat', async () => {
     const w = world();
     const s = await side(w, 'leafy-telegram', true);

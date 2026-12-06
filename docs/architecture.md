@@ -31,16 +31,16 @@ This page is the contract every part of the repo follows. Change it first, then 
 Every service is TypeScript on Bun, in one workspace: `apps/` are the programs, `packages/` the code more than one of
 them runs (see [packages/README.md](../packages/README.md)); each app is its own deploy target.
 
-| Part | Folder | What it is |
-|---|---|---|
-| `agentctl` | `apps/agentctl/`, `cli/agentctl` | The CLI. Reads `cluster.toml`, installs host prerequisites, renders everything into `<data>/rendered/`, deploys (Coolify or plain Compose), manages agents, Cloudflare and backups. `cli/agentctl` is its launcher: it installs Bun and runs agentctl from a release (below). |
-| agent image | `image/`, `apps/accounts/`, `apps/agent-tools/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts app (`apps/accounts`), the agent's commands and its worker (`apps/agent-tools`), its own queue, throttle shims. |
-| gate | `apps/gate/` | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker. |
-| hub | `apps/hub/`, `hub/web/` | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens. |
-| Docket | `apps/docket/` | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync. |
-| companion | `apps/companion/` | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout. |
-| host | `apps/host/`, `host/` | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps. |
-| skill | `skills/agentlab/` | Instructions for an AI agent that installs and operates a cluster over SSH. |
+| Part        | Folder                                          | What it is                                                                                                                                                                                                                                                                    |
+| ----------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentctl`  | `apps/agentctl/`, `cli/agentctl`                | The CLI. Reads `cluster.toml`, installs host prerequisites, renders everything into `<data>/rendered/`, deploys (Coolify or plain Compose), manages agents, Cloudflare and backups. `cli/agentctl` is its launcher: it installs Bun and runs agentctl from a release (below). |
+| agent image | `image/`, `apps/accounts/`, `apps/agent-tools/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts app (`apps/accounts`), the agent's commands and its worker (`apps/agent-tools`), its own queue, throttle shims.      |
+| gate        | `apps/gate/`                                    | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker.                                                                                                                  |
+| hub         | `apps/hub/`, `hub/web/`                         | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens.                                                                                                                                                                              |
+| Docket      | `apps/docket/`                                  | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync.                                                                                                                                                                                        |
+| companion   | `apps/companion/`                               | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout.                                                                                                                 |
+| host        | `apps/host/`, `host/`                           | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                        |
+| skill       | `skills/agentlab/`                              | Instructions for an AI agent that installs and operates a cluster over SSH.                                                                                                                                                                                                   |
 
 **Queues.** Background work is a BullMQ job in its stack's own Valkey (`@agentlab/queue`): the host's
 (`agentlab-queue.service`), the hub's, Docket's, each agent's (supervisord's `queue`) and each companion's. A queue
@@ -68,12 +68,12 @@ cancelled or retried from the Jobs page; a queue's whole state is its `<data>/qu
 How people reach the cluster and prove who they are is pluggable (`[auth]` in `cluster.toml`). Everything behind
 the edge is the same in every mode.
 
-| `auth.mode` | Sign-in | Ingress (`auth.ingress`, default) | Identity the gate trusts |
-|---|---|---|---|
-| `cloudflare-access` | Cloudflare Access (any Zero Trust login method; one-time PIN by email needs no setup) | `cloudflared` tunnel → `127.0.0.1:8088` | `Cf-Access-Jwt-Assertion`, verified (RS256, `aud`, `iss`, expiry); private HTTPS: the gate's own OIDC sign-in through Access |
-| `tailscale` | being on the tailnet | `tailscale serve` → `127.0.0.1:8088` | `Tailscale-User-Login`, set by `tailscale serve` |
-| `tinyauth` | tinyauth (Google OAuth etc.), runs in the core stack | `public` (edge on :80/:443, Let's Encrypt) or `cloudflared` (tunnel, no Access) | `Remote-Email`, set by tinyauth's forwardAuth response |
-| `none` | nobody: local testing only (gate needs `GATE_ALLOW_NONE=1`) | loopback | everyone is admin |
+| `auth.mode`         | Sign-in                                                                               | Ingress (`auth.ingress`, default)                                               | Identity the gate trusts                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare-access` | Cloudflare Access (any Zero Trust login method; one-time PIN by email needs no setup) | `cloudflared` tunnel → `127.0.0.1:8088`                                         | `Cf-Access-Jwt-Assertion`, verified (RS256, `aud`, `iss`, expiry); private HTTPS: the gate's own OIDC sign-in through Access |
+| `tailscale`         | being on the tailnet                                                                  | `tailscale serve` → `127.0.0.1:8088`                                            | `Tailscale-User-Login`, set by `tailscale serve`                                                                             |
+| `tinyauth`          | tinyauth (Google OAuth etc.), runs in the core stack                                  | `public` (edge on :80/:443, Let's Encrypt) or `cloudflared` (tunnel, no Access) | `Remote-Email`, set by tinyauth's forwardAuth response                                                                       |
+| `none`              | nobody: local testing only (gate needs `GATE_ALLOW_NONE=1`)                           | loopback                                                                        | everyone is admin                                                                                                            |
 
 Allowed people are always the agent owners plus `auth.admins`, plus (cloudflare-access, tinyauth) everyone in `auth.allow_domains` (they sign in but get an agent only if they own one); `agentctl apply` pushes that list to the sign-in
 system where it can (Cloudflare Access policy, tinyauth whitelist; for Tailscale the tailnet ACL is the admin's job
@@ -96,6 +96,7 @@ there.
 **Private over HTTPS** (`[auth.cloudflare] https = true`, written by setup for new installs). Gateway TLS decryption
 stays off, so no Cloudflare root certificate goes on devices; Access still allows or refuses each connection to the
 private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypted request. Instead:
+
 - the edge listens on container port 443 too (`websecure`, no host port) with a Let's Encrypt certificate by DNS-01
   (Traefik's `cloudflare` provider, `CF_DNS_API_TOKEN_FILE` pointing at the token mounted read-only; one
   `*.<parent>` wildcard per parent name, so the CT log shows no agent names);
@@ -111,10 +112,10 @@ private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypt
 - the gate adds `X-Agentlab-Proof` (HMAC over its answer, two minutes) as in every signed-in mode (below);
 - every agent gets a private name from `pair_domain` (`<id>-t3.<zone>`): routed over the tunnel, an alias on the edge,
   served on 443 straight to its T3 (T3's pairing protects it, no gate), and covered by the Access application.
-Make before break: the Access application keeps port 80 only until the edge serves a trusted certificate (checked
-from the host at `10.207.0.2:443` with SNI); then `apply` (`finish_https`) adds 443 for every name and writes
-`<data>/secrets/gate/https-live`, after which the gate answers plain HTTP with a 308 to HTTPS. Before that, plain
-HTTP keeps the Access JWT path. Port 80 stays in the Access application so even the redirect is only for your people.
+  Make before break: the Access application keeps port 80 only until the edge serves a trusted certificate (checked
+  from the host at `10.207.0.2:443` with SNI); then `apply` (`finish_https`) adds 443 for every name and writes
+  `<data>/secrets/gate/https-live`, after which the gate answers plain HTTP with a 308 to HTTPS. Before that, plain
+  HTTP keeps the Access JWT path. Port 80 stays in the Access application so even the redirect is only for your people.
 
 **Phone pushes on a private network.** With `[hub] bark_port` and `network = "private"`, the Bark server gets a
 private name too, `[hub] bark_hostname` (default `bark.<zone>`): a hostname route, an edge alias and an `extra_hosts`
@@ -257,13 +258,13 @@ naming an agent you may not open is ignored.
 
 First-level hostnames, so Cloudflare's free Universal SSL covers them and no wildcard DNS is needed:
 
-| Host | What | Who |
-|---|---|---|
-| `cluster.domain` (e.g. `agents.example.com`) | **your own agent**, chosen by who you signed in as | anyone with an agent; admins |
-| `cluster.hub_domain` (e.g. `agents-hub.example.com`) | the hub, scoped to you (see "Your hub") | anyone with an agent; admins |
-| `cluster.coolify_domain` (optional) | Coolify UI (`host:8000`) | admins |
-| `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app | T3's own pairing only |
-| `auth.tinyauth.domain` (tinyauth mode) | tinyauth's login page | anyone |
+| Host                                                                 | What                                               | Who                          |
+| -------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------- |
+| `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as | anyone with an agent; admins |
+| `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")            | anyone with an agent; admins |
+| `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                           | admins                       |
+| `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app          | T3's own pairing only        |
+| `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                              | anyone                       |
 
 In `tailscale` mode there is one MagicDNS name: `domain` is served on 443 and the hub on `auth.hub_port` (default
 8443), each by its own `tailscale serve` mapping onto its own ingress entrypoint; `pair_domain` isn't needed (apps on
@@ -276,14 +277,14 @@ name its certificate names; T3 pairing links keep the address they were made fro
 
 On `cluster.domain`, paths decide the tool:
 
-| Path | Goes to (inside the chosen agent) |
-|---|---|
-| `/_agentlab/` | menu (served by the gate): your links, onboarding status; pick or switch among the agents you may open |
-| `/_agentlab/accounts/` | Accounts app `:8790` (prefix stripped): JSON API + redirects; its UI is the hub's agent page. `/_agentlab/accounts/browser` is what "Browser" links to: the viewer while a browser is open, else a "no browser open" page |
-| `/_agentlab/browser/` | noVNC `:6080` (prefix stripped; websocket at `/_agentlab/browser/websockify`) |
-| `/_agentlab/files/` | the agent's file manager (`files-<id>` sidecar, File Browser, base URL `/_agentlab/files`, no auth of its own) |
-| `/_agentlab/terminal/` | ttyd `:7681` (ttyd runs with `--base-path /_agentlab/terminal`, prefix NOT stripped) |
-| everything else `/` | T3 `:3773` |
+| Path                   | Goes to (inside the chosen agent)                                                                                                                                                                                                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/_agentlab/`          | menu (served by the gate): your links, onboarding status; pick or switch among the agents you may open                                                                                                                                                                                                                            |
+| `/_agentlab/accounts/` | Accounts app `:8790` (prefix stripped): its redirects (its JSON API takes only the hub's and the gate's Accounts key, or a companion's own bridge key on the bridge); its UI is the hub's agent page. `/_agentlab/accounts/browser` is what "Browser" links to: the viewer while a browser is open, else a "no browser open" page |
+| `/_agentlab/browser/`  | noVNC `:6080` (prefix stripped; websocket at `/_agentlab/browser/websockify`)                                                                                                                                                                                                                                                     |
+| `/_agentlab/files/`    | the agent's file manager (`files-<id>` sidecar, File Browser, base URL `/_agentlab/files`, no auth of its own)                                                                                                                                                                                                                    |
+| `/_agentlab/terminal/` | ttyd `:7681` (ttyd runs with `--base-path /_agentlab/terminal`, prefix NOT stripped)                                                                                                                                                                                                                                              |
+| everything else `/`    | T3 `:3773`                                                                                                                                                                                                                                                                                                                        |
 
 `/_agentlab/view/<id>?next=/path` (any agent you may open) sets the `agentlab_view` cookie; `/_agentlab/view/me` clears it.
 
@@ -295,7 +296,7 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
    MCP servers, optionally GitHub (`gh auth login` device flow). At least one AI sign-in is required to finish; the
    Accounts app records completion in `~/.config/agent/onboarded` and serves `GET /api/onboarding` → `{done, steps}`.
 2. **The gate enforces it**: in pass 1, a request for T3 (`/` paths) on an agent whose onboarding isn't done gets a
-   302 to `https://<hub_domain>/agents/<id>/onboarding` (the gate asks `http://agent-<id>:8790/api/onboarding`, caching `done`; admins
+   302 to `https://<hub_domain>/agents/<id>/onboarding` (the gate asks `http://agent-<id>:8790/api/onboarding` with the agent's Accounts key, caching `done`; admins
    viewing someone else are not redirected).
 3. **"Open T3"** at the end of onboarding mints a one-time T3 pairing link (`t3 pair --ttl 5m`) for this browser and
    redirects to it on the same domain, so the browser gets its T3 session without copying anything.
@@ -307,7 +308,7 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
      Access application whose policy is Bypass. Without `pair_domain`, app pairing is unavailable and the page says
      why.
    - `tailscale`: the tailnet URL itself (identity comes with the connection).
-   Paired devices are listed and revocable (`t3 auth session`).
+     Paired devices are listed and revocable (`t3 auth session`).
 
 ## Companions the agent can change
 
@@ -317,13 +318,13 @@ customize its companions: add a feature, change the persona, remove a behaviour.
 - **One record per companion, on its agent.** `~/.config/agent/companions.json`, written only by the Accounts app
   (`apps/accounts/src/companions.ts`): name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
   connectors it may use, and `container` (its bot's name on the cluster, or empty). The hub (the owner's Docket
-  routes), the image's `companion` command (through the Accounts app on `127.0.0.1:8790`) and the `/companion` skill
-  all edit this one record. A companion's chat apps are never stored there: they are the host's
-  (`<data>/state/companions.json`, the agent's live list `~/.agentlab/companions.json`).
-- **A companion needs no chat app.** With no apps (`companion create <name>` without `--app`) it is only a record: an
+  routes), the image's `companion` command (through the Accounts app on `127.0.0.1:8790`, with the agent's Accounts key) and the `/companion` skill
+  all edit this one record. A companion's chat apps are never stored there or anywhere of the companion's: they are
+  the channels it is attached to on its person's channels service (`<data>/state/channels.json`).
+- **A companion needs no chat app.** Without `--bot` (`companion create <name>`) it is only a record: an
   @mention on Docket starts a T3 chat on the owner's agent in its role, and it answers in the thread. No container, no
-  secrets. `companion connect <name> <app>` later gives the same record a bot (everything below), and `companion
-  remove` drops the record (and the bot).
+  secrets. `companion bot <name>` later gives the same record a bot (everything below), `channel attach <id> <name>`
+  puts it on a channel, and `companion remove` drops the record (and the bot).
 - **Docket's MCP server decides each chat's tools.** The Docket service serves the board's operations as tools
   (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge, archive, delete or
   stop; `apps/docket/src/mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
@@ -336,6 +337,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
+- **The `channels` MCP server sets up the owner's channels from the agent's own chats.** `/usr/local/bin/channels-mcp`
+  is the same relay, to `127.0.0.1:8793/mcp/channels`; the Accounts app serves it (`apps/accounts/src/channels-mcp.ts`)
+  to a thread granted to no companion and started by none through the bridge only (a companion's chat is refused,
+  with a record or not). Its tools (`apps`, `list`, `status`, `create`, `attach`, `detach`, `move`, `rename`, `whatsapp_link`, `wait_live`, `people`) are request files like the
+  `channel` command's; the host answers the reads (`channel-list`, `channel-people`, `channel-link`) at intake from the
+  owner's channels service (`apps/host/src/watch/channel-reads.ts`), with the result's `data`. The person is always
+  the asking agent's owner, never a tool argument, and another person's channel is refused in the words of a missing
+  one. Secrets never pass through a tool: `channel secret <id> <key>` takes the value on stdin (a T3 `request_secret`
+  file), checks it with the app first (Slack `auth.test` / `apps.connections.open`, Telegram `getMe`, Discord
+  `users/@me`) and prints what the token is, never the value.
 
 - **The code lives in the agent's workspace.** `agentctl apply` seeds `/workspace/companions/<name>/` (host:
   `<agent path>/workspace/companions/<name>/`) once from the companion template as a git repo (initial commit
@@ -356,15 +367,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   `<data>/companions/<name>/template.json` (the hub's `templateUpdate`), `update.json`, `agentctl status`.
 - **The companion runs that code.** `agentlab/companion` is a base image (Bun + the template's dependencies, installed
   from its `bun.lock`); the container mounts the checkout read-only at `/app`, and its launcher runs a copy of it with the
-  image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its `apps` (`slack`, the default, `telegram`,
-  `whatsapp`, `discord`, or several; the first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a
-  transport per app (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge
-  agentctl runs beside it in the companion's stack on a network only the two share, which posts its webhook to the
-  companion; the bridge is a linked device of the owner's own number, so the companion writes only in their self chat
-  or a chat they called it in: `apps/companion/README.md`, "WhatsApp"). The launcher's required secrets and the hub's wording, secrets and
-  Slack-only settings (errands, team mode, dry run: they need the owner's Slack user token) follow it; the bot's
-  `heartbeat.json` says `apps` too. One agent can have a Slack and a Telegram companion side by side: each has its own
-  container, secrets folder, queue and state. If the checkout's `bun.lock` differs from the image's, its dependencies
+  image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its chat apps are the
+  channels it is attached to on its person's channels service (`apps/channels`), passed as `COMPANION_CHANNELS`
+  (defaults first): one bot, a remote transport per channel. The service holds every connection and chat secret
+  (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge per
+  channel that agentctl runs beside the service on a network only the two share; the bridge is a linked device of the
+  owner's own number, so a companion writes only in their self chat or a chat they called it in:
+  `apps/companion/README.md`, "WhatsApp"). The hub's wording and Slack-only settings (errands, team mode, dry run:
+  they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
+  agent can have two companions side by side: each has its own container, secrets folder, queue and state. If the
+  checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its
   jobs) on the agent's network with a key of its own (`<data>/secrets/companions/<name>/hub-key.txt`), which nothing
@@ -377,7 +389,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   - Logs: `/workspace/.companion/<name>/logs/companion.log` (rotated), status: `/workspace/.companion/<name>/status.json`
     (heartbeat, last error).
   - The image's `companion` command wraps all of it: `list | show | tools | create | edit | status | logs [-f] | test |
-    connect | disconnect | manifest | remove | secret | settings | restart | stop | start` (`test` runs the checkout's
+connect | disconnect | manifest | remove | secret | settings | restart | stop | start` (`test` runs the checkout's
     tests inside the agent; `secret` reads the value from stdin only; `show`, `tools` and `edit` work on the record).
 - **A companion belongs to its agent, and the agent fully controls it**: creates, customizes, configures and removes
   it, and the two hand work to each other through the companion bridge. There is no admin/agent split: every companion
@@ -397,22 +409,23 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   - `settings~companion~<name>`: the payload is the settings object, merged into its settings.json (the same
     settings the hub edits).
   - `restart` / `stop` / `start` / `remove` carry `{at}`. Every action works only on companions of the requesting agent.
-- **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion create`
+- **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion manifest`
   prints a prefilled "create app from manifest" link (manifest from the checkout's `packages/chat-adapters/src/slack/manifest.yml` with the display
-  name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them with
-  `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` (or `companion connect <name>
-  telegram` for one it already has) prints the @BotFather
-  steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot), and the
-  agent sets the bot token and that id the same way. So is a Discord bot: `--app discord` prints the developer-portal
-  steps (create the application and its token, turn on Message Content Intent, invite it to their server, copy their
-  User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
+  name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them on the
+  Slack channel with `channel secret`. A Telegram bot is the person's too: `channel add <id> telegram` prints the
+  @BotFather steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot),
+  and the agent sets the bot token and that id the same way. So is a Discord bot: `channel add <id> discord` prints the
+  developer-portal steps (create the application and its token, turn on Message Content Intent, invite it to their
+  server, copy their User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
 - **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/cluster/src/chat-apps.ts`
   (id, name, icon, secret files, wording, markup, pairing, setup text), and the companion, hub, host, agentctl and
   agent-tools read it instead of naming an app. Adding an app = one entry there plus its adapter folder
   `packages/chat-adapters/src/<id>/` (raw link, transport, format, fake), loaded by id. Ids: a new app is qualified,
   every id it hands out
   is `app:raw` (`discord:123…`; the prefix comes off only where it calls its own API), so ids never pass for another
-  app's; Slack, Telegram and WhatsApp keep their legacy bare ids (recognised by shape), and nothing stored is migrated.
+  app's; Slack, Telegram and WhatsApp keep bare ids (recognised by shape), and nothing stored is migrated. A
+  channel's attachment says whether its companion keys what it stores by those bare ids (`bare_ids`) or by the
+  channel's id.
   Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not
   in) is one conversation per mention chain, a chat id of its own with one task. `<chat>` is the Telegram chat the mention
   came from (admin checks and links use it); `<conversation>` names the mention chain or forum topic.
@@ -449,24 +462,51 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
 
 ```json
 {
-  "name": "example", "domain": "agents.example.com", "hub_domain": "agents-hub.example.com",
-  "coolify_domain": "", "pair_domain": "{id}-t3.example.com", "short_host": "", "short_host_set": false,
-  "timezone": "UTC", "data": "/srv/agentlab",
-  "deploy": "coolify", "isolation": "sysbox", "publish_address": "127.0.0.1",
-  "auth": {"mode": "cloudflare-access", "ingress": "cloudflared", "admins": ["admin@example.com"], "allow_domains": [],
-           "cloudflare": {"team": "example", "audience": "<AUD tag>"}, "tinyauth": {"domain": ""}, "hub_port": 8443},
-  "hub": {"publish": 0, "extra_stacks": [], "extra_secrets": {"folder": "", "map": "", "label": "Other secrets"}},
+  "name": "example",
+  "domain": "agents.example.com",
+  "hub_domain": "agents-hub.example.com",
+  "coolify_domain": "",
+  "pair_domain": "{id}-t3.example.com",
+  "short_host": "",
+  "short_host_set": false,
+  "timezone": "UTC",
+  "data": "/srv/agentlab",
+  "deploy": "coolify",
+  "isolation": "sysbox",
+  "publish_address": "127.0.0.1",
+  "auth": {
+    "mode": "cloudflare-access",
+    "ingress": "cloudflared",
+    "admins": ["admin@example.com"],
+    "allow_domains": [],
+    "cloudflare": { "team": "example", "audience": "<AUD tag>" },
+    "tinyauth": { "domain": "" },
+    "hub_port": 8443
+  },
+  "hub": { "publish": 0, "extra_stacks": [], "extra_secrets": { "folder": "", "map": "", "label": "Other secrets" } },
   "agents": [
-    {"id": "sara", "owner": "sara@example.com", "memory": "12g", "cpus": 4, "upstream": "http://agent-sara",
-     "hostname": "agent-sara", "image": "", "publish": {}, "path": "/srv/agentlab/agents/sara", "storage_unit": "",
-     "subnet": "10.207.1.0/24", "pair_host": "sara-t3.example.com", "color": ""}
+    {
+      "id": "sara",
+      "owner": "sara@example.com",
+      "memory": "12g",
+      "cpus": 4,
+      "upstream": "http://agent-sara",
+      "hostname": "agent-sara",
+      "image": "",
+      "publish": {},
+      "path": "/srv/agentlab/agents/sara",
+      "storage_unit": "",
+      "subnet": "10.207.1.0/24",
+      "pair_host": "sara-t3.example.com",
+      "color": ""
+    }
   ],
-  "storage": {"mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g"},
-  "limits": {"total_memory": "96g", "throttle": {"agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25}},
-  "android": {"enabled": true, "system_image": "system-images;android-35;google_apis;x86_64"},
-  "backups": {"enabled": true, "keep_days": 14, "time": "03:30"},
-  "companions": [{"name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack"}],
-  "companion_policy": {"self_service": true, "max_per_agent": 0}
+  "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
+  "limits": { "total_memory": "96g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
+  "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
+  "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
+  "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
+  "companion_policy": { "self_service": true, "max_per_agent": 0 }
 }
 ```
 
@@ -488,7 +528,8 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 <data>/files/<id>/                  the agent's file manager config and database
 <data>/state/                       agentctl's own state (companions.json, subnet numbers, seeded companions)
 <data>/hub/                         hub state and the host API's socket (host.sock)
-<data>/docket/                      Docket's database (docket.db)
+<data>/docket/                      Docket's database (docket.db) and files/: uploads (images and PDFs) and, in
+                                    files/linear/, the size-capped cache of Linear's uploads fetched with a board's key
 <data>/queues/<stack>/              each stack's queue (Valkey's socket and append-only files): host
                                     (agentlab-queue.service), hub, docket, companion-<name>
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
@@ -500,17 +541,17 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 
 ## Containers and networks
 
-| Container | Image | Networks | Notes |
-|---|---|---|---|
-| `agent-<id>` (alias) | `agentlab/agent` | `agentlab-<id>` | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_DOMAIN`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports |
-| `files-<id>` | `gtstef/filebrowser` (pinned in `versions.json`) | `agentlab-<id>` | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; heavy folders excluded from indexing only |
-| `edge` | `traefik` (pinned in `versions.json`) | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089, `ping` 127.0.0.1:8082 (its health check, `traefik healthcheck`); file provider `<data>/rendered/edge/` |
-| `cloudflared` | `cloudflare/cloudflared` (pinned in `versions.json`) | `agentlab-edge` | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC) |
-| `gate` | `agentlab/gate` | `agentlab-edge` + every `agentlab-<id>` | `:8080`, reads `cluster.json`; asks agents for onboarding state |
-| `tinyauth` | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge` | tinyauth mode only |
-| `docket` | `agentlab/docket` | `agentlab-docket` (with the hub) + every `agentlab-<id>` | `:8080`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys) |
-| `hub` | `agentlab/hub` | `agentlab-edge` + `agentlab-docket` + every `agentlab-<id>` | `:8080` (web and API), `:8081` (Docket's notices, its network only); mounts `rendered/` ro, the host API socket (`hub/host.sock`), `companions/`, `secrets/`, each agent's `path` at `/agents/<id>`, its state `<data>/hub/data` at `/data` (phone-push keys, display settings); optional `[hub] bark_url` / `bark_public` turn phone pushes on; `[hub] publish` (one-person setups) maps a host port and sets `HUB_PUBLISHED_OWNER`; `[hub] extra_secrets` mounts another host folder of secrets (admins only, its own group, its own map) |
-| `companion-<name>` | `agentlab/companion` (base) | `agentlab-<agent id>` | runs the agent's checkout `/workspace/companions/<name>` mounted ro at `/app`; talks to its agent's Accounts bridge; its API on `:8792` takes the hub's key only; its stack's own queue (service `queue`, no network) |
+| Container            | Image                                                                                                                        | Networks                                                     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-<id>` (alias) | `agentlab/agent`                                                                                                             | `agentlab-<id>`                                              | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_DOMAIN`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports                                                                                                                                                   |
+| `files-<id>`         | `gtstef/filebrowser` (pinned in `versions.json`)                                                                             | `agentlab-<id>`                                              | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; heavy folders excluded from indexing only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `edge`               | `traefik` (pinned in `versions.json`)                                                                                        | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089, `ping` 127.0.0.1:8082 (its health check, `traefik healthcheck`); file provider `<data>/rendered/edge/`                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `cloudflared`        | `cloudflare/cloudflared` (pinned in `versions.json`)                                                                         | `agentlab-edge`                                              | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC)                                                                                                                                                                                                                                                                                                                                                                                       |
+| `gate`               | `agentlab/gate`                                                                                                              | `agentlab-edge` + every `agentlab-<id>`                      | `:8080`, reads `cluster.json`; asks agents for onboarding state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `tinyauth`           | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge`                                              | tinyauth mode only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `docket`             | `agentlab/docket`                                                                                                            | `agentlab-docket` (with the hub) + every `agentlab-<id>`     | `:8080`; with `[hub] publish`, also `:8082` on its fixed `10.207.255.3` on `agentlab-docket` only, the one listener (used by the hub's published listener) that takes a request without a sign-in as `DOCKET_PUBLISHED_OWNER`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys)                                                                                                                                                                                                                                                             |
+| `hub`                | `agentlab/hub`                                                                                                               | `agentlab-edge` + `agentlab-docket` + every `agentlab-<id>`  | `:8080` (web and API), `:8081` (Docket's notices, its network only); mounts `rendered/` ro, the host API socket (`hub/host.sock`), `companions/`, `secrets/`, each agent's `path` at `/agents/<id>`, its state `<data>/hub/data` at `/data` (phone-push keys, display settings); optional `[hub] bark_url` / `bark_public` turn phone pushes on; `[hub] publish` (one-person setups) maps a host port to `:8082` on network `agentlab-hub-published` (`10.207.254.0/24`, the hub's alone and its default gateway), the only listener that takes a request without a sign-in as `HUB_PUBLISHED_OWNER`; `[hub] extra_secrets` mounts another host folder of secrets (admins only, its own group, its own map) |
+| `companion-<name>`   | `agentlab/companion` (base)                                                                                                  | `agentlab-<agent id>`                                        | runs the agent's checkout `/workspace/companions/<name>` mounted ro at `/app`; talks to its agent's Accounts bridge; its API on `:8792` takes the hub's key only; its stack's own queue (service `queue`, no network)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Ports inside an agent: 3773 T3, 8790 Accounts, 6080 noVNC, 7681 terminal; the files sidecar listens on 80.
 
@@ -520,26 +561,26 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 
 ## Host services (systemd)
 
-| Unit | What |
-|---|---|
-| `agentlab.slice` | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB) |
-| `agentlab-disks.service` | mounts the storage images (pool or per person) before Docker starts |
-| `agentlab-queue.service` | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host` |
-| `agentlab-throttle.service` | admission control for heavy jobs across all agents |
-| `agentlab-watch.service` | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below) |
-| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents can't open connections to shared services or the host) |
-| `cloudflared.service` | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`) |
+| Unit                        | What                                                                                                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentlab.slice`            | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB)         |
+| `agentlab-disks.service`    | mounts the storage images (pool or per person) before Docker starts                                                                                                                           |
+| `agentlab-queue.service`    | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host`                                                                                              |
+| `agentlab-throttle.service` | admission control for heavy jobs across all agents                                                                                                                                            |
+| `agentlab-watch.service`    | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below) |
+| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents can't open connections to shared services or the host)                                                                                  |
+| `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                |
 
 The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/host/src/main.ts
 <command>`). The watcher's schedules are jobs in the host queue, shown and run again from the hub's Manage page:
 
-| Schedule | What |
-|---|---|
-| `janitor` | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below) |
-| `backup` | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled` |
-| `update` | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"` |
-| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run |
-| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from main plus the accepted upgrades, checked here quickly and decided by CI on a `deps/*` branch (only the jobs the change affects; a red job is rerun with and without the upgrade before anything is held), kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
+| Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `janitor`         | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                                        |
+| `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                       |
+| `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from main plus the accepted upgrades, checked here quickly and decided by CI on a `deps/*` branch (only the jobs the change affects; a red job is rerun with and without the upgrade before anything is held), kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
@@ -563,6 +604,7 @@ an update) can take the host's other services down with it. Every safeguard belo
 `apply` (so every `update`) install it, idempotently and shown by `apply --dry-run`, and `doctor` checks it.
 
 **Memory budget.**
+
 - `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
   least 8 GiB, for the host).
 - `system.slice` keeps `MemoryLow=6G` (`/etc/systemd/system/system.slice.d/50-agentlab-memory-low.conf`), so Docker
@@ -588,6 +630,7 @@ free memory, preferring agentlab's tools (bun, node, vitest, browsers, claude, t
 Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server.
 
 **Everything restarts itself.**
+
 - Every rendered stack's services are `restart: unless-stopped` (`render.test.ts` checks every service of every
   stack), so a Docker or host restart brings them back.
 - The always-on host units (`agentlab-queue`, `-throttle`, `-watch`, `cloudflared`, the host agent) are
@@ -610,6 +653,7 @@ minutes on a first start.
 **Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old.
 
 **Safe updates.**
+
 - `agentctl update` never deploys during heavy work: agentlab's transient units in `agentlab.slice` (host jobs, the
   dependency checks' sandboxes, conversions, the storage scan), or a host short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
   `--force`. `update --dry-run` says what would hold it.
@@ -645,20 +689,20 @@ Windows boots); `--dry-run` prints each script's diff. Registering them to run a
 highest) needs Windows admin, so the first apply runs from a WSL terminal opened as administrator; without it they
 fall back to starting at sign-in, and doctor says so.
 
-| Task | What |
-|---|---|
-| `agentlab-boot` | at startup: attaches `[wsl] vhds` (`wsl --mount --vhd --bare`), starts the distro, mounts and checks `[wsl] mounts`, then holds the distro up (`sleep infinity`). Whenever WSL goes down it does it all again (backing off to 5 min while it keeps failing). `boot.up` holds the time its keepalive started; log `boot.log` |
+| Task                | What                                                                                                                                                                                                                                                                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentlab-boot`     | at startup: attaches `[wsl] vhds` (`wsl --mount --vhd --bare`), starts the distro, mounts and checks `[wsl] mounts`, then holds the distro up (`sleep infinity`). Whenever WSL goes down it does it all again (backing off to 5 min while it keeps failing). `boot.up` holds the time its keepalive started; log `boot.log`                     |
 | `agentlab-watchdog` | every 2 min (`[wsl] watchdog`): probes `wsl -d <distro> -u root --exec /bin/true` with a 60 s timeout; 3 misses in a row run `wsl --shutdown` (stopping the WSL service if that hangs) and the boot task brings everything back. It restarts a stopped boot task and leaves a disabled one alone (WSL kept down on purpose). Log `watchdog.log` |
 
 The watchdog's states (PowerShell, so not XState; `wslhost.ts`'s `WATCHDOG` machine names the same ones and
 `watchdogState` checks a saved state against it), saved as `<state> <misses>` in `watchdog.state`:
 
-| State | Means | Next |
-|---|---|---|
-| `ok` | the last probe answered | `missing` on a miss |
-| `missing` | `misses` probes in a row went unanswered (1-2) | `ok` on an answer, `restarting` at 3 |
+| State        | Means                                               | Next                                                          |
+| ------------ | --------------------------------------------------- | ------------------------------------------------------------- |
+| `ok`         | the last probe answered                             | `missing` on a miss                                           |
+| `missing`    | `misses` probes in a row went unanswered (1-2)      | `ok` on an answer, `restarting` at 3                          |
 | `restarting` | it ran `wsl --shutdown`; the boot task restarts WSL | `recovered` on an answer, `missing` if it freezes again first |
-| `recovered` | the first answer after a restart | `ok` on the next answer, `missing` on a miss |
+| `recovered`  | the first answer after a restart                    | `ok` on the next answer, `missing` on a miss                  |
 
 A probe while the distro isn't running counts as nothing (the boot task is bringing it back).
 

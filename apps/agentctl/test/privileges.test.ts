@@ -46,18 +46,11 @@ function elevate(...argv: string[]): string[] | null {
 }
 
 describe('Privileges', () => {
-  test('companion create takes its apps, and connect takes one', () => {
-    expect(args('companion', 'create', 'sara', 'h').list('app')).toEqual([]);
-    expect(args('companion', 'create', 'sara', 'h', '--app', 'telegram', '--app', 'slack').list('app')).toEqual([
-      'telegram',
-      'slack',
-    ]);
-    expect(args('companion', 'connect', 'sara', 'h', 'telegram').value('app')).toBe('telegram');
-    expect(args('companion', 'connect', 'sara', 'h', 'discord').value('app')).toBe('discord');
-    expect(args('companion', 'create', 'sara', 'h', '--app', 'discord').list('app')).toEqual(['discord']);
-    expect(args('companion', 'disconnect', 'sara', 'h', 'slack').action).toBe('disconnect');
-    expect(() => args('companion', 'create', 'sara', 'h', '--kind', 'telegram')).toThrow(ParseError);
-    expect(() => args('companion', 'connect', 'sara', 'h', 'irc')).toThrow(ParseError);
+  test("companion create takes no chat app: a companion's apps are its channels", () => {
+    expect(args('companion', 'create', 'sara', 'h').action).toBe('create');
+    expect(() => args('companion', 'create', 'sara', 'h', '--app', 'telegram')).toThrow(ParseError);
+    expect(() => args('companion', 'connect', 'sara', 'h', 'telegram')).toThrow(ParseError);
+    expect(args('channel', 'attach', 'work-slack', 'h').action).toBe('attach');
     let help = '';
     try {
       parseArgs(['companion', 'create', '--help']);
@@ -65,8 +58,7 @@ describe('Privileges', () => {
       if (!(error instanceof HelpShown)) throw error;
       help = error.text;
     }
-    expect(help).toContain('--app');
-    expect(help).not.toContain('--kind');
+    expect(help).not.toContain('--app');
   });
 
   test('argument errors name the command they are about, like argparse', () => {
@@ -101,8 +93,6 @@ describe('Privileges', () => {
       ['agent', 'adopt', 'sara'],
       ['companion', 'create', 'sara', 'helper'],
       ['companion', 'remove', 'sara', 'helper'],
-      ['companion', 'connect', 'sara', 'helper', 'telegram'],
-      ['companion', 'disconnect', 'sara', 'helper', 'slack'],
     ];
     const plain = [
       ['doctor'],

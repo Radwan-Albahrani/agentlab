@@ -1,6 +1,6 @@
-// One companion on Slack, Telegram and WhatsApp at once (tests_apps/conftest.py): COMPANION_APPS is fixed when
+// One companion on Slack, Telegram and WhatsApp at once (tests_apps/conftest.py): COMPANION_TEST_APPS is fixed when
 // config.ts first loads, so this folder runs in a `bun test --isolate` of its own (suites.test.ts):
-//   COMPANION_APPS=slack,telegram,whatsapp bun test --isolate ./apps/companion/test/.apps
+//   COMPANION_TEST_APPS=slack,telegram,whatsapp bun test --isolate ./apps/companion/test/.apps
 // Slack is faked at its client (chat-adapters slack/fake.ts), Telegram at its Bot API (telegram/fake.ts), WhatsApp at its GOWA
 // bridge (whatsapp/fake.ts, the owner's phone linked), T3 at its calls.
 import './apps.ts';

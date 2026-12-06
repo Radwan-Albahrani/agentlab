@@ -667,22 +667,19 @@ function WhatsAppPeople({ name, field: f }: { name: string; field: SettingField 
 
 type Secret = CompanionSecrets['items'][number];
 
-/** What the companion connects with, one group per connection; values are never shown: Replace sets a new one and the
- * companion restarts with it. `only`: one connection's (a channel's page). */
-export function Secrets({ name, display, only }: { name: string; display: string; only?: string }) {
+/** What the companion connects with, one group per connection (GitHub, notes; its chat apps are its channels'); values
+ * are never shown: Replace sets a new one and the companion restarts with it. */
+export function Secrets({ name, display }: { name: string; display: string }) {
   const query = useCompanionSecrets(name);
   const [open, setOpen] = useState<Secret | null>(null);
   if (!query.data) return <SkeletonRows count={5} />;
   const titled: [Secret['group'], string][] = [
-    ...Object.values(CHAT_APPS).map((app): [Secret['group'], string] => [app.id, app.name]),
     ['github', 'GitHub · pull request reviews'],
     ['notes', 'Notes for the agent'],
   ];
   const groups = titled
-    .filter(([g]) => !only || g === only)
     .map(([g, title]) => ({ key: g, title, items: query.data.items.filter((s) => s.group === g) }))
     .filter((g) => g.items.length);
-  if (only && !groups.length) return null;
   if (!groups.length)
     return (
       <EmptyState icon={<Icon name="key" />} title="No secrets">

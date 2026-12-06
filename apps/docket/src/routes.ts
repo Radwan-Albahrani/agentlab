@@ -1,10 +1,11 @@
 // People's routes (contracts' `docket`), reached only through the hub: each request's viewer comes from the gate's
 // proof, checked here, never from a parameter; every call is scoped to the boards they are on.
-import { docket } from '@agentlab/contracts/docket';
+import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/contracts/docket';
 import { jobs } from '@agentlab/contracts/jobs';
 import { refuse, serve } from '@agentlab/contracts/fastify';
 import { identify, type Trust } from '@agentlab/scope';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import { agentsOf, boardFor, canRead, need, type IssueRow, type PersonWho } from './access.ts';
 import {
   answerInvite,
@@ -23,6 +24,7 @@ import {
 } from './boards.ts';
 import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
 import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
+import { attachment, fileHeaders, linearFile, upload, type FileStore, type Served } from './files.ts';
 import { inbox, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
 import {
@@ -50,12 +52,13 @@ import { catalogue } from './mcp/tools.ts';
 import { moveIssues } from './move.ts';
 import { setHandle } from './people.ts';
 import { decide, pickUp, start, stop, undo } from './runs.ts';
-import { boardsView, boardView, card, issueView, toolsView } from './shown.ts';
+import { boardsView, boardView, card, closedPage, issueView, toolsView } from './shown.ts';
 import { retrying } from './unreached.ts';
 
 export interface RouteDeps {
   trust: () => Trust;
   linear: LinearDeps;
+  files: FileStore;
 }
 
 function viewerOf(ctx: Ctx, deps: RouteDeps, req: FastifyRequest): PersonWho {
@@ -69,11 +72,17 @@ function viewerOf(ctx: Ctx, deps: RouteDeps, req: FastifyRequest): PersonWho {
   return { kind: 'person', email: found.viewer.email, admin: found.viewer.admin };
 }
 
+// Whether an If-None-Match names this version (weak or strong, alone or in a list).
+function unchanged(asked: string | undefined, version: string): boolean {
+  if (!asked) return false;
+  return asked.split(',').some((tag) => tag.trim().replace(/^W\//, '') === `"${version}"` || tag.trim() === '*');
+}
+
 async function guarded<T>(fn: () => Promise<T> | T): Promise<T> {
   try {
     return await fn();
   } catch (error) {
-    if (error instanceof DocketError) throw refuse(error.status, error.message);
+    if (error instanceof DocketError) throw refuse(error.status, error.message, error.offer);
     throw error;
   }
 }
@@ -88,7 +97,17 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
 
   // reads
   serve(app, docket.boards, async (_i, req) => guarded(() => boardsView(ctx, viewerOf(ctx, deps, req))));
-  serve(app, docket.board, async (i, req) => guarded(() => boardView(ctx, viewerOf(ctx, deps, req), i.board)));
+  serve(app, docket.board, async (i, req, reply) =>
+    guarded(async () => {
+      const view = await boardView(ctx, viewerOf(ctx, deps, req), i.board);
+      void reply.header('etag', `W/"${view.version}"`);
+      if (unchanged(req.headers['if-none-match'], view.version)) return reply.code(304).send() as never;
+      return view;
+    }),
+  );
+  serve(app, docket.closed, async (i, req) =>
+    guarded(() => closedPage(ctx, viewerOf(ctx, deps, req), i.board, i.before)),
+  );
   serve(app, docket.issue, async (i, req) => guarded(() => issueView(ctx, viewerOf(ctx, deps, req), i.ref)));
   serve(app, docket.search, async (i, req) =>
     guarded(() => ({ ids: searchText(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer'), i.q) })),
@@ -183,6 +202,37 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       return { message: `You are @${me.handle}.`, issue: null };
     }),
   );
+
+  // files: raw routes, bytes in and out (contracts' `docketFiles`)
+  const queryOf = <S extends z.ZodType>(schema: S, req: FastifyRequest): z.output<S> => {
+    const parsed = schema.safeParse(req.query);
+    if (!parsed.success) throw refuse(400, z.prettifyError(parsed.error));
+    return parsed.data;
+  };
+  const sendFile = (reply: FastifyReply, f: Served) =>
+    reply.code(200).headers(fileHeaders(f)).send(Buffer.from(f.bytes));
+  app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => {
+    done(null, body);
+  });
+  app.get(docketFiles.linear.path, async (req, reply) => {
+    const who = viewerOf(ctx, deps, req);
+    const i = queryOf(docketFiles.linear.input, req);
+    return sendFile(reply, await guarded(() => linearFile(ctx, deps.files, deps.linear, who, i.board, i.url)));
+  });
+  app.get(docketFiles.attachment.path, async (req, reply) => {
+    const who = viewerOf(ctx, deps, req);
+    const i = queryOf(docketFiles.attachment.input, req);
+    return sendFile(reply, await guarded(() => attachment(ctx, deps.files, who, i.id)));
+  });
+  app.post(docketFiles.upload.path, { bodyLimit: UPLOAD_MAX }, async (req) => {
+    const who = viewerOf(ctx, deps, req);
+    const i = queryOf(docketFiles.upload.input, req);
+    if (!Buffer.isBuffer(req.body)) throw refuse(415, 'Send the file’s bytes as the body.');
+    const body = req.body;
+    return docketFiles.upload.output.parse(
+      await guarded(() => upload(ctx, deps.files, deps.linear, who, i, new Uint8Array(body))),
+    );
+  });
 
   // Linear
   serve(app, docket.linearKey, async (i, req) =>

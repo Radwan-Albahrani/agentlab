@@ -61,8 +61,8 @@ partway: leave the image alone and run `apply`, which checks it and rolls it bac
 A companion's code belongs to its agent (`<agent path>/workspace/companions/<name>/`, a git repo); the agent changes
 and restarts it with its `companion` command, so you normally leave it alone. If one is down after a change, its log is
 in `<agent path>/workspace/.companion/<name>/logs/companion.log` with `status.json` beside it; let the owner know, and
-their agent can revert and restart. "Not configured" means its Slack secrets are missing: the owner adds them in their
-dashboard, or an admin with `agentctl secret set companion/<name>/bot-token.txt` (and `app-token.txt`).
+their agent can revert and restart. "Not configured" means its agent key is missing (`agentctl apply` writes it). Its
+chat apps are the channels it is attached to: their secrets and state are on the owner's Channels page.
 
 Template updates arrive on their own: every `apply` and `update` merges a changed companion template into each
 checkout as a commit, restarts the companion, and undoes that merge if it then won't start. `agentctl status` lists

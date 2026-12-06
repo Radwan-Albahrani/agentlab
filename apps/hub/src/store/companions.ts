@@ -10,11 +10,9 @@ import {
   type Field,
   type Heartbeat,
   type RunnerStatus,
-  type WhatsappLink,
-  WHATSAPP_LINK,
 } from '@agentlab/companion-store';
 import { writeFileAtomic } from '@agentlab/files';
-import { readFileSync, statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
+import { statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentDir, app, apps, companions, displayName } from '../cluster.ts';
 import { CompanionConfig } from '../db/config.ts';
@@ -280,26 +278,8 @@ export class Companions {
   saveSecret(name: string, file: string, value: string): boolean {
     const path = `companions/${name}/${file}`;
     if (!Object.hasOwn(this.secrets.secretsMap(), path)) throw new Refusal('Not one of its secrets.');
-    // its app's own rules: a token is never empty, an owner is one raw person id of that app
-    const owner = ADAPTERS.find((a) => a.secrets.owner === file);
-    if (owner && !owner.rawId.test(value.trim())) throw new Refusal(`That isn't a ${owner.name} user ID.`);
-    if (ADAPTERS.some((a) => a.secrets.token === file) && !value.trim()) throw new Refusal('Paste the token first.');
     const exists = this.secrets.all().some((s) => s.name === path);
     return this.secrets.save(path, value, !exists);
-  }
-
-  // What the companion wrote for linking its owner's phone while it still holds: an expired QR or code, or a failure
-  // older than ten minutes, reads as null.
-  whatsappCard(name: string): WhatsappLink | null {
-    let link: WhatsappLink | undefined;
-    try {
-      link = JSON.parse(readFileSync(join(this.folder(name), WHATSAPP_LINK), 'utf8')) as WhatsappLink;
-    } catch {
-      return null;
-    }
-    if (typeof link !== 'object' || !Object.keys(link).length) return null;
-    if (link.state === 'failed') return now() - (link.at ?? 0) < 600 ? link : null;
-    return (link.expires ?? 0) > now() ? link : null;
   }
 
   // Gives one WhatsApp person access, or takes it back, in the one `access` setting (the companion's "/allow" and

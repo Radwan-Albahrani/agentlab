@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { writeRuns, writeThreads } from './db/t3-fixture.ts';
-import { appIds, chatRuns, dispatchCommand, interrupt, t3Socket } from './t3.ts';
+import { writeMessages, writeRuns, writeThreads } from './db/t3-fixture.ts';
+import { appIds, chatActivity, chatRuns, dispatchCommand, interrupt, t3Socket } from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx } from './testing.ts';
 
 describe("the T3 app's ids", () => {
@@ -46,6 +46,29 @@ describe("a chat's runs as T3's database shows them", () => {
     writeRuns(ctx.paths.t3Db, runs('interrupted'));
     expect(chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted' });
     expect(chatRuns(ctx, 'none')).toEqual({ going: [], last: '' });
+  });
+
+  test("its last activity: its own or a worker's change, run or message, whichever is newest", () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    const s = (iso: string) => Date.parse(iso) / 1000;
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'lead', updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'user' },
+    ]);
+    writeRuns(ctx.paths.t3Db, []);
+    writeMessages(ctx.paths.t3Db, []);
+    expect(chatActivity(ctx, 'none')).toBe(0);
+    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T10:00:00.000Z'));
+    const run = { id: 'r1', thread: 'kid', status: 'running', requested: '2026-12-01T11:00:00.000Z', completed: null };
+    writeRuns(ctx.paths.t3Db, [run], [['kid', 'lead']]);
+    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T11:00:00.000Z'));
+    writeMessages(ctx.paths.t3Db, [
+      ['kid', '2026-12-01T11:30:00.000Z'],
+      ['other', '2026-12-01T13:00:00.000Z'],
+    ]);
+    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T11:30:00.000Z'));
+    writeRuns(ctx.paths.t3Db, [{ ...run, status: 'completed', completed: '2026-12-01T12:00:00.000Z' }]);
+    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T12:00:00.000Z'));
   });
 });
 

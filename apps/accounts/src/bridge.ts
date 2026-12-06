@@ -1,10 +1,12 @@
-// The companion bridge into this agent's T3 (contracts' bridge.ts), keyed by ~/.config/agent/bridge-key (no file: the
-// bridge is off). A chat a companion bot starts (`companion`: its container) speaks for that companion's record: it
-// gets the companion's Docket tools and the role the owner wrote for it.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+// The companion bridge into this agent's T3 (contracts' bridge.ts). Each companion has its own key
+// (~/.config/agent/bridge-keys/<name>.key), and the key says which companion calls: it starts chats as itself only,
+// sends to, stops and ends only the chats it started (or Docket granted it), and answers only the hand-overs it took.
+// A chat a companion bot starts speaks for that companion's record: it gets the companion's Docket tools and the role
+// the owner wrote for it.
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, eq, gt, inArray, lt } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
 import { bridge, KEY_HEADER } from '@agentlab/contracts/bridge';
@@ -12,7 +14,7 @@ import { refuse, serve } from '@agentlab/contracts/fastify';
 import { add } from '@agentlab/queue';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import { handovers, starts, type RunsDb } from './db/index.ts';
+import { bridgedThreads, grants, handovers, starts, type RunsDb } from './db/index.ts';
 import type { Grants } from './docket/grants.ts';
 import { handoverOver, moveHandover } from './docket/handover-machine.ts';
 import { keyMatches } from './docket/link.ts';
@@ -29,47 +31,68 @@ export interface BridgeDeps {
   agentQueue: Queue;
 }
 
-// '' when the companion's key is the bridge key (constant time), else why not.
-export function refusal(ctx: Ctx, key: string): string {
-  if (!existsSync(ctx.paths.bridgeKey)) return 'bridge disabled';
-  return keyMatches(ctx.paths.bridgeKey, key) ? '' : 'bad key';
+// The companion whose key `key` is (constant time); '' when it is none of theirs.
+export function companionOf(ctx: Ctx, key: string): string {
+  let names: string[];
+  try {
+    names = readdirSync(ctx.paths.bridgeKeys);
+  } catch {
+    return '';
+  }
+  for (const file of names) {
+    const name = file.endsWith('.key') ? file.slice(0, -4) : '';
+    if (companions.CONTAINER.test(name) && keyMatches(join(ctx.paths.bridgeKeys, file), key)) return name;
+  }
+  return '';
+}
+
+// Whether `companion` started chat `thread` through the bridge, or Docket granted it to that companion's record.
+export function owns(b: Pick<BridgeDeps, 'ctx' | 'db'>, companion: string, thread: string): boolean {
+  const started = b.db.select().from(bridgedThreads).where(eq(bridgedThreads.thread, thread)).get();
+  if (started) return started.companion === companion;
+  const granted = b.db.select().from(grants).where(eq(grants.thread, thread)).get()?.companion;
+  return Boolean(granted) && granted === companions.ofContainer(b.ctx, companion)?.id;
 }
 
 type StartInput = z.output<typeof bridge.start.input>;
 
 const inFlight = new Map<string, Promise<string>>();
 
-// The chat for a start: the one this request id already opened, or a new one.
-export function start(b: BridgeDeps, input: StartInput): Promise<string> {
+// The chat for a start: the one this companion's request id already opened, or a new one.
+export function start(b: BridgeDeps, companion: string, input: StartInput): Promise<string> {
+  const request = `${companion}/${input.requestId}`;
   const kept = b.db
     .select()
     .from(starts)
-    .where(and(eq(starts.requestId, input.requestId), gt(starts.at, b.ctx.now() - START_KEPT_S)))
+    .where(and(eq(starts.requestId, request), gt(starts.at, b.ctx.now() - START_KEPT_S)))
     .get();
   if (kept) return Promise.resolve(kept.thread);
-  const running = inFlight.get(input.requestId);
+  const running = inFlight.get(request);
   if (running) return running;
-  const work = startNew(b, input).finally(() => inFlight.delete(input.requestId));
-  inFlight.set(input.requestId, work);
+  const work = startNew(b, companion, request, input).finally(() => inFlight.delete(request));
+  inFlight.set(request, work);
   return work;
 }
 
-async function startNew(b: BridgeDeps, input: StartInput): Promise<string> {
+async function startNew(b: BridgeDeps, companion: string, request: string, input: StartInput): Promise<string> {
   const title = input.title ? ['--title', input.title.slice(0, 120)] : [];
   const model = input.tier === 'standard' ? t3.standardArgs(b.ctx) : [];
   const args = ['start', '--json', ...title, ...model, input.project, '-'];
-  const p = companions.ofContainer(b.ctx, input.companion ?? '');
+  const p = companions.ofContainer(b.ctx, companion);
   const role = p?.prompt ? `You work as ${p.name}. The owner describes your role:\n${p.prompt}\n\n` : '';
   const started = await b.grants.granting(async () => {
     const r = await t3.thread(b.ctx, args, role + input.message);
     const thread = str(r.out['threadId']);
+    if (thread) {
+      b.db.insert(bridgedThreads).values({ thread, companion, at: b.ctx.now() }).onConflictDoNothing().run();
+    }
     if (thread && p) b.grants.grant(thread, p.id, b.ctx.now());
     return { r, thread };
   });
   const { r, thread } = started;
   if (r.timedOut) throw refuse(504, 't3 timed out');
   if (!r.ok || !thread) throw refuse(502, `T3 did not start the chat: ${(r.stderr || str(r.out['raw'])).slice(-300)}`);
-  b.db.insert(starts).values({ requestId: input.requestId, thread, at: b.ctx.now() }).onConflictDoNothing().run();
+  b.db.insert(starts).values({ requestId: request, thread, at: b.ctx.now() }).onConflictDoNothing().run();
   b.db
     .delete(starts)
     .where(lt(starts.at, b.ctx.now() - START_KEPT_S))
@@ -156,33 +179,47 @@ export async function releaseWorktrees(ctx: Ctx, thread: string): Promise<string
 
 export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
   const { ctx } = b;
+  const callers = new WeakMap<FastifyRequest, string>();
+  const caller = (req: FastifyRequest): string => callers.get(req) ?? '';
+  const mine = (req: FastifyRequest, thread: string): void => {
+    if (!owns(b, caller(req), thread)) throw refuse(403, 'not a chat this companion started');
+  };
   app.register((scope, _opts, done) => {
     scope.addHook('preHandler', async (req, reply) => {
       const given = req.headers[KEY_HEADER];
-      const why = refusal(ctx, typeof given === 'string' ? given : '');
-      if (why) await reply.code(403).send({ error: why });
+      const who = companionOf(ctx, typeof given === 'string' ? given : '');
+      if (!who) return reply.code(403).send({ error: 'not a companion of this agent' });
+      callers.set(req, who);
     });
-    serve(scope, bridge.start, async (input) => ({ threadId: await start(b, input) }));
-    serve(scope, bridge.send, async (input) => {
+    serve(scope, bridge.start, async (input, req) => {
+      if (input.companion && input.companion !== caller(req)) throw refuse(403, 'a companion starts chats as itself');
+      return { threadId: await start(b, caller(req), input) };
+    });
+    serve(scope, bridge.send, async (input, req) => {
+      mine(req, input.thread);
       const r = await t3.thread(ctx, ['send', '--json', input.thread, '-'], input.message);
       if (r.timedOut) throw refuse(504, 't3 timed out');
       if (!r.ok) throw refuse(502, `T3 refused it: ${(r.stderr || str(r.out['raw'])).slice(-300)}`);
       return { ok: true as const, delivery: str(r.out['delivery']) };
     });
-    serve(scope, bridge.respond, async (input) => {
+    serve(scope, bridge.respond, async (input, req) => {
+      mine(req, input.thread);
       if (!(await t3.answer(ctx, input.thread, input.message).catch(t3Failed)))
         throw refuse(409, 'no pending question');
       return { ok: true as const };
     });
-    serve(scope, bridge.stop, async (input) => {
+    serve(scope, bridge.stop, async (input, req) => {
+      mine(req, input.thread);
       await t3.interrupt(ctx, input.thread).catch(t3Failed);
       return { ok: true as const };
     });
-    serve(scope, bridge.archive, async (input) => {
+    serve(scope, bridge.archive, async (input, req) => {
+      mine(req, input.thread);
       await t3.archive(ctx, input.thread).catch(t3Failed);
       return { ok: true as const };
     });
-    serve(scope, bridge.release, async (input) => {
+    serve(scope, bridge.release, async (input, req) => {
+      mine(req, input.thread);
       await add(
         b.agentQueue,
         release,
@@ -191,7 +228,8 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       );
       return { releasing: input.thread };
     });
-    serve(scope, bridge.escalate, async (input) => {
+    serve(scope, bridge.escalate, async (input, req) => {
+      mine(req, input.thread);
       const selection = t3.defaultSelection(ctx);
       if (!selection) throw refuse(409, 'no default model');
       await t3.configure(ctx, input.thread, selection).catch(t3Failed);
@@ -202,30 +240,38 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       if (!r.ok) throw refuse(502, r.text || 'no answer');
       return { text: r.text };
     });
-    // taken ones too: a companion that lost its job for one queues it again
-    serve(scope, bridge.handovers, () => {
+    // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
+    // kept is anyone's)
+    serve(scope, bridge.handovers, (_input, req) => {
       const open = b.db
         .select()
         .from(handovers)
-        .where(inArray(handovers.state, ['open', 'taken']))
+        .where(
+          or(
+            eq(handovers.state, 'open'),
+            and(eq(handovers.state, 'taken'), or(isNull(handovers.taker), eq(handovers.taker, caller(req)))),
+          ),
+        )
         .all();
       return Promise.resolve({ items: open.map((h) => ({ id: h.id, kind: h.kind, repo: h.repo, number: h.number })) });
     });
-    serve(scope, bridge.take, (input) => {
+    serve(scope, bridge.take, (input, req) => {
       const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
       if (row && !handoverOver(row.state)) {
+        if (row.taker && row.taker !== caller(req)) throw refuse(409, 'another companion took it');
         const state = moveHandover(row.state, { type: 'take' });
         b.db
           .update(handovers)
-          .set({ state, taken: row.taken ?? ctx.now() })
+          .set({ state, taken: row.taken ?? ctx.now(), taker: caller(req) })
           .where(eq(handovers.id, row.id))
           .run();
       }
       return Promise.resolve({ ok: true as const });
     });
-    serve(scope, bridge.handBack, (input) => {
+    serve(scope, bridge.handBack, (input, req) => {
       const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
       if (row && !handoverOver(row.state)) {
+        if (row.taker && row.taker !== caller(req)) throw refuse(403, 'another companion took it');
         const answer =
           input.state === 'done'
             ? { verdict: input.verdict ?? '', summary: input.summary, url: input.url }

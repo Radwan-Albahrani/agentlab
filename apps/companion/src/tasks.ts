@@ -6,7 +6,7 @@ import { policy } from '@agentlab/companion-store';
 import { handle, defineJob } from '@agentlab/queue';
 import { epoch, stamp } from '@agentlab/t3db';
 import * as limits from '@agentlab/t3db/limits';
-import type { Job } from 'bullmq';
+import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
 import * as cases from './cases.ts';
@@ -264,11 +264,18 @@ async function runSend(d: SendData, job: Job): Promise<void> {
       if (!res.ok) throw new Error(t3.errorText(res) || 'T3 did not take it');
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      if (lastTry(job)) {
+      const refused = !res.ok && res.refused === true;
+      if (refused || lastTry(job)) {
         await chat.react(task.channel, d.ts, 'eyes', true);
-        await chat.post(task.channel, task.thread_ts, `:warning: I couldn't pass that on: ${why}`);
+        await chat.post(
+          task.channel,
+          task.thread_ts,
+          refused
+            ? `:warning: I can't reach this conversation's chat in ${AGENT} any more (${why}). Start a new conversation with me and I'll open a fresh chat.`
+            : `:warning: I couldn't pass that on: ${why}`,
+        );
       }
-      throw error;
+      throw refused ? new UnrecoverableError(why) : error;
     }
     d = { ...d, sent: true, delivery: res.delivery ?? '', behindQuestionBox };
     await job.updateData(d);

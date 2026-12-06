@@ -1,6 +1,7 @@
 // A channel's lifecycle (design section 1): where its connection is, why it failed, how many retries it has had. Every
 // move is an event; an event the state has no way out for throws (IllegalMove), never silently does nothing. The
-// snapshot is persisted after each move (channels.db), so a restart carries on in the same state.
+// snapshot is persisted after each move (channels.db), so a restart carries on in the same state, except that an
+// offline channel connects at once with its retries reset.
 import { assign, createActor, setup, type SnapshotFrom } from 'xstate';
 import type { ChannelState, FailReason } from '@agentlab/contracts/channels';
 
@@ -73,6 +74,7 @@ export const channelMachine = setup({
     offline: {
       on: {
         RETRY: { guard: 'underCap', target: 'connecting', actions: 'retry' },
+        RESTART: { target: 'connecting', actions: 'clear' }, // a fresh start: the service's or the person's
         GIVE_UP: { guard: 'atCap', target: 'failed', actions: 'exhausted' },
         PAUSE,
         REMOVE,

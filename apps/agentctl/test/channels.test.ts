@@ -1,9 +1,10 @@
-// A person's channels stack and a companion moved onto it, as agentctl renders them.
+// A person's channels stack and the companions on it, as agentctl renders them.
 import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import * as channels from '../src/channels.ts';
 import * as config from '../src/config.ts';
 import * as render from '../src/render.ts';
 import * as wslhost from '../src/wslhost.ts';
+import { OUT } from '../src/util.ts';
 import { at, BASE, quiet, raw } from './helpers.ts';
 
 beforeAll(() => {
@@ -25,15 +26,18 @@ const attach = (companion: string, name: string, isDefault = true): Rec => ({
   hooks: `http://companion-${companion}:8792`,
 });
 
-function moved(extra: Rec[] = []): config.Cluster {
-  const text = `${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack", "whatsapp"]\n[[companions]]\nname = "old"\nagent = "sara"\napps = ["whatsapp"]\n`;
+// As channels.json keeps it: the cluster's own bare_ids besides what the service reads.
+const stored = (a: Rec, bare: boolean): Rec => ({ ...a, bare_ids: bare });
+
+function cluster(extra: Rec[] = []): config.Cluster {
+  const text = `${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n[[companions]]\nname = "idle"\nagent = "sara"\n`;
+  const leafy = stored(attach('leafy', 'Leafy'), true);
   return config.resolve(raw(text), {}, undefined, {
     channels: [
-      { id: 'leafy-slack', app: 'slack', owner: SARA, label: 'Slack', attach: [attach('leafy', 'Leafy')] },
-      { id: 'leafy-whatsapp', app: 'whatsapp', owner: SARA, label: 'WhatsApp', attach: [attach('leafy', 'Leafy')] },
+      { id: 'leafy-slack', app: 'slack', owner: SARA, label: 'Slack', attach: [leafy] },
+      { id: 'leafy-whatsapp', app: 'whatsapp', owner: SARA, label: 'WhatsApp', attach: [leafy] },
       ...extra,
     ],
-    moved: [{ companion: 'leafy', legacy: { slack: 'leafy-slack', whatsapp: 'leafy-whatsapp' } }],
   });
 }
 
@@ -44,7 +48,7 @@ function companionDoc(cfg: config.Cluster, name: string): Rec {
 }
 
 describe('Channels stack', () => {
-  const cfg = moved();
+  const cfg = cluster();
   const doc = channels.stack(cfg, SARA);
   const services = rec(doc['services']);
 
@@ -111,14 +115,14 @@ describe('Channels stack', () => {
   });
 });
 
-describe('A moved companion', () => {
-  const cfg = moved([
+describe('A companion', () => {
+  const cfg = cluster([
     {
       id: 'work-slack',
       app: 'slack',
       owner: SARA,
       label: 'Work',
-      attach: [attach('leafy', 'Leafy at work', false)],
+      attach: [stored(attach('leafy', 'Leafy at work', false), false)],
     },
   ]);
   const doc = companionDoc(cfg, 'leafy');
@@ -135,38 +139,146 @@ describe('A moved companion', () => {
     });
   });
 
-  test('is told its channels, its legacy ones marked, the defaults first', () => {
+  test('is told its channels, those with bare ids marked, the defaults first', () => {
     expect(env['COMPANION_CHANNELS_URL']).toBe('http://channels:8794');
     expect(JSON.parse(String(env['COMPANION_CHANNELS']))).toEqual([
-      { channel: 'leafy-slack', app: 'slack', legacy: true },
-      { channel: 'leafy-whatsapp', app: 'whatsapp', legacy: true },
-      { channel: 'work-slack', app: 'slack', legacy: false },
+      { channel: 'leafy-slack', app: 'slack', bare: true },
+      { channel: 'leafy-whatsapp', app: 'whatsapp', bare: true },
+      { channel: 'work-slack', app: 'slack', bare: false },
     ]);
-    expect(env['COMPANION_APPS']).toBe('slack,whatsapp');
     expect(env['COMPANION_CHANNELS_KEY']).toBe('/channels/key');
     expect(env['COMPANION_CHANNELS_QUEUE']).toBe('/channels-queue/valkey.sock');
   });
 
-  test('mounts its own key, the channels queue and its spool folder', () => {
+  test('mounts its own key, its own password on the channels queue, the queue and its spool folder', () => {
     const volumes = strings(svc['volumes']);
     expect(volumes).toContain(`/srv/agentlab/secrets/channels-keys/${SARA}/companions/leafy.key:/channels/key:ro`);
+    expect(volumes).toContain(
+      `/srv/agentlab/secrets/channels-keys/${SARA}/queue/companion-leafy.key:/channels/queue-key:ro`,
+    );
+    expect(env['COMPANION_CHANNELS_QUEUE_KEY']).toBe('/channels/queue-key');
+    expect(volumes.filter((v) => v.includes('/queue/'))).toHaveLength(1); // no other user's password
     expect(volumes).toContain(`/srv/agentlab/queues/channels-${SARA}:/channels-queue`);
     expect(volumes).toContain(`/srv/agentlab/channels/${SARA}/spool/leafy:/spool`);
     expect(volumes).toContain('/srv/agentlab/queues/companion-leafy:/queue'); // its own queue stays
   });
 
-  test('a companion not moved runs its own apps as before', () => {
-    const old = companionDoc(cfg, 'old');
-    expect(Object.keys(rec(old['services'])).sort()).toEqual(['companion', 'queue', 'whatsapp']);
-    expect(at(old, 'services', 'companion', 'environment', 'COMPANION_CHANNELS_URL')).toBeUndefined();
+  test('one on no channel yet still reaches the channels service, with none to listen on', () => {
+    const idle = companionDoc(cfg, 'idle');
+    expect(Object.keys(rec(idle['services'])).sort()).toEqual(['companion', 'queue']);
+    expect(at(idle, 'services', 'companion', 'environment', 'COMPANION_CHANNELS_URL')).toBe('http://channels:8794');
+    expect(at(idle, 'services', 'companion', 'environment', 'COMPANION_CHANNELS')).toBe('[]');
   });
 
-  test('channels of a companion that is gone lose that attachment; a moved entry for it is dropped', () => {
+  test('channels of a companion that is gone lose that attachment', () => {
     const c = config.resolve(raw(BASE), {}, undefined, {
-      channels: [{ id: 'x-slack', app: 'slack', owner: SARA, label: 'X', attach: [attach('gone', 'Gone')] }],
-      moved: [{ companion: 'gone', legacy: { slack: 'x-slack' } }],
+      channels: [
+        { id: 'x-slack', app: 'slack', owner: SARA, label: 'X', attach: [stored(attach('gone', 'Gone'), false)] },
+      ],
     });
     expect(c.channels.map((x) => x.attach)).toEqual([[]]);
-    expect(c.moved).toEqual([]);
+  });
+
+  test('a bot channel with a second companion or a trigger word is skipped, saying why; a shared one is kept', () => {
+    quiet();
+    const idle = stored(attach('idle', 'Idle', false), false);
+    const worded = stored({ ...attach('idle', 'Idle'), triggers: ['/idle'] }, false);
+    const c = cluster([
+      {
+        id: 'two-slack',
+        app: 'slack',
+        owner: SARA,
+        label: 'Two',
+        attach: [stored(attach('leafy', 'Leafy'), true), idle],
+      },
+      { id: 'worded-discord', app: 'discord', owner: SARA, label: 'Worded', attach: [worded] },
+      {
+        id: 'home-whatsapp',
+        app: 'whatsapp',
+        owner: SARA,
+        label: 'Home',
+        attach: [worded, stored(attach('leafy', 'Leafy', false), true)],
+      },
+    ]);
+    expect(c.channels.map((x) => x.id)).toEqual(['leafy-slack', 'leafy-whatsapp', 'home-whatsapp']);
+    expect(OUT.warnings.join('\n')).toContain(
+      '"two-slack": a Slack channel signs in as its own bot, so it holds one companion',
+    );
+    expect(OUT.warnings.join('\n')).toContain('"worded-discord": a Discord channel has no trigger words');
+  });
+});
+
+describe("The channels queue's users", () => {
+  // `idle` shares an own-account WhatsApp channel with leafy
+  const shared = (): Rec => ({
+    id: 'home-whatsapp',
+    app: 'whatsapp',
+    owner: SARA,
+    label: 'Home',
+    attach: [
+      stored(attach('leafy', 'Leafy'), true),
+      stored({ ...attach('idle', 'Idle', false), triggers: ['/idle'] }, true),
+    ],
+  });
+  const cfg = cluster([shared()]);
+  const acl = new Map(channels.queueAcl(cfg, SARA));
+  const patternsIn = (a: Map<string, string>, user: string): string[] =>
+    (a.get(user) ?? '').split(' ').filter((r) => r.startsWith('~'));
+
+  test('a companion reaches its own inbound queue and its own sends on the channels it is attached to, no more', () => {
+    expect([...acl.keys()]).toEqual(['default', 'channels', 'companion-idle', 'companion-leafy']);
+    const patterns = (user: string): string[] => patternsIn(acl, user);
+    expect(patterns('companion-leafy')).toEqual([
+      '~agentlab:channel-in.leafy:*',
+      '~agentlab:channel-out.leafy-slack.leafy:*',
+      '~agentlab:channel-out.leafy-whatsapp.leafy:*',
+      '~agentlab:channel-out.home-whatsapp.leafy:*',
+    ]);
+    expect(patterns('companion-idle')).toEqual([
+      '~agentlab:channel-in.idle:*',
+      '~agentlab:channel-out.home-whatsapp.idle:*',
+    ]);
+    // a companion on no channel: only its inbound queue
+    expect(patternsIn(new Map(channels.queueAcl(cluster(), SARA)), 'companion-idle')).toEqual([
+      '~agentlab:channel-in.idle:*',
+    ]);
+    expect(acl.get('companion-leafy')).toStartWith('resetkeys ');
+    expect(acl.get('companion-leafy')).toContain('resetchannels -@all ');
+    expect(acl.get('channels')).toBe('~* &* +@all');
+    expect(acl.get('default')).toBe('resetkeys resetchannels -@all +ping'); // the health check only
+  });
+
+  test('a bot channel moved to another companion moves its outbound queue with it', () => {
+    const base = cluster();
+    const slack = base.channels.find((c) => c.id === 'leafy-slack');
+    if (!slack) throw new Error('no leafy-slack');
+    const idle = { ...slack, attach: slack.attach.map((a) => ({ ...a, companion: 'idle', name: 'Idle' })) };
+    const after = { ...base, channels: base.channels.map((c) => (c.id === 'leafy-slack' ? idle : c)) };
+    const moved = new Map(channels.queueAcl(after, SARA));
+    expect(patternsIn(moved, 'companion-idle')).toEqual([
+      '~agentlab:channel-in.idle:*',
+      '~agentlab:channel-out.leafy-slack.idle:*',
+    ]);
+    expect(patternsIn(moved, 'companion-leafy')).not.toContain('~agentlab:channel-out.leafy-slack.leafy:*');
+  });
+
+  test('the ACL file holds each password only as its SHA-256', () => {
+    const text = channels.aclFile(channels.queueAcl(cfg, SARA), (user) => `secret-of-${user}`);
+    expect(text).not.toContain('secret-of-');
+    const hash = new Bun.CryptoHasher('sha256').update('secret-of-companion-leafy').digest('hex');
+    expect(text).toContain(`user companion-leafy on #${hash} resetkeys `);
+    expect(text).toContain('user default on nopass resetkeys');
+  });
+
+  test('the queue loads the users from a folder of its own, and starts again when they change', () => {
+    const queue = (c: config.Cluster): Rec => rec(rec(channels.stack(c, SARA)['services'])['queue']);
+    const q = queue(cfg);
+    expect(strings(q['command']).slice(-2)).toEqual(['--aclfile', '/acl/users.acl']);
+    expect(strings(q['volumes'])).toContain(`/srv/agentlab/secrets/channels-keys/${SARA}/queue-acl:/acl:ro`);
+    const label = (c: config.Cluster): unknown => rec(queue(c)['labels'])['agentlab.queue-acl'];
+    expect(label(cfg)).toBe(label(cluster([shared()])));
+    expect(label(cfg)).not.toBe(label(cluster()));
+    const service = rec(rec(channels.stack(cfg, SARA)['services'])['channels']);
+    expect(at(service, 'environment', 'CHANNELS_QUEUE_KEY')).toBe('/keys/queue/channels.key');
   });
 });

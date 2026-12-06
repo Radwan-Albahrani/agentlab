@@ -1,7 +1,6 @@
 // Ported from cli/tests/test_cli.py: Rendering, Yaml, TomlEdits, and Migration's rendering cases (bark, hub mounts).
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { fromState, migrateToml } from '@agentlab/cluster';
-import { readFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
 import * as cloudflare from '../src/cloudflare.ts';
 import * as config from '../src/config.ts';
@@ -14,7 +13,7 @@ import * as util from '../src/util.ts';
 import { OUT, Plan } from '../src/util.ts';
 import * as wslhost from '../src/wslhost.ts';
 import * as yaml from '../src/yaml.ts';
-import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve, tempDir } from './helpers.ts';
+import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve } from './helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
@@ -212,7 +211,7 @@ google_client_secret_file = "/s/secret"
     const services = at(agentDoc(c, 1), 'services');
     expect(at(services, 'agent', 'ports')).toEqual(['0.0.0.0:7101:3773', '0.0.0.0:7104:7681']);
     expect(at(services, 'files', 'ports')).toEqual(['0.0.0.0:7105:80']);
-    expect(at(render.core(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8080']);
+    expect(at(render.core(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8082']); // its published listener
   });
 
   test('the firewall names every agent', () => {
@@ -225,7 +224,7 @@ google_client_secret_file = "/s/secret"
 
   // a clean stop (Docker or WSL restarting) must not leave a service down
   test('every service of every stack comes back after Docker restarts', () => {
-    const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\napps = ["whatsapp", "slack"]\n`);
+    const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\n`);
     const docs: [string, Rec][] = [
       ['core', render.core(c)],
       ['docket', render.docket(c)],
@@ -236,7 +235,7 @@ google_client_secret_file = "/s/secret"
     const policies = docs.flatMap(([stack, doc]) =>
       Object.entries(rec(doc['services'])).map(([name, svc]) => [`${stack}/${name}`, rec(svc)['restart']]),
     );
-    expect(policies.map(([name]) => name)).toContain('companion/whatsapp');
+    expect(policies.map(([name]) => name)).toContain('companion/queue');
     expect(policies.filter(([, restart]) => restart !== 'unless-stopped')).toEqual([]);
   });
 
@@ -246,19 +245,19 @@ google_client_secret_file = "/s/secret"
     expect(strings(svc['volumes'])).toContain('/srv/agentlab/agents/sara/workspace/companions/helper:/app:ro');
     expect(svc['restart']).toBe('unless-stopped');
     expect(svc['user']).toBe('1000:1000');
-    expect(at(svc, 'environment', 'COMPANION_APPS')).toBe('slack');
     const sara = c.agents[0];
     if (!sara) throw new Error('no sara');
-    expect(apply.companionList(c, sara)).toEqual([{ name: 'helper', display_name: 'helper', apps: ['slack'] }]);
+    expect(apply.companionList(c, sara)).toEqual([{ name: 'helper', display_name: 'helper' }]);
   });
 
   test("the containers' environment names", () => {
     const example = Bun.TOML.parse(readFileSync(EXAMPLE, 'utf8')) as Rec;
-    example['companions'] = [{ name: 'helper', agent: 'admin', apps: ['slack', 'telegram'] }];
+    example['companions'] = [{ name: 'helper', agent: 'admin' }];
     const c = config.resolve(example, {}, { companions: [], seeded: [] });
     const core = render.core(c).services;
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
+      'GATE_ACCOUNTS_KEYS',
       'GATE_SECRETS',
       'TZ',
     ]);
@@ -291,80 +290,35 @@ google_client_secret_file = "/s/secret"
     expect(Object.keys(rec(at(companionDoc(c, 0), 'services', 'companion', 'environment'))).sort()).toEqual([
       'AGENTLAB_QUEUE',
       'COMPANION_AGENT',
-      'COMPANION_APPS',
+      'COMPANION_CHANNELS',
+      'COMPANION_CHANNELS_KEY',
+      'COMPANION_CHANNELS_QUEUE',
+      'COMPANION_CHANNELS_QUEUE_KEY',
+      'COMPANION_CHANNELS_URL',
       'COMPANION_ID',
       'COMPANION_NAME',
+      'COMPANION_SPOOL',
       'TZ',
     ]);
   });
 
-  test('a companion on several apps tells its container home first, and bad lists are refused', () => {
-    const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\napps = ["telegram", "slack"]\n`);
-    const env = rec(at(companionDoc(c, 0), 'services', 'companion', 'environment'));
-    expect(env['COMPANION_APPS']).toBe('telegram,slack');
-    expect(env).not.toHaveProperty('COMPANION_APP');
-    const sara = c.agents[0];
-    if (!sara) throw new Error('no sara');
-    expect(apply.companionList(c, sara)[0]?.apps).toEqual(['telegram', 'slack']);
-    for (const [bad, why] of [
-      ['apps = ["irc"]', 'not one of'],
-      ['apps = []', 'non-empty list'],
-      ['apps = "slack"', 'non-empty list'],
-      ['apps = ["slack", "slack"]', 'twice'],
-      ['app = "telegram"', "unknown key 'app'"],
-      ['kind = "telegram"', "unknown key 'kind'"],
-    ] as const) {
-      expect(problems(`${BASE}\n[[companions]]\nname = "x"\nagent = "sara"\n${bad}\n`)).toContain(why);
+  test('a companion entry names it, its agent and its display name only: its chat apps are its channels', () => {
+    for (const bad of ['apps = ["slack"]', 'app = "telegram"', 'kind = "telegram"']) {
+      const key = bad.split(' ')[0] ?? '';
+      expect(problems(`${BASE}\n[[companions]]\nname = "x"\nagent = "sara"\n${bad}\n`)).toContain(
+        `unknown key '${key}'`,
+      );
     }
   });
 
-  test('a cluster.toml from before apps is rewritten, so an unattended update goes on', () => {
-    const old = '[[companions]]\nname = "leafy"\nagent = "sara"\nkind = "slack"    # its app\n\n[agents]\nkind = "x"\n';
-    expect(migrateToml(old)).toBe(
-      '[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack"]    # its app\n\n[agents]\nkind = "x"\n',
-    );
-    expect(migrateToml('[[companions]]\napp = "telegram"\n')).toBe('[[companions]]\napps = ["telegram"]\n');
-    const [d, done] = tempDir();
-    try {
-      const path = `${d}/cluster.toml`;
-      const text = BASE.replace('data = "/srv/agentlab"', `data = "${d}"`);
-      writeFileSync(path, `${text}\n[[companions]]\nname = "leafy"\nagent = "sara"\nkind = "slack"\n`);
-      expect(config.load(path).companions[0]?.apps).toEqual(['slack']);
-      expect(readFileSync(path, 'utf8')).toContain('apps = ["slack"]');
-      expect(existsSync(`${path}.before-migrate`)).toBe(true);
-    } finally {
-      done();
-    }
-  });
-
-  test('the state file from before apps is migrated', () => {
-    const entries = [
-      { name: 'old', agent: 'sara', display_name: 'Old', kind: 'telegram' },
-      { name: 'older', agent: 'sara', display_name: 'Older' },
-      { name: 'leafy', agent: 'sara', app: 'slack', kind: 'slack' },
-      { name: 'new', agent: 'sara', apps: ['slack', 'telegram'] },
-      { name: 'broken', agent: 'sara', apps: ['irc'] },
-    ];
-    const warned: string[] = [];
-    const got = fromState(entries, ['sara'], (m) => warned.push(m));
-    expect(got.map((c) => [c.name, c.apps])).toEqual([
-      ['old', ['telegram']],
-      ['older', ['slack']],
-      ['leafy', ['slack']],
-      ['new', ['slack', 'telegram']],
-    ]);
-    expect(warned.join('\n')).toContain('broken');
-  });
-
-  test('one agent runs a Slack and a Telegram companion side by side', () => {
+  test('one agent runs two companions side by side, each with its own queue and no bridge', () => {
     const c = resolve(
-      `${BASE}\n[[companions]]\nname = "slacker"\nagent = "sara"\napps = ["slack"]\n` +
-        '\n[[companions]]\nname = "gram"\nagent = "sara"\napps = ["telegram"]\n',
+      `${BASE}\n[[companions]]\nname = "slacker"\nagent = "sara"\n` +
+        '\n[[companions]]\nname = "gram"\nagent = "sara"\n',
     );
     const docs = { slacker: companionDoc(c, 0), gram: companionDoc(c, 1) };
     expect(docs.slacker).not.toEqual(docs.gram);
     const env = (n: 'slacker' | 'gram'): Rec => rec(at(docs[n], 'services', 'companion', 'environment'));
-    expect([env('slacker')['COMPANION_APPS'], env('gram')['COMPANION_APPS']]).toEqual(['slack', 'telegram']);
     expect([env('slacker')['COMPANION_ID'], env('gram')['COMPANION_ID']]).toEqual(['slacker', 'gram']);
     expect(new Set([env('slacker')['COMPANION_AGENT'], env('gram')['COMPANION_AGENT']])).toEqual(new Set(['sara']));
     for (const n of ['slacker', 'gram'] as const) {
@@ -372,87 +326,16 @@ google_client_secret_file = "/s/secret"
       expect(vols).toContain(`/srv/agentlab/agents/sara/workspace/companions/${n}:/app:ro`);
       expect(vols).toContain(`/srv/agentlab/companions/${n}:/data`);
       expect(vols.some((v) => v.startsWith(`/srv/agentlab/secrets/companions/${n}:`))).toBe(true);
-      // its own queue beside it, no bridge
       expect(Object.keys(rec(at(docs[n], 'services'))).sort()).toEqual(['companion', 'queue']);
     }
     const sara = c.agents[0];
     if (!sara) throw new Error('no sara');
     expect(apply.companionList(c, sara)).toEqual([
-      { name: 'slacker', display_name: 'slacker', apps: ['slack'] },
-      { name: 'gram', display_name: 'gram', apps: ['telegram'] },
+      { name: 'slacker', display_name: 'slacker' },
+      { name: 'gram', display_name: 'gram' },
     ]);
     const stacks = render.stacks(c);
     expect(stacks.has('agentlab-companion-slacker') && stacks.has('agentlab-companion-gram')).toBe(true);
-  });
-
-  test('a Discord companion is one container and its queue, with no bridge', () => {
-    const c = resolve(`${BASE}\n[[companions]]\nname = "dc"\nagent = "sara"\napps = ["discord", "slack"]\n`);
-    const doc = companionDoc(c, 0);
-    expect(Object.keys(rec(at(doc, 'services'))).sort()).toEqual(['companion', 'queue']);
-    expect(rec(at(doc, 'services', 'companion', 'environment'))['COMPANION_APPS']).toBe('discord,slack');
-    expect(rec(at(doc, 'services', 'companion'))['networks']).toEqual({
-      'agentlab-sara': { aliases: ['companion-dc'] },
-    });
-    expect(strings(at(doc, 'services', 'companion', 'volumes'))).toContain(
-      '/srv/agentlab/secrets/companions/dc:/secrets:ro',
-    );
-    const sara = c.agents[0];
-    if (!sara) throw new Error('no sara');
-    expect(apply.companionList(c, sara)).toEqual([{ name: 'dc', display_name: 'dc', apps: ['discord', 'slack'] }]);
-  });
-
-  test('a WhatsApp companion runs its bridge on a network only the two share', () => {
-    const c = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack", "whatsapp"]\n`);
-    const doc = companionDoc(c, 0);
-    const comp = rec(at(doc, 'services', 'companion'));
-    const bridge = rec(at(doc, 'services', 'whatsapp'));
-    expect(comp['networks']).toEqual({ 'agentlab-sara': { aliases: ['companion-leafy'] }, whatsapp: {} });
-    expect(bridge['networks']).toEqual(['whatsapp']); // not the agent's: the agent can never send as the owner
-    expect(at(doc, 'networks', 'whatsapp')).toEqual({}); // the stack's own, not external
-    expect(bridge).not.toHaveProperty('ports');
-    expect(bridge).not.toHaveProperty('labels');
-    expect(bridge['image']).toBe(pins.versions().images.gowa);
-    expect(pins.versions().images.gowa).toMatch(/:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
-    expect([bridge['user'], bridge['entrypoint'], bridge['command']]).toEqual([
-      '1000:1000',
-      ['/app/whatsapp'],
-      ['rest'],
-    ]);
-    expect(bridge['volumes']).toEqual([
-      '/srv/agentlab/whatsapp/leafy:/app/storages', // the session: outside the folder the hub mounts
-      '/srv/agentlab/secrets/companions/leafy/whatsapp-gowa.env:/app/.env:ro',
-    ]);
-    const env = rec(bridge['environment']);
-    expect(env['WHATSAPP_WEBHOOK']).toBe('http://companion:8791/whatsapp');
-    for (const k of ['APP_UI_ENABLED', 'MCP_ENABLED', 'WHATSAPP_AUTO_MARK_READ', 'WHATSAPP_PRESENCE_PULSE_ENABLED']) {
-      expect(env[k]).toBe('false');
-    }
-    expect(env).not.toHaveProperty('APP_BASIC_AUTH'); // secrets only in the .env file, never in the compose file
-    expect(env).not.toHaveProperty('WHATSAPP_WEBHOOK_SECRET');
-    expect(env['APP_OS']).toBe('leafy');
-    expect(yaml.dump(render.stamped(doc))).toContain('whatsapp');
-  });
-
-  test("a WhatsApp companion's bridge keys and session folder are made once", async () => {
-    const [d, done] = tempDir();
-    try {
-      const c = resolve(
-        `${BASE.replace('data = "/srv/agentlab"', `data = "${d}"`)}\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["whatsapp"]\n`,
-      );
-      const comp = c.companions[0];
-      if (!comp) throw new Error('no companion');
-      const keys = `${d}/secrets/companions/leafy/whatsapp-gowa.env`;
-      await apply.whatsappFiles(c, comp, new Plan(false));
-      const first = readFileSync(keys, 'utf8');
-      await apply.whatsappFiles(c, comp, new Plan(false));
-      expect(first).toMatch(/^APP_BASIC_AUTH=companion:[0-9a-f]{32}\nWHATSAPP_WEBHOOK_SECRET=[0-9a-f]{64}\n$/);
-      expect(readFileSync(keys, 'utf8')).toBe(first); // never overwritten
-      expect(statSync(keys).mode & 0o777).toBe(0o600);
-      expect(statSync(`${d}/whatsapp/leafy`).mode & 0o777).toBe(0o700);
-      expect(statSync(`${d}/whatsapp`).mode & 0o777).toBe(0o700);
-    } finally {
-      done();
-    }
   });
 
   test('go literal', () => {

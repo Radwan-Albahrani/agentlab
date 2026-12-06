@@ -1,8 +1,8 @@
 // Channels <-> companions: a person's channels service (apps/channels) owns their chat-app connections and serves the
-// companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel,
-// reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served by the
-// channels service, except `hooks`, which a companion serves.
-import { CHAT_APPS } from '@agentlab/cluster';
+// companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel and
+// companion, reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served
+// by the channels service, except `hooks`, which a companion serves.
+import { accountProblem, CHAT_APPS, type ChatApp } from '@agentlab/cluster';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -70,10 +70,13 @@ export function triggersOf(a: Attachment): string[] {
   return a.triggers.length ? a.triggers : [`/${a.companion}`];
 }
 
-// Why these attachments can't share one channel, or '': two triggers (or names) one message could match both of, a
-// companion attached twice, or two defaults. The service checks it when attachments are applied (so routing never has
-// to choose), and agentctl and the hub before they ask for one.
-export function collision(attach: readonly Attachment[]): string {
+// Why these attachments can't share one channel of `app`, or '': a second companion or a trigger word on a bot
+// channel, two triggers (or names) one message could match both of, a companion attached twice, or two defaults. The
+// service checks it when attachments are applied (so routing never has to choose), and agentctl and the hub before
+// they ask for one.
+export function collision(app: ChatApp, attach: readonly Attachment[]): string {
+  const account = accountProblem(app, attach);
+  if (account) return account;
   const words = new Map<string, string>();
   const companions = new Set<string>();
   let defaults = 0;
@@ -90,12 +93,6 @@ export function collision(attach: readonly Attachment[]): string {
   }
   return defaults > 1 ? 'a channel has at most one default companion' : '';
 }
-
-// What a channel takes over from the companion that ran its app before: its transport's store rows (agentctl's cutover
-// writes <data>/carry/<channel>.json once; they replace the channel's store before the channel first starts).
-export const CARRY_DIR = 'carry';
-export const Carry = z.strictObject({ channel: ChannelId, store: z.record(z.string(), z.unknown()) });
-export type Carry = z.infer<typeof Carry>;
 
 export const WhatsappLink = z.strictObject({
   state: z.enum(['qr', 'code', 'failed']),
@@ -245,7 +242,12 @@ export const Inbound = z.discriminatedUnion('kind', [
 export type Inbound = z.infer<typeof Inbound>;
 
 export const inboundQueue = (companion: string): string => `channel-in.${companion}`;
-export const outboundQueue = (channel: string): string => `channel-out.${channel}`;
+// a queue per channel and companion: who sent a job is the queue it is on, which only that companion's Valkey user
+// may write
+export const outboundQueue = (channel: string, companion: string): string => `channel-out.${channel}.${companion}`;
+// The Valkey users of a person's channels queue: the service's (every key) and each companion's (its own queues only).
+export const SERVICE_QUEUE_USER = 'channels';
+export const companionQueueUser = (companion: string): string => `companion-${companion}`;
 export const INBOUND_JOB = 'inbound';
 export const OUTBOUND_JOB = 'send';
 // a channel that is down for a while: its queued sends wait, up to ~an hour of tries
@@ -256,7 +258,7 @@ export function jobKey(...parts: readonly string[]): string {
   return parts.map((p) => p.replaceAll(':', '_')).join('.');
 }
 
-// --- outbound: queue `channel-out.<channel>`, job id `<companion>.<key>` (a retry never sends twice) -----------------
+// --- outbound: queue `channel-out.<channel>.<companion>`, job id `<key>` (a retry never sends twice) -----------------
 
 // The Slack Web API writes a companion's Slack-only features make through its channel (the bot's token only).
 export const SLACK_WRITES = ['chat.postMessage', 'chat.update', 'files.uploadV2'] as const;
@@ -365,7 +367,7 @@ export const SLACK_READS = [
   'users.list',
 ] as const;
 
-export const Outbound = z.strictObject({ companion: CompanionName, send: Send });
+export const Outbound = z.strictObject({ send: Send }); // its sender is its queue (outboundQueue)
 export type Outbound = z.infer<typeof Outbound>;
 
 // A send's result: the message's ts (and a started thread's), or why it was refused; a send never throws. A Slack API

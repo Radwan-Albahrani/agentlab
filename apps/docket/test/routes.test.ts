@@ -2,15 +2,20 @@
 // scoped to the boards they are on, admins get counts of the others and never their contents, and the jobs API shows
 // each person only what is theirs to see.
 import { describe, expect, test } from 'bun:test';
+import { Refused } from '@agentlab/contracts/docket';
 import { proof } from '@agentlab/scope';
 import { AuthenticationLinearError } from '@linear/sdk';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../src/app.ts';
 import { createBoard, setGrant, setPipeline, statusesOf } from '../src/boards.ts';
-import { createIssue } from '../src/issues.ts';
+import { readEnv, trustOf } from '../src/env.ts';
+import { issues } from '../src/db/schema.ts';
+import { FileStore } from '../src/files.ts';
+import { createIssue, moveIssue } from '../src/issues.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from './helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);
@@ -19,6 +24,7 @@ function app(w: World): FastifyInstance {
   return buildApp(w.ctx, {
     trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
     linear: { secrets: '/nonexistent', api: () => ({}) as never },
+    files: new FileStore('/nonexistent'),
   });
 }
 
@@ -48,6 +54,24 @@ describe('who is asking', () => {
     const ok = await get(a, '/api/docket/boards', as(SARA));
     expect(ok.status).toBe(200);
     expect(ok.body['me']).toEqual({ email: SARA, handle: 'sara', name: 'Sara' });
+  });
+
+  test("a published port's person, with no sign-in, only on the listener for it: never on the one agents reach", async () => {
+    const w = world();
+    const env = { ...readEnv({ DOCKET_PUBLISHED_OWNER: SARA }), allowNone: false };
+    const listener = (published: boolean): FastifyInstance =>
+      buildApp(w.ctx, {
+        trust: () => trustOf(env, KEY, published),
+        linear: { secrets: '/nonexistent', api: () => ({}) as never },
+        files: new FileStore('/nonexistent'),
+      });
+    // a companion on an agent's network, with no headers
+    expect((await get(listener(false), '/api/docket/boards', {})).status).toBe(401);
+    const create = { board: 'ENG', title: 'As the owner' };
+    expect((await post(listener(false), '/api/docket/create-issue', {}, create)).status).toBe(401);
+    const published = await get(listener(true), '/api/docket/boards', {});
+    expect(published.status).toBe(200);
+    expect(published.body['me']).toEqual({ email: SARA, handle: 'sara', name: 'Sara' });
   });
 });
 
@@ -167,6 +191,20 @@ describe('scope', () => {
   });
 });
 
+describe('refusals', () => {
+  test('a mention of an agent with no grant answers the error and its one-tap offer', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    await createIssue(w.ctx, person(SARA), board, { title: 'X' });
+    const said = await post(app(w), '/api/docket/comment', as(SARA), { issue: 'ENG-1', body: '@agent look' });
+    expect(said.status).toBe(400);
+    expect(Refused.parse(said.body)).toEqual({
+      error: 'sara can’t read this board: grant your agent ENG first, then ask @sara.',
+      offer: { kind: 'grant', board: board.id, key: 'ENG', agent: 'sara', name: 'sara', level: 'work' },
+    });
+  });
+});
+
 describe('jobs', () => {
   test('each person sees and retries only the jobs about what they can see', async () => {
     const w = world();
@@ -209,6 +247,80 @@ describe('jobs', () => {
   });
 });
 
+describe('a board’s closed issues', () => {
+  const DAY = 86_400_000;
+  const done = (w: World, board: string) => statusesOf(w.ctx, board).find((s) => s.type === 'completed')?.id ?? '';
+  const ids = (body: Record<string, unknown>) => (body['issues'] as { identifier: string }[]).map((i) => i.identifier);
+
+  test('the board holds the open ones and those closed in the last 14 days; older ones page in, newest first', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    for (const title of ['Open', 'Closed now', 'Closed long ago', 'Pulled from Linear'])
+      await createIssue(w.ctx, person(SARA), board, { title });
+    await moveIssue(w.ctx, person(SARA), 'ENG-3', done(w, board.id));
+    w.tick(15 * DAY);
+    await moveIssue(w.ctx, person(SARA), 'ENG-2', done(w, board.id));
+    await moveIssue(w.ctx, person(SARA), 'ENG-4', done(w, board.id));
+    // pulled closed today, but Linear last changed it 30 days ago
+    const linearSeen = new Date(w.ctx.now() - 30 * DAY).toISOString();
+    w.ctx.db.update(issues).set({ linearSeen }).where(eq(issues.number, 4)).run();
+    const a = app(w);
+    const shown = (await get(a, '/api/docket/board?board=ENG', as(OMAR))).body;
+    expect(ids(shown)).toEqual(['ENG-1', 'ENG-2']);
+    const since = w.ctx.now() - 14 * DAY;
+    expect(shown['closed']).toEqual({ since, older: 2, next: `${since}:` });
+    const counted = (shown['statuses'] as { id: string; count: number }[]).find((s) => s.id === done(w, board.id));
+    expect(counted?.count).toBe(3); // the closed ones left out still count
+    const page = await get(a, '/api/docket/closed?board=ENG&before=' + encodeURIComponent(`${since}:`), as(OMAR));
+    expect([ids(page.body), page.body['next']]).toEqual([['ENG-3', 'ENG-4'], '']);
+    expect((await get(a, '/api/docket/closed?board=ENG', as(OMAR))).body).toEqual(page.body); // '' : the window's start
+    expect((await get(a, '/api/docket/closed?board=ENG', as(ADA))).status).toBe(404);
+    expect((await get(a, '/api/docket/closed?board=ENG&before=nope', as(OMAR))).status).toBe(400);
+  });
+
+  test('pages of 50 follow each other with no issue twice, also when they closed at the same time', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    for (let n = 1; n <= 52; n++) {
+      await createIssue(w.ctx, person(SARA), board, { title: `Old ${n}` });
+      await moveIssue(w.ctx, person(SARA), `ENG-${n}`, done(w, board.id));
+      if (n === 26) w.tick(); // half of them closed a second later
+    }
+    w.tick(15 * DAY);
+    const a = app(w);
+    const first = (await get(a, '/api/docket/closed?board=ENG', as(SARA))).body;
+    expect(ids(first)).toHaveLength(50);
+    expect(String(first['next'])).toMatch(/^\d+:.+$/);
+    const second = (await get(a, `/api/docket/closed?board=ENG&before=${String(first['next'])}`, as(SARA))).body;
+    expect(second['next']).toBe('');
+    const all = [...ids(first), ...ids(second)];
+    expect(new Set(all).size).toBe(52);
+    expect(all.slice(0, 26).every((i) => Number(i.slice(4)) > 26)).toBe(true); // the later half first
+  });
+
+  test('the board’s ETag answers a 304 until something on it changes; time passing alone changes nothing', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    await createIssue(w.ctx, person(SARA), board, { title: 'One' });
+    const a = app(w);
+    const ask = (headers: Record<string, string>) =>
+      a.inject({ method: 'GET', url: '/api/docket/board?board=ENG', headers: { ...as(SARA), ...headers } });
+    const first = await ask({});
+    const tag = String(first.headers['etag']);
+    expect(tag).toBe(`W/"${first.json<{ version: string }>().version}"`);
+    w.tick();
+    const same = await ask({ 'if-none-match': tag });
+    expect([same.statusCode, same.body, same.headers['etag']]).toEqual([304, '', tag]);
+    expect((await ask({ 'if-none-match': `"x", ${tag.slice(2)}` })).statusCode).toBe(304); // a strong one in a list
+    await createIssue(w.ctx, person(SARA), board, { title: 'Two' });
+    const changed = await ask({ 'if-none-match': tag });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers['etag']).not.toBe(tag);
+    const omars = await ask({ ...as(OMAR), 'if-none-match': String(changed.headers['etag']) });
+    expect(omars.statusCode).toBe(200); // another person's board differs (their me, their companions)
+  });
+});
+
 describe('importing from Linear', () => {
   test('a key is checked for its teams and a board made from one; the key never comes back, the job only to its importer', async () => {
     const w = world();
@@ -226,6 +338,7 @@ describe('importing from Linear', () => {
           return linear as never;
         },
       },
+      files: new FileStore('/nonexistent'),
     });
     const bad = await post(a, '/api/docket/linear-teams', as(SARA), { key: 'lin_api_bad' });
     expect(bad.status).toBe(400);

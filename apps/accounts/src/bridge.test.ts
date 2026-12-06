@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/contracts/fastify';
-import { refusal, releaseWorktrees, serveBridge } from './bridge.ts';
+import { companionOf, releaseWorktrees, serveBridge } from './bridge.ts';
 import * as companions from './companions.ts';
-import { handovers, openRuns } from './db/index.ts';
+import { bridgedThreads, handovers, openRuns } from './db/index.ts';
 import { Grants } from './docket/grants.ts';
 import * as t3 from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from './testing.ts';
@@ -16,11 +16,16 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop();
 });
 
-const KEY = { 'x-agent-key': 's3cret' };
+const KEY = { 'x-agent-key': 's3cret' }; // leafy's
+const SAGE = { 'x-agent-key': 'sage-key' };
+
+function companionKeys(ctx: TestCtx, keys: Record<string, string>): void {
+  mkdirSync(ctx.paths.bridgeKeys, { recursive: true });
+  for (const [name, key] of Object.entries(keys)) writeFileSync(join(ctx.paths.bridgeKeys, `${name}.key`), `${key}\n`);
+}
 
 async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
-  mkdirSync(ctx.paths.config, { recursive: true });
-  writeFileSync(ctx.paths.bridgeKey, 's3cret\n');
+  companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
   const { db, close } = openRuns(join(ctx.paths.state, 'runs.db'));
@@ -42,7 +47,11 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
     const res = await app.inject({ method: 'POST', url, payload: payload as Record<string, unknown>, headers });
     return { status: res.statusCode, body: res.json<Record<string, unknown>>() };
   };
-  return { app, db, grants, post, added };
+  // chats leafy started through the bridge
+  const own = (...threads: string[]) => {
+    for (const thread of threads) db.insert(bridgedThreads).values({ thread, companion: 'leafy', at: 1 }).run();
+  };
+  return { app, db, grants, post, added, own };
 }
 
 function t3Settings(ctx: TestCtx, settings: Record<string, unknown>): void {
@@ -69,24 +78,85 @@ describe('the bridge', () => {
     expect(t3.binary(home)).toBe(join(old, 't3'));
   });
 
-  test("the companion's key: none is off, an empty one opens nothing", () => {
+  test("a companion's own key says which it is: none is off, an empty one opens nothing", () => {
     const ctx = testCtx();
-    expect(refusal(ctx, 'anything')).toBe('bridge disabled');
-    mkdirSync(ctx.paths.config, { recursive: true });
-    writeFileSync(ctx.paths.bridgeKey, '\n');
-    expect(refusal(ctx, '')).toBe('bad key');
-    writeFileSync(ctx.paths.bridgeKey, 's3cret\n');
-    expect(refusal(ctx, 's3cret')).toBe('');
-    expect(refusal(ctx, 'nope')).toBe('bad key');
-    expect(refusal(ctx, '')).toBe('bad key');
+    expect(companionOf(ctx, 'anything')).toBe('');
+    companionKeys(ctx, { leafy: '', sage: 'sage-key' });
+    writeFileSync(join(ctx.paths.bridgeKeys, 'Bad Name.key'), 'odd\n');
+    expect(companionOf(ctx, '')).toBe('');
+    expect(companionOf(ctx, 'sage-key')).toBe('sage');
+    expect(companionOf(ctx, 'odd')).toBe('');
+    expect(companionOf(ctx, 'nope')).toBe('');
   });
 
-  test('every route needs the key', async () => {
-    const { post } = await bridged(testCtx());
-    expect(await post('/api/t3/stop', { thread: 't1' }, { 'x-agent-key': 'nope' })).toEqual({
+  test('every route needs a companion key; the shared one of before opens nothing', async () => {
+    const ctx = testCtx();
+    const { post, own } = await bridged(ctx);
+    own('t1');
+    writeFileSync(join(ctx.paths.config, 'bridge-key'), 'old-shared\n');
+    for (const key of ['nope', 'old-shared', '']) {
+      expect(await post('/api/t3/stop', { thread: 't1' }, { 'x-agent-key': key })).toEqual({
+        status: 403,
+        body: { error: 'not a companion of this agent' },
+      });
+    }
+  });
+
+  test("a companion reaches only the chats it started or Docket granted it, never another's or the agent's own", async () => {
+    const ctx = testCtx();
+    const sage = companions.save(ctx, { name: 'Sage', container: 'sage' });
+    const mcp = fakeT3Mcp({});
+    stops.push(mcp.stop);
+    const { post, own, grants } = await bridged(ctx, mcp);
+    own('leafy-chat');
+    grants.grant('sage-mention', sage.id, 1);
+    const refused = { status: 403, body: { error: 'not a chat this companion started' } };
+    for (const [path, extra] of [
+      ['/api/t3/send', { message: 'hi' }],
+      ['/api/t3/respond', { message: 'yes' }],
+      ['/api/t3/stop', {}],
+      ['/api/t3/archive', {}],
+      ['/api/t3/release', {}],
+      ['/api/t3/escalate', {}],
+    ] as const) {
+      // leafy's chat and the owner's own chat (no record): never sage's
+      expect(await post(path, { thread: 'leafy-chat', ...extra }, SAGE)).toEqual(refused);
+      expect(await post(path, { thread: 'owner-chat', ...extra }, SAGE)).toEqual(refused);
+      expect(await post(path, { thread: 'sage-mention', ...extra }, KEY)).toEqual(refused);
+    }
+    expect(mcp.calls).toEqual([]);
+    expect((await post('/api/t3/archive', { thread: 'sage-mention' }, SAGE)).status).toBe(200);
+    expect((await post('/api/t3/archive', { thread: 'leafy-chat' })).status).toBe(200);
+  });
+
+  test("a companion starts chats as itself only, and another's request id is not its own", async () => {
+    const ctx = testCtx();
+    let n = 0;
+    ctx.sh.answer = (argv) => {
+      if (argv[1] !== 'thread') return undefined;
+      n += 1;
+      return { code: 0, stdout: JSON.stringify({ threadId: `t${n}` }), stderr: '' };
+    };
+    const { post, db } = await bridged(ctx);
+    expect(await post('/api/t3/start', { requestId: 'r1', message: 'hi', companion: 'sage' })).toEqual({
       status: 403,
-      body: { error: 'bad key' },
+      body: { error: 'a companion starts chats as itself' },
     });
+    expect((await post('/api/t3/start', { requestId: 'r1', message: 'hi', companion: 'leafy' })).body).toEqual({
+      threadId: 't1',
+    });
+    expect((await post('/api/t3/start', { requestId: 'r1', message: 'hi' }, SAGE)).body).toEqual({ threadId: 't2' });
+    expect(
+      db
+        .select()
+        .from(bridgedThreads)
+        .all()
+        .map((r) => [r.thread, r.companion]),
+    ).toEqual([
+      ['t1', 'leafy'],
+      ['t2', 'sage'],
+    ]);
+    expect((await post('/api/t3/send', { thread: 't1', message: 'x' }, SAGE)).status).toBe(403);
   });
 
   test("respond reads T3's tools, and its answer, stop and archive go as T3's own app sends them", async () => {
@@ -97,7 +167,8 @@ describe('the bridge', () => {
     });
     stops.push(mcp.stop);
     const ctx = testCtx();
-    const { post } = await bridged(ctx, mcp);
+    const { post, own } = await bridged(ctx, mcp);
+    own('t1');
     expect(await post('/api/t3/respond', { thread: 't1', message: 'yes' })).toEqual({
       status: 200,
       body: { ok: true },
@@ -129,7 +200,8 @@ describe('the bridge', () => {
   test('a question nobody asked is a 409', async () => {
     const mcp = fakeT3Mcp({ t3_pending_request_list: () => ({ requestIds: [] }) });
     stops.push(mcp.stop);
-    const { post } = await bridged(testCtx(), mcp);
+    const { post, own } = await bridged(testCtx(), mcp);
+    own('t1');
     expect((await post('/api/t3/respond', { thread: 't1', message: 'yes' })).status).toBe(409);
   });
 
@@ -157,7 +229,8 @@ describe('the bridge', () => {
     ctx.sh.answer = () => ({ code: 1, stdout: '', stderr: 'x' });
     expect(releaseWorktrees(ctx, 'lead')).rejects.toThrow('T3 could not say');
     expect(ctx.sh.execs.map((e) => e.argv)).toEqual([['agent-t3', 'worktrees-of', 'lead']]);
-    const { post, added } = await bridged(testCtx());
+    const { post, added, own } = await bridged(testCtx());
+    own('a:b');
     expect((await post('/api/t3/release', {})).status).toBe(400);
     expect(await post('/api/t3/release', { thread: 'a:b' })).toEqual({ status: 200, body: { releasing: 'a:b' } });
     expect(added).toEqual([['release', { thread: 'a:b' }, expect.objectContaining({ jobId: 'release-a_b' })]]);
@@ -223,12 +296,15 @@ describe('the bridge', () => {
     ctx.sh.answer = (argv) =>
       argv[1] === 'thread' ? { code: 0, stdout: '{"threadId": "t9"}', stderr: '' } : undefined;
     const { post, grants } = await bridged(ctx);
-    await post('/api/t3/start', { requestId: 'r1', message: 'Review #4', companion: 'maya-bot' });
+    companionKeys(ctx, { 'maya-bot': 'maya-key' });
+    const MAYA = { 'x-agent-key': 'maya-key' };
+    await post('/api/t3/start', { requestId: 'r1', message: 'Review #4', companion: 'maya-bot' }, MAYA);
     expect(ctx.sh.execs.find((e) => e.argv[1] === 'thread')?.opts.input).toBe(
       'You work as Maya. The owner describes your role:\nBe kind.\n\nReview #4',
     );
     expect(await grants.grantOf('t9')).toBe(maya.id);
-    await post('/api/t3/start', { requestId: 'r2', message: 'hello', companion: 'someone-else' });
+    // a companion with no record of its own: the plain message
+    await post('/api/t3/start', { requestId: 'r2', message: 'hello' });
     expect(ctx.sh.execs.findLast((e) => e.argv[1] === 'thread')?.opts.input).toBe('hello');
   });
 
@@ -252,7 +328,8 @@ describe('the bridge', () => {
     expect(t3.fastArgs(ctx)).toEqual([]);
     const mcp = fakeT3Mcp({});
     stops.push(mcp.stop);
-    const { post } = await bridged(ctx, mcp);
+    const { post, own } = await bridged(ctx, mcp);
+    own('t1');
     expect(await post('/api/t3/escalate', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
     expect(mcp.calls).toMatchObject([
       { tool: 'thread.model-selection.set', arguments: { threadId: 't1', modelSelection: OPUS } },
@@ -326,5 +403,29 @@ describe('the bridge', () => {
     // a refused one is never taken again
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
     expect(db.select().from(handovers).get()?.state).toBe('refused');
+  });
+
+  test('a hand-over one companion took is no other companion to see, take or answer', async () => {
+    const ctx = testCtx();
+    const { app, db, post } = await bridged(ctx);
+    db.insert(handovers)
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', created: 1 })
+      .run();
+    expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
+    expect(db.select().from(handovers).get()?.taker).toBe('leafy');
+    const listed = async (headers: Record<string, string>) =>
+      (await app.inject({ method: 'GET', url: '/api/handovers', headers })).json<{ items: unknown[] }>().items.length;
+    expect([await listed(KEY), await listed(SAGE)]).toEqual([1, 0]);
+    expect((await post('/api/handovers/take', { id: 'h1' }, SAGE)).status).toBe(409);
+    const done = { id: 'h1', state: 'done', verdict: 'approve', summary: 'ship it', url: '' };
+    expect((await post('/api/handovers/done', done, SAGE)).status).toBe(403);
+    expect(db.select().from(handovers).get()?.state).toBe('taken');
+    expect((await post('/api/handovers/done', done)).status).toBe(200);
+    // one taken before takers were kept is anyone's, as it was
+    db.insert(handovers)
+      .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'taken', created: 1 })
+      .run();
+    expect(await listed(SAGE)).toBe(1);
+    expect((await post('/api/handovers/done', { ...done, id: 'h2' }, SAGE)).status).toBe(200);
   });
 });

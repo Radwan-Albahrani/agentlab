@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '@agentlab/files';
-import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizzle-orm';
+import { asc, eq, getTableColumns, getTableName, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -497,6 +497,25 @@ export function readConfig(path: string): ConfigSnapshot {
       }
     }
     return snap;
+  } finally {
+    client.close();
+  }
+}
+
+// The T3 chats a companion's tasks ran in, from its companion.db (read-only, live); none before it has tasks.
+export function companionThreads(path: string): string[] {
+  if (!existsSync(path)) return [];
+  const client = new Database(path, { readonly: true });
+  try {
+    client.run('pragma busy_timeout = 10000');
+    if (!client.query("select 1 from sqlite_master where type = 'table' and name = 'tasks'").get()) return [];
+    return drizzle({ client })
+      .selectDistinct({ thread: tasks.thread })
+      .from(tasks)
+      .where(ne(tasks.thread, ''))
+      .orderBy(asc(tasks.thread))
+      .all()
+      .map((r) => r.thread);
   } finally {
     client.close();
   }

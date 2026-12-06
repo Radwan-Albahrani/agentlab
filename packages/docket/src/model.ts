@@ -120,6 +120,11 @@ export function canHalt(from: Halt | null, to: Halt): boolean {
   return from === null || from === to || (HALTS[from] as readonly string[]).includes(to);
 }
 
+// The stages a run works in a T3 chat; one whose chat shows no activity for STALL_S is stuck there until its owner
+// nudges or stops it.
+export const CHAT_STAGES: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing'];
+export const STALL_S = 2 * 3600;
+
 // A run in one of these is still going (a stopping, stopped, failed or merged one is over).
 export const RUNNING: readonly Stage[] = [
   'queued',
@@ -148,8 +153,9 @@ export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
   merged: 'done',
 };
 
-// What a run asks its agent's owner before it goes on; question: a blocked run's question, answered in words.
-export const ASKS = ['plan', 'merge', 'start', 'stop', 'question'] as const;
+// What a run asks its agent's owner before it goes on; question: a blocked run's question, answered in words;
+// stalled: its chat showed no activity for STALL_S (yes: Nudge, a short "continue" into the chat; no: Stop the run).
+export const ASKS = ['plan', 'merge', 'start', 'stop', 'question', 'stalled'] as const;
 export const Ask = z.enum(ASKS);
 export type Ask = z.infer<typeof Ask>;
 export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo

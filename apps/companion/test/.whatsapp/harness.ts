@@ -1,6 +1,6 @@
-// The shared companion code running with the WhatsApp transport alone (tests_whatsapp/conftest.py): COMPANION_APPS is
+// The shared companion code running with the WhatsApp transport alone (tests_whatsapp/conftest.py): COMPANION_TEST_APPS is
 // fixed when config.ts first loads, so this folder runs in a `bun test --isolate` of its own (suites.test.ts):
-//   COMPANION_APPS=whatsapp bun test --isolate ./apps/companion/test/.whatsapp
+//   COMPANION_TEST_APPS=whatsapp bun test --isolate ./apps/companion/test/.whatsapp
 // Events go through the transport's handleEvent (the webhook's path after its signature check) into routing and the
 // real shared modules; only GOWA (chat-adapters whatsapp/fake.ts), T3 and GitHub are faked. Every GOWA request is recorded.
 import './apps.ts';
@@ -36,7 +36,7 @@ writeFileSync(
 export const gowa = new FakeGOWA();
 export const wa = new WhatsappTransport(channelContext('whatsapp'), { fetcher: gowa.fetch, sleep: async () => {} });
 export const links: (WhatsappLink | null)[] = []; // what it wrote for the hub's link card
-if (config.APP_IDS.includes('whatsapp')) chat.use('whatsapp', wa);
+if (config.KEYS.includes('whatsapp')) chat.use('whatsapp', wa);
 
 // A fake GOWA with the owner's phone linked, a clean transport and clean bot state (the gowa fixture).
 export async function freshWa(): Promise<FakeGOWA> {

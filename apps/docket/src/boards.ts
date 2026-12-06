@@ -28,7 +28,7 @@ import {
   type LinearSettings,
   type PipelineSettings,
 } from './db/schema.ts';
-import { log } from './history.ts';
+import { log, type Writer } from './history.ts';
 import { addNotice } from './inbox.ts';
 import { inCluster, person } from './people.ts';
 
@@ -105,6 +105,7 @@ export function createBoard(ctx: Ctx, who: PersonWho, kind: BoardKind, key: stri
   ctx.db.transaction((tx) => {
     tx.insert(boards).values(row).run();
     if (kind === 'team') tx.insert(members).values({ board: id, email: who.email, role: 'owner' }).run();
+    else grantOwnAgents(tx, row, agentsOf(ctx, who.email));
     DEFAULT_STATUSES.forEach((s, n) => {
       tx.insert(statuses)
         .values({ id: newId(), board: id, ...s, position: n, linear: '' })
@@ -307,6 +308,20 @@ export function setGrant(
     .onConflictDoUpdate({ target: [grants.board, grants.agent], set: { level, by: who.email } })
     .run();
   return level === 'work' ? `${agent} works on ${board.key}.` : `${agent} reads ${board.key}.`;
+}
+
+// A private board is its person's alone, so their own agents work on it; a grant they already chose stays. Returns
+// how many agents got one.
+export function grantOwnAgents(db: Writer, board: BoardRow, agents: string[]): number {
+  let given = 0;
+  for (const agent of agents) {
+    given += db
+      .insert(grants)
+      .values({ board: board.id, agent, level: 'work', by: board.owner })
+      .onConflictDoNothing()
+      .run().changes;
+  }
+  return given;
 }
 
 // --- statuses ---------------------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 // the companions attached to it with their own triggers, access and name there. A channel is its owner's alone; an
 // admin sees everyone else's app and state only. Adding, removing, attaching and detaching are host jobs (agentctl
 // changes the cluster's channels and applies them); pausing, resuming, restarting and linking WhatsApp ask the service.
-import { adapter, ADAPTERS, isChatApp, person as personOf, type ClusterChannel } from '@agentlab/cluster';
+import { adapter, ADAPTERS, isChatApp, person as personOf, sharable, type ClusterChannel } from '@agentlab/cluster';
 import {
   ChannelId,
   collision,
@@ -12,7 +12,7 @@ import {
   type ChannelStatus,
 } from '@agentlab/contracts/channels';
 import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
-import { PERSON_ID, Words, type Manage } from '@agentlab/contracts/host';
+import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/contracts/host';
 import { companions, displayName } from '../cluster.ts';
 import { mineChannel, mineCompanion, person } from '../ctx.ts';
 import type { Json } from '../routes.ts';
@@ -44,8 +44,7 @@ function appSecrets(v: View, app: string): { file: string; label: string; how: s
     ([file, needed]) => {
       const info = v.hub.secrets.appFile(file);
       if (!info || info['generated']) return [];
-      const label = (info.label ?? file).replace(/^Companion · /, '');
-      return [{ file, label, how: info.how ?? '', required: needed }];
+      return [{ file, label: info.label ?? file, how: info.how ?? '', required: needed }];
     },
   );
 }
@@ -58,25 +57,26 @@ function isSet(v: View, id: string, file: string): boolean {
   }
 }
 
-function moved(v: View, companion: string): boolean {
-  return v.ctx.cluster.moved.some((m) => m.companion === companion);
-}
-
-// The viewer's companions, which they may attach once each talks through its channels.
-function ownCompanions(v: View): { name: string; display: string; moved: boolean }[] {
+// The viewer's companions, which they may attach.
+function ownCompanions(v: View): { name: string; display: string }[] {
   return [...companions(v.ctx.cluster).keys()]
     .filter((name) => mineCompanion(v.ctx, name))
-    .map((name) => ({ name, display: displayName(v.ctx.cluster, name), moved: moved(v, name) }));
+    .map((name) => ({ name, display: displayName(v.ctx.cluster, name) }));
 }
 
-function attachView(v: View, a: Attachment): Json {
+// The words that call it there: none on a bot channel, where its one companion is addressed by @mention, DM or reply.
+function wordsOf(app: string, a: Attachment): string[] {
+  return sharable(app) ? triggersOf(a) : [];
+}
+
+function attachView(v: View, app: string, a: Attachment): Json {
   return {
     companion: a.companion,
     display: displayName(v.ctx.cluster, a.companion),
     name: a.name,
     default: a.default,
     triggers: a.triggers,
-    words: triggersOf(a),
+    words: wordsOf(app, a),
     access: a.access,
   };
 }
@@ -91,7 +91,10 @@ function mineView(v: View, c: ClusterChannel, status: ChannelStatus | undefined,
     retries: status?.retries ?? 0,
     detail: status?.detail ?? '',
     link: status?.link ?? null,
-    attach: c.attach.map((a) => attachView(v, a)),
+    attach: c.attach.map((a) => attachView(v, c.app, a)),
+    // a bot channel holds one companion; a channel on the owner's own account is shared through trigger words
+    shared: sharable(c.app),
+    takesMore: sharable(c.app) || c.attach.length === 0,
     secrets: appSecrets(v, c.app).map((s) => ({ ...s, set: isSet(v, c.id, s.file) })),
   };
 }
@@ -112,6 +115,7 @@ export async function channelsPage(v: View): Promise<Json> {
       icon: a.icon,
       about: a.words.about,
       pairing: a.pairing,
+      account: a.account,
       secrets: appSecrets(v, a.id),
     })),
     mine: all.filter((c) => c.owner === who).map((c) => mineView(v, c, statusOf(c), reachable)),
@@ -136,7 +140,9 @@ export function listensOn(v: View, companion: string): Json[] {
   if (!mineCompanion(v.ctx, companion)) return [];
   return v.ctx.cluster.channels.flatMap((c) => {
     const a = c.attach.find((x) => x.companion === companion);
-    return a ? [{ id: c.id, app: c.app, label: c.label, name: a.name, default: a.default, words: triggersOf(a) }] : [];
+    return a
+      ? [{ id: c.id, app: c.app, label: c.label, name: a.name, default: a.default, words: wordsOf(c.app, a) }]
+      : [];
   });
 }
 
@@ -165,6 +171,16 @@ async function job(v: View, m: Manage): Promise<void> {
   await v.hub.host.manage(v.ctx.viewer.email, m);
 }
 
+// A channel's name: its rules, and none of the person's other channels named the same.
+function checkLabel(v: View, owner: string, label: string, id: string): void {
+  if (!ChannelLabel.safeParse(label).success)
+    throw new Refusal('Name it with letters, digits and spaces (40 at most).');
+  const taken = v.ctx.cluster.channels.some(
+    (c) => c.owner === owner && c.id !== id && c.label.toLowerCase() === label.toLowerCase(),
+  );
+  if (taken) throw new Refusal(`You have a channel named ${label} already.`);
+}
+
 export async function channelAdd(v: View, b: Json): Promise<string> {
   const email = person(v.ctx);
   if (!email || !v.ctx.cluster.agents.some((a) => personOf(a.owner) === personOf(email)))
@@ -172,10 +188,7 @@ export async function channelAdd(v: View, b: Json): Promise<string> {
   const app = str(b['app']);
   if (!isChatApp(app)) throw new Refusal(`Pick ${ADAPTERS.map((a) => a.name).join(', ')}.`);
   const label = str(b['label']).trim() || adapter(app).name;
-  if (!named(label)) throw new Refusal('Name it with letters, digits and spaces (60 at most).');
-  const mine = v.ctx.cluster.channels.filter((c) => c.owner === personOf(email));
-  if (mine.some((c) => c.label.toLowerCase() === label.toLowerCase()))
-    throw new Refusal(`You have a channel named ${label} already.`);
+  checkLabel(v, personOf(email), label, '');
   const id = newId(label, app, new Set(v.ctx.cluster.channels.map((c) => c.id)));
   await job(v, { op: 'channel.add', id, app, owner: email, label });
   return `Adding ${label}; it shows here in a moment.`;
@@ -191,6 +204,8 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
         throw new Refusal(`${c.label} has no ${file || 'such file'}.`);
       const value = str(b['value']).trim();
       if (!value) throw new Refusal('Paste the value first.');
+      const app = adapter(c.app);
+      if (file === app.secrets.owner && !app.rawId.test(value)) throw new Refusal(`That isn't a ${app.name} user ID.`);
       const name = `channels/${id}/${file}`;
       if (!v.hub.secrets.save(name, `${value}\n`, !isFile(v.hub.secrets.path(name)))) return 'No change.';
       if ((await v.hub.channels.list(owner)) === null) return 'Saved; it takes effect when the channels service runs.';
@@ -226,6 +241,23 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
       await job(v, { op: 'channel.detach', id, companion });
       return `${displayName(v.ctx.cluster, companion)} stops listening on ${c.label}.`;
     }
+    case 'move': {
+      const companion = str(b['companion']);
+      const nice = displayName(v.ctx.cluster, companion);
+      if (sharable(c.app)) throw new Refusal(`${c.label} is shared: attach or detach its companions instead.`);
+      if (!c.attach.length) throw new Refusal(`No companion is on ${c.label} yet: attach one.`);
+      if (!mineCompanion(v.ctx, companion)) throw new Refusal('Move it to one of your own companions.');
+      if (c.attach.some((a) => a.companion === companion)) throw new Refusal(`${nice} is on ${c.label} already.`);
+      await job(v, { op: 'channel.move', id, companion });
+      return `${c.label} moves to ${nice} in a moment.`;
+    }
+    case 'label': {
+      const label = str(b['label']).trim();
+      if (label === c.label) return 'No change.';
+      checkLabel(v, owner, label, id);
+      await job(v, { op: 'channel.rename', id, label });
+      return `${c.label} is named ${label} in a moment.`;
+    }
     default:
       throw new Refusal('Unknown action.');
   }
@@ -236,7 +268,6 @@ async function attach(v: View, c: ClusterChannel, b: Json): Promise<string> {
   const companion = str(b['companion']);
   const nice = displayName(v.ctx.cluster, companion);
   if (!mineCompanion(v.ctx, companion)) throw new Refusal('Attach one of your own companions.');
-  if (!moved(v, companion)) throw new Refusal(`${nice} moves onto its channels with the next update; attach it then.`);
   const name = str(b['name']).trim() || nice;
   if (!named(name)) throw new Refusal('Its name there: letters, digits and spaces (60 at most).');
   const triggers = strings(b['triggers']);
@@ -255,7 +286,7 @@ async function attach(v: View, c: ClusterChannel, b: Json): Promise<string> {
     access,
     hooks: `http://companion-${companion}:${COMPANION_PORT}`,
   };
-  const why = collision([...(c.attach as Attachment[]).filter((a) => a.companion !== companion), mine]);
+  const why = collision(c.app, [...(c.attach as Attachment[]).filter((a) => a.companion !== companion), mine]);
   if (why) throw new Refusal(`Not saved: ${why}.`);
   await job(v, { op: 'channel.attach', id: c.id, companion, name, default: mine.default, triggers, access });
   return `${nice} listens on ${c.label} in a moment.`;

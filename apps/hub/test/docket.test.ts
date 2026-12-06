@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
 import { b64 } from '../src/notify/webpush.ts';
 import { overview } from '../src/screens/home.ts';
-import { buildInternal } from '../src/server.ts';
+import { buildInternal, buildServer } from '../src/server.ts';
 import { NEEDS_FRESH } from '../src/upstream/docket.ts';
+import { DOCKET_PUBLISHED_HOST } from './fake.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -67,6 +68,60 @@ describe('forwarding', () => {
     });
     expect(crossDelete.statusCode).toBe(403);
     expect(t.up.docketAsked).toHaveLength(1);
+  });
+
+  test("a board's version passes both ways: the browser keeps it and a same version is a 304 with no body", async () => {
+    const first = await get(t, '/api/docket/board?board=ENG', proved());
+    expect([first.status, first.headers['etag'], first.headers['cache-control']]).toEqual([
+      200,
+      'W/"v1"',
+      'private, no-cache',
+    ]);
+    const again = await get(t, '/api/docket/board?board=ENG', { ...proved(), 'if-none-match': 'W/"v1"' });
+    expect([again.status, again.body, again.headers['etag']]).toEqual([304, '', 'W/"v1"']);
+    expect(t.up.docketAsked.at(-1)?.headers['if-none-match']).toBe('W/"v1"');
+    const other = await get(t, '/api/docket/boards', proved()); // an answer with no version is never kept
+    expect([other.headers['etag'], other.headers['cache-control']]).toEqual([undefined, 'no-store']);
+  });
+
+  test('an upload reaches Docket as bytes with its type, and a file comes back with how Docket says to show it', async () => {
+    const file = Buffer.alloc(5 * 1024 * 1024, 1); // above the hub's 4 MB for everything else
+    const sent = await t.app.inject({
+      method: 'POST',
+      url: '/api/docket/upload?board=ENG&name=a.png',
+      headers: { host: 'hub.example.com', 'content-type': 'application/octet-stream', ...proved() },
+      payload: file,
+    });
+    expect([sent.statusCode, sent.json<Json>()]).toEqual([
+      200,
+      { type: 'application/octet-stream', size: file.length },
+    ]);
+    const r = await t.app.inject({ method: 'GET', url: '/api/docket/attachment?id=x', headers: proved() });
+    expect(r.statusCode).toBe(200);
+    expect([...r.rawPayload]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(r.headers['content-type']).toBe('image/png');
+    expect(r.headers['content-disposition']).toBe('inline; filename="shot.png"');
+    expect(r.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(r.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(r.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+    expect(r.headers['x-content-type-options']).toBe('nosniff');
+    expect(r.headers['x-docket-own']).toBeUndefined();
+    const plain = await get(t, '/api/docket/boards', proved());
+    expect(plain.headers['cache-control']).toBe('no-store');
+    expect(plain.headers['content-disposition']).toBeUndefined();
+  });
+
+  test("only the published listener reaches Docket's listener for the published port's person", async () => {
+    const hub = testHub({
+      HUB_PUBLISHED_OWNER: 'sara@example.com',
+      HUB_DOCKET_PUBLISHED_URL: `http://${DOCKET_PUBLISHED_HOST}`,
+    });
+    useMode(hub, 'tailscale');
+    const published = { ...hub, app: buildServer(hub.hub, { published: true }) };
+    expect((await get(published, '/api/docket/boards')).status).toBe(200);
+    expect((await get(hub, '/api/docket/boards')).status).toBe(403); // the listener companions and the edge reach
+    expect((await get(hub, '/api/docket/boards', proved('sara@example.com'))).status).toBe(200);
+    expect(hub.up.docketListeners).toEqual([DOCKET_PUBLISHED_HOST, 'docket']);
   });
 
   test('nobody unproven reaches Docket, and Docket down says so', async () => {

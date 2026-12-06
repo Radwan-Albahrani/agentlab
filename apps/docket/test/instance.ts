@@ -14,6 +14,7 @@ import { setCompanions } from '../src/companions.ts';
 import type { Ctx, JobInfo } from '../src/ctx.ts';
 import { openDb } from '../src/db/index.ts';
 import { issues } from '../src/db/schema.ts';
+import { FileStore } from '../src/files.ts';
 import { findIssue } from '../src/issues.ts';
 import type { LinearApi, LinearTeam } from '../src/linear/api.ts';
 import { runImport } from '../src/linear/sync.ts';
@@ -120,6 +121,7 @@ const fakeLinear = (teams: LinearTeam[]): LinearApi => ({
   deleteRelation: () => Promise.resolve(),
   createLink: () => Promise.reject(new Error('read-only')),
   deleteLink: () => Promise.resolve(),
+  fileUpload: () => Promise.reject(new Error('read-only')),
 });
 const linearOf = (key: string): LinearApi => {
   if (key === 'lin_api_down') throw new NetworkLinearError({ message: 'fetch failed' }, []);
@@ -145,6 +147,7 @@ const ctx: Ctx = { db: openDb(''), now: Date.now, cluster: () => cluster, jobs: 
 const app = buildApp(ctx, {
   trust: () => ({ key: undefined, publishedOwner: ADMIN, allowNone: true }),
   linear,
+  files: new FileStore('/tmp/docket-files'),
 });
 
 interface Made {

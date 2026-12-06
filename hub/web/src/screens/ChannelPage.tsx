@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useChannels } from '../api/queries';
 import type { ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '../api/types';
-import { accountOf, attachLine, canPause, canResume, lifeLine, lifePill, showsLinking } from '../lib/channels';
+import { attachLine, canPause, canResume, lifeLine, lifePill, showsLinking } from '../lib/channels';
 import { plural } from '../lib/format';
 import {
   Button,
@@ -88,13 +88,14 @@ function Channel({ page, c, onAsked }: { page: ChannelsPage; c: MyChannel; onAsk
     if (!o) setSheet(null);
   };
   const app = page.apps.find((a) => a.id === c.app);
-  const bot = accountOf(app) === 'bot';
+  // a bot channel holds one companion; one on your own account holds several, each called by its words
+  const bot = !c.shared;
   const url = `/api/channels/${c.id}`;
   const going = c.state === 'removing' || c.state === 'removed';
   const [word, tone] = lifePill(c.state);
   const one = c.attach[0];
-  const others = page.companions.filter((p) => p.moved && p.name !== one?.companion);
-  const free = page.companions.filter((p) => p.moved && !c.attach.some((a) => a.companion === p.name));
+  const others = page.companions.filter((p) => p.name !== one?.companion);
+  const free = c.takesMore ? page.companions.filter((p) => !c.attach.some((a) => a.companion === p.name)) : [];
   const companionAction = bot
     ? one
       ? others.length > 0 && {

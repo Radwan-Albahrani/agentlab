@@ -10,10 +10,11 @@ import {
   restore,
   save,
   stageOf,
+  stuckOf,
   type PipelineEvent,
   type PipelineSettings,
 } from './machine.ts';
-import { HALT_CHECKS, HALT_TRIES, STAGES } from './model.ts';
+import { CHAT_STAGES, HALT_CHECKS, HALT_TRIES, STAGES } from './model.ts';
 
 const SETTINGS: PipelineSettings = { plans: 'risky', merge: 'ask', rounds: 3 };
 
@@ -268,5 +269,64 @@ describe('the pipeline machine', () => {
     const oldStuck = restore({ stage: 'stopped', halt: 'stuck', context: before });
     expect([stageOf(oldStuck), haltOf(oldStuck)]).toEqual(['stopping', 'stuck']);
     expect(stageOf(restore({ stage: 'working', context: before }))).toBe('working');
+  });
+});
+
+describe('a chat that goes quiet', () => {
+  const to: Record<'planning' | 'working' | 'reviewing' | 'fixing', PipelineEvent[]> = {
+    planning: [{ type: 'begin' }],
+    working: [{ type: 'begin' }, { type: 'planned', risky: false }],
+    reviewing: [
+      { type: 'begin' },
+      { type: 'planned', risky: false },
+      { type: 'pr_opened' },
+      { type: 'review_started' },
+    ],
+    fixing: [
+      { type: 'begin' },
+      { type: 'planned', risky: false },
+      { type: 'pr_opened' },
+      { type: 'review_started' },
+      { type: 'reviewed', verdict: 'changes' },
+    ],
+  };
+
+  test.each(CHAT_STAGES)('in %s leaves the run stuck there, asking its owner, until a nudge', (stage) => {
+    const events = to[stage as keyof typeof to];
+    expect(stuckOf(run(events))).toBe(false);
+    const stuck = run([...events, { type: 'stalled' }]);
+    expect([stageOf(stuck), stuckOf(stuck), askOf(stuck), haltOf(stuck)]).toEqual([stage, true, 'stalled', null]);
+    expect(stuck.can({ type: 'stalled' })).toBe(false);
+    const nudged = move(stuck, { type: 'nudged' });
+    expect([stageOf(nudged), stuckOf(nudged), askOf(nudged)]).toEqual([stage, false, null]);
+    expect(nudged.can({ type: 'nudged' })).toBe(false);
+  });
+
+  test('only a chat stage goes quiet; a stuck run stops, fails, or moves on on a fact its chat hands over', () => {
+    for (const events of [[], [{ type: 'begin' }, { type: 'planned', risky: true }]] as PipelineEvent[][]) {
+      expect(run(events).can({ type: 'stalled' })).toBe(false); // queued, plan_ok: nothing to watch
+    }
+    const stuck = run([...to.working, { type: 'stalled' }]);
+    expect(stageOf(move(stuck, { type: 'stop' }))).toBe('stopping');
+    expect(stageOf(move(stuck, { type: 'fail' }))).toBe('failed');
+    const opened = move(stuck, { type: 'pr_opened' });
+    expect([stageOf(opened), stuckOf(opened)]).toEqual(['pr_open', false]);
+    const blocked = move(stuck, { type: 'question' });
+    expect([stageOf(blocked), askOf(blocked)]).toEqual(['blocked', 'question']);
+    const fixed = move(run([...to.fixing, { type: 'stalled' }]), { type: 'fixed' });
+    expect([stageOf(fixed), stuckOf(fixed)]).toEqual(['reviewing', false]); // the next chat stage starts active
+    expect(() => move(run(to.planning), { type: 'nudged' })).toThrow('cannot take nudged');
+  });
+
+  test('a stuck run is saved and comes back stuck; a halt stuck is not a quiet chat', () => {
+    const saved = save(run([...to.reviewing, { type: 'stalled' }]));
+    expect(saved).toMatchObject({ stage: 'reviewing', stuck: true });
+    expect(saved.halt).toBeUndefined();
+    const back = restore(saved);
+    expect([stageOf(back), stuckOf(back), askOf(back)]).toEqual(['reviewing', true, 'stalled']);
+    expect(save(run(to.reviewing)).stuck).toBeUndefined();
+    expect(stuckOf(restore({ stage: 'working', context: run(to.working).context }))).toBe(false);
+    const halted = run([{ type: 'begin' }, { type: 'stop' }, ...refused(HALT_TRIES)]);
+    expect([haltOf(halted), stuckOf(halted), save(halted).stuck]).toEqual(['stuck', false, undefined]);
   });
 });

@@ -28,14 +28,8 @@ test('secret rules match templates; the first look only records', () => {
   ]);
 });
 
-test("each app's companion secrets, in order", () => {
-  const slack = ['owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'];
-  const telegram = ['telegram-owner.txt', 'telegram-bot-token.txt'];
-  const shared = ['github-app-id.txt', 'github-app-key.pem', 'work-tools.md'];
-  expect(secrets.companionKeys(map, ['slack'])).toEqual([...slack, ...shared]);
-  expect(secrets.companionKeys(map, ['telegram'])).toEqual([...telegram, ...shared]);
-  expect(secrets.companionKeys(map, ['telegram', 'slack'])).toEqual([...telegram, ...slack, ...shared]);
-  expect(secrets.chatApps(map)).toEqual(['slack', 'telegram', 'whatsapp']);
+test("a companion's own secrets, in order: its chat apps' are its channels'", () => {
+  expect(secrets.companionKeys(map)).toEqual(['github-app-id.txt', 'github-app-key.pem', 'work-tools.md']);
 });
 
 test("a companion secret can be installed in its agent's home", async () => {
@@ -128,14 +122,14 @@ test('the check applies a changed companion secret and reports it on the feed', 
   const fake = fakeHost();
   const { host } = fake;
   writeFileSync(host.secretsMap, readFileSync(join(FIXTURES, 'secrets-map.json')));
-  write(join(host.paths.secrets, 'companions/helper/bot-token.txt'), 'v1');
+  write(join(host.paths.secrets, 'companions/helper/work-tools.md'), 'v1');
   const state: secrets.SecretsState = {};
   await secrets.check(host, state);
   expect(host.store.events(['secret'])).toEqual([]); // the first look only records
-  write(join(host.paths.secrets, 'companions/helper/bot-token.txt'), 'v2');
+  write(join(host.paths.secrets, 'companions/helper/work-tools.md'), 'v2');
   await secrets.check(host, state);
   const [event] = host.store.events(['secret']);
-  expect(event?.title).toBe('companions/helper/bot-token.txt changed');
+  expect(event?.title).toBe('companions/helper/work-tools.md changed');
 });
 
 test('extra secrets apply only their narrow rules', async () => {

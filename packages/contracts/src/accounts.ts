@@ -1,12 +1,15 @@
 // What the hub (and the gate, for onboarding) asks an agent's Accounts app on :8790: the Accounts page and its
 // buttons, the agent's card, pairing and devices, the owner's env vars, the resumer's nudges and the companion records.
-// No key: only the edge (behind the gate) and the hub reach the agent's network, and the hub scopes each call to the
-// agent's owner before it makes it.
+// Every call carries the agent's Accounts key (agentctl's <data>/secrets/accounts/<agent>.key), which only the hub and
+// the gate have: the agent's companions reach :8790 too. The hub scopes each call to the agent's owner before it
+// makes it.
 import { Tool } from '@agentlab/docket';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
 export const PORT = 8790;
+export const KEY_HEADER = 'x-accounts-key';
+export const KEYS_DIR = 'accounts'; // under agentlab's secrets folder: <agent>.key
 
 const Flow = z.object({
   key: z.string(),
@@ -174,7 +177,7 @@ export const CompanionInput = z.object({
 });
 
 export const Companions = z.object({
-  companions: z.array(Companion.extend({ apps: z.array(z.string()) })), // apps: its bot's chat apps, home app first
+  companions: z.array(Companion),
   connectors: z.array(z.object({ name: z.string(), what: z.string() })), // the agent's, which a companion may be given
   own: z.array(Tool), // the Docket tools of the agent's own chats
 });

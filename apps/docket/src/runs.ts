@@ -646,6 +646,15 @@ export async function decide(
     if (yes) await stopRun(ctx, issue, by, 'taken off the agent');
     return yes ? 'Stopping its T3 chat.' : 'It finishes this run.';
   }
+  // its chat went quiet: yes nudges it (the agent sends a "continue"), no stops the run here at once, freeing its slot
+  if (kind === 'stalled') {
+    if (yes) {
+      await sendDecide(ctx, run, 'stalled', true, by);
+      return 'Nudged: it carries on.';
+    }
+    await stopRun(ctx, issue, by, 'stopped: its chat went quiet');
+    return 'Stopping its T3 chat. Its worktree is kept.';
+  }
   await sendDecide(ctx, run, kind, yes, by, words);
   if (kind === 'plan')
     return words ? 'Sent: it plans again.' : yes ? 'Approved: it starts the work.' : 'Declined: the run stops.';

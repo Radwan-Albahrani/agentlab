@@ -27,6 +27,11 @@ concurrency:
 env:
   MEASURE: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
 
+# bash -eo pipefail in every step: a command failing inside a pipe (a test run piped through tee) fails the step
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
   # members over eight, dealt by main's measured lint times (the timings job), and the web app's folders (each screen
@@ -101,10 +106,21 @@ jobs:
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
-        with: { modules: root web }
+        with: { modules: root web e2e }
       - run: scripts/ci/budget.sh 5 'typecheck (workspace)' -- bun check --no-script
       - working-directory: hub/web
         run: ../../scripts/ci/budget.sh 5 'typecheck (web)' -- bun check --no-script
+      - working-directory: hub/web/e2e
+        run: ../../../scripts/ci/budget.sh 2 'typecheck (e2e)' -- bun check --no-script
+      # the browser suite's lint: here, where its packages are, as the web lint runs only when the app changes
+      # no node in it (its first start on a cold runner takes 3-4 s): oxlint under bun, warm from the checks above, and
+      # tsgolint's own binary rather than its node launcher
+      - working-directory: hub/web
+        run: |
+          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
+          tsgolint=(node_modules/@oxlint-tsgolint/*/tsgolint)
+          export OXLINT_TSGOLINT_PATH=$PWD/${tsgolint[0]}
+          ../../scripts/ci/budget.sh 3 'lint (e2e)' -- bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings e2e
       - run: scripts/ci/budget.sh 2 format -- bun run format:check
       - working-directory: hub/web
         run: ../../scripts/ci/budget.sh 2 'format (web)' -- bun fmt --no-script --check

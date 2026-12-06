@@ -206,18 +206,36 @@ function memberList(ctx: Ctx, board: BoardRow) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export const CLOSED_DAYS = 14; // a board shows the issues closed in these last days; older ones are paged
+export const CLOSED_PAGE = 50;
+
+// When a closed issue was closed: when it came into its status, or Linear's last change of it when that was sooner
+// (one pulled from Linear came into its status when it was pulled).
+function closedAt(issue: IssueRow): number {
+  const linear = issue.linearSeen ? Date.parse(issue.linearSeen) : Number.NaN;
+  return Number.isNaN(linear) ? issue.entered : Math.min(issue.entered, linear);
+}
+
+function closedIds(all: { id: string; type: string }[]): Set<string> {
+  return new Set(all.filter((s) => s.type === 'completed' || s.type === 'canceled').map((s) => s.id));
+}
+
 export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<Board> {
   syncPeople(ctx);
   const board = boardFor(ctx, who, ref, 'viewer');
   const role = roleOn(ctx, board, who.email) ?? 'viewer';
-  const list = ctx.db
+  const all = statusesOf(ctx, board.id);
+  const shut = closedIds(all);
+  const since = ctx.now() - CLOSED_DAYS * 86_400_000;
+  const every = ctx.db
     .select()
     .from(issues)
     .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
     .all()
     .sort((a, b) => a.position - b.position);
+  const list = every.filter((i) => !shut.has(i.status) || closedAt(i) >= since);
+  const older = every.length - list.length;
   const got = lookups(ctx, list);
-  const all = statusesOf(ctx, board.id);
   const team = memberList(ctx, board);
   const me = person(ctx, who.email);
   const assignable: Board['assignable'] = [];
@@ -243,7 +261,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     .filter((g) => role === 'owner' || g.by === who.email)
     .map((g) => ({ agent: g.agent, owner: g.by, level: g.level }));
   const repos = role === 'owner' ? reposOf(ctx, agentsOf(ctx, who.email)) : []; // for its Repository setting
-  return {
+  const view: Omit<Board, 'version'> = {
     board: {
       id: board.id,
       key: board.key,
@@ -269,7 +287,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
         repair: board.linear.repair ?? { state: '', done: 0, total: 0, changed: 0, at: 0, note: '' },
       },
     },
-    statuses: all.map((s) => ({ ...s, count: list.filter((i) => i.status === s.id).length })),
+    statuses: all.map((s) => ({ ...s, count: every.filter((i) => i.status === s.id).length })),
     labels: labelsOf(ctx, board.id),
     projects: projectsOf(ctx, board.id).map((p) => ({ id: p.id, name: p.name, repo: p.repo })),
     views: viewsFor(ctx, board.id, who.email).map((v) => ({
@@ -304,12 +322,45 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     assignable,
     companions: companionsOf(ctx, agentsOf(ctx, who.email)),
     issues: list.map((i) => card(ctx, i, board, who.email, got)),
+    closed: { since, older, next: older ? `${since}:` : '' },
     jobs: await troubles(ctx, new Set(list.map((i) => i.id))),
     me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email, agents: agentsOf(ctx, who.email) },
     repos,
     repoFolder: repoFolder(board.pipeline.repo, repos),
     scale: [...ESTIMATES[board.estimates]],
     reactions: [...REACTIONS],
+  };
+  // `since` moves every call: left out, so the version only changes when the shown issues or anything else does
+  const { closed: _moving, ...rest } = view;
+  const version = Bun.hash(JSON.stringify([rest, older])).toString(36);
+  return { ...view, version };
+}
+
+// One page of the board's closed issues closed before `before` ("<closed at>:<id>"; '' : the board's window start),
+// newest first.
+export function closedPage(ctx: Ctx, who: PersonWho, ref: string, before: string) {
+  const board = boardFor(ctx, who, ref, 'viewer');
+  const shut = closedIds(statusesOf(ctx, board.id));
+  const [at, id] = before
+    ? [Number(before.slice(0, before.indexOf(':'))), before.slice(before.indexOf(':') + 1)]
+    : [ctx.now() - CLOSED_DAYS * 86_400_000, ''];
+  const older = ctx.db
+    .select()
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false), inArray(issues.status, [...shut])))
+    .all()
+    .map((issue) => ({ issue, at: closedAt(issue) }))
+    .filter((c) => c.at < at || (c.at === at && c.issue.id < id))
+    .sort((a, b) => b.at - a.at || (a.issue.id < b.issue.id ? 1 : a.issue.id > b.issue.id ? -1 : 0));
+  const page = older.slice(0, CLOSED_PAGE);
+  const got = lookups(
+    ctx,
+    page.map((c) => c.issue),
+  );
+  const last = page.at(-1);
+  return {
+    issues: page.map((c) => card(ctx, c.issue, board, who.email, got)),
+    next: last && older.length > CLOSED_PAGE ? `${last.at}:${last.issue.id}` : '',
   };
 }
 

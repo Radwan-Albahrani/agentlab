@@ -1,6 +1,10 @@
 // The Accounts app wired together on a real Valkey: what its routes and the Docket link refuse.
 import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { accounts } from '@agentlab/contracts/accounts';
+import { bridge, health } from '@agentlab/contracts/bridge';
+import { jobs } from '@agentlab/contracts/jobs';
 import { connection } from '@agentlab/queue';
 import { agentOf, docketHandlers, type Agent } from './agent.ts';
 import { openRuns } from './db/index.ts';
@@ -26,12 +30,23 @@ function agent(): Agent {
   return a;
 }
 
+// The hub's and the gate's key, which no companion has.
+const OWNER = { 'x-accounts-key': 'hub-key' };
+
+function keyed(a: Agent): Agent {
+  mkdirSync(a.ctx.paths.bridgeKeys, { recursive: true });
+  writeFileSync(a.ctx.paths.accountsKey, 'hub-key\n');
+  writeFileSync(join(a.ctx.paths.bridgeKeys, 'leafy.key'), 'leafy-key\n');
+  return a;
+}
+
 describe.skipIf(!socket)('the Accounts app', () => {
   test('a sign-in or connector named like an object property is no sign-in', async () => {
-    const app = await server(agent());
+    const app = await server(keyed(agent()));
     closers.push(() => app.close());
     for (const p of ['toString', 'constructor', 'mcp-constructor', 'mcp-__proto__']) {
-      expect((await app.inject({ method: 'GET', url: `/api/state?p=${p}` })).statusCode).toBe(404);
+      const res = await app.inject({ method: 'GET', url: `/api/state?p=${p}`, headers: OWNER });
+      expect(res.statusCode).toBe(404);
     }
     for (const [action, p] of [
       ['start', 'constructor'],
@@ -39,9 +54,45 @@ describe.skipIf(!socket)('the Accounts app', () => {
       ['mcp-add', 'constructor'],
       ['mcp-login', 'hasOwnProperty'],
     ]) {
-      const res = await app.inject({ method: 'POST', url: '/api/act', payload: { action, p, text: 'x' } });
+      const payload = { action, p, text: 'x' };
+      const res = await app.inject({ method: 'POST', url: '/api/act', payload, headers: OWNER });
       expect([action, p, res.statusCode]).toEqual([action, p, 400]);
     }
+  });
+
+  test("every owner route needs the hub's key, pairing and sessions too; a companion's key opens none", async () => {
+    const app = await server(keyed(agent()));
+    closers.push(() => app.close());
+    const remoteAddress = '10.207.1.7'; // a companion on the agent's network
+    const leafy = { 'x-agent-key': 'leafy-key' };
+    const wrong = [{}, { 'x-accounts-key': 'leafy-key' }, { 'x-accounts-key': '' }, { 'x-agent-key': 'hub-key' }];
+    for (const spec of Object.values(accounts)) {
+      for (const headers of [...wrong, leafy]) {
+        const res = await app.inject({ method: spec.method, url: spec.path, headers, remoteAddress });
+        expect([spec.path, res.statusCode]).toEqual([spec.path, 403]);
+      }
+    }
+    // the agent's jobs: the owner's job commands in a companion's chats too
+    for (const spec of Object.values(jobs)) {
+      for (const headers of wrong) {
+        const res = await app.inject({ method: spec.method, url: spec.path, headers, remoteAddress });
+        expect([spec.path, res.statusCode]).toEqual([spec.path, 403]);
+      }
+    }
+    for (const headers of [leafy, OWNER]) {
+      const listed = await app.inject({ method: 'GET', url: jobs.list.path, headers, remoteAddress });
+      expect(listed.statusCode).toBe(200);
+    }
+    // pairing a device, with the key: past the key (the input is checked next)
+    const pair = await app.inject({ method: 'POST', url: accounts.pair.path, headers: OWNER, payload: {} });
+    expect(pair.statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: accounts.devices.path, remoteAddress })).statusCode).toBe(403);
+    // what a companion and the edge ask with no Accounts key still answers
+    expect((await app.inject({ method: 'GET', url: health.path, remoteAddress })).json()).toEqual({ ok: true });
+    expect((await app.inject({ method: 'GET', url: '/', remoteAddress })).statusCode).toBe(404); // no hub address
+    expect((await app.inject({ method: 'GET', url: '/browser', remoteAddress })).statusCode).toBe(503);
+    const handovers = await app.inject({ method: 'GET', url: bridge.handovers.path, headers: leafy, remoteAddress });
+    expect(handovers.json()).toEqual({ items: [] });
   });
 
   test("a mention someone other than the agent's owner wrote never starts its companions", async () => {

@@ -151,6 +151,35 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     expect(sent).toEqual(['and the dead letters']);
   });
 
+  test("a follow-up to a chat the agent says isn't this companion's fails at once and says so", async () => {
+    const send = spyOn(t3, 'send').mockResolvedValue({
+      ok: false,
+      error: 'not a chat this companion started',
+      refused: true,
+    });
+    const t = starting();
+    t.thread = 'T_OTHER';
+    machine.endTurn(t, 'answered');
+    const k = keyOf(t);
+    const data = {
+      kind: 'send' as const,
+      task: k,
+      ts: '9.6',
+      text: 'and the dead letters',
+      place: 'thread' as const,
+      by: 'U_OWNER',
+      other: false,
+      decision: false,
+      private: false,
+    };
+    const id = tasks.turnId(k, '9.6');
+    await jobs.enqueue(tasks.turnJob, data, { jobId: id, ...FAST });
+    await until('the job to fail', async () => (await jobs.queue('turns').getJobState(id)) === 'failed');
+    expect(send).toHaveBeenCalledTimes(1); // never tried again
+    expect(bot.text()).toContain("can't reach this conversation's chat");
+    expect(bot.text()).toContain('Start a new conversation with me');
+  });
+
   test("the turn's last words wait for its items still being delivered, so the chat reads as the agent wrote", async () => {
     const t = aTask({ extra: { channel: 'C_TECH', thread_ts: '310.1', outbox: 'C_TECH-3101', line: null } });
     mkdirSync(join(outbox.OUTBOX, t.outbox), { recursive: true });

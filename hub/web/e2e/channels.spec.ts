@@ -62,14 +62,14 @@ const MINE = [
     at('helper', 'Helper', { default: false, triggers: ['/h'], words: ['/h'] }),
   ]),
 ];
-const PAGE = (mine: object[]) => ({
+const channelsPage = (mine: object[]) => ({
   person: 'admin@example.com',
   reachable: true,
   apps: APPS,
   mine,
   companions: [
-    { name: 'scout', display: 'Scout', moved: true },
-    { name: 'helper', display: 'Helper', moved: true },
+    { name: 'scout', display: 'Scout' },
+    { name: 'helper', display: 'Helper' },
   ],
   others: [],
 });
@@ -79,7 +79,7 @@ async function channels(page: Page, mine: object[] = MINE) {
   const asked: { path: string; body: Record<string, unknown> }[] = [];
   await page.route(/\/api\/channels(\/[\w-]+\/[\w-]+)?$/, (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (route.request().method() === 'GET') return route.fulfill({ json: PAGE(mine) });
+    if (route.request().method() === 'GET') return route.fulfill({ json: channelsPage(mine) });
     asked.push({ path, body: route.request().postDataJSON() as Record<string, unknown> });
     return route.fulfill({ json: { ok: true, message: '(test) not sent' } });
   });

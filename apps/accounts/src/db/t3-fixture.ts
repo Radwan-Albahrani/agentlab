@@ -45,3 +45,18 @@ export function writeRuns(path: string, runs: FixtureRun[], workers: [string, st
     db.close();
   }
 }
+
+// T3's messages table with the messages a test describes: [thread, created].
+export function writeMessages(path: string, messages: [string, string][]): void {
+  const db = new Database(path, { create: true });
+  try {
+    db.run(`create table if not exists orchestration_v2_projection_messages (message_id text primary key,
+      thread_id text not null, run_id text, role text, streaming integer, created_at text, payload_json text not null)`);
+    const add = db.prepare(
+      "insert into orchestration_v2_projection_messages values (?, ?, null, 'assistant', 0, ?, '{}')",
+    );
+    for (const [i, [thread, created]] of messages.entries()) add.run(`m${i}`, thread, created);
+  } finally {
+    db.close();
+  }
+}

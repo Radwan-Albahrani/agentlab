@@ -18,11 +18,15 @@ export interface Env {
   extraSecretsLabel: string;
   agentUrl: string; // tests: a '{id}' URL template instead of each agent's upstream + :8790
   docketUrl: string; // the Docket service, on network agentlab-docket
+  docketPublishedUrl: string; // its listener for the published port's person, which the published listener uses
   companionUrl: string; // each companion's API, '{name}' its name (on its agent's network)
   hostSocket: string; // the host API's unix socket
   barkUrl: string; // empty: phone pushes are off
   barkPublic: string; // the Bark server's address for the phone app
   publishedOwner: string; // one-person clusters on a host port: there is no edge, so no identity headers
+  // where the published port arrives: the hub's address on a network of its own, which no other container is on
+  publishedAddress: string;
+  publishedPort: number;
   allowNone: boolean; // auth.mode "none" answers only with this set (local testing)
   port: number;
   internalPort: number; // the Docket service's notices (network agentlab-docket only; the edge never routes there)
@@ -47,11 +51,14 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     extraSecretsLabel: env['HUB_EXTRA_SECRETS_LABEL'] || 'Other secrets',
     agentUrl: env['HUB_AGENT_URL'] ?? '',
     docketUrl: env['HUB_DOCKET_URL'] ?? 'http://docket:8080',
+    docketPublishedUrl: env['HUB_DOCKET_PUBLISHED_URL'] ?? '',
     companionUrl: env['HUB_COMPANION_URL'] ?? `http://companion-{name}:${COMPANION_PORT}`,
     hostSocket: env['HUB_HOST_SOCKET'] ?? '/host/host.sock',
     barkUrl: env['BARK_URL'] ?? '',
     barkPublic: env['BARK_PUBLIC'] ?? '',
     publishedOwner: env['HUB_PUBLISHED_OWNER'] ?? '',
+    publishedAddress: env['HUB_PUBLISHED_ADDRESS'] ?? '',
+    publishedPort: Number(env['HUB_PUBLISHED_PORT'] ?? '8082'),
     allowNone: env['HUB_ALLOW_NONE'] === '1',
     port: Number(env['HUB_PORT'] ?? '8080'),
     internalPort: Number(env['HUB_INTERNAL_PORT'] ?? '8081'),

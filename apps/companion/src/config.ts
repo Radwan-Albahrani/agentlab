@@ -9,7 +9,7 @@ import {
   type Field,
   type GithubPair,
 } from '@agentlab/companion-store';
-import { ADAPTERS, adapter, isChatApp, qualify } from '@agentlab/cluster';
+import { adapter, isChatApp } from '@agentlab/cluster';
 import { logger } from '@agentlab/log';
 import { z } from 'zod';
 
@@ -29,54 +29,32 @@ export function optionalSecret(name: string): string {
 
 export const NAME = env['COMPANION_NAME'] || 'Companion';
 export const ID = env['COMPANION_ID'] || NAME.toLowerCase();
-// The chat apps it runs, its home app first (where what belongs to no conversation goes), each with its own secrets.
-const listed = (env['COMPANION_APPS'] || 'slack')
-  .split(',')
-  .map((a) => a.trim().toLowerCase())
-  .filter(Boolean);
-export const APP_IDS: readonly string[] = listed.length ? listed : ['slack'];
-// Its other chat apps, still missing required secrets (the launcher leaves them out of COMPANION_APPS).
-export const NEEDS_SETUP: string[] = (env['COMPANION_NEEDS_SETUP'] ?? '').split(',').filter(Boolean);
 
-// The person's channels service, when the companion talks to its chat apps through it (it then runs none itself), and
-// the channels it is attached to there, its default channel first (agentctl renders both).
+// Its chat apps are channels on the person's channels service: the service, and the channels it is attached to there,
+// its default channel first (agentctl renders both).
 export const CHANNELS_URL = env['COMPANION_CHANNELS_URL'] ?? '';
-export const REMOTE = CHANNELS_URL !== '';
 export const CHANNELS_KEY = env['COMPANION_CHANNELS_KEY'] || '/channels/key';
+export const CHANNELS_QUEUE_KEY = env['COMPANION_CHANNELS_QUEUE_KEY'] || '/channels/queue-key'; // its Valkey password
 export const SPOOL = env['COMPANION_SPOOL'] || '/spool'; // its folder in the service's spool
-const Attached = z.array(z.strictObject({ channel: z.string(), app: z.string(), legacy: z.boolean() }));
+const Attached = z.array(z.strictObject({ channel: z.string(), app: z.string(), bare: z.boolean() }));
 export type Attached = z.infer<typeof Attached>[number];
-export const CHANNELS: readonly Attached[] = REMOTE
-  ? Attached.parse(JSON.parse(env['COMPANION_CHANNELS'] || '[]'))
-  : [];
+export const CHANNELS: readonly Attached[] = Attached.parse(JSON.parse(env['COMPANION_CHANNELS'] || '[]'));
 
 // A channel's key, by which the companion keeps everything about it (owners, features, notices, ids' routing): its app
-// for the companion's own channel of that app from before (so all it stored keeps its key), else the channel's id.
+// for a channel whose ids are bare (what the companion stored keys it so), else the channel's id.
 export function keyFor(c: Attached): string {
-  return c.legacy ? c.app : c.channel;
+  return c.bare ? c.app : c.channel;
 }
 
-// What the companion talks in: its channels' keys, or (running its apps itself) its apps.
-export const KEYS: readonly string[] = REMOTE ? CHANNELS.map(keyFor) : APP_IDS;
+// What the companion talks in, its home first (where what belongs to no conversation goes).
+export const KEYS: readonly string[] = CHANNELS.map(keyFor);
 
 export function appOfKey(key: string): string {
   return CHANNELS.find((c) => keyFor(c) === key)?.app ?? key;
 }
-// Each app's secrets, by file. WhatsApp has no owner file: the account linked to it is the owner's own (learnOwner).
-export const OWNER_FILES: Readonly<Record<string, string>> = Object.fromEntries(
-  ADAPTERS.filter((a) => a.secrets.owner).map((a) => [a.id, a.secrets.owner]),
-);
-export const TOKEN_FILES: Readonly<Record<string, string>> = Object.fromEntries(
-  ADAPTERS.map((a) => [a.id, a.secrets.token]),
-);
-// The owner's user id in each app it runs, as its transport hands ids out (qualified for a qualified app): the only
-// person it works for, whichever app they write from. Keyed like KEYS; through the channels service each channel says
-// its owner (learnOwner).
+// The owner's user id in each channel, as its transport hands ids out: the only person it works for, whichever app they
+// write from. Keyed like KEYS; each channel says its owner (learnOwner).
 export const OWNERS = new Map<string, string>();
-for (const app of REMOTE ? [] : APP_IDS) {
-  const file = OWNER_FILES[app];
-  if (file) OWNERS.set(app, qualify(app, secret(file)));
-}
 
 // The owner in its first app; '' for WhatsApp until they link it.
 export function owner(): string {

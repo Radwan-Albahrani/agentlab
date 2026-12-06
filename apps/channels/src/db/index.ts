@@ -120,22 +120,6 @@ export function now(): number {
   return Date.now() / 1000;
 }
 
-// A channel's transport rows carried over from the companion that ran its app before (agentctl's cutover writes
-// <data>/carry/<channel>.json): the channel starts afresh from them, since the companion ran the app last. What a
-// cutover that was rolled back left (its lifecycle with its retries, store, owner, link, threads, contacts) is older;
-// the companions' policies stay, as they push them again whenever they change.
-export function carryIn(db: Db, channel: string, rows: Record<string, unknown>): void {
-  db.transaction((tx) => {
-    tx.update(channels).set({ snapshot: null }).where(eq(channels.id, channel)).run();
-    tx.delete(owners).where(eq(owners.channel, channel)).run();
-    tx.delete(links).where(eq(links.channel, channel)).run();
-    tx.delete(threads).where(eq(threads.channel, channel)).run();
-    tx.delete(contacts).where(eq(contacts.channel, channel)).run();
-    tx.delete(store).where(eq(store.channel, channel)).run();
-    for (const [key, value] of Object.entries(rows)) tx.insert(store).values({ channel, key, value }).run();
-  });
-}
-
 export function threadOwner(db: Db, channel: string, conversation: string, thread: string): string | null {
   const row = db
     .select({ companion: threads.companion })
@@ -152,6 +136,13 @@ export function ownThread(db: Db, channel: string, conversation: string, thread:
       target: [threads.channel, threads.conversation, threads.thread],
       set: { companion, at: now() },
     })
+    .run();
+}
+
+// A companion that left a channel owns none of its threads any more.
+export function dropThreads(db: Db, channel: string, companion: string): void {
+  db.delete(threads)
+    .where(and(eq(threads.channel, channel), eq(threads.companion, companion)))
     .run();
 }
 

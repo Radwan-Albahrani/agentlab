@@ -1,7 +1,8 @@
-// The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket MCP relay on loopback and runs the
+// The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket and channels MCP relay on loopback and runs the
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { agentOf, reposLoop, scanLoop, workers } from './agent.ts';
+import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import { realCtx, type Ctx } from './ctx.ts';
@@ -50,7 +51,11 @@ async function accounts(ctx: Ctx): Promise<void> {
   background('the account pool sync', pool.sync(ctx));
   background('code mode', codemode.follow(ctx));
   for (const flow of Object.keys(FLOWS)) void agent.signIns.refresh(flow);
-  await listenRelay(relayServer(ctx, agent.grants, agent.link));
+  const tools = new ChannelTools(fileAsk(ctx.env.home), undefined, undefined, (name) => {
+    botMade(ctx, name);
+  });
+  const channels = new ChannelsMcp(tools);
+  await listenRelay(relayServer(ctx, agent.grants, agent.link, channels));
   const app = await server(agent);
   await app.listen({ host: ctx.env.bind, port: PORT });
   ctx.log.info(`accounts on ${ctx.env.bind}:${PORT}`);

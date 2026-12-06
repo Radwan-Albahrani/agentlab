@@ -17,10 +17,16 @@ export interface DocketNeeds {
 
 export const NEEDS_FRESH = 1_000; // ms: one look serves a pass's menu, Home and live check
 
+// A file's headers Docket sets that reach the browser as they are (how it is shown, how long it is kept).
+export const FILE_HEADERS = ['content-disposition', 'content-security-policy', 'cross-origin-resource-policy'] as const;
+
 export interface Forwarded {
   status: number;
   type: string;
   body: Uint8Array;
+  etag: string; // '' : none
+  cache: string; // Docket's Cache-Control ('' : none, so not kept)
+  headers: Record<string, string>; // FILE_HEADERS Docket set
 }
 
 export class Docket {
@@ -50,28 +56,44 @@ export class Docket {
     return asked;
   }
 
-  // One request to /api/docket/*, passed on with only the identity headers and the body's type.
+  // One request to /api/docket/*, passed on with only the identity headers, the body's type (JSON unless said) and
+  // the page's If-None-Match.
   async forward(
     method: string,
     pathAndQuery: string,
     identity: Record<string, string>,
     body?: Uint8Array,
+    ifNoneMatch?: string,
+    type = 'application/json',
   ): Promise<Forwarded> {
     try {
       const res = await this.fetcher(this.base + pathAndQuery, {
         method,
-        headers: { ...identity, ...(body ? { 'content-type': 'application/json' } : {}) },
+        headers: {
+          ...identity,
+          ...(body ? { 'content-type': type } : {}),
+          ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}),
+        },
         ...(body ? { body } : {}),
         signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
+      const headers: Record<string, string> = {};
+      for (const name of FILE_HEADERS) {
+        const value = res.headers.get(name);
+        if (value) headers[name] = value;
+      }
       return {
         status: res.status,
         type: res.headers.get('content-type') ?? 'application/json',
         body: new Uint8Array(await res.arrayBuffer()),
+        etag: res.headers.get('etag') ?? '',
+        cache: res.headers.get('cache-control') ?? '',
+        headers,
       };
     } catch {
       const said = JSON.stringify({ error: 'Docket is not reachable right now.' });
-      return { status: 502, type: 'application/json', body: new TextEncoder().encode(said) };
+      const body = new TextEncoder().encode(said);
+      return { status: 502, type: 'application/json', body, etag: '', cache: '', headers: {} };
     }
   }
 }

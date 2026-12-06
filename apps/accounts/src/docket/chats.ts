@@ -15,6 +15,7 @@ export interface Chats {
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet
   runs(thread: string): Promise<ChatRuns>; // what T3's database shows of its runs and its workers'
   stop(thread: string): Promise<void>; // asks T3 to stop it: whether it did, only runs() shows
+  activity(thread: string): Promise<number>; // when it or a chat it started last showed activity (epoch s, 0: never)
 }
 
 // What a read of T3 saw of a chat (`name`: "the chat", "the review chat"), in words for a run's history.
@@ -40,5 +41,6 @@ export function realChats(ctx: Ctx): Chats {
     stop: async (thread) => {
       await t3.interrupt(ctx, thread);
     },
+    activity: (thread) => Promise.resolve(t3.chatActivity(ctx, thread)),
   };
 }

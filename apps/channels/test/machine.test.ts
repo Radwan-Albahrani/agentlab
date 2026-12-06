@@ -56,6 +56,7 @@ const TABLE: Record<ChannelState, [ChannelEvent, ChannelState][]> = {
   ],
   offline: [
     [{ type: 'RETRY' }, 'connecting'],
+    [{ type: 'RESTART' }, 'connecting'],
     [{ type: 'PAUSE' }, 'paused'],
     [{ type: 'REMOVE' }, 'removing'],
   ],

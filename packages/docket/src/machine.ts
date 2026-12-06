@@ -1,7 +1,7 @@
 // The card pipeline as a machine: which stage a run may go to from which, on what fact. Pure: the agent's jobs do the
 // side effects (chats, pull requests, merges) and send it what happened; a move it does not allow throws.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
-import { canMove, HALT_CHECKS, HALT_TRIES, type Ask, type Halt, type Stage } from './model.ts';
+import { canMove, CHAT_STAGES, HALT_CHECKS, HALT_TRIES, type Ask, type Halt, type Stage } from './model.ts';
 
 export interface PipelineSettings {
   plans: 'always' | 'risky' | 'never'; // when the owner OKs a plan
@@ -42,10 +42,22 @@ export type PipelineEvent =
   | { type: 'interrupt_failed'; why: string } // T3 refused it, or did not answer
   | { type: 'chats_settled'; why: string } // T3's database shows none of its chats' runs going
   | { type: 'still_running'; why: string } // T3's database still shows one going
-  | { type: 'requeue' };
+  | { type: 'requeue' }
+  | { type: 'stalled' } // the chat showed no activity for STALL_S (the stall job read it from T3)
+  | { type: 'nudged' }; // the owner's Nudge reached the chat
 
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
+
+// A chat stage's own states: active while its chat shows activity, stuck once it showed none for STALL_S, until the
+// owner nudges it (or stops the run). A fact the chat hands over meanwhile moves the run on as ever.
+const WATCHED = {
+  initial: 'active',
+  states: {
+    active: { on: { stalled: { target: 'stuck' } } },
+    stuck: { on: { nudged: { target: 'active' } } },
+  },
+} as const;
 
 // stopping and failed: the run is over, and its chats halt. requesting: a stop must be sent; confirming: it was, and
 // T3 is read until its chats' runs show settled (`settled`: halted for a failed run, stopped for a stopping one);
@@ -146,6 +158,7 @@ export const pipeline = setup({
   states: {
     queued: { on: { begin: { target: 'planning' }, ...STOPPABLE } },
     planning: {
+      ...WATCHED,
       on: {
         planned: [
           { guard: 'planNeedsOk', target: 'plan_ok', actions: 'rememberRisk' },
@@ -166,6 +179,7 @@ export const pipeline = setup({
       },
     },
     working: {
+      ...WATCHED,
       on: {
         pr_opened: { target: 'pr_open' },
         question: { target: 'blocked', actions: { type: 'blockFrom', params: { from: 'working' } } },
@@ -174,6 +188,7 @@ export const pipeline = setup({
     },
     pr_open: { on: { review_started: { target: 'reviewing' }, ...STOPPABLE } },
     reviewing: {
+      ...WATCHED,
       on: {
         reviewed: [
           { guard: 'approved', target: 'merge_ok', actions: 'rememberVerdict' },
@@ -185,6 +200,7 @@ export const pipeline = setup({
       },
     },
     fixing: {
+      ...WATCHED,
       on: {
         fixed: { target: 'reviewing' },
         question: { target: 'blocked', actions: { type: 'blockFrom', params: { from: 'fixing' } } },
@@ -224,10 +240,12 @@ export type PipelineSnapshot = SnapshotFrom<typeof pipeline>;
 // What a run keeps of its machine (in the agent's runs.db), and the snapshot it comes back as. halt: a stopping,
 // stopped or failed run's; one saved before halts existed comes back halted (stopped), as its stop or failure had
 // already run its course, and one saved halting (before requesting and confirming) comes back requesting, so a stop is
-// sent and confirmed. One saved stopped before stopping, its chats not halted yet, comes back stopping.
+// sent and confirmed. One saved stopped before stopping, its chats not halted yet, comes back stopping. stuck: a chat
+// stage's chat went quiet (none: active).
 export interface SavedRun {
   stage: Stage;
   halt?: Halt | 'halting';
+  stuck?: true;
   context: Omit<PipelineContext, 'halts' | 'checks' | 'haltWhy'> & Partial<PipelineContext>;
 }
 
@@ -243,14 +261,16 @@ export function move(snapshot: PipelineSnapshot, event: PipelineEvent): Pipeline
 
 export function save(snapshot: PipelineSnapshot): SavedRun {
   const halt = haltOf(snapshot);
-  return { stage: stageOf(snapshot), ...(halt ? { halt } : {}), context: snapshot.context };
+  const stuck = stuckOf(snapshot) ? { stuck: true as const } : {};
+  return { stage: stageOf(snapshot), ...(halt ? { halt } : {}), ...stuck, context: snapshot.context };
 }
 
 export function restore(saved: SavedRun): PipelineSnapshot {
   const context = { halts: 0, checks: 0, haltWhy: '', ...saved.context };
   const halt = saved.halt === 'halting' ? 'requesting' : saved.halt;
   let value: string | Record<string, string> = saved.stage;
-  if (saved.stage === 'failed') value = { failed: halt ?? 'halted' };
+  if (saved.stuck && CHAT_STAGES.includes(saved.stage)) value = { [saved.stage]: 'stuck' };
+  else if (saved.stage === 'failed') value = { failed: halt ?? 'halted' };
   else if (saved.stage === 'stopping') value = halt === 'halted' ? 'stopped' : { stopping: halt ?? 'requesting' };
   else if (saved.stage === 'stopped') value = halt === undefined || halt === 'halted' ? 'stopped' : { stopping: halt };
   return pipeline.resolveState({ value, context });
@@ -267,12 +287,21 @@ export function haltOf(snapshot: PipelineSnapshot): Halt | null {
   if (value === 'stopped') return 'halted';
   if (typeof value === 'string') return null;
   if ('stopping' in value) return value.stopping;
-  return value.failed;
+  if ('failed' in value) return value.failed;
+  return null;
+}
+
+// Whether a run in a chat stage is stuck there: its chat showed no activity for STALL_S.
+export function stuckOf(snapshot: PipelineSnapshot): boolean {
+  const value = snapshot.value;
+  if (typeof value === 'string') return false;
+  return CHAT_STAGES.includes(stageOf(snapshot)) && Object.values(value)[0] === 'stuck';
 }
 
 // What the run waits on its owner for in this snapshot, if anything.
 export function askOf(snapshot: PipelineSnapshot, mergeAnswered = false): Ask | null {
   const stage = stageOf(snapshot);
+  if (stuckOf(snapshot)) return 'stalled';
   if (stage === 'plan_ok') return 'plan';
   if (stage === 'blocked') return 'question';
   if (stage === 'merge_ok' && snapshot.context.settings.merge === 'ask' && !mergeAnswered) return 'merge';

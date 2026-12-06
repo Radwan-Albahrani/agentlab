@@ -34,17 +34,20 @@ die() { echo "error: $*" >&2; exit 1; }
 
 cmd_check() {
   # Bun installs (always from the frozen bun.lock: FIX fixes code, never moves dependencies) and runs every tool.
-  docker run "${POOL[@]}" --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${HUB}/web:/web" -v agentlab-hub-web-modules:/web/node_modules -w /web "${BUN}" sh -c '
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${HUB}/web:/web" -v agentlab-hub-web-modules:/web/node_modules \
+    -v agentlab-hub-e2e-check-modules:/web/e2e/node_modules -w /web "${BUN}" sh -c '
     set -eo pipefail
     bun install --frozen-lockfile --silent
+    (cd e2e && bun install --frozen-lockfile --silent)
     if [ -n "$FIX" ]; then ./node_modules/.bin/oxlint --type-aware --fix >/dev/null || true; bun fmt --no-script >/dev/null; fi
     bun run verify
+    (cd e2e && bun run typecheck)
     bun --bun vitest run --reporter=dot
     bun --bun vite build --logLevel warn
     rm -rf dist
-    echo "web app: types, lint, format, tests, build ok"'
+    echo "web app: types, lint, format, tests, build ok; browser tests: types ok"'
   local rc=$?
-  rmdir "${HUB}/web/node_modules" 2>/dev/null || true   # the empty mount point Docker leaves for the volume
+  rmdir "${HUB}/web/node_modules" "${HUB}/web/e2e/node_modules" 2>/dev/null || true   # the empty mount points Docker leaves for the volumes
   return "${rc}"
 }
 

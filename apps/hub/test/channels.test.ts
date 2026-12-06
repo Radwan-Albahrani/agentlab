@@ -6,10 +6,9 @@ import type { ChannelStatus } from '@agentlab/contracts/channels';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as actions from '../src/actions.ts';
-import { channelAct, channelAdd, channelsPage, newId } from '../src/screens/channels.ts';
+import { channelAct, channelAdd, channelsPage, listensOn, newId } from '../src/screens/channels.ts';
 import { companionPage } from '../src/screens/companion.ts';
-import { editCluster, refusal, testHub, viewAs, type TestHub } from './harness.ts';
+import { editCluster, post, proved, refusal, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 import { OTHER } from './fixtures.ts';
 
 type Json = Record<string, unknown>;
@@ -26,6 +25,7 @@ const attach = (companion: string, name: string, extra: Json = {}): Json => ({
   triggers: [],
   access: [],
   hooks: `http://companion-${companion}:8792`,
+  bare_ids: false,
   ...extra,
 });
 
@@ -45,18 +45,11 @@ beforeEach(() => {
   t = testHub();
   t.up.usage.at = Date.now() / 1000;
   editCluster(t, (conf) => {
-    conf['companions'] = [
-      ...(conf['companions'] as Json[]),
-      { name: 'quill', display_name: 'Quill', agent: 'lab', apps: ['telegram'] },
-    ];
+    conf['companions'] = [...(conf['companions'] as Json[]), { name: 'quill', display_name: 'Quill', agent: 'lab' }];
     conf['channels'] = [
       { id: 'sara-telegram', app: 'telegram', owner: SARA_P, label: 'Telegram', attach: [attach(OTHER, 'Helper')] },
       { id: 'sara-whatsapp', app: 'whatsapp', owner: SARA_P, label: 'WhatsApp', attach: [] },
       { id: 'admin-slack', app: 'slack', owner: ADMIN_P, label: 'Work Slack', attach: [attach('scout', 'Scout')] },
-    ];
-    conf['moved'] = [
-      { companion: OTHER, legacy: { telegram: 'sara-telegram' } },
-      { companion: 'quill', legacy: {} },
     ];
   });
   const keys = join(t.env.secrets, 'channels-keys', SARA_P);
@@ -83,15 +76,20 @@ describe('The Channels page', () => {
       ['sara-whatsapp', 'pairing'],
     ]);
     expect(mine[1]?.['detail']).toBe('waiting for the QR code to be scanned');
-    expect((mine[0]?.['attach'] as Json[] | undefined)?.[0]).toMatchObject({ companion: OTHER, words: [`/${OTHER}`] });
+    // a bot channel has no trigger words, and holds one companion; WhatsApp is the owner's own, shared through them
+    expect((mine[0]?.['attach'] as Json[] | undefined)?.[0]).toMatchObject({ companion: OTHER, words: [] });
+    expect(mine.map((c) => [c['shared'], c['takesMore']])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
     expect((mine[0]?.['secrets'] as Json[] | undefined)?.map((s) => [s['file'], s['required'], s['set']])).toEqual([
       ['telegram-owner.txt', true, false],
       ['telegram-bot-token.txt', true, false],
     ]);
     expect(mine[1]?.['secrets']).toEqual([]); // the bridge keys are agentctl's
     expect(page['companions']).toEqual([
-      { name: OTHER, display: 'Helper', moved: true },
-      { name: 'quill', display: 'Quill', moved: true },
+      { name: OTHER, display: 'Helper' },
+      { name: 'quill', display: 'Quill' },
     ]);
     expect(page['others']).toEqual([]);
     expect(t.up.channelsAsked.every((a) => a.person === SARA_P && a.key === KEY)).toBe(true);
@@ -106,7 +104,7 @@ describe('The Channels page', () => {
     expect((page['mine'] as Json[]).map((c) => [c['id'], c['state'], c['reason']])).toEqual([
       ['admin-slack', 'failed', 'token_revoked'],
     ]);
-    expect(page['companions']).toEqual([{ name: 'scout', display: 'Scout', moved: false }]);
+    expect(page['companions']).toEqual([{ name: 'scout', display: 'Scout' }]);
   });
 
   test('a service that does not answer shows no state, and says so', async () => {
@@ -129,12 +127,12 @@ describe('The Channels page', () => {
     expect(slack[1]?.['label']).toBe('Bot token (xoxb-)');
   });
 
-  test('a moved companion lists the channels it listens on; others list none', () => {
+  test("a companion lists the channels it listens on; another person's lists none", () => {
     const page = companionPage(sara(), OTHER);
     expect(page['listensOn']).toEqual([
-      { id: 'sara-telegram', app: 'telegram', label: 'Telegram', name: 'Helper', default: true, words: [`/${OTHER}`] },
+      { id: 'sara-telegram', app: 'telegram', label: 'Telegram', name: 'Helper', default: true, words: [] },
     ]);
-    expect(companionPage(admin(), 'scout')['listensOn']).toBeNull();
+    expect(listensOn(sara(), 'scout')).toEqual([]);
   });
 });
 
@@ -156,7 +154,7 @@ describe('Channel actions', () => {
   });
 
   test("someone else's channel is refused, an admin's view included", async () => {
-    for (const what of ['pause', 'remove', 'secret', 'attach'])
+    for (const what of ['pause', 'remove', 'secret', 'attach', 'move', 'label'])
       expect(await refusal(channelAct(admin(), 'sara-telegram', what, {}))).toContain('Only the person');
     expect(t.up.manageAsked).toEqual([]);
     expect(t.up.channelsAsked).toEqual([]);
@@ -193,28 +191,42 @@ describe('Channel actions', () => {
   });
 
   test('attaching is a host job with the attachment as given', async () => {
-    const said = await channelAct(sara(), 'sara-telegram', 'attach', {
+    const said = await channelAct(sara(), 'sara-whatsapp', 'attach', {
       companion: 'quill',
       name: 'Quill',
       default: false,
       triggers: ['/quill', '/q'],
-      access: ['12345'],
+      access: ['491701234567@s.whatsapp.net'],
     });
-    expect(said).toContain('Quill listens on Telegram');
+    expect(said).toContain('Quill listens on WhatsApp');
     expect(t.up.manageAsked.at(-1)?.job).toEqual({
       op: 'channel.attach',
-      id: 'sara-telegram',
+      id: 'sara-whatsapp',
       companion: 'quill',
       name: 'Quill',
       default: false,
       triggers: ['/quill', '/q'],
-      access: ['12345'],
+      access: ['491701234567@s.whatsapp.net'],
     });
   });
 
+  test('a bot channel takes no second companion and no trigger word', async () => {
+    expect(await refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: 'quill' }))).toBe(
+      `Not saved: a Telegram channel signs in as its own bot, so it holds one companion (${OTHER}, quill).`,
+    );
+    expect(
+      await refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: OTHER, triggers: ['/help'] })),
+    ).toContain('has no trigger words');
+    expect(t.up.manageAsked).toEqual([]);
+  });
+
   test('a trigger, a name or a default that collides with another companion is refused inline, naming it', async () => {
+    editCluster(t, (conf) => {
+      for (const c of conf['channels'] as Json[])
+        if (c['id'] === 'sara-whatsapp') c['attach'] = [attach(OTHER, 'Helper')];
+    });
     const tryAttach = (b: Json): Promise<string> =>
-      refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: 'quill', name: 'Quill', ...b }));
+      refusal(channelAct(sara(), 'sara-whatsapp', 'attach', { companion: 'quill', name: 'Quill', ...b }));
     expect(await tryAttach({ triggers: [`/${OTHER}`] })).toBe(
       `Not saved: /${OTHER} would address both ${OTHER} and quill.`,
     );
@@ -224,24 +236,20 @@ describe('Channel actions', () => {
     expect(t.up.manageAsked).toEqual([]);
   });
 
-  test("only the person's own companion attaches, once it talks through its channels", async () => {
+  test("only the person's own companion attaches", async () => {
     expect(await refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: 'scout' }))).toContain(
       'your own companions',
     );
-    editCluster(t, (conf) => {
-      conf['moved'] = [{ companion: OTHER, legacy: { telegram: 'sara-telegram' } }];
-    });
-    expect(await refusal(channelAct(sara(), 'sara-whatsapp', 'attach', { companion: 'quill' }))).toContain(
-      'next update',
-    );
+    expect(t.up.manageAsked).toEqual([]);
   });
 
-  test("a moved companion's own apps are its channels: adding, taking off or linking one there is refused", async () => {
-    for (const what of ['connect', 'disconnect', 'whatsapp-link'])
-      expect(await refusal(actions.companion(t.hub, sara().ctx, OTHER, what, { app: 'slack' }))).toContain(
-        'Channels page',
-      );
-    expect(t.up.manageAsked).toEqual([]);
+  test("an owner that isn't one of the app's user ids is refused before it is saved", async () => {
+    expect(
+      await refusal(channelAct(sara(), 'sara-telegram', 'secret', { file: 'telegram-owner.txt', value: '@sara' })),
+    ).toBe("That isn't a Telegram user ID.");
+    expect(
+      await channelAct(sara(), 'sara-telegram', 'secret', { file: 'telegram-owner.txt', value: '12345' }),
+    ).toContain('reconnects');
   });
 
   test('detaching and removing are host jobs', async () => {
@@ -252,5 +260,157 @@ describe('Channel actions', () => {
       { op: 'channel.remove', id: 'sara-whatsapp' },
     ]);
     expect(await refusal(channelAct(sara(), 'sara-whatsapp', 'detach', { companion: OTHER }))).toContain('is not on');
+  });
+
+  test("a bot channel moves to another of the person's companions in one host job", async () => {
+    expect(await channelAct(sara(), 'sara-telegram', 'move', { companion: 'quill' })).toContain('moves to');
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.move', id: 'sara-telegram', companion: 'quill' },
+    ]);
+  });
+
+  test('a move to the same, a stranger’s or no companion, of a shared or empty channel, is refused', async () => {
+    const move = (id: string, companion: string) => refusal(channelAct(sara(), id, 'move', { companion }));
+    expect(await move('sara-telegram', OTHER)).toContain('already');
+    expect(await move('sara-telegram', 'scout')).toContain('your own companions');
+    expect(await move('sara-telegram', '')).toContain('your own companions');
+    expect(await move('sara-whatsapp', 'quill')).toContain('is shared');
+    editCluster(t, (conf) => {
+      for (const c of conf['channels'] as Json[]) if (c['id'] === 'sara-telegram') c['attach'] = [];
+    });
+    expect(await move('sara-telegram', 'quill')).toContain('No companion');
+    expect(t.up.manageAsked).toEqual([]);
+  });
+
+  test('renaming is a host job with the name trimmed', async () => {
+    expect(await channelAct(sara(), 'sara-whatsapp', 'label', { label: '  Family WhatsApp ' })).toContain(
+      'Family WhatsApp',
+    );
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Family WhatsApp' },
+    ]);
+  });
+
+  test('a name that is empty, too long, odd or already one of theirs is refused; the same name changes nothing', async () => {
+    const rename = (label: string) => refusal(channelAct(sara(), 'sara-whatsapp', 'label', { label }));
+    expect(await rename('')).toContain('40 at most');
+    expect(await rename('x'.repeat(41))).toContain('40 at most');
+    expect(await rename('-label')).toContain('40 at most');
+    expect(await rename('telegram')).toContain('already');
+    expect(await channelAct(sara(), 'sara-whatsapp', 'label', { label: 'WhatsApp' })).toBe('No change.');
+    // another person's channel of that name is theirs alone
+    expect(await channelAct(sara(), 'sara-whatsapp', 'label', { label: 'Work Slack' })).toContain('in a moment');
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Work Slack' },
+    ]);
+  });
+});
+
+describe('Two people', () => {
+  const OMAR = 'omar@example.com';
+  const omar = (): ReturnType<typeof viewAs> => viewAs(t, OMAR);
+  beforeEach(() => {
+    editCluster(t, (conf) => {
+      const agents = conf['agents'] as Json[];
+      const like = agents.find((a) => a['id'] === 'sara') ?? {};
+      agents.push({
+        ...like,
+        id: 'omar',
+        owner: OMAR,
+        path: '/srv/agentlab/agents/omar',
+        upstream: 'http://agent-omar',
+      });
+      conf['companions'] = [...(conf['companions'] as Json[]), { name: 'otto', display_name: 'Otto', agent: 'omar' }];
+      conf['channels'] = [
+        ...(conf['channels'] as Json[]),
+        {
+          id: 'omar-telegram',
+          app: 'telegram',
+          owner: person(OMAR),
+          label: 'Telegram',
+          attach: [attach('otto', 'Otto')],
+        },
+        { id: 'omar-whatsapp', app: 'whatsapp', owner: person(OMAR), label: 'Family', attach: [] },
+      ];
+    });
+  });
+
+  const EVERY = [
+    'secret',
+    'pause',
+    'resume',
+    'restart',
+    'whatsapp-link',
+    'remove',
+    'attach',
+    'detach',
+    'move',
+    'label',
+  ];
+
+  test("neither can change the other's channels in any way", async () => {
+    for (const what of EVERY) {
+      const b = { companion: OTHER, label: 'Mine now', file: 'telegram-owner.txt', value: '1' };
+      expect(await refusal(channelAct(omar(), 'sara-telegram', what, b))).toContain('Only the person');
+      expect(await refusal(channelAct(sara(), 'omar-telegram', what, { ...b, companion: 'otto' }))).toContain(
+        'Only the person',
+      );
+    }
+    expect(t.up.manageAsked).toEqual([]);
+    expect(t.up.channelsAsked).toEqual([]);
+  });
+
+  test("neither can move, attach or detach the other's companion on their own channels", async () => {
+    expect(await refusal(channelAct(omar(), 'omar-telegram', 'move', { companion: OTHER }))).toContain('your own');
+    expect(await refusal(channelAct(omar(), 'omar-whatsapp', 'attach', { companion: OTHER }))).toContain('your own');
+    expect(await refusal(channelAct(sara(), 'sara-telegram', 'move', { companion: 'otto' }))).toContain('your own');
+    expect(await refusal(channelAct(sara(), 'sara-whatsapp', 'attach', { companion: 'otto' }))).toContain('your own');
+    expect(await refusal(channelAct(omar(), 'omar-telegram', 'detach', { companion: OTHER }))).toContain('is not on');
+    // an admin's own channel takes no other person's companion either
+    expect(await refusal(channelAct(admin(), 'admin-slack', 'move', { companion: 'otto' }))).toContain('your own');
+    expect(t.up.manageAsked).toEqual([]);
+  });
+
+  test("a name is unique among one's own channels only", async () => {
+    await channelAct(sara(), 'sara-whatsapp', 'label', { label: 'Family' });
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Family' },
+    ]);
+  });
+
+  test('POST /api/channels/:id/move and /label: the owner signed in only, an admin included', async () => {
+    useMode(t, 'cloudflare-access');
+    const as = (email: string, admin = '0') => proved(email, admin);
+    expect((await post(t, '/api/channels/sara-telegram/move', { companion: 'quill' }, as(SARA))).status).toBe(200);
+    expect((await post(t, '/api/channels/sara-whatsapp/label', { label: 'Family' }, as(SARA))).status).toBe(200);
+    for (const [email, admin] of [
+      [OMAR, '0'],
+      [ADMIN, '1'],
+    ] as const) {
+      expect(
+        (await post(t, '/api/channels/sara-telegram/move', { companion: 'quill' }, as(email, admin))).status,
+      ).not.toBe(200);
+      expect((await post(t, '/api/channels/sara-whatsapp/label', { label: 'Mine' }, as(email, admin))).status).not.toBe(
+        200,
+      );
+    }
+    expect((await post(t, '/api/channels/sara-telegram/move', { companion: 'quill' })).status).not.toBe(200);
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.move', id: 'sara-telegram', companion: 'quill' },
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Family' },
+    ]);
+  });
+
+  test("neither reads the other's channels, companions or listeners; their service is never asked", async () => {
+    const page = await channelsPage(omar());
+    expect((page['mine'] as Json[]).map((c) => c['id'])).toEqual(['omar-telegram', 'omar-whatsapp']);
+    expect(page['others']).toEqual([]);
+    expect(page['companions']).toEqual([{ name: 'otto', display: 'Otto' }]);
+    expect(JSON.stringify(page)).not.toContain('sara');
+    expect(t.up.channelsAsked.every((a) => a.person === person(OMAR))).toBe(true);
+    expect(listensOn(omar(), OTHER)).toEqual([]);
+    expect(listensOn(sara(), 'otto')).toEqual([]);
+    const saras = await channelsPage(sara());
+    expect(JSON.stringify(saras)).not.toContain('omar');
   });
 });

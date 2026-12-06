@@ -170,14 +170,6 @@ export function useRoutingTry(name: string, example: Record<string, unknown>) {
 export const useCompanionInstructions = (name: string) =>
   useQuery({ queryKey: ['companion-instructions', name], queryFn: () => api.companionInstructions(name) });
 /** The QR code or pairing code linking your phone, re-read every 2 s while the card asks for it (`on`). */
-export const useWhatsappLink = (name: string, on: boolean) =>
-  useQuery({
-    queryKey: ['whatsapp-link', name],
-    queryFn: () => api.whatsappLink(name),
-    enabled: on,
-    refetchInterval: on ? 2000 : false,
-    retry: false,
-  });
 export const useCompanionLogs = (name: string) =>
   useQuery({ queryKey: ['companion-logs', name], queryFn: () => api.companionLogs(name), refetchInterval: 5000 });
 export const useServices = () => useQuery({ queryKey: ['services'], queryFn: api.services });

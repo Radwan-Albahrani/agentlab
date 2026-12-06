@@ -14,6 +14,7 @@ import type {
   LinearRelation,
   LinearStateRow,
   LinearTeam,
+  LinearUploadTarget,
 } from '../src/linear/api.ts';
 import { importStates, setKey, setSettings, type LinearDeps } from '../src/linear/sync.ts';
 import { SARA, person, teamBoard, world, type World } from './helpers.ts';
@@ -237,6 +238,15 @@ export class FakeLinear implements LinearApi {
       this.issues.set(key, { ...i, attachments: i.attachments.filter((a) => a.id !== id) });
     }
     return Promise.resolve();
+  }
+  fileUpload(contentType: string, filename: string, size: number): Promise<LinearUploadTarget> {
+    this.calls.push(`fileUpload ${contentType} ${filename} ${size}`);
+    const n = ++this.n;
+    return Promise.resolve({
+      uploadUrl: `https://storage.example/put/${n}`,
+      assetUrl: `https://uploads.linear.app/org/${n}/${filename}`,
+      headers: [{ key: 'x-goog-meta', value: 'linear' }],
+    });
   }
 }
 

@@ -1,11 +1,12 @@
-// docket-mcp: Docket's MCP server as Claude Code and Codex start it (stdio). It relays each message to the Accounts app
-// on loopback with the agent's key and the T3 thread this chat runs in (T3CODE_THREAD_ID, which T3 sets for each
-// chat); the Accounts app adds whom the thread speaks for and passes it on to the Docket service, which decides the
-// tools. A message that can't be delivered gets a JSON-RPC error at once, so a chat never hangs.
+// docket-mcp: Docket's MCP server as Claude Code and Codex start it (stdio); `channels-mcp` is the same relay to the
+// channels tools (CHANNELS). It relays each message to the Accounts app on loopback with the agent's key and the T3
+// thread this chat runs in (T3CODE_THREAD_ID, which T3 sets for each chat); the Accounts app adds whom the thread
+// speaks for and passes it on to the Docket service, which decides the tools. A message that can't be delivered gets a
+// JSON-RPC error at once, so a chat never hangs.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/contracts/mcp';
+import { CHANNELS_RELAY_URL, KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/contracts/mcp';
 
 export const KEY = join(homedir(), KEY_FILE);
 const TIMEOUT_MS = 120_000;
@@ -14,9 +15,13 @@ export interface Relay {
   url: string;
   key: string; // the key file's path
   fetch?: typeof fetch;
+  name?: string; // whose tools, in the errors a chat reads (Docket)
+  timeoutMs?: number;
 }
 
 const DOCKET: Relay = { url: RELAY_URL, key: KEY };
+// the channels tools wait on the host, which may take minutes to change the cluster
+export const CHANNELS: Relay = { url: CHANNELS_RELAY_URL, key: KEY, name: 'The channels service', timeoutMs: 340_000 };
 
 function idOf(message: unknown): unknown {
   return typeof message === 'object' && message !== null && !Array.isArray(message) && 'id' in message
@@ -35,18 +40,19 @@ export async function relay(line: string, thread: string, to = DOCKET): Promise<
   }
   let raw = '';
   let why = '';
+  const name = to.name ?? 'Docket';
   try {
     const key = readFileSync(to.key, 'utf8').trim();
     const res = await (to.fetch ?? fetch)(to.url, {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', [THREAD_HEADER]: thread },
       body: line,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(to.timeoutMs ?? TIMEOUT_MS),
     });
     if (res.ok) raw = (await res.text()).trim();
-    else why = `Docket refused this chat (${res.status})`;
+    else why = `${name} refused this chat (${res.status})`;
   } catch (error) {
-    why = `Docket is not reachable: ${error instanceof Error ? error.message : String(error)}`;
+    why = `${name} is not reachable: ${error instanceof Error ? error.message : String(error)}`;
   }
   const id = idOf(message);
   if (raw || id === undefined || id === null) return raw;

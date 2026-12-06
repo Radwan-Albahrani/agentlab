@@ -87,6 +87,8 @@ const channel = (id: string, app: string, over: Partial<MyChannel> = {}): MyChan
   detail: '',
   link: null,
   attach: [],
+  shared: false,
+  takesMore: true,
   secrets: [],
   ...over,
 });

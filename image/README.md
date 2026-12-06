@@ -12,21 +12,21 @@ on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun
 
 ## What's inside
 
-| Program (supervisord) | Port | What |
-|---|---|---|
-| `t3` | 3773 | T3 Code: the agent's chats (Claude Code, Codex) |
-| `accounts` | 8790 | Accounts page API: sign-ins, connectors, env vars, pairing links, the hub card, the companion bridge |
-| `terminal` | 7681 | ttyd web terminal (herdr, or `?arg=shell` for tmux), base path `/_agentlab/terminal` |
-| `xvfb` `vnc` `novnc` | 6080 | virtual display :99 and its noVNC viewer; on only while a browser or the emulator is open |
-| `docker-proxy` `dockerd` | | the agent's own Docker engine (root under Sysbox via one sudo rule, rootless otherwise; see `agent-dockerd`), started on first use, stopped after 15 idle minutes |
-| `android` `android-reaper` | | Android emulator on demand (`android-emulator start`), stopped after 30 minutes without adb use |
-| `browser-reaper` | | closes an idle Chrome and turns the display off |
-| `queue` | | the agent's own queue: Valkey on `/run/agent/queue.sock` (no network), data in `~/.local/state/agent/queue` |
-| `agent-worker` | | the queue's worker and schedules: `update` refreshes T3, Claude Code, Codex and the other CLIs every `AGENTLAB_UPDATE_HOURS` (installers in `tools.sh`) and restarts only `t3`, only while idle (`AGENTLAB_UPDATE_WAIT_HOURS`, `AGENTLAB_ON_BUSY`); `janitor` stops orphaned processes that sat idle (forgotten dev servers, browsers) |
-| `shim-sync` | | keeps the throttle shims in front of the heavy tools that are installed (`agent-shim-sync`) |
-| `code-mode` | 8792 (loopback) | code mode's MCP server, only while code mode is on (below) |
-| `pool` | 3456 (loopback) | this agent's account pool ([TeamClaude](https://github.com/KarpelesLab/teamclaude)); started by the Accounts app once it holds an account, see below |
-| `herdr` | | terminal multiplexer |
+| Program (supervisord)      | Port            | What                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `t3`                       | 3773            | T3 Code: the agent's chats (Claude Code, Codex)                                                                                                                                                                                                                                                                                        |
+| `accounts`                 | 8790            | Accounts page API: sign-ins, connectors, env vars, pairing links, the hub card, the companion bridge                                                                                                                                                                                                                                   |
+| `terminal`                 | 7681            | ttyd web terminal (herdr, or `?arg=shell` for tmux), base path `/_agentlab/terminal`                                                                                                                                                                                                                                                   |
+| `xvfb` `vnc` `novnc`       | 6080            | virtual display :99 and its noVNC viewer; on only while a browser or the emulator is open                                                                                                                                                                                                                                              |
+| `docker-proxy` `dockerd`   |                 | the agent's own Docker engine (root under Sysbox via one sudo rule, rootless otherwise; see `agent-dockerd`), started on first use, stopped after 15 idle minutes                                                                                                                                                                      |
+| `android` `android-reaper` |                 | Android emulator on demand (`android-emulator start`), stopped after 30 minutes without adb use                                                                                                                                                                                                                                        |
+| `browser-reaper`           |                 | closes an idle Chrome and turns the display off                                                                                                                                                                                                                                                                                        |
+| `queue`                    |                 | the agent's own queue: Valkey on `/run/agent/queue.sock` (no network), data in `~/.local/state/agent/queue`                                                                                                                                                                                                                            |
+| `agent-worker`             |                 | the queue's worker and schedules: `update` refreshes T3, Claude Code, Codex and the other CLIs every `AGENTLAB_UPDATE_HOURS` (installers in `tools.sh`) and restarts only `t3`, only while idle (`AGENTLAB_UPDATE_WAIT_HOURS`, `AGENTLAB_ON_BUSY`); `janitor` stops orphaned processes that sat idle (forgotten dev servers, browsers) |
+| `shim-sync`                |                 | keeps the throttle shims in front of the heavy tools that are installed (`agent-shim-sync`)                                                                                                                                                                                                                                            |
+| `code-mode`                | 8792 (loopback) | code mode's MCP server, only while code mode is on (below)                                                                                                                                                                                                                                                                             |
+| `pool`                     | 3456 (loopback) | this agent's account pool ([TeamClaude](https://github.com/KarpelesLab/teamclaude)); started by the Accounts app once it holds an account, see below                                                                                                                                                                                   |
+| `herdr`                    |                 | terminal multiplexer                                                                                                                                                                                                                                                                                                                   |
 
 Skills: `skills/companion` is installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
 `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
@@ -82,14 +82,23 @@ Accounts app sends it on over the agent's Docket link. A chat gets the tools of 
 agent's own chats. The companions themselves are one record each (`~/.config/agent/companions.json`), edited by the
 hub and the `companion` command alike.
 
+The channels MCP server, `channels`: the agent's own chats set up the owner's channels (chat-app connections) and
+which companions listen on each. `/usr/local/bin/channels-mcp` is the same relay to `127.0.0.1:8793/mcp/channels`,
+served by the Accounts app to chats no companion was granted or started; its tools become request files the host
+answers.
+
 Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.
 The npm-published ones come from Bun (`bun add -g`, in `~/.bun`; Bun itself is updated with them); `~/.npm-global`
 stays for the agents' own `npm i -g`. Homebrew installs into `/home/linuxbrew`.
 
-The Accounts page has no login of its own: the edge's gate checks every request (Cloudflare Access JWT + the agent's
-owner) and each agent sits alone on its own Docker network, so nothing else can reach it. The companion bridge
-(`POST /api/t3/*`) additionally needs the key in `~/.config/agent/bridge-key` (header `X-Agent-Key`).
+The Accounts app has no login of its own, and the agent's companions share its network: each route takes a key. The
+owner's routes (sign-ins, pairing and devices, env vars, nudges, companion records) need the Accounts key only the hub
+and the gate have (`~/.config/agent/accounts-key`, header `X-Accounts-Key`). The companion bridge (`/api/t3/*`,
+`/api/handovers*`) needs that companion's own key (`~/.config/agent/bridge-keys/<name>.key`, header `X-Agent-Key`),
+which says which companion calls: it starts chats as itself, reaches only the chats it started (or Docket granted it),
+and answers only the hand-overs it took. The jobs API takes either key. Health and the `/` and `/browser` redirects
+take none.
 
 ## Docket
 
@@ -128,31 +137,31 @@ Heavy commands (installs, builds, tests) pass through the throttle shim (`thrott
 
 ## Environment
 
-| Variable | Set by | Meaning |
-|---|---|---|
-| `AGENT_ID` | compose (required) | the agent's id |
-| `AGENT_OWNER` | compose | the owner's email, shown on the Accounts page |
-| `AGENTLAB_DOMAIN` | compose | the cluster domain people reach their agent on (links, pairing) |
-| `AGENTLAB_HUB_DOMAIN` | compose | the hub's domain (the Accounts page's `/` redirects there) |
-| `AGENTLAB_ISOLATION` | compose | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`) |
-| `AGENTLAB_AUTH_MODE` | compose | `cloudflare-access`, `tailscale`, `tinyauth` or `none` (app pairing depends on it) |
-| `AGENTLAB_PAIR_HOST` | compose | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet) |
-| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB` | compose | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links |
-| `AGENTLAB_WAIT_NETWORK` | compose | Coolify only: the entrypoint waits until this is the container's only address |
-| `ANDROID_ENABLED` | compose | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK) |
-| `ANDROID_SYSTEM_IMAGE` | compose | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64` |
-| `TZ` | compose | time zone |
-| `DOCKER_IDLE_MINUTES`, `BROWSER_IDLE_MINUTES`, `ANDROID_IDLE_MINUTES`, `JANITOR_IDLE_MINUTES` | optional | idle timeouts |
+| Variable                                                                                      | Set by             | Meaning                                                                                             |
+| --------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------- |
+| `AGENT_ID`                                                                                    | compose (required) | the agent's id                                                                                      |
+| `AGENT_OWNER`                                                                                 | compose            | the owner's email, shown on the Accounts page                                                       |
+| `AGENTLAB_DOMAIN`                                                                             | compose            | the cluster domain people reach their agent on (links, pairing)                                     |
+| `AGENTLAB_HUB_DOMAIN`                                                                         | compose            | the hub's domain (the Accounts page's `/` redirects there)                                          |
+| `AGENTLAB_ISOLATION`                                                                          | compose            | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`)                  |
+| `AGENTLAB_AUTH_MODE`                                                                          | compose            | `cloudflare-access`, `tailscale`, `tinyauth` or `none` (app pairing depends on it)                  |
+| `AGENTLAB_PAIR_HOST`                                                                          | compose            | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet)              |
+| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB`                                                | compose            | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links |
+| `AGENTLAB_WAIT_NETWORK`                                                                       | compose            | Coolify only: the entrypoint waits until this is the container's only address                       |
+| `ANDROID_ENABLED`                                                                             | compose            | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK)                                |
+| `ANDROID_SYSTEM_IMAGE`                                                                        | compose            | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64`               |
+| `TZ`                                                                                          | compose            | time zone                                                                                           |
+| `DOCKER_IDLE_MINUTES`, `BROWSER_IDLE_MINUTES`, `ANDROID_IDLE_MINUTES`, `JANITOR_IDLE_MINUTES` | optional           | idle timeouts                                                                                       |
 
 ## Volumes and devices
 
-| Path | What |
-|---|---|
-| `/home/agent` | the agent's home: sign-ins, T3 chats (`~/.t3/userdata`), tools, logs, `~/.android`; `~/.config/agent/notes.md` (optional, the owner's) is added to the agent's environment notes on every start, e.g. to tell it about tools of its own |
-| `/workspace` | repos |
-| `/home/linuxbrew` | Homebrew |
-| `/opt/android-sdk` (read-only) | the shared Android SDK from `<data>/shared/android-sdk` (when Android is on) |
-| `/dev/kvm` | for the emulator; the agent user (uid 1000) must be able to read and write it |
+| Path                           | What                                                                                                                                                                                                                                    |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/home/agent`                  | the agent's home: sign-ins, T3 chats (`~/.t3/userdata`), tools, logs, `~/.android`; `~/.config/agent/notes.md` (optional, the owner's) is added to the agent's environment notes on every start, e.g. to tell it about tools of its own |
+| `/workspace`                   | repos                                                                                                                                                                                                                                   |
+| `/home/linuxbrew`              | Homebrew                                                                                                                                                                                                                                |
+| `/opt/android-sdk` (read-only) | the shared Android SDK from `<data>/shared/android-sdk` (when Android is on)                                                                                                                                                            |
+| `/dev/kvm`                     | for the emulator; the agent user (uid 1000) must be able to read and write it                                                                                                                                                           |
 
 Isolation: under `sysbox-runc` no extra options are needed; under `unconfined` (WSL) the container needs
 `seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined` and `/dev/fuse` + `/dev/net/tun`. Give it

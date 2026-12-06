@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { setGrant, setMember } from '../src/boards.ts';
 import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
+import { DocketError } from '../src/ctx.ts';
 import { inbox, needs, readInbox } from '../src/inbox.ts';
 import { createIssue } from '../src/issues.ts';
 import { mentionReport, mentionsOf } from '../src/mentions.ts';
@@ -165,6 +166,29 @@ describe('mentions of companions', () => {
     expect(mentionsOf(w.ctx, issue.id).map((m) => [m.agent, m.companion, m.state])).toEqual([
       ['sara', 'reviewer', 'queued'],
     ]);
+  });
+
+  test('a mention of an agent with no grant offers one tap: as much as the writer’s role allows', async () => {
+    const { w, board, issue } = await setup();
+    const offerOf = async (email: string, body: string): Promise<unknown> => {
+      const error = await comment(w.ctx, person(email), issue.id, body).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(DocketError);
+      return error instanceof DocketError ? error.offer : undefined;
+    };
+    expect(await offerOf(SARA, '@reviewer please check')).toEqual({
+      kind: 'grant',
+      board: board.id,
+      key: 'ENG',
+      agent: 'sara',
+      name: 'Reviewer',
+      level: 'work',
+    });
+    await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
+    expect(await offerOf(OMAR, '@agent look')).toMatchObject({ agent: 'omar', name: 'omar', level: 'read' });
+    expect(commentsOf(w.ctx, issue.id)).toEqual([]); // refused: nothing saved
   });
 
   test('a teammate’s @reviewer is never yours: omar’s mention runs omar’s', async () => {

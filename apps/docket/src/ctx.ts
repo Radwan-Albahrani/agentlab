@@ -1,5 +1,6 @@
 // What every part of the service works with: the database, the clock, the cluster, and the queue's jobs.
 import { hubUrls, type ClusterJson } from '@agentlab/cluster';
+import type { GrantOffer } from '@agentlab/contracts/docket';
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
 import type { Logger } from '@agentlab/log';
 import type { Db } from './db/index.ts';
@@ -40,14 +41,17 @@ export interface Ctx {
   log: Logger;
 }
 
-// A change Docket refuses, with what to tell the person; status 404 also hides whether the thing exists.
+// A change Docket refuses, with what to tell the person and, when one tap clears it, what to offer them; status 404
+// also hides whether the thing exists.
 export class DocketError extends Error {
   readonly status: number;
+  readonly offer: GrantOffer | undefined;
 
-  constructor(message: string, status = 400) {
+  constructor(message: string, status = 400, offer?: GrantOffer) {
     super(message);
     this.name = 'DocketError';
     this.status = status;
+    this.offer = offer;
   }
 }
 

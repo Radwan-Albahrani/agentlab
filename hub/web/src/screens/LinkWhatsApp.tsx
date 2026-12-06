@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { useWhatsappLink } from '../api/queries';
-import type { Companion, CompanionApp, MyChannel, WhatsappLink } from '../api/types';
+import type { MyChannel, WhatsappLink } from '../api/types';
 import { useNow } from '../lib/useNow';
 import { FieldRow, GlyphTile, Group, Inline, press, Qr, Row, Text } from '../ds';
 import { useAct } from './act';
@@ -12,15 +11,12 @@ function Linking({
   link,
   label,
   intro,
-  refusedNote,
   ask,
 }: {
   link: WhatsappLink | null;
   /** The QR code's name: "WhatsApp code to link Scout". */
   label: string;
   intro: string;
-  /** Said under the ways to ask when the hub refused to show the code. */
-  refusedNote?: string;
   ask: (body: Record<string, string>) => Promise<boolean>;
 }) {
   const now = useNow(1000);
@@ -71,10 +67,9 @@ function Linking({
       <Group
         header="Link your phone"
         footer={
-          refusedNote ??
-          (byCode
+          byCode
             ? 'On the phone you use WhatsApp on: you type the code WhatsApp gives in its Linked devices.'
-            : 'The QR code is for scanning from another screen; on the phone itself, link with a code.')
+            : 'The QR code is for scanning from another screen; on the phone itself, link with a code.'
         }
       >
         <Row icon={<GlyphTile icon="info" />} title={intro} wrap />
@@ -100,34 +95,6 @@ function Linking({
         )}
       </Group>
     </>
-  );
-}
-
-/** Link your phone to a WhatsApp companion the way WhatsApp Web is linked: a QR code to scan from another screen, or
- * on the phone itself a code to type. The companion asks its bridge; the hub shows what came back, to you alone. */
-export function LinkWhatsApp({ d, a }: { d: Companion; a: CompanionApp }) {
-  const act = useAct();
-  const [asked, setAsked] = useState(false);
-  const query = useWhatsappLink(d.name, asked || a.detail === 'linking');
-  const ask = (body: Record<string, string>) =>
-    act(`/api/companions/${d.name}/whatsapp-link`, body).then((ok) => {
-      if (ok) setAsked(true);
-      return ok;
-    });
-  return (
-    <Linking
-      link={query.data?.link ?? null}
-      label={`WhatsApp code to link ${d.display}`}
-      intro={
-        a.detail === 'logged out'
-          ? `${d.display} was removed from your phone's Linked devices (or the phone was offline for 14 days). Link it again.`
-          : `Link your own WhatsApp number to ${d.display}. It answers only you, in your "Message yourself" chat or where you start a message with its word, and never writes to anyone else.`
-      }
-      refusedNote={
-        query.isError ? `Only the person ${d.display} works for links it: it acts as whoever links their phone.` : undefined
-      }
-      ask={ask}
-    />
   );
 }
 

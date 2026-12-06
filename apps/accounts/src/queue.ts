@@ -96,6 +96,24 @@ export const pipelineStep = defineJob({
   options: { attempts: 4 },
 });
 
+// A Docket run's watch on its chat, one per attempt: delayed until STALL_S after the chat last showed activity, it
+// waits on again while there was some, and leaves the run stuck (asking its owner: Nudge or Stop) when there was none.
+// It ends while the run waits on something else; entering a chat stage, or a nudge, arms it again.
+export const pipelineStall = defineJob({
+  queue: DOCKET,
+  name: 'pipeline-stall',
+  schema: z.object({
+    runId: RunId,
+    attempt: z.number().int(),
+    card: z.string().default(''),
+    cardUrl: z.string().default(''),
+  }),
+  title: (d) => `Watch ${d.card || `the Docket run ${d.runId}`} for a chat gone quiet`,
+  link: (d) => (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
+  // removed when done, so the same attempt's watch can be armed again under its id
+  options: { attempts: 3, backoff: { type: 'fixed', delay: 60_000 }, removeOnComplete: true, removeOnFail: true },
+});
+
 // A companion's chat for an @mention on Docket; the reply goes back as its comment.
 export const mentionRun = defineJob({
   queue: DOCKET,
@@ -142,4 +160,4 @@ export const docketReport = defineJob({
   options: { attempts: 20, backoff: { type: 'exponential', delay: 5000 } },
 });
 
-export const DEFS = [resume, release, pipelineStep, mentionRun, docketReport];
+export const DEFS = [resume, release, pipelineStep, pipelineStall, mentionRun, docketReport];

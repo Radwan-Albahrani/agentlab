@@ -14,7 +14,7 @@
     "browser": true,
     "es2024": true
   },
-  "ignorePatterns": ["dist", "node_modules", "e2e"],
+  "ignorePatterns": ["dist", "node_modules"],
   "rules": {
     "stylex/no-unused": "error",
     "stylex/valid-shorthands": "error",
@@ -786,6 +786,13 @@
       "files": ["**/*.test.ts", "**/*.test.tsx", "*.config.ts"],
       "rules": {
         "typescript/no-non-null-assertion": "off"
+      }
+    },
+    {
+      "files": ["e2e/**"],
+      "rules": {
+        "vitest/consistent-test-filename": "off",
+        "unicorn/prefer-dom-node-text-content": "off"
       }
     }
   ]

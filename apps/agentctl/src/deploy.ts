@@ -6,6 +6,7 @@ import * as channels from './channels.ts';
 import * as coolify from './coolify.ts';
 import type { StackKind } from './coolify.ts';
 import type { AgentCfg, Cluster } from './config.ts';
+import * as images from './images.ts';
 import * as render from './render.ts';
 import {
   clock,
@@ -63,11 +64,20 @@ export function markDeployed(cfg: Cluster, stack: string, text: string): void {
   writeFileSync(marker(cfg, stack), digest(text));
 }
 
-// [network, bridge interface, subnet]: the edge's, Docket's and one per agent.
+// [network, bridge interface, subnet]: the edge's, Docket's, the published hub port's and one per agent.
 export function networks(cfg: Cluster): [string, string, string][] {
   return [
     [render.EDGE_NETWORK, render.EDGE_BRIDGE, render.EDGE_SUBNET],
     [render.DOCKET_NETWORK, render.DOCKET_BRIDGE, render.DOCKET_SUBNET],
+    ...(cfg.hub.publish
+      ? [
+          [render.HUB_PUBLISHED_NETWORK, render.HUB_PUBLISHED_BRIDGE, render.HUB_PUBLISHED_SUBNET] as [
+            string,
+            string,
+            string,
+          ],
+        ]
+      : []),
     ...cfg.agents.map((a): [string, string, string] => [render.network(a.id), render.bridge(a.id), a.subnet]),
   ];
 }
@@ -105,7 +115,7 @@ export async function ensureNetworks(cfg: Cluster, plan: Plan): Promise<void> {
       name,
     ]);
   }
-  // each person's channels network: their service, their moved companions and the hub; no agent, so no fixed subnet
+  // each person's channels network: their service, their companions and the hub; no agent, so no fixed subnet
   for (const who of channels.people(cfg)) {
     const name = channels.networkOf(who);
     if (run(['docker', 'network', 'inspect', name], { check: false })[0] === 0) continue;
@@ -236,7 +246,9 @@ export function whyDeploy(cfg: Cluster, stack: string, text: string, force = fal
 export const DEPLOYED = new Set<string>();
 export const SETTLE_S = 15 * 60;
 export const STUCK_S = 3 * 60; // no container of the new render while an old one still stands: Coolify couldn't replace it
+export const PULL_S = 10 * 60;
 const LEFTOVER = /^[0-9a-f]{12}_/;
+const GONE = 'is no longer on this host'; // how imageLag ends for a container whose image tag was removed
 
 export function deployedThisRun(stack: string): boolean {
   return DEPLOYED.has(stack);
@@ -312,9 +324,12 @@ export async function settle(
   const now = opts.now ?? clock.now;
   let onStuck = opts.onStuck;
   const want = render.renderedDigest(text);
-  const services = composeServices(text);
+  const wanted = composeImages(text);
+  const services = new Set(wanted.keys());
+  const obtained = new Map<string, string>(); // image -> obtainImage's answer, asked once per settle
   const start = now();
   const deadline = start + timeoutS;
+  let seen = '';
   let broken: [string, string][] = [];
   let rows: ContainerRow[] = [];
   let lags = new Map<string, string>();
@@ -326,9 +341,25 @@ export async function settle(
     const ours = rows.filter(current);
     const made = new Set(ours.map((r) => r.service));
     const old = rows.filter((r) => !LEFTOVER.test(r.name) && !current(r) && !made.has(r.service)).map((r) => r.name);
-    const gone = [...lags].filter(([, lag]) => lag.endsWith('no longer exists'));
-    if (gone.length) {
-      broken = gone; // nothing can recreate a container from an image that is gone
+    const states = rows.map((r) => `${r.name} ${r.state}`).join(', ') || 'no containers';
+    const progress = `${states}; Coolify: ${(await coolifyState(cfg, stack)) || '-'}`;
+    if (progress !== seen) {
+      say(`  ${stack} +${Math.round(now() - start)}s: ${progress}`);
+      seen = progress;
+    }
+    // a container on an image no longer on the host waits for the deploy to replace it; only an image the render wants
+    // that can't be had leaves nothing to replace it with
+    const hopeless = rows
+      .filter((r) => lags.get(r.name)?.endsWith(GONE))
+      .flatMap((r): [string, string][] => {
+        const image = wanted.get(r.service);
+        if (!image) return [];
+        if (!obtained.has(image)) obtained.set(image, obtainImage(image));
+        const why = obtained.get(image);
+        return why ? [[r.name, `${lags.get(r.name)}; ${why}`]] : [];
+      });
+    if (hopeless.length) {
+      broken = hopeless;
       break;
     }
     if (onStuck && old.length && now() - start >= STUCK_S) {
@@ -397,7 +428,7 @@ export function imageLag(name: string): string {
   const [ref = '', has = ''] = out.trim().split('\t');
   if (rc !== 0 || !ref || !has) return 'its image cannot be read';
   const [irc, id] = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', ref], { check: false });
-  if (irc !== 0) return `${ref} no longer exists`;
+  if (irc !== 0) return `its image ${ref} ${GONE}`;
   return id.trim() === has ? '' : `runs an older ${ref}`;
 }
 
@@ -412,15 +443,40 @@ function isUp(row: ContainerRow, kind: StackKind): boolean {
 
 // Service names of a rendered compose file (two-space keys under `services:`).
 export function composeServices(text: string): Set<string> {
+  return new Set(composeImages(text).keys());
+}
+
+// Each service of a rendered compose file with the image it runs ('' when it names none).
+export function composeImages(text: string): Map<string, string> {
   const at = text.indexOf('\nservices:\n');
   const body = at < 0 ? '' : text.slice(at + '\nservices:\n'.length);
-  const names = new Set<string>();
+  const found = new Map<string, string>();
+  let service = '';
   for (const line of body.split('\n')) {
     if (line && !line.startsWith(' ')) break;
-    const m = /^ {2}([\w.-]+):\s*$/.exec(line);
-    if (m?.[1]) names.add(m[1]);
+    const name = /^ {2}([\w.-]+):\s*$/.exec(line)?.[1];
+    if (name) found.set((service = name), '');
+    const image = /^ {4}image:\s*"?([^"\s]+)"?\s*$/.exec(line)?.[1];
+    if (image && service) found.set(service, image);
   }
-  return names;
+  return found;
+}
+
+// '' when `image` is on the host or was just pulled, else why the deploy cannot have it. agentlab's own images are
+// built here, never pulled: a registry's image of that name would be someone else's.
+export function obtainImage(image: string): string {
+  if (images.present(image)) return '';
+  if (images.builtHere(image)) return `${image} is not on this host, and only a build makes it (agentctl images build)`;
+  say(`  pulling ${image}`);
+  let rc: number;
+  let out: string;
+  try {
+    [rc, out] = run(['docker', 'pull', '-q', image], { check: false, timeout: PULL_S });
+  } catch (error) {
+    if (error instanceof TimeoutExpired) return `${image} is not on this host, and pulling it took over ${PULL_S} s`;
+    throw error;
+  }
+  return rc === 0 ? '' : `${image} is not on this host and cannot be pulled: ${out.trim().slice(-300)}`;
 }
 
 export function stackContainers(cfg: Cluster, stack: string): ContainerRow[] {
@@ -445,17 +501,22 @@ export function stackContainers(cfg: Cluster, stack: string): ContainerRow[] {
   return out;
 }
 
-// '; Coolify reports …' for a failure message, when Coolify deploys this stack and answers.
-export async function coolifyStatus(cfg: Cluster, stack: string): Promise<string> {
+// The service's status in Coolify (running:healthy, starting:unhealthy, …); '' when Coolify doesn't deploy this stack
+// or doesn't answer.
+export async function coolifyState(cfg: Cluster, stack: string): Promise<string> {
   const uuid = cfg.deploy === 'coolify' ? coolify.stackUuid(stackFolder(cfg, stack)) : null;
   if (!uuid) return '';
-  let status = '';
   try {
     const got = await new coolify.Api(cfg).call('GET', `/services/${uuid}`);
-    status = isObject(got) ? str(got['status']) : '';
+    return isObject(got) ? str(got['status']) : '';
   } catch {
     return '';
   }
+}
+
+// '; Coolify reports …' for a failure message, when Coolify deploys this stack and answers.
+export async function coolifyStatus(cfg: Cluster, stack: string): Promise<string> {
+  const status = await coolifyState(cfg, stack);
   return status ? `; Coolify reports the service as ${status}` : '';
 }
 

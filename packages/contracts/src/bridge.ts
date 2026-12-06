@@ -1,5 +1,5 @@
 // The companion bridge: what a companion asks its agent's T3 (served by the agent's Accounts app on :8790, keyed by
-// ~/.config/agent/bridge-key, sent as X-Agent-Key and compared in constant time).
+// that companion's own ~/.config/agent/bridge-keys/<name>.key, sent as X-Agent-Key and compared in constant time).
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 

@@ -3,7 +3,7 @@
 // calls), so the hub keeps each answer: one younger than SUMMARY_FRESH is used as is, one younger than SUMMARY_KEEP
 // answers at once while a new one is fetched behind it; any change made through the hub drops it.
 import { client, CallError, type Client, type Input, type Output } from '@agentlab/contracts';
-import { accounts, type Summary } from '@agentlab/contracts/accounts';
+import { accounts, KEY_HEADER, type Summary } from '@agentlab/contracts/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/contracts/jobs';
 import { Refusal } from '../store/files.ts';
 
@@ -20,18 +20,30 @@ interface Kept {
 
 export class Agents {
   private readonly urlOf: (agent: string) => string;
+  private readonly keyOf: (agent: string) => string;
   private readonly fetcher: typeof fetch | undefined;
   private readonly kept = new Map<string, Kept>();
   private readonly forgotten = new Map<string, number>(); // agent -> when its kept summary was dropped
   private readonly refreshing = new Map<string, Promise<Summary | null>>();
 
-  constructor(urlOf: (agent: string) => string, fetcher?: typeof fetch) {
+  constructor(urlOf: (agent: string) => string, keyOf: (agent: string) => string, fetcher?: typeof fetch) {
     this.urlOf = urlOf;
+    this.keyOf = keyOf;
     this.fetcher = fetcher;
   }
 
+  // Each call carries the agent's Accounts key: the companions on its network have none.
+  private options(agent: string, timeoutMs: number) {
+    return {
+      base: this.urlOf(agent),
+      timeoutMs,
+      headers: { [KEY_HEADER]: this.keyOf(agent) },
+      ...(this.fetcher ? { fetch: this.fetcher } : {}),
+    };
+  }
+
   private api(agent: string, timeoutMs = 60_000): Client<Calls> {
-    return client(accounts, { base: this.urlOf(agent), timeoutMs, ...(this.fetcher ? { fetch: this.fetcher } : {}) });
+    return client(accounts, this.options(agent, timeoutMs));
   }
 
   // A read of the agent's: an agent that doesn't answer, or answers with an error, is "not reachable".
@@ -100,11 +112,7 @@ export class Agents {
   // The agent's background jobs as it serves them (contracts' `jobs`); none when it doesn't answer.
   async jobs(agent: string, state?: JobState): Promise<JobView[]> {
     try {
-      const api = client(jobs, {
-        base: this.urlOf(agent),
-        timeoutMs: 10_000,
-        ...(this.fetcher ? { fetch: this.fetcher } : {}),
-      });
+      const api = client(jobs, this.options(agent, 10_000));
       return (await api.list(state ? { state } : {})).jobs;
     } catch {
       return [];
@@ -113,21 +121,13 @@ export class Agents {
 
   // The agent's jobs API (the Jobs page's list and controls); the caller scopes it to the agent's owner first.
   jobsApi(agent: string): Client<typeof jobs> {
-    return client(jobs, {
-      base: this.urlOf(agent),
-      timeoutMs: 15_000,
-      ...(this.fetcher ? { fetch: this.fetcher } : {}),
-    });
+    return client(jobs, this.options(agent, 15_000));
   }
 
   // Retries or dismisses one of the agent's failed jobs.
   async job(agent: string, act: 'retry' | 'dismiss', queue: string, id: string): Promise<void> {
     try {
-      const api = client(jobs, {
-        base: this.urlOf(agent),
-        timeoutMs: 10_000,
-        ...(this.fetcher ? { fetch: this.fetcher } : {}),
-      });
+      const api = client(jobs, this.options(agent, 10_000));
       await api[act]({ queue, id });
     } catch (error) {
       if (error instanceof CallError && error.status >= 400 && error.status < 500)

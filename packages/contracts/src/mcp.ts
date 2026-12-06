@@ -8,3 +8,6 @@ export const THREAD_HEADER = 'x-docket-thread'; // T3CODE_THREAD_ID, which T3 pu
 
 // The relay answers a message it could not deliver with a JSON-RPC error of this code, so a chat never hangs.
 export const UNREACHABLE = -32000;
+
+// The channels MCP server's relay (the stdio `channels-mcp`): the same key, thread header and port, its own path.
+export const CHANNELS_RELAY_URL = 'http://127.0.0.1:8793/mcp/channels';

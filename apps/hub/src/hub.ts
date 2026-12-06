@@ -5,7 +5,7 @@ import { logger, type Logger } from '@agentlab/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
+import { accountsKey, accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
@@ -31,6 +31,7 @@ export interface Hub {
   readonly host: Host;
   readonly agents: Agents;
   readonly docket: Docket;
+  readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
   readonly secrets: Secrets;
   readonly companions: Companions;
   readonly stacks: Stacks;
@@ -76,7 +77,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
     { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
     cluster,
   );
-  const agents = new Agents((id) => accountsUrl(cluster(), env.agentUrl, id), parts.fetch);
+  const agents = new Agents(
+    (id) => accountsUrl(cluster(), env.agentUrl, id),
+    (id) => accountsKey(env.secrets, id),
+    parts.fetch,
+  );
   return {
     env,
     log,
@@ -84,6 +89,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
     agents,
     docket: new Docket(env.docketUrl, parts.fetch),
+    publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     secrets,
     companions: new Companions(env.companions, cluster, env.agents, secrets),
     stacks: new Stacks(env.rendered),

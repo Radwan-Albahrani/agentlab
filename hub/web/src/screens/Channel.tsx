@@ -3,7 +3,7 @@ import { useParams } from 'react-router';
 import { useChannelFeature, useCompanionAction } from '../api/actions';
 import { useCompanion } from '../api/queries';
 import type { ChannelFeature } from '../api/types';
-import { CHANNEL_STATE, chatApp, SETUP_STEPS } from '../lib/companion';
+import { CHANNEL_STATE, chatApp } from '../lib/companion';
 import { useRestart } from '../lib/restarting';
 import { ago } from '../lib/format';
 import {
@@ -15,7 +15,7 @@ import {
   Icon,
   Inline,
   link,
-  Markdown,
+  page,
   press,
   QuickActions,
   Qr,
@@ -30,8 +30,6 @@ import {
   sayError,
 } from '../ds';
 import { useAct } from './act';
-import { Secrets } from './companionSettings';
-import { LinkWhatsApp } from './LinkWhatsApp';
 
 interface Ask {
   what: string;
@@ -116,6 +114,9 @@ export default function Channel() {
     );
 
   const [label, tone] = CHANNEL_STATE[a.state];
+  // its channel on this app, where it is set up and linked
+  const channel = d.listensOn?.find((c) => c.app === a.id);
+  const onChannel = channel ? `/channels/${channel.id}` : '/channels';
   const word = a.features.find((f) => f.type === 'text'); // the word that calls it (WhatsApp)
   const set = (f: ChannelFeature, value: unknown, word: string) => {
     const was = f.value;
@@ -155,14 +156,20 @@ export default function Channel() {
         </Group>
       )}
       {a.state === 'needs_setup' && (
-        <>
-          <Group header="Set it up">
-            <Row title={<Markdown text={SETUP_STEPS[a.id]?.(d.display) ?? ''} />} wrap />
-          </Group>
-          <Secrets name={d.name} display={d.display} only={a.id} />
-        </>
+        <Group>
+          <Row icon={<GlyphTile icon="gear" />} title="Set up its channel" variant="action" render={page(onChannel)} />
+        </Group>
       )}
-      {a.state === 'pairing' && info.pairing === 'device' && <LinkWhatsApp d={d} a={a} />}
+      {a.state === 'pairing' && info.pairing === 'device' && (
+        <Group>
+          <Row
+            icon={<GlyphTile icon="link" />}
+            title="Link your phone on its channel"
+            variant="action"
+            render={page(onChannel)}
+          />
+        </Group>
+      )}
       {a.state === 'pairing' && info.pairing === 'bot' && (
         <>
           {a.link && (
@@ -198,7 +205,6 @@ export default function Channel() {
           />
         </Group>
       )}
-      {(a.state === 'connecting' || a.state === 'down') && <Secrets name={d.name} display={d.display} only={a.id} />}
       {a.state === 'live' && info.pairing === 'device' && (
         <Group footer="Only you can call it.">
           <Row
@@ -307,26 +313,6 @@ export default function Channel() {
             );
           })}
         />
-        {d.apps.length > 1 && !a.home && (
-          <Row
-            title={`Disconnect ${a.name}`}
-            variant="destructive"
-            render={press(() => {
-              setAsk({
-                what: 'disconnect',
-                body: { app: a.id },
-                title: `Take ${a.name} off ${d.display}?`,
-                text:
-                  info.pairing === 'device'
-                    ? 'It is unlinked from your phone and stops answering there.'
-                    : 'It stops answering there; its secrets are kept.',
-                yes: 'Disconnect',
-                done: `${a.name} disconnected`,
-                destructive: true,
-              });
-            })}
-          />
-        )}
       </Group>
       <ConfirmDialog
         open={ask !== null}

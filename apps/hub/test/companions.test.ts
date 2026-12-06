@@ -11,6 +11,7 @@ import {
   policy,
   ROUTE_BY,
 } from '@agentlab/companion-store';
+import { person } from '@agentlab/cluster';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,11 +32,12 @@ import {
   OUTCOMES,
 } from '../src/screens/companion.ts';
 import { checked, type Companion } from '../src/store/companions.ts';
-import { cluster, COMPANION, iso, NOW, OMAR, PYTHON } from './fixtures.ts';
+import { channelsOf, COMPANION, iso, NOW, OMAR, PYTHON } from './fixtures.ts';
 import { editCluster, get, proved, refusal, testHub, viewAs, type TestHub } from './harness.ts';
 
 type Json = Record<string, unknown>;
 const ADMIN = proved('admin@example.com');
+const ADMIN_EMAIL = 'admin@example.com';
 const REPO = join(import.meta.dir, '..', '..', '..');
 const SETTINGS_TABLE = JSON.parse(readFileSync(join(PYTHON, 'settings_table.json'), 'utf8')) as {
   fields: { key: string }[];
@@ -172,16 +174,13 @@ const act = (name: string, what: string, b: Json): Promise<string> =>
   actions.companion(t.hub, local().ctx, name, what, b);
 const folder = (name: string): string => t.hub.companions.folder(name);
 
-// cluster.json with the Slack companion scout and the Telegram companion helper on one agent, admin; `more` gives
-// some of them other apps.
+// cluster.json with the Slack companion scout and the Telegram companion helper on one agent, admin; `more` puts
+// some of them on channels of other apps.
 function bothOnAdmin(more: Record<string, string[]> = {}): void {
-  const example = new Map(cluster().companions.map((c) => [c.name, c.apps]));
+  const apps: Record<string, string[]> = { scout: ['slack'], helper: ['telegram'], ...more };
   editCluster(t, (conf) => {
-    conf['companions'] = (conf['companions'] as Json[]).map((c) => ({
-      ...c,
-      agent: 'admin',
-      apps: more[String(c['name'])] ?? example.get(String(c['name'])),
-    }));
+    conf['companions'] = (conf['companions'] as Json[]).map((c) => ({ ...c, agent: 'admin' }));
+    conf['channels'] = Object.entries(apps).flatMap(([name, list]) => channelsOf(name, person(ADMIN_EMAIL), list));
   });
 }
 
@@ -209,23 +208,17 @@ describe('chat apps', () => {
     expect(await act('scout', 'ask', { text: 'hi' })).toContain('your Slack DM');
   });
 
-  test('one companion on two apps shows each, and its secrets', async () => {
+  test('one companion on two apps shows each, and its own secrets only', async () => {
     bothOnAdmin({ scout: ['slack', 'telegram'] });
     expect(apps(t.hub.cluster(), 'scout')).toEqual(['slack', 'telegram']);
     const [slack, telegram] = page('scout')['apps'] as Json[];
     expect([slack?.['id'], slack?.['state'], slack?.['link']]).toEqual(['slack', 'live', 'https://example.slack.com/']);
-    // just added: the bot hasn't said yet, and its secrets aren't there
+    // just attached: the bot hasn't said yet, and its channel's secrets aren't there
     expect([telegram?.['connected'], telegram?.['state']]).toEqual([null, 'needs_setup']);
     const groups = Object.fromEntries<unknown>(
       (companionSecrets(t.hub, 'scout') as { items: Json[] }).items.map((s) => [String(s['file']), s['group']]),
     );
     expect(groups).toEqual({
-      'owner.txt': 'slack',
-      'bot-token.txt': 'slack',
-      'app-token.txt': 'slack',
-      'user-token.txt': 'slack',
-      'telegram-owner.txt': 'telegram',
-      'telegram-bot-token.txt': 'telegram',
       'github-app-id.txt': 'github',
       'github-app-key.pem': 'github',
       'work-tools.md': 'notes',
@@ -301,37 +294,6 @@ describe('chat apps', () => {
     // a home no longer among its apps: pausing the one app left is still refused
     bothOnAdmin({ scout: ['slack'] });
     await refusal(act('scout', 'pause', { app: 'slack' }));
-  });
-
-  test('Discord is added from the hub: connect, then its secrets by the registry rules, then it is to set up', async () => {
-    bothOnAdmin();
-    expect(await act('helper', 'connect', { app: 'discord' })).toContain('Adding Discord to Helper');
-    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'companion.connect', companion: 'helper', app: 'discord' });
-    // agentctl has added it: the card is waiting for its two secrets
-    bothOnAdmin({ helper: ['telegram', 'discord'] });
-    expect(await refusal(act('helper', 'connect', { app: 'discord' }))).toContain('on Discord already');
-    const discord = (page('helper')['apps'] as Json[])[1];
-    expect([discord?.['id'], discord?.['name'], discord?.['state']]).toEqual(['discord', 'Discord', 'needs_setup']);
-    const items = new Map((companionSecrets(t.hub, 'helper') as { items: Json[] }).items.map((s) => [s['file'], s]));
-    expect(items.get('discord-owner.txt')?.['label']).toBe('Helper · You (Discord user ID)');
-    expect(items.get('discord-bot-token.txt')?.['group']).toBe('discord');
-    // the owner is a raw snowflake (15–21 digits), the token is never empty
-    for (const bad of ['', '12345', 'discord:1093456789012345678', '@ali', '1'.repeat(22)])
-      expect(await refusal(act('helper', 'secret', { file: 'discord-owner.txt', value: bad }))).toContain(
-        'Discord user ID',
-      );
-    expect(await refusal(act('helper', 'secret', { file: 'discord-bot-token.txt', value: '  ' }))).toContain('token');
-    expect(await act('helper', 'secret', { file: 'discord-owner.txt', value: '1093456789012345678' })).toContain(
-      'Saved',
-    );
-    expect(await act('helper', 'secret', { file: 'discord-bot-token.txt', value: 'MTA5.example.token' })).toContain(
-      'Saved',
-    );
-    expect(t.hub.secrets.value('companions/helper/discord-owner.txt')).toBe('1093456789012345678');
-    // Telegram's owner keeps its own rule
-    expect(await refusal(act('helper', 'secret', { file: 'telegram-owner.txt', value: 'U_ALI' }))).toContain(
-      'Telegram user ID',
-    );
   });
 
   test('each kind of notice goes where the owner sends it', async () => {
@@ -512,10 +474,9 @@ describe('chat apps', () => {
     expect(options('helper')).toEqual(['tag', 'auto']);
     const items = (name: string): Map<unknown, Json> =>
       new Map((companionSecrets(t.hub, name) as { items: Json[] }).items.map((s) => [s['file'], s]));
-    expect(items('scout').has('app-token.txt')).toBe(true);
-    expect(items('helper').has('app-token.txt')).toBe(false);
-    expect(items('scout').get('bot-token.txt')?.['label']).toBe('Scout · Bot token (xoxb-)');
-    expect(items('helper').get('telegram-bot-token.txt')?.['label']).toBe('Helper · Bot token');
+    // their chat apps' secrets are their channels': neither has any of its own
+    expect(new Set(items('scout').keys())).toEqual(new Set(items('helper').keys()));
+    expect(items('scout').has('bot-token.txt')).toBe(false);
     expect(await act('scout', 'ask', { text: 'hi' })).toContain('your Slack DM');
     expect(await act('helper', 'ask', { text: 'hi' })).toContain('your Telegram chat with it');
     await refusal(act('helper', 'secret', { file: 'app-token.txt', value: 'xapp-example' }));

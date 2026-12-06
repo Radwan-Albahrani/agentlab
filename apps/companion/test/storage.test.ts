@@ -323,17 +323,6 @@ test('an app that never connects is down after a minute', () => {
   expect(b.run(1000 + publish.DOWN_AFTER + 1)['slack']?.[0]).toBe('down');
 });
 
-test('an app waiting for its secrets needs setup', () => {
-  const b = beat();
-  config.NEEDS_SETUP.push('telegram');
-  try {
-    expect(b.run(1000)).toEqual({ slack: ['live', '', 1000], telegram: ['needs_setup', '', 1000] });
-  } finally {
-    config.NEEDS_SETUP.length = 0;
-  }
-  expect(Object.keys(b.run(1001))).toEqual(['slack']); // its secrets came with a restart: the table is replaced whole
-});
-
 test('a paused app is paused from the start', () => {
   const b = beat();
   chat.setPaused(['slack']);

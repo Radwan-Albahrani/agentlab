@@ -1,7 +1,8 @@
 // The service's queues on the person's Valkey: inbound events into `channel-in.<companion>` (job id
 // `<channel>.<conversation>.<app event id>`, so a replay or a re-delivery never queues twice; the companion's one worker
-// keeps the order), and each channel's sends from `channel-out.<channel>` (job id `<companion>.<key>` from the
-// companion, so a retry never sends twice), run one at a time.
+// keeps the order), and each companion's sends to a channel from `channel-out.<channel>.<companion>` (job id the
+// companion's key, so a retry never sends twice). Only that companion's Valkey user may write there, so the queue a send
+// came from is who sent it.
 import {
   INBOUND_JOB,
   inboundQueue,
@@ -27,12 +28,12 @@ export function inboundJob(companion: string): JobDef<typeof Inbound> {
   });
 }
 
-export function outboundJob(channel: string): JobDef<typeof Outbound> {
+export function outboundJob(channel: string, companion: string): JobDef<typeof Outbound> {
   return defineJob({
-    queue: outboundQueue(channel),
+    queue: outboundQueue(channel, companion),
     name: OUTBOUND_JOB,
     schema: Outbound,
-    title: (d) => `${d.send.op} by ${d.companion}`,
+    title: (d) => `${d.send.op} by ${companion}`,
     options: { ...OUTBOUND_TRIES, backoff: { ...OUTBOUND_TRIES.backoff } },
   });
 }
@@ -61,16 +62,18 @@ export class QueueSink implements Sink {
   }
 }
 
-// A channel's send worker: each job's send goes through `send`; a channel not live yet makes the job try again.
+// A companion's send worker on a channel: each job's send goes through `send`; a channel not live yet makes the job
+// try again.
 export function sendWorker(
   channel: string,
+  companion: string,
   connection: ConnectionOptions,
   send: (data: Outbound) => Promise<Sent>,
 ): Worker {
   return workerOf(
-    outboundQueue(channel),
+    outboundQueue(channel, companion),
     [
-      handle(outboundJob(channel), async (data) => {
+      handle(outboundJob(channel, companion), async (data) => {
         try {
           return await send(data);
         } catch (error) {

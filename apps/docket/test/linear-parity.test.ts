@@ -256,7 +256,7 @@ describe('comments and history', () => {
     const said = commentsOf(s.w.ctx, id);
     expect(said.map((c) => [c.body, c.authorName, c.parent === '' ? 'top' : 'reply'])).toEqual([
       ['Top', 'Basel', 'top'],
-      ['Reply', 'Sara', 'reply'],
+      ['Reply', ME.name, 'reply'], // the key is hers: she goes by her name in Linear
     ]);
     expect(reactionsOf(s.w.ctx, said[0]?.id ?? '')).toEqual([{ emoji: '👍', people: ['Kim'], mine: false }]);
     changeInLinear(s.linear, remote.id, {});

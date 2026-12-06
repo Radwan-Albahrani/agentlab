@@ -3,7 +3,14 @@
 // the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
 // is unreachable).
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
-import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
+import {
+  accounts,
+  KEY_HEADER as ACCOUNTS_KEY_HEADER,
+  type Flow,
+  type Nudge,
+  type Page,
+  type Summary,
+} from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
 import {
   host,
@@ -23,6 +30,7 @@ import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 export const AGENT_URL = 'http://agents/{id}';
 export const HOST_URL = 'http://host';
 export const DOCKET_URL = 'http://docket';
+export const DOCKET_PUBLISHED_HOST = 'docket-published'; // its listener for a published port's person
 
 function flow(key: string, name: string, signedIn = true): Flow {
   return {
@@ -234,6 +242,8 @@ export class Upstream {
   // Docket
   docketNeeds: Record<string, { waiting: number; unread: number; unreadAt: number | null; failed: number }> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
+  accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
+  docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
     const signed = { claude: true, codex: agent === 'admin' };
@@ -345,7 +355,8 @@ export class Upstream {
     if (made) return made;
     const app = Fastify();
     useContracts(app);
-    app.addHook('onRequest', async (_req, reply) => {
+    app.addHook('onRequest', async (req, reply) => {
+      this.accountsKeys.push([agent, String(req.headers[ACCOUNTS_KEY_HEADER] ?? '')]);
       const forced = this.forced[agent];
       if (forced) await reply.code(forced.status).send(forced.body);
     });
@@ -660,12 +671,38 @@ export class Upstream {
         ...this.docketNeeds[who],
       });
     });
+    // a file's bytes with the headers Docket sends one with; an upload's bytes, counted
+    app.get('/api/docket/attachment', (_req, reply) =>
+      reply
+        .code(200)
+        .headers({
+          'content-type': 'image/png',
+          'content-disposition': 'inline; filename="shot.png"',
+          'content-security-policy': "default-src 'none'; sandbox",
+          'cross-origin-resource-policy': 'same-origin',
+          'cache-control': 'private, max-age=31536000, immutable',
+          'x-docket-own': 'not forwarded',
+        })
+        .send(Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+    );
+    app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => {
+      done(null, body);
+    });
+    app.post('/api/docket/upload', { bodyLimit: 16 * 1024 * 1024 }, (req, reply) => {
+      const size = Buffer.isBuffer(req.body) ? req.body.length : -1;
+      return reply.code(200).send({ type: req.headers['content-type'], size });
+    });
     // anything else: echoes what reached it, so a test sees what the hub forwarded
     app.all('/api/docket/*', (req, reply) => {
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
       const body = typeof req.body === 'string' ? req.body : req.body === undefined ? '' : JSON.stringify(req.body);
       this.docketAsked.push({ method: req.method, url: req.url, headers, body });
+      // a board answers with its version, as Docket does
+      if (req.url.startsWith('/api/docket/board?')) {
+        void reply.header('etag', 'W/"v1"');
+        if (req.headers['if-none-match'] === 'W/"v1"') return reply.code(304).send();
+      }
       return reply.code(200).send({ echo: { method: req.method, url: req.url } });
     });
     this.docketApp = app;
@@ -700,8 +737,9 @@ export class Upstream {
       app = this.channelsService(person);
     } else if (url.host === 'bark') {
       app = this.barkServer();
-    } else if (url.host === 'docket') {
+    } else if (url.host === 'docket' || url.host === DOCKET_PUBLISHED_HOST) {
       if (this.down.has('docket')) throw new TypeError('fetch failed: connection refused');
+      this.docketListeners.push(url.host);
       app = this.docketService();
     } else {
       throw new TypeError(`fetch failed: ${url.host} is not one of the fakes`);

@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { useCompanion } from '../api/queries';
-import type { ChatAppId, Companion as Data } from '../api/types';
-import { CHANNEL_STATE, CHAT_APPS, chatApp, statePill } from '../lib/companion';
+import type { Companion as Data } from '../api/types';
+import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { attachLine } from '../lib/channels';
 import { ago, plural } from '../lib/format';
 import { useRestart } from '../lib/restarting';
@@ -11,7 +11,6 @@ import {
   AppTile,
   Count,
   EmptyState,
-  FormSheet,
   GlyphTile,
   Group,
   Icon,
@@ -133,68 +132,16 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
   );
 }
 
-/** Add a channel: an app it isn't on yet; Add restarts it with that app, and the channel's page walks through setup. */
-function AddChannel({ d, open, onOpenChange }: { d: Data; open: boolean; onOpenChange: (o: boolean) => void }) {
-  const act = useAct();
-  const navigate = useNavigate();
-  const left = Object.values(CHAT_APPS).filter((app) => !d.apps.some((a) => a.id === app.id));
-  const [pick, setPick] = useState<ChatAppId>(left[0]?.id ?? '');
-  const [busy, setBusy] = useState(false);
-  const chosen = left.find((a) => a.id === pick) ?? left[0];
-  return (
-    <FormSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Add a channel"
-      submit={chosen ? `Add ${chosen.name}` : 'Add'}
-      canSubmit={!!chosen}
-      busy={busy}
-      onSubmit={() => {
-        if (!chosen) return;
-        setBusy(true);
-        void act(`/api/companions/${d.name}/connect`, { app: chosen.id })
-          .then((ok) => {
-            if (!ok) return;
-            onOpenChange(false);
-            void navigate(`/companions/${d.name}/channels/${chosen.id}`);
-          })
-          .finally(() => {
-            setBusy(false);
-          });
-      }}
-    >
-      <Group
-        footer={`${d.display} restarts with the new app (about a minute), then its page walks you through the setup. For a separate companion instead, type /companion in the agent's chat.`}
-      >
-        {left.map((app) => (
-          <Row
-            key={app.id}
-            icon={<AppTile app={app.id} />}
-            title={app.name}
-            detail={app.about}
-            wrap
-            trailing={app.id === chosen?.id ? <Icon name="check" /> : undefined}
-            render={press(() => {
-              setPick(app.id);
-            })}
-          />
-        ))}
-      </Group>
-    </FormSheet>
-  );
-}
-
-/** Where people reach it, each channel opening its own page, and Add a channel. */
+/** The channels it listens on, each opening its own page, then the chat apps those channels bring and how each is. */
 function ChannelsPage({ d }: { d: Data }) {
-  const [adding, setAdding] = useState(false);
-  const more = Object.values(CHAT_APPS).some((app) => !d.apps.some((a) => a.id === app.id));
-  if (d.listensOn)
-    return (
+  const listensOn = d.listensOn ?? [];
+  return (
+    <>
       <Group
         header="Listens on"
         footer={`The channels of yours ${d.display} answers on. Each channel's page sets how it is called there.`}
       >
-        {d.listensOn.map((c) => (
+        {listensOn.map((c) => (
           <Row
             key={c.id}
             icon={<AppTile app={c.app} />}
@@ -206,45 +153,33 @@ function ChannelsPage({ d }: { d: Data }) {
         ))}
         <Row
           icon={<GlyphTile icon="plus" />}
-          title={d.listensOn.length ? 'Attach it on another channel' : 'Attach it on a channel'}
+          title={listensOn.length ? 'Attach it on another channel' : 'Attach it on a channel'}
           variant="action"
           render={page('/channels')}
         />
       </Group>
-    );
-  return (
-    <>
-      <Group header="Channels" footer={`Where people reach ${d.display}. It answers in the app each message came from.`}>
-        {d.apps.map((a) => {
-          const [label, tone] = CHANNEL_STATE[a.state];
-          return (
-            <Row
-              key={a.id}
-              icon={<AppTile app={a.id} />}
-              title={a.name}
-              detail={a.home && d.apps.length > 1 ? 'Home' : a.detail || undefined}
-              trailing={
-                <Status tone={tone} live={a.state === 'connecting'}>
-                  {label}
-                </Status>
-              }
-              chevron
-              render={page(`/companions/${d.name}/channels/${a.id}`)}
-            />
-          );
-        })}
-        {more && (
-          <Row
-            icon={<GlyphTile icon="plus" />}
-            title="Add a channel"
-            variant="action"
-            render={press(() => {
-              setAdding(true);
-            })}
-          />
-        )}
-      </Group>
-      {more && <AddChannel d={d} open={adding} onOpenChange={setAdding} />}
+      {d.apps.length > 0 && (
+        <Group header="Chat apps" footer={`Where people reach ${d.display}. It answers in the app each message came from.`}>
+          {d.apps.map((a) => {
+            const [label, tone] = CHANNEL_STATE[a.state];
+            return (
+              <Row
+                key={a.id}
+                icon={<AppTile app={a.id} />}
+                title={a.name}
+                detail={a.home && d.apps.length > 1 ? 'Home' : a.detail || undefined}
+                trailing={
+                  <Status tone={tone} live={a.state === 'connecting'}>
+                    {label}
+                  </Status>
+                }
+                chevron
+                render={page(`/companions/${d.name}/channels/${a.id}`)}
+              />
+            );
+          })}
+        </Group>
+      )}
     </>
   );
 }

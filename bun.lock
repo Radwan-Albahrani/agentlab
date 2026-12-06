@@ -13,11 +13,13 @@
     "apps/accounts": {
       "name": "@agentlab/accounts",
       "dependencies": {
+        "@agentlab/cluster": "workspace:*",
         "@agentlab/contracts": "workspace:*",
         "@agentlab/docket": "workspace:*",
         "@agentlab/files": "workspace:*",
         "@agentlab/log": "workspace:*",
         "@agentlab/queue": "workspace:*",
+        "@agentlab/requests": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "@fastify/websocket": "11.3.7",
         "@modelcontextprotocol/sdk": "1.32.2",
@@ -35,6 +37,7 @@
     "apps/agent-tools": {
       "name": "@agentlab/agent-tools",
       "dependencies": {
+        "@agentlab/chat-adapters": "workspace:*",
         "@agentlab/cluster": "workspace:*",
         "@agentlab/contracts": "workspace:*",
         "@agentlab/docket": "workspace:*",
@@ -53,6 +56,7 @@
       "name": "@agentlab/agentctl",
       "dependencies": {
         "@agentlab/cluster": "workspace:*",
+        "@agentlab/companion-store": "workspace:*",
         "@agentlab/contracts": "workspace:*",
         "@agentlab/files": "workspace:*",
         "@agentlab/queue": "workspace:*",

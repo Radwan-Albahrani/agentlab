@@ -1,6 +1,8 @@
 // cluster.json as the hub reads it: agents, companions and their apps, links to agents, sizes.
 import { ADAPTERS, isChatApp, shortened, type ChatApp, type ClusterJson } from '@agentlab/cluster';
+import { KEYS_DIR } from '@agentlab/contracts/accounts';
 import type { ChatAppInfo } from '@agentlab/contracts/hub';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const ACCOUNTS_PORT = 8790;
@@ -76,11 +78,14 @@ export function companions(c: ClusterJson): Map<string, string> {
   return new Map(c.companions.filter((x) => x.name).map((x) => [x.name, x.agent]));
 }
 
-// The chat apps a companion runs, in agentctl's order (its home app first until the owner picks one).
+// The chat apps of the channels a companion is attached to, its default channels' first (its home until the owner picks
+// one).
 export function apps(c: ClusterJson, name: string): ChatApp[] {
-  const found = c.companions.find((x) => x.name === name);
-  const listed = (found?.apps ?? []).filter(isChatApp);
-  return listed.length ? listed : ['slack'];
+  const attached = c.channels.flatMap((ch) =>
+    ch.attach.filter((a) => a.companion === name).map((a) => ({ app: ch.app, default: a.default })),
+  );
+  const ordered = [...attached.filter((a) => a.default), ...attached.filter((a) => !a.default)];
+  return [...new Set(ordered.map((a) => a.app))].filter(isChatApp);
 }
 
 // The chat apps as the web app names and draws them: the registry's public facts, without id rules, secrets or setup.
@@ -119,6 +124,16 @@ export function accountsUrl(c: ClusterJson, agentUrl: string, agentId: string): 
   if (agentUrl) return agentUrl.replaceAll('{id}', agentId);
   const upstream = agents(c).get(agentId)?.upstream || `http://agent-${agentId}`;
   return `${upstream}:${ACCOUNTS_PORT}`;
+}
+
+// The key the hub calls an agent's Accounts app with (agentctl's); '' when it has none yet.
+export function accountsKey(secrets: string, agentId: string): string {
+  if (!/^[\w-]+$/.test(agentId)) return '';
+  try {
+    return readFileSync(join(secrets, KEYS_DIR, `${agentId}.key`), 'utf8').trim();
+  } catch {
+    return '';
+  }
 }
 
 // The request's host (from its Host header), for published-port links; anything odd reads as ''.

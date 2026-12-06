@@ -8,7 +8,6 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
-import { canLink } from '@agentlab/chat-adapters';
 import { COMP, log } from './config.ts';
 import * as decisions from './decisions.ts';
 import * as jobs from './jobs.ts';
@@ -67,8 +66,6 @@ function askTitle(ask: HubAsk): string {
       return `Copy ${taskName(ask.task)} to the chat app again`;
     case 'test':
       return `Send a test message on ${ask.app}`;
-    case 'whatsapp_link':
-      return 'Link WhatsApp';
   }
 }
 
@@ -109,13 +106,6 @@ async function run(data: AskData, job: Job): Promise<void> {
     case 'test':
       await notices.test(ask.app);
       return;
-    case 'whatsapp_link': {
-      const wa = chat.whatsappTransport();
-      if (wa && canLink(wa)) await wa.linkDevice(ask.phone);
-      else if (wa) COMP.event('failed', 'Not linked', { detail: 'Link WhatsApp from Channels on the hub', ok: false });
-      else COMP.event('failed', 'Not linked', { detail: 'It does not run WhatsApp now', ok: false });
-      return;
-    }
     case 'review': {
       const problem = await reviews.request(ask.repo, ask.number);
       if (problem) {

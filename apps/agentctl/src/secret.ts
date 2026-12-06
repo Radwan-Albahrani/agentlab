@@ -1,5 +1,5 @@
 // `agentctl secret set <name>`: value from stdin only, never argv, written to the file agentlab reads.
-import { companionKeys, type ChatApp } from '@agentlab/cluster';
+import { companionKeys } from '@agentlab/cluster';
 import { mkdirSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Cluster } from './config.ts';
@@ -27,7 +27,7 @@ export function known(cfg: Cluster): Map<string, [string, string]> {
     ['tinyauth-google-secret', ["the Google OAuth client's secret (tinyauth)", cfg.tinyauth.google_client_secret_file]],
   ]);
   for (const c of cfg.companions) {
-    for (const key of companionKeys(c.apps)) {
+    for (const key of companionKeys()) {
       out.set(`companion/${c.name}/${key}`, [
         `${c.display_name}'s ${key}`,
         `${data}/secrets/companions/${c.name}/${key}`,
@@ -102,11 +102,10 @@ export function setSecret(cfg: Cluster, name: string): { name: string; path: str
   if (!found) {
     const m = COMPANION.exec(name);
     const comp = m ? cfg.companions.find((c) => c.name === m[1]) : undefined;
-    const apps: ChatApp[] = comp ? comp.apps : ['slack'];
     let hint: string;
     if (m && !comp) hint = `no companion '${m[1] ?? ''}'`;
     else if (m)
-      hint = `${m[2] ?? ''} is not a secret of this ${apps.join('+')} companion (${companionKeys(apps).join(', ')})`;
+      hint = `${m[2] ?? ''} is not a secret of a companion (${companionKeys().join(', ')}; a chat app's are its channel's)`;
     else
       hint = `known: ${[...secrets.keys()].filter((n) => !n.startsWith('companion/')).join(', ')}, companion/<name>/<file>`;
     throw new Failed(`unknown secret '${name}': ${hint}`);

@@ -182,8 +182,9 @@ export function AttachSheet({
 }) {
   const act = useAct();
   const app = page.apps.find((a) => a.id === c.app);
-  const bot = accountOf(app) === 'bot';
-  const free = page.companions.filter((p) => p.moved && !c.attach.some((a) => a.companion === p.name));
+  // a bot channel's companion is addressed by @mention, DM or reply, never a trigger word
+  const bot = !c.shared;
+  const free = page.companions.filter((p) => !c.attach.some((a) => a.companion === p.name));
   const [companion, setCompanion] = useState(editing?.companion ?? free[0]?.name ?? '');
   const display = page.companions.find((p) => p.name === companion)?.display ?? editing?.display ?? '';
   const [name, setName] = useState(editing?.name ?? '');
@@ -337,7 +338,7 @@ export function MoveSheet({
 }) {
   const act = useAct();
   const now = c.attach[0];
-  const others = page.companions.filter((p) => p.moved && p.name !== now?.companion);
+  const others = page.companions.filter((p) => p.name !== now?.companion);
   return (
     <PickerSheet
       open={open}

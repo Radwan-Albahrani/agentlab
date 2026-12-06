@@ -1,12 +1,14 @@
 // The card pipeline in the agent: the service's dispatch, the chats, GitHub and the hand-over files as the run sees
 // them. Each queued step is run by the test (the queue's worker does it in the app).
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Queue, Worker } from 'bullmq';
 import { eq } from 'drizzle-orm';
-import { HALT_CHECK_MS, HALT_TRIES, type WorkspaceRepo } from '@agentlab/docket';
+import { HALT_CHECK_MS, HALT_TRIES, STALL_S, type WorkspaceRepo } from '@agentlab/docket';
+import { add, connection, handle, queueOf, workerOf } from '@agentlab/queue';
 import { handovers, openRuns } from '../db/index.ts';
-import { pipelineStep } from '../queue.ts';
+import { DOCKET, pipelineStall, pipelineStep } from '../queue.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import * as pipeline from './pipeline.ts';
@@ -32,6 +34,8 @@ class World implements Chats {
   released: string[] = [];
   reports: { runId: string; stage: string; report: pipeline.Report }[] = [];
   queue: Queued[] = [];
+  armed: { jobId: string; data: pipeline.Stall; delayMs: number }[] = []; // each arming of the stall watch
+  activityAt: Record<string, number> = {}; // when T3 last saw activity in a chat (epoch s)
   pr = {
     state: 'OPEN',
     statusCheckRollup: [{ conclusion: 'SUCCESS' }] as { conclusion: string }[],
@@ -68,6 +72,10 @@ class World implements Chats {
         }
         return Promise.resolve();
       },
+      arm: (jobId, data, delayMs) => {
+        this.armed.push({ jobId, data, delayMs });
+        return Promise.resolve();
+      },
       report: (runId, stage, report) => {
         this.reports.push({ runId, stage, report });
         return Promise.resolve();
@@ -86,7 +94,12 @@ class World implements Chats {
       pollMs: 2,
       pickupS: 3600,
       companionWaitS: 3600,
+      stallS: STALL_S,
     };
+  }
+
+  activity(thread: string) {
+    return Promise.resolve(this.activityAt[thread] ?? 0);
   }
 
   start(project: string, title: string, message: string) {
@@ -926,6 +939,204 @@ async function picked(w: World, d = dispatch()): Promise<{ project: string; pick
   const f = w.facts(d.runId);
   return { project: f?.project ?? '', picked: f?.picked ?? '' };
 }
+
+describe('a chat that goes quiet', () => {
+  // A run whose work chat runs, on a clock the test moves.
+  async function working(w: World, clock: { at: number }): Promise<{ step: Promise<void> }> {
+    w.ctx.now = () => clock.at;
+    await pipeline.startRun(w.deps, dispatch());
+    let step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1', 'card.json', PLAN);
+    await step;
+    step = w.next();
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    return { step }; // its work step, still waiting on the chat
+  }
+
+  test('each chat stage arms the watch once per attempt; the watch looks again stallS after the last activity', async () => {
+    const w = world();
+    const clock = { at: 1_800_000_000 };
+    const { step } = await working(w, clock);
+    expect(w.armed.map((a) => [a.jobId, a.delayMs])).toEqual([
+      ['run1-a1-stall', STALL_S * 1000], // planning
+      ['run1-a1-stall', STALL_S * 1000], // working: the same job, a no-op while it is armed
+    ]);
+    expect(w.armed[0]?.data).toEqual({ runId: 'run1', attempt: 1, card: 'AGE-1', cardUrl: dispatch().issue.url });
+    const job = w.armed[0]?.data as pipeline.Stall;
+    const start = clock.at;
+    expect(await pipeline.watch(w.deps, job)).toBe((start + STALL_S) * 1000); // nothing in T3 yet: from the stage's start
+    w.activityAt['t1'] = start + 3000;
+    clock.at = start + STALL_S;
+    expect(await pipeline.watch(w.deps, job)).toBe((start + 3000 + STALL_S) * 1000);
+    w.paused = clock.at + 600; // a usage limit: its reset counts as activity
+    expect(await pipeline.watch(w.deps, job)).toBe((clock.at + 600 + STALL_S) * 1000);
+    w.paused = undefined;
+    expect(w.stage()).toBe('working');
+    expect(w.lastAsk()).toBeUndefined();
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+    expect(await pipeline.watch(w.deps, job)).toBeUndefined(); // over: the watch is done
+  });
+
+  test('none for stallS leaves the run stuck, asking its owner; Nudge says continue and follows the chat again', async () => {
+    const w = world();
+    const clock = { at: 1_800_000_000 };
+    const { step } = await working(w, clock);
+    const job = w.armed[0]?.data as pipeline.Stall;
+    w.activityAt['t1'] = clock.at + 60;
+    clock.at += 60 + STALL_S;
+    expect(await pipeline.watch(w.deps, job)).toBeUndefined();
+    await step; // its wait on the chat ends: nothing waits forever
+    expect(w.stage()).toBe('working');
+    expect(w.reports.at(-1)).toMatchObject({
+      stage: 'working',
+      report: {
+        ask: {
+          kind: 'stalled',
+          text: 'No activity in the chat for 2 h. Nudge it to carry on, or stop the run to free its slot.',
+        },
+      },
+    });
+    expect(w.facts()?.note).toBe('the chat went quiet');
+    expect(await pipeline.watch(w.deps, job)).toBeUndefined(); // stuck: once
+    expect(w.reports.filter((r) => r.report.ask?.kind === 'stalled')).toHaveLength(1);
+    expect(await pipeline.steer(w.deps, 'run1', 'still there?')).toBe(true);
+    w.queue.length = 0;
+    clock.at += 10;
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    expect(w.sent.at(-1)?.[0]).toBe('t1');
+    expect(w.sent.at(-1)?.[1]).toStartWith('Continue: Docket saw no activity in this chat for 2 h.');
+    expect(w.sent.at(-1)?.[1]).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
+    expect(w.reports.at(-1)).toMatchObject({ stage: 'working', report: { detail: 'nudged by owner' } });
+    expect(w.reports.at(-1)?.report.ask).toBeUndefined();
+    expect(w.armed).toHaveLength(3); // armed again, counting from the nudge
+    expect(await pipeline.watch(w.deps, job)).toBe((clock.at + STALL_S) * 1000);
+    expect(w.queue.map((q) => [q.data.step, q.data.thread])).toEqual([['work', 't1']]);
+    const again = w.next();
+    w.end('t1', 'card.json', PR);
+    await again;
+    expect(w.stage()).toBe('pr_open');
+    expect(pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' })).rejects.toThrow(
+      'Nothing waits on that answer here.',
+    );
+  });
+
+  test("Stop on a stuck run stops it and halts its chat; the review chat is watched, the companion's review is not", async () => {
+    const w = world();
+    const clock = { at: 1_800_000_000 };
+    const { step } = await working(w, clock);
+    clock.at += STALL_S;
+    await pipeline.watch(w.deps, w.armed[0]?.data as pipeline.Stall);
+    await step;
+    w.queue.length = 0;
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: false, by: 'owner' });
+    expect(w.stage()).toBe('stopping');
+    expect(w.queue.map((q) => q.data.step)).toEqual(['stop']);
+    await w.next();
+    expect(w.stopped).toEqual(['t1']);
+
+    const own = world();
+    own.ctx.now = () => clock.at;
+    await toReview(own);
+    const review = own.next();
+    await until(
+      () => own.started.length,
+      (n) => n === 2,
+    );
+    clock.at += STALL_S;
+    await pipeline.watch(own.deps, own.armed[0]?.data as pipeline.Stall);
+    await review;
+    expect(own.lastAsk()?.text).toStartWith('No activity in the review chat for 2 h.');
+    own.queue.length = 0;
+    await pipeline.decide(own.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    expect(own.sent.at(-1)?.[0]).toBe('t2');
+    expect(own.sent.at(-1)?.[1]).toContain('review.json');
+    expect(own.queue.map((q) => [q.data.step, q.data.thread])).toEqual([['review', 't2']]);
+
+    const bot = world();
+    bot.bot = true;
+    bot.ctx.now = () => clock.at;
+    await toReview(bot);
+    const handed = bot.next();
+    await until(
+      () => bot.stage(),
+      (s) => s === 'reviewing',
+    );
+    clock.at += STALL_S;
+    expect(await pipeline.watch(bot.deps, bot.armed[0]?.data as pipeline.Stall)).toBe((clock.at + STALL_S) * 1000);
+    expect(bot.lastAsk()).toBeUndefined();
+    await pipeline.stopRun(bot.deps, 'run1', 'owner');
+    await handed;
+  });
+});
+
+const socket = process.env['AGENTLAB_TEST_QUEUE'];
+
+describe.skipIf(!socket)('the stall watch on a real queue', () => {
+  let queue: Queue;
+  let worker: Worker | undefined;
+
+  beforeEach(async () => {
+    queue = queueOf(DOCKET, connection(socket));
+    await queue.obliterate({ force: true });
+  });
+
+  afterEach(async () => {
+    await worker?.close();
+    worker = undefined;
+    await queue.close();
+  });
+
+  test('one delayed job per attempt: activity sends it back to waiting, silence leaves the run stuck', async () => {
+    const w = world();
+    w.deps.stallS = 0.4;
+    w.deps.arm = async (jobId, data, delayMs) => {
+      await add(queue, pipelineStall, data, { jobId, delay: delayMs });
+    };
+    const looks: number[] = [];
+    const watched = (data: pipeline.Stall) => {
+      looks.push(Date.now());
+      return pipeline.stallJob(w.deps, data);
+    };
+    worker = workerOf(DOCKET, [handle(pipelineStall, watched)], connection(socket));
+    const armedAt = Date.now();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    expect(await queue.getJob('run1-a1-stall').then((j) => j?.isDelayed())).toBe(true);
+    w.activityAt['t1'] = w.ctx.now() + 0.8; // the chat works on, past the first look however late it comes
+    await until(
+      () => w.lastAsk()?.kind,
+      (k) => k === 'stalled',
+    );
+    await step;
+    expect(looks.length).toBeGreaterThanOrEqual(2); // waited on after the activity, as the same job
+    expect(Date.now() - armedAt).toBeGreaterThanOrEqual(1150); // stallS after the activity, not after the arming
+    expect(w.stage()).toBe('planning');
+    await until(
+      () => queue.getJob('run1-a1-stall'),
+      (j) => j === undefined,
+    ); // done: removed, so a nudge can arm it again
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    expect(await queue.getJob('run1-a1-stall').then((j) => j?.isDelayed())).toBe(true);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await until(
+      () => queue.getJob('run1-a1-stall'),
+      (j) => j === undefined,
+    ); // the run is over: the watch ends without asking again
+    expect(w.reports.filter((r) => r.report.ask?.kind === 'stalled')).toHaveLength(1);
+  });
+});
 
 function issue(body: string, over: Partial<pipeline.Dispatch['issue']> = {}) {
   const d = dispatch();

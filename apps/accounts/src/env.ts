@@ -43,12 +43,14 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
 export interface Paths {
   config: string; // ~/.config/agent: the owner's settings and the agent's keys
   envFile: string;
-  bridgeKey: string;
+  accountsKey: string; // the hub's and the gate's: every route but the companions' bridge, health and the Docket link
+  bridgeKeys: string; // each companion's own key, <name>.key
   docketLinkKey: string;
   docketMcpKey: string;
   settings: string; // code_mode and the agent's own chats' Docket tools
   companions: string;
   liveCompanions: string; // the host's list of this agent's companion bots
+  bridgedSeed: string; // the host's list of the chats each bot started before bridged_threads, read once
   onboarded: string;
   mcpStore: string;
   mcpAuth: string;
@@ -84,12 +86,14 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
   return {
     config,
     envFile: join(config, 'env'),
-    bridgeKey: join(config, 'bridge-key'),
+    accountsKey: join(config, 'accounts-key'),
+    bridgeKeys: join(config, 'bridge-keys'),
     docketLinkKey: join(config, 'docket-link-key'),
     docketMcpKey: join(config, 'docket-mcp-key'),
     settings: join(config, 'settings.json'),
     companions: join(config, 'companions.json'),
     liveCompanions: join(home, '.agentlab', 'companions.json'),
+    bridgedSeed: join(home, '.agentlab', 'bridged-threads.json'),
     onboarded: join(config, 'onboarded'),
     mcpStore: join(config, 'mcp.json'),
     mcpAuth: join(home, '.mcp-auth'),

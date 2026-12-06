@@ -3,7 +3,7 @@
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import * as actions from './actions.ts';
 import { chatApps } from './cluster.ts';
-import { mineCompanion, mineSecret } from './ctx.ts';
+import { mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
 import { accountsPage, activity, agent, agents, nav, now, overview, search } from './screens/home.ts';
@@ -122,11 +122,6 @@ export const GET: readonly Route[] = [
     }
   }),
   route('GET', '/api/companions/([\\w-]+)/logs', COMPANION_OWN(), (v, m) => companionLogs(v.hub, m[0] ?? '')),
-  // the QR code or pairing code that links the owner's phone: theirs alone, never an admin's
-  route('GET', '/api/companions/([\\w-]+)/whatsapp', COMPANION_OWN(['companion.settings']), (v, m) => {
-    if (!mineCompanion(v.ctx, m[0] ?? '')) throw new Forbidden();
-    return { link: v.hub.companions.whatsappCard(m[0] ?? '') };
-  }),
   route('GET', '/api/companions/([\\w-]+)/routing', COMPANION_OWN(['companion.settings']), (v, m) =>
     companionRouting(v, m[0] ?? ''),
   ),
@@ -292,7 +287,7 @@ export const POST: readonly Route[] = [
   ),
   route(
     'POST',
-    '/api/companions/([\\w-]+)/(channels|home|pause|test|whatsapp-link|whatsapp-allow|whatsapp-deny)',
+    '/api/companions/([\\w-]+)/(channels|home|pause|test|whatsapp-allow|whatsapp-deny)',
     COMPANION_OWN(['companion.settings']),
     (v, m, b) => actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
   ),
@@ -320,7 +315,7 @@ export const POST: readonly Route[] = [
   route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
   route(
     'POST',
-    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach)',
+    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label)',
     'page.channels',
     (v, m, b) => channelAct(v, m[0] ?? '', m[1] ?? '', b),
   ),

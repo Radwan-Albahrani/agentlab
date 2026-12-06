@@ -2,8 +2,8 @@
 
 A person's chat-app connections as a service of their own: each **channel** is one connection to one app account (a
 Slack app install, a Telegram or Discord bot, a WhatsApp device through GOWA), run by an actor with its lifecycle
-machine, and serves the companions **attached** to it. Not rendered or started by agentctl yet, and no companion uses
-it yet.
+machine, and serves the companions **attached** to it. agentctl renders and starts one per person with a channel; a
+companion talks to its chat apps only through it.
 
 - **Adapters**: each app's transport comes from `@agentlab/chat-adapters` (loaded by id from the registry in
   `@agentlab/cluster`), built from a context this service makes: the channel's secrets folder, its rows in
@@ -24,3 +24,18 @@ it yet.
 
 Env: `CHANNELS_DATA` (/data: channels.db, files/, spool/), `CHANNELS_SECRETS` (/secrets/<channel id>/),
 `CHANNELS_KEYS` (/keys: control.key, companions/<name>.key), `AGENTLAB_QUEUE` (the person's Valkey socket).
+
+## Secrets (`<data>/secrets/channels/<channel id>/`, mounted read-only at `/secrets/<channel id>/`)
+
+Set with the agent's `channel secret` or on the hub's Channels page; a channel
+reconnects when one changes. The file names are its app's (the registry in `@agentlab/cluster`):
+
+| File                                           |                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `owner.txt`                                    | The owner's Slack user id (`U…`).                                                                                                                                                                                                                                                                                              |
+| `bot-token.txt`                                | Bot token (`xoxb-…`).                                                                                                                                                                                                                                                                                                          |
+| `app-token.txt`                                | App-level token with `connections:write` (`xapp-…`), for Socket Mode.                                                                                                                                                                                                                                                          |
+| `user-token.txt`                               | The owner's user token (`xoxp-…`), read-only scopes. Optional: without it, tags in the owner's own DMs and team mode don't work.                                                                                                                                                                                               |
+| `discord-owner.txt`, `discord-bot-token.txt`   | On Discord: the owner's user id (a snowflake, kept raw here) and the bot's token from the Developer Portal.                                                                                                                                                                                                                    |
+| `telegram-owner.txt`, `telegram-bot-token.txt` | On Telegram: the owner's numeric user id and the bot's token from @BotFather.                                                                                                                                                                                                                                                  |
+| `whatsapp-gowa.env`                            | On WhatsApp: written by agentctl, never by a person: `APP_BASIC_AUTH=channels:<random>` (the service's password with the channel's bridge) and `WHATSAPP_WEBHOOK_SECRET=<random>` (the key the bridge signs its webhook with). The bridge reads the same file as its `.env`. No owner file: the account linked is the owner's. |

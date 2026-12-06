@@ -1,7 +1,7 @@
 // Which companion a T3 chat speaks for: a companion's chat (its bot's, or a Docket mention run's) is granted to the
 // companion as it starts, so the Docket tools it is offered are the companion's; any other chat is the agent's own.
 import { eq } from 'drizzle-orm';
-import { grants, type RunsDb } from '../db/index.ts';
+import { bridgedThreads, grants, type RunsDb } from '../db/index.ts';
 
 export const GRANT_WAIT_MS = 20_000; // below Claude Code's MCP start timeout
 
@@ -39,6 +39,11 @@ export class Grants {
 
   private stored(thread: string): string | undefined {
     return this.db.select().from(grants).where(eq(grants.thread, thread)).get()?.companion;
+  }
+
+  // Whether a companion started chat `thread` through the bridge, granted or not (one with no record gets no grant).
+  bridged(thread: string): boolean {
+    return this.db.select().from(bridgedThreads).where(eq(bridgedThreads.thread, thread)).get() !== undefined;
   }
 
   // The companion id chat `thread` speaks for; '' for the agent's own chats; undefined while a companion's chat is

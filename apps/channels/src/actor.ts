@@ -1,7 +1,7 @@
 // One channel, run: its transport (the adapter from the registry), its lifecycle machine, what it hears routed to one
 // attached companion's inbound queue, and the sends its companions queue, checked by their hooks and then the floor.
-import { mkdirSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   canLink,
   hasApi,
@@ -63,6 +63,7 @@ import {
 } from './lookups.ts';
 import { backoffMs, Lifecycle, RETRY_CAP, type ChannelEvent } from './machine.ts';
 import { route, type Incoming } from './routing.ts';
+import { Spool, STAGING } from './spool.ts';
 
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
 export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
@@ -144,6 +145,7 @@ export class ChannelActor {
   private told = ''; // the directory last sent to the attached companions, as JSON
   private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
   private watches = 0;
+  private sending: Promise<unknown> = Promise.resolve(); // the queued send going out now
 
   constructor(channel: Channel, deps: ActorDeps) {
     this.channel = channel;
@@ -239,10 +241,8 @@ export class ChannelActor {
       return;
     }
     if (state === 'unconfigured') this.move({ type: 'SECRETS_SET' });
-    if (state === 'offline') {
-      this.scheduleRetry();
-      return;
-    }
+    // a (re)start is a fresh start: an offline channel connects now, its retries reset; a failed one waits for Restart
+    if (state === 'offline') this.move({ type: 'RESTART' });
     await this.connect();
   }
 
@@ -342,7 +342,7 @@ export class ChannelActor {
         if (this.life.state === 'connecting') await this.connect();
         break;
       case 'RESTART':
-        if (this.life.state === 'failed') this.move({ type: 'RESTART' });
+        if (this.life.state === 'failed' || this.life.state === 'offline') this.move({ type: 'RESTART' });
         else if (this.life.state !== 'connecting') throw new Refused(`a ${this.life.state} channel has no Restart`);
         await this.connect();
         break;
@@ -578,6 +578,14 @@ export class ChannelActor {
     return this.channel.attach.length > 1 && !t.SIGNS ? `${a.name}: ${text}` : text;
   }
 
+  // A send from a companion's queue, once the channel's queued sends before it are done: each companion has a queue of
+  // its own, and the channel sends one at a time.
+  async sendQueued(companion: string, send: Send): Promise<Sent> {
+    const turn = this.sending.then(() => this.send(companion, send));
+    this.sending = turn.catch(() => undefined);
+    return turn;
+  }
+
   // A companion's send: its hooks may change or refuse it, then the floor decides, then the transport sends.
   async send(companion: string, original: Send): Promise<Sent> {
     const refused = (why: string): Sent => ({ ts: null, thread: null, refused: why });
@@ -664,10 +672,13 @@ export class ChannelActor {
         return ok(ts, thread);
       }
       case 'upload': {
-        const files = send.files.map((f) => this.spooled(a.companion, f));
-        if (files.includes(null))
-          return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
-        return ok(await t.upload(send.conversation, send.thread, files as string[], send.comment, send.find ?? false));
+        const staged = this.staged(a.companion, send.files);
+        if (!staged) return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
+        try {
+          return ok(await t.upload(send.conversation, send.thread, staged.files, send.comment, send.find ?? false));
+        } finally {
+          staged.done();
+        }
       }
       case 'updateCaption':
         await t.updateCaption(send.conversation, send.ts, send.md);
@@ -695,53 +706,82 @@ export class ChannelActor {
         return ok(null);
       case 'slackApi': {
         if (!hasApi(t)) return { ts: null, thread: null, refused: `not sent: ${this.channel.app} has no raw API` };
-        const args: Json =
-          send.method === 'files.uploadV2'
-            ? { ...send.args, channel_id: send.conversation, file_uploads: this.spooledUploads(a.companion, send.args) }
-            : { ...send.args, channel: send.conversation };
-        if (args['file_uploads'] === null)
-          return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
-        const answer = await t.api(send.method, args, false);
-        const ts = typeof answer['ts'] === 'string' ? answer['ts'] : null;
-        return { ts, thread: null, refused: null, answer };
+        const upload = send.method === 'files.uploadV2';
+        const uploads = upload && Array.isArray(send.args['file_uploads']) ? (send.args['file_uploads'] as Json[]) : [];
+        const files = uploads.map((u) => (typeof u['file'] === 'string' ? u['file'] : ''));
+        const staged = upload ? this.staged(a.companion, files) : null;
+        if (upload && !staged) return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
+        const args: Json = staged
+          ? {
+              ...send.args,
+              channel_id: send.conversation,
+              file_uploads: uploads.map((u, i) => ({ ...u, file: staged.files[i] })),
+            }
+          : { ...send.args, channel: send.conversation };
+        try {
+          const answer = await t.api(send.method, args, false);
+          const ts = typeof answer['ts'] === 'string' ? answer['ts'] : null;
+          return { ts, thread: null, refused: null, answer };
+        } finally {
+          staged?.done();
+        }
       }
     }
   }
 
-  // A path inside the companion's spool folder, or null (a companion hands over only its own files).
-  private spooled(companion: string, path: string): string | null {
-    const root = resolve(this.deps.paths.spool, companion);
-    const full = resolve(root, path);
-    return full.startsWith(root + sep) ? full : null;
+  // --- files to and from the companion's spool folder (spool.ts): the transport only ever sees the service's copies --
+
+  // A folder of the service's own for one send's or read's files (spool.ts STAGING).
+  private stagingFolder(): string {
+    const parent = join(this.deps.paths.spool, STAGING);
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    return mkdtempSync(join(parent, `${this.channel.id}-`));
   }
 
-  // A files.uploadV2's file_uploads with each file at its spool path, or null when one is outside the folder.
-  private spooledUploads(companion: string, args: Json): Json[] | null {
-    const uploads = Array.isArray(args['file_uploads']) ? (args['file_uploads'] as Json[]) : [];
-    const out: Json[] = [];
-    for (const u of uploads) {
-      const file = typeof u['file'] === 'string' ? this.spooled(companion, u['file']) : null;
-      if (!file) return null;
-      out.push({ ...u, file });
+  // Copies of the companion's files to upload, each read through one handle opened in its spool folder; null when one
+  // is not a file inside it.
+  private staged(companion: string, paths: readonly string[]): { files: string[]; done: () => void } | null {
+    const spool = new Spool(join(this.deps.paths.spool, companion));
+    const read = paths.map((p) => spool.read(p));
+    if (read.includes(null)) return null;
+    const dir = this.stagingFolder();
+    const files = read.map((bytes, i) => {
+      mkdirSync(join(dir, String(i)));
+      const file = join(dir, String(i), basename(paths[i] ?? 'file'));
+      writeFileSync(file, bytes as Uint8Array);
+      return file;
+    });
+    const done = (): void => {
+      rmSync(dir, { recursive: true, force: true });
+    };
+    return { files, done };
+  }
+
+  // A read that saves files for the companion: the transport saves them into a staging folder (relative to the spool,
+  // its files folder), then each is written into `folder` in the companion's spool folder through that folder's handle;
+  // the files as the companion names them, relative to its own folder.
+  private async saving<T>(
+    companion: string,
+    folder: string,
+    read: (staging: string) => Promise<T>,
+    saved: (got: T) => string[],
+  ): Promise<[T, string[]]> {
+    const spool = new Spool(join(this.deps.paths.spool, companion));
+    if (!spool.holds(folder)) throw new Refused('files go into its own spool folder only');
+    const dir = this.stagingFolder();
+    try {
+      const got = await read(relative(this.deps.paths.spool, dir));
+      const files = saved(got).map((p) => {
+        const file = resolve(p);
+        if (dirname(file) !== dir) throw new Error(`${p} is not in its staging folder`);
+        const rel = spool.write(folder, basename(file), readFileSync(file));
+        if (rel === null) throw new Refused('files go into its own spool folder only');
+        return rel;
+      });
+      return [got, files];
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    return out;
-  }
-
-  // A folder a read saves files into, as the transport takes it: relative to the spool (its files folder), inside the
-  // companion's own spool folder.
-  private spoolFolder(companion: string, folder: string): string {
-    const full = this.spooled(companion, folder);
-    if (!full) throw new Refused('files go into its own spool folder only');
-    mkdirSync(full, { recursive: true });
-    return relative(this.deps.paths.spool, full);
-  }
-
-  // A file the transport saved, as the companion names it: relative to its own spool folder.
-  private handedBack(companion: string, path: string): string {
-    const root = resolve(this.deps.paths.spool, companion);
-    const full = resolve(path);
-    if (!full.startsWith(root + sep)) throw new Error(`${path} is outside ${companion}'s spool folder`);
-    return relative(root, full);
   }
 
   // --- queries ------------------------------------------------------------------------------------------------------
@@ -773,8 +813,13 @@ export class ChannelActor {
       case 'threadMessages':
         return t.threadMessages(q.conversation, q.thread, q.triggerTs, q.since);
       case 'download': {
-        const folder = this.spoolFolder(companion, q.folder);
-        return (await t.download(q.files, folder)).map((p) => this.handedBack(companion, p));
+        const [, files] = await this.saving(
+          companion,
+          q.folder,
+          async (dir) => t.download(q.files, dir),
+          (got) => got,
+        );
+        return files;
       }
       case 'isAdmin':
         return t.isAdmin(q.conversation, q.user);
@@ -785,13 +830,24 @@ export class ChannelActor {
       case 'findUpload':
         return t.findUpload(q.conversation, q.since);
       case 'transcript': {
-        const folder = q.folder === null ? null : this.spoolFolder(companion, q.folder);
-        const [lines, files] = await t.transcript(q.msgs as unknown as ThreadMessage[], folder);
-        return [lines, files.map((p) => this.handedBack(companion, p))];
+        const msgs = q.msgs as unknown as ThreadMessage[];
+        if (q.folder === null) return [(await t.transcript(msgs, null))[0], []];
+        const [[lines], files] = await this.saving(
+          companion,
+          q.folder,
+          async (dir) => t.transcript(msgs, dir),
+          ([, got]) => got,
+        );
+        return [lines, files];
       }
       case 'fetch': {
-        const [path, why] = await t.fetch(q.file, this.spoolFolder(companion, q.folder));
-        return [path ? this.handedBack(companion, path) : '', why];
+        const [[, why], files] = await this.saving(
+          companion,
+          q.folder,
+          async (dir) => t.fetch(q.file, dir),
+          ([path]) => (path ? [path] : []),
+        );
+        return [files[0] ?? '', why];
       }
       case 'checkSetup':
         return t.checkSetup();

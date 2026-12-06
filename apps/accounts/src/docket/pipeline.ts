@@ -13,15 +13,18 @@
 // (<handoff>/<run>/card.json, review.json), or from the PR's state on GitHub. Each step is a `pipeline-step` job; its
 // result goes to the machine, whose new stage is saved in runs.db and reported to the service (a `docket-report` job).
 // Nothing merges without a `decide` yes from the service (after its Undo) unless the board's merge rule is low_risk.
+// Nothing waits on a chat forever: a `pipeline-stall` job leaves a run whose chat shows no activity for STALL_S stuck,
+// asking its owner to Nudge it (a "continue" into the chat) or Stop it (which frees its WIP slot).
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
-import { idle, waitOutUsageLimit } from '@agentlab/queue';
+import { delayUntil, idle, waitOutUsageLimit } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
+  CHAT_STAGES,
   HALT_CHECK_MS,
   haltOf,
   move,
@@ -29,6 +32,7 @@ import {
   restore,
   save,
   stageOf,
+  stuckOf,
   type Ask,
   type Halt,
   type PipelineEvent,
@@ -39,7 +43,7 @@ import {
 import type { Ctx } from '../ctx.ts';
 import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
-import type { pipelineStep } from '../queue.ts';
+import type { pipelineStall, pipelineStep } from '../queue.ts';
 import { seen, type ChatRuns, type Chats } from './chats.ts';
 import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
@@ -47,6 +51,7 @@ import { pick, type Workspace } from './repos.ts';
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
 export type Step = z.output<typeof pipelineStep.schema>;
 type StepInput = z.input<typeof pipelineStep.schema>;
+export type Stall = z.input<typeof pipelineStall.schema>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
@@ -73,6 +78,7 @@ export interface Facts {
   note: string;
   ended: string; // what stopped or failed it, as its card says while its chats halt
   seq: number; // how many steps it has queued, for their job ids
+  active: number; // when it last entered a chat stage or was nudged (epoch s): its stall watch counts from then at least
 }
 
 export function freshFacts(): Facts {
@@ -94,6 +100,7 @@ export function freshFacts(): Facts {
     note: '',
     ended: '',
     seq: 0,
+    active: 0,
   };
 }
 
@@ -112,6 +119,7 @@ export interface PipelineDeps {
   gh(args: string[]): Promise<{ code: number; out: string }>;
   release(worktree: string): Promise<void>; // a merged run's worktree goes, keeping anything unsaved as refs
   enqueue(jobId: string, data: StepInput, delayMs?: number): Promise<void>;
+  arm(jobId: string, data: Stall, delayMs: number): Promise<void>; // the stall watch; a no-op while it is armed
   report(runId: string, stage: Stage, report: Report): Promise<void>;
   hasBot(): boolean; // the owner has a companion bot that can review a PR as its GitHub App
   pausedUntil(): Promise<number | undefined>; // a usage limit holds the agent until then
@@ -120,6 +128,7 @@ export interface PipelineDeps {
   pollMs: number;
   pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
   companionWaitS: number; // so is one it picked up but has not handed back by then
+  stallS: number; // a chat with no activity this long leaves its run stuck (STALL_S)
 }
 
 export const PICKUP_S = 300; // the companion looks for hand-overs every minute: five minutes is it being down
@@ -169,7 +178,8 @@ function patch(d: PipelineDeps, runId: string, change: (f: Facts) => void): Load
   return run;
 }
 
-// The machine takes event; the new stage is saved and reported.
+// The machine takes event; the new stage is saved and reported. A run that enters a chat stage, or is nudged, has its
+// stall watch armed.
 async function advance(
   d: PipelineDeps,
   runId: string,
@@ -179,15 +189,37 @@ async function advance(
 ): Promise<Stage> {
   const run = load(d, runId);
   if (!run) throw new StepError(`no run ${runId}`);
+  const before = watched(run.snapshot);
   run.snapshot = move(run.snapshot, event);
   change?.(run.facts);
+  const now = watched(run.snapshot);
+  const entered = now !== '' && now !== before;
+  if (entered) run.facts.active = d.ctx.now();
   store(d, runId, run);
   const stage = stageOf(run.snapshot);
   const pr = run.facts.pr ?? undefined;
   const state = haltOf(run.snapshot);
   const halt = state ? { halt: { state, why: run.snapshot.context.haltWhy } } : {};
   await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...report });
+  if (entered) {
+    const attempt = run.snapshot.context.attempt;
+    const card = { card: run.dispatch.issue.identifier, cardUrl: run.dispatch.issue.url };
+    await d.arm(`${runId}-a${attempt}-stall`, { runId, attempt, ...card }, d.stallS * 1000);
+  }
   return stage;
+}
+
+// The chat stage a run works in while its chat is watched for going quiet; '' in any other stage, or stuck.
+function watched(snapshot: PipelineSnapshot): Stage | '' {
+  const stage = stageOf(snapshot);
+  return CHAT_STAGES.includes(stage) && !stuckOf(snapshot) ? stage : '';
+}
+
+// The chat a run in a chat stage works in; '' while the companion reviews (its hand-over has limits of its own) or
+// before the review chat started.
+function chatOf(run: Loaded): string {
+  if (stageOf(run.snapshot) !== 'reviewing') return run.facts.thread;
+  return run.facts.reviewBy === 'agent' ? run.facts.reviewThread : '';
 }
 
 async function enqueue(
@@ -419,10 +451,12 @@ export async function projectOf(
 
 // --- waiting ---------------------------------------------------------------------------------------------------------
 
-// Until the chat's run ended; false when the run left `stage` meanwhile (stopped, or the owner moved it).
+// Until the chat's run ended; false when the run left `stage` meanwhile (stopped, or the owner moved it) or is stuck
+// there (its stall watch saw the chat quiet for stallS: a nudge queues the step again).
 async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: Stage): Promise<boolean> {
   for (;;) {
-    if (stageOfRun(d, runId) !== stage) return false;
+    const run = load(d, runId);
+    if (!run || watched(run.snapshot) !== stage) return false;
     await untilUnpaused(d); // a chat the limit stopped is not over: it goes on after the reset
     if (!(await d.chats.running(thread))) return true;
     await idle(d.pollMs);
@@ -436,6 +470,44 @@ export async function untilUnpaused(d: PipelineDeps): Promise<void> {
     await waitOutUsageLimit(until * 1000);
     await idle(Math.max(d.pollMs, 1000));
   }
+}
+
+function span(s: number): string {
+  return s >= 3600 && s % 3600 === 0 ? `${s / 3600} h` : minutes(s);
+}
+
+// The stall watch (a `pipeline-stall` job): while the run's chat stage goes on, the time (epoch ms) to look again,
+// stallS after its chat last showed activity (or after a usage limit's reset); when it showed none for stallS, the run
+// is stuck and asks its owner to nudge or stop it. undefined: the watch is done (armed again on the next chat stage).
+export async function watch(d: PipelineDeps, job: Stall): Promise<number | undefined> {
+  const run = load(d, job.runId);
+  if (!run || run.snapshot.context.attempt !== job.attempt || !watched(run.snapshot)) return undefined;
+  const now = d.ctx.now();
+  const until = await d.pausedUntil();
+  if (until !== undefined && until > now) {
+    patch(d, job.runId, (f) => {
+      f.active = Math.max(f.active, until); // a chat the limit stopped goes on after the reset
+    });
+    return (until + d.stallS) * 1000;
+  }
+  const thread = chatOf(run);
+  if (!thread) return (now + d.stallS) * 1000;
+  const last = Math.max(run.facts.active, await d.chats.activity(thread));
+  if (now - last < d.stallS) return (last + d.stallS) * 1000;
+  const fresh = load(d, job.runId);
+  if (!fresh?.snapshot.can({ type: 'stalled' })) return undefined; // it moved on meanwhile
+  const chat = stageOf(run.snapshot) === 'reviewing' ? 'the review chat' : 'the chat';
+  const text = `No activity in ${chat} for ${span(d.stallS)}. Nudge it to carry on, or stop the run to free its slot.`;
+  await advance(d, job.runId, { type: 'stalled' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
+    f.note = `${chat} went quiet`;
+  });
+  return undefined;
+}
+
+// The `pipeline-stall` job: after activity in the chat, the same job waits on, delayed, until stallS after it.
+export async function stallJob(d: PipelineDeps, job: Stall): Promise<void> {
+  const at = await watch(d, job);
+  if (at !== undefined) await delayUntil(at, 'activity in the chat');
 }
 
 type Checkpoint = (patch: Partial<Step>) => Promise<void>;
@@ -952,6 +1024,12 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
     return;
   }
   if (decision.ask === 'start') return; // the service starts runs itself
+  if (decision.ask === 'stalled') {
+    if (!stuckOf(run.snapshot)) throw new StepError('Nothing waits on that answer here.');
+    if (decision.yes) await nudge(d, decision.runId, run, decision.by);
+    else await stopRun(d, decision.runId, decision.by);
+    return;
+  }
   // a merge is asked whenever the board's rule did not merge it alone, and a no leaves it open for a later yes
   const waits: Record<string, Stage> = { plan: 'plan_ok', merge: 'merge_ok', question: 'blocked' };
   if (stageOf(run.snapshot) !== waits[decision.ask]) throw new StepError('Nothing waits on that answer here.');
@@ -1011,6 +1089,30 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   const resume: Partial<Record<Stage, Step['step']>> = { planning: 'plan', working: 'work', fixing: 'fix' };
   const step = resume[next];
   if (step) await enqueue(d, decision.runId, step, { thread: run.facts.thread });
+}
+
+const STEP_OF: Partial<Record<Stage, Step['step']>> = {
+  planning: 'plan',
+  working: 'work',
+  reviewing: 'review',
+  fixing: 'fix',
+};
+
+// The owner's Nudge to a stuck run: a short "continue" into its quiet chat, and the stage's step follows that chat
+// again, watched afresh.
+async function nudge(d: PipelineDeps, runId: string, run: Loaded, by: string): Promise<void> {
+  const stage = stageOf(run.snapshot);
+  const thread = chatOf(run);
+  const file = stage === 'reviewing' ? 'review.json' : 'card.json';
+  const said =
+    `Continue: Docket saw no activity in this chat for ${span(d.stallS)}. Carry on with the task; when it is done, ` +
+    `write ${folder(d, runId)}/${file} as asked and end your turn.`;
+  if (!thread || !(await d.chats.send(thread, said))) throw new StepError('T3 did not take the nudge: try again.');
+  await advance(d, runId, { type: 'nudged' }, { detail: `nudged by ${by}` }, (f) => {
+    f.note = '';
+  });
+  const step = STEP_OF[stage];
+  if (step) await enqueue(d, runId, step, { thread });
 }
 
 // The `stop` step of a stopping or failed run, one fact for its machine per step, each read from T3 or its stop call

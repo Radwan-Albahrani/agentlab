@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { connection, queueOf } from '@agentlab/queue';
 import * as companions from './companions.ts';
-import { grants, openRuns } from './db/index.ts';
+import { owns } from './bridge.ts';
+import { bridgedThreads, grants, openRuns } from './db/index.ts';
 import { pythonDocketDb } from './db/python-fixtures.ts';
 import * as migrate from './migrate.ts';
 import { AGENT } from './queue.ts';
@@ -60,6 +61,8 @@ describe('the resumer', () => {
     queue = q;
     closers.push(() => q.close()); // this test's queue: `queue` is the last test's by afterAll
     await queue.obliterate({ force: true });
+    // a job id recorded cancelled is never added again, and obliterate leaves that record
+    await (await queue.getBackend().client).del(queue.toKey('x:cancelled'));
   });
 
   test.skipIf(!socket)(
@@ -107,6 +110,7 @@ describe('the resumer', () => {
     expect(existsSync(ctx.paths.oldNudges)).toBe(true); // left alone the second time
     const record = JSON.parse(readFileSync(join(ctx.paths.state, '.migrations.json'), 'utf8')) as object;
     expect(Object.keys(record).sort()).toEqual([
+      'bridged-threads',
       'companions-from-personas',
       'grants',
       'nudges-to-jobs',
@@ -203,6 +207,62 @@ describe("the Python Docket's companion parts", () => {
     const { db, close } = openRuns(ctx.paths.runsDb);
     closers.push(close);
     expect(migrate.grantsFromDocket(ctx, db)).toBe(0);
+  });
+});
+
+describe('the chats companion bots started before the bridge kept them', () => {
+  test("each stays its bot's alone; one granted to another companion's record stays out", () => {
+    const ctx = testCtx();
+    ctx.now = () => NOW;
+    const leafy = companions.save(ctx, { name: 'Leafy', handle: 'leafy', container: 'leafy' });
+    const sage = companions.save(ctx, { name: 'Sage', handle: 'sage', container: 'sage' });
+    const { db, close } = openRuns(ctx.paths.runsDb);
+    closers.push(close);
+    db.insert(grants).values({ thread: 'mcp:granted', companion: leafy.id, at: 1 }).run();
+    db.insert(grants).values({ thread: 'mcp:sages', companion: sage.id, at: 1 }).run();
+    db.insert(bridgedThreads).values({ thread: 'mcp:kept', companion: 'leafy', at: 2 }).run();
+    const seed = { leafy: ['mcp:old', 'mcp:granted', 'mcp:sages', 'mcp:kept'], 'Not A Bot': ['mcp:x'] };
+    put(ctx.paths.bridgedSeed, JSON.stringify(seed));
+    expect(migrate.bridgedFromHost(ctx, db)).toBe(2);
+    expect(
+      db
+        .select()
+        .from(bridgedThreads)
+        .all()
+        .sort((a, b) => a.thread.localeCompare(b.thread)),
+    ).toEqual([
+      { thread: 'mcp:granted', companion: 'leafy', at: NOW },
+      { thread: 'mcp:kept', companion: 'leafy', at: 2 },
+      { thread: 'mcp:old', companion: 'leafy', at: NOW },
+    ]);
+    const b = { ctx, db };
+    expect([owns(b, 'leafy', 'mcp:old'), owns(b, 'sage', 'mcp:old'), owns(b, 'leafy', 'mcp:x')]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([owns(b, 'leafy', 'mcp:sages'), owns(b, 'sage', 'mcp:sages')]).toEqual([false, true]);
+    expect(migrate.bridgedFromHost(testCtx(), db)).toBe(0); // no list
+  });
+
+  test.skipIf(!socket)('taken once on start, and the list is gone after', async () => {
+    const ctx = testCtx();
+    const { db, close } = openRuns(ctx.paths.runsDb);
+    closers.push(close);
+    const queue = queueOf(AGENT, connection(socket ?? ''));
+    closers.push(() => queue.close());
+    put(ctx.paths.bridgedSeed, JSON.stringify({ leafy: ['mcp:old'] }));
+    await migrate.migrate(ctx, queue, db);
+    expect(existsSync(ctx.paths.bridgedSeed)).toBe(false);
+    put(ctx.paths.bridgedSeed, JSON.stringify({ leafy: ['mcp:later'] }));
+    await migrate.migrate(ctx, queue, db);
+    expect(
+      db
+        .select()
+        .from(bridgedThreads)
+        .all()
+        .map((r) => r.thread),
+    ).toEqual(['mcp:old']);
   });
 });
 
