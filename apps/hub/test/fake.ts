@@ -104,8 +104,10 @@ export class Upstream {
   agentJobs: Record<string, JobView[]> = {};
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
-  // the Bark server: the device keys it gave out, every push it was sent, and what it answers a push
+  // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
+  // notifications off), every push it was sent, and what it answers a push to a key with a token
   barkKeys = new Set<string>();
+  barkTokenless = new Set<string>(['NoTokenKey']);
   barkPushes: Record<string, unknown>[] = [];
   barkAnswer: { status: number; body: unknown } = { status: 200, body: { code: 200, message: 'success' } };
   // the host
@@ -642,14 +644,20 @@ export class Upstream {
     if (this.barkApp) return this.barkApp;
     const app = Fastify();
     app.get('/ping', () => ({ code: 200, message: 'pong' }));
-    app.get('/register/:key', (req) => {
+    // bark-server v2.4.0's answers: a key without a token is "device token invalid", on a check and on a push
+    app.get('/register/:key', (req, reply) => {
       const { key } = req.params as { key: string };
-      return this.barkKeys.has(key)
-        ? { code: 200, message: 'success' }
-        : { code: 400, message: 'failed to get device' };
+      if (this.barkKeys.has(key)) return { code: 200, message: 'success' };
+      const message = this.barkTokenless.has(key)
+        ? 'device token invalid'
+        : `failed to get [${key}] device token from database`;
+      return reply.code(400).send({ code: 400, message });
     });
     app.post('/push', (req, reply) => {
-      this.barkPushes.push(req.body as Record<string, unknown>);
+      const body = req.body as Record<string, unknown>;
+      this.barkPushes.push(body);
+      if (this.barkTokenless.has(String(body['device_key'])))
+        return reply.code(400).send({ code: 400, message: 'failed to get device token: device token invalid' });
       return reply.code(this.barkAnswer.status).send(this.barkAnswer.body);
     });
     this.barkApp = app;

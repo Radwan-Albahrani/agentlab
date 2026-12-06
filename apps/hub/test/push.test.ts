@@ -6,8 +6,17 @@ import { sendBark, sendWebPush, type Senders } from '../src/queue.ts';
 import { ping } from '../src/notify/bark.ts';
 import { Pusher } from '../src/notify/pusher.ts';
 import { b64, encrypt, unb64, type Subscription } from '../src/notify/webpush.ts';
-import { waitingCases } from '../src/screens/home.ts';
-import { get, post, proved, refusal, testHub, viewAs, type TestHub } from './harness.ts';
+import { overview, waitingCases } from '../src/screens/home.ts';
+import { UnrecoverableError } from 'bullmq';
+import { get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from './harness.ts';
+
+const SARA = proved('sara@example.com');
+
+// What a POST said: its message, or why it was refused.
+function said(a: Answer): unknown {
+  const body = a.json as { message?: unknown; error?: unknown };
+  return a.status === 200 ? body.message : body.error;
+}
 
 let t: TestHub;
 beforeEach(() => {
@@ -148,5 +157,114 @@ describe('Bark', () => {
     const p = ping({ person: 'nobody@example.com', title: 't', body: 'b' });
     expect(await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: {} }))).toContain('no device key');
     expect(t.up.barkPushes).toEqual([]);
+  });
+
+  test('Bark saying no ends the push on its first try; a server error or no answer is tried again', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey' });
+    const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
+    const first = { attemptsMade: 0, opts: { attempts: 5 } };
+    const thrown = async (fetcher: typeof fetch): Promise<unknown> => {
+      try {
+        await sendBark(senders(fetcher), p, first);
+      } catch (error) {
+        return error;
+      }
+      throw new Error('it was not refused');
+    };
+    t.up.barkAnswer = {
+      status: 400,
+      body: { code: 400, message: 'failed to get [SaraKey] device token from database' },
+    };
+    const bad = await thrown(t.up.fetch);
+    expect(bad).toBeInstanceOf(UnrecoverableError);
+    expect(t.hub.bark.history('sara@example.com').map((s) => s.ok)).toEqual([false]); // its last try: logged
+    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull(); // a bad key is no missing token
+    t.up.barkAnswer = { status: 503, body: { code: 503, message: 'busy' } };
+    const busy = await thrown(t.up.fetch);
+    expect([busy instanceof Error, busy instanceof UnrecoverableError]).toEqual([true, false]);
+    const offline = (() => Promise.reject(new TypeError('connection refused'))) as unknown as typeof fetch;
+    const gone = await thrown(offline);
+    expect([gone instanceof Error, gone instanceof UnrecoverableError]).toEqual([true, false]);
+    expect(t.hub.bark.history('sara@example.com')).toHaveLength(1); // tries that will be retried are not logged
+  });
+
+  test('a phone Bark has no push token for is marked once, and later pushes are skipped', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey' });
+    const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
+    const failed = await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } }));
+    expect(failed).toBe('failed to get device token: device token invalid');
+    const mark = t.hub.phones.load('sara@example.com').reregister;
+    expect(mark?.reason).toBe('failed to get device token: device token invalid');
+    expect(mark?.at).toBeGreaterThan(0);
+    const skipped = await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } });
+    expect(skipped).toStartWith('skipped');
+    expect(t.up.barkPushes).toHaveLength(1); // the skipped one never reached Bark
+    expect(t.hub.bark.history('sara@example.com')).toHaveLength(1);
+  });
+
+  test('the next push that goes clears the mark', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey' });
+    const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
+    await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } }));
+    // she allows notifications and adds the server again: Bark now has a token for her key
+    t.up.barkTokenless.delete('NoTokenKey');
+    expect(await t.hub.bark.check('NoTokenKey')).toBe('unknown');
+    t.up.barkKeys.add('NoTokenKey');
+    expect(await t.hub.bark.check('NoTokenKey')).toBe('ok');
+    const [ok] = await t.hub.bark.send(p);
+    expect(ok).toBe(true);
+    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
+    expect(await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } })).toBe('sent');
+  });
+});
+
+describe('an iPhone Bark has no push token for', () => {
+  const marked = { at: 1_000_000, reason: 'failed to get device token: device token invalid' };
+  const ROW = 'iPhone pushes on hold';
+  const needs = async (email: string): Promise<{ title: string; to: string | null }[]> =>
+    ((await overview(viewAs(t, email))) as { needs: { title: string; to: string | null }[] }).needs;
+
+  test('the key check tells a key without a token from an unknown one', async () => {
+    t.up.barkKeys.add('SaraKey');
+    expect(await t.hub.bark.check('SaraKey')).toBe('ok');
+    expect(await t.hub.bark.check('NoTokenKey')).toBe('no-token');
+    expect(await t.hub.bark.check('made-up')).toBe('unknown');
+  });
+
+  test('its settings and one Needs-you row say so, for its owner alone, while it lasts', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey', reregister: marked });
+    const page = (await get(t, '/api/notifications', SARA)).json as { settings: { reregister: unknown } };
+    expect(page.settings.reregister).toEqual(marked);
+    const rows = (await needs('sara@example.com')).filter((n) => n.title === ROW);
+    expect(rows.map((n) => n.to)).toEqual(['/notifications']);
+    expect((await needs('admin@example.com')).map((n) => n.title)).not.toContain(ROW);
+    t.hub.phones.update('sara@example.com', { reregister: null });
+    expect((await needs('sara@example.com')).map((n) => n.title)).not.toContain(ROW);
+  });
+
+  test('a test push from the settings still tries, and clears the mark once it goes', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey', reregister: marked });
+    expect(String(said(await post(t, '/api/notify/test', {}, SARA)))).toContain('device token invalid');
+    expect(t.up.barkPushes).toHaveLength(1);
+    t.up.barkTokenless.delete('NoTokenKey');
+    expect(said(await post(t, '/api/notify/test', {}, SARA))).toBe('Test sent.');
+    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
+  });
+
+  test('saving the key again clears the mark, or links and marks a key Bark has no token for', async () => {
+    const linked = await post(t, '/api/notify/key', { deviceKey: 'NoTokenKey' }, SARA);
+    expect(String(said(linked))).toContain('no push token');
+    expect(t.up.barkPushes).toEqual([]); // no test push to a phone that can't get one
+    const s = t.hub.phones.load('sara@example.com');
+    expect([s.device_key, s.reregister?.reason]).toEqual(['NoTokenKey', 'device token invalid']);
+    t.up.barkTokenless.delete('NoTokenKey');
+    t.up.barkKeys.add('NoTokenKey');
+    expect(said(await post(t, '/api/notify/key', { deviceKey: 'NoTokenKey' }, SARA))).toBe(
+      'iPhone linked. A test push is on its way.',
+    );
+    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
+    t.hub.phones.update('sara@example.com', { reregister: marked });
+    await post(t, '/api/notify/unlink', {}, SARA);
+    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
   });
 });

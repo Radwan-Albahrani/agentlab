@@ -282,7 +282,8 @@ export class Watcher {
 
   private async emit(p: string, f: Found, s: BarkSettings, at: number): Promise<void> {
     const person = this.owner(p);
-    if (s.muted || !s.device_key || !person) return; // no phone linked: nothing to send, nothing logged
+    // no phone linked, or one Bark has no push token for: nothing to send, nothing logged
+    if (s.muted || !s.device_key || s.reregister || !person) return;
     const hour = (this.hour.get(person) ?? []).filter((t) => at - t < 3600);
     this.hour.set(person, hour);
     if (hour.length >= HOURLY_CAP) return;
