@@ -194,8 +194,7 @@ test('a failed call to the agent says why on its issue, and Retry sends it again
   await fresh(page);
   await open(page, undefined, '/docket/ENG-6');
   const main = page.getByRole('main');
-  await expect(main.getByText('Couldn’t start admin’s work')).toBeVisible();
-  await expect(main.getByText('admin isn’t reachable right now').first()).toBeVisible();
+  await expect(main.getByText('Couldn’t start admin’s work: admin isn’t reachable right now')).toBeVisible();
   await main.getByRole('button', { name: 'Retry' }).click();
   await expect(main.getByRole('button', { name: 'Retry' })).toHaveCount(0);
 });

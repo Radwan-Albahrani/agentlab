@@ -688,12 +688,9 @@ function Jobs({ card, d, whole, act }: { card: DocketCard; d: DocketBoard; whole
           <Row
             key={`${j.queue}/${j.id}`}
             icon={<GlyphTile icon={failed ? 'alert' : 'restart'} tone={failed ? 'bad' : 'warn'} />}
-            title={failed ? couldNot(j) : `Retrying: ${j.title}`}
-            detail={
-              failed
-                ? j.failedReason || undefined
-                : `Try ${j.attempt + 1} of ${j.attempts}${next !== null ? `, in ${next} s` : ''}`
-            }
+            // a failure's reason is in its title, which wraps where a detail line would cut it off
+            title={failed ? `${couldNot(j)}${j.failedReason ? `: ${j.failedReason}` : ''}` : `Retrying: ${j.title}`}
+            detail={failed ? undefined : `Try ${j.attempt + 1} of ${j.attempts}${next !== null ? `, in ${next} s` : ''}`}
             wrap
             trailing={
               failed ? (
