@@ -179,6 +179,8 @@ const styles = stylex.create({
   statusWraps: { flexWrap: 'wrap' },
   // a line that may wrap keeps its icon by the first line
   statusFirstLine: { alignItems: 'baseline' },
+  // a phrase that wraps whole: "queued 6 min ago", never "ago" alone
+  keepTogether: { whiteSpace: 'nowrap' },
   you: { color: colors.warn, fontWeight: 600 },
   stuck: { color: colors.bad, fontWeight: 600 },
   someone: { color: colors.muted },
@@ -350,7 +352,8 @@ export function RunLine({ card }: { card: DocketCard }) {
       <span {...stylex.props(styles.status, styles.bad, styles.statusFirstLine)}>
         <Icon name="close" size={13} />
         <span {...stylex.props(styles.statusText)}>
-          <b {...stylex.props(styles.stuck)}>Hasn’t started</b> · {queuedSince(card, now)}
+          <b {...stylex.props(styles.stuck)}>Hasn’t started</b> ·{' '}
+          <span {...stylex.props(styles.keepTogether)}>{queuedSince(card, now)}</span>
         </span>
       </span>
     );
