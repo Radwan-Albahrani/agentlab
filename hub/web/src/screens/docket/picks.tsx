@@ -40,8 +40,13 @@ export type PickKind = 'status' | 'priority' | 'assignee' | 'labels' | 'estimate
 export type BulkChange = (values: BulkValues) => unknown;
 
 /** A person (round), or an agent (its mark). */
-export const actorMark = (a: DocketActor, name: string) =>
-  a.kind === 'person' ? <PersonMark name={name} /> : <AgentMark name={a.agent} size="small" />;
+/** Who an issue is for, drawn as a mark: tiny inside a chip. */
+export const actorMark = (a: DocketActor, name: string, tiny = false) =>
+  a.kind === 'person' ? (
+    <PersonMark name={name} size={tiny ? 'tiny' : undefined} />
+  ) : (
+    <AgentMark name={a.agent} size={tiny ? 'tiny' : 'small'} />
+  );
 
 const HAND_TO = '\u0000hand';
 

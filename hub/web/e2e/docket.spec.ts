@@ -68,10 +68,11 @@ async function asSara(browser: Browser) {
 
 const card = (page: Page, title: string) => page.getByRole('main').getByRole('button', { name: title, exact: true });
 const column = (page: Page, name: string) => page.getByRole('main').getByRole('region', { name: new RegExp(`^${name}\\b`) });
+/** An issue property on a desktop's issue page: a row of the rail beside it. */
 const property = (page: Page, name: string) =>
   page
     .getByRole('main')
-    .getByRole('list', { name: 'Properties', exact: true })
+    .getByRole('complementary', { name: 'Properties', exact: true })
     .getByRole('button', { name: new RegExp(`^${name}\\b`) });
 /** A board's actions (Boards…, Members, Board settings) or an issue's (Copy link, Archive), first in the bar's More. */
 const more = async (page: Page, item: string | RegExp) => {
@@ -111,12 +112,12 @@ test('create an issue with C: a title, a description with a checklist, its prope
   await open(page, 'List');
   await page.keyboard.press('c');
   const dialog = page.getByRole('dialog', { name: 'New issue' });
-  const chips = dialog.getByRole('toolbar', { name: 'Properties and formatting' });
-  await expect(chips.getByRole('button', { name: 'Board: Engineering' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Board: Engineering' })).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Title' }).fill('Write the upgrade guide');
   await dialog.getByRole('textbox', { name: 'Description' }).fill('Steps:\n- [ ] list the breaking changes');
-  // the unset properties wait behind More
-  await chips.getByRole('button', { name: 'More', exact: true }).click();
+  // every property is a chip, an unset one faint
+  const chips = dialog.getByRole('group', { name: 'Properties', exact: true });
+  await expect(chips.getByRole('button', { name: /^Due date/ })).toBeVisible();
   await chips.getByRole('button', { name: /^Priority/ }).click();
   await page.getByRole('dialog', { name: 'Priority' }).getByRole('button', { name: /^High/ }).click();
   await expect(chips.getByRole('button', { name: /High/ })).toBeVisible();
@@ -335,7 +336,7 @@ test('a team board: made from Boards…, a person added as a viewer; they read i
   const them = await asSara(browser);
   await them.page.goto('/docket/PO-1');
   const main = them.page.getByRole('main');
-  await expect(main.getByRole('group', { name: 'Title' })).toHaveText('Rotate the keys'); // read, not a field
+  await expect(main.getByRole('heading', { level: 2, name: 'Rotate the keys' })).toBeVisible(); // read, not a field
   await expect(main.getByRole('textbox', { name: 'Title' })).toHaveCount(0);
   await main.getByRole('textbox', { name: 'Comment' }).fill('Which keys first?');
   await main.getByRole('button', { name: 'Comment', exact: true }).click();
@@ -381,8 +382,11 @@ for (const width of [390, 320])
     await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'New issue' }).tap();
     const dialog = page.getByRole('dialog', { name: 'New issue' });
     await expect(dialog.getByRole('textbox', { name: 'Title' })).toBeFocused();
-    const chips = dialog.getByRole('toolbar', { name: 'Properties and formatting' });
-    await expect(chips.getByRole('button', { name: 'Board: Engineering' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Board: Engineering' })).toBeVisible();
+    // the chips scroll sideways in their row, over the formatting keys
+    const dock = dialog.getByRole('group', { name: 'Properties and formatting' });
+    await expect(dock.getByRole('group', { name: 'Properties', exact: true }).getByRole('button').first()).toBeVisible();
+    await expect(dock.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
     // the tab bar steps aside while typing
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
     const box = await dialog.boundingBox();
@@ -436,10 +440,7 @@ test('a new issue takes an image from its keyboard bar @one-theme', async ({ pag
   const dialog = page.getByRole('dialog', { name: 'New issue' });
   await dialog.getByRole('textbox', { name: 'Title' }).fill('The login page on an iPad');
   const chooser = page.waitForEvent('filechooser');
-  await dialog
-    .getByRole('toolbar', { name: 'Properties and formatting' })
-    .getByRole('button', { name: 'Attach an image or a PDF' })
-    .click();
+  await dialog.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Attach an image or a PDF' }).click();
   await (await chooser).setFiles(PIXEL);
   await expect(dialog.getByRole('textbox', { name: 'Description' })).toHaveValue(ATTACHED);
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
@@ -578,12 +579,12 @@ for (const width of [390, 320])
     const box = composer.getByRole('textbox', { name: 'Comment' });
     await box.tap();
     await keyboard(page, 300);
-    // opened: its foot and Comment show, its bottom on the keyboard
-    await expect(composer.getByRole('button', { name: 'Comment', exact: true })).toBeVisible();
-    await expect(composer.getByRole('button', { name: 'Attach an image or a PDF' })).toBeVisible();
+    // opened: the formatting keys show under it, its bottom on the keyboard
+    const keys = composer.getByRole('toolbar', { name: 'Formatting' });
+    await expect(keys.getByRole('button', { name: 'Attach an image or a PDF' })).toBeVisible();
     await expect
       .poll(async () => Math.round(((await composer.boundingBox())?.y ?? 0) + ((await composer.boundingBox())?.height ?? 0)))
-      .toBe(700 - 300 - 6);
+      .toBe(700 - 300);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await box.fill('Checked on an iPhone: fine.');
     await composer.getByRole('button', { name: 'Comment', exact: true }).tap();
@@ -592,8 +593,8 @@ for (const width of [390, 320])
     ).toBeVisible();
     // the keyboard down and the box left: it shuts back to one line in the tab bar's place
     await keyboard(page, 0);
-    await page.getByRole('main').getByRole('heading', { level: 1 }).tap();
-    await expect(composer.getByRole('button', { name: 'Comment', exact: true })).toBeHidden();
+    await page.getByRole('main').getByRole('heading', { name: 'Activity' }).tap();
+    await expect(keys).toBeHidden();
     await expect.poll(async () => (await composer.boundingBox())?.height ?? 0).toBeLessThan(72);
     // leaving the issue brings the tab bar back
     await page.getByRole('button', { name: 'Back to Engineering' }).tap();

@@ -13,20 +13,23 @@ import {
   type IssuePreset,
 } from '../lib/docket';
 import { isUploading } from '../lib/editing';
-import { dayMonth } from '../lib/format';
+import { dayMonth, plural } from '../lib/format';
+import { useWide } from '../lib/useMedia';
 import {
-  BarButton,
   ChipMenu,
+  ComposeFoot,
   ConfirmDialog,
   Editor,
   FORMAT_KEYS,
-  FormSheet,
+  FormatBar,
+  FullSheet,
+  FullSheetDock,
   Icon,
-  Inline,
-  KeyboardToolbar,
   LabelDot,
   PriorityIcon,
   say,
+  ScrollRow,
+  SendButton,
   SheetChip,
   StatusMark,
   TitleField,
@@ -36,10 +39,12 @@ import {
 } from '../ds';
 import { actorMark, IssuePick, PropSheet, type PickKind } from '../screens/docket/picks';
 
-// A new issue as Linear's app writes one: a title, a description with its format keys, and the issue's properties as
-// chips riding above the keyboard, each opening its sheet. A chip shows once its property is set; More shows them all.
+// A new issue as Linear's app writes one: the whole screen on a phone (a dialog on a desktop), × · its board · ↑ at
+// the top, a title and a description, and at the foot one sideways row of the issue's properties as chips, each
+// opening its sheet, over the formatting keys; on a phone they ride the keyboard. An unset property's chip is faint.
 
 const NEW_BOARD = '\u0000new';
+const ATTACH = { value: 'attach', label: 'Attach an image or a PDF', icon: 'photo' } as const;
 
 const firstOpen = (d: DocketBoard) =>
   (d.statuses.find((s) => s.role === 'backlog') ?? d.statuses.find((s) => !isClosedType(s.type)))?.id ?? '';
@@ -133,6 +138,7 @@ export function NewIssue({
 
 function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePreset; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
+  const wide = useWide();
   const boards = (useDocketBoards().data?.boards ?? []).filter((b) => b.role !== 'viewer');
   const [boardKey, setBoardKey] = useState(preset.board ?? '');
   const key = boardKey || boards[0]?.key || '';
@@ -146,11 +152,11 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
   const [draft, setDraft] = useState<Draft>(() => startDraft(d, preset));
   const [linear, setLinear] = useState(true);
   const [more, setMore] = useState(false);
-  const [every, setEvery] = useState(false);
   const [kind, setKind] = useState<PickKind | 'parent' | null>(null);
   const [busy, setBusy] = useState(false);
   const [discard, setDiscard] = useState(false);
   const editor = useRef<EditorHandle>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   // the board it opened on takes the preset; another board has its own statuses, people and issues, so it starts over
   const [shown, setShown] = useState('');
   if (d && d.board.key !== shown) {
@@ -215,13 +221,11 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
     if (more) {
       setTitle('');
       setBody('');
+      titleRef.current?.focus();
     } else onOpenChange(false);
   };
   const status = d?.statuses.find((s) => s.id === draft.status);
   const set = {
-    status: !!d && draft.status !== (preset.status ?? firstOpen(d)),
-    assignee: draft.assignee !== null && !handed,
-    priority: draft.priority !== 0,
     estimate: draft.estimate !== null,
     labels: draft.labels.length > 0,
     project: !!draft.project,
@@ -230,23 +234,35 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
   };
   const parent = d?.issues.find((c) => c.id === draft.parent);
   const assigneeName = d?.assignable.find((a) => actorKey(a.assignee) === actorKey(draft.assignee))?.name ?? '';
+  const canCreate = !!title.trim() && !switching && !isUploading(body);
 
   return (
     <>
-      <FormSheet
+      <FullSheet
         open={open}
-        onOpenChange={(o) => {
-          if (o) onOpenChange(true);
-          else close();
-        }}
-        title="New issue"
-        submit="Create"
-        canSubmit={!!title.trim() && !switching && !isUploading(body)}
-        busy={busy}
-        onSubmit={() => void submit()}
-        onCancel={close}
+        onClose={close}
+        label="New issue"
+        center={
+          boards.length > 0 && (
+            <ChipMenu
+              label="Board"
+              icon="board"
+              value={key}
+              options={[...boards.map((b) => ({ value: b.key, label: b.name })), { value: NEW_BOARD, label: 'New board…' }]}
+              onChange={(v) => {
+                if (v !== NEW_BOARD) setBoardKey(v);
+                else {
+                  onOpenChange(false);
+                  void navigate('/docket?new=board');
+                }
+              }}
+            />
+          )
+        }
+        action={<SendButton label="Create" disabled={!canCreate} busy={busy} onClick={submit} />}
       >
         <TitleField
+          ref={titleRef}
           aria-label="Title"
           placeholder="Issue title"
           enterKeyHint="next"
@@ -269,7 +285,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
             value={body}
             onChange={setBody}
             label="Description"
-            placeholder="Add a description…"
+            placeholder="Description…"
             size="sheet"
             bare
             plain
@@ -278,30 +294,10 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
             onSubmit={() => void submit()}
           />
         )}
-        <KeyboardToolbar aria-label="Properties and formatting" always>
-          {/* one line of chips and keys, the bar scrolling sideways, as Linear's does */}
-          <Inline gap="sm">
-            {boards.length > 0 && (
-              <ChipMenu
-                label="Board"
-                icon="board"
-                value={key}
-                options={[...boards.map((b) => ({ value: b.key, label: b.name })), { value: NEW_BOARD, label: 'New board…' }]}
-                onChange={(v) => {
-                  if (v !== NEW_BOARD) setBoardKey(v);
-                  else {
-                    onOpenChange(false);
-                    void navigate('/docket?new=board');
-                  }
-                }}
-              />
-            )}
-            {agent && (
-              <ToggleChip icon="bot" on={handed} onChange={handTo}>
-                {`Hand to ${agentName}`}
-              </ToggleChip>
-            )}
-            {d && (every || set.status) && (
+        <FullSheetDock label="Properties and formatting">
+          {/* every property as a chip, an unset one faint; the row scrolls sideways on a phone */}
+          <ScrollRow label="Properties" wrap={wide}>
+            {d && (
               <SheetChip
                 icon={<StatusMark status={status} decorative />}
                 onPress={() => {
@@ -311,9 +307,10 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
                 {status?.name ?? 'Status'}
               </SheetChip>
             )}
-            {d && (every || set.assignee) && (
+            {d && (
               <SheetChip
-                icon={draft.assignee ? actorMark(draft.assignee, assigneeName) : <Icon name="person" />}
+                empty={!draft.assignee}
+                icon={draft.assignee ? actorMark(draft.assignee, assigneeName, true) : <Icon name="person" />}
                 onPress={() => {
                   setKind('assignee');
                 }}
@@ -321,18 +318,24 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
                 {assigneeName || 'Assignee'}
               </SheetChip>
             )}
-            {(every || set.priority) && (
-              <SheetChip
-                icon={<PriorityIcon priority={draft.priority} label={PRIORITY_LABEL[draft.priority]} decorative />}
-                onPress={() => {
-                  setKind('priority');
-                }}
-              >
-                {draft.priority ? PRIORITY_LABEL[draft.priority] : 'Priority'}
-              </SheetChip>
+            {agent && (
+              <ToggleChip icon="bot" on={handed} onChange={handTo}>
+                {`Hand to ${agentName}`}
+              </ToggleChip>
             )}
-            {d && d.scale.length > 0 && (every || set.estimate) && (
+            <SheetChip
+              label={`Priority: ${PRIORITY_LABEL[draft.priority]}`}
+              icon={<PriorityIcon priority={draft.priority} label={PRIORITY_LABEL[draft.priority]} decorative />}
+              onPress={() => {
+                setKind('priority');
+              }}
+            >
+              {PRIORITY_LABEL[draft.priority]}
+            </SheetChip>
+            {d && d.scale.length > 0 && (
               <SheetChip
+                label={draft.estimate === null ? undefined : `Estimate: ${estimateLabel(d, draft.estimate)}`}
+                empty={!set.estimate}
                 icon={<Icon name="hash" />}
                 onPress={() => {
                   setKind('estimate');
@@ -341,8 +344,10 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
                 {draft.estimate === null ? 'Estimate' : estimateLabel(d, draft.estimate)}
               </SheetChip>
             )}
-            {d && (every || set.labels) && (
+            {d && (
               <SheetChip
+                label={set.labels ? `Labels: ${draft.labels.join(', ')}` : undefined}
+                empty={!set.labels}
                 icon={
                   draft.labels[0] ? (
                     <LabelDot color={d.labels.find((l) => l.name === draft.labels[0])?.color || 'currentColor'} />
@@ -354,11 +359,16 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
                   setKind('labels');
                 }}
               >
-                {draft.labels.length ? draft.labels.join(', ') : 'Labels'}
+                {draft.labels.length === 1
+                  ? (draft.labels[0] ?? '')
+                  : draft.labels.length
+                    ? plural(draft.labels.length, 'label')
+                    : 'Labels'}
               </SheetChip>
             )}
-            {d && ((every && d.projects.length > 0) || set.project) && (
+            {d && (d.projects.length > 0 || set.project) && (
               <SheetChip
+                empty={!set.project}
                 icon={<Icon name="folder" />}
                 onPress={() => {
                   setKind('project');
@@ -367,44 +377,50 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
                 {d.projects.find((p) => p.id === draft.project)?.name ?? 'Project'}
               </SheetChip>
             )}
-            {(every || set.due) && (
+            <SheetChip
+              label={draft.due ? `Due: ${dayMonth(draft.due)}` : undefined}
+              empty={!set.due}
+              icon={<Icon name="calendar" />}
+              onPress={() => {
+                setKind('due');
+              }}
+            >
+              {draft.due ? dayMonth(draft.due) : 'Due date'}
+            </SheetChip>
+            {d && (
               <SheetChip
-                icon={<Icon name="calendar" />}
-                onPress={() => {
-                  setKind('due');
-                }}
-              >
-                {draft.due ? dayMonth(draft.due) : 'Due date'}
-              </SheetChip>
-            )}
-            {d && (every || set.parent) && (
-              <SheetChip
+                label={parent ? `Parent issue: ${parent.identifier}` : undefined}
+                empty={!set.parent}
                 icon={<Icon name="library" />}
                 onPress={() => {
                   setKind('parent');
                 }}
               >
-                {parent ? `Under ${parent.identifier}` : 'Parent'}
+                {parent ? `Under ${parent.identifier}` : 'Parent issue'}
               </SheetChip>
             )}
-            {d && every && linearOn(d) && (
+            {d && linearOn(d) && (
               <ToggleChip icon="link" on={linear} onChange={setLinear}>
                 Also in Linear
               </ToggleChip>
             )}
-            <ToggleChip icon="more" on={every} onChange={setEvery}>
-              More
-            </ToggleChip>
-            <ToggleChip icon="plus" on={more} onChange={setMore}>
-              Create more
-            </ToggleChip>
-            {d && <BarButton icon="photo" label="Attach an image or a PDF" onClick={() => editor.current?.attach()} />}
-            {FORMAT_KEYS.map((f) => (
-              <BarButton key={f.value} icon={f.icon} label={f.label} onClick={() => editor.current?.format(f.value)} />
-            ))}
-          </Inline>
-        </KeyboardToolbar>
-      </FormSheet>
+            {/* a desktop has its switch at the foot */}
+            {!wide && (
+              <ToggleChip icon="plus" on={more} onChange={setMore}>
+                Create more
+              </ToggleChip>
+            )}
+          </ScrollRow>
+          <FormatBar
+            keys={d ? [...FORMAT_KEYS, ATTACH] : FORMAT_KEYS}
+            onPress={(k) => {
+              if (k === 'attach') editor.current?.attach();
+              else editor.current?.format(k);
+            }}
+          />
+          {wide && <ComposeFoot option="Create more" on={more} onChange={setMore} keys={['⌘', '↵', 'to create']} />}
+        </FullSheetDock>
+      </FullSheet>
       {d && card && (
         <>
           <PropSheet
