@@ -11,6 +11,7 @@ export interface Feeds {
   npm: string; // registry base
   github: string; // api base
   node: string; // nodejs.org/dist base
+  pypi: string; // PyPI's JSON API base
   fetch: Fetch;
 }
 
@@ -18,6 +19,7 @@ export const FEEDS: Feeds = {
   npm: 'https://registry.npmjs.org',
   github: 'https://api.github.com',
   node: 'https://nodejs.org/dist',
+  pypi: 'https://pypi.org/pypi',
   fetch: (url, init) => fetch(url, init),
 };
 
@@ -86,6 +88,19 @@ export async function npmVersions(feeds: Feeds, name: string): Promise<Published
   return Object.entries(meta.time)
     .filter(([v]) => /^\d+\.\d+\.\d+/.test(v))
     .map(([v, at]) => ({ version: v, at: Date.parse(at), tag: v }));
+}
+
+const PypiProject = z.object({
+  releases: z.record(z.string(), z.array(z.object({ upload_time_iso_8601: z.string(), yanked: z.boolean() }))),
+});
+
+// Every plain x.y.z version of a PyPI project with when its first file was uploaded; yanked ones left out.
+export async function pypiVersions(feeds: Feeds, name: string): Promise<Published[]> {
+  const meta = PypiProject.parse(await getJson(feeds, `${feeds.pypi}/${name}/json`));
+  return Object.entries(meta.releases).flatMap(([v, files]) => {
+    const times = files.filter((f) => !f.yanked).map((f) => Date.parse(f.upload_time_iso_8601));
+    return /^\d+\.\d+\.\d+$/.test(v) && times.length ? [{ version: v, at: Math.min(...times), tag: v }] : [];
+  });
 }
 
 const Releases = z.array(

@@ -84,7 +84,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
       if (!owners(req) && !companionOf(ctx, header(req, BRIDGE_KEY_HEADER)))
         return reply.code(403).send({ error: 'only the hub, the gate and its companions call this' });
     });
-    serveJobs(jobs, [a.agentQueue, a.docketQueue], DEFS);
+    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue], DEFS);
     done();
   });
   serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue });
@@ -96,7 +96,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
 // records. A companion never has their key.
 function ownerRoutes(app: FastifyInstance, a: Agent): void {
   const { ctx, signIns } = a;
-  serve(app, accounts.page, () => page.page(ctx, signIns));
+  serve(app, accounts.page, () => page.page(ctx, signIns, a.indexQueue));
   serve(app, accounts.act, async (input) => ({ message: await page.act(ctx, signIns, input).catch(bad) }));
   serve(app, accounts.state, async (input) => {
     if (Object.hasOwn(signin.FLOWS, input.p)) return signin.flowOf(ctx, signIns, input.p);

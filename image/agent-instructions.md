@@ -86,6 +86,11 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
   `~/logs/code-mode.log`).
 <!-- /code-mode -->
 
+<!-- code-index -->
+### Code index
+- In a repo, find code with `repowise` before Grep, Glob or reading files to look: `search_codebase` for a name, path or concept; `get_context` with `include: ["callers"]` (or callees, references) for who calls or uses it; then Read only the lines it points to.
+<!-- /code-index -->
+
 ### Disk space (one disk for all your work: keep it lean)
 - For parallel work on a repository, use worktrees (`git worktree add /workspace/worktrees/<repo>/<name> <branch>` from
   the repository), never full copies or fresh clones: a copy brings its own `node_modules` and build caches (gigabytes

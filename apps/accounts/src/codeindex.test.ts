@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import * as codeindex from './codeindex.ts';
+import * as codemode from './codemode.ts';
+import * as page from './page.ts';
+import { SignIns } from './signin.ts';
+import { dig, testCtx, type TestCtx } from './testing.ts';
+
+function home(): TestCtx {
+  const ctx = testCtx();
+  mkdirSync(dirname(ctx.paths.codexConfig), { recursive: true });
+  return ctx;
+}
+
+function codex(ctx: TestCtx): unknown {
+  return Bun.TOML.parse(readFileSync(ctx.paths.codexConfig, 'utf8'));
+}
+
+// The server Claude Code was given, from its `claude mcp add-json repowise '<json>' -s user`.
+function claudeServer(ctx: TestCtx): unknown {
+  const added = ctx.sh.ran.find((c) => c.startsWith('claude mcp add-json repowise '));
+  return added ? JSON.parse(/'(.*)'/.exec(added)?.[1] ?? '') : undefined;
+}
+
+const OFFLINE = {
+  REPOWISE_TELEMETRY_DISABLED: '1',
+  DO_NOT_TRACK: '1',
+  REPOWISE_OFFLINE: '1',
+  REPOWISE_SKIP_EDITOR_SETUP: '1',
+};
+
+describe('the code index switch', () => {
+  test('is on by default, and every agent gets the server at start', async () => {
+    const ctx = home();
+    writeFileSync(ctx.paths.codexConfig, 'model = "gpt"\n');
+    expect(codeindex.on(ctx)).toBe(true);
+    await codeindex.follow(ctx);
+    const args = ['mcp', '--tools', 'search_codebase,get_context,get_symbol'];
+    expect(claudeServer(ctx)).toEqual({ type: 'stdio', command: codeindex.REPOWISE, args, env: OFFLINE });
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toEqual({
+      command: codeindex.REPOWISE,
+      args,
+      env: OFFLINE,
+      startup_timeout_sec: 30,
+    });
+    expect(dig(codex(ctx), 'model')).toBe('gpt');
+  });
+
+  test("the page's switch turns it off: both servers go, the notes are rewritten, other settings stay", async () => {
+    const ctx = home();
+    await codemode.turn(ctx, true);
+    await codeindex.follow(ctx);
+    ctx.sh.ran = [];
+    expect(await page.act(ctx, new SignIns(ctx), { action: 'code-index', on: false })).toBe('');
+    expect(codeindex.on(ctx)).toBe(false);
+    expect(codemode.on(ctx)).toBe(true);
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toBeUndefined();
+    expect(dig(codex(ctx), 'mcp_servers', 'code')).toBeDefined();
+    expect(ctx.sh.ran).toContain('claude mcp remove repowise -s user');
+    expect(claudeServer(ctx)).toBeUndefined();
+    expect(ctx.sh.ran.some((c) => c.startsWith('agent-config notes '))).toBe(true);
+    // and it stays off across restarts
+    await codeindex.follow(ctx);
+    expect(claudeServer(ctx)).toBeUndefined();
+  });
+
+  test('turning it on again registers it once, however often', async () => {
+    const ctx = home();
+    await codeindex.turn(ctx, false);
+    await codeindex.turn(ctx, true);
+    await codeindex.turn(ctx, true);
+    await codeindex.follow(ctx);
+    expect(readFileSync(ctx.paths.codexConfig, 'utf8').split('[mcp_servers.repowise]')).toHaveLength(2);
+    expect(codeindex.on(ctx)).toBe(true);
+  });
+
+  test('a table `codex mcp` left without our markers is replaced, not doubled', async () => {
+    const ctx = home();
+    writeFileSync(
+      ctx.paths.codexConfig,
+      '[mcp_servers.repowise]\ncommand = "old"\n\n[mcp_servers.linear]\nurl = "x"\n',
+    );
+    await codeindex.follow(ctx);
+    expect(dig(codex(ctx), 'mcp_servers', 'repowise', 'command')).toBe(codeindex.REPOWISE);
+    expect(dig(codex(ctx), 'mcp_servers', 'linear', 'url')).toBe('x');
+  });
+
+  test('Claude Code refusing the server is said', async () => {
+    const ctx = home();
+    ctx.sh.replies.set('claude mcp add-json', { code: 1, out: 'no' });
+    expect(await codeindex.turn(ctx, true)).toContain('Claude Code did not take the code index');
+  });
+
+  test('the page shows the switch with its line', async () => {
+    const ctx = home();
+    expect((await page.page(ctx, new SignIns(ctx))).codeIndex).toEqual({
+      on: true,
+      detail: 'Your T3 projects’ repositories get indexed in the background.',
+      notIndexed: [],
+    });
+    await codeindex.turn(ctx, false);
+    expect((await page.page(ctx, new SignIns(ctx))).codeIndex.on).toBe(false);
+  });
+});

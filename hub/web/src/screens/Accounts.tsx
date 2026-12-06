@@ -3,7 +3,7 @@ import { useParams } from 'react-router';
 import { useAccounts, useEnvValue, useNav } from '../api/queries';
 import type { AccountsPage } from '../api/types';
 import { agentName } from '../lib/hostAgent';
-import { plural } from '../lib/format';
+import { ago, plural } from '../lib/format';
 import {
   BarButton,
   BodyField,
@@ -24,6 +24,7 @@ import {
   Status,
   SwitchRow,
   TextField,
+  Wraps,
 } from '../ds';
 import { useAct, copyText } from './act';
 import {
@@ -128,6 +129,35 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
             checked={d.codeMode}
             onCheckedChange={(on) => void act({ action: 'code-mode', on })}
           />
+        </Group>
+      )}
+      {d.codeIndex && (
+        <Group footer="Chats ask an index of your T3 projects’ code where things are, instead of reading files to find out. It stays on this agent and never goes into a repository.">
+          <SwitchRow
+            icon={<GlyphTile icon="search" />}
+            title="Code index"
+            checked={d.codeIndex.on}
+            onCheckedChange={(on) => void act({ action: 'code-index', on })}
+          />
+          {/* the status and each repository not indexed get rows of their own so their lines wrap instead of being cut */}
+          {d.codeIndex.on && (
+            <Row
+              icon={d.codeIndex.updated ? <GlyphTile icon="check" tone="ok" /> : <GlyphTile icon="clock" />}
+              title={d.codeIndex.detail}
+              detail={d.codeIndex.updated ? `Updated ${ago(d.codeIndex.updated)}` : undefined}
+              wrap
+            />
+          )}
+          {d.codeIndex.on &&
+            d.codeIndex.notIndexed.map((s) => (
+              <Row
+                key={s.name}
+                icon={<GlyphTile icon="alert" tone="warn" />}
+                title={`Not indexed: ${s.name}`}
+                detail={<Wraps>{s.why}</Wraps>}
+                wrap
+              />
+            ))}
         </Group>
       )}
       {d.env && <EnvVars agent={agent} env={d.env} />}

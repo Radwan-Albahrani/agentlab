@@ -345,6 +345,13 @@ export class Upstream {
       env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
       browserUp: agent === 'admin',
       codeMode: false,
+      codeIndex: {
+        on: true,
+        detail: agent === 'admin' ? 'Indexing agentlab · 40%' : '2 projects indexed',
+        notIndexed:
+          agent === 'admin' ? [] : [{ name: 'django', why: 'Ran out of memory while indexing; tries again tonight' }],
+        ...(agent === 'admin' ? {} : { updated: Date.now() / 1000 - 240 }),
+      },
     };
   }
 

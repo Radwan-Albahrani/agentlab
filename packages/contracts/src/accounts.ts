@@ -98,6 +98,13 @@ export const Page = z.object({
   env: z.record(z.string(), Masked),
   browserUp: z.boolean(),
   codeMode: z.boolean(),
+  // detail: what the index is doing; notIndexed: the repositories whose build failed, and why
+  codeIndex: z.object({
+    on: z.boolean(),
+    detail: z.string(),
+    notIndexed: z.array(z.object({ name: z.string(), why: z.string() })),
+    updated: z.number().optional(), // epoch seconds of the newest index
+  }),
 });
 export type Page = z.infer<typeof Page>;
 
@@ -187,7 +194,7 @@ const Message = z.object({ message: z.string() }); // '' when it simply worked
 export const accounts = {
   page: call({ method: 'GET', path: '/api/page', input: z.object({}), output: Page }),
   // a button on the page: sign-ins (action start|send|key|stop|logout, p the flow), connectors (mcp-*), the pool
-  // (pool-*), the GitHub token, code mode; an unknown action or target is a 400
+  // (pool-*), the GitHub token, code mode, the code index; an unknown action or target is a 400
   act: call({
     method: 'POST',
     path: '/api/act',

@@ -9,7 +9,7 @@ import { loadJson, readText, REPO, writeJson } from './util.ts';
 
 export const IMAGES = ['bark', 'cloudflared', 'filebrowser', 'gowa', 'tinyauth', 'traefik', 'valkey'] as const;
 export type PinnedImage = (typeof IMAGES)[number];
-export const BUILDS = ['git', 'node', 'pctx', 'ttyd'] as const;
+export const BUILDS = ['git', 'node', 'pctx', 'repowise', 'ttyd', 'uv'] as const;
 export type BuildPin = (typeof BUILDS)[number];
 
 const Versions = z.object({
@@ -84,15 +84,20 @@ export function builds(cfg: Cluster): Record<BuildPin, string> {
   >;
 }
 
-// The agent image's build arguments for those (pctx is pinned with its archive's checksum: <version>@sha256:<hex>).
+// The agent image's build arguments for those (pctx and uv are pinned with their archive's checksum:
+// <version>@sha256:<hex>).
 export function buildArgs(b: Record<BuildPin, string>): Record<string, string> {
-  const [pctx = '', sum = ''] = b.pctx.split('@sha256:');
+  const [pctx = '', pctxSum = ''] = b.pctx.split('@sha256:');
+  const [uv = '', uvSum = ''] = b.uv.split('@sha256:');
   return {
     NODE_IMAGE: b.node,
     GIT_VERSION: b.git,
     TTYD_VERSION: b.ttyd,
     PCTX_VERSION: pctx,
-    PCTX_SHA256: sum,
+    PCTX_SHA256: pctxSum,
+    UV_VERSION: uv,
+    UV_SHA256: uvSum,
+    REPOWISE_VERSION: b.repowise,
   };
 }
 

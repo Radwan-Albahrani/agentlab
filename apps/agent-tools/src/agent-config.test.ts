@@ -138,6 +138,18 @@ test('the code-mode section follows the owner setting the Accounts app writes', 
   expect(text('.config/agent/environment.md')).not.toContain('code tool');
 });
 
+test('the code-index line is there unless the owner turned the code index off', () => {
+  const opts = instructions('top\n<!-- code-index -->\nAsk repowise\n<!-- /code-index -->\nend\n');
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nAsk repowise\nend\n');
+  put(SETTINGS, JSON.stringify({ code_index: false }));
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nend\n');
+  put(SETTINGS, JSON.stringify({ code_index: true, code_mode: false }));
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toContain('Ask repowise');
+});
+
 const OLD_BEGIN = '<!-- BEGIN agent-environment (managed by the container; edits here are overwritten) -->';
 const OLD_END = '<!-- END agent-environment -->';
 
