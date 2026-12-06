@@ -17,6 +17,9 @@ const dirs: string[] = [];
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
+afterEach(() => {
+  codeindex.forgetVersions();
+});
 
 function tmp(): string {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'code-index-')));
@@ -97,10 +100,12 @@ describe('indexing a repository', () => {
       writeFileSync(join(r, 'AGENTS.md'), 'repowise block');
       writeFileSync(join(r, '.mcp.json'), '{}');
     });
+    // the job itself never fails: the repository keeps why
     const failed = (runner: job.Runner, why: job.IndexData['why']) =>
-      job.runIndex(ctx, { repo, why }, undefined, never, runner).then(() => 'it passed', String);
-    expect(await failed(leak, 'first')).toBe(`UnrecoverableError: repowise wrote into ${repo}: .mcp.json, AGENTS.md`);
+      job.runIndex(ctx, { repo, why }, undefined, never, runner);
+    expect(await failed(leak, 'first')).toBe('failed: repowise wrote into the repository: .mcp.json, AGENTS.md');
     expect(job.indexed(ctx)[repo]?.ok).toBe(false);
+    expect(job.indexed(ctx)[repo]?.error).toBe('repowise wrote into the repository: .mcp.json, AGENTS.md');
     t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock + 1) }]);
     ctx.clock += job.DEBOUNCE_S + 60;
     expect(await job.due(ctx)).toEqual([]); // not again at the same state, even after a turn
@@ -144,24 +149,119 @@ describe('indexing a repository', () => {
   test('a build killed at its memory ceiling fails on its own, its line says so, and only the nightly run retries', async () => {
     const { ctx, repo } = setup();
     const big = join(dirname(repo), 'django');
+    const blog = join(dirname(repo), 'blog');
     git(repo, 'clone', '-q', repo, big);
-    const oom: job.Runner = async (...args) => ({ ...(await fake([])(...args)), code: 137, oom: true });
-    const outcome = await job.runIndex(ctx, { repo: big, why: 'first' }, undefined, never, oom).then(String, String);
-    expect(outcome).toStartWith('UnrecoverableError: repowise init');
-    expect(outcome).toEndWith('the nightly run tries again');
+    git(repo, 'clone', '-q', repo, blog);
+    t3(ctx, [
+      { id: 'p1', root: repo },
+      { id: 'p2', root: big },
+      { id: 'p3', root: blog },
+    ]);
+    const oom: job.Runner = async (...args) => ({ ...(await fake([])(...args)), code: 137, oom: true, out: 'killed' });
+    const outcome = await job.runIndex(ctx, { repo: big, why: 'first' }, undefined, never, oom);
+    expect(outcome).toBe('repowise init killed; the nightly run tries again');
+    expect(job.indexed(ctx)[big]?.oom).toBe(job.memoryCeilingMb());
     await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, fake([]));
     const shown = await job.status(ctx, undefined);
     expect([shown.detail, shown.updated]).toEqual(['shop indexed', ctx.now()]);
     expect(shown.notIndexed).toEqual([{ name: 'django', why: job.OUT_OF_MEMORY }]);
     ctx.clock += 60;
-    await job.runIndex(ctx, { repo: setup().repo, why: 'first' }, undefined, never, fake([]));
+    await job.runIndex(ctx, { repo: blog, why: 'first' }, undefined, never, fake([]));
     const two = await job.status(ctx, undefined);
     expect([two.detail, two.updated]).toEqual(['2 projects indexed', ctx.now()]);
-    t3(ctx, [{ id: 'p1', root: big, ended: iso(ctx.clock + 1) }]);
+    t3(ctx, [{ id: 'p2', root: big, ended: iso(ctx.clock + 1) }]);
     ctx.clock += job.DEBOUNCE_S + 60;
     writeFileSync(join(big, 'app.ts'), 'export const a = 9;\n');
     expect(await job.due(ctx)).toEqual([]); // not after a turn, even changed
     expect(await job.due(ctx, true)).toEqual([{ repo: big, why: 'nightly' }]);
+  });
+
+  test('one that ran out of memory under a lower ceiling (or before the ceiling was kept) is tried again at once', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo }]);
+    const ver = await codeindex.version(ctx);
+    const write = (entry: object) => {
+      mkdirSync(dirname(ctx.paths.codeIndex), { recursive: true });
+      writeFileSync(ctx.paths.codeIndex, JSON.stringify({ [repo]: { fingerprint: 'x', at: ctx.clock, ...entry } }));
+    };
+    write({ ok: false, oom: true, version: ver }); // as written before: the 2560 MB ceiling of then
+    expect(job.indexed(ctx)[repo]?.oom).toBe(2560);
+    write({ ok: false, oom: job.memoryCeilingMb() - 1, version: ver });
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'first' }]);
+    write({ ok: false, oom: job.memoryCeilingMb(), version: ver });
+    expect(await job.due(ctx)).toEqual([]);
+  });
+
+  test('a failed repository is tried again at once under a new repowise, and anything unexpected is kept, never thrown', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo }]);
+    const broken: job.Runner = () => Promise.reject(new Error('disk full'));
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, broken)).toBe('failed: disk full');
+    expect(job.indexed(ctx)[repo]?.error).toBe('disk full');
+    expect(await job.due(ctx)).toEqual([]); // the same repowise, the same state: not again
+    expect((await job.status(ctx, undefined)).notIndexed).toEqual([
+      { name: 'shop', why: 'disk full; tries again once it changes' },
+    ]);
+    writeFileSync(ctx.env.repowise, '#!/bin/sh\necho "repowise, version 0.63.0"\n', { mode: 0o755 });
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'first' }]);
+  });
+
+  test('a program that does not start pauses every build, with one line, until the setup changes', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo }]);
+    const missing = job.spawnRunner(['/nowhere/agent-throttle-run', 'repowise'], () => ({
+      limitMs: 10_000,
+      memoryMb: 2560,
+    }));
+    const ran = await missing(['init'], repo, () => undefined, never);
+    expect(ran.code).toBe(job.EXIT_MISSING);
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, missing)).toStartWith('paused: ');
+    expect(job.indexed(ctx)[repo]).toBeUndefined(); // no repository's fault
+    expect(await job.due(ctx, true)).toEqual([]);
+    const shown = await job.status(ctx, undefined);
+    expect([shown.detail, shown.notIndexed]).toEqual(['Indexing is paused', []]);
+    expect(shown.paused).toContain('agentctl doctor');
+    const health = await job.health(ctx, undefined);
+    expect(health.attention?.title).toBe('Code index paused');
+    expect(health.paused).not.toBeNull();
+    // a new repowise lifts it
+    writeFileSync(ctx.env.repowise, '#!/bin/sh\necho "repowise, version 0.63.0"\n', { mode: 0o755 });
+    expect(await job.paused(ctx)).toBe('');
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'first' }]);
+  });
+
+  test("the agent's summary has counts and one thing to act on, never a project's name", async () => {
+    const { ctx, repo } = setup();
+    const big = join(dirname(repo), 'secret-project');
+    git(repo, 'clone', '-q', repo, big);
+    t3(ctx, [
+      { id: 'p1', root: repo },
+      { id: 'p2', root: big },
+    ]);
+    const quiet = await job.health(ctx, undefined);
+    expect(quiet).toEqual({
+      on: true,
+      version: '0.62.0',
+      projects: 2,
+      indexed: 0,
+      building: 0,
+      queued: 0,
+      notIndexed: 0,
+      paused: null,
+      attention: null,
+    });
+    await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, fake([]));
+    const oom: job.Runner = async (...args) => ({ ...(await fake([])(...args)), code: 137, oom: true });
+    await job.runIndex(ctx, { repo: big, why: 'first' }, undefined, never, oom);
+    const health = await job.health(ctx, undefined);
+    expect([health.indexed, health.notIndexed]).toEqual([1, 1]);
+    expect(health.attention).toEqual({
+      title: "Code index: 1 project couldn't be indexed",
+      detail: 'Open Sign-ins to see which and why.',
+    });
+    expect(JSON.stringify(health)).not.toContain('secret-project');
+    await codeindex.turn({ ...testCtx(), paths: ctx.paths }, false);
+    expect((await job.health(ctx, undefined)).attention).toBeNull();
   });
 
   test('the memory watch kills a build over its ceiling and nothing else', async () => {
@@ -179,18 +279,20 @@ describe('indexing a repository', () => {
     expect(ran.out).toContain('killed over its 150 MB memory ceiling');
   });
 
-  test("the ceiling is 2.5 GB, or 40% of the agent's own memory limit when that is lower", () => {
+  test("the ceiling is 6 GB, or 40% of the agent's own memory limit when that is lower", () => {
     const cgroup = tmp();
-    expect(job.memoryCeilingMb(join(cgroup, 'none'))).toBe(2560);
+    expect(job.memoryCeilingMb(join(cgroup, 'none'))).toBe(6144);
     writeFileSync(join(cgroup, 'memory.max'), 'max\n');
-    expect(job.memoryCeilingMb(cgroup)).toBe(2560);
+    expect(job.memoryCeilingMb(cgroup)).toBe(6144);
     writeFileSync(join(cgroup, 'memory.max'), `${4 * 2 ** 30}\n`);
     expect(job.memoryCeilingMb(cgroup)).toBe(1638);
+    writeFileSync(join(cgroup, 'memory.max'), `${12 * 2 ** 30}\n`);
+    expect(job.memoryCeilingMb(cgroup)).toBe(4915);
     writeFileSync(join(cgroup, 'memory.max'), `${24 * 2 ** 30}\n`);
-    expect(job.memoryCeilingMb(cgroup)).toBe(2560);
+    expect(job.memoryCeilingMb(cgroup)).toBe(6144);
   });
 
-  test('an index still running at the time limit is stopped, and the job fails saying so', async () => {
+  test('an index still running at the time limit is stopped, and its line says so', async () => {
     const { repo } = setup();
     const slow = job.spawnRunner(['bash', '-c', 'sleep 30', 'repowise'], () => ({ limitMs: 200, memoryMb: 2560 }));
     const started = Date.now();
@@ -327,6 +429,44 @@ describe.skipIf(!socket)('the code index queue', () => {
     await job.scheduleNightly(queue);
     const schedulers = await queue.getJobSchedulers();
     expect(schedulers.map((s) => s.pattern)).toEqual([job.NIGHTLY]);
+  });
+
+  test('at start the queue is cleared: old failed jobs go, and a repository held by an old job is queued again', async () => {
+    // a job of before: failed and kept
+    await queue.add(codeIndex.name, { repo: '/workspace/blog', why: 'first' });
+    const worker = workerOf(
+      CODE_INDEX,
+      [
+        handle(codeIndex, () => {
+          throw new Error('Executable not found in $PATH');
+        }),
+      ],
+      connection(socket),
+    );
+    try {
+      await until(
+        () => queue.getFailedCount(),
+        (n) => n === 1,
+      );
+    } finally {
+      await worker.close();
+    }
+    await job.enqueue(queue, [{ repo: '/workspace/shop', why: 'first' }]);
+    await job.clearIndexQueue(queue);
+    expect(await queue.getJobCounts('failed', 'waiting', 'delayed', 'active')).toEqual({
+      failed: 0,
+      waiting: 0,
+      delayed: 0,
+      active: 0,
+    });
+    await job.enqueue(queue, [{ repo: '/workspace/shop', why: 'first' }]);
+    expect((await queue.getJobs(['waiting'])).map((j) => codeIndex.schema.parse(j.data).repo)).toEqual([
+      '/workspace/shop',
+    ]);
+  });
+
+  test('a job that fails anyway is not kept, and is not tried again', () => {
+    expect(codeIndex.options).toMatchObject({ attempts: 1, removeOnFail: true });
   });
 
   test("the switch's line names the repository being indexed and its progress", async () => {

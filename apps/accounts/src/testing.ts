@@ -65,8 +65,9 @@ export interface TestCtx extends Ctx {
 
 export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   const home = mkdtempSync(join(tmpdir(), 'agent-home-'));
-  const repowise = join(home, 'repowise'); // installed, as in the image; a test of a missing one names another path
-  writeFileSync(repowise, '');
+  // installed and starting, as in the image; a test of a missing one names another path
+  const repowise = join(home, 'repowise');
+  writeFileSync(repowise, '#!/bin/sh\necho "repowise, version 0.62.0"\n', { mode: 0o755 });
   const base = {
     ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_REPOWISE: repowise }),
     ...env,

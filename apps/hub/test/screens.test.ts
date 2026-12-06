@@ -608,6 +608,25 @@ describe('needs', () => {
     t.up.hostRun = null;
   });
 
+  test("an agent's code index is one calm item for its owner, opening Sign-ins, and never a failed job", async () => {
+    const titles = async (email: string): Promise<Json[]> =>
+      ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) =>
+        /code index|for code search/i.test(String(n['title'])),
+      );
+    const admin = await titles('admin@example.com');
+    expect(admin.map((n) => [n['title'], n['tone'], n['count'], n['to']])).toEqual([
+      ['admin: Code index paused', 'warn', 0, '/agents/admin/accounts'],
+    ]);
+    expect(String(admin[0]?.['detail'])).toContain('agentctl doctor');
+    const sara = await titles('sara@example.com');
+    // one per agent of hers, never admin's
+    expect(sara.map((n) => String(n['title'])).toSorted((a, b) => a.localeCompare(b))).toEqual([
+      "lab: Code index: 1 project couldn't be indexed",
+      "sara: Code index: 1 project couldn't be indexed",
+    ]);
+    expect(sara[0]?.['detail']).toBe('Open Sign-ins to see which and why.');
+  });
+
   test('one needs-you number is the sum of the counted items', async () => {
     const needs = ((await overview(local())) as { needs: Json[] }).needs;
     const asking = needs.find((n) => n['title'] === 'admin: 1 chat asking you');

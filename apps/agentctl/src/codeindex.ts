@@ -1,0 +1,268 @@
+// repowise, the program behind the code index every coding agent's chats ask over MCP, in each place a coding agent
+// runs: the agent image, each agent's container (which runs that image) and the host agent (its own install,
+// hostagent.ts). versions.json pins one version for all of them (pins.ts), so a place that runs another version, or
+// none, is a failure to fix, never a silent warning. Each place's Accounts app reports its projects' indexes (counts
+// only, `Summary.codeIndex`): `agentctl update` shows them as one line and `agentctl doctor` as a check per place.
+// Companions run no coding agent (their work runs in their agent's chats), so they have no code index.
+import { hubUrls } from '@agentlab/cluster';
+import { CodeIndexHealth, KEY_HEADER } from '@agentlab/contracts/accounts';
+import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type AgentCfg, type Cluster } from './config.ts';
+import * as deploy from './deploy.ts';
+import type { Checks } from './health.ts';
+import * as hostagent from './hostagent.ts';
+import * as images from './images.ts';
+import type { NextStep, Tone } from './look.ts';
+import * as pins from './pins.ts';
+import * as render from './render.ts';
+import { clock, isObject, isRoot, readText, run, type Sleep, TimeoutExpired } from './util.ts';
+
+export type Verdict = 'ok' | 'off' | 'warn' | 'bad';
+
+export interface Place {
+  id: string; // its doctor check
+  name: string; // "agent image", "sara", "host agent"
+  version: string | null; // what `repowise --version` printed there; null when it is missing or does not run
+  runs: boolean; // that output names the pin
+  index: CodeIndexHealth | null; // its Accounts app's report; null for the image or when there is none
+  verdict: Verdict;
+  problem: string; // what is wrong; '' when ok or off
+  fix: string; // the command (or link) that fixes it
+}
+
+// What was found in one place, before it is judged.
+export interface Seen {
+  id: string;
+  name: string;
+  version: string | null;
+  projects: boolean; // it has projects to index (not the image)
+  index?: CodeIndexHealth | null | undefined; // undefined: its Accounts app did not answer; null: one from before the report
+  down?: string; // why nothing could be asked there
+  lag?: string; // why its repowise may be another version (it runs an older image)
+  fixBinary: string; // what puts the pinned repowise there
+}
+
+export const RETRY_S = 10;
+const SUMMARY_PATH = '/api/summary';
+
+function quietly(cmd: string[], input?: string): [number, string] {
+  try {
+    return run(cmd, { check: false, timeout: 90, ...(input === undefined ? {} : { input }) });
+  } catch (error) {
+    if (error instanceof TimeoutExpired) return [124, 'timed out'];
+    throw error;
+  }
+}
+
+function version(cmd: string[]): string | null {
+  const [rc, out] = quietly(cmd);
+  return rc ? null : out.trim();
+}
+
+// The Accounts app's summary as JSON; null when it did not answer. The key goes in on stdin, never on a command line.
+function summary(cmd: string[], key: string): unknown {
+  if (!key) return null;
+  const [rc, out] = quietly([...cmd, '-fsS', '--max-time', '45', '-H', '@-'], `${KEY_HEADER}: ${key}\n`);
+  if (rc) return null;
+  try {
+    return JSON.parse(out) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+// How agentctl reaches each place; tests replace these.
+export const probe = {
+  image: (image: string): string | null => images.repowiseVersion(image),
+  container: (id: string): string | null => version(['docker', 'exec', '-u', 'agent', id, 'repowise', '--version']),
+  host: (bin: string): string | null => hostagent.host.repowiseVersion(bin),
+  // inside the agent's container, where its Accounts app listens on every address
+  containerSummary: (id: string, key: string): unknown =>
+    summary(
+      ['docker', 'exec', '-i', '-u', 'agent', id, 'curl', `http://127.0.0.1:${render.PORTS.accounts}${SUMMARY_PATH}`],
+      key,
+    ),
+  // the host agent's Accounts app listens on the host's side of the edge network, which the firewall opens to that
+  // network only: asked from the hub's container, as the hub asks it
+  hostSummary: (cfg: Cluster, key: string): unknown => {
+    const hub = deploy.containers(cfg, 'agentlab-core', 'hub')[0];
+    if (!hub || !key) return null;
+    const url = `http://${HOST_AGENT_ADDRESS}:${render.PORTS.accounts}${SUMMARY_PATH}`;
+    const script =
+      `const key = (await Bun.stdin.text()).trim();` +
+      `const r = await fetch(${JSON.stringify(url)}, { headers: { ${JSON.stringify(KEY_HEADER)}: key }, signal: AbortSignal.timeout(45000) });` +
+      `if (!r.ok) process.exit(1); process.stdout.write(await r.text());`;
+    const [rc, out] = quietly(['docker', 'exec', '-i', hub, 'bun', '-e', script], key);
+    if (rc) return null;
+    try {
+      return JSON.parse(out) as unknown;
+    } catch {
+      return null;
+    }
+  },
+  key: (cfg: Cluster, id: string): string =>
+    (readText(`${cfg.data}/${render.ACCOUNTS_KEYS_DIR}/${id}.key`) ?? '').trim(),
+};
+
+// The code index in a summary: undefined when there is no summary, null when it is from before the report.
+export function indexOf(got: unknown): CodeIndexHealth | null | undefined {
+  if (!isObject(got)) return undefined;
+  const parsed = CodeIndexHealth.safeParse(got['codeIndex']);
+  return parsed.success ? parsed.data : null;
+}
+
+// Its Accounts app may still be starting right after a deploy: ask again a few times.
+async function ask(once: () => unknown, tries: number, sleep: Sleep): Promise<CodeIndexHealth | null | undefined> {
+  for (let i = 1; ; i++) {
+    const got = indexOf(once());
+    if (got !== undefined || i >= tries) return got;
+    await sleep(RETRY_S);
+  }
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+export function judge(s: Seen, pin: string, hub: string): Place {
+  const runs = pins.names(s.version, pin);
+  const at = (verdict: Verdict, problem = '', fix = ''): Place => ({
+    id: s.id,
+    name: s.name,
+    version: s.version,
+    runs,
+    index: s.index ?? null,
+    verdict,
+    problem,
+    fix,
+  });
+  if (s.down) return at('warn', `not checked: ${s.down}`, 'agentctl apply');
+  const lag = s.lag ? ` (${s.lag})` : '';
+  if (s.version === null) return at('bad', `no working repowise ${pin}${lag}`, s.fixBinary);
+  if (!runs) return at('bad', `runs ${s.version.slice(0, 60)}, not repowise ${pin}${lag}`, s.fixBinary);
+  if (!s.projects) return at('ok');
+  if (s.index === undefined)
+    return at('warn', 'its Accounts app did not answer about its code index', 'agentctl doctor');
+  if (s.index === null) return at('warn', 'its Accounts app does not report its code index yet', 'agentctl update');
+  if (!s.index.on) return at('off');
+  if (s.index.paused) return at('bad', `its code index is paused: ${s.index.paused}`, s.fixBinary);
+  if (s.index.notIndexed) {
+    const why = s.index.attention ? `: ${s.index.attention.title}` : ' (its build failed or ran out of memory)';
+    return at('warn', `${plural(s.index.notIndexed, 'project')} not indexed${why}`, hub);
+  }
+  return at('ok');
+}
+
+function agentSeen(cfg: Cluster, a: AgentCfg, pin: string): Omit<Seen, 'index'> & { container: string } {
+  const container = deploy.containers(cfg, `agentlab-agent-${a.id}`, 'agent')[0] ?? '';
+  const base = { id: `code-index-${a.id}`, name: a.id, projects: true, container };
+  if (!container) return { ...base, version: null, down: 'its container is not running', fixBinary: '' };
+  if (a.image) {
+    return { ...base, version: probe.container(container), fixBinary: `put repowise ${pin} in its image ${a.image}` };
+  }
+  const older = deploy.imageLag(container).startsWith('runs an older ');
+  return {
+    ...base,
+    version: probe.container(container),
+    ...(older ? { lag: 'it runs an older agent image' } : {}),
+    // update recreates a container on the current image, --resume even mid-turn; the image itself is checked at build
+    fixBinary: older ? 'agentctl update --resume' : 'agentctl images build agent, then agentctl update --resume',
+  };
+}
+
+export interface SurveyOptions {
+  docker?: boolean; // false: Docker does not answer, so only the host agent
+  tries?: number; // asks of each Accounts app
+  sleep?: Sleep;
+}
+
+// Every place a coding agent runs, judged against the pin.
+export async function survey(cfg: Cluster, opts: SurveyOptions = {}): Promise<Place[]> {
+  const pin = pins.builds(cfg).repowise;
+  const hub = hubUrls(cfg).url;
+  const tries = opts.tries ?? 1;
+  const sleep = opts.sleep ?? clock.sleep;
+  const out: Place[] = [];
+  if (opts.docker !== false) {
+    if (images.needed(cfg).includes('agent')) {
+      const image = images.ref(cfg, 'agent');
+      const seen = { id: 'code-index-image', name: 'agent image', projects: false };
+      out.push(judge({ ...seen, version: probe.image(image), fixBinary: 'agentctl images build agent' }, pin, hub));
+    }
+    for (const a of cfg.agents) {
+      const { container, ...seen } = agentSeen(cfg, a, pin);
+      const key = probe.key(cfg, a.id);
+      const index = container ? await ask(() => probe.containerSummary(container, key), tries, sleep) : undefined;
+      out.push(judge({ ...seen, index }, pin, hub));
+    }
+  }
+  if (cfg.host_agent.enabled) {
+    const key = probe.key(cfg, HOST_AGENT_ID);
+    const seen: Seen = {
+      id: 'host-agent-code-index',
+      name: 'host agent',
+      projects: true,
+      version: probe.host(hostagent.repowiseLink(cfg)),
+      index: await ask(() => probe.hostSummary(cfg, key), tries, sleep),
+      fixBinary: 'agentctl host-agent setup', // it installs the pinned repowise again
+    };
+    out.push(judge(seen, pin, hub));
+  }
+  return out;
+}
+
+export interface Report {
+  tone: Tone;
+  result: string; // the update's line: "3/3 environments · 7 projects indexed, 1 building"
+  notes: string[]; // a line per place that isn't ok
+  next: NextStep[]; // what fixes each
+}
+
+export function report(places: Place[]): Report {
+  const good = places.filter((p) => p.runs && p.verdict !== 'bad').length;
+  const on = places.flatMap((p) => (p.index?.on ? [p.index] : []));
+  const sum = (f: (i: CodeIndexHealth) => number): number => on.reduce((n, i) => n + f(i), 0);
+  const [projects, indexed, building, notIndexed] = [
+    sum((i) => i.projects),
+    sum((i) => i.indexed),
+    sum((i) => i.building + i.queued),
+    sum((i) => i.notIndexed),
+  ];
+  const off = places.filter((p) => p.verdict === 'off').length;
+  const counts = [
+    projects ? `${plural(indexed, 'project')} indexed` : 'no projects yet',
+    ...(building ? [`${building} building`] : []),
+    ...(notIndexed ? [`${notIndexed} not indexed`] : []),
+    ...(off ? [`${off} off`] : []),
+  ];
+  const result = `${good}/${places.length} environments · ${counts.join(', ')}`;
+  const shown = places.filter((p) => p.verdict === 'bad' || p.verdict === 'warn');
+  const tone: Tone = shown.some((p) => p.verdict === 'bad') ? 'bad' : shown.length ? 'warn' : 'ok';
+  return {
+    tone,
+    result,
+    notes: shown.map((p) => `${p.name}: ${p.problem}`),
+    next: shown.map((p) => ({ what: `code index, ${p.name}: ${p.problem}`, run: p.fix })),
+  };
+}
+
+// doctor: a check per place, each with its fix.
+export async function checks(cfg: Cluster, c: Checks, docker: boolean): Promise<void> {
+  if (!isRoot()) {
+    c.sudo('code-index', "repowise and the code index in each agent's container and the host agent");
+    return;
+  }
+  const pin = pins.builds(cfg).repowise;
+  for (const p of await survey(cfg, { docker })) {
+    const i = p.index;
+    const counts = i?.on
+      ? ` · ${plural(i.indexed, 'project')} indexed of ${i.projects}${i.building + i.queued ? `, ${i.building + i.queued} building` : ''}`
+      : '';
+    const message =
+      p.verdict === 'ok'
+        ? `code index: ${p.name} runs repowise ${pin}${counts}`
+        : p.verdict === 'off'
+          ? `code index: ${p.name} runs repowise ${pin}; its code index is turned off`
+          : `code index: ${p.name}: ${p.problem}`;
+    c.add(p.id, p.verdict === 'ok' || p.verdict === 'off', message, p.fix, p.verdict === 'bad' ? 'error' : 'warning');
+  }
+}

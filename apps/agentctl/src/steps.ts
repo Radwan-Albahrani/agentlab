@@ -147,9 +147,18 @@ export class Steps {
 
   // A step that didn't run its own code (what another step already did), or a warning step; notes: amber lines under.
   mark(label: string, result: string, ok = true, notes: string[] = []): void {
+    this.marked(ok ? 'ok' : 'warn', label, result, notes);
+  }
+
+  // A check after the deploy that failed without undoing it (the code index): a failed line, its notes under it.
+  failedCheck(label: string, result: string, notes: string[] = []): void {
+    this.marked('bad', label, result, notes);
+  }
+
+  private marked(tone: look.Tone, label: string, result: string, notes: string[]): void {
     if (!this.on) return;
     this.held(() => {
-      this.sink.write(`${this.stepText(ok ? 'ok' : 'warn', label, result)}\n`);
+      this.sink.write(`${this.stepText(tone, label, result)}\n`);
       for (const n of notes) this.sink.write(this.warnText(n));
     });
   }

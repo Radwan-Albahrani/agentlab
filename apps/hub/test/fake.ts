@@ -27,6 +27,10 @@ import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs'
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 
+// a code index paused by a missing repowise, in the Accounts app's words
+const MISSING = 'Repowise is not installed at /usr/local/bin/repowise';
+const FIX = 'Run agentctl doctor on the host to see how to fix it; indexing starts again on its own.';
+
 export const AGENT_URL = 'http://agents/{id}';
 export const HOST_URL = 'http://host';
 export const DOCKET_URL = 'http://docket';
@@ -281,6 +285,21 @@ export class Upstream {
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
       toolsHeld: [],
+      // admin: repowise missing, so indexing is paused; lab: one project ran out of memory
+      codeIndex: {
+        on: true,
+        version: agent === 'admin' ? null : '0.62.0',
+        projects: 3,
+        indexed: agent === 'admin' ? 0 : 2,
+        building: 0,
+        queued: 0,
+        notIndexed: agent === 'admin' ? 0 : 1,
+        paused: agent === 'admin' ? 'repowise is not installed at /usr/local/bin/repowise' : null,
+        attention:
+          agent === 'admin'
+            ? { title: 'Code index paused', detail: `${MISSING}. ${FIX}` }
+            : { title: "Code index: 1 project couldn't be indexed", detail: 'Open Sign-ins to see which and why.' },
+      },
     };
   }
 
@@ -346,13 +365,15 @@ export class Upstream {
       env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
       browserUp: agent === 'admin',
       codeMode: false,
-      codeIndex: {
-        on: true,
-        detail: agent === 'admin' ? 'Indexing agentlab · 40%' : '2 projects indexed',
-        notIndexed:
-          agent === 'admin' ? [] : [{ name: 'django', why: 'Ran out of memory while indexing; tries again tonight' }],
-        ...(agent === 'admin' ? {} : { updated: Date.now() / 1000 - 240 }),
-      },
+      codeIndex:
+        agent === 'admin'
+          ? { on: true, detail: 'Indexing is paused', paused: `${MISSING}. ${FIX}`, notIndexed: [] }
+          : {
+              on: true,
+              detail: '2 projects indexed',
+              notIndexed: [{ name: 'django', why: 'Ran out of memory while indexing; tries again tonight' }],
+              updated: Date.now() / 1000 - 240,
+            },
     };
   }
 

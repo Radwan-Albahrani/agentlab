@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { client } from '@agentlab/contracts';
 import { host } from '@agentlab/contracts/host';
 import * as apply from './apply.ts';
+import * as codeindex from './codeindex.ts';
 import type { AgentCfg, Cluster } from './config.ts';
 import type * as convert from './convert.ts';
 import type { StackKind } from './coolify.ts';
@@ -82,6 +83,7 @@ export interface UpdateRecord {
   steps?: safe.Step[];
   release?: string; // the release it ran, by name
   rolled_back_to?: string;
+  code_index?: codeindex.Report; // repowise and the indexes in each place a coding agent runs, after the deploy
   next?: NextStep[]; // what is left to do (nextSteps), for --json; not kept in update.json
 }
 
@@ -405,6 +407,7 @@ export function nextSteps(cfg: Cluster, r: UpdateRecord): NextStep[] {
       });
     }
   }
+  out.push(...(r.code_index?.next ?? []));
   const held = deps.read(cfg).held;
   if (held.length) {
     out.push({
@@ -596,6 +599,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   const stuck = applied.conversions.filter((c) => !c.started);
   const error = stuck.map((c) => `the ${c.disk} disk conversion did not start: ${c.why}`).join('; ');
   if (error) warn(error);
+  const index = await codeIndex(cfg, steps, opts.sleep);
   await depsAgain(cfg);
   const dependencies = deps.read(cfg);
   steps.mark('dependencies', deps.line(dependencies), !dependencies.held.length);
@@ -611,9 +615,24 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
     agents_deferred: waited.deferred,
     chats_resumed: waited.resumed,
     companion_templates: applied.companion_templates,
+    ...(index ? { code_index: index } : {}),
     ...ended(progress),
   });
-  return close(summaryLine(clock.now() - started, rolledOut, armed && rolledOut), out);
+  const tone: Tone = index?.tone === 'bad' ? 'warn' : 'ok';
+  return close(summaryLine(clock.now() - started, rolledOut, armed && rolledOut), out, tone);
+}
+
+// After the deploy, repowise in every place a coding agent runs, and their indexes: a wrong or missing repowise or a
+// paused index is a failed line (the deploy stays), projects still building are fine. Null when there is no place.
+export async function codeIndex(cfg: Cluster, steps: Steps, sleep?: Sleep): Promise<codeindex.Report | null> {
+  const places = await codeindex.survey(cfg, { tries: 3, ...(sleep ? { sleep } : {}) });
+  if (!places.length) return null;
+  const r = codeindex.report(places);
+  say(`  code index: ${r.result}`);
+  for (const n of r.notes) say(`    ${n}`);
+  if (r.tone === 'bad') steps.failedCheck('code index', r.result, r.notes);
+  else steps.mark('code index', r.result, r.tone === 'ok', r.notes);
+  return r;
 }
 
 // A deploy that failed or came up unhealthy: the agent image back to the one before when it changed, then the last good

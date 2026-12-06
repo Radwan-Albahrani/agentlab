@@ -1,0 +1,279 @@
+// repowise and the code index in every place a coding agent runs: the agent image, each agent's container and the
+// host agent, as agentctl update's line, its next steps and doctor's checks show them.
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
+import * as codeindex from '../src/codeindex.ts';
+import type { Cluster } from '../src/config.ts';
+import * as deploy from '../src/deploy.ts';
+import { Checks } from '../src/health.ts';
+import * as images from '../src/images.ts';
+import * as pins from '../src/pins.ts';
+import { Steps } from '../src/steps.ts';
+import * as update from '../src/update.ts';
+import * as util from '../src/util.ts';
+import { ONE, quiet, resolve } from './helpers.ts';
+
+afterEach(() => {
+  mock.restore();
+  quiet();
+});
+
+const HUB = 'https://hub.example.com';
+const PIN = '0.62.0';
+
+function health(over: Partial<CodeIndexHealth> = {}): CodeIndexHealth {
+  return {
+    on: true,
+    version: `repowise ${PIN}`,
+    projects: 3,
+    indexed: 3,
+    building: 0,
+    queued: 0,
+    notIndexed: 0,
+    paused: null,
+    attention: null,
+    ...over,
+  };
+}
+
+function seen(over: Partial<codeindex.Seen> = {}): codeindex.Seen {
+  return {
+    id: 'code-index-sara',
+    name: 'sara',
+    version: `repowise, version ${PIN}`,
+    projects: true,
+    index: health(),
+    fixBinary: 'agentctl update --resume',
+    ...over,
+  };
+}
+
+describe('The version a place runs', () => {
+  test('its --version output names the pin exactly', () => {
+    expect(pins.names('repowise, version 0.62.0', '0.62.0')).toBe(true);
+    expect(pins.names('v0.62.0\n', '0.62.0')).toBe(true);
+    expect(pins.names('repowise 0.62.0.', '0.62.0')).toBe(true);
+    expect(pins.names('repowise 0.62.01', '0.62.0')).toBe(false);
+    expect(pins.names('repowise 10.62.0', '0.62.0')).toBe(false);
+    expect(pins.names('repowise 0.62.0.1', '0.62.0')).toBe(false);
+    expect(pins.names('repowise 0.6200', '0.62.0')).toBe(false);
+    expect(pins.names(null, '0.62.0')).toBe(false);
+  });
+});
+
+describe('Judging a place', () => {
+  test('indexed, or still building right after a deploy, is fine; turned off is off', () => {
+    expect(codeindex.judge(seen(), PIN, HUB).verdict).toBe('ok');
+    expect(codeindex.judge(seen({ index: health({ indexed: 1, building: 1, queued: 1 }) }), PIN, HUB).verdict).toBe(
+      'ok',
+    );
+    expect(codeindex.judge(seen({ index: health({ on: false }) }), PIN, HUB).verdict).toBe('off');
+  });
+
+  test('a missing or wrong repowise, or a paused index, fails with its fix', () => {
+    const missing = codeindex.judge(seen({ version: null, lag: 'it runs an older agent image' }), PIN, HUB);
+    expect([missing.verdict, missing.problem, missing.fix]).toEqual([
+      'bad',
+      `no working repowise ${PIN} (it runs an older agent image)`,
+      'agentctl update --resume',
+    ]);
+    const wrong = codeindex.judge(seen({ version: 'repowise 0.61.0' }), PIN, HUB);
+    expect([wrong.verdict, wrong.problem]).toEqual(['bad', `runs repowise 0.61.0, not repowise ${PIN}`]);
+    const paused = codeindex.judge(seen({ index: health({ paused: 'agent-throttle-run is missing' }) }), PIN, HUB);
+    expect([paused.verdict, paused.problem]).toEqual([
+      'bad',
+      'its code index is paused: agent-throttle-run is missing',
+    ]);
+  });
+
+  test('projects not indexed, or an Accounts app that did not say, are warnings', () => {
+    const failed = codeindex.judge(seen({ index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB);
+    expect([failed.verdict, failed.problem, failed.fix]).toEqual([
+      'warn',
+      '1 project not indexed (its build failed or ran out of memory)',
+      HUB,
+    ]);
+    const told = health({ notIndexed: 2, attention: { title: 'Two projects ran out of memory', detail: '' } });
+    expect(codeindex.judge(seen({ index: told }), PIN, HUB).problem).toBe(
+      '2 projects not indexed: Two projects ran out of memory',
+    );
+    expect(codeindex.judge(seen({ index: undefined }), PIN, HUB).verdict).toBe('warn');
+    expect(codeindex.judge(seen({ index: null }), PIN, HUB).problem).toContain('does not report');
+    expect(codeindex.judge(seen({ version: null, down: 'its container is not running' }), PIN, HUB).verdict).toBe(
+      'warn',
+    );
+  });
+
+  test('the image has no projects: its repowise is all there is to it', () => {
+    const image = {
+      id: 'code-index-image',
+      name: 'agent image',
+      projects: false,
+      fixBinary: 'agentctl images build agent',
+    };
+    expect(codeindex.judge({ ...image, version: PIN }, PIN, HUB).verdict).toBe('ok');
+    expect(codeindex.judge({ ...image, version: null }, PIN, HUB).fix).toBe('agentctl images build agent');
+  });
+
+  test('a summary without the report is an Accounts app from before it; no summary is no answer', () => {
+    expect(codeindex.indexOf({ agent: 'sara', codeIndex: health() })).toEqual(health());
+    expect(codeindex.indexOf({ agent: 'sara' })).toBeNull();
+    expect(codeindex.indexOf(null)).toBeUndefined();
+  });
+});
+
+describe('The update line', () => {
+  test('every place fine: how many run the pin, and the projects', () => {
+    const r = codeindex.report([
+      codeindex.judge({ id: 'i', name: 'agent image', projects: false, version: PIN, fixBinary: '' }, PIN, HUB),
+      codeindex.judge(seen({ index: health({ projects: 4, indexed: 4 }) }), PIN, HUB),
+      codeindex.judge(seen({ name: 'host agent', index: health({ projects: 4, indexed: 3, queued: 1 }) }), PIN, HUB),
+    ]);
+    expect(r).toEqual({ tone: 'ok', result: '3/3 environments · 7 projects indexed, 1 building', notes: [], next: [] });
+  });
+
+  test('a warning or a failure names the place, and what fixes it goes to the next steps', () => {
+    const r = codeindex.report([
+      codeindex.judge(seen({ version: 'repowise 0.61.0', lag: 'it runs an older agent image' }), PIN, HUB),
+      codeindex.judge(seen({ name: 'host agent', index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB),
+      codeindex.judge(seen({ name: 'omar', index: health({ on: false }) }), PIN, HUB),
+    ]);
+    expect(r.tone).toBe('bad');
+    expect(r.result).toBe('2/3 environments · 5 projects indexed, 1 not indexed, 1 off');
+    expect(r.notes).toEqual([
+      `sara: runs repowise 0.61.0, not repowise ${PIN} (it runs an older agent image)`,
+      'host agent: 1 project not indexed (its build failed or ran out of memory)',
+    ]);
+    expect(r.next.map((n) => n.run)).toEqual(['agentctl update --resume', HUB]);
+  });
+
+  test('update prints it as one step line: failed in red, a warning in amber', async () => {
+    const cfg = resolve(ONE);
+    const out: string[] = [];
+    util.OUT.json = false;
+    const steps = new Steps(true, { tty: false, write: (t) => out.push(t) });
+    const places = [codeindex.judge(seen({ version: null }), PIN, HUB)];
+    spyOn(codeindex, 'survey').mockResolvedValue(places);
+    const r = await update.codeIndex(cfg, steps);
+    steps.done('');
+    expect(out.join('')).toContain(
+      `✗ code index           0/1 environments · 3 projects indexed\n  ! sara: no working`,
+    );
+    expect(update.nextSteps(cfg, { result: 'ok', ...(r ? { code_index: r } : {}) })).toContainEqual({
+      what: `code index, sara: no working repowise ${PIN}`,
+      run: 'agentctl update --resume',
+    });
+    out.length = 0;
+    const steps2 = new Steps(true, { tty: false, write: (t) => out.push(t) });
+    spyOn(codeindex, 'survey').mockResolvedValue([
+      codeindex.judge(seen({ index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB),
+    ]);
+    await update.codeIndex(cfg, steps2);
+    steps2.done('');
+    expect(out[0]).toStartWith('! code index           1/1 environments · 2 projects indexed, 1 not indexed');
+  });
+});
+
+describe('Finding each place', () => {
+  // the host agent on, two agents (sara on our image, omar on one of its own), Docker and the Accounts apps faked
+  function faked(): { cfg: Cluster; asked: string[] } {
+    const base = resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181 });
+    const cfg: Cluster = {
+      ...base,
+      agents: base.agents.map((a) => (a.id === 'omar' ? { ...a, image: 'example/agent:1' } : a)),
+    };
+    const asked: string[] = [];
+    const pin = pins.builds(cfg).repowise;
+    spyOn(deploy, 'containers').mockImplementation((_c, stack) => [`${stack}-c1`]);
+    spyOn(deploy, 'imageLag').mockReturnValue('runs an older agentlab/agent:latest');
+    spyOn(codeindex.probe, 'image').mockReturnValue(`repowise ${pin}`);
+    spyOn(codeindex.probe, 'container').mockImplementation((id) => (id.includes('sara') ? 'repowise 0.1.0' : null));
+    spyOn(codeindex.probe, 'host').mockReturnValue(`repowise ${pin}`);
+    spyOn(codeindex.probe, 'key').mockImplementation((_c, id) => `key-${id}`);
+    spyOn(codeindex.probe, 'containerSummary').mockImplementation((id, key) => {
+      asked.push(`${id} ${key}`);
+      return { codeIndex: health() };
+    });
+    spyOn(codeindex.probe, 'hostSummary').mockImplementation((_cfg, key) => {
+      asked.push(`host ${key}`);
+      return asked.filter((a) => a.startsWith('host')).length < 2 ? null : { codeIndex: health({ building: 1 }) };
+    });
+    return { cfg, asked };
+  }
+
+  test('the image, every agent and the host agent, each with its own key, asked again while one does not answer', async () => {
+    const { cfg, asked } = faked();
+    const slept: number[] = [];
+    const places = await codeindex.survey(cfg, {
+      tries: 3,
+      sleep: (s) => {
+        slept.push(s);
+        return Promise.resolve();
+      },
+    });
+    expect(places.map((p) => [p.id, p.verdict])).toEqual([
+      ['code-index-image', 'ok'],
+      ['code-index-sara', 'bad'],
+      ['code-index-omar', 'bad'],
+      ['host-agent-code-index', 'ok'],
+    ]);
+    const pin = pins.builds(cfg).repowise;
+    expect(places[1]?.problem).toBe(`runs repowise 0.1.0, not repowise ${pin} (it runs an older agent image)`);
+    expect(places[1]?.fix).toBe('agentctl update --resume'); // apply recreates it on the current image, even mid-turn
+    expect(places[2]?.fix).toBe(`put repowise ${pin} in its image example/agent:1`);
+    expect(asked).toEqual([
+      'agentlab-agent-sara-c1 key-sara',
+      'agentlab-agent-omar-c1 key-omar',
+      'host key-host',
+      'host key-host',
+    ]);
+    expect(slept).toEqual([codeindex.RETRY_S]);
+  });
+
+  test('without Docker only the host agent is checked', async () => {
+    const { cfg } = faked();
+    const places = await codeindex.survey(cfg, { docker: false, tries: 2, sleep: () => Promise.resolve() });
+    expect(places.map((p) => p.name)).toEqual(['host agent']);
+  });
+
+  test('doctor: a check per place, each with its fix; without root it says so', async () => {
+    const { cfg } = faked();
+    spyOn(util, 'isRoot').mockReturnValue(true);
+    const c = new Checks();
+    await codeindex.checks(cfg, c, true);
+    const by = new Map(c.items.map((x) => [x.id, x]));
+    const pin = pins.builds(cfg).repowise;
+    expect(by.get('code-index-image')).toMatchObject({
+      ok: true,
+      message: `code index: agent image runs repowise ${pin}`,
+    });
+    expect(by.get('code-index-sara')).toMatchObject({ ok: false, severity: 'error', fix: 'agentctl update --resume' });
+    expect(by.get('host-agent-code-index')?.message).toBe(
+      `code index: host agent: its Accounts app did not answer about its code index`,
+    );
+    spyOn(util, 'isRoot').mockReturnValue(false);
+    const plain = new Checks();
+    await codeindex.checks(cfg, plain, true);
+    expect(plain.items.map((x) => [x.id, x.severity])).toEqual([['code-index', 'warning']]);
+  });
+
+  test('the Accounts key goes in on stdin, never on a command line; the host agent is asked from the hub', () => {
+    const cfg = resolve(ONE);
+    const calls: [string[], string | undefined][] = [];
+    spyOn(util, 'run').mockImplementation((cmd, opts) => {
+      if (cmd[1] === 'ps') return [0, 'hub1\n'];
+      calls.push([cmd, opts?.input]);
+      return [0, JSON.stringify({ codeIndex: health() })];
+    });
+    expect(codeindex.indexOf(codeindex.probe.containerSummary('c1', 'secret'))).toEqual(health());
+    expect(codeindex.indexOf(codeindex.probe.hostSummary(cfg, 'secret'))).toEqual(health());
+    for (const [cmd] of calls) expect(cmd.join(' ')).not.toContain('secret');
+    expect(calls.map(([, input]) => input)).toEqual(['x-accounts-key: secret\n', 'secret']);
+    expect(calls[0]?.[0].slice(0, 7)).toEqual(['docker', 'exec', '-i', '-u', 'agent', 'c1', 'curl']);
+    // its firewall lets in the edge network only, so the hub's container asks it
+    expect(calls[1]?.[0].slice(0, 5)).toEqual(['docker', 'exec', '-i', 'hub1', 'bun']);
+    expect(calls[1]?.[0].join(' ')).toContain('http://10.207.0.1:8790/api/summary');
+    expect(codeindex.probe.hostSummary(cfg, '')).toBeNull(); // no key yet: nothing asked
+    expect(images.REPOWISE_IN_IMAGE).toBe('/usr/local/bin/repowise');
+  });
+});

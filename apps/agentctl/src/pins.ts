@@ -101,6 +101,13 @@ export function buildArgs(b: Record<BuildPin, string>): Record<string, string> {
   };
 }
 
+// Whether a program's `--version` output names `version` exactly (0.62.0, not 0.62.01 or 10.62.0).
+export function names(output: string | null, version: string): boolean {
+  if (!output || !version) return false;
+  const exact = version.replaceAll('.', '\\.');
+  return new RegExp(`(^|[^\\w.])v?${exact}(?!\\.?\\w)`).test(output);
+}
+
 // Which pinned image an image reference is of (same registry and repository), if any.
 export function pinOf(ref: string): PinnedImage | undefined {
   const want = parseImage(ref);

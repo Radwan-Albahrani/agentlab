@@ -24,7 +24,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './config.ts';
 import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
-import { buildArgs, builds } from './pins.ts';
+import { buildArgs, builds, names } from './pins.ts';
 import * as render from './render.ts';
 import {
   differs,
@@ -326,6 +326,16 @@ export const host = {
     const [rc, out] = run(['bash', REPOWISE_SCRIPT, dir], { check: false, env, cwd: folder(cfg) });
     return rc ? `exit ${rc}: ${out.trim().slice(-300)}` : '';
   },
+  // what `bin --version` prints, or null when it is missing or does not run
+  repowiseVersion: (bin: string): string | null => {
+    if (!exists(bin)) return null;
+    try {
+      const [rc, out] = run([bin, '--version'], { check: false, timeout: 60 });
+      return rc ? null : out.trim();
+    } catch {
+      return null; // timed out
+    }
+  },
   // every container's writable bind mounts (none when Docker doesn't answer)
   dockerMounts: (): string[] => {
     const [rc, ids] = run(['docker', 'ps', '-aq'], { check: false });
@@ -588,18 +598,26 @@ async function safeDirectories(cfg: Cluster, plan: Plan): Promise<void> {
 }
 
 // The pinned repowise installed and linked for its code index; the version it replaces stays for the chats still
-// running its server, older ones go. A failed install is a warning and leaves the link as it was (none at first).
+// running its server, older ones go. One that is missing, does not run or reports another version is installed again.
+// A failed install is a warning and leaves the link as it was (none at first); the update's code index line fails.
 async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
   const version = builds(cfg).repowise;
   const dir = repowiseDir(cfg, version);
   const bin = `${dir}/bin/repowise`;
   const link = repowiseLink(cfg);
-  if (!exists(bin)) {
-    const why = await plan.do(`install repowise ${version} for the host agent's code index`, null, () =>
+  if (!names(host.repowiseVersion(bin), version)) {
+    const again = exists(bin) ? ' again (it did not run as that version)' : '';
+    const why = await plan.do(`install repowise ${version} for the host agent's code index${again}`, null, () =>
       host.installRepowise(cfg, dir, version),
     );
-    if (why) warn(`the host agent's code index waits: repowise ${version} did not install (${why})`);
-    if (!plan.dry && !exists(bin)) return;
+    if (why) {
+      warn(`the host agent's code index waits: repowise ${version} did not install (${why})`);
+      return;
+    }
+    if (!plan.dry && !names(host.repowiseVersion(bin), version)) {
+      warn(`the host agent's code index waits: repowise ${version} installed but does not run as that version`);
+      return;
+    }
   }
   const was = lexists(link) ? readlinkSync(link) : '';
   if (was === bin) return;
@@ -914,14 +932,7 @@ export function checks(cfg: Cluster, c: Checks): void {
     missing.length ? `host agent: ${missing.join(', ')} not installed` : 'host agent: tools installed',
     `agentctl host-agent setup (installer logs in ${ha.home}/logs)`,
   );
-  const indexed = exists(repowiseLink(cfg));
-  c.add(
-    'host-agent-code-index',
-    indexed,
-    indexed ? 'host agent: repowise installed for its code index' : 'host agent: no repowise, so no code index',
-    'agentctl host-agent setup',
-    'warning',
-  );
+  // its code index (host-agent-code-index) is codeindex.ts's, with every other place a coding agent runs
   const out = Object.entries(signedIn(ha.home))
     .filter(([name, ok]) => !ok && !(name === 'codex' && codexOff(ha.home)))
     .map(([name]) => name);

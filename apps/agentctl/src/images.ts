@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { progress } from './steps.ts';
-import { Failed, isDir, isFile, readText, REPO, run, say, type Plan } from './util.ts';
+import { Failed, isDir, isFile, readText, REPO, run, say, TimeoutExpired, type Plan } from './util.ts';
 
 export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket', 'channels'] as const;
 export type ImageName = (typeof IMAGE_NAMES)[number];
@@ -187,6 +187,38 @@ async function companionTemplate(plan: Plan): Promise<void> {
   ]);
 }
 
+export const REPOWISE_IN_IMAGE = '/usr/local/bin/repowise';
+
+function imageId(image: string): string {
+  const [rc, out] = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', image], { check: false });
+  return rc ? '' : out.trim();
+}
+
+// What the image's repowise prints for --version, or null when it has none or it does not run.
+export function repowiseVersion(image: string): string | null {
+  const cmd = ['docker', 'run', '--rm', '--network', 'none', '--entrypoint', REPOWISE_IN_IMAGE, image, '--version'];
+  try {
+    const [rc, out] = run(cmd, { check: false, timeout: 120 });
+    return rc ? null : out.trim();
+  } catch (error) {
+    if (error instanceof TimeoutExpired) return null;
+    throw error;
+  }
+}
+
+// Every agent's chats ask the code index, so an agent image without the pinned repowise never keeps the tag: it goes
+// back to the image before (if any) and the build fails (an update's build then holds a new repowise pin, rollout.ts).
+function checkRepowise(cfg: Cluster, image: string, before: string): void {
+  const want = pins.builds(cfg).repowise;
+  const got = repowiseVersion(image);
+  if (pins.names(got, want)) return;
+  if (before) run(['docker', 'tag', before, image], { check: false });
+  throw new Failed(
+    `${image} does not run repowise ${want} (${REPOWISE_IN_IMAGE} --version: ${got ?? 'missing or failed'}); ` +
+      `${before ? 'the tag is back on the image before' : 'no image before it to keep'}. See the build log above`,
+  );
+}
+
 // Build the images: those missing (force false), every one (true), or those not built from this release ('stale').
 // The images it built.
 export async function build(
@@ -209,6 +241,7 @@ export async function build(
     if (release) args.push('--label', `${SOURCE_LABEL}=${sourceKey(release, name, buildArgs(cfg, name))}`);
     if (name === 'agent') await buildValkey(cfg, plan);
     if (name === 'companion') await companionTemplate(plan);
+    const before = name === 'agent' ? imageId(image) : '';
     await plan.do(`build ${image} from ${DOCKERFILES[name]}`, [
       'docker',
       'build',
@@ -221,6 +254,7 @@ export async function build(
       ...args,
       REPO,
     ]);
+    if (name === 'agent' && !plan.dry) checkRepowise(cfg, image, before);
     built.push(name);
     progress({ done: i + 1, total: todo.length, item: name });
   }

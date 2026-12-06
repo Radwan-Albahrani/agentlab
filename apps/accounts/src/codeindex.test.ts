@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as codeindex from './codeindex.ts';
@@ -6,6 +6,10 @@ import * as codemode from './codemode.ts';
 import * as page from './page.ts';
 import { SignIns } from './signin.ts';
 import { dig, testCtx, type TestCtx } from './testing.ts';
+
+afterEach(() => {
+  codeindex.forgetVersions();
+});
 
 function home(): TestCtx {
   const ctx = testCtx();
@@ -112,7 +116,29 @@ describe('the code index switch', () => {
     expect(await codeindex.register(ctx, true)).toContain('repowise is not installed');
     expect(dig(codex(ctx), 'mcp_servers', 'repowise')).toBeUndefined();
     expect(ctx.sh.ran).toEqual(['claude mcp remove repowise -s user']);
-    expect((await page.page(ctx, new SignIns(ctx))).codeIndex.detail).toBe('Waiting for repowise to be installed.');
+    const shown = (await page.page(ctx, new SignIns(ctx))).codeIndex;
+    expect(shown.detail).toBe('Indexing is paused');
+    expect(shown.paused).toStartWith('Repowise is not installed at ');
+  });
+
+  test('a repowise that does not start is never registered either, and is once it starts', async () => {
+    const ctx = home();
+    let works = false;
+    ctx.sh.answer = (argv) =>
+      argv[1] === '--version'
+        ? works
+          ? { code: 0, stdout: 'repowise, version 0.62.0\n', stderr: '' }
+          : { code: 1, stdout: '', stderr: 'ModuleNotFoundError' }
+        : undefined;
+    const check = codeindex.followInstalled(ctx);
+    await check();
+    expect(await codeindex.register(ctx, true)).toContain('does not start');
+    expect(claudeServer(ctx)).toBeUndefined();
+    works = true;
+    writeFileSync(ctx.env.repowise, '#!/bin/sh\necho "repowise, version 0.62.0"\n'); // the reinstall
+    expect(await codeindex.version(ctx)).toBe('0.62.0');
+    await check();
+    expect(dig(claudeServer(ctx), 'command')).toBe(ctx.env.repowise);
   });
 
   test('installed after the app started (the host agent), the server is registered on the next check', async () => {

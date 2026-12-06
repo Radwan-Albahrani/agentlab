@@ -3,19 +3,21 @@
 // A repository is indexed the first time it is seen, again after a chat turn ends in its project with the repository
 // changed (at most every 10 minutes), and nightly. No watcher and no git hook: a resident process per agent costs RAM.
 // Every repository is indexed, big ones too: a build over its memory ceiling (memoryCeilingMb) is killed on its own,
-// never the agent, and that repository waits for the nightly run.
+// never the agent, and that repository waits for the nightly run or a higher ceiling.
 // The index never reaches a repository: `.repowise/` is hidden by the repository's .git/info/exclude (its worktrees
 // share it), and a run that leaves anything of repowise's in `git status` fails.
+// A job never fails: what went wrong in a repository is kept with it (the Sign-ins page's rows, and one count in the
+// agent's summary for the hub's Needs you), and a missing or broken program pauses every build until the setup changes.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
 import type { Job, Queue } from 'bullmq';
-import { UnrecoverableError } from 'bullmq';
-import { add } from '@agentlab/queue';
+import { add, obliterateAll } from '@agentlab/queue';
 import { Project, readT3, Run, Thread, epoch } from '@agentlab/t3db';
 import { eq, isNull, max } from 'drizzle-orm';
 import { z } from 'zod';
-import { ENV, followInstalled, installed, on } from './codeindex.ts';
+import { ENV, followInstalled, on, problem, version } from './codeindex.ts';
 import type { Ctx } from './ctx.ts';
 import { readJsonLoose, writeText } from './files.ts';
 import { codeIndex, codeIndexNightly } from './queue.ts';
@@ -25,11 +27,13 @@ export const NIGHTLY = '30 3 * * *';
 export const LOOP_MS = 60_000;
 // a wedged index is stopped so it can't hold the queue (django, 7,105 files, took 12 min on 2 CPUs)
 export const RUN_LIMIT_MS = 45 * 60_000;
-// one parse worker peaked at 1167 MB on agentlab (1,033 files) and 1872 MB on django (7,105): room for both
-export const MEMORY_CEILING_MB = 2560;
+// one parse worker peaked at 1167 MB on agentlab (1,033 files), 1872 MB on django (7,105) and 3250 MB on an
+// 8,850-file monorepo: room for those and bigger, on an agent whose limit allows it
+export const MEMORY_CEILING_MB = 6144;
 export const MEMORY_SHARE = 0.4; // of the agent's own memory limit, when that is lower
 export const WATCH_MS = 2000;
 export const OUT_OF_MEMORY = 'Ran out of memory while indexing; tries again tonight';
+export const EXIT_MISSING = 127; // a program that could not be started
 export const INDEX_DIR = '.repowise';
 export const EXCLUDE_LINE = `/${INDEX_DIR}/`;
 // What repowise writes into a repository when nothing stops it (its editor setup, agent files and hook).
@@ -72,11 +76,18 @@ const INDEX_ENV = {
   REPOWISE_COMMIT_HEALTH_BACKGROUND: '0',
 };
 
-// oom: its last build was killed at the memory ceiling, so only the nightly run tries it again
-const Indexed = z.record(
-  z.string(),
-  z.object({ fingerprint: z.string(), at: z.number(), ok: z.boolean(), oom: z.boolean().optional() }),
-);
+const Entry = z.object({
+  fingerprint: z.string(),
+  at: z.number(),
+  ok: z.boolean(),
+  // the memory ceiling (MB) its last build was killed at: tried again nightly, or once the ceiling is higher (`true`
+  // was written before the ceiling was kept, which was 2560 MB then)
+  oom: z.union([z.number(), z.literal(true).transform(() => 2560)]).optional(),
+  error: z.string().optional(), // why its last build failed: tried again once the repository changes
+  version: z.string().optional(), // the repowise that failed: a new one tries every failed repository again
+});
+type Entry = z.infer<typeof Entry>;
+const Indexed = z.record(z.string(), Entry);
 type Indexed = z.infer<typeof Indexed>;
 
 export function indexed(ctx: Ctx): Indexed {
@@ -84,9 +95,33 @@ export function indexed(ctx: Ctx): Indexed {
   return parsed.success ? parsed.data : {};
 }
 
-function remember(ctx: Ctx, repo: string, fingerprint: string, ok: boolean, oom = false): void {
-  const entry = { fingerprint, at: ctx.now(), ok, ...(oom ? { oom } : {}) };
-  writeText(ctx.paths.codeIndex, JSON.stringify({ ...indexed(ctx), [repo]: entry }));
+function remember(ctx: Ctx, repo: string, entry: Omit<Entry, 'at'>): void {
+  writeText(ctx.paths.codeIndex, JSON.stringify({ ...indexed(ctx), [repo]: { ...entry, at: ctx.now() } }));
+}
+
+// A pause a build hit (a program it runs could not start), held for the setup it was hit with.
+const Pause = z.object({ why: z.string(), setup: z.string() });
+
+// What a pause holds for: repowise's version and the memory ceiling; a new binary or a higher ceiling lifts it.
+async function setup(ctx: Ctx): Promise<string> {
+  return `${(await version(ctx)) ?? ''}@${memoryCeilingMb()}`;
+}
+
+// Why no build runs at all (repowise or a program it runs with is missing or does not start), or ''.
+export async function paused(ctx: Ctx): Promise<string> {
+  const why = await problem(ctx);
+  if (why) return why;
+  const missing = ['nice', 'ionice'].find((p) => !Bun.which(p));
+  if (missing) return `${missing} is not installed`;
+  const held = Pause.safeParse(readJsonLoose(ctx.paths.codeIndexPause));
+  if (!held.success) return '';
+  if (held.data.setup === (await setup(ctx))) return held.data.why;
+  rmSync(ctx.paths.codeIndexPause, { force: true });
+  return '';
+}
+
+async function pause(ctx: Ctx, why: string): Promise<void> {
+  writeText(ctx.paths.codeIndexPause, JSON.stringify({ why, setup: await setup(ctx) }));
 }
 
 // The most a build may use: MEMORY_CEILING_MB, or MEMORY_SHARE of the agent's own limit when that is lower.
@@ -255,14 +290,19 @@ export const spawnRunner =
   (command: readonly string[], limits: () => Limits): Runner =>
   async (argv, repo, progress, cancelled) => {
     const { limitMs, memoryMb, watchMs = WATCH_MS } = limits();
-    const proc = Bun.spawn([...command, ...argv, '--progress', 'json'], {
-      cwd: repo,
-      env: { ...process.env, ...INDEX_ENV },
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      detached: true, // its own process group: a cancel, the time limit or our exit ends all of it
-    });
+    let proc;
+    try {
+      proc = Bun.spawn([...command, ...argv, '--progress', 'json'], {
+        cwd: repo,
+        env: { ...process.env, ...INDEX_ENV },
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        detached: true, // its own process group: a cancel, the time limit or our exit ends all of it
+      });
+    } catch (error) {
+      return { code: EXIT_MISSING, out: error instanceof Error ? error.message : String(error), written: [] };
+    }
     const stop = (): void => {
       try {
         process.kill(-proc.pid, 'SIGKILL');
@@ -324,7 +364,8 @@ export interface IndexData {
   why: 'first' | 'changed' | 'nightly';
 }
 
-// One repository's index built or updated; what it did, for the job's result.
+// One repository's index built or updated; what it did, for the job's result. It never throws: a repository's failure
+// is kept with it (its row on the Sign-ins page), a missing program pauses the index, so no job fails or retries.
 export async function runIndex(
   ctx: Ctx,
   data: IndexData,
@@ -333,8 +374,25 @@ export async function runIndex(
   runner: Runner = realRunner(ctx.env.repowise),
 ): Promise<string> {
   if (!on(ctx)) return 'the code index is off';
-  if (!installed(ctx)) return `repowise is not installed at ${ctx.env.repowise}`;
+  const why = await paused(ctx);
+  if (why) return `paused: ${why}`;
   const { repo } = data;
+  try {
+    return await build(ctx, repo, job, cancelled, runner);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    remember(ctx, repo, { fingerprint: '', ok: false, error: text, version: (await version(ctx)) ?? '' });
+    return `failed: ${text}`;
+  }
+}
+
+async function build(
+  ctx: Ctx,
+  repo: string,
+  job: Pick<Job, 'updateProgress'> | undefined,
+  cancelled: AbortSignal,
+  runner: Runner,
+): Promise<string> {
   const now = await fingerprint(ctx, repo);
   if (now === null) return `${repo} is no repository's main checkout`;
   const last = indexed(ctx)[repo];
@@ -351,48 +409,54 @@ export async function runIndex(
     void job?.updateProgress(shown).catch(() => undefined);
   };
   const ran = await runner(argv, repo, progress, cancelled);
+  if (ran.code === EXIT_MISSING) {
+    await pause(ctx, ran.out.split('\n').at(-1) || 'a program the index runs with could not start');
+    return `paused: ${ran.out}`;
+  }
   const left = [
     ...leaked(before, await statusPaths(ctx, repo)),
     ...ran.written,
     ...(hadHook ? [] : await hookLeft(ctx, repo)),
   ];
-  // a failed run is remembered at the state it left, so only a later change tries it again
-  const failed = async (): Promise<void> => {
-    remember(ctx, repo, (await fingerprint(ctx, repo)) ?? now, false);
+  const ver = (await version(ctx)) ?? '';
+  // a failed run is remembered at the state it left, so only a later change (or a new repowise) tries it again
+  const failed = async (error: string): Promise<string> => {
+    remember(ctx, repo, { fingerprint: (await fingerprint(ctx, repo)) ?? now, ok: false, error, version: ver });
+    return `failed: ${error}`;
   };
-  if (left.length) {
-    await failed();
-    throw new UnrecoverableError(`repowise wrote into ${repo}: ${left.join(', ')}`);
-  }
+  if (left.length) return failed(`repowise wrote into the repository: ${left.join(', ')}`);
   if (ran.oom) {
-    remember(ctx, repo, now, false, true);
-    throw new UnrecoverableError(`repowise ${argv[0] ?? ''} ${ran.out}; the nightly run tries again`);
+    remember(ctx, repo, { fingerprint: now, ok: false, oom: memoryCeilingMb(), version: ver });
+    return `repowise ${argv[0] ?? ''} ${ran.out}; the nightly run tries again`;
   }
   // 2: finished with gaps it names (a file it could not parse); the index answers for the rest
-  if (ran.code !== 0 && ran.code !== 2) {
-    await failed();
-    throw new Error(`repowise ${argv[0] ?? ''} ended with ${ran.code}: ${ran.out}`);
-  }
-  remember(ctx, repo, now, true);
+  if (ran.code !== 0 && ran.code !== 2) return failed(`repowise ${argv[0] ?? ''} ended with ${ran.code}: ${ran.out}`);
+  remember(ctx, repo, { fingerprint: now, ok: true });
   return fresh ? 'updated' : 'indexed';
 }
 
 // The repositories to index now: new ones, and those changed since their index whose project had a chat turn end
-// since, once DEBOUNCE_S has passed (`nightly`: every changed one, and those that ran out of memory).
+// since, once DEBOUNCE_S has passed (`nightly`: every changed one, and those that ran out of memory). A failed one is
+// tried again at once under a new repowise, and one that ran out of memory under a higher ceiling.
 export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
-  if (!on(ctx) || !installed(ctx)) return [];
+  if (!on(ctx) || (await paused(ctx))) return [];
   const seen = indexed(ctx);
+  const ver = (await version(ctx)) ?? '';
+  const ceiling = memoryCeilingMb();
   const out: IndexData[] = [];
   for (const p of projects(ctx)) {
     const last = seen[p.repo];
-    if (last?.oom && !nightly) continue;
-    if (last && !nightly && (p.turnEnded <= last.at || ctx.now() - last.at < DEBOUNCE_S)) continue;
+    const again = last !== undefined && !last.ok && (last.version !== ver || (last.oom ?? ceiling) < ceiling);
+    if (last && !nightly && !again) {
+      if (last.oom !== undefined) continue;
+      if (p.turnEnded <= last.at || ctx.now() - last.at < DEBOUNCE_S) continue;
+    }
     const now = await fingerprint(ctx, p.repo);
     if (now === null) continue;
     // a run that failed is tried again once the repository changes (or its index went missing after it worked)
     if (!last) out.push({ repo: p.repo, why: 'first' });
-    else if (last.oom || last.fingerprint !== now || (last.ok && !hasIndex(p.repo)))
-      out.push({ repo: p.repo, why: nightly ? 'nightly' : 'changed' });
+    else if (again || last.oom !== undefined || last.fingerprint !== now || (last.ok && !hasIndex(p.repo)))
+      out.push({ repo: p.repo, why: nightly ? 'nightly' : hasIndex(p.repo) ? 'changed' : 'first' });
   }
   return out;
 }
@@ -424,6 +488,13 @@ export function indexLoop(ctx: Ctx, queue: Queue): () => void {
   };
 }
 
+// At start, before its worker: the code-index queue emptied (failed jobs, ones waiting on a retry, a build the restart
+// stopped, and the keys that kept a repository from being queued again), so a start or a new setup (repowise installed,
+// a higher memory ceiling) queues each due build at once. Only its own queue: no other job is touched.
+export async function clearIndexQueue(queue: Queue): Promise<void> {
+  await obliterateAll(queue);
+}
+
 export async function scheduleNightly(queue: Queue): Promise<void> {
   await queue.upsertJobScheduler(
     codeIndexNightly.name,
@@ -435,18 +506,39 @@ export async function scheduleNightly(queue: Queue): Promise<void> {
 export interface Status {
   on: boolean;
   detail: string; // the switch's line: what the index is doing
-  notIndexed: { name: string; why: string }[]; // the repositories whose build ran out of memory, a line each
+  paused?: string; // why no build runs at all, and how it gets fixed
+  notIndexed: { name: string; why: string }[]; // the repositories whose build failed or ran out of memory, a line each
   updated?: number; // epoch seconds of the newest index, which the page shows as "updated 4 min ago"
 }
 
+// A failed repository's line: why, shortened to its first line.
+function whyNot(entry: Entry): string {
+  if (entry.oom !== undefined) return OUT_OF_MEMORY;
+  const first = (entry.error ?? 'The build failed').split('\n')[0] ?? '';
+  const short = first.length > 160 ? `${first.slice(0, 159)}…` : first;
+  return `${short}; tries again once it changes`;
+}
+
+// What it knows about the agent's current projects (a removed project's entry is left out).
+function current(ctx: Ctx): [string, Entry][] {
+  const seen = indexed(ctx);
+  return projects(ctx).flatMap((p) => {
+    const entry = seen[p.repo];
+    return entry ? [[p.repo, entry] as [string, Entry]] : [];
+  });
+}
+
+const FIX = 'Run agentctl doctor on the host to see how to fix it; indexing starts again on its own.';
+
 // The switch and its line (the running job's repository and progress, else how many are indexed), and the
-// repositories that ran out of memory.
+// repositories that failed or ran out of memory.
 export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status> {
   if (!on(ctx))
     return { on: false, detail: 'Chats find their way around repositories by reading files.', notIndexed: [] };
-  if (!installed(ctx)) return { on: true, detail: 'Waiting for repowise to be installed.', notIndexed: [] };
-  const all = Object.entries(indexed(ctx)).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
-  const notIndexed = all.flatMap(([repo, s]) => (s.oom ? [{ name: nameOf(repo), why: OUT_OF_MEMORY }] : []));
+  const why = await paused(ctx);
+  if (why) return { on: true, detail: 'Indexing is paused', paused: `${capital(why)}. ${FIX}`, notIndexed: [] };
+  const all = current(ctx).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
+  const notIndexed = all.flatMap(([repo, s]) => (s.ok ? [] : [{ name: nameOf(repo), why: whyNot(s) }]));
   const [job] = queue ? await queue.getActive(0, 0) : [];
   const parsed = codeIndex.schema.safeParse(job?.data);
   if (job && parsed.success) {
@@ -464,6 +556,43 @@ export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status
     ? 'Nothing indexed yet.'
     : 'Your T3 projects’ repositories get indexed in the background.';
   return { on: true, detail: waiting, notIndexed };
+}
+
+// The code index in counts, for the agent's summary: no project names, since anyone who sees the agent sees it.
+// `attention` is the one thing the owner can act on (the hub's one Needs you item for it), or null.
+export async function health(ctx: Ctx, queue: Queue | undefined): Promise<CodeIndexHealth> {
+  const repos = projects(ctx);
+  const all = current(ctx);
+  const jobs = queue ? await queue.getJobs(['active', 'waiting', 'delayed', 'prioritized']) : [];
+  const states = await Promise.all(jobs.filter((j) => j.name === codeIndex.name).map((j) => j.getState()));
+  const why = on(ctx) ? await paused(ctx) : '';
+  const failed = all.filter(([, s]) => !s.ok).length;
+  const plural = failed === 1 ? 'project' : 'projects';
+  const attention = !on(ctx)
+    ? null
+    : why
+      ? { title: 'Code index paused', detail: `${capital(why)}. ${FIX}` }
+      : failed
+        ? {
+            title: `Code index: ${failed} ${plural} couldn't be indexed`,
+            detail: 'Open Sign-ins to see which and why.',
+          }
+        : null;
+  return {
+    on: on(ctx),
+    version: await version(ctx),
+    projects: repos.length,
+    indexed: all.filter(([repo, s]) => s.ok && hasIndex(repo)).length,
+    building: states.filter((s) => s === 'active').length,
+    queued: states.filter((s) => s !== 'active').length,
+    notIndexed: failed,
+    paused: why || null,
+    attention,
+  };
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function nameOf(repo: string): string {

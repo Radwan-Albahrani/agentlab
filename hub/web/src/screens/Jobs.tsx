@@ -17,6 +17,7 @@ import {
   lastRun,
   parseJobKey,
   repeats,
+  stateLabel,
   stateWords,
   timeline,
   when,
@@ -44,6 +45,7 @@ import {
   Screen,
   SkeletonRows,
   Status,
+  Wraps,
   type Question,
 } from '../ds';
 import { useShell } from '../shell/context';
@@ -627,7 +629,13 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
         </Group>
       )}
       <Group>
-        <Row title="State" value={g === 'failed' ? `Failed after ${plural(j.attempt, 'try', 'tries')}` : stateWords(j, now)} />
+        {/* a short value that fits a phone; what more there is to say wraps under it (why it failed has its own group) */}
+        <Row
+          title="State"
+          value={stateLabel(j)}
+          detail={g === 'failed' || stateWords(j, now) === stateLabel(j) ? undefined : <Wraps>{stateWords(j, now)}</Wraps>}
+          wrap
+        />
         {j.link && <Row title="For" value={j.link.label} chevron render={target ? page(target) : link(j.link.href)} />}
         <Row title="Where" value={j.sourceLabel} />
         <Row title="Kind" value={kindLabel(j.name)} />

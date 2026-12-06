@@ -102,11 +102,25 @@ export const Page = z.object({
   codeIndex: z.object({
     on: z.boolean(),
     detail: z.string(),
+    paused: z.string().optional(), // why no build runs at all (a missing program), and how it gets fixed
     notIndexed: z.array(z.object({ name: z.string(), why: z.string() })),
     updated: z.number().optional(), // epoch seconds of the newest index
   }),
 });
 export type Page = z.infer<typeof Page>;
+
+export const CodeIndexHealth = z.object({
+  on: z.boolean(),
+  version: z.string().nullable(), // what `repowise --version` printed; null when it is missing or does not run
+  projects: z.number().int(), // T3 projects with a repository
+  indexed: z.number().int(),
+  building: z.number().int(),
+  queued: z.number().int(),
+  notIndexed: z.number().int(), // its build failed or ran out of memory
+  paused: z.string().nullable(), // why no build runs at all (a missing program), or null
+  attention: z.object({ title: z.string(), detail: z.string() }).nullable(), // what the owner can act on, or null
+});
+export type CodeIndexHealth = z.infer<typeof CodeIndexHealth>;
 
 // What the hub shows on the agent's card; anyone who sees the agent sees this (no names of what it works on).
 export const Summary = z.object({
@@ -130,6 +144,9 @@ export const Summary = z.object({
       z.object({ label: z.string(), version: z.string(), previous: z.string(), check: z.string(), at: z.number() }),
     )
     .default([]),
+  // the code index in counts only (no project names): agentctl checks it after an update, the hub shows `attention`
+  // as the code index's one Needs you item (default: an agent from before it)
+  codeIndex: CodeIndexHealth.nullable().default(null),
 });
 export type Summary = z.infer<typeof Summary>;
 

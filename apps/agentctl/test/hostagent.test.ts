@@ -30,6 +30,13 @@ afterEach(() => {
 
 const POOLED = `/agentlab.slice/${hostagent.UNIT}`;
 
+// repowise as installed: any file in place runs as the pinned version
+function repowiseRuns(): void {
+  spyOn(hostagent.host, 'repowiseVersion').mockImplementation((bin) =>
+    util.exists(bin) ? `repowise, version ${versions().builds.repowise}` : null,
+  );
+}
+
 function on(sections: Sections = {}): config.Cluster {
   return resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181, ...sections });
 }
@@ -206,8 +213,56 @@ describe('Setup', () => {
       writeFileSync(`${dir}/bin/repowise`, '');
       return '';
     });
+    repowiseRuns();
     return { added };
   }
+
+  test('a repowise that is there but does not run as the pin is installed again, then linked', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      const version = versions().builds.repowise;
+      const bin = `${hostagent.repowiseDir(cfg, version)}/bin/repowise`;
+      mkdirSync(dirname(bin), { recursive: true });
+      writeFileSync(bin, '');
+      let installed = false;
+      spyOn(hostagent.host, 'installRepowise').mockImplementation(() => {
+        installed = true;
+        return '';
+      });
+      spyOn(hostagent.host, 'repowiseVersion').mockImplementation(() => (installed ? `repowise ${version}` : null));
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.changes.map((c) => c.change)).toContain(
+        `install repowise ${version} for the host agent's code index again (it did not run as that version)`,
+      );
+      expect(readlinkSync(hostagent.repowiseLink(cfg))).toBe(bin);
+      // a wrong version is installed again too
+      quiet();
+      installed = false;
+      spyOn(hostagent.host, 'repowiseVersion').mockImplementation(() => (installed ? version : 'repowise 0.1.0'));
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(installed).toBe(true);
+    } finally {
+      done();
+    }
+  });
+
+  test('an install that still does not run as the pin is a warning and links nothing', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      spyOn(hostagent.host, 'repowiseVersion').mockReturnValue('repowise 0.1.0');
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.warnings.some((w) => w.includes('installed but does not run as that version'))).toBe(true);
+      expect(() => lstatSync(hostagent.repowiseLink(cfg))).toThrow();
+    } finally {
+      done();
+    }
+  });
 
   test('repowise for its code index: the pinned version installed, then linked where its Accounts app looks', async () => {
     const [d, done] = tempDir();
@@ -489,6 +544,7 @@ describe('Apply', () => {
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
     spyOn(hostagent.host, 'accountsStale').mockReturnValue(stale);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+    repowiseRuns();
     await hostagent.ensure(cfg, new Plan(true));
     return OUT.changes.map((c) => c.change);
   }

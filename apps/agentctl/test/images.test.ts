@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import * as images from '../src/images.ts';
 import { needed } from '../src/images.ts';
 import { PLAIN } from '../src/look.ts';
+import * as pins from '../src/pins.ts';
 import { Steps } from '../src/steps.ts';
 import * as util from '../src/util.ts';
 import { Plan } from '../src/util.ts';
@@ -42,10 +43,61 @@ describe('build when stale', () => {
         return [0, format.includes(images.SOURCE_LABEL) ? (labels.get(image) ?? '') : ''];
       }
       if (cmd[1] === 'build') builds.push(cmd);
+      if (cmd[1] === 'run' && cmd.includes(images.REPOWISE_IN_IMAGE)) {
+        return [0, `repowise ${pins.versions().builds.repowise}`];
+      }
       return [0, ''];
     });
     return builds;
   }
+
+  test('an agent image without the pinned repowise fails its build, and its tag goes back to the image before', async () => {
+    const cfg = resolve(BASE);
+    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
+    const calls: string[][] = [];
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      if (cmd[0] === 'git') return [0, 'a'.repeat(40)];
+      if (cmd[1] === 'image' && cmd[2] === 'inspect') return cmd[4] === '{{.Id}}' ? [0, 'sha256:before\n'] : [0, ''];
+      if (cmd[1] === 'run') return [0, 'repowise 0.1.0'];
+      return [0, ''];
+    });
+    const image = images.ref(cfg, 'agent');
+    let error = '';
+    try {
+      await images.build(cfg, new Plan(false), ['agent'], true);
+    } catch (e) {
+      error = e instanceof util.Failed ? e.message : String(e);
+    }
+    expect(error).toContain(`${image} does not run repowise ${pins.builds(cfg).repowise}`);
+    expect(error).toContain('repowise 0.1.0');
+    const verify = calls.find((c) => c[1] === 'run');
+    expect(verify).toEqual([
+      'docker',
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--entrypoint',
+      images.REPOWISE_IN_IMAGE,
+      image,
+      '--version',
+    ]);
+    expect(calls.at(-1)).toEqual(['docker', 'tag', 'sha256:before', image]);
+  });
+
+  test('an agent image with the pinned repowise builds; a missing one fails too', async () => {
+    const cfg = resolve(BASE);
+    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
+    docker(new Map());
+    expect(await images.build(cfg, new Plan(false), ['agent'], true)).toEqual(['agent']);
+    mock.restore();
+    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
+    spyOn(util, 'run').mockImplementation((cmd) => (cmd[1] === 'run' ? [125, 'no such file'] : [0, '']));
+    const error = await images.build(cfg, new Plan(false), ['agent'], true).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(util.Failed);
+    expect((error as Error).message).toContain('missing or failed');
+  });
 
   test('an image built from this release with the same arguments is not built again; one from another is', async () => {
     const cfg = resolve(BASE);
