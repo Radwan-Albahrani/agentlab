@@ -66,7 +66,8 @@ const styles = stylex.create({
     minHeight: 28,
   },
   actions: { display: 'flex', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
-  decline: { marginInlineStart: 'auto' },
+  // at the card's far end on a phone; beside the others on a desktop, where the far end is a long way off
+  decline: { marginInlineStart: { default: 'auto', [media.desktop]: 0 } },
   error: { margin: 0, fontSize: type.footnote, color: colors.bad },
   // Change…: one line back to the companion
   change: { display: 'grid', gap: space.sm },

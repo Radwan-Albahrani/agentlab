@@ -72,7 +72,8 @@ export function BoardSwitch({
       value: b.key,
       label: b.name,
       icon: <Icon name={b.kind === 'private' ? 'lock' : 'board'} />,
-      hint: plural(b.counts.open, 'open issue'),
+      // short, so the board's name keeps the row on a narrow phone
+      hint: `${b.counts.open} open`,
       keywords: [b.key],
       group: b.kind === 'private' ? 'Private' : 'Team',
     })),

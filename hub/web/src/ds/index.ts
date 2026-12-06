@@ -92,6 +92,6 @@ export { IssueList } from './IssueList';
 export { TodoList } from './TodoList';
 export { Editor, FORMAT_KEYS, Prose, type EditorHandle } from './Editor';
 export { ThreadFoot, ThreadReaction } from './Thread';
-export { BarMenu, ContextActions } from './RowMenu';
+export { ContextActions } from './RowMenu';
 export { revealRow } from 'liquid-glass-ui-sdk';
 export { ColorPicker, RingMark } from './Swatches';

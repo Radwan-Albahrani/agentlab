@@ -21,6 +21,7 @@ import {
   matches,
   MINE,
   moveCard,
+  homeBoard,
   myAgent,
   MY_ISSUES,
   NO_FILTERS,
@@ -48,7 +49,6 @@ import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import {
   BarButton,
-  BarMenu,
   Button,
   captureFlip,
   ChipMenu,
@@ -131,7 +131,7 @@ export default function DocketPage() {
   if (issue) return <Navigate to={`/docket/${issue.toUpperCase()}`} replace />;
   if (IDENTIFIER.test(ref)) return <IssuePage />;
   const all = boards.data;
-  const known = all?.boards.find((b) => b.key === lastBoard()) ?? all?.boards[0];
+  const known = all && homeBoard(all.boards, lastBoard());
   const key = ref.toUpperCase() || known?.key || '';
   const importing = search.get('import') === 'linear';
   const drop = (name: string) => {
@@ -736,9 +736,9 @@ function BoardView({
               }}
             />
           )}
-          <BarMenu label="Board actions" actions={more} />
         </>
       }
+      menu={more}
     >
       {!canEdit && (
         <Group>

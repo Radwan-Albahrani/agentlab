@@ -11,13 +11,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import type { RowAction } from './RowMenu';
 
-/** One of a screen's own items in the bar's ••• menu: what the page's primary action does, for phones too. */
-interface ScreenMenuItem {
-  label: string;
-  icon: string;
-  onSelect: () => void;
-}
+/** One of a screen's own items in the bar's one ••• menu: its other actions, and its primary one for phones too. */
+type ScreenMenuItem = RowAction;
 
 /** What a screen tells the bars: its title, where back goes, its actions (at most two, the first primary) and its
  * own items for the ••• menu. */

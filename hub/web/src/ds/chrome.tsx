@@ -26,6 +26,7 @@ import {
 import { colors, font, layer, media, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { CSSProperties, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
+import { MenuActions } from './RowMenu';
 import { useScreenMenu } from './Screen';
 
 // The frame. Glass floats over solid content and never more than three surfaces at once (DESIGN.md): on a phone
@@ -156,20 +157,13 @@ export interface MoreItem {
   onSelect: () => void;
 }
 
-/** The screen's own items, first in More: its primary action, reachable however narrow the bar. */
+/** The screen's own items, first in More: its other actions and its primary one, reachable however narrow the bar. */
 function ScreenItems() {
   const items = useScreenMenu();
   if (!items.length) return null;
   return (
     <>
-      <MenuGroup>
-        {items.map((m) => (
-          <MenuItem key={m.label} onClick={m.onSelect}>
-            <Icon name={m.icon} />
-            {m.label}
-          </MenuItem>
-        ))}
-      </MenuGroup>
+      <MenuActions actions={items} />
       <MenuSeparator />
     </>
   );

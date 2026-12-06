@@ -73,12 +73,9 @@ const property = (page: Page, name: string) =>
     .getByRole('main')
     .getByRole('list', { name: 'Properties', exact: true })
     .getByRole('button', { name: new RegExp(`^${name}\\b`) });
-/** A board's actions (Boards…, Members, Board settings) or an issue's More (Copy link, Archive). */
+/** A board's actions (Boards…, Members, Board settings) or an issue's (Copy link, Archive), first in the bar's More. */
 const more = async (page: Page, item: string | RegExp) => {
-  await page
-    .getByRole('toolbar', { name: 'Actions' })
-    .getByRole('button', { name: /^(Board actions|More for )/ })
-    .click();
+  await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: item }).click();
 };
 
@@ -387,7 +384,7 @@ for (const width of [390, 320])
     // the tab bar steps aside while typing
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
     const box = await dialog.boundingBox();
-    expect(box && box.width).toBeGreaterThan(width - 24);
+    expect(box?.width).toBeGreaterThan(width - 24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await dialog.getByRole('textbox', { name: 'Title' }).fill('From the phone');
     await dialog.getByRole('button', { name: 'Create', exact: true }).tap();

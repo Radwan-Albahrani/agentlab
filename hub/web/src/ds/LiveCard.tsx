@@ -144,14 +144,15 @@ export function LiveCard({ mark, title, step, waiting, elapsed, steps, at = 0, t
 }
 
 const pin = stylex.create({
-  // on a phone just above the tab bar; on a desktop at the foot of the sidebar
+  // on a phone just above the tab bar; on a desktop at the foot of the sidebar (248 wide, space.md from the window's
+  // edge), inside it as its items are
   dock: {
     position: 'fixed',
     zIndex: layer.bar,
-    left: { default: space.md, [media.desktop]: space.lg },
+    left: { default: space.md, [media.desktop]: `calc(${space.md} * 2)` },
     right: { default: space.md, [media.desktop]: 'auto' },
-    bottom: { default: 'calc(env(safe-area-inset-bottom) + 84px)', [media.desktop]: space.lg },
-    width: { default: 'auto', [media.desktop]: 248 },
+    bottom: { default: 'calc(env(safe-area-inset-bottom) + 84px)', [media.desktop]: `calc(${space.md} * 2)` },
+    width: { default: 'auto', [media.desktop]: `calc(248px - ${space.md} * 2)` },
     maxWidth: 480,
     marginInline: { default: 'auto', [media.desktop]: 0 },
     transitionProperty: 'transform, opacity, visibility',

@@ -2,6 +2,7 @@ import type {
   DocketActor,
   DocketBoard,
   DocketBoardRole,
+  DocketBoardSummary,
   DocketCard,
   DocketLinear,
   DocketLogEntry,
@@ -748,4 +749,15 @@ export function keyFor(name: string): string {
     .filter(Boolean);
   const key = words.length > 1 ? words.map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 3);
   return key.replace(/^[^A-Z]+/, '').slice(0, 10);
+}
+
+/** The board plain /docket opens: the last one opened, else the person's own private one, else the first they can
+ * edit, else the first. */
+export function homeBoard(boards: readonly DocketBoardSummary[], last: string): DocketBoardSummary | undefined {
+  return (
+    boards.find((b) => b.key === last) ??
+    boards.find((b) => b.kind === 'private') ??
+    boards.find((b) => b.role !== 'viewer') ??
+    boards[0]
+  );
 }

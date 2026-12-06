@@ -30,7 +30,6 @@ import { useNow } from '../../lib/useNow';
 import {
   AgentMark,
   BarButton,
-  BarMenu,
   Button,
   DecisionCard,
   Disclosure,
@@ -267,17 +266,18 @@ function Body({
       back={back}
       status={
         <>
-          {status && <span>{status.name}</span>}
+          {/* a run's stage says where it is ("In review"); its status would say it again */}
+          {status && !card.stage && <span>{status.name}</span>}
           <Waits card={card} />
           {card.stage && <RunLine card={card} />}
         </>
       }
       actions={
-        <>
-          {whole && <BarButton icon="bell" label={subscribed ? 'Unsubscribe' : 'Subscribe'} onClick={() => void subscribe()} />}
-          <BarMenu label={`More for ${card.identifier}`} actions={more} />
-        </>
+        whole ? (
+          <BarButton icon="bell" label={subscribed ? 'Unsubscribe' : 'Subscribe'} onClick={() => void subscribe()} />
+        ) : undefined
       }
+      menu={more}
     >
       <Stack gap="tight" label="Title">
         {canEdit ? (

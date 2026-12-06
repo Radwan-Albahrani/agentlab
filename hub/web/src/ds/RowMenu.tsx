@@ -31,7 +31,8 @@ export interface RowAction {
   disabled?: boolean;
 }
 
-function Items({ actions }: { actions: RowAction[] }) {
+/** A menu's actions: the safe ones, then the ones that remove or end something, after a line. */
+export function MenuActions({ actions }: { actions: readonly RowAction[] }) {
   const safe = actions.filter((a) => !a.danger);
   const danger = actions.filter((a) => a.danger);
   const item = (a: RowAction) => (
@@ -57,7 +58,7 @@ export function RowMenu({ label, actions, icon = 'more' }: { label: string; acti
         <Icon name={glyph(icon)} />
       </MenuTrigger>
       <MenuContent align="end">
-        <Items actions={actions} />
+        <MenuActions actions={actions} />
       </MenuContent>
     </Menu>
   );
@@ -69,21 +70,7 @@ export function ContextActions({ actions, children }: { actions: RowAction[]; ch
     <Menu>
       <MenuContextTrigger {...stylex.props(styles.area)}>{children}</MenuContextTrigger>
       <MenuContent>
-        <Items actions={actions} />
-      </MenuContent>
-    </Menu>
-  );
-}
-
-/** A screen's other actions behind one ••• in its bar. */
-export function BarMenu({ label, actions }: { label: string; actions: RowAction[] }) {
-  return (
-    <Menu>
-      <MenuTrigger variant="circle" bare aria-label={label}>
-        <Icon name="more" />
-      </MenuTrigger>
-      <MenuContent align="end">
-        <Items actions={actions} />
+        <MenuActions actions={actions} />
       </MenuContent>
     </Menu>
   );

@@ -1,5 +1,6 @@
-import type { DocketCard, DocketStatus } from '../api/types';
+import type { DocketBoardSummary, DocketCard, DocketStatus } from '../api/types';
 import {
+  homeBoard,
   addDays,
   ageIn,
   beforeIn,
@@ -107,6 +108,27 @@ const STATUSES = [
 ];
 
 describe('docket', () => {
+  it('opens the last board, else your private one, else one you can edit, never a read-only one first', () => {
+    const counts = { open: 0, ready: 0, working: 0, review: 0, waiting: 0 };
+    const board = (key: string, kind: DocketBoardSummary['kind'], role: DocketBoardSummary['role']): DocketBoardSummary => ({
+      id: key,
+      key,
+      name: key,
+      kind,
+      role,
+      counts,
+      linear: false,
+      members: 1,
+    });
+    const boards = [board('ART', 'team', 'viewer'), board('ENG', 'team', 'member'), board('ME', 'private', 'owner')];
+    expect(homeBoard(boards, 'ENG')?.key).toBe('ENG');
+    expect(homeBoard(boards, '')?.key).toBe('ME');
+    expect(homeBoard(boards, 'GONE')?.key).toBe('ME');
+    expect(homeBoard(boards.slice(0, 2), '')?.key).toBe('ENG');
+    expect(homeBoard(boards.slice(0, 1), '')?.key).toBe('ART');
+    expect(homeBoard([], '')).toBeUndefined();
+  });
+
   it('orders statuses by type, then position, and marks each by its type', () => {
     expect(orderStatuses(STATUSES).map((s) => s.id)).toEqual(['backlog', 'ready', 'working', 'review', 'done', 'canceled']);
     expect(statusMark(status('x', 'backlog'))).toEqual({ shape: 'dashed', fill: 0 });
