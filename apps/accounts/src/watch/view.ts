@@ -50,6 +50,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       state: m.state,
       note: m.context.why,
       maybeNotThisPr: m.spec.maybeNotThisPr,
+      op: m.spec.read.op,
       points: points
         .filter((p) => p.monitorId === m.spec.id)
         .slice(0, POINTS)

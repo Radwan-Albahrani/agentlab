@@ -139,6 +139,7 @@ export const MonitorView = z.object({
   state: z.enum(MONITOR_STATES),
   note: z.string(), // why it is disabled, or why the last tick missed
   maybeNotThisPr: z.boolean(),
+  op: z.enum(['count', 'sum', 'value']), // what its number is: events counted, a sum over them, or a value (a p95)
   points: z.array(Point), // the last 48 ticks
 });
 export type MonitorView = z.infer<typeof MonitorView>;
