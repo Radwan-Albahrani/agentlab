@@ -225,7 +225,8 @@ async function preview(key: string): Promise<void> {
     });
     st = { revision: 0, dm, thread: head, buttons: null, status: DRAFT.first('pending') };
     state.drafts[key] = st;
-  } else {
+  } else if (st.buttons) {
+    // a preview that never finished is tried again quietly, never as a new revision
     await chat.post(dm, st.thread ?? null, 'Revised draft', { note: `:pencil2: Revision ${rev}` });
   }
   await send(dm, textMd, images, st.thread ?? null);

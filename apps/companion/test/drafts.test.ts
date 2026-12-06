@@ -224,6 +224,24 @@ test('a file over the cap is reported once and not uploaded', async () => {
   expect(KEY in state.drafts).toBe(false);
 });
 
+test('a preview whose upload failed is tried again in its thread, never as a new revision', async () => {
+  bot.filesUploadV2 = () => Promise.reject(new Error('upload failed'));
+  write('Weekly news', 1);
+  for (let i = 0; i < 2; i++) {
+    const failed = await drafts.tick().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String(failed)).toContain('upload failed');
+  }
+  bot.filesUploadV2 = originals.upload;
+  await drafts.tick();
+  expect(bot.uploads).toHaveLength(1);
+  expect(JSON.stringify(bot.messages)).not.toContain('Revision');
+  expect(draft().revision).toBe(1);
+  expect(draft().buttons).toBeTruthy();
+});
+
 test('the revision brief mentions video only when the draft has one', () => {
   const plain = prompts.reviseDraft('/f', KEY, 'Sam', 'shorter', 2);
   expect(plain).toContain('the screenshots listed in');
