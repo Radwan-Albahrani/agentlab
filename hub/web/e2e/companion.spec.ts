@@ -35,14 +35,14 @@ test('tell the companion: write, pick a channel by typing, send; the toast sits 
   await expect
     .poll(() => sent)
     .toEqual([expect.objectContaining({ text: 'Make a poll: pizza or sushi, ends at 2pm', review: true })]);
-  expect(sent[0].channel).toMatch(/^C/);
+  expect(sent[0]?.channel).toMatch(/^C/);
   await expect(sheet).toBeHidden();
   const note = toast(page, '(test) not sent');
   await expect(note).toBeVisible();
   const at = await note.boundingBox();
   const view = page.viewportSize();
   // at the top, centred: where no bar (Safari's own on a phone) covers it
-  expect(at && at.y).toBeLessThan(60);
+  expect(at?.y).toBeLessThan(60);
   expect(at && view && Math.abs(at.x + at.width / 2 - view.width / 2)).toBeLessThan(4);
 });
 
@@ -193,7 +193,7 @@ test('polls: results with voters, and an open one can be changed (intercepted) @
   await closes.fill('2030-01-01T12:00');
   await closes.blur();
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1].closes).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
+  expect(sent[1]?.closes).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
   // closing announces the result, so it asks first
   await poll.getByRole('button', { name: 'Close the poll now' }).click();
   const confirm = page.getByRole('alertdialog', { name: /^Close "Lunch on Thursday\?" now\?/ });
@@ -352,7 +352,7 @@ test('routing rules: a rule opens in a sheet and saves together; its menu duplic
   await page.getByRole('menuitem', { name: 'Duplicate' }).click();
   await expect.poll(() => saved.length).toBe(2);
   expect(saved[1]).toMatchObject({ note: 'Reviews from Slack (copy)', action: rule('b2', 1, '').action });
-  expect(saved[1].id).toBeUndefined();
+  expect(saved[1]?.id).toBeUndefined();
   await rules.getByRole('button', { name: 'Add a rule' }).click();
   const added = page.getByRole('dialog', { name: 'New rule' });
   await added.getByRole('button', { name: /^What it does:/ }).click();
@@ -381,7 +381,7 @@ test('instructions: a line in both is pointed out, and keeping it in one saves t
 }) => {
   await guard(page);
   const asked: unknown[] = [];
-  await page.route('**/api/companions/scout/instructions', async (route) => {
+  await page.route('**/api/companions/scout/instructions', (route) => {
     if (route.request().method() === 'POST') {
       asked.push(route.request().postDataJSON());
       return route.fulfill({ json: { message: '(test) not sent' } });
@@ -433,18 +433,19 @@ test('settings: each row says its values in one line and opens its page; nothing
 
 test('connection: a secret can be set, never read back (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
-  const sent = await capture(page, 'helper', 'secret');
-  await page.goto('/companions/helper/settings/connection');
+  const sent = await capture(page, 'scout', 'secret');
+  await page.goto('/companions/scout/settings/connection');
   await settled(page);
-  await group(page, /^Telegram/)
-    .getByRole('button', { name: /^Bot token/ })
+  // its chat apps' tokens are its channels'; here GitHub's and its notes
+  await group(page, /^GitHub/)
+    .getByRole('button', { name: /^App ID/ })
     .click();
-  const sheet = page.getByRole('dialog', { name: 'Bot token' });
-  const field = sheet.getByRole('textbox', { name: 'Bot token' });
+  const sheet = page.getByRole('dialog', { name: 'App ID' });
+  const field = sheet.getByRole('textbox', { name: 'App ID' });
   await expect(field).toHaveValue('');
-  await field.fill('123456789:ABC-example');
+  await field.fill('123456');
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => sent).toEqual([expect.objectContaining({ value: '123456789:ABC-example' })]);
+  await expect.poll(() => sent).toEqual([expect.objectContaining({ file: 'github-app-id.txt', value: '123456' })]);
 });
 
 test('diagnostics: its health and log, which copies @one-theme', async ({ page }) => {
@@ -476,7 +477,7 @@ test('a companion channel page: how it listens, and a test message (intercepted)
   const sent = await capture(page, 'scout', 'test');
   await page.goto('/companions/scout/settings/channels');
   await settled(page);
-  await group(page, 'Channels')
+  await group(page, 'Chat apps')
     .getByRole('link', { name: /^Slack/ })
     .click();
   await expect(page).toHaveURL(/\/companions\/scout\/channels\/slack$/);

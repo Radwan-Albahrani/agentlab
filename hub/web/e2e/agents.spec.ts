@@ -22,7 +22,7 @@ test('an agent page opens its chat, terminal, files and browser through the hub,
   await page.goto('/agents/admin');
   await settled(page);
   const open = page.getByRole('main').getByRole('navigation', { name: 'Open' });
-  const via = (next: string) => new RegExp(`/_agentlab/view/admin\\?next=${next.replace(/[/?]/g, '\\$&')}$`);
+  const via = (next: string) => new RegExp(`/_agentlab/view/admin\\?next=${next.replace(/[/?]/g, String.raw`\$&`)}$`);
   await expect(open.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', via('/'));
   await expect(open.getByRole('link', { name: 'Terminal' })).toHaveAttribute('href', via('/_agentlab/terminal/'));
   await expect(open.getByRole('link', { name: 'Files' })).toHaveAttribute('href', via('/_agentlab/files/'));

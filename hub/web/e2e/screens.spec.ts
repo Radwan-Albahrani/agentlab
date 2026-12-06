@@ -1,4 +1,4 @@
-import AxeBuilder from '@axe-core/playwright';
+import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { guard, SCREENS, settled, shotName, shots } from './support';
 
@@ -86,9 +86,7 @@ async function clippedControls(page: Page, also?: (path: string) => Promise<void
           }
         }
         if (!scroller && (r.left < clip.left - 1 || r.right > clip.right + 1))
-          out.push(
-            `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`,
-          );
+          out.push(`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 40)}"`);
       }
       return out;
     });
@@ -104,17 +102,17 @@ test('every button and link sits fully inside the screen and its card', async ({
 });
 
 // 320: the width WCAG's reflow (1.4.10) is defined at; a phone layout never scrolls sideways
-const SIDEWAYS = [320, 390];
+const SIDEWAYS = new Set([320, 390]);
 for (const width of [320, 360, 390, 768])
   test(`phone and tablet at ${width}: every button and link sits fully inside the screen and its card${
-    SIDEWAYS.includes(width) ? ', and nothing scrolls sideways' : ''
+    SIDEWAYS.has(width) ? ', and nothing scrolls sideways' : ''
   } @phone`, async ({ page }, info) => {
     test.slow(); // every screen, on a loaded machine
     await guard(page);
     await page.setViewportSize({ width, height: 844 });
     const wide: string[] = [];
     const clipped = await clippedControls(page, async (path) => {
-      if (!SIDEWAYS.includes(width)) return;
+      if (!SIDEWAYS.has(width)) return;
       const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       if (by > 0) wide.push(`${path} at ${width}px: ${by}px too wide`);
       if (shots && width === 390) await page.screenshot({ path: shotName(info, path), fullPage: true });
@@ -165,7 +163,7 @@ test('the theme and its colours resolve: a status is coloured, the current place
   expect(bg).not.toBe('rgba(0, 0, 0, 0)');
   // the body is dark in the dark projects and light in the light ones
   const lum = await page.evaluate(() => {
-    const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)!.map(Number);
+    const [r = 0, g = 0, b = 0] = (getComputedStyle(document.body).backgroundColor.match(/\d+/g) ?? []).map(Number);
     return (r + g + b) / 3;
   });
   expect(lum < 128).toBe(dark);

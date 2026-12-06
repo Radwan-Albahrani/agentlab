@@ -1,6 +1,6 @@
 # Phone perf harness
 
-`measure.mjs` measures a running hub as an iPhone (390x844 @3x, touch, Safari UA): rAF frame times during each
+`measure.ts` measures a running hub as an iPhone (390x844 @3x, touch, Safari UA): rAF frame times during each
 configured gesture (sheet open/close, tab bar switches, scrolling a list), a tap 80 ms into a sheet's animation, the
 glass on screen per route, cold loads on slow and fast 4G, and the gzip JS a route's first render needs. Chromium runs
 with CPU 4x throttling (long tasks and Event Timing too); WebKit runs unthrottled, rAF gaps over 50 ms standing in.
@@ -13,7 +13,7 @@ mkdir -p /tmp/pw && cd /tmp/pw && echo '{"type":"module","dependencies":{"playwr
   && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install
 sudo systemd-run --quiet --wait --collect --pipe -p MemoryMax=3G -p MemorySwapMax=0 -p RuntimeMaxSec=1800 \
   -E PATH=$(dirname $(which bun)):/usr/bin:/bin -E HOME=$HOME -E PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright \
-  --working-directory=/tmp/pw $(which bun) <repo>/hub/web/e2e/phone-perf/measure.mjs \
+  --working-directory=/tmp/pw $(which bun) <repo>/hub/web/e2e/phone-perf/measure.ts \
   --base http://127.0.0.1:7989 --config <repo>/hub/web/e2e/phone-perf/hub-config.json --out /tmp/pw/after \
   [--dist <built dist folder>] [--runs 3] [--load-runs 3] [--browsers chromium,webkit] [--parts gestures,load] [--routes /,/docket]
 ```

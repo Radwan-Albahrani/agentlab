@@ -35,7 +35,9 @@ async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => vo
   });
 }
 
-type Need = { decisions?: { id: string; who: string; title: string }[] };
+interface Need {
+  decisions?: { id: string; who: string; title: string }[];
+}
 
 const decisionsList = (page: Page) => page.getByRole('main').getByRole('group', { name: 'Decisions' });
 
@@ -147,7 +149,7 @@ test('later: a desktop row is put off by its Later button, with an Undo; never a
   await row.getByRole('button', { name: 'Later', exact: true }).click();
   await expect.poll(() => asked.length).toBe(1);
   expect(asked[0]).toMatchObject({ key: 'scout/ask|C0REQ:7.1' });
-  expect(asked[0].until).toBeGreaterThan(Date.now() / 1000);
+  expect(asked[0]?.until).toBeGreaterThan(Date.now() / 1000);
   expect(decided).toEqual([]);
   await toast(page, /^Moved to/)
     .getByRole('button', { name: 'Undo' })

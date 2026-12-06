@@ -42,9 +42,9 @@ test('live updates: a change notice from the hub refetches only the screen it na
   page,
 }) => {
   await guard(page);
-  let release = () => {};
-  const held = new Promise<void>((r) => {
-    release = r;
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
   await page.route(/\/api\/events$/, async (route) => {
     await held;
@@ -59,7 +59,7 @@ test('live updates: a change notice from the hub refetches only the screen it na
   await settled(page);
   const count = (path: string) => asked.filter((p) => p === path).length;
   const [overviews, navs] = [count('/api/overview'), count('/api/nav')];
-  release();
+  release?.();
   await expect.poll(() => count('/api/overview')).toBeGreaterThan(overviews);
   expect(count('/api/nav')).toBe(navs); // the menu did not change: not asked again
 });
