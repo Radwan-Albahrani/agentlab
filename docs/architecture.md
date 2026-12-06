@@ -300,7 +300,7 @@ On `cluster.domain`, paths decide the tool:
 People use their own Claude / Codex accounts, so a new agent starts at onboarding, not T3:
 
 1. **Onboarding** (the person's hub, `https://<hub_domain>/agents/<id>/onboarding`, backed by the agent's Accounts API): sign in to Claude Code and/or Codex (device-code flows), add connectors /
-   MCP servers, optionally GitHub (`gh auth login` device flow). At least one AI sign-in is required to finish; the
+   MCP servers (from T3 0.1.14: in T3's Settings → Tools, see below), optionally GitHub (`gh auth login` device flow). At least one AI sign-in is required to finish; the
    Accounts app records completion in `~/.config/agent/onboarded` and serves `GET /api/onboarding` → `{done, steps}`.
 2. **The gate enforces it**: in pass 1, a request for T3 (`/` paths) on an agent whose onboarding isn't done gets a
    302 to `https://<hub_domain>/agents/<id>/onboarding` (the gate asks `http://agent-<id>:8790/api/onboarding` with the agent's Accounts key, caching `done`; admins
@@ -344,6 +344,15 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
+- **From T3 0.1.14 chats get their MCP servers from T3** (`apps/accounts/src/t3mcp.ts`). Through T3's settings RPC
+  (`server.updateSettings`, a short-lived `settings:write providers:manage` token), Accounts turns T3's Labs MCP
+  gateway on once and adds each catalogue and custom connector to T3's `mcpServers` once (on when signed in, off
+  otherwise), GitHub with its header as a T3 secret kept in step with gh's token, and code mode's pctx as the `code`
+  server. T3 then signs OAuth servers in itself and serves them at `/mcp/up/<name>`. A connector leaves Claude Code's
+  and Codex's own config once `mcpGateway.servers` says T3 is signed in to it (GitHub once T3 has it), under the same
+  name, so a chat never has two copies. Code mode follows T3's `code` switch. Code mode's pctx keeps reaching
+  connectors through mcp-remote and the `~/.mcp-auth` sign-ins (`connectors.background`, the one place that picks
+  that credential): T3 gives no credential to callers outside its sessions. Before 0.1.14 nothing changes.
 - **The `channels` MCP server sets up the owner's channels from the agent's own chats.** `/usr/local/bin/channels-mcp`
   is the same relay, to `127.0.0.1:8793/mcp/channels`; the Accounts app serves it (`apps/accounts/src/channels-mcp.ts`)
   to a thread granted to no companion and started by none through the bridge only (a companion's chat is refused,
