@@ -1,7 +1,16 @@
 // Ported from cli/tests/test_cli.py: DiskSizes (sizes, shrinking, the ext4 -> btrfs conversion and its job, status and
 // doctor lines of the disks).
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import type { AgentCfg, Cluster } from '../src/config.ts';
 import * as convert from '../src/convert.ts';
 import * as deploy from '../src/deploy.ts';
@@ -725,6 +734,7 @@ async function job({
   if (staged !== false) writeFileSync(`${img}.btrfs`, staged === true ? 'btrfs' : staged);
   const u: disks.Unit = { name: 'sara', image: img, mount: mnt, size: '1g', stacks: ['agentlab-agent-sara'] };
   const cfg = perPerson({}, tmp);
+  for (const a of cfg.agents) a.path = `${mnt}/${a.id}`; // on its disk, as the config resolves it
   if (state) saveProgress(cfg, 'sara', { state, at: 0, why: '', data: 0, started: 0 });
   const mounted = new Set([mnt]);
   const calls: string[] = [];
@@ -1008,14 +1018,37 @@ describe('DiskSizes: unmounting and the filesystem', () => {
       if (cmd[0] === 'stat') return [0, fs === 'btrfs' ? 'btrfs' : 'ext2/ext3'];
       return [0, cmd[0] === 'lsattr' ? '---------------------- x' : ''];
     });
-    spyOn(util, 'chown').mockImplementation(() => undefined);
-    const folder = `${tmp}/agent/home/.t3/userdata`;
-    expect(disks.wantsNocow(folder)).toBe(true); // missing: made with the flag
-    disks.nocow(folder);
-    expect(existsSync(folder)).toBe(true);
-    expect(calls).toContain(`chattr +C ${folder}`);
+    const agent = `${tmp}/agent`;
+    mkdirSync(agent);
+    expect(disks.wantsNocow(agent, 'home/.t3/userdata')).toBe(true); // missing: made with the flag
+    disks.nocow(agent, 'home/.t3/userdata');
+    expect(statSync(`${agent}/home/.t3/userdata`).isDirectory()).toBe(true);
+    expect(calls).toContain('chattr +C .'); // run inside the folder opened without following links
+    expect(disks.wantsNocow(agent, 'home/.t3/userdata')).toBe(true); // lsattr (faked) shows no C yet
     fs = 'ext4';
-    expect(disks.wantsNocow(folder)).toBe(false); // ext4 has no copy-on-write to turn off
+    expect(disks.wantsNocow(agent, 'home/.t3/userdata')).toBe(false); // ext4 has no copy-on-write to turn off
+  });
+
+  test.each(disks.NOCOW)('a link the agent put in %s is never followed: the place it points at is untouched', (sub) => {
+    const tmp = temp();
+    const calls: { cmd: string; cwd: string }[] = [];
+    spyOn(util, 'run').mockImplementation((cmd, opts) => {
+      calls.push({ cmd: cmd.join(' '), cwd: opts?.cwd ?? '' });
+      return [0, cmd[0] === 'stat' ? 'btrfs' : '---------------------- .'];
+    });
+    const agent = `${tmp}/agent`;
+    const outside = `${tmp}/outside`;
+    mkdirSync(`${agent}/home`, { recursive: true });
+    mkdirSync(outside);
+    const first = sub.split('/').slice(0, 2).join('/'); // ~/.t3 or ~/.local
+    symlinkSync(outside, `${agent}/${first}`);
+    expect(() => disks.wantsNocow(agent, sub)).toThrow(`${agent}/${first} is a symlink`);
+    expect(() => {
+      disks.nocow(agent, sub);
+    }).toThrow(/remove or rename .* then run agentctl apply again/);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(statSync(outside).uid).toBe(process.getuid?.() ?? 0); // never handed to the agent
+    expect(calls.filter((c) => c.cmd.startsWith('chattr'))).toEqual([]);
   });
 
   test('a converted image mounted from fstab boots as btrfs', () => {
