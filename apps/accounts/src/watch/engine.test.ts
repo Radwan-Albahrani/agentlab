@@ -6,9 +6,10 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ReleasedError } from '@agentlab/queue';
 import { handovers, openRuns } from '../db/index.ts';
 import type { Chats } from '../docket/chats.ts';
-import { testCtx, type TestCtx } from '../testing.ts';
+import { testCtx, within, type TestCtx } from '../testing.ts';
 import * as engine from './engine.ts';
 import { McpPool, TIMES } from './mcp.ts';
 import * as store from './store.ts';
@@ -87,6 +88,7 @@ interface Rig {
   calls: () => { name: string; arguments: Record<string, string> }[];
   gh: Record<string, string>;
   asked: string[];
+  stopping: AbortController;
   close: () => Promise<void>;
 }
 
@@ -142,6 +144,7 @@ function setup(): Rig {
     activity: () => Promise.resolve(0),
   };
   const gh: Record<string, string> = {};
+  const stopping = new AbortController();
   const d: engine.WatchDeps = {
     ctx,
     db,
@@ -178,6 +181,7 @@ function setup(): Rig {
     hasBot: () => false,
     pausedUntil: () => Promise.resolve(undefined),
     pollMs: 5,
+    stopped: stopping.signal,
   };
   return {
     ctx,
@@ -201,7 +205,9 @@ function setup(): Rig {
     },
     gh,
     asked,
+    stopping,
     close: async () => {
+      stopping.abort();
       await mcp.close();
       close();
     },
@@ -317,6 +323,20 @@ async function fixWaiting(): Promise<{ id: string; hit: string }> {
 }
 
 describe('a PR watch', () => {
+  test('a step waiting on its chat lets go when the service stops, and sends the chat nothing more', async () => {
+    const { id } = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner in Slack', called: FROM_SLACK });
+    rig.d.chats.running = () => Promise.resolve(true); // the chat never ends by itself
+    const step = engine.explore(rig.d, { watchId: id }, noop).then(
+      () => 'ended',
+      (e: unknown) => (e instanceof ReleasedError ? 'let go' : String(e)),
+    );
+    await Bun.sleep(30);
+    const sent = rig.sent.length;
+    rig.stopping.abort();
+    expect(await within(step, 500)).toBe('let go');
+    expect([rig.sent.length, state(id)]).toEqual([sent, 'mapping']);
+  });
+
   test('started, mapped, its read-only monitor tried with a real window, and the plan approved once per repository', async () => {
     const started = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner in Slack', called: FROM_SLACK });
     expect([started.again, state(started.id)]).toEqual([false, 'mapping']);

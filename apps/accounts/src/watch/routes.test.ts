@@ -44,6 +44,7 @@ beforeEach(async () => {
     hasBot: () => true,
     pausedUntil: () => Promise.resolve(undefined),
     pollMs: 5,
+    stopped: new AbortController().signal,
   };
   for (const [id, who] of [
     ['w-mine', 'sprout'],

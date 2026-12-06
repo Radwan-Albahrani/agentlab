@@ -17,6 +17,7 @@ import { handovers, watchClaims, watches, watchHits, watchMonitors, watchPoints 
 import type { Chats } from '../docket/chats.ts';
 import { handoverOver, moveHandover } from '../docket/handover-machine.ts';
 import type { Workspace } from '../docket/repos.ts';
+import { going, pause } from '../docket/stopping.ts';
 import { freshClaim } from './claim-machine.ts';
 import { brokeBy, decide, verdictOf } from './claims.ts';
 import { freshMonitor, monitorLive } from './monitor-machine.ts';
@@ -87,6 +88,7 @@ export interface WatchDeps extends store.Store {
   hasBot: () => boolean;
   pausedUntil: () => Promise<number | undefined>; // a usage limit holds the model until then
   pollMs: number;
+  stopped: AbortSignal; // the service stops: a step waiting on its chat lets go (ReleasedError) and reads nothing more
 }
 
 export type Checkpoint = (patch: Record<string, unknown>) => Promise<void>;
@@ -100,7 +102,6 @@ export class Later extends Error {
   }
 }
 
-const idle = (ms: number) => Bun.sleep(ms);
 const safeId = (s: string) => s.replace(/[^\w.-]/g, '-');
 
 export function folder(d: store.Store, id: string): string {
@@ -217,12 +218,13 @@ async function awaitFile(
 ): Promise<unknown> {
   let reminded = o.reminded;
   for (;;) {
+    going(d.stopped);
     if (await d.chats.running(thread)) {
       if (d.ctx.now() - o.since > o.capS) {
         await d.chats.stop(thread).catch(() => undefined);
         return 'late';
       }
-      await idle(d.pollMs);
+      await pause(d.stopped, d.pollMs);
       continue;
     }
     if (existsSync(path)) return readJson(path) ?? { unreadable: true };
@@ -230,7 +232,7 @@ async function awaitFile(
     await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
     reminded = true;
     await o.checkpoint({ reminded: true });
-    await idle(d.pollMs);
+    await pause(d.stopped, d.pollMs);
   }
 }
 
