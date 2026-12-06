@@ -59,7 +59,8 @@ export const FIX_STATES = [
   'pr_open',
   'reviewed',
   'waiting_owner',
-  'merging',
+  'merging', // the owner's Merge, held 6 s for an Undo
+  'merge_running', // GitHub is merging it: too late for an Undo
   'merged',
   'dismissed',
   'declined',
@@ -87,8 +88,9 @@ export type WatchLog = z.infer<typeof WatchLog>;
 export const NOTICE_KINDS = ['started', 'released', 'severe', 'hit', 'claim', 'fix', 'needs', 'summary'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
-// A notice's buttons: what the owner may decide from a chat app (anything else is the hub's).
-export const BUTTON_ACTIONS = ['merge', 'decline', 'confirm', 'stop'] as const;
+// What the owner may decide from a chat app (anything else is the hub's): a notice's buttons, and the Undo a companion
+// shows on its own reply to a Merge.
+export const BUTTON_ACTIONS = ['merge', 'undo', 'decline', 'confirm', 'stop'] as const;
 export const NoticeButton = z.object({
   action: z.enum(BUTTON_ACTIONS),
   label: z.string(),
@@ -287,6 +289,14 @@ export const watchOwner = {
     input: z.object({}),
     output: z.object({ watches: z.array(WatchView), connectors: z.array(z.string()) }),
   }),
+  // how many asks the owner has waiting (a watch's need, a fix to merge), the hub's Needs you number: counts only
+  needs: call({
+    method: 'GET',
+    path: '/api/watches/needs',
+    input: z.object({}),
+    output: z.object({ asks: z.number().int() }),
+  }),
   start: call({ method: 'POST', path: '/api/watches/start', input: StartInput, output: Started }),
+  // confirm only from the hub: an agent's own chats can't approve a watch's plan (routes.ts)
   act: call({ method: 'POST', path: '/api/watches/act', input: ActInput, output: z.object({ message: z.string() }) }),
 } as const;

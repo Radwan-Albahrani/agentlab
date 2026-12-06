@@ -16,11 +16,12 @@ const PR = { repo: 'acme/api', number: 131, url: 'https://github.com/acme/api/pu
 const EVENTS: FixEvent[] = [
   { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
   { type: 'pr_opened', pr: PR, sha: 'f00d' },
-  { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review' },
+  { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
   { type: 'offered' },
   { type: 'merge', by: 'the owner' },
   { type: 'undo' },
+  { type: 'run' },
   { type: 'merged' },
   { type: 'merge_failed', why: 'CI is failing' },
   { type: 'decline', by: 'the owner' },
@@ -33,7 +34,8 @@ const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed' }],
   ['reviewed', { offered: 'waiting_owner' }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged' }],
-  ['merging', { merged: 'merged', merge_failed: 'waiting_owner', undo: 'waiting_owner' }],
+  ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner' }],
+  ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo: GitHub is merging it
   ['merged', {}],
   ['dismissed', {}],
   ['declined', {}],
@@ -60,22 +62,23 @@ describe('the fix machine', () => {
 
   test('ours: drafted, opened, reviewed, offered, merged by the owner', () => {
     const merged = EVENTS.filter((e) =>
-      ['verdict', 'pr_opened', 'reviewed', 'offered', 'merge', 'merged'].includes(e.type),
+      ['verdict', 'pr_opened', 'reviewed', 'offered', 'merge', 'run', 'merged'].includes(e.type),
     ).reduce(moveFix, freshFix());
-    expect([fixState(merged), merged.context.pr, merged.context.review, merged.context.by, fixOver('merged')]).toEqual([
-      'merged',
-      PR,
-      'approve',
-      'the owner',
-      true,
-    ]);
+    expect([
+      fixState(merged),
+      merged.context.pr,
+      merged.context.review,
+      merged.context.by,
+      merged.context.sha, // the commit the review saw, not the one the PR was opened with
+      fixOver('merged'),
+    ]).toEqual(['merged', PR, 'approve', 'the owner', 'beef', true]);
   });
 
   test('noise or not ours ends it dismissed; a refused merge goes back to the owner with why', () => {
     const noise = moveFix(freshFix(), { type: 'verdict', verdict: 'noise', summary: 'deploy chatter' });
     expect([fixState(noise), noise.context.verdict]).toEqual(['dismissed', 'noise']);
     expect(fixState(moveFix(freshFix(), { type: 'verdict', verdict: 'not_ours', summary: '' }))).toBe('dismissed');
-    const back = moveFix(at('merging'), { type: 'merge_failed', why: 'CI is failing' });
+    const back = moveFix(at('merge_running'), { type: 'merge_failed', why: 'CI is failing' });
     expect([fixState(back), back.context.why]).toEqual(['waiting_owner', 'CI is failing']);
   });
 });

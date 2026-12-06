@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openRuns } from '../db/index.ts';
+import { handovers, openRuns } from '../db/index.ts';
 import type { Chats } from '../docket/chats.ts';
 import { testCtx, type TestCtx } from '../testing.ts';
 import * as engine from './engine.ts';
@@ -95,7 +95,7 @@ let rig: Rig;
 function setup(): Rig {
   const dir = mkdtempSync(join(tmpdir(), 'watch-'));
   dirs.push(dir);
-  const base = testCtx();
+  const base = testCtx({ hubDomain: 'hub.example.com' });
   dirs.push(base.env.home);
   const ctx = Object.assign(base, { clock: 1_800_000_000 });
   ctx.now = () => ctx.clock;
@@ -282,6 +282,40 @@ async function released(handover?: unknown): Promise<string> {
   return id;
 }
 
+// Released, spiked, and triaged as this PR's: the watch is fixing.
+async function triagedOurs(): Promise<{ id: string; hit: string }> {
+  const id = await released();
+  rig.answers({ query_logs: { text: csv({ payment_failed: 41 }) } });
+  rig.ctx.clock += 900;
+  await engine.tick(rig.d, { watchId: id });
+  const hit = (store.hitsOf(rig.d, id)[0] as store.HitRow).id;
+  rig.handOver((file) => [file, { verdict: 'ours', summary: 'Ours.' }]);
+  await engine.wake(rig.d, { watchId: id, hitId: hit }, noop);
+  return { id, hit };
+}
+
+// The fix chat hands over its draft PR #131 (the owner's, new, a draft at h131).
+async function fixOpened(id: string, hit: string): Promise<void> {
+  rig.gh['api user'] = 'sara-gh';
+  rig.gh['pr view 131'] = prJson({
+    url: 'https://github.com/acme/api/pull/131',
+    author: { login: 'sara-gh' },
+    isDraft: true,
+    createdAt: iso(rig.ctx.clock),
+    headRefOid: 'h131',
+  });
+  rig.gh['pr ready 131'] = '';
+  rig.handOver((file) => [file, { pr: { repo: 'acme/api', number: 131, url: 'https://evil.test/131' } }]);
+  await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+}
+
+// A fix waiting for the owner's Merge, with no companion to review it.
+async function fixWaiting(): Promise<{ id: string; hit: string }> {
+  const t = await triagedOurs();
+  await fixOpened(t.id, t.hit);
+  return t;
+}
+
 describe('a PR watch', () => {
   test('started, mapped, its read-only monitor tried with a real window, and the plan approved once per repository', async () => {
     const started = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner in Slack', called: FROM_SLACK });
@@ -318,7 +352,7 @@ describe('a PR watch', () => {
     expect(await engine.act(rig.d, { id: started.id, action: 'confirm', by: 'the owner' })).toBe(
       'Watching #123 to production.',
     );
-    expect([state(started.id), store.memory(rig.ctx).repos['acme/api']?.confirmed]).toEqual(['validating', true]);
+    expect([state(started.id), store.repoConfig(rig.d, 'acme/api')?.confirmed]).toEqual(['validating', true]);
     await engine.validate(rig.d, { watchId: started.id });
     expect(state(started.id)).toBe('armed');
     const view = await viewOf(rig.d, row(started.id));
@@ -359,11 +393,61 @@ describe('a PR watch', () => {
     expect((await viewOf(rig.d, row(id))).monitors.map((m) => [m.id, m.asks])).toEqual([['plain', true]]);
     await engine.act(rig.d, { id, action: 'confirm', by: 'the owner' });
     await engine.validate(rig.d, { watchId: id });
-    expect([state(id), rig.calls().map((c) => c.name), store.memory(rig.ctx).tools]).toEqual([
+    expect([state(id), rig.calls().map((c) => c.name), store.approvedTools(rig.d)]).toEqual([
       'armed',
       ['run_query'],
       ['logs/run_query'],
     ]);
+  });
+
+  test('approvals live in the Accounts app’s database: a file the chat can write approves nothing', async () => {
+    writeFileSync(
+      join(rig.ctx.paths.config, 'watch.json'),
+      JSON.stringify({ repos: {}, tools: ['logs/run_query', 'logs/post_message'] }),
+    );
+    const id = await mapped({ monitors: [{ ...MONITOR, tool: 'run_query' }], release: { kind: 'github-deployment' } });
+    expect([state(id), row(id).asks, rig.calls()]).toEqual(['needs_you', ['logs/run_query'], []]);
+  });
+
+  test('a release signal marked destructive is dropped after the repair round: GitHub deployments, never the tool', async () => {
+    const signal = { kind: 'mcp', server: 'logs', tool: 'post_message', args: {}, rows: ['r'], sha: ['s'], at: ['a'] };
+    const id = await mapped({ monitors: [MONITOR], release: signal });
+    expect(rig.sent.at(-1)).toContain('the release signal: logs marks post_message as one that changes things');
+    await engine.explore(rig.d, { watchId: id, sent: true }, noop); // handed over the same again
+    await engine.validate(rig.d, { watchId: id });
+    expect([state(id), row(id).config?.release, row(id).asks]).toEqual([
+      'needs_you',
+      { kind: 'github-deployment', environment: 'production' },
+      [],
+    ]);
+    expect(notices().at(-1)?.[1]).toContain("I'll know it's live when a GitHub deployment to production succeeds");
+    await engine.act(rig.d, { id, action: 'confirm', by: 'the owner' });
+    await engine.validate(rig.d, { watchId: id });
+    deployed();
+    await engine.release(rig.d, { watchId: id });
+    expect([state(id), [...new Set(rig.calls().map((c) => c.name))]]).toEqual(['watching', ['query_logs']]);
+  });
+
+  test('an approved release tool its server later marks destructive is not called: the repository follows GitHub deployments', async () => {
+    const signal = { kind: 'mcp', server: 'logs', tool: 'run_query', args: {}, rows: ['r'], sha: ['s'], at: ['a'] };
+    const id = await mapped({ monitors: [MONITOR], release: signal });
+    expect(row(id).asks).toEqual(['logs/run_query']);
+    await engine.act(rig.d, { id, action: 'confirm', by: 'the owner' });
+    await engine.validate(rig.d, { watchId: id });
+    rig.answers(
+      { query_logs: { text: csv({ payment_failed: 2 }) } },
+      { tools: [LOG_TOOL, { ...PLAIN_TOOL, annotations: { destructiveHint: true } }] },
+    );
+    await rig.d.mcp.close(); // the server's tools listed again
+    deployed();
+    await engine.release(rig.d, { watchId: id });
+    expect([
+      rig.calls().some((c) => c.name === 'run_query'),
+      row(id).config?.release.kind,
+      store.repoConfig(rig.d, 'acme/api')?.release.kind,
+    ]).toEqual([false, 'github-deployment', 'github-deployment']);
+    await engine.release(rig.d, { watchId: id });
+    expect(state(id)).toBe('watching');
   });
 
   test('the release is not polled until the owner approves the plan', async () => {
@@ -540,6 +624,23 @@ describe('a PR watch', () => {
     expect(engine.safeLink(rig.ctx, 'logs', 'http://logs.example.com/x')).toBe('');
     expect(engine.safeLink(rig.ctx, 'logs', 'https://127.0.0.1:7190/api')).toBe('');
     expect(engine.safeLink(rig.ctx, 'logs', 'https://evil.test/x')).toBe('');
+    // the registrable domain on the public suffix list, never a look-alike two labels from the end
+    expect(engine.safeLink(rig.ctx, 'logs', 'https://example.github.io/x')).toBe('');
+    expect(engine.safeLink(rig.ctx, 'logs', 'https://example.evil.test/x')).toBe('');
+    expect(engine.safeLink(rig.ctx, 'logs', 'https://github.com.evil.test/x')).toBe('');
+    writeFileSync(rig.ctx.paths.mcpStore, JSON.stringify({ uk: { url: 'https://mcp.logs.example.co.uk/mcp' } }));
+    expect(engine.safeLink(rig.ctx, 'uk', 'https://app.example.co.uk/e/1')).toBe('https://app.example.co.uk/e/1');
+    expect(engine.safeLink(rig.ctx, 'uk', 'https://anyone.co.uk/e/1')).toBe('');
+  });
+
+  test('chat never carries an error’s text: the watch’s card on the hub does', async () => {
+    const { id } = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner in Slack', called: FROM_SLACK });
+    rig.d.chats.start = () => Promise.resolve({ error: 'token for sam@example.com was refused' });
+    await engine.explore(rig.d, { watchId: id }, noop);
+    expect([row(id).context.need?.detail, notices().at(-1)?.[1]]).toEqual([
+      'Could not start the exploration chat: token for sam@example.com was refused',
+      "#123's watch stopped on an error. Retry it from the hub. Details on the hub: https://hub.example.com/agents/sara#watches",
+    ]);
   });
 
   test('before the usual is in only absolute rules fire; out of tries reading it, ticks start without it', async () => {
@@ -638,9 +739,7 @@ describe('a PR watch', () => {
     rig.ctx.clock += 900;
     await engine.tick(rig.d, { watchId: id });
     expect(store.claimsOf(rig.d, id)[0]?.state).toBe('confirmed');
-    expect(notices().at(-1)?.[1]).toBe(
-      '#123 adds the gift-card balance check: confirmed (used 6× in production, no errors on its path).',
-    );
+    expect(notices().at(-1)?.[1]).toBe('#123 "adds the gift-card balance check": confirmed.');
     rig.answers({
       query_logs: { text: csv({ ok: 3 }) },
       run_query: { text: csv({ 'DrizzleQueryError on gift_cards.balance': 12 }) },
@@ -654,11 +753,21 @@ describe('a PR watch', () => {
       'hit',
     ]);
     expect(job('watch-wake')?.data['hitId']).toBe(`${id}/claim/gift`);
-    expect(notices().at(-1)?.[1]).toBe('#123: adds the gift-card balance check isn’t working.');
-    rig.handOver((file) => [file, { verdict: 'not_ours', summary: 'A migration ran late.' }]);
+    expect(notices().at(-1)?.[1]).toBe('#123: "adds the gift-card balance check" isn’t working.');
+    rig.handOver((file) => [file, { verdict: 'not_ours', summary: 'A migration ran late for sam@example.com.' }]);
     await engine.wake(rig.d, { watchId: id, hitId: `${id}/claim/gift` }, noop);
     expect(rig.sent.at(-1)).toContain(
       'The PR claims it adds the gift-card balance check, and in production that is failing',
+    );
+    // the model's words stay on the hub; chat gets the claim's state and a link
+    expect(notices().at(-1)?.[1]).toBe(
+      '#123: "adds the gift-card balance check" isn’t working, but not because of this PR. Details on the hub: https://hub.example.com/agents/sara#watches',
+    );
+    rig.ctx.clock = row(id).context.endsAt;
+    await engine.end(rig.d, { watchId: id });
+    expect(row(id).summary).toContain('DrizzleQueryError on gift_cards.balance (12×)'); // the hub's
+    expect(notices().at(-1)?.[1]).toBe(
+      '#123: Didn’t work. "adds the gift-card balance check": failing; no new issues in 4 h after release. Details on the hub: https://hub.example.com/agents/sara#watches',
     );
   });
 
@@ -694,9 +803,10 @@ describe('a PR watch', () => {
       'partly',
       { before: 420, after: 415, unit: 'ms', samples: 0 },
     ]);
-    expect(notices().at(-1)?.[1]).toBe(
+    expect([row(id).summary, notices().at(-1)?.[1]]).toEqual([
       '#123: Partly verified. speeds up the board query: not confirmed (no real change: 420 ms → 415 ms); no new issues in 4 h after release.',
-    );
+      '#123: Partly verified. "speeds up the board query": not confirmed; no new issues in 4 h after release. Details on the hub: https://hub.example.com/agents/sara#watches',
+    ]);
     expect(job('watch-investigate')?.data).toEqual({ watchId: id, claimId: `${id}/board` });
     rig.handOver((file) => [
       file,
@@ -705,6 +815,9 @@ describe('a PR watch', () => {
     await engine.investigate(rig.d, { watchId: id, claimId: `${id}/board` }, noop);
     expect(store.claimsOf(rig.d, id)[0]?.context.report).toBe(
       'The new index is not used: the planner picks a seq scan.\nFollow-up: Add the composite index.',
+    );
+    expect(notices().at(-1)?.[1]).toBe(
+      '#123 "speeds up the board query": looked into it. Details on the hub: https://hub.example.com/agents/sara#watches',
     );
   });
 
@@ -809,6 +922,196 @@ describe('a PR watch', () => {
     rig.ctx.clock += engine.REFRESH_STUCK_S + 1;
     writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: (rig.ctx.clock + 3600) * 1000 }));
     expect(await engine.checkSignin(rig.d, 'logs')).toBe('expired');
+  });
+
+  test('a monitor must read what its claim needs: a performance claim one value, a fix claim a count', async () => {
+    const claims = [
+      { id: 'fast', kind: 'performance', text: 'speeds up the board query', unit: 'ms' },
+      { id: 'gone', kind: 'fix', text: 'fixes the timeout' },
+    ];
+    const counted = { ...MONITOR, id: 'fast-p95', claim: 'fast', role: 'measure', rule: undefined };
+    const valued = {
+      ...MONITOR,
+      id: 'gone-errors',
+      claim: 'gone',
+      role: 'measure',
+      rule: undefined,
+      read: { ...MONITOR.read, op: 'value' },
+    };
+    await mapped({ claims, monitors: [counted, valued], release: { kind: 'github-deployment' } });
+    expect(rig.sent.at(-1)).toContain(
+      'fast-p95: a performance claim reads one value: "role": "measure", "op": "value"',
+    );
+    expect(rig.sent.at(-1)).toContain('gone-errors: a fix claim counts its error: "role": "measure", "op": "count"');
+  });
+
+  test('a review the companion did is the commit the merge takes; looking for it never holds a job', async () => {
+    const { id, hit } = await triagedOurs();
+    rig.d.hasBot = () => true;
+    await fixOpened(id, hit);
+    // the fix job ends at once: the review is looked for by its own short jobs, a minute apart
+    expect([store.hitRow(rig.d, hit)?.fixState, job('watch-review')?.delayMs]).toEqual(['pr_open', 60_000]);
+    const handover = rig.d.db.select().from(handovers).get();
+    expect([handover?.repo, handover?.number, handover?.state]).toEqual(['acme/api', 131, 'open']);
+    const looks = rig.jobs.added.filter((j) => j.name === 'watch-review').length;
+    rig.ctx.clock += 60;
+    await engine.review(rig.d, { watchId: id, hitId: hit });
+    expect(rig.jobs.added.filter((j) => j.name === 'watch-review').length).toBe(looks + 1); // not yet: looks again
+    // the companion reviewed the head after a push (h132), not the one handed over (h131)
+    const url = 'https://github.com/acme/api/pull/131#pullrequestreview-77';
+    rig.d.db.update(handovers).set({ state: 'done', verdict: 'approve', url }).run();
+    rig.gh['pulls/131/reviews/77'] = 'h132\n';
+    await engine.review(rig.d, { watchId: id, hitId: hit });
+    expect([store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.sha]).toEqual([
+      'waiting_owner',
+      'h132',
+    ]);
+    expect(notices().at(-1)?.[1]).toContain('(review: approved)');
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner' });
+    rig.gh['pr merge 131'] = '';
+    await engine.merge(rig.d, { watchId: id, hitId: hit });
+    expect(rig.asked.find((a) => a.startsWith('pr merge'))).toBe(
+      'pr merge 131 -R acme/api --squash --match-head-commit h132',
+    );
+  });
+
+  test('a companion that never picks the review up: offered unreviewed after a few minutes', async () => {
+    const { id, hit } = await triagedOurs();
+    rig.d.hasBot = () => true;
+    await fixOpened(id, hit);
+    rig.ctx.clock += 301;
+    await engine.review(rig.d, { watchId: id, hitId: hit });
+    const fix = store.hitRow(rig.d, hit)?.fixContext;
+    expect([store.hitRow(rig.d, hit)?.fixState, fix?.review, fix?.why]).toEqual([
+      'waiting_owner',
+      'none',
+      'the companion did not pick it up',
+    ]);
+  });
+
+  test('an Undo once GitHub is merging is refused: it never says nothing was merged while it merges', async () => {
+    const { id, hit } = await fixWaiting();
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner' });
+    let answer: (v: { code: number; out: string }) => void = () => undefined;
+    const gh = rig.d.gh;
+    rig.d.gh = (args) =>
+      args[0] === 'pr' && args[1] === 'merge'
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : gh(args);
+    const merging = engine.merge(rig.d, { watchId: id, hitId: hit });
+    await Bun.sleep(1);
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('merge_running');
+    expect(await refused(engine.act(rig.d, { id, action: 'undo', hit, by: 'the owner' }))).toBe(
+      'Too late: it is merging.',
+    );
+    answer({ code: 0, out: '' });
+    await merging;
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('merged');
+  });
+
+  test('a fix that changed since its review is not offered again: the owner merges it on GitHub if they want', async () => {
+    const { id, hit } = await fixWaiting();
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner' });
+    rig.d.gh = () => Promise.resolve({ code: 1, out: 'Head branch was modified. Review and try the merge again.' });
+    await engine.merge(rig.d, { watchId: id, hitId: hit });
+    expect([store.hitRow(rig.d, hit)?.fixState, notices().at(-1)]).toEqual([
+      'waiting_owner',
+      [
+        'fix',
+        "Didn't merge the fix for #123: it changed since it was reviewed. Merge it on GitHub if you still want it.",
+        ['decline'],
+      ],
+    ]);
+  });
+
+  test('a fix PR GitHub shows no head commit for is refused: a merge is always pinned', async () => {
+    const { id } = await triagedOurs();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = prJson({
+      author: { login: 'sara-gh' },
+      isDraft: true,
+      createdAt: iso(rig.ctx.clock),
+      headRefOid: '',
+    });
+    expect(await engine.fixRefused(rig.d, row(id), { repo: 'acme/api', number: 131 }, rig.ctx.clock)).toEqual({
+      why: 'GitHub showed no head commit for #131',
+    });
+  });
+
+  test('Not now leaves the fix unmerged and frees the watch', async () => {
+    const { id, hit } = await fixWaiting();
+    expect(await engine.act(rig.d, { id, action: 'decline', hit, by: 'the owner' })).toBe('Left it unmerged.');
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState, row(id).log.at(-1)?.what]).toEqual([
+      'watching',
+      'declined',
+      'declined https://github.com/acme/api/pull/131',
+    ]);
+  });
+
+  test('a fix the owner merged on GitHub ends its wait at the next poll', async () => {
+    const { id, hit } = await fixWaiting();
+    rig.gh['pr view 131'] = prJson({ state: 'MERGED', url: 'https://github.com/acme/api/pull/131' });
+    await engine.release(rig.d, { watchId: id });
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState]).toEqual(['watching', 'merged']);
+  });
+
+  test('mute and unmute a monitor; triage’s noise mutes it or loosens its rule', async () => {
+    const id = await released();
+    expect(await engine.act(rig.d, { id, action: 'mute', monitor: 'pay-errors', by: 'the owner' })).toBe(
+      'Muted payment_failed events.',
+    );
+    expect(store.monitorsOf(rig.d, id)[0]?.state).toBe('disabled');
+    expect(await engine.act(rig.d, { id, action: 'unmute', monitor: 'pay-errors', by: 'the owner' })).toBe(
+      'payment_failed events is back on.',
+    );
+    expect(await refused(engine.act(rig.d, { id, action: 'unmute', monitor: 'pay-errors', by: 'x' }))).toBe(
+      'It cannot come back.',
+    );
+    expect(await refused(engine.act(rig.d, { id, action: 'mute', monitor: 'nope', by: 'x' }))).toBe('No such monitor.');
+    // noise with a looser factor: the rule changes, the monitor keeps running
+    rig.answers({ query_logs: { text: csv({ payment_failed: 41 }) } });
+    rig.ctx.clock += 900;
+    await engine.tick(rig.d, { watchId: id });
+    const first = store.hitsOf(rig.d, id)[0] as store.HitRow;
+    rig.handOver((file) => [file, { verdict: 'noise', summary: 'Retries after a deploy.', tune: { factor: 20 } }]);
+    await engine.wake(rig.d, { watchId: id, hitId: first.id }, noop);
+    const m = store.monitorsOf(rig.d, id)[0];
+    expect([state(id), m?.spec.rule, m?.state]).toEqual(['watching', { type: 'ratio', factor: 20, min: 5 }, 'firing']);
+    // noise that should go quiet: muted by triage
+    rig.answers({ query_logs: { text: csv({ other_event: 90 }) } });
+    rig.ctx.clock += 900;
+    await engine.tick(rig.d, { watchId: id });
+    const second = store.hitsOf(rig.d, id).find((h) => h.id !== first.id) as store.HitRow;
+    rig.handOver((file) => [file, { verdict: 'noise', summary: 'A batch job.', tune: { mute: true } }]);
+    await engine.wake(rig.d, { watchId: id, hitId: second.id }, noop);
+    expect(store.monitorsOf(rig.d, id)[0]?.state).toBe('disabled');
+  });
+
+  test('retry after an error goes back to the step that failed', async () => {
+    const { id } = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner' });
+    store.move(rig.d, id, { type: 'failed', detail: 'T3 was restarting' });
+    expect(await engine.act(rig.d, { id, action: 'retry', by: 'the owner' })).toBe('Going on.');
+    expect([state(id), job('watch-explore')?.data]).toEqual(['mapping', { watchId: id }]);
+    expect(await refused(engine.act(rig.d, { id, action: 'retry', by: 'the owner' }))).toBe('Nothing to retry.');
+  });
+
+  test('a rollback seen by the release poll pauses the ticks; back in production they go on', async () => {
+    const id = await released();
+    expect(rig.jobs.every.has(`tick-${id}`)).toBe(true);
+    rig.gh['deployments?environment=production'] = JSON.stringify([{ id: 10, sha: 'd0' }]);
+    rig.gh['deployments/10/statuses'] = JSON.stringify([{ state: 'success', created_at: iso(rig.ctx.clock + 60) }]);
+    rig.gh['compare/m1...d0'] = 'behind';
+    await engine.release(rig.d, { watchId: id });
+    expect([state(id), rig.jobs.every.has(`tick-${id}`), notices().at(-1)?.[0]]).toEqual([
+      'paused_rollback',
+      false,
+      'severe',
+    ]);
+    rig.gh['compare/m1...d0'] = 'ahead';
+    await engine.release(rig.d, { watchId: id });
+    expect([state(id), rig.jobs.every.has(`tick-${id}`)]).toEqual(['watching', true]);
   });
 
   test("stop and extend are the owner's; a stopped watch takes nothing more", async () => {

@@ -104,14 +104,6 @@ export const RepoConfig = z.object({
 });
 export type RepoConfig = z.output<typeof RepoConfig>;
 
-// ~/.config/agent/watch.json: what the owner approved before, an internal cache the owner never manages: each
-// repository's release signal and notes, and the tools ("server/tool") they let monitors call.
-export const Memory = z.object({
-  repos: z.record(z.string().regex(/^[\w.-]+\/[\w.-]+$/), RepoConfig).default({}),
-  tools: z.array(z.string()).default([]),
-});
-export type Memory = z.output<typeof Memory>;
-
 // watch.json, the exploration chat's hand-over.
 export const Handover = z.object({
   claims: z.array(Claim).max(MAX_CLAIMS).default([]),
