@@ -10,7 +10,7 @@
         "@tanstack/react-virtual": "3.14.26",
         "@ui-sdk/core": "0.1.0-beta.19",
         "@ui-sdk/react": "0.1.0-beta.19",
-        "liquid-glass-ui-sdk": "github:Radwan-Albahrani/liquid-glass-ui#ba9c6d2e468430f095c331cb171bc931f15f59d2",
+        "liquid-glass-ui-sdk": "github:Radwan-Albahrani/liquid-glass-ui#v0.3.2",
         "qrcode": "1.5.4",
         "react": "19.3.1",
         "react-dom": "19.3.1",
@@ -423,7 +423,7 @@
 
     "lightningcss-win32-x64-msvc": ["lightningcss-win32-x64-msvc@1.33.0", "", { "os": "win32", "cpu": "x64" }, "sha512-OlEICDx/Xl0FqSp4bry8zFnCvGpig3Gl4gCquvYwHuqJKEC1+n9NgDniFvqHGmMv1ZkqDJrDqKKSykTDX+ehuA=="],
 
-    "liquid-glass-ui-sdk": ["liquid-glass-ui-sdk@github:Radwan-Albahrani/liquid-glass-ui#ba9c6d2", { "peerDependencies": { "@stylexjs/stylex": "0.19.2", "@ui-sdk/core": "0.1.0-beta.19", "@ui-sdk/react": "0.1.0-beta.19", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "Radwan-Albahrani-liquid-glass-ui-ba9c6d2", "sha512-e89vwtlUZuSgnkFNNYFlkoXjATpRSHl87iqfcM9k8KS3HvzYiTxXsuBZzzvytTUFs1KKFpEKSXBMgSQJCY9P9Q=="],
+    "liquid-glass-ui-sdk": ["liquid-glass-ui-sdk@github:Radwan-Albahrani/liquid-glass-ui#f7d3ccf", { "peerDependencies": { "@stylexjs/stylex": "0.19.2", "@ui-sdk/core": "0.1.0-beta.19", "@ui-sdk/react": "0.1.0-beta.19", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "Radwan-Albahrani-liquid-glass-ui-f7d3ccf", "sha512-jA4sFDG2z8PM1BoxgBimvK2UgthhIbwnz96nlA0Wq/63B5m4FGqiJO//3IAmlq3tHs7TJ2AY7xOiZSstnsZeng=="],
 
     "locate-path": ["locate-path@5.0.0", "", { "dependencies": { "p-locate": "^4.1.0" } }, "sha512-t7hw9pI+WvuwNJXwk5zVHpyhIqzg2qTlklJOf0mVxGSbe3Fp2VieZcduNYjaLDoy6p9uGpQEGWG87WpMKlNq8g=="],
 

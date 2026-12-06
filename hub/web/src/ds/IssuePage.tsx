@@ -45,7 +45,7 @@ const styles = stylex.create({
     color: colors.fg,
     fontFamily: font.display,
     fontSize: { default: '24px', [media.desktop]: '22px' },
-    fontWeight: 500,
+    fontWeight: 600,
     letterSpacing: '-0.01em',
     lineHeight: 1.2,
     resize: 'none',

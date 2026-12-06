@@ -66,8 +66,9 @@ const styles = stylex.create({
     minHeight: 28,
   },
   actions: { display: 'flex', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
-  // at the card's far end on a phone; beside the others on a desktop, where the far end is a long way off
-  decline: { marginInlineStart: { default: 'auto', [media.desktop]: 0 } },
+  // pushes the decline to the card's far end on a phone, and stays on the first line (its margin takes its gap back),
+  // so a decline that wraps starts its own line; on a desktop, where the far end is a long way off, beside the others
+  push: { display: { default: 'block', [media.desktop]: 'none' }, flexGrow: 1, marginInlineStart: `calc(-1 * ${space.md})` },
   error: { margin: 0, fontSize: type.footnote, color: colors.bad },
   // Change…: one line back to the companion
   change: { display: 'grid', gap: space.sm },
@@ -208,11 +209,12 @@ export function DecisionCard(p: DecisionCardProps) {
             </Button>
           )}
           {p.state !== 'failed' && (
-            <span {...stylex.props(styles.decline)}>
+            <>
+              <span aria-hidden {...stylex.props(styles.push)} />
               <Button variant="destructive" disabled={busy} onClick={p.onDecline} aria-keyshortcuts={p.keys ? 'D' : undefined}>
                 {p.no || 'Decline'}
               </Button>
-            </span>
+            </>
           )}
         </div>
       )}

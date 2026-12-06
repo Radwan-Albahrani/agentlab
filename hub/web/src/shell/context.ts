@@ -10,7 +10,7 @@ export interface ShellApi {
   /** A sheet of a screen's own is up: the tab bar steps aside. */
   sheetUp: (up: boolean) => void;
   /** A screen's own foot (a pinned composer) on a phone: the tab bar gives it its place, and the live pin steps aside
-   * too while it is opened up. */
+   * (it would cover the page's own parts). */
   pageFoot: (foot: PageFoot) => void;
 }
 

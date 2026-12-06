@@ -17,6 +17,7 @@ import { dayMonth, plural } from '../lib/format';
 import { useWide } from '../lib/useMedia';
 import {
   ChipMenu,
+  ChipRow,
   ComposeFoot,
   ConfirmDialog,
   Editor,
@@ -28,7 +29,6 @@ import {
   LabelDot,
   PriorityIcon,
   say,
-  ScrollRow,
   SendButton,
   SheetChip,
   StatusMark,
@@ -296,7 +296,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
         )}
         <FullSheetDock label="Properties and formatting">
           {/* every property as a chip, an unset one faint; the row scrolls sideways on a phone */}
-          <ScrollRow label="Properties" wrap={wide}>
+          <ChipRow label="Properties" wrap={wide}>
             {d && (
               <SheetChip
                 icon={<StatusMark status={status} decorative />}
@@ -410,7 +410,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
                 Create more
               </ToggleChip>
             )}
-          </ScrollRow>
+          </ChipRow>
           <FormatBar
             keys={d ? [...FORMAT_KEYS, ATTACH] : FORMAT_KEYS}
             onPress={(k) => {

@@ -236,7 +236,7 @@ export function Shell() {
                   onSearch={openPalette}
                   onBrand={presenting}
                 />
-                <Page pageRef={page} pinned={!!pinned} width={bar.width}>
+                <Page pageRef={page} pinned={!!pinned && foot === 'none'} width={bar.width}>
                   <Suspense fallback={<SkeletonRows count={6} />}>
                     <Routes>
                       <Route path="/" element={<NeedsYou />} />
@@ -278,7 +278,7 @@ export function Shell() {
                   <LivePin
                     live={{ ...pinned, mark: <AgentMark name={pinned.agent} host={pinned.host} size="small" /> }}
                     more={live.length - 1}
-                    away={away || foot === 'open'}
+                    away={away || foot !== 'none'}
                   />
                 )}
                 <Tabs
