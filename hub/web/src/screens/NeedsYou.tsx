@@ -28,6 +28,7 @@ import {
   Row,
   Screen,
   SectionHeader,
+  Tiles,
   SkeletonRows,
   SplitView,
   Stack,
@@ -260,19 +261,21 @@ export default function NeedsYou() {
       {live.length > 0 && (
         <Stack gap="section" label="Working now">
           <SectionHeader title="Working now" count={live.length} />
-          {live.slice(0, wide ? 4 : 2).map((l) => (
-            <LiveCard
-              key={l.key}
-              mark={<AgentMark name={l.agent} host={l.host} hues={nav?.colors} />}
-              title={l.title}
-              step={l.step}
-              waiting={l.waiting}
-              elapsed={l.elapsed}
-              steps={l.steps}
-              at={l.at}
-              to={l.to}
-            />
-          ))}
+          <Tiles>
+            {live.slice(0, wide ? 4 : 2).map((l) => (
+              <LiveCard
+                key={l.key}
+                mark={<AgentMark name={l.agent} host={l.host} hues={nav?.colors} />}
+                title={l.title}
+                step={l.step}
+                waiting={l.waiting}
+                elapsed={l.elapsed}
+                steps={l.steps}
+                at={l.at}
+                to={l.to}
+              />
+            ))}
+          </Tiles>
         </Stack>
       )}
       {overview.isPending ? (

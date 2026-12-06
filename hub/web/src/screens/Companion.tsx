@@ -276,16 +276,24 @@ function Sub({
   title,
   back,
   status,
+  readable,
   children,
 }: {
   d: Data;
   title: string;
   back?: { label: string; to: string };
   status?: ReactNode;
+  /** A settings page: a form's width on a desktop. */
+  readable?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Screen title={title} back={back ?? { label: d.display, to: `/companions/${d.name}` }} status={status}>
+    <Screen
+      title={title}
+      back={back ?? { label: d.display, to: `/companions/${d.name}` }}
+      status={status}
+      width={readable ? 'readable' : undefined}
+    >
       {children}
     </Screen>
   );
@@ -305,7 +313,7 @@ function SettingsPageFor({ d, sub }: { d: Data; sub: string }) {
   const remove = useRemove(d);
   if (!sub)
     return (
-      <Sub d={d} title="Settings">
+      <Sub d={d} title="Settings" readable>
         <SettingsList d={d} onRemove={remove} />
       </Sub>
     );
@@ -329,7 +337,7 @@ function SettingsPageFor({ d, sub }: { d: Data; sub: string }) {
       <FieldPage d={d} sub={sub} />
     );
   return (
-    <Sub d={d} title={title} back={{ label: 'Settings', to: `/companions/${d.name}/settings` }}>
+    <Sub d={d} title={title} back={{ label: 'Settings', to: `/companions/${d.name}/settings` }} readable>
       {body}
     </Sub>
   );

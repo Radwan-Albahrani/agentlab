@@ -34,6 +34,7 @@ export default function Display() {
     <Screen
       title="Presenting"
       back={back}
+      width="readable"
       status={<Status tone={d.presenting ? 'warn' : 'ok'}>{d.presenting ? `On · ${hidden} hidden` : 'Off'}</Status>}
     >
       <Group footer="Alt+Shift+P from any page, or a triple click on the hub’s name, turns it on or off. Hidden pages answer “not found”.">

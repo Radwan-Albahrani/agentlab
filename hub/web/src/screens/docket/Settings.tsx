@@ -120,7 +120,7 @@ export default function BoardSettings() {
     );
   const owner = d.board.role === 'owner';
   return (
-    <Screen title={title} back={back} status={p ? undefined : <span>{d.board.name}</span>}>
+    <Screen title={title} back={back} width="readable" status={p ? undefined : <span>{d.board.name}</span>}>
       {!p && <Sections d={d} home={home} />}
       {p === 'board' && <BoardSection d={d} act={act} home={home} />}
       {p === 'agents' && <AgentsSection d={d} act={act} home={home} />}

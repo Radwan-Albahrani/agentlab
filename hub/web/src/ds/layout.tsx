@@ -65,6 +65,26 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
     borderRadius: radius.xs,
   },
+  // a long value cut in its middle: the start gives way, the end stays; a click selects it whole
+  long: { display: 'flex', minWidth: 0, userSelect: 'all', cursor: 'text' },
+  longStart: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+  longEnd: { flexShrink: 0, whiteSpace: 'pre' },
+  // side by side on a desktop; on a phone its parts stand in the column it sits in
+  split: {
+    display: { default: 'contents', [media.desktop]: 'grid' },
+    gridTemplateColumns: 'auto minmax(0, 1fr)',
+    alignItems: 'center',
+    gap: space.xxl,
+    minWidth: 0,
+  },
+  tiles: {
+    display: { default: 'contents', [media.desktop]: 'grid' },
+    gridTemplateColumns: 'repeat(auto-fill, minmax(440px, 1fr))',
+    gap: space.lg,
+    minWidth: 0,
+  },
+  // groups keep the screen's spacing between them, each as tall as its own rows
+  tileGroups: { rowGap: space.huge, columnGap: space.xxxl, alignItems: 'start' },
   hidden: {
     position: 'absolute',
     width: 1,
@@ -148,6 +168,34 @@ export function Text({
 
 /** An identifier or code: ENG-4, /scout, a container name. Never for times or counts. */
 export const Mono = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.mono)}>{children}</span>;
+
+/** A long identifier shown whole on purpose (a link, a key): one line cut in its middle, selected whole on a click,
+ * so it can be copied by hand where the clipboard is refused. */
+export function LongValue({ value }: { value: string }) {
+  const end = Math.min(14, Math.floor(value.length / 3));
+  return (
+    <span title={value} {...stylex.props(styles.mono, styles.long)}>
+      <span {...stylex.props(styles.longStart)}>{value.slice(0, value.length - end)}</span>
+      <span {...stylex.props(styles.longEnd)}>{value.slice(value.length - end)}</span>
+    </span>
+  );
+}
+
+/** `start` beside the rest on a desktop (a code beside its steps); one under the other on a phone. */
+export function Split({ start, children }: { start: ReactNode; children: ReactNode }) {
+  return (
+    <div {...stylex.props(styles.split)}>
+      {start}
+      <div {...stylex.props(styles.stack, styles.stackGroup)}>{children}</div>
+    </div>
+  );
+}
+
+/** Cards (or `groups` of rows) side by side as the window allows on a desktop; on a phone they stand in the column
+ * they sit in. */
+export function Tiles({ groups, children }: { groups?: boolean; children: ReactNode }) {
+  return <div {...stylex.props(styles.tiles, groups && styles.tileGroups)}>{children}</div>;
+}
 
 /** A key, in a desktop's shortcut hint. */
 export const Kbd = ({ children }: { children: ReactNode }) => <kbd {...stylex.props(styles.kbd)}>{children}</kbd>;

@@ -5,7 +5,7 @@ import { notable } from '../lib/activity';
 import { ago, containerLabel, gb, gbFromMB, pct, plural, toneFor } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { useScheme, useSolidSurfaces } from '../ds/mode';
-import { Count, GlyphTile, Group, page, Row, Screen, SkeletonRows, Status, SwitchRow } from '../ds';
+import { Count, GlyphTile, Group, page, Row, Screen, SkeletonRows, Status, SwitchRow, Tiles } from '../ds';
 import { useAct } from './act';
 import { HostAgentCard } from './host';
 
@@ -92,100 +92,102 @@ export default function System() {
       }
     >
       {tiles?.host && <SystemHost />}
-      {!overview.data ? (
-        <SkeletonRows count={5} />
-      ) : (
-        <Group header="Now">
-          <Row
-            icon={<GlyphTile icon="play" tone={busy ? 'info' : undefined} />}
-            title="Working"
-            value={busy ? plural(busy, 'chat') : 'All idle'}
-          />
-          {tiles?.agents && (
+      <Tiles groups>
+        {!overview.data ? (
+          <SkeletonRows count={5} />
+        ) : (
+          <Group header="Now">
             <Row
-              icon={
-                <GlyphTile
-                  icon="bot"
-                  tone={off.some((a) => ONLINE[a.state].tone === 'bad') ? 'bad' : off.length ? 'warn' : undefined}
-                />
-              }
-              title="Agents online"
-              detail={off.length ? off.map((a) => `${a.name} ${ONLINE[a.state].label.toLowerCase()}`).join(' · ') : undefined}
-              value={`${tiles.agents.online} of ${tiles.agents.total}`}
-              chevron
-              render={page('/agents')}
+              icon={<GlyphTile icon="play" tone={busy ? 'info' : undefined} />}
+              title="Working"
+              value={busy ? plural(busy, 'chat') : 'All idle'}
             />
-          )}
-          {tiles?.companions && (
-            <Row
-              icon={<GlyphTile icon="chat" tone={tiles.companions.live < tiles.companions.total ? 'bad' : undefined} />}
-              title="Companions live"
-              value={`${tiles.companions.live} of ${tiles.companions.total}`}
-              chevron
-              render={page('/companions')}
-            />
-          )}
-          {memory && (
-            <Row
-              icon={<GlyphTile icon="bolt" tone={usedTone(pct(memory.usedMB, memory.poolMB))} />}
-              title="Agent memory"
-              value={`${gbFromMB(memory.usedMB)} of ${gbFromMB(memory.poolMB, 0)} GB`}
-            />
-          )}
-          {disk && (
-            <Row
-              icon={<GlyphTile icon="disk" tone={usedTone(pct(disk.used, disk.size))} />}
-              title={tiles.diskLabel || 'Disk'}
-              value={`${gb(disk.avail)} free`}
-              chevron={storage}
-              render={storage ? page('/storage') : undefined}
-            />
-          )}
-          {!!overview.data.converts?.length && (
-            <Row
-              icon={<GlyphTile icon="disk" tone="info" />}
-              title="Converting to btrfs"
-              value={plural(overview.data.converts.length, 'disk')}
-              chevron={storage}
-              render={storage ? page('/storage') : undefined}
-            />
-          )}
-          {latest && (
-            <Row
-              icon={<GlyphTile icon={latest.ok === false ? 'alert' : 'disk'} tone={latest.ok === false ? 'bad' : 'info'} />}
-              title={latest.title}
-              detail={ago(latest.at, now)}
-              chevron
-              render={page(latest.to || `/activity?show=${latest.ok === false ? 'failed' : 'storage'}`)}
-            />
-          )}
+            {tiles?.agents && (
+              <Row
+                icon={
+                  <GlyphTile
+                    icon="bot"
+                    tone={off.some((a) => ONLINE[a.state].tone === 'bad') ? 'bad' : off.length ? 'warn' : undefined}
+                  />
+                }
+                title="Agents online"
+                detail={off.length ? off.map((a) => `${a.name} ${ONLINE[a.state].label.toLowerCase()}`).join(' · ') : undefined}
+                value={`${tiles.agents.online} of ${tiles.agents.total}`}
+                chevron
+                render={page('/agents')}
+              />
+            )}
+            {tiles?.companions && (
+              <Row
+                icon={<GlyphTile icon="chat" tone={tiles.companions.live < tiles.companions.total ? 'bad' : undefined} />}
+                title="Companions live"
+                value={`${tiles.companions.live} of ${tiles.companions.total}`}
+                chevron
+                render={page('/companions')}
+              />
+            )}
+            {memory && (
+              <Row
+                icon={<GlyphTile icon="bolt" tone={usedTone(pct(memory.usedMB, memory.poolMB))} />}
+                title="Agent memory"
+                value={`${gbFromMB(memory.usedMB)} of ${gbFromMB(memory.poolMB, 0)} GB`}
+              />
+            )}
+            {disk && (
+              <Row
+                icon={<GlyphTile icon="disk" tone={usedTone(pct(disk.used, disk.size))} />}
+                title={tiles.diskLabel || 'Disk'}
+                value={`${gb(disk.avail)} free`}
+                chevron={storage}
+                render={storage ? page('/storage') : undefined}
+              />
+            )}
+            {!!overview.data.converts?.length && (
+              <Row
+                icon={<GlyphTile icon="disk" tone="info" />}
+                title="Converting to btrfs"
+                value={plural(overview.data.converts.length, 'disk')}
+                chevron={storage}
+                render={storage ? page('/storage') : undefined}
+              />
+            )}
+            {latest && (
+              <Row
+                icon={<GlyphTile icon={latest.ok === false ? 'alert' : 'disk'} tone={latest.ok === false ? 'bad' : 'info'} />}
+                title={latest.title}
+                detail={ago(latest.at, now)}
+                chevron
+                render={page(latest.to || `/activity?show=${latest.ok === false ? 'failed' : 'storage'}`)}
+              />
+            )}
+          </Group>
+        )}
+        {sick.length > 0 && (
+          <Group header="Not healthy">
+            {sick.map(({ s, c }) => (
+              <Row
+                key={c.name}
+                icon={<GlyphTile icon="alert" tone="bad" />}
+                title={containerLabel(c.name)}
+                detail={`${s.label} · ${c.status}`}
+                chevron={pages.some((p) => p.key === 'services')}
+                render={pages.some((p) => p.key === 'services') ? page('/services') : undefined}
+              />
+            ))}
+          </Group>
+        )}
+        {machine.length > 0 && <Group header="Machine">{machine}</Group>}
+        <Group header="This hub" footer="Solid surfaces swap glass for plain panels, as Reduce Transparency does.">
+          {pageRow('notifications')}
+          {nav?.display && <Presenting />}
+          <SwitchRow icon={<GlyphTile icon="moon" />} title="Dark" checked={scheme === 'dark'} onCheckedChange={toggleScheme} />
+          <SwitchRow icon={<GlyphTile icon="photo" />} title="Solid surfaces" checked={solid} onCheckedChange={setSolid} />
         </Group>
-      )}
-      {sick.length > 0 && (
-        <Group header="Not healthy">
-          {sick.map(({ s, c }) => (
-            <Row
-              key={c.name}
-              icon={<GlyphTile icon="alert" tone="bad" />}
-              title={containerLabel(c.name)}
-              detail={`${s.label} · ${c.status}`}
-              chevron={pages.some((p) => p.key === 'services')}
-              render={pages.some((p) => p.key === 'services') ? page('/services') : undefined}
-            />
-          ))}
+        <Group header="Advanced">
+          {advanced}
+          <Row icon={<GlyphTile icon="sparkle" />} title="Design system" chevron render={page('/design')} />
         </Group>
-      )}
-      {machine.length > 0 && <Group header="Machine">{machine}</Group>}
-      <Group header="This hub" footer="Solid surfaces swap glass for plain panels, as Reduce Transparency does.">
-        {pageRow('notifications')}
-        {nav?.display && <Presenting />}
-        <SwitchRow icon={<GlyphTile icon="moon" />} title="Dark" checked={scheme === 'dark'} onCheckedChange={toggleScheme} />
-        <SwitchRow icon={<GlyphTile icon="photo" />} title="Solid surfaces" checked={solid} onCheckedChange={setSolid} />
-      </Group>
-      <Group header="Advanced">
-        {advanced}
-        <Row icon={<GlyphTile icon="sparkle" />} title="Design system" chevron render={page('/design')} />
-      </Group>
+      </Tiles>
     </Screen>
   );
 }

@@ -35,6 +35,13 @@ variant`. Phone sizes are iOS's; desktop is denser. Mono (`<Mono>`) is for ident
 - **Layers**: `edge` 15 < `bar` 20 < `float` 30 < `sheet` 40. Nothing invents its own z-index.
 - **Breakpoint**: one, 900 px. Below it a phone (tab bar, sheets, cards); above it a desktop (sidebar, split views,
   keys).
+- **Desktop width**: a screen sits in a 1280 px column with a gutter that grows with the window, and the bar's
+  actions end where the content does. `Screen width="wide"` fills the window (a board, whose columns scroll sideways
+  to the window's edge); `width="readable"` keeps settings and forms to 800 px. `Tiles` puts cards or groups side by
+  side; `Split` sets a code beside its steps. On a phone all three stand in one column, as before.
+- **Sheets on a desktop** are centred dialogs sized to what they hold (`FormSheet` 480, `PickerSheet` 480,
+  `PageSheet` 720): title and close in the header, Cancel and the primary at the footer's end, Enter submits, Escape
+  closes. The iOS sheet with its grabber is a phone's only.
 - **Touch**: every target is at least 44 pt on a phone (`size.touch`), 32 px on a desktop.
 
 ## Patterns
