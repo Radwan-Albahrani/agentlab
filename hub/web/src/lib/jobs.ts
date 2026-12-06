@@ -79,6 +79,22 @@ export function kindLabel(name: string): string {
 const firstLine = (s: string) => (s.split('\n')[0] ?? '').trim();
 
 /** Where the job is and why, in a line: "Waiting for the usage limit · until 2:30 PM". Times in ms. */
+/** The state in a word or two, for the job sheet's State value: "Failed", "Retrying"; stateWords says the rest. */
+export function stateLabel(j: JobView): string {
+  const labels: Record<JobView['state'], string> = {
+    active: 'Running',
+    cancelling: 'Cancelling',
+    waiting: 'Waiting',
+    paused: 'Paused',
+    delayed: 'Waiting',
+    retrying: 'Retrying',
+    failed: 'Failed',
+    cancelled: 'Cancelled',
+    completed: 'Done',
+  };
+  return labels[j.state];
+}
+
 export function stateWords(j: JobView, now = Date.now()): string {
   const at = (ms: number) => when(ms, now);
   switch (j.state) {

@@ -428,6 +428,17 @@ function* toolsHeld(summaries: Map<string, Summary | null>): Generator<Need> {
   }
 }
 
+// An agent's code index, as one item at most: paused (a missing program), or how many projects could not be indexed;
+// which ones and why are rows on its Sign-ins page. It goes once indexing works again.
+function* codeIndexNeeds(summaries: Map<string, Summary | null>): Generator<Need> {
+  for (const [name, s] of summaries) {
+    const a = s?.codeIndex?.attention;
+    if (!a) continue;
+    const to = `/agents/${name}/accounts`;
+    yield item(`own.${name}`, 'warn', 'search', `${name}: ${a.title}`, a.detail, [link('Open', to, 'arrow')], { to });
+  }
+}
+
 // Docket's rows for the viewer: issues whose run waits on their OK (counted), and what is new for them (not counted).
 function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
   if (!d) return;
@@ -555,6 +566,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...accountNeeds(ctx.cluster, s.summaries),
     ...t3Updates(s.summaries),
     ...toolsHeld(s.summaries),
+    ...codeIndexNeeds(s.summaries),
     ...heldUpdates(s.snapshot),
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),

@@ -9,7 +9,7 @@ import { loadJson, readText, REPO, writeJson } from './util.ts';
 
 export const IMAGES = ['bark', 'cloudflared', 'filebrowser', 'gowa', 'tinyauth', 'traefik', 'valkey'] as const;
 export type PinnedImage = (typeof IMAGES)[number];
-export const BUILDS = ['git', 'node', 'pctx', 'repowise', 'ttyd', 'uv'] as const;
+export const BUILDS = ['codebase-memory-mcp', 'git', 'node', 'pctx', 'ttyd'] as const;
 export type BuildPin = (typeof BUILDS)[number];
 
 const Versions = z.object({
@@ -84,21 +84,32 @@ export function builds(cfg: Cluster): Record<BuildPin, string> {
   >;
 }
 
-// The agent image's build arguments for those (pctx and uv are pinned with their archive's checksum:
+// The agent image's build arguments for those (pctx and codebase-memory-mcp are pinned with their archive's checksum:
 // <version>@sha256:<hex>).
 export function buildArgs(b: Record<BuildPin, string>): Record<string, string> {
   const [pctx = '', pctxSum = ''] = b.pctx.split('@sha256:');
-  const [uv = '', uvSum = ''] = b.uv.split('@sha256:');
+  const [cbm = '', cbmSum = ''] = b['codebase-memory-mcp'].split('@sha256:');
   return {
     NODE_IMAGE: b.node,
     GIT_VERSION: b.git,
     TTYD_VERSION: b.ttyd,
     PCTX_VERSION: pctx,
     PCTX_SHA256: pctxSum,
-    UV_VERSION: uv,
-    UV_SHA256: uvSum,
-    REPOWISE_VERSION: b.repowise,
+    CBM_VERSION: cbm,
+    CBM_SHA256: cbmSum,
   };
+}
+
+// The code index's version (codebase-memory-mcp's pin without its checksum).
+export function codeIndexVersion(b: Record<BuildPin, string>): string {
+  return b['codebase-memory-mcp'].split('@sha256:')[0] ?? '';
+}
+
+// Whether a program's `--version` output names `version` exactly (0.62.0, not 0.62.01 or 10.62.0).
+export function names(output: string | null, version: string): boolean {
+  if (!output || !version) return false;
+  const exact = version.replaceAll('.', '\\.');
+  return new RegExp(`(^|[^\\w.])v?${exact}(?!\\.?\\w)`).test(output);
 }
 
 // Which pinned image an image reference is of (same registry and repository), if any.

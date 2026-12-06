@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import * as config from '../src/config.ts';
 import { Checks } from '../src/health.ts';
 import * as hostagent from '../src/hostagent.ts';
-import { versions } from '../src/pins.ts';
+import { codeIndexVersion, versions } from '../src/pins.ts';
 import * as render from '../src/render.ts';
 import * as util from '../src/util.ts';
 import { OUT, Plan, REPO, writeIfChanged } from '../src/util.ts';
@@ -29,6 +29,16 @@ afterEach(() => {
 });
 
 const POOLED = `/agentlab.slice/${hostagent.UNIT}`;
+
+const PIN = codeIndexVersion(versions().builds);
+const binOf = (cfg: config.Cluster, version: string) => `${hostagent.codeIndexDir(cfg, version)}/codebase-memory-mcp`;
+
+// codebase-memory-mcp as installed: any file in place runs as the pinned version
+function codeIndexRuns(): void {
+  spyOn(hostagent.host, 'codeIndexVersion').mockImplementation((bin) =>
+    util.exists(bin) ? `codebase-memory-mcp ${PIN}` : null,
+  );
+}
 
 function on(sections: Sections = {}): config.Cluster {
   return resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181, ...sections });
@@ -201,53 +211,124 @@ describe('Setup', () => {
     spyOn(hostagent.host, 'addProject').mockImplementation((_cfg, p) => {
       added.push(p.path);
     });
-    spyOn(hostagent.host, 'installRepowise').mockImplementation((_cfg, dir) => {
-      mkdirSync(`${dir}/bin`, { recursive: true });
-      writeFileSync(`${dir}/bin/repowise`, '');
+    spyOn(hostagent.host, 'installCodeIndex').mockImplementation((_cfg, dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(`${dir}/codebase-memory-mcp`, '');
       return '';
     });
+    codeIndexRuns();
     return { added };
   }
 
-  test('repowise for its code index: the pinned version installed, then linked where its Accounts app looks', async () => {
+  test('a codebase-memory-mcp that is there but does not run as the pin is installed again, then linked', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
       hostagent.host.unitPath = `${d}/unit`;
       mocks();
-      const version = versions().builds.repowise;
-      const bin = `${hostagent.repowiseDir(cfg, version)}/bin/repowise`;
-      const link = hostagent.repowiseLink(cfg);
-      expect(hostagent.environment(cfg)['AGENT_REPOWISE']).toBe(link);
-      // an older version linked, and one older still
-      for (const old of ['0.1.0', '0.2.0']) {
-        mkdirSync(`${hostagent.repowiseDir(cfg, old)}/bin`, { recursive: true });
-        writeFileSync(`${hostagent.repowiseDir(cfg, old)}/bin/repowise`, '');
-      }
-      mkdirSync(dirname(link), { recursive: true });
-      symlinkSync(`${hostagent.repowiseDir(cfg, '0.2.0')}/bin/repowise`, link);
+      const bin = binOf(cfg, PIN);
+      mkdirSync(dirname(bin), { recursive: true });
+      writeFileSync(bin, '');
+      let installed = false;
+      spyOn(hostagent.host, 'installCodeIndex').mockImplementation(() => {
+        installed = true;
+        return '';
+      });
+      spyOn(hostagent.host, 'codeIndexVersion').mockImplementation(() =>
+        installed ? `codebase-memory-mcp ${PIN}` : null,
+      );
       await hostagent.ensure(cfg, new Plan(false), false);
-      expect(readlinkSync(link)).toBe(bin);
-      expect(util.exists(hostagent.repowiseDir(cfg, '0.2.0'))).toBe(true); // chats still running its server
-      expect(util.exists(hostagent.repowiseDir(cfg, '0.1.0'))).toBe(false);
+      expect(OUT.changes.map((c) => c.change)).toContain(
+        `install codebase-memory-mcp ${PIN} for the host agent's code index again (it did not run as that version)`,
+      );
+      expect(readlinkSync(hostagent.codeIndexLink(cfg))).toBe(bin);
+      // a wrong version is installed again too
       quiet();
+      installed = false;
+      spyOn(hostagent.host, 'codeIndexVersion').mockImplementation(() =>
+        installed ? PIN : 'codebase-memory-mcp 0.1.0',
+      );
       await hostagent.ensure(cfg, new Plan(false), false);
-      expect(OUT.changes.filter((c) => c.change.includes('repowise'))).toEqual([]); // installed once
+      expect(installed).toBe(true);
     } finally {
       done();
     }
   });
 
-  test('a failed repowise install is a warning and links nothing, so no server is registered', async () => {
+  test('an install that still does not run as the pin is a warning and links nothing', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
       hostagent.host.unitPath = `${d}/unit`;
       mocks();
-      spyOn(hostagent.host, 'installRepowise').mockReturnValue('exit 1: no network');
+      spyOn(hostagent.host, 'codeIndexVersion').mockReturnValue('codebase-memory-mcp 0.1.0');
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.warnings.some((w) => w.includes('installed but does not run as that version'))).toBe(true);
+      expect(() => lstatSync(hostagent.codeIndexLink(cfg))).toThrow();
+    } finally {
+      done();
+    }
+  });
+
+  test('codebase-memory-mcp for its code index: the pinned version installed, then linked where its Accounts app looks', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      const bin = binOf(cfg, PIN);
+      const link = hostagent.codeIndexLink(cfg);
+      expect(hostagent.environment(cfg)['AGENT_CODEBASE_MEMORY']).toBe(link);
+      // an older version linked, and one older still
+      for (const old of ['0.1.0', '0.2.0']) {
+        mkdirSync(hostagent.codeIndexDir(cfg, old), { recursive: true });
+        writeFileSync(binOf(cfg, old), '');
+      }
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(binOf(cfg, '0.2.0'), link);
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(readlinkSync(link)).toBe(bin);
+      expect(util.exists(hostagent.codeIndexDir(cfg, '0.2.0'))).toBe(true); // chats still running its server
+      expect(util.exists(hostagent.codeIndexDir(cfg, '0.1.0'))).toBe(false);
+      quiet();
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.changes.filter((c) => c.change.includes('codebase-memory-mcp'))).toEqual([]); // installed once
+    } finally {
+      done();
+    }
+  });
+
+  test('the code index before it (repowise) goes once the new one is linked', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      const [oldLink, oldDir] = hostagent.oldCodeIndex(cfg);
+      mkdirSync(`${oldDir}/0.62.0/bin`, { recursive: true });
+      writeFileSync(`${oldDir}/0.62.0/bin/repowise`, '');
+      mkdirSync(dirname(oldLink ?? ''), { recursive: true });
+      symlinkSync(`${oldDir}/0.62.0/bin/repowise`, oldLink ?? '');
+      await hostagent.ensure(cfg, new Plan(false), false);
+      expect(OUT.changes.map((c) => c.change)).toContain('remove repowise, the code index before');
+      expect(util.exists(oldDir ?? '')).toBe(false);
+      expect(() => lstatSync(oldLink ?? '')).toThrow();
+      expect(readlinkSync(hostagent.codeIndexLink(cfg))).toBe(binOf(cfg, PIN));
+    } finally {
+      done();
+    }
+  });
+
+  test('a failed install is a warning and links nothing, so no server is registered', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      hostagent.host.unitPath = `${d}/unit`;
+      mocks();
+      spyOn(hostagent.host, 'installCodeIndex').mockReturnValue('exit 1: no network');
       await hostagent.ensure(cfg, new Plan(false), false);
       expect(OUT.warnings.some((w) => w.includes('code index waits') && w.includes('no network'))).toBe(true);
-      expect(() => lstatSync(hostagent.repowiseLink(cfg))).toThrow();
+      expect(() => lstatSync(hostagent.codeIndexLink(cfg))).toThrow();
     } finally {
       done();
     }
@@ -489,6 +570,7 @@ describe('Apply', () => {
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
     spyOn(hostagent.host, 'accountsStale').mockReturnValue(stale);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+    codeIndexRuns();
     await hostagent.ensure(cfg, new Plan(true));
     return OUT.changes.map((c) => c.change);
   }
@@ -547,10 +629,10 @@ describe('Apply', () => {
         mkdirSync(f, { recursive: true });
       }
       symlinkSync(join(REPO, 'image', 'agent-teamclaude'), `${d}/hostagent/bin/agent-teamclaude`);
-      const repowise = `${hostagent.repowiseDir(cfg, versions().builds.repowise)}/bin/repowise`;
-      mkdirSync(dirname(repowise), { recursive: true });
-      writeFileSync(repowise, '');
-      symlinkSync(repowise, hostagent.repowiseLink(cfg));
+      const program = binOf(cfg, PIN);
+      mkdirSync(dirname(program), { recursive: true });
+      writeFileSync(program, '');
+      symlinkSync(program, hostagent.codeIndexLink(cfg));
       chmodSync(ha.home, 0o700);
       writeIfChanged(hostagent.supervisorConf(cfg), hostagent.supervisord(cfg));
       writeIfChanged(`${d}/unit`, hostagent.unit(cfg));

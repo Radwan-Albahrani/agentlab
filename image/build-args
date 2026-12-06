@@ -11,8 +11,7 @@ if [ "${1:-}" = valkey ]; then
   exit 0
 fi
 pctx=$(pin pctx)
-uv=$(pin uv)
+cbm=$(pin codebase-memory-mcp)
 printf -- '--build-arg\n%s\n' "NODE_IMAGE=$(pin node)" "GIT_VERSION=$(pin git)" "TTYD_VERSION=$(pin ttyd)" \
-  "PCTX_VERSION=${pctx%@sha256:*}" "PCTX_SHA256=${pctx#*@sha256:}" "UV_VERSION=${uv%@sha256:*}" \
-  "UV_SHA256=${uv#*@sha256:}" "REPOWISE_VERSION=$(pin repowise)" "VALKEY_IMAGE=agentlab/valkey:$valkey" \
-  "REFRESH=$(date -u +%G-W%V)"
+  "PCTX_VERSION=${pctx%@sha256:*}" "PCTX_SHA256=${pctx#*@sha256:}" "CBM_VERSION=${cbm%@sha256:*}" \
+  "CBM_SHA256=${cbm#*@sha256:}" "VALKEY_IMAGE=agentlab/valkey:$valkey" "REFRESH=$(date -u +%G-W%V)"

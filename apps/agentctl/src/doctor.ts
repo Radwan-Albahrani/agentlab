@@ -4,6 +4,7 @@ import { release } from 'node:os';
 import { dirname } from 'node:path';
 import * as backup from './backup.ts';
 import * as cloudflare from './cloudflare.ts';
+import * as codeindex from './codeindex.ts';
 import * as config from './config.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
 import * as convert from './convert.ts';
@@ -1187,7 +1188,8 @@ export async function runAll(cfg: Cluster): Promise<Check[]> {
   const c = new Checks();
   hostChecks(cfg, c);
   prerequisites(cfg, c);
-  if (docker(cfg, c)) {
+  const up = docker(cfg, c);
+  if (up) {
     await cluster(cfg, c);
     health.coreChecks(cfg, c);
     health.checks(cfg, c);
@@ -1196,6 +1198,7 @@ export async function runAll(cfg: Cluster): Promise<Check[]> {
   volumes(cfg, c);
   await access(cfg, c);
   hostagent.checks(cfg, c);
+  await codeindex.checks(cfg, c, up);
   await coolifyCheck(cfg, c);
   return c.items;
 }

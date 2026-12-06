@@ -74,18 +74,22 @@ instructions and tried again every 5 minutes; a new connector or sign-in is pick
 `~/logs/code-mode.log`.
 
 The code index (on in every agent; the Sign-ins page's switch, `/api/act {action: code-index, on}`, turns it off)
-adds the MCP server `repowise` to Claude Code and Codex: [repowise](https://github.com/repowise-dev/repowise), installed
-in the image with uv into `/opt/repowise` (both pinned in `versions.json`; its dependencies held to the 7-day rule with
-`--exclude-newer`), offline (no telemetry, no update check) and keyless (no model is ever called). Its answers come
-from an index of each T3 project's repository. `apps/accounts/src/codeindex.ts` owns the switch: the setting
-(`code_index` in `~/.config/agent/settings.json`), the two registrations (stdio, started in the chat's folder, listing
-only `search_codebase`, `get_context` and `get_symbol`: ~1k tokens of definitions per chat) and the notes (`<!-- code-index -->`). `apps/accounts/src/codeindex-job.ts` builds and updates the indexes on the agent's queue
-`code-index`, one repository at a time with one parse worker, through `agent-throttle-run` and `ionice -c3`: the first
-time, after a chat turn ends with the repository changed (at most every 10 minutes), and nightly, each run stopped
-after 45 minutes. Every repository is indexed; a build whose processes use more than 2.5 GB (or 40% of the agent's
-memory limit, when lower) is killed on its own and that repository waits for the nightly run. The index is
-`.repowise/` in the repository, hidden by its `.git/info/exclude` (which its worktrees share; a worktree answers from
-its main checkout's index), and a run that leaves anything of repowise's in `git status` fails.
+adds the MCP server `codebase-memory` to Claude Code and Codex:
+[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), one static binary at
+`/usr/local/bin/codebase-memory-mcp` (the portable build, pinned with its checksum in `versions.json` and moved on by
+the dependency upgrade under the 7-day rule), with no telemetry and no model calls. Its answers come from a graph of
+each T3 project's repository. `apps/accounts/src/codeindex.ts` owns the switch: the setting (`code_index` in
+`~/.config/agent/settings.json`), the two registrations (stdio, its `scout` tool profile; Codex enables only
+`search_graph`, `trace_path`, `get_code_snippet` and `get_file_outline`, ~1.4k tokens of definitions per chat), its
+settings (no build when a chat starts, no watcher, no graph UI: only our job builds) and the notes
+(`<!-- code-index -->`). `apps/accounts/src/codeindex-job.ts` builds and updates the indexes on the agent's queue
+`code-index`, one repository at a time, through `agent-throttle-run` and `ionice -c3`: the first time, after a chat
+turn ends with the repository changed (at most every 10 minutes), and nightly, each run stopped after 45 minutes. Each
+build gets a daemon of its own, never a chat's. Every repository is indexed; a build whose processes (found by a marker
+in their environment, since its daemon and worker leave its process group) use more than 6 GB (or 40% of the agent's
+memory limit, when lower) is killed on its own and that repository waits for the nightly run. The indexes live in
+`~/.cache/codebase-memory-mcp`, outside every repository (a worktree's chat asks its main checkout's project), and a
+run that leaves anything of its own in `git status` fails.
 
 Docket's MCP server, `docket` (always on): the board's operations as tools for the agent's chats (no merge, archive
 or stop), served by the Docket service. Claude Code and Codex start it as `/usr/local/bin/docket-mcp`, a stdio relay
