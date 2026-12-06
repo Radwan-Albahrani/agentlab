@@ -45,7 +45,7 @@ export interface Agent {
   indexQueue: Queue;
   pipeline: pipeline.PipelineDeps;
   mentions: mentions.MentionDeps;
-  stop(): void; // the service stops: pipeline steps waiting on their chats let go
+  stop(): void; // the service stops: pipeline steps and mention runs waiting on their chats let go
 }
 
 const POOL_LOOK_S = 30; // how long one read of the pool's usage serves
@@ -168,6 +168,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     pollMs: 5000,
     checkMs: HALT_CHECK_MS,
     retryMs: pipeline.HALT_RETRY_MS,
+    stopped: stopping.signal,
   };
   const agent: Agent = {
     ctx,

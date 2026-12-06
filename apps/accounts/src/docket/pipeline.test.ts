@@ -9,26 +9,9 @@ import { HALT_CHECK_MS, HALT_TRIES, STALL_S, type WorkspaceRepo } from '@agentla
 import { add, connection, handle, queueOf, ReleasedError, workerOf } from '@agentlab/queue';
 import { handovers, openRuns } from '../db/index.ts';
 import { DOCKET, pipelineStall, pipelineStep } from '../queue.ts';
-import { testCtx, until, type TestCtx } from '../testing.ts';
+import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import * as pipeline from './pipeline.ts';
-
-const LATE = Symbol('late');
-
-// What `work` settles to, or LATE when it takes longer than ms.
-async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<typeof LATE>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(LATE);
-    }, ms);
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 const closers: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -77,12 +60,7 @@ class World implements Chats {
   constructor() {
     this.ctx = testCtx();
     const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
-    closers.push(async () => {
-      this.stopping.abort();
-      const ended = await within(Promise.allSettled(this.steps), 2000);
-      close();
-      if (ended === LATE) throw new Error('a step went on after its test stopped it');
-    });
+    closers.push(() => stopAll(this.stopping, this.steps, close));
     this.deps = {
       ctx: this.ctx,
       db,

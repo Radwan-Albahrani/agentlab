@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
-import { delayUntil, idle, ReleasedError, waitOutUsageLimit } from '@agentlab/queue';
+import { delayUntil, waitOutUsageLimit } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
@@ -48,6 +48,7 @@ import { STEP_WORDS, type pipelineStall, type pipelineStep } from '../queue.ts';
 import { seen, type ChatRuns, type Chats } from './chats.ts';
 import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
+import { going, pause } from './stopping.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
 export type Step = z.output<typeof pipelineStep.schema>;
@@ -459,27 +460,16 @@ export async function projectOf(
 
 // --- waiting ---------------------------------------------------------------------------------------------------------
 
-// Once the service stops, the step lets go: under a worker it goes back in line, to follow its chat after the restart.
-function going(d: PipelineDeps): void {
-  if (d.stopped.aborted) throw new ReleasedError();
-}
-
-// Waits ms, cut short when the service stops.
-async function pause(d: PipelineDeps, ms: number): Promise<void> {
-  await idle(ms, d.stopped);
-  going(d);
-}
-
 // Until the chat's run ended; false when the run left `stage` meanwhile (stopped, or the owner moved it) or is stuck
 // there (its stall watch saw the chat quiet for stallS: a nudge queues the step again).
 async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: Stage): Promise<boolean> {
   for (;;) {
-    going(d);
+    going(d.stopped);
     const run = load(d, runId);
     if (!run || watched(run.snapshot) !== stage) return false;
     await untilUnpaused(d); // a chat the limit stopped is not over: it goes on after the reset
     if (!(await d.chats.running(thread))) return true;
-    await pause(d, d.pollMs);
+    await pause(d.stopped, d.pollMs);
   }
 }
 
@@ -490,7 +480,7 @@ export async function untilUnpaused(d: PipelineDeps, held?: (until: number) => P
   for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
     await held?.(until);
     await waitOutUsageLimit(Math.min(until * 1000, d.ctx.now() * 1000 + PAUSE_LOOK_MS));
-    await pause(d, Math.max(d.pollMs, 1000));
+    await pause(d.stopped, Math.max(d.pollMs, 1000));
   }
 }
 
@@ -599,7 +589,7 @@ export interface Roles {
 }
 
 export async function runStep(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Checkpoint): Promise<void> {
-  going(d);
+  going(d.stopped);
   const run = load(d, step.runId);
   if (!run || run.snapshot.context.attempt !== step.attempt) return; // a step of an attempt that is over
   switch (step.step) {
@@ -761,7 +751,7 @@ async function handover(
     .onConflictDoNothing()
     .run();
   for (;;) {
-    going(d);
+    going(d.stopped);
     const row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
     if (!row) return undefined;
     if (handoverOver(row.state)) return row;
@@ -775,7 +765,7 @@ async function handover(
       d.db.update(handovers).set({ state, problem: late, answered: d.ctx.now() }).where(eq(handovers.id, id)).run();
       continue;
     }
-    await pause(d, d.pollMs);
+    await pause(d.stopped, d.pollMs);
   }
 }
 
