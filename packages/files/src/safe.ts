@@ -55,31 +55,54 @@ function code(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code;
 }
 
+// Walks never go deeper than this: every level holds a folder open, and a planted deep tree mustn't run out of fds.
+export const MAX_DEPTH = 128;
+
+interface Open {
+  create?: boolean;
+  uid?: number;
+}
+
+// A folder already opened here (O_NOFOLLOW): only this module makes one, so a SafeFolder is always one opened safely.
+class Opened {
+  readonly fd: number;
+
+  constructor(fd: number) {
+    this.fd = fd;
+  }
+}
+
 export class SafeFolder implements Disposable {
   private fd: number;
 
   // `rel` below `base` (a path, or a folder already open), each part a real folder (created, owned by `uid`, when
   // `create`); '.' and '..' are refused.
-  constructor(base: string | SafeFolder, rel: string, opts: { create?: boolean; uid?: number } = {}) {
-    this.fd = openSync(typeof base === 'string' ? base : `/proc/self/fd/${base.fd}/.`, DIR_FLAGS);
+  constructor(base: string | SafeFolder | Opened, rel: string, opts: Open = {}) {
+    if (base instanceof Opened) this.fd = base.fd;
+    else this.fd = openSync(typeof base === 'string' ? base : `/proc/self/fd/${base.fd}/.`, DIR_FLAGS);
     try {
       for (const part of rel.split('/').filter(Boolean)) {
         if (part === '.' || part === '..') throw new Error(`bad path part '${part}'`);
-        let next: number;
-        try {
-          next = openSync(this.at(part), DIR_FLAGS);
-        } catch (error) {
-          if (code(error) !== 'ENOENT' || !opts.create) throw error;
-          mkdirSync(this.at(part), 0o755);
-          next = openSync(this.at(part), DIR_FLAGS);
-          fchownSync(next, opts.uid ?? AGENT_UID, opts.uid ?? AGENT_UID);
-        }
+        const next = this.openPart(part, opts);
         closeSync(this.fd);
         this.fd = next;
       }
     } catch (error) {
       closeSync(this.fd);
       throw error;
+    }
+  }
+
+  // The folder `part` in this one opened without following a link (made, owned by `uid`, when missing and `create`).
+  private openPart(part: string, opts: Open): number {
+    try {
+      return openSync(this.at(part), DIR_FLAGS);
+    } catch (error) {
+      if (code(error) !== 'ENOENT' || !opts.create) throw error;
+      mkdirSync(this.at(part), 0o755);
+      const fd = openSync(this.at(part), DIR_FLAGS);
+      fchownSync(fd, opts.uid ?? AGENT_UID, opts.uid ?? AGENT_UID);
+      return fd;
     }
   }
 
@@ -256,8 +279,8 @@ export class SafeFolder implements Disposable {
   }
 
   // The folder `name` in this one, opened without following a link.
-  folder(name: string, opts: { create?: boolean; uid?: number } = {}): SafeFolder {
-    return new SafeFolder(this, name, opts);
+  folder(name: string, opts: Open = {}): SafeFolder {
+    return new SafeFolder(new Opened(this.openPart(name, opts)), '');
   }
 
   // A folder `name` here, made if missing, its owner and mode set through its open handle (never through a link).
@@ -277,21 +300,28 @@ export class SafeFolder implements Disposable {
   }
 
   // `name` gone with all it holds, walked through open folders so a link is removed, never followed; -> bytes freed
-  // (a file linked elsewhere too frees nothing).
+  // (a file linked elsewhere too frees nothing). What lies deeper than MAX_DEPTH is left, and so its folders.
   removeTree(name: string): number {
+    const st = this.lstat(name);
+    if (!st) return 0;
+    return st.isDirectory() ? this.removeFolder(name, MAX_DEPTH) : this.unlinkFreed(name, MAX_DEPTH);
+  }
+
+  private removeFolder(name: string, depth: number): number {
+    if (depth <= 0) return 0;
     let sub: SafeFolder;
     try {
       sub = this.folder(name);
     } catch (error) {
       if (code(error) === 'ENOENT') return 0;
-      if (code(error) !== 'ENOTDIR' && code(error) !== 'ELOOP') throw error;
-      const st = this.lstat(name);
-      this.remove(name);
-      return st?.nlink === 1 ? st.blocks * 512 : 0;
+      if (code(error) === 'ENOTDIR' || code(error) === 'ELOOP') return this.unlinkFreed(name, depth); // no longer one
+      throw error;
     }
     let freed = 0;
     try {
-      for (const e of sub.entries()) freed += sub.removeTree(e.name);
+      for (const e of readdirSync(`/proc/self/fd/${sub.fd}`, { withFileTypes: true })) {
+        freed += e.isDirectory() ? sub.removeFolder(e.name, depth - 1) : sub.unlinkFreed(e.name, depth - 1);
+      }
     } finally {
       sub.close();
     }
@@ -303,16 +333,31 @@ export class SafeFolder implements Disposable {
     return freed;
   }
 
+  // `name` unlinked (never followed) -> the space it gave back: none when it was linked elsewhere too or not removed.
+  private unlinkFreed(name: string, depth: number): number {
+    const st = this.lstat(name);
+    try {
+      unlinkSync(this.at(name));
+    } catch (error) {
+      if (code(error) === 'EISDIR') return this.removeFolder(name, depth); // became a folder since it was listed
+      if (['ENOENT', 'EPERM', 'EACCES'].includes(code(error) ?? '')) return 0;
+      throw error;
+    }
+    return st?.nlink === 1 ? st.blocks * 512 : 0;
+  }
+
   // Everything below this folder, then the folder itself, handed to `uid`:`gid` through open handles (deepest first, so
-  // the owner can't reach in before it is done); a link is skipped. -> entries changed.
-  chownTree(uid: number, gid = uid): number {
+  // the owner can't reach in before it is done); a link, and what lies deeper than MAX_DEPTH, is skipped. -> entries
+  // changed.
+  chownTree(uid: number, gid = uid, depth = MAX_DEPTH): number {
     let n = 0;
     for (const e of this.entries()) {
       if (e.link) continue;
       if (e.dir) {
+        if (depth <= 1) continue;
         try {
           using sub = this.folder(e.name);
-          n += sub.chownTree(uid, gid);
+          n += sub.chownTree(uid, gid, depth - 1);
         } catch (error) {
           if (!['ENOENT', 'ENOTDIR', 'ELOOP'].includes(code(error) ?? '')) throw error;
         }
