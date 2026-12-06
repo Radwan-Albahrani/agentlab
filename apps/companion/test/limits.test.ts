@@ -146,6 +146,21 @@ test('the companion only waits and ends the turn if nothing starts the chat agai
   expect(machine.running(t)).toBe(false);
 });
 
+test('a wait whose chat the owner settled ends cancelled, its line saying so instead of a resume time', async () => {
+  const sent = limited();
+  const t = aTask();
+  await tasks.tick(t);
+  expect(bot.text()).toContain('Out of usage until');
+  const closed = spyOn(t3, 'pauseClosed').mockResolvedValue('marked settled in T3');
+  await tasks.tick(t);
+  expect(closed).toHaveBeenCalledWith(t.thread);
+  expect([machine.running(t), machine.outcome(t), 'paused' in t]).toEqual([false, 'stopped', false]);
+  expect(t.pause_closed).toBe('marked settled in T3');
+  expect(publish.card('k', t).status).not.toBe('paused');
+  expect(bot.text()).toContain('cancelled: marked settled in T3');
+  expect(sent).toEqual([]); // nothing said to the chat
+});
+
 const POOL =
   'API Error: Server is temporarily limiting requests (not your usage limit) · No account can serve this request for ' +
   'claude-opus-5-5: all 2 accounts are at their quota or rate limit. Quota resets in 2h 37m.';

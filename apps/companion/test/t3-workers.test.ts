@@ -236,3 +236,27 @@ test("a chat the agent's bridge says isn't this companion's comes back refused; 
     t3.useFetch(undefined);
   }
 });
+
+test('a usage-limit wait is closed once its chat is settled in T3 or the owner cancelled its restart', async () => {
+  mock.restore(); // the harness's pauseClosed stands in for this one
+  thread('settled', 'Settled review', null, { settledOverride: 'settled' });
+  thread('waiting', 'Waiting review', null, {});
+  run('s', 'settled', 'failed', '2026-11-15T20:00:00Z', '2026-11-15T20:10:00Z');
+  run('w', 'waiting', 'failed', '2026-11-15T20:00:00Z', '2026-11-15T20:10:00Z');
+  let cancelled: string[] = [];
+  const asked: string[] = [];
+  const agent = (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    asked.push(typeof init?.body === 'string' ? init.body : '');
+    return Promise.resolve(Response.json({ cancelled }));
+  };
+  t3.useFetch(agent as typeof fetch);
+  try {
+    expect(await t3.pauseClosed('settled')).toBe('marked settled in T3');
+    expect(await t3.pauseClosed('waiting')).toBe('');
+    cancelled = ['rw'];
+    expect(await t3.pauseClosed('waiting')).toBe('its restart was cancelled');
+    expect(asked).toEqual([JSON.stringify({ thread: 'waiting' }), JSON.stringify({ thread: 'waiting' })]);
+  } finally {
+    t3.useFetch(undefined);
+  }
+});

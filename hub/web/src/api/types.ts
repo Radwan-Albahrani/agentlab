@@ -185,6 +185,21 @@ export interface Nudge {
   link: string; // opens the chat in the T3 app ('' when unknown)
 }
 
+// A chat a usage limit paused, as the agent's card counts it (apps/hub/src/api.ts paused), for its owner alone: who
+// continues it is its restart (an open nudge), the companion whose task it is, or nobody ('you')
+export interface PausedChat {
+  thread: string;
+  title: string;
+  run: string;
+  stopped: number; // epoch: when it hit the limit
+  resets_at: number | null; // epoch; null when nothing said
+  background: boolean; // started through T3's API, e.g. a companion's review
+  by: 'restart' | 'companion' | 'you' | 'unknown';
+  companion: string; // its companion's name ('' when none)
+  nudge: Omit<Nudge, 'link'> | null;
+  link: string; // opens the chat in the T3 app ('' when unknown)
+}
+
 // A chat that failed in the last 6 hours (apps/hub/src/notify/t3.ts failedChats), for the agent's owner alone
 export interface FailedChat {
   thread: string;

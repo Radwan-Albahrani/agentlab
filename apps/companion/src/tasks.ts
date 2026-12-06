@@ -1075,12 +1075,41 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
   return true;
 }
 
+export const CLOSED_EVERY = 60; // seconds between two looks at whether a usage-limit wait was cancelled or settled
+
+// A usage-limit wait nobody will end: the owner cancelled the chat's restart or settled it. The turn ends as stopped
+// and its line says cancelled, never paused with a resume time.
+async function endClosedPause(task: Task, why: string): Promise<void> {
+  resetRetry(task);
+  machine.unpause(task);
+  task.pause_closed = why;
+  await closeLine(task, `cancelled: ${why}`);
+  for (const fn of turnEndListeners) await fn(task, 'stopped', false);
+  await chat.turnEnded(task.channel, task.trigger_ts, task.latest || '', 'stopped');
+  COMP.event('stopped', `Cancelled while paused for the usage limit: ${(task.title || '').slice(0, 80)}`, {
+    task: keyOf(task),
+    detail: why,
+  });
+  log.info('usage-limit wait cancelled', task.thread, why);
+  Object.assign(task, { quiet_since: 0, last_status: '', last_status_at: 0, ended: stamp() });
+  machine.endTurn(task, 'stopped');
+  nextInLine(task);
+}
+
 // True while a usage-limited chat waits for the agent to start it again after the reset (its resumer says "continue";
 // the companion only waits), or once that wait has been closed.
 export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
   const p = machine.paused(task);
   if (p?.why === 'limit' && p.run === s.last_done) {
     // nothing ran since the pause
+    if (at - (p.checked ?? 0) >= CLOSED_EVERY) {
+      p.checked = at;
+      const closed = await t3.pauseClosed(task.thread);
+      if (closed) {
+        await endClosedPause(task, closed);
+        return true;
+      }
+    }
     if (at < (p.resumes_at || p.at + LIMIT_UNKNOWN) + LIMIT_GRACE) return true;
     machine.unpause(task); // it was never started again: the turn ends as it stands
     await finishTurn(task, s);

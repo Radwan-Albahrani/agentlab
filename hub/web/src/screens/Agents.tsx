@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { useAgents, useNowBoard } from '../api/queries';
 import type { AgentCard, NowAgent } from '../api/types';
-import { AGENT_STATES, agentState, ONLINE } from '../lib/agentState';
+import { AGENT_STATES, agentState, ONLINE, pageOf } from '../lib/agentState';
 import { gbFromMB, plural } from '../lib/format';
 import { peopleOnline } from '../lib/hostAgent';
 import { useCanSee } from '../api/useCanSee';
@@ -27,7 +27,7 @@ function AgentRow({ a, now }: { a: AgentCard; now?: NowAgent }) {
         )
       }
       chevron
-      render={page(`/agents/${a.name}`)}
+      render={page(pageOf(a, work?.state))}
     />
   );
 }

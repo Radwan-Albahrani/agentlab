@@ -1,12 +1,21 @@
 // The hub's routes and the jobs they hand the host and the companions (hub/tests/test_hub.py Routes): unknown things
 // are 404, agents' pages come from their Accounts app, and every change goes out as a checked job, never a file.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Nudge } from '@agentlab/contracts/accounts';
+import type { Payload } from '@agentlab/t3db';
 import * as actions from '../src/actions.ts';
+import { addT3 } from '../src/db/testing.ts';
 import { accessSetup } from '../src/screens/system.ts';
 import { editCluster, get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from './harness.ts';
 
 type Json = Record<string, unknown>;
+// thread payloads as T3 writes them: started by the owner, or by a tool (a companion's)
+const PAYLOADS = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 't3-payloads.json'), 'utf8')) as Record<
+  'user' | 'mcp',
+  Payload
+>;
 const ADMIN = proved('admin@example.com');
 const SARA = proved('sara@example.com');
 
@@ -58,6 +67,48 @@ describe('routes', () => {
     const chats = ((await get(t, '/api/agents/admin/failed', ADMIN)).json as { chats: Json[] }).chats;
     expect(chats.map((c) => [c['title'], c['since']])).toEqual([['Bump dependencies', 'failed']]);
     expect('link' in (chats[0] ?? {})).toBe(true);
+  });
+
+  test("an agent's paused chats are its card's count, each with who continues it", async () => {
+    const at = new Date(Date.now() - 300_000).toISOString();
+    const chats: [string, string, Payload][] = [
+      ['p-restart', 'r1', PAYLOADS.user], // its nudge is scheduled
+      ['p-cancel', 'r4', PAYLOADS.user], // its nudge was cancelled: nobody continues it, so not paused
+      ['p-mine', 'r9', PAYLOADS.user], // no nudge
+      ['th2', 'r8', PAYLOADS.mcp], // Scout's task, no nudge: Scout continues it
+    ];
+    t.up.nudges['admin'] = {
+      ...t.up.nudges['admin'],
+      r1: { ...(t.up.nudges['admin']?.['r1'] as Nudge), state: 'scheduled' },
+      r4: { ...(t.up.nudges['admin']?.['r1'] as Nudge), run: 'r4', state: 'cancelled' },
+    };
+    addT3(t.hub.t3.db('admin'), {
+      threads: chats.map(([id, , payload]) => ({ threadId: id, projectId: 'p', title: id, payload })),
+      runs: chats.map(([id, run]) => ({
+        runId: run,
+        threadId: id,
+        status: 'failed',
+        requestedAt: at,
+        completedAt: at,
+      })),
+      turnItems: chats.map(([id, run], n) => ({
+        turnItemId: `limit-${n}`,
+        threadId: id,
+        ordinal: 1,
+        type: 'error',
+        payload: { runId: run, failure: { class: 'usage_limit', resetAt: '2030-01-01T14:05:00Z', message: 'Limit' } },
+      })),
+    });
+    const listed = ((await get(t, '/api/agents/admin/paused', ADMIN)).json as { chats: Json[] }).chats;
+    const by = Object.fromEntries(listed.map((c) => [String(c['thread']), [c['by'], c['companion']]]));
+    expect(by).toEqual({ 'p-restart': ['restart', ''], 'p-mine': ['you', ''], th2: ['companion', 'Scout'] });
+    const nudge = listed.find((c) => c['thread'] === 'p-restart')?.['nudge'] as Json | undefined;
+    expect(nudge?.['state']).toBe('scheduled');
+    expect('link' in (listed[0] ?? {})).toBe(true);
+    expect(t.hub.t3.live('admin').limited).toBe(listed.length);
+    t.up.down.add('admin'); // the Accounts app doesn't answer: who continues them is unknown
+    const unknown = ((await get(t, '/api/agents/admin/paused', ADMIN)).json as { chats: Json[] }).chats;
+    expect(unknown.map((c) => c['by'])).toEqual(['unknown', 'unknown', 'unknown']);
   });
 
   test('nudge all says continue to every open one, then has nothing left', async () => {
