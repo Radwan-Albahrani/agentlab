@@ -71,7 +71,13 @@ const ArrowUp = () => (
   </svg>
 );
 
-/** The send circle, filled with ↑: a FullSheet's action, a pinned composer's Send. */
+// a press keeps the text field's focus, and so the keyboard: on the mouse down a touch also sends, as WebKit drops the
+// click of a touch whose pointer down was cancelled
+const keepFocus = (e: { preventDefault: () => void }) => {
+  e.preventDefault();
+};
+
+/** The send circle, filled with ↑: a FullSheet's action, a pinned composer's Send. It leaves the keyboard up. */
 export function SendButton({
   label,
   disabled,
@@ -90,6 +96,7 @@ export function SendButton({
       title={label}
       disabled={disabled}
       loading={busy}
+      onMouseDown={keepFocus}
       onClick={() => void onClick()}
       {...stylex.props(styles.round)}
     >
@@ -97,11 +104,6 @@ export function SendButton({
     </Button>
   );
 }
-
-// a press keeps the text field's focus, and so the keyboard
-const keepFocus = (e: { preventDefault: () => void }) => {
-  e.preventDefault();
-};
 
 /** The keys over a keyboard (a mention, lists, code, a quote, a link, a file): one tab stop, arrows between them. */
 export function FormatBar<K extends string>({
@@ -120,7 +122,6 @@ export function FormatBar<K extends string>({
           size="sm"
           aria-label={k.label}
           title={k.label}
-          onPointerDown={keepFocus}
           onMouseDown={keepFocus}
           onClick={() => {
             onPress(k.value);

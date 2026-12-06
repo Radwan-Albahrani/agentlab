@@ -586,6 +586,10 @@ for (const width of [390, 320])
       .poll(async () => Math.round(((await composer.boundingBox())?.y ?? 0) + ((await composer.boundingBox())?.height ?? 0)))
       .toBe(700 - 300);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // a key formats the text and leaves the keyboard up
+    await keys.getByRole('button', { name: 'Checklist' }).tap();
+    await expect(box).toHaveValue('- [ ] ');
+    await expect(box).toBeFocused();
     await box.fill('Checked on an iPhone: fine.');
     await composer.getByRole('button', { name: 'Comment', exact: true }).tap();
     await expect(
