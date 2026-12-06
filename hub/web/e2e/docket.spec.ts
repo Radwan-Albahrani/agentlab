@@ -657,10 +657,71 @@ for (const width of [390, 320])
     expect(errors).toEqual([]);
   });
 
+test('a desktop row hovered keeps its swipe actions out of sight: its own Agent chip and status mark stay in reach @one-theme', async ({
+  page,
+}) => {
+  await fresh(page);
+  // what a point in the middle of an element hits: the element itself, or what lies over it
+  const onTop = (target: ReturnType<Page['locator']>) =>
+    target.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return !!hit && el.contains(hit);
+    });
+  const reached = (row: ReturnType<Page['locator']>) =>
+    row.getByRole('group', { name: 'Actions' }).evaluate((el) => getComputedStyle(el).clipPath === 'none');
+  await open(page, 'To do');
+  // a row that waits on the person: its Answer stays under it
+  const asking = page.getByRole('main').getByRole('list', { name: 'Needs you' }).getByRole('listitem').first();
+  await asking.hover();
+  expect(await reached(asking)).toBe(false);
+  // Backlog holds one open issue not on an agent yet: its row offers the hand-off as a chip
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^Backlog \d/ })
+    .click();
+  const chip = page
+    .getByRole('main')
+    .getByRole('button', { name: /^Hand “/ })
+    .first();
+  const row = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('button', { name: /^Hand “/ }) })
+    .first();
+  await row.hover();
+  expect(await reached(row)).toBe(false);
+  expect(await onTop(chip)).toBe(true);
+  // a chip like the others: a gray fill, no outline of its own
+  const look = await chip.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { fill: s.backgroundColor, border: s.borderTopStyle === 'none' || s.borderTopWidth === '0px' };
+  });
+  expect(look.fill).not.toBe('rgba(0, 0, 0, 0)');
+  expect(look.border).toBe(true);
+
+  await open(page, 'List');
+  const mark = page
+    .getByRole('main')
+    .getByRole('button', { name: /^Status: / })
+    .first();
+  await expect(mark).toBeVisible();
+  const listRow = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('button', { name: /^Status: / }) })
+    .first();
+  await listRow.hover();
+  expect(await reached(listRow)).toBe(false);
+});
+
 test('a phone’s To do: what is yours first, a tap opens an issue @phone', async ({ page }) => {
   await fresh(page, false, true);
   await open(page); // a phone opens on its To do
   await expect(page.getByRole('main').getByRole('region').first()).toHaveAccessibleName('Needs you');
+  // a row's swipe actions wait under it until it is swiped
+  await expect(page.getByRole('main').locator('[data-swipe-action]').first()).toBeAttached();
+  for (const action of await page.getByRole('main').locator('[data-swipe-action]').all()) await expect(action).toBeHidden();
   await card(page, 'Rate-limit the public API').click();
   await expect(page).toHaveURL(/\/docket\/ENG-5$/);
 });

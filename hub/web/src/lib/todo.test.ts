@@ -81,6 +81,13 @@ describe('the To do ring and line', () => {
     expect(todoLine(card({ stage: 'reviewing', pr }), S.review, NOW).rest).toBe('In review · PR #42');
   });
 
+  it('says a queued run waits for its agent, and names the attempt only from a retry on', () => {
+    const queued = card({ assignee: myAgent, assigneeName: 'Mine', stage: 'queued', note: 'attempt 1' });
+    expect(todoLine(queued, S.ready, NOW)).toMatchObject({ ring: 'working', rest: 'Queued · waiting for Mine to start it' });
+    expect(todoLine({ ...queued, note: 'attempt 2' }, S.ready, NOW).rest).toBe('Queued · attempt 2');
+    expect(todoLine({ ...queued, note: 'Mine already runs 2' }, S.ready, NOW).rest).toBe('Mine already runs 2');
+  });
+
   it('starts spinning once handed to an agent in Ready, or waits with the reason it was given', () => {
     const handed = card({ assignee: myAgent, assigneeName: 'Mine' });
     expect(todoLine(handed, S.ready, NOW)).toMatchObject({ ring: 'working', rest: 'Starting · Mine' });

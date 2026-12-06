@@ -102,6 +102,15 @@ const RUNNING = new Set<DocketStage>([
 ]);
 export const isRunning = (c: Pick<DocketCard, 'stage'>) => c.stage !== null && RUNNING.has(c.stage);
 
+/** Where its run stands, in words: a queued run's note is the agent's "attempt N", which says nothing until a retry. */
+export function runNote(c: Pick<DocketCard, 'stage' | 'note' | 'assignee' | 'assigneeName'>): string {
+  const attempt = c.stage === 'queued' ? /^attempt (\d+)$/.exec(c.note.trim()) : null;
+  if (!attempt) return c.note;
+  if (Number(attempt[1]) > 1) return `Queued · attempt ${attempt[1]}`;
+  const agent = c.assignee?.kind === 'agent' ? c.assigneeName || c.assignee.agent : '';
+  return `Queued · waiting for ${agent || 'its agent'} to start it`;
+}
+
 /** What a stage's colour means: steel while it runs, amber where it waits on you, coral broken, green merged. */
 export function stageTone(c: DocketCard): 'info' | 'warn' | 'bad' | 'ok' | 'idle' {
   if (c.waitsOn === 'you') return 'warn';
