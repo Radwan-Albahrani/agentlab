@@ -48,8 +48,8 @@ const styles = stylex.create({
   ringCanceled: { color: colors.faint },
   track: { stroke: 'currentColor', opacity: 0.22 },
   // the arc turns about the ring's centre; a person who asks for less motion sees it still
+  // the whole mark turns as a box: Safari turns an arc inside it about the wrong point, so it bobs
   spin: {
-    transformBox: 'view-box',
     transformOrigin: 'center',
     animationName: { default: spin, [media.still]: 'none' },
     animationDuration: '1.1s',
@@ -87,7 +87,13 @@ export function TaskRing({
   const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.75 };
   const arc = state === 'working' || state === 'started';
   return (
-    <svg {...stylex.props(styles.svg, RING_STYLE[state])} width={size} height={size} viewBox="0 0 24 24" {...named(label)}>
+    <svg
+      {...stylex.props(styles.svg, RING_STYLE[state], state === 'working' && styles.spin)}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      {...named(label)}
+    >
       {(state === 'open' || state === 'you' || state === 'stuck') && <circle cx="12" cy="12" r="9.25" {...stroke} />}
       {arc && (
         <>
@@ -100,7 +106,6 @@ export function TaskRing({
             strokeLinecap="round"
             strokeDasharray={`${RING_C * (state === 'working' ? 0.3 : 0.5)} ${RING_C}`}
             transform="rotate(-90 12 12)"
-            {...stylex.props(state === 'working' && styles.spin)}
           />
         </>
       )}
