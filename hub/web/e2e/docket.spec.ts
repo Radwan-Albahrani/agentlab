@@ -474,6 +474,25 @@ test('a board shows two weeks of closed issues: the older ones page in, 50 at a 
   expect(errors).toEqual([]);
 });
 
+test('older closed issues that fail to load say why and can be asked for again @one-theme', async ({ page }) => {
+  await fresh(page);
+  const made = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/old-closed`, {
+    data: { count: 3 },
+  });
+  expect(made.ok()).toBe(true);
+  await page.route('**/api/docket/closed**', (r) =>
+    r.fulfill({ status: 502, json: { error: 'Docket is not reachable right now.' } }),
+  );
+  await open(page, 'List');
+  const older = page.getByRole('main').getByRole('listitem').filter({ hasText: '3 older closed issues' });
+  await older.getByRole('button', { name: 'Show 3' }).click();
+  await expect(page.locator('[data-slot="toast"]').filter({ hasText: 'Docket is not reachable right now.' })).toBeVisible();
+  await page.unroute('**/api/docket/closed**');
+  await older.getByRole('button', { name: 'Show 3' }).click();
+  await expect(older).toContainText('All shown');
+  await expect(card(page, 'Old closed issue 3')).toBeVisible();
+});
+
 test('a run whose chat went quiet asks its owner: Nudge or Stop @one-theme', async ({ page }) => {
   const errors = await fresh(page);
   const said = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/report`, {

@@ -222,10 +222,12 @@ function BoardPage({
     const older: Older = {
       count: d.closed.older,
       shown: loaded.length,
-      more: !paging || pages.isFetching || pages.hasNextPage,
+      more: !paging || pages.isFetching || pages.hasNextPage || pages.isError,
       loading: pages.isFetching,
+      // with no page yet (the first one failed), asks for the first again
       onMore: () => {
         if (!paging) setPaging(true);
+        else if (!pages.data) void pages.refetch();
         else void pages.fetchNextPage();
       },
     };
