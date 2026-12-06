@@ -18,7 +18,7 @@ import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from './cla
 import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from './fix-machine.ts';
 import { moveMonitor, restoreMonitor, type MonitorEvent, type MonitorState } from './monitor-machine.ts';
 import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from './signin-machine.ts';
-import { toolKey, type RepoConfig } from './spec.ts';
+import { askKey, type Ask, type RepoConfig } from './spec.ts';
 import {
   moveWatch,
   restoreWatch,
@@ -46,6 +46,16 @@ export function watchRow(s: Store, id: string): WatchRow | undefined {
 
 export function allWatches(s: Store, limit = 30): WatchRow[] {
   return s.db.select().from(watches).orderBy(desc(watches.created)).limit(limit).all();
+}
+
+// Every watch in that state, however many there are.
+export function watchesIn(s: Store, state: WatchState): WatchRow[] {
+  return s.db.select().from(watches).where(eq(watches.state, state)).all();
+}
+
+// Every hit whose fix is in that state, of any watch.
+export function hitsWithFix(s: Store, state: FixState): HitRow[] {
+  return s.db.select().from(watchHits).where(eq(watchHits.fixState, state)).all();
 }
 
 export function snapshotOf(row: WatchRow): WatchSnapshot {
@@ -114,6 +124,12 @@ export function hitRow(s: Store, id: string): HitRow | undefined {
   return s.db.select().from(watchHits).where(eq(watchHits.id, id)).get();
 }
 
+// Whether the hit's fix takes that event now.
+export function fixCan(row: HitRow, event: FixEvent): boolean {
+  if (!row.fixState || !row.fixContext) return false;
+  return restoreFix(row.fixState, row.fixContext).can(event);
+}
+
 // The hit's fix moved (a fresh one, in triage, when it had none), saved; its new state.
 export function moveFixRow(s: Store, id: string, event: FixEvent): FixState {
   const row = hitRow(s, id);
@@ -180,38 +196,43 @@ export function repoConfig(s: Store, repo: string): RepoConfig | undefined {
   return s.db.select().from(watchRepos).where(eq(watchRepos.repo, repo)).get()?.config;
 }
 
-export function approvedTool(s: Store, server: string, tool: string): boolean {
+// Whether the owner approved this exact call (the tool with these arguments) for this repository.
+export function approvedTool(s: Store, repo: string, a: Ask): boolean {
   return (
     s.db
       .select()
       .from(watchTools)
-      .where(eq(watchTools.key, toolKey(server, tool)))
+      .where(eq(watchTools.key, askKey(repo, a)))
       .get() !== undefined
   );
 }
 
-export function approvedTools(s: Store): string[] {
+export function approvedTools(s: Store): (Ask & { repo: string })[] {
   return s.db
     .select()
     .from(watchTools)
+    .orderBy(watchTools.key)
     .all()
-    .map((t) => t.key)
-    .sort();
+    .map((t) => ({ repo: t.repo, server: t.server, tool: t.tool, args: t.args }));
 }
 
-// The owner approved a watch's plan on its confirm: its repository's release signal and the tools it asked for.
-export function remember(s: Store, repo: string, config: RepoConfig, tools: string[], by: string): void {
+// The owner approved a watch's plan on its confirm: the exact calls it asked for.
+export function approve(s: Store, repo: string, asks: Ask[], by: string): void {
   const at = s.ctx.now();
-  const kept = { config: { ...config, confirmed: true }, by, at };
+  for (const a of asks)
+    s.db
+      .insert(watchTools)
+      .values({ key: askKey(repo, a), repo, server: a.server, tool: a.tool, args: a.args, by, at })
+      .onConflictDoNothing()
+      .run();
+}
+
+// The release signal that worked for a repository, for its next watches.
+export function keepConfig(s: Store, repo: string, config: RepoConfig, by: string): void {
+  const kept = { config, by, at: s.ctx.now() };
   s.db
     .insert(watchRepos)
     .values({ repo, ...kept })
     .onConflictDoUpdate({ target: watchRepos.repo, set: kept })
     .run();
-  for (const key of tools) s.db.insert(watchTools).values({ key, by, at }).onConflictDoNothing().run();
-}
-
-// A repository's release signal changed without the owner (a tool that may no longer be called): the next watches use it.
-export function replaceSignal(s: Store, repo: string, config: RepoConfig): void {
-  s.db.update(watchRepos).set({ config }).where(eq(watchRepos.repo, repo)).run();
 }

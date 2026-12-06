@@ -38,7 +38,11 @@ export type FixEvent =
   | { type: 'merged' }
   | { type: 'merge_failed'; why: string }
   | { type: 'decline'; by: string }
-  | { type: 'failed'; why: string };
+  | { type: 'failed'; why: string }
+  | { type: 'stopped'; why: string }; // the owner stopped the watch: nothing more runs or is offered
+
+// Every fix not yet merging on GitHub ends with its watch.
+const STOPPED = { stopped: { target: 'dismissed', actions: 'why' } } as const;
 
 export const fixMachine = setup({
   types: { context: {} as FixContext, events: {} as FixEvent },
@@ -70,24 +74,27 @@ export const fixMachine = setup({
           { target: 'dismissed', actions: 'verdict' },
         ],
         failed: { target: 'failed', actions: 'why' },
+        ...STOPPED,
       },
     },
     drafting: {
-      on: { pr_opened: { target: 'pr_open', actions: 'pr' }, failed: { target: 'failed', actions: 'why' } },
+      on: { pr_opened: { target: 'pr_open', actions: 'pr' }, failed: { target: 'failed', actions: 'why' }, ...STOPPED },
     },
     pr_open: {
       on: {
         reviewed: { target: 'reviewed', actions: 'reviewed' },
         review_skipped: { target: 'reviewed', actions: 'reviewed' },
         failed: { target: 'failed', actions: 'why' },
+        ...STOPPED,
       },
     },
-    reviewed: { on: { offered: { target: 'waiting_owner' } } },
+    reviewed: { on: { offered: { target: 'waiting_owner' }, ...STOPPED } },
     waiting_owner: {
       on: {
         merge: { target: 'merging', actions: 'by' },
         decline: { target: 'declined', actions: 'by' },
         merged: { target: 'merged' }, // the owner merged it on GitHub
+        ...STOPPED,
       },
     },
     merging: {
@@ -95,6 +102,7 @@ export const fixMachine = setup({
         run: { target: 'merge_running' },
         undo: { target: 'waiting_owner' },
         merge_failed: { target: 'waiting_owner', actions: 'why' }, // its job out of tries before it ran
+        ...STOPPED,
       },
     },
     merge_running: {

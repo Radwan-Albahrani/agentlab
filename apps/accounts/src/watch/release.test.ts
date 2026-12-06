@@ -161,6 +161,28 @@ describe('release detection', () => {
     expect((await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', true, none)).kind).toBe('rolled_back');
   });
 
+  test('released at the oldest deploy with the merge, not the newest', async () => {
+    const gh = fakeGh({
+      'compare/m...d3': 'ahead\n',
+      'compare/m...d2': 'identical\n',
+      'compare/m...d1': 'behind\n',
+      'deployments?environment=production': [
+        { id: 3, sha: 'd3' },
+        { id: 2, sha: 'd2' },
+        { id: 1, sha: 'd1' },
+      ],
+      'deployments/3/statuses': [{ state: 'success', created_at: '2027-01-15T14:00:00Z' }],
+      'deployments/2/statuses': [{ state: 'success', created_at: '2027-01-15T10:00:00Z' }],
+      'deployments/1/statuses': [{ state: 'success', created_at: '2027-01-15T08:00:00Z' }],
+    });
+    const signal = { kind: 'github-deployment', environment: 'production' } as const;
+    expect(await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', false, none)).toEqual({
+      kind: 'released',
+      at: Date.parse('2027-01-15T10:00:00Z') / 1000,
+      label: 'deployment 2 to production',
+    });
+  });
+
   test('GitHub not answering the compare is no rollback: it throws, and the poll tries again', async () => {
     const gh = fakeGh({
       'deployments?environment=production': [{ id: 5, sha: 'd2' }],

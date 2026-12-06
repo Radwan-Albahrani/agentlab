@@ -26,16 +26,20 @@ const EVENTS: FixEvent[] = [
   { type: 'merge_failed', why: 'CI is failing' },
   { type: 'decline', by: 'the owner' },
   { type: 'failed', why: 'the chat ended without a PR' },
+  { type: 'stopped', why: 'the watch was stopped' },
 ];
 
+// a stopped watch dismisses every fix GitHub isn't merging yet
+const STOP = { stopped: 'dismissed' } as const;
+
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
-  ['triage', { verdict: 'drafting', failed: 'failed' }],
-  ['drafting', { pr_opened: 'pr_open', failed: 'failed' }],
-  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed' }],
-  ['reviewed', { offered: 'waiting_owner' }],
-  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged' }],
-  ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner' }],
-  ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo: GitHub is merging it
+  ['triage', { verdict: 'drafting', failed: 'failed', ...STOP }],
+  ['drafting', { pr_opened: 'pr_open', failed: 'failed', ...STOP }],
+  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
+  ['reviewed', { offered: 'waiting_owner', ...STOP }],
+  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', ...STOP }],
+  ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner', ...STOP }],
+  ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo, no stop: GitHub is merging it
   ['merged', {}],
   ['dismissed', {}],
   ['declined', {}],

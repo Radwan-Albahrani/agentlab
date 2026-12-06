@@ -24,7 +24,8 @@ export const WATCH_STATES = [
 ] as const;
 export type WatchState = (typeof WATCH_STATES)[number];
 
-// confirm: the watch asks the owner before it runs anything new (a release signal or a tool not approved before)
+// confirm: the watch asks the owner before code calls a tool not marked read-only (it could change data); the owner's
+// own call started the watch, so a plan of read-only tools and GitHub reads runs without one
 export const NEEDS = ['signin', 'connect', 'confirm', 'no_signal', 'error'] as const;
 export type NeedKind = (typeof NEEDS)[number];
 
@@ -124,6 +125,10 @@ export const Started = z.object({
   again: z.boolean(), // a watch of this PR was already going: that one
 });
 
+// confirm, merge and undo carry the owner's signed approval (approval.ts): the hub's, or their channels service's for
+// a button they pressed; without one they are refused, whoever sends them
+const Signed = z.string().max(2000).default('');
+
 export const ActInput = z.discriminatedUnion('action', [
   z.object({ id: z.string(), action: z.literal('stop'), by: z.string().default('') }),
   z.object({
@@ -133,7 +138,7 @@ export const ActInput = z.discriminatedUnion('action', [
     by: z.string().default(''),
   }),
   z.object({ id: z.string(), action: z.literal('check'), by: z.string().default('') }),
-  z.object({ id: z.string(), action: z.literal('confirm'), by: z.string().default('') }),
+  z.object({ id: z.string(), action: z.literal('confirm'), by: z.string().default(''), approval: Signed }),
   z.object({
     id: z.string(),
     action: z.literal('answer'),
@@ -143,8 +148,21 @@ export const ActInput = z.discriminatedUnion('action', [
   z.object({ id: z.string(), action: z.literal('retry'), by: z.string().default('') }),
   z.object({ id: z.string(), action: z.literal('mute'), monitor: z.string(), by: z.string().default('') }),
   z.object({ id: z.string(), action: z.literal('unmute'), monitor: z.string(), by: z.string().default('') }),
-  z.object({ id: z.string(), action: z.literal('merge'), hit: z.string(), by: z.string().default('') }),
-  z.object({ id: z.string(), action: z.literal('undo'), hit: z.string(), by: z.string().default('') }), // within 6 s of merge
+  z.object({
+    id: z.string(),
+    action: z.literal('merge'),
+    hit: z.string(),
+    by: z.string().default(''),
+    approval: Signed,
+  }),
+  // within 6 s of merge
+  z.object({
+    id: z.string(),
+    action: z.literal('undo'),
+    hit: z.string(),
+    by: z.string().default(''),
+    approval: Signed,
+  }),
   z.object({ id: z.string(), action: z.literal('decline'), hit: z.string(), by: z.string().default('') }),
 ]);
 export type ActInput = z.infer<typeof ActInput>;
@@ -162,7 +180,6 @@ export const MonitorView = z.object({
   why: z.string(),
   server: z.string(),
   tool: z.string(),
-  asks: z.boolean(), // its tool is neither marked read-only nor approved before: the confirm card names it
   claim: z.string(), // the claim it measures, '' for a "did it break anything" monitor
   state: z.enum(MONITOR_STATES),
   note: z.string(), // why it is disabled, or why the last tick missed
@@ -246,7 +263,8 @@ export const WatchView = z.object({
   why: z.string(), // why it is done, stopped or expired
   thread: z.string(), // its T3 chat
   release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
-  releaseAsks: z.boolean(), // that release signal is new: the confirm card asks for it
+  // the calls its confirm asks for: each tool not marked read-only, with the exact arguments code would send it
+  asks: z.array(z.object({ server: z.string(), tool: z.string(), args: z.string() })),
   claims: z.array(ClaimView),
   verdict: z.enum(VERDICTS).or(z.literal('')), // once it is done
   monitors: z.array(MonitorView),

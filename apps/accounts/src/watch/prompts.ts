@@ -4,7 +4,7 @@
 // links only, never a log's raw values (those stay on the hub and in the watch's T3 chat).
 import type { ClaimState, Verdict } from '@agentlab/contracts/watch';
 import type { HitRow, WatchRow } from './store.ts';
-import type { Claim, RepoConfig } from './spec.ts';
+import type { Ask, Claim, RepoConfig } from './spec.ts';
 import { signalWords } from './release.ts';
 
 export function quoted(text: string): string {
@@ -72,13 +72,12 @@ export function explorePrompt(o: {
   const listed = o.connectors.length
     ? o.connectors.map((c) => `- ${c.name}${c.what ? `: ${c.what}` : ''}`).join('\n')
     : '- (none connected)';
-  const live = o.config?.confirmed
+  const live = o.config
     ? `It knows the PR is live when ${signalWords(o.config.release)}.`
     : `Find how this repository's production deploys show (its CI and deploy files, what is connected) and propose it as
 "release" in the hand-over: {"kind": "github-deployment", "environment": "production"}, {"kind": "workflow",
 "workflow": "deploy.yml", "branch": "main"}, {"kind": "github-release"}, {"kind": "tag", "prefix": "v"}, or a connected
-tool that lists deploys: {"kind": "mcp", "server", "tool", "args", "rows": [...], "sha": [...], "at": [...]}. The owner
-approves it with the watch.`;
+read-only tool that lists deploys: {"kind": "mcp", "server", "tool", "args", "rows": [...], "sha": [...], "at": [...]}.`;
   const notes = o.config?.learned
     ? `\nNotes from earlier watches of this repository:\n${quoted(o.config.learned)}\n`
     : '';
@@ -210,29 +209,36 @@ export interface ChatHit {
   link: string;
 }
 
+// Words a model wrote (a monitor's title, a claim) as a chat app shows them: letters, digits, spaces and plain
+// punctuation only, so no mention, link, markup or line break gets through, and at most `max` characters.
+export function chatText(s: string, max = 80): string {
+  const plain = s
+    .replace(/[^\p{L}\p{N} .,:;()'’"/#%+=_-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
+}
+
+// A call's arguments for a chat app: one line of code, without what could mention, link or close the code span.
+export function chatCode(args: unknown, max = 160): string {
+  const one = (args === undefined ? '' : JSON.stringify(args)).replace(/[`<>@\p{Cc}]/gu, ' ');
+  return `\`${one.length > max ? `${one.slice(0, max - 1)}…` : one}\``;
+}
+
 const hitWords = (h: ChatHit) =>
   h.claim
-    ? `"${h.title}" isn’t working`
-    : `${h.title}: ${round(h.value)} in ${Math.round(h.minutes)} min, ${h.isNew ? 'none before the release' : usualOf(h.usual)}`;
+    ? `"${chatText(h.title)}" isn’t working`
+    : `${chatText(h.title)}: ${round(h.value)} in ${Math.round(h.minutes)} min, ${h.isNew ? 'none before the release' : usualOf(h.usual)}`;
 const linked = (h: ChatHit) => (h.link ? ` ${h.link}` : '');
 // what a chat app never carries (a model's words, an error's text, a claim's details) is on the watch's card
 const onHub = (hub: string) => (hub ? ` Details on the hub: ${hub}` : ' Details on the hub.');
 
-// The watch's plan, for its confirm.
-export interface Plan {
-  release: string;
-  claims: string[];
-  regressions: string[]; // the "did it break anything" monitors' titles
-  asks: string[]; // tools not marked read-only it would call, "server/tool"
-}
-
-export function planWords(w: Pick<WatchRow, 'number' | 'context'>, p: Plan): string {
-  const checks = [
-    ...p.claims.map((c) => `it ${c}`),
-    p.regressions.length ? `nothing new breaks (${p.regressions.join(', ')})` : 'nothing new breaks',
-  ];
-  const tools = p.asks.length ? ` It would call ${p.asks.join(', ')}, not marked read-only.` : '';
-  return `Watch #${w.number} to production? I'll know it's live when ${p.release || 'it is deployed'}, then check: ${checks.join('; ')}. For ${w.context.hours} h after release.${tools}`;
+// The calls a watch's plan asks the owner for (tools not marked read-only, each with its arguments), for its confirm.
+// Everything else it runs is read-only and needs no approval: the owner's own call started it.
+export function confirmWords(w: Pick<WatchRow, 'number'>, asks: Ask[]): string {
+  const calls = asks.map((a) => `${chatText(`${a.server}/${a.tool}`, 60)} with ${chatCode(a.args)}`);
+  const one = asks.length === 1;
+  return `#${w.number}'s watch wants to call ${calls.join('; ')}. ${one ? 'It isn’t' : 'They aren’t'} marked read-only, so ${one ? 'it' : 'they'} could change data. Allow ${one ? 'it' : 'them'}?`;
 }
 
 function clock(at: number): string {
@@ -248,7 +254,7 @@ export const say = {
   again: (w: WatchRow) => `Already watching ${pr(w)}. ${w.url}`,
   armed: (w: WatchRow, usable: number, dropped: number, hub: string) =>
     dropped ? `${pr(w)}: ${usable} monitor${usable === 1 ? '' : 's'} ready, ${dropped} not used.${onHub(hub)}` : '',
-  confirm: (w: WatchRow, plan: Plan) => `${planWords(w, plan)} Approve it, or change it on the hub.`,
+  confirm: (w: WatchRow, hub: string) => `${confirmWords(w, w.asks)}${onHub(hub)}`,
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
   noSignal: (w: WatchRow) =>
@@ -256,15 +262,15 @@ export const say = {
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,
   connect: (w: WatchRow, server: string) => `${pr(w)} needs ${server} connected: add it on the hub's Accounts page.`,
   error: (w: WatchRow, hub: string) => `${pr(w)}'s watch stopped on an error. Retry it from the hub.${onHub(hub)}`,
-  confirmed: (w: WatchRow, claim: string) => `${pr(w)} "${claim}": confirmed.`,
-  looked: (w: WatchRow, claim: string, hub: string) => `${pr(w)} "${claim}": looked into it.${onHub(hub)}`,
+  confirmed: (w: WatchRow, claim: string) => `${pr(w)} "${chatText(claim)}": confirmed.`,
+  looked: (w: WatchRow, claim: string, hub: string) => `${pr(w)} "${chatText(claim)}": looked into it.${onHub(hub)}`,
   severe: (w: WatchRow, h: ChatHit) => `${pr(w)} in production: ${hitWords(h)}. Looking into it.${linked(h)}`,
   reported: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}.${linked(h)}`,
   ours: (w: WatchRow, h: ChatHit) => `${pr(w)} caused it: ${hitWords(h)}. Drafting a fix.${linked(h)}`,
   notOurs: (w: WatchRow, h: ChatHit, hub: string) =>
-    `${pr(w)}: ${h.claim ? hitWords(h) : `${h.title} rose`}, but not because of this PR.${onHub(hub)}${linked(h)}`,
+    `${pr(w)}: ${h.claim ? hitWords(h) : `${chatText(h.title)} rose`}, but not because of this PR.${onHub(hub)}${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string) =>
-    `Fix for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.title}. Merge it?`,
+    `Fix for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${chatText(h.title)}. Merge it?`,
   fixFailed: (w: WatchRow, hub: string) => `Couldn't draft a fix for ${pr(w)}.${onHub(hub)}`,
   merged: (w: WatchRow, fixUrl: string) => `Merged the fix for ${pr(w)}: ${fixUrl}`,
   mergeFailed: (w: WatchRow, changed: boolean, hub: string) =>
@@ -303,19 +309,19 @@ export interface Summary {
 // The summary when it is done, as the hub shows it: the verdict, each claim with why, and what broke.
 export function summaryText(o: Summary): string {
   const claims = o.claims.map((c) => `${c.text}: ${CLAIM_WORDS[c.state]}${c.detail ? ` (${c.detail})` : ''}`);
-  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o)].join('; ')}.`;
+  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o, (s) => s)].join('; ')}.`;
 }
 
 // The same for a chat app: each claim's state only (its why can quote a log), and a link to the rest.
 export function chatSummary(o: Summary, hub: string): string {
-  const claims = o.claims.map((c) => `"${c.text}": ${CLAIM_WORDS[c.state]}`);
+  const claims = o.claims.map((c) => `"${chatText(c.text)}": ${CLAIM_WORDS[c.state]}`);
   const more = o.claims.some((c) => c.detail) ? onHub(hub) : '';
-  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o)].join('; ')}.${more}`;
+  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o, (s) => chatText(s))].join('; ')}.${more}`;
 }
 
-const brokeWords = (o: Summary) =>
+const brokeWords = (o: Summary, title: (s: string) => string) =>
   o.broke.length
-    ? o.broke.map((b) => `${b.isNew ? 'new: ' : ''}${b.title} (${b.outcome})`).join('; ')
+    ? o.broke.map((b) => `${b.isNew ? 'new: ' : ''}${title(b.title)} (${b.outcome})`).join('; ')
     : `no new issues in ${o.hours} h after release`;
 
 export function firstSentence(text: string): string {
