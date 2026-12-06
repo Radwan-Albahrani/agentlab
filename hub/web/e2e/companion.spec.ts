@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, settled, shots, toast } from './support';
+import { group, guard, menuItem, settled, shots, toast } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -143,19 +143,19 @@ test('tasks: filter by kind, outcome and who asked; Slack links read as links @o
   await expect(rows).toHaveCount(4);
   await expect(main).not.toContainText('<https://');
   await main.getByRole('button', { name: /^Kind:/ }).click();
-  await page.getByRole('menuitemradio', { name: /^Errands/ }).click();
+  await menuItem(page, /^Errands/, { role: 'menuitemradio' }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Errand · for Omar');
   await main.getByRole('button', { name: /^Kind:/ }).click();
-  await page.getByRole('menuitemradio', { name: /^All kinds/ }).click();
+  await menuItem(page, /^All kinds/, { role: 'menuitemradio' }).click();
   await main.getByRole('button', { name: /^Asked by:/ }).click();
   // everyone who asked, with the hub's count of their tasks
   await expect(page.getByRole('menuitemradio')).toHaveText(['Anyone · 4', 'You · 1', 'Omar · 1', 'Sara · 2']);
-  await page.getByRole('menuitemradio', { name: 'Sara · 2' }).click();
+  await menuItem(page, 'Sara · 2', { role: 'menuitemradio' }).click();
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText('started by Sara in the requests channel #asks · approved by Admin');
   await main.getByRole('button', { name: /^Outcome:/ }).click();
-  await page.getByRole('menuitemradio', { name: /^Done/ }).click();
+  await menuItem(page, /^Done/, { role: 'menuitemradio' }).click();
   await expect(main.getByText('Nothing here')).toBeVisible();
   // a review's link opens from its row's menu, never cut off in the row
   await page.goto('/companions/scout/history');
@@ -176,7 +176,7 @@ test('sent: what went out, filtered by who it went to @one-theme', async ({ page
     .getByRole('main')
     .getByRole('button', { name: /^Sent to:/ })
     .click();
-  await page.getByRole('menuitemradio', { name: /^In Slack channels/ }).click();
+  await menuItem(page, /^In Slack channels/, { role: 'menuitemradio' }).click();
   await expect(sent).toHaveCount(1);
   await expect(sent).toContainText('#general');
 });
@@ -275,7 +275,7 @@ test('pull requests: mine first, searchable, and Review sends the agent (interce
   await main.getByRole('searchbox', { name: 'Search pull requests' }).fill('label:green');
   await expect(main.getByRole('listitem').filter({ hasText: 'read HealthKit' })).toHaveCount(0);
   await main.getByRole('button', { name: '#5922: actions' }).click();
-  await page.getByRole('menuitem', { name: /^Review/ }).click();
+  await menuItem(page, /^Review/).click();
   await expect.poll(() => asked).toEqual([{ pr: 'example/app#5922' }]);
   await page.unrouteAll({ behavior: 'ignoreErrors' }); // the page keeps polling while it starts
 });
@@ -323,7 +323,7 @@ test('routing: each kind of notice goes where you pick (intercepted) @one-theme'
   await group(page, 'Notices')
     .getByRole('button', { name: /^Where approvals go:/ })
     .click();
-  await page.getByRole('menuitemradio', { name: 'Telegram' }).click();
+  await menuItem(page, 'Telegram', { role: 'menuitemradio' }).click();
   await expect.poll(() => asked).toEqual([{ kind: 'approval', dest: 'telegram' }]);
 });
 
@@ -342,24 +342,24 @@ test('routing rules: a rule opens in a sheet and saves together; its menu duplic
   await rules.getByRole('button', { name: /^Reviews from Slack When/ }).click();
   const sheet = page.getByRole('dialog', { name: 'Edit rule' });
   await sheet.getByRole('button', { name: /^Who asks:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'Someone else' }).click();
+  await menuItem(page, 'Someone else', { role: 'menuitemradio' }).click();
   // nothing goes until Save
   expect(saved).toEqual([]);
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(sheet).toBeHidden();
   expect(saved).toEqual([expect.objectContaining({ id: 'b2', match: { ...rule('b2', 1, '').match, by: 'person' } })]);
   await rules.getByRole('button', { name: 'Reviews from Slack options' }).click();
-  await page.getByRole('menuitem', { name: 'Move up' }).click();
+  await menuItem(page, 'Move up').click();
   await expect.poll(() => moved).toEqual([{ id: 'b2', up: true }]);
   await rules.getByRole('button', { name: 'Reviews from Slack options' }).click();
-  await page.getByRole('menuitem', { name: 'Duplicate' }).click();
+  await menuItem(page, 'Duplicate').click();
   await expect.poll(() => saved.length).toBe(2);
   expect(saved[1]).toMatchObject({ note: 'Reviews from Slack (copy)', action: rule('b2', 1, '').action });
   expect(saved[1]?.id).toBeUndefined();
   await rules.getByRole('button', { name: 'Add a rule' }).click();
   const added = page.getByRole('dialog', { name: 'New rule' });
   await added.getByRole('button', { name: /^What it does:/ }).click();
-  await page.getByRole('menuitemradio', { name: /^Hold every post/ }).click();
+  await menuItem(page, /^Hold every post/, { role: 'menuitemradio' }).click();
   await added.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(added).toBeHidden();
   expect(saved[2]).toEqual({ match: {}, action: { do: 'approval' }, note: '', enabled: true });

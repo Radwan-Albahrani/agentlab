@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { guard, openSearch, settled, shots, withHostAgent } from './support';
+import { guard, menuItem, openSearch, settled, shots, withHostAgent } from './support';
 
 // The shell around every screen: installing, live updates and new builds, search, the phone's tab bar, the theme,
 // losing the hub, and taps while a sheet or a question closes.
@@ -208,7 +208,7 @@ test('the theme switches to the other look from the bar’s ••• and is rem
   const dark = info.project.name.includes('dark');
   const before = await bg();
   await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
-  await page.getByRole('menuitem', { name: dark ? 'Light appearance' : 'Dark appearance' }).click();
+  await menuItem(page, dark ? 'Light appearance' : 'Dark appearance').click();
   await expect.poll(bg).not.toBe(before);
   const after = await bg();
   await page.reload();
@@ -243,7 +243,7 @@ test('phone tab bar: four places and Search along the foot, with what waits on y
   await page.keyboard.press('Escape');
   // System, the machine's settings, opens from the bar's ••• menu; no tab stands for it
   await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
-  await page.getByRole('menuitem', { name: 'System' }).click();
+  await menuItem(page, 'System').click();
   await expect(page).toHaveURL(/\/system$/);
   await expect(page.getByRole('navigation', { name: 'Places' }).getByRole('tab', { selected: true })).toHaveCount(0);
 });

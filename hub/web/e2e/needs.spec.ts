@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, settled, toast } from './support';
+import { group, guard, menuItem, settled, toast } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -169,8 +169,7 @@ test('later: on a phone a card is put off from its ••• menu, and a swipe l
   await page.goto('/');
   await settled(page);
   await page.getByRole('main').getByRole('button', { name: 'More for Omar asks' }).click();
-  await page
-    .getByRole('menuitem', { name: /^Later:/ })
+  await menuItem(page, /^Later:/)
     .first()
     .click();
   await expect.poll(() => asked.length).toBe(1);
