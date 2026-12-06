@@ -4,6 +4,7 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay.
 import { hubAddress } from '@agentlab/cluster';
+import { replaceLink } from '@agentlab/files';
 import { serverArgs } from '@agentlab/queue';
 import { Project, readT3 } from '@agentlab/t3db';
 import {
@@ -14,7 +15,6 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -604,10 +604,7 @@ async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
   const was = lexists(link) ? readlinkSync(link) : '';
   if (was === bin) return;
   await plan.do(`link repowise ${version} for the host agent`, null, () => {
-    const next = `${link}.new`;
-    if (lexists(next)) unlinkSync(next);
-    symlinkSync(bin, next);
-    renameSync(next, link);
+    replaceLink(bin, link);
     const versions = dirname(dir);
     const kept = new Set([dir, dirname(dirname(was))]);
     for (const v of readdirSync(versions)) {
