@@ -1,64 +1,65 @@
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { AgentGlanceCard, GlanceStrip } from './Fleet';
+import type { FleetEntry } from '../lib/fleet';
+import { FleetGroup, FleetQuiet, FleetRow } from './Fleet';
 import { UsageBars } from './UsageBars';
 
-const card = (extra: Partial<Parameters<typeof AgentGlanceCard>[0]> = {}) =>
+const sara: FleetEntry = {
+  name: 'sara',
+  title: 'sara',
+  host: false,
+  mine: true,
+  up: true,
+  to: '/agents/sara',
+  lane: 'attention',
+  state: { label: 'Working', tone: 'info', live: true },
+  reason: { tone: 'warn', text: 'Pepper: 3 waiting on you' },
+  waiting: 3,
+  detail: '1 chat running · 2 done in 6 h',
+  since: 'now',
+  companions: [
+    { name: 'helper', title: 'Helper', app: 'telegram', apps: 'Telegram', live: true, waiting: 0, to: '/companions/helper' },
+    { name: 'pepper', title: 'Pepper', app: 'whatsapp', apps: 'WhatsApp', live: true, waiting: 3, to: '/companions/pepper' },
+  ],
+};
+
+const row = (extra: Partial<Parameters<typeof FleetRow>[0]> = {}) =>
   render(
     <MemoryRouter>
-      <AgentGlanceCard
-        name="sara"
-        to="/agents/sara"
-        state={{ label: 'Working', tone: 'info', live: true }}
-        since="Active now"
-        line=""
-        stats={[
-          { label: 'Working', value: 2, tone: 'info' },
-          { label: 'Asking you', value: 1, tone: 'warn' },
-        ]}
-        companions={[
-          {
-            name: 'helper',
-            title: 'Helper',
-            app: 'telegram',
-            detail: 'Telegram',
-            live: true,
-            waiting: 0,
-            to: '/companions/helper',
-          },
-          {
-            name: 'pepper',
-            title: 'Pepper',
-            app: 'whatsapp',
-            detail: 'WhatsApp',
-            live: true,
-            waiting: 3,
-            to: '/companions/pepper',
-          },
-        ]}
-        noCompanions="No companion"
-        {...extra}
-      />
+      <FleetGroup title="Needs attention" count={1}>
+        <FleetRow entry={sara} {...extra} />
+      </FleetGroup>
     </MemoryRouter>,
   );
 
-describe('AgentGlanceCard', () => {
-  it('opens the agent from its head, which reads its state in words', () => {
-    card();
-    const head = screen.getByRole('link', { name: /sara/ });
-    expect(head.getAttribute('href')).toBe('/agents/sara');
-    expect(head.textContent).toContain('Working');
-    expect(head.textContent).toContain('Active now');
+describe('FleetRow', () => {
+  it('opens the agent from its name, which reads its state and why it needs you', () => {
+    row();
+    const name = screen.getByRole('link', { name: 'sara · Working · Pepper: 3 waiting on you' });
+    expect(name.getAttribute('href')).toBe('/agents/sara');
+    expect(screen.getByText('Pepper: 3 waiting on you')).toBeTruthy();
+    expect(screen.getByText('1 chat running · 2 done in 6 h')).toBeTruthy();
+    expect(screen.getByText('now')).toBeTruthy();
   });
 
-  it('lists its counts as terms and values', () => {
-    card();
-    const counts = screen.getAllByRole('term').map((t) => `${t.textContent}=${t.nextElementSibling?.textContent}`);
-    expect(counts).toEqual(['Working=2', 'Asking you=1']);
+  it('sits in its lane’s titled group', () => {
+    row();
+    const group = screen.getByRole('region', { name: 'Needs attention' });
+    expect(within(group).getAllByRole('listitem').length).toBeGreaterThan(0);
+  });
+
+  it('links each run on the board to its issue, saying the step it is on', () => {
+    row({
+      runs: [
+        { key: 'ENG-5', title: 'ENG-5 Rate-limit the public API', step: 'Waiting on you', waiting: true, to: '/docket/ENG-5' },
+      ],
+    });
+    const run = screen.getByRole('link', { name: 'ENG-5 Rate-limit the public API · Waiting on you' });
+    expect(run.getAttribute('href')).toBe('/docket/ENG-5');
   });
 
   it('joins its companions under it, each opening its page, with what waits there or whether it is live', () => {
-    card();
+    row();
     const list = screen.getByRole('list', { name: 'sara’s companions' });
     const [helper, pepper] = within(list).getAllByRole('link');
     expect([helper?.getAttribute('href'), pepper?.getAttribute('href')]).toEqual(['/companions/helper', '/companions/pepper']);
@@ -66,47 +67,58 @@ describe('AgentGlanceCard', () => {
     expect(within(list).getByLabelText('3 waiting on you').closest('a')).toBe(pepper);
   });
 
-  it('says so when it has no companion, and shows its notes', () => {
-    card({ companions: [], notes: [{ tone: 'warn', text: '2 chats paused for the usage limit' }] });
+  it('adds its own action at the end, opening outside links in a new tab', () => {
+    row({ action: { label: 'Chat', href: 'https://chat.example.test' } });
+    const chat = screen.getByRole('link', { name: 'Chat' });
+    expect(chat.getAttribute('href')).toBe('https://chat.example.test');
+    expect(chat.getAttribute('target')).toBe('_blank');
+  });
+
+  it('has no companion list when it has none', () => {
+    row({ entry: { ...sara, companions: [] } });
     expect(screen.queryByRole('list', { name: 'sara’s companions' })).toBeNull();
-    expect(screen.getByText('No companion')).toBeTruthy();
-    expect(screen.getByText('2 chats paused for the usage limit')).toBeTruthy();
   });
 });
 
-describe('GlanceStrip', () => {
-  it('shows each count, linking those that have a page', () => {
+describe('FleetQuiet', () => {
+  it('folds the quiet agents into a line per kind, each name opening its page with its companions after it', () => {
     render(
       <MemoryRouter>
-        <GlanceStrip
-          label="At a glance"
-          tiles={[
-            { label: 'Working', value: 4, tone: 'info' },
-            { label: 'Waiting on you', value: 0, tone: 'warn', to: '/' },
+        <FleetQuiet
+          lines={[
+            { title: 'Idle', entries: [{ ...sara, lane: 'idle', since: '10 min ago', companions: sara.companions.slice(0, 1) }] },
+            {
+              title: 'Others',
+              entries: [{ ...sara, name: 'basil', title: 'basil', to: '/agents/basil', since: '', companions: [] }],
+            },
           ]}
         />
       </MemoryRouter>,
     );
-    const items = within(screen.getByRole('list', { name: 'At a glance' })).getAllByRole('listitem');
-    expect(items.map((i) => i.textContent)).toEqual(['Working4', 'Waiting on you0']);
-    expect(screen.getByRole('link', { name: /Waiting on you/ }).getAttribute('href')).toBe('/');
+    const idle = screen.getByRole('region', { name: 'Idle' });
+    const link = within(idle).getByRole('link');
+    expect(link.getAttribute('href')).toBe('/agents/sara');
+    expect(link.textContent).toMatch(/sara\+ Helper10 min ago$/);
+    expect(within(screen.getByRole('region', { name: 'Others' })).getByRole('link').textContent).toMatch(/basil$/);
   });
 });
 
 describe('UsageBars', () => {
-  it('draws a meter per window with its name, reset and percentage, kept in range', () => {
+  it('draws a meter per window with its name, percentage and reset, kept in range', () => {
     render(
       <ul>
         <UsageBars
           windows={[
-            { label: '5 hours', used: 42.4, resets: 'resets in 2 h' },
+            { label: '5 hours', used: 42.4, resets: '2 h' },
             { label: 'Week', used: 130, resets: '' },
           ]}
         />
       </ul>,
     );
     const meters = screen.getAllByRole('meter');
+    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['5 hours used', 'Week used']);
     expect(meters.map((m) => m.getAttribute('aria-valuenow'))).toEqual(['42', '100']);
-    expect(meters[0]?.textContent ?? screen.getByText(/resets in 2 h/).textContent).toContain('resets in 2 h');
+    expect(meters.map((m) => m.getAttribute('aria-valuetext'))).toEqual(['42%, resets in 2 h', '100%']);
+    expect(meters[0]?.textContent).toContain('2 h');
   });
 });

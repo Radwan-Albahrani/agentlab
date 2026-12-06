@@ -1,5 +1,5 @@
 import type { AgentCard, NowAgent } from '../api/types';
-import { glanceOf, OTHERS_LINE, statsOf, totalsOf } from './fleet';
+import { entryOf, fleetOf, summaryOf } from './fleet';
 import { timeOfDay } from './format';
 
 const at = 1_800_000_000;
@@ -17,62 +17,116 @@ const idle: NowAgent = {
   lastAt: at - 600,
 };
 const sara: AgentCard = { name: 'sara', online: true, state: 'online', mine: true };
+const none = () => 0;
 
-describe('glanceOf', () => {
-  it('says what an agent is doing and when it was last active', () => {
-    expect(glanceOf(sara, { ...idle, running: 2 }, at)).toMatchObject({
-      label: 'Working',
-      tone: 'info',
-      live: true,
-      since: 'Active now',
+describe('entryOf', () => {
+  it('puts an agent at work in the working lane, its counts in a quiet line', () => {
+    expect(entryOf(sara, { ...idle, running: 1, background: 1, done: 4 }, none, at)).toMatchObject({
+      lane: 'working',
+      state: { label: 'Working', tone: 'info', live: true },
+      detail: '2 chats running · 4 done in 6 h',
+      since: 'now',
+      waiting: 0,
     });
-    expect(glanceOf(sara, { ...idle, waiting: 1 }, at)).toMatchObject({ label: 'Waiting on you', tone: 'warn' });
-    expect(glanceOf(sara, idle, at)).toMatchObject({ label: 'Online', tone: 'ok', since: 'Active 10 min ago', notes: [] });
-    expect(glanceOf(sara, { ...idle, lastAt: null }, at).since).toBe('No chats yet');
   });
 
-  it('names a usage-limit pause and failing chats as notes, and a pause alone as Paused', () => {
-    const paused = glanceOf(sara, { ...idle, limited: 2, resumesAt: at + 3600 }, at);
-    expect(paused).toMatchObject({ label: 'Paused', tone: 'idle' });
-    expect(paused.notes).toEqual([
-      { tone: 'warn', text: `2 chats paused for the usage limit · resumes ${timeOfDay(at + 3600)}` },
+  it('keeps a quiet agent idle, with when it last moved', () => {
+    const e = entryOf(sara, idle, none, at);
+    expect(e).toMatchObject({ lane: 'idle', since: '10 min ago', detail: '' });
+    expect(e.reason).toBeUndefined();
+    expect(entryOf(sara, { ...idle, lastAt: null }, none, at).since).toBe('');
+  });
+
+  it('says first what waits on you: its chats and its companions’ messages', () => {
+    const e = entryOf(
+      { ...sara, companions: [{ name: 'pepper', display: 'Pepper', apps: ['whatsapp'], live: true }] },
+      { ...idle, waiting: 1 },
+      (c) => (c === 'pepper' ? 3 : 0),
+      at,
+    );
+    expect(e).toMatchObject({
+      lane: 'attention',
+      reason: { tone: 'warn', text: '1 chat asking you · Pepper: 3 waiting on you' },
+      waiting: 4,
+    });
+    expect(e.companions).toEqual([
+      { name: 'pepper', title: 'Pepper', app: 'whatsapp', apps: 'WhatsApp', live: true, waiting: 3, to: '/companions/pepper' },
     ]);
-    const stuck = glanceOf(sara, { ...idle, failed: 3, recovered: 1 }, at);
-    expect(stuck).toMatchObject({ label: 'Stuck', tone: 'bad' });
-    expect(stuck.notes).toEqual([{ tone: 'bad', text: '2 chats failed in the last 6 h · 1 recovered' }]);
+  });
+
+  it('flags failing chats and an offline companion in red', () => {
+    const e = entryOf(
+      { ...sara, companions: [{ name: 'basil', display: 'Basil', apps: ['slack'], live: false }] },
+      { ...idle, failed: 3, recovered: 1 },
+      none,
+      at,
+    );
+    expect(e).toMatchObject({
+      lane: 'attention',
+      state: { label: 'Stuck', tone: 'bad' },
+      reason: { tone: 'bad', text: '2 chats failed in the last 6 h · 1 recovered · Basil is offline' },
+    });
   });
 
   it('says why an agent is down, whatever its counts', () => {
-    expect(glanceOf({ ...sara, online: false, state: 'offline' }, { ...idle, running: 1 }, at)).toMatchObject({
-      label: 'Offline',
-      tone: 'bad',
-      line: 'Its container is stopped.',
+    expect(entryOf({ ...sara, online: false, state: 'offline' }, { ...idle, running: 1 }, none, at)).toMatchObject({
+      lane: 'attention',
+      up: false,
+      state: { label: 'Offline', tone: 'bad' },
+      reason: { tone: 'bad', text: 'Its container is stopped' },
+      detail: '',
       since: '',
     });
-    expect(glanceOf({ ...sara, state: 'not answering' }, idle, at)).toMatchObject({ label: 'Not answering', tone: 'warn' });
+    expect(entryOf({ ...sara, state: 'not answering' }, idle, none, at).reason).toEqual({
+      tone: 'warn',
+      text: 'Its container runs, but the agent isn’t answering',
+    });
   });
 
-  it('shows only whether someone else’s agent is up', () => {
-    expect(glanceOf({ ...sara, mine: false }, undefined, at)).toMatchObject({ label: 'Online', line: OTHERS_LINE, notes: [] });
+  it('puts an agent paused for the usage limit in its own lane, saying when it resumes', () => {
+    expect(entryOf(sara, { ...idle, limited: 2, resumesAt: at + 3600 }, none, at)).toMatchObject({
+      lane: 'paused',
+      detail: `2 chats paused · resumes ${timeOfDay(at + 3600)}`,
+    });
+  });
+
+  it('shows only whether someone else’s agent is up, never its counts', () => {
+    const e = entryOf({ ...sara, mine: false }, { ...idle, running: 2, waiting: 1 }, none, at);
+    expect(e).toMatchObject({ lane: 'idle', mine: false, state: { label: 'Online', tone: 'ok' }, detail: '', since: '' });
+    expect(e.reason).toBeUndefined();
+  });
+
+  it('calls the host agent by its role', () => {
+    expect(entryOf({ ...sara, name: 'host', host: true }, undefined, none, at).title).toBe('Host agent');
   });
 });
 
-describe('statsOf', () => {
-  it('counts chats working (background ones too), asking, done and still failing', () => {
-    expect(
-      statsOf({ ...idle, running: 1, background: 2, waiting: 1, done: 4, failed: 3, recovered: 2 }).map((s) => s.value),
-    ).toEqual([3, 1, 4, 1]);
-  });
-});
+describe('fleetOf and summaryOf', () => {
+  const agents: AgentCard[] = [
+    { name: 'basil', online: true, state: 'online', mine: false },
+    { name: 'lab', online: false, state: 'offline' },
+    { name: 'pepper', online: true, state: 'online' },
+    sara,
+    { name: 'host', online: true, state: 'online', host: true },
+  ];
+  const now: NowAgent[] = [
+    { ...idle, waiting: 2 },
+    { ...idle, name: 'pepper', running: 1 },
+    { ...idle, name: 'host' },
+  ];
+  const entries = fleetOf(agents, now, none, at);
 
-describe('totalsOf', () => {
-  it('adds the fleet up: chats, companions waiting, and who is up', () => {
-    const agents: AgentCard[] = [
-      { ...sara, companions: [{ name: 'scout', display: 'Scout', apps: [], live: true }] },
-      { name: 'lab', online: false, state: 'offline', companions: [{ name: 'basil', display: 'Basil', apps: [], live: false }] },
-      { name: 'host', online: true, state: 'online', host: true },
-    ];
-    const t = totalsOf(agents, [{ ...idle, running: 1, waiting: 1, limited: 2, failed: 1 }], (c) => (c === 'scout' ? 2 : 0));
-    expect(t).toEqual({ working: 1, you: 3, paused: 2, stuck: 1, online: 1, agents: 2, live: 1, companions: 2 });
+  it('sorts by what each asks of you: waiting on you, broken, at work, then the quiet rest, the host first', () => {
+    expect(entries.map((e) => `${e.name}:${e.lane}`)).toEqual([
+      'sara:attention',
+      'lab:attention',
+      'pepper:working',
+      'host:idle',
+      'basil:idle',
+    ]);
+  });
+
+  it('counts the people’s agents up, what waits on you, and the agents needing a look', () => {
+    expect(summaryOf(entries)).toEqual({ online: 3, agents: 4, you: 2, look: 1 });
   });
 });

@@ -557,7 +557,7 @@ const PROVIDER = { claude: 'Claude', codex: 'Codex' };
 export function usageWindows(a: PoolAccount, now: number): UsageWindow[] {
   return a.windows.map((w) => {
     const left = w.resetsAt ? w.resetsAt - now : 0;
-    return { label: w.label, used: w.used, resets: left > 0 ? `resets in ${span(left)}` : '' };
+    return { label: w.label, used: w.used, resets: left > 0 ? span(left) : '' };
   });
 }
 

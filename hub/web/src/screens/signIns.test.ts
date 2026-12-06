@@ -18,7 +18,7 @@ const account: PoolAccount = {
 describe('the account pool', () => {
   it('gives each usage window a bar with when it resets, nothing when that is unknown or past', () => {
     expect(usageWindows(account, now)).toEqual([
-      { label: '5 hours', used: 42, resets: 'resets in 2 h' },
+      { label: '5 hours', used: 42, resets: '2 h' },
       { label: 'Week', used: 61.5, resets: '' },
     ]);
     expect(usageWindows({ ...account, windows: [{ label: '5 hours', used: 10, resetsAt: now - 5 }] }, now)[0]?.resets).toBe('');

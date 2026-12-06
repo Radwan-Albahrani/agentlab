@@ -1,198 +1,204 @@
 import * as stylex from '@stylexjs/stylex';
-import { Count, Icon, Meter, Status } from 'liquid-glass-ui-sdk';
-import { colors, duration, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
-import type { ReactNode } from 'react';
+import { Count, Status } from 'liquid-glass-ui-sdk';
+import { colors, duration, font, media, radius, size, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
+import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import type { FleetEntry } from '../lib/fleet';
 import { AgentMark, AppTile } from './marks';
 
-// Every agent at a glance on a desktop: a strip of the fleet's counts, then a card per agent with what it is doing,
-// its live counts and its companions attached under it, each a link to its page. Calm: grey until a number means
-// something, colour only on a state.
+// Every agent as one line of a list, Linear's way: its name, why it needs you or what it is doing, its state and when
+// it last moved, in columns that line up down the page on a desktop; on a phone the same parts stack under the name.
+// Its companions sit right under it, indented on a thread. Type and alignment carry it: one panel per group, colour
+// only where something needs you.
 
-type StateTone = 'ok' | 'warn' | 'bad' | 'info' | 'idle';
+const desk = media.desktop;
 
 const styles = stylex.create({
-  strip: {
+  group: { display: 'grid', gap: space.md, minWidth: 0 },
+  head: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: space.md,
+    margin: 0,
+    paddingInline: { default: space.xl, [desk]: space.xs },
+    fontFamily: font.sans,
+    fontSize: type.groupHeader,
+    fontWeight: 600,
+    letterSpacing: '0.02em',
+    textTransform: 'uppercase',
+    color: colors.muted,
+  },
+  headCount: { fontVariantNumeric: 'tabular-nums', color: colors.faint },
+  list: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-    gap: space.lg,
     margin: 0,
     padding: 0,
     listStyle: 'none',
-  },
-  cell: { display: 'grid', minWidth: 0 },
-  tile: {
-    display: 'grid',
-    alignContent: 'start',
-    gap: space.xs,
-    minWidth: 0,
-    paddingBlock: space.lg,
-    paddingInline: space.xl,
     borderRadius: radius.md,
     backgroundColor: colors.panel,
     boxShadow: colors.shadow,
+    overflow: 'hidden',
+  },
+  item: {
+    position: 'relative',
+    display: 'grid',
+    minWidth: 0,
+    // the hairline between agents, from where the text starts
+    '::after': {
+      content: '""',
+      position: 'absolute',
+      bottom: 0,
+      right: 0,
+      left: size.inset,
+      height: 1,
+      backgroundColor: colors.separator,
+      transform: 'scaleY(0.5)',
+      transformOrigin: '0 100%',
+      display: { default: 'block', ':is(li:last-child)': 'none' },
+    },
+  },
+  row: {
+    position: 'relative',
+    display: 'grid',
+    gridTemplateColumns: {
+      default: '30px minmax(0, 1fr) auto',
+      [desk]: '24px minmax(7rem, 12rem) minmax(0, 1fr) 9rem 6.5rem',
+    },
+    gridTemplateAreas: {
+      default: '"mark name since" "mark state state" "mark main main"',
+      [desk]: '"mark name main state since"',
+    },
+    alignItems: { default: 'center', [desk]: 'start' },
+    columnGap: { default: space.lg, [desk]: space.xl },
+    rowGap: 2,
+    paddingBlock: { default: space.lg, [desk]: space.md },
+    paddingInline: space.xl,
     color: colors.fg,
     fontFamily: font.sans,
-    textDecoration: 'none',
-    outline: 'none',
+    minWidth: 0,
+    backgroundColor: {
+      default: 'transparent',
+      [media.hover]: { default: 'transparent', ':has(> a:hover)': colors.hover },
+    },
     transitionProperty: 'background-color',
     transitionDuration: duration.quick,
+    // the name's link covers the row, so the row shows its focus
+    boxShadow: { default: 'none', ':has(> a:focus-visible)': `inset 0 0 0 2px ${colors.focus}` },
   },
-  pressable: {
-    cursor: 'pointer',
-    backgroundColor: { default: colors.panel, [media.hover]: { default: colors.panel, ':hover': colors.raised } },
-    boxShadow: { default: colors.shadow, ':focus-visible': `inset 0 0 0 2px ${colors.focus}` },
-  },
-  tileHead: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
-  tileLabel: {
-    fontSize: type.subhead,
-    color: colors.muted,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  dot: { flexShrink: 0, width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colors.line2 },
-  value: {
-    fontFamily: font.display,
-    fontSize: 28,
-    lineHeight: 1.1,
-    fontWeight: 700,
-    fontVariantNumeric: 'tabular-nums',
-    letterSpacing: '-0.01em',
-  },
-  zero: { color: colors.faint, fontWeight: 600 },
-  tileDetail: {
-    fontSize: type.footnote,
-    color: colors.muted,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
-    gap: space.xl,
-    alignItems: 'stretch',
-  },
-  card: {
-    display: 'flex',
-    flexDirection: 'column',
+  mark: { gridArea: 'mark', alignSelf: 'start', display: 'flex', paddingTop: { default: 2, [desk]: 0 } },
+  // the whole row opens the agent: its name's link stretches over it, the links inside sit above
+  name: {
+    gridArea: 'name',
     minWidth: 0,
-    borderRadius: radius.md,
-    backgroundColor: colors.panel,
-    boxShadow: colors.shadow,
-    color: colors.fg,
-    fontFamily: font.sans,
-    overflow: 'hidden',
-  },
-  head: {
-    display: 'grid',
-    gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-    alignItems: 'center',
-    columnGap: space.lg,
-    paddingTop: space.xl,
-    paddingBottom: space.lg,
-    paddingInline: space.xl,
+    fontSize: type.body,
+    fontWeight: 600,
+    lineHeight: { default: 1.3, [desk]: '24px' },
     color: 'inherit',
     textDecoration: 'none',
-    outline: 'none',
-    backgroundColor: { default: 'transparent', [media.hover]: { default: 'transparent', ':hover': colors.hover } },
-    boxShadow: { default: 'none', ':focus-visible': `inset 0 0 0 2px ${colors.focus}` },
-    transitionProperty: 'background-color',
-    transitionDuration: duration.quick,
-  },
-  who: { display: 'grid', gap: 2, minWidth: 0 },
-  name: {
-    fontFamily: font.display,
-    fontSize: type.section,
-    fontWeight: 650,
-    lineHeight: 1.25,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    outline: 'none',
+    '::after': { content: '""', position: 'absolute', inset: 0, borderRadius: 'inherit' },
+  },
+  main: {
+    gridArea: 'main',
+    display: 'grid',
+    gap: 2,
+    minWidth: 0,
+    fontSize: type.subhead,
+    lineHeight: { default: 1.35, [desk]: '24px' },
+    color: colors.muted,
+  },
+  line: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  wrap: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  wrapPhone: { whiteSpace: { default: 'normal', [desk]: 'nowrap' } },
+  warn: { color: colors.warn, fontWeight: 500 },
+  bad: { color: colors.bad, fontWeight: 500 },
+  // a run on the board: its issue and the step it is on, each a link above the row's own
+  run: {
+    position: 'relative',
+    zIndex: 1,
+    display: 'flex',
+    gap: space.sm,
+    minWidth: 0,
+    color: colors.fg,
+    textDecoration: { default: 'none', ':hover': 'underline' },
+    textDecorationColor: colors.line2,
+    textUnderlineOffset: 3,
+    outline: 'none',
+    borderRadius: radius.xs,
+    boxShadow: { default: 'none', ':focus-visible': `0 0 0 2px ${colors.focus}` },
+  },
+  runTitle: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // a phone has no room for the step: the dot says whether it waits on you
+  runStep: { display: { default: 'none', [desk]: 'inline' }, flexShrink: 0, color: colors.muted },
+  runDot: {
+    display: { default: 'block', [desk]: 'none' },
+    flexShrink: 0,
+    alignSelf: 'center',
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: colors.info,
+  },
+  runDotWaiting: { backgroundColor: colors.warn },
+  state: {
+    gridArea: 'state',
+    display: 'flex',
+    alignItems: 'center',
+    minWidth: 0,
+    fontSize: type.subhead,
+    lineHeight: { default: 1.35, [desk]: '24px' },
     whiteSpace: 'nowrap',
   },
   since: {
-    fontSize: type.footnote,
-    color: colors.muted,
-    fontVariantNumeric: 'tabular-nums',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  state: { fontSize: type.subhead, whiteSpace: 'nowrap' },
-  body: { display: 'grid', gap: space.lg, paddingInline: space.xl, paddingBottom: space.xl },
-  line: { margin: 0, fontSize: type.body, lineHeight: 1.35, color: colors.fg, overflowWrap: 'anywhere' },
-  quiet: { color: colors.muted },
-  // the counts on one tinted shelf, split by hairlines
-  stats: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-    margin: 0,
-    paddingBlock: space.md,
-    paddingInline: space.xs,
-    borderRadius: radius.sm,
-    backgroundColor: colors.idleSoft,
-  },
-  stat: {
+    gridArea: 'since',
     display: 'flex',
-    flexDirection: 'column-reverse',
-    gap: 2,
-    minWidth: 0,
-    margin: 0,
-    paddingInline: space.sm,
-    borderInlineStartWidth: { default: 1, ':first-child': 0 },
-    borderInlineStartStyle: 'solid',
-    borderInlineStartColor: colors.separator,
-  },
-  statValue: {
-    margin: 0,
-    fontFamily: font.display,
-    fontSize: type.title,
-    fontWeight: 650,
-    lineHeight: 1.15,
-    fontVariantNumeric: 'tabular-nums',
-  },
-  statLabel: {
-    fontSize: type.footnote,
-    color: colors.muted,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  notes: { display: 'grid', gap: space.sm },
-  note: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    gap: space.sm,
-    margin: 0,
-    paddingBlock: space.sm,
-    paddingInline: space.md,
-    borderRadius: radius.sm,
-    fontSize: type.footnote,
-    lineHeight: 1.35,
-  },
-  noteWarn: { backgroundColor: colors.warnSoft, color: colors.warn },
-  noteBad: { backgroundColor: colors.badSoft, color: colors.bad },
-  noteIcon: { flexShrink: 0, display: 'inline-flex', paddingTop: 1 },
-  foot: {
-    display: 'grid',
-    marginTop: 'auto',
-    marginBlockEnd: 0,
-    padding: 0,
-    listStyle: 'none',
-    borderTopWidth: 1,
-    borderTopStyle: 'solid',
-    borderTopColor: colors.separator,
-  },
-  companion: {
-    display: 'grid',
-    gridTemplateColumns: 'auto auto minmax(0, 1fr) auto',
     alignItems: 'center',
-    columnGap: space.md,
-    minHeight: 44,
-    paddingBlock: space.sm,
+    justifyContent: 'flex-end',
+    gap: space.md,
+    fontSize: type.footnote,
+    lineHeight: { default: 1.3, [desk]: '24px' },
+    color: colors.faint,
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  },
+  action: {
+    position: 'relative',
+    zIndex: 1,
+    paddingBlock: 2,
+    paddingInline: space.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentSoft,
+    color: colors.accent,
+    fontSize: type.footnote,
+    fontWeight: 600,
+    textDecoration: 'none',
+    outline: 'none',
+    boxShadow: { default: 'none', ':focus-visible': `0 0 0 2px ${colors.focus}` },
+  },
+  subs: {
+    display: 'grid',
+    margin: 0,
+    marginTop: { default: -6, [desk]: -4 },
+    paddingBottom: space.sm,
+    listStyle: 'none',
+    paddingInline: 0,
+  },
+  sub: {
+    display: 'grid',
+    gridTemplateColumns: {
+      default: '30px minmax(0, 1fr) auto',
+      [desk]: '24px minmax(7rem, 12rem) minmax(0, 1fr) 9rem 6.5rem',
+    },
+    gridTemplateAreas: { default: '"mark name state"', [desk]: '"mark name main state since"' },
+    alignItems: 'center',
+    columnGap: { default: space.lg, [desk]: space.xl },
+    minHeight: { default: 40, [desk]: 30 },
     paddingInline: space.xl,
-    color: 'inherit',
+    color: colors.fg,
+    fontFamily: font.sans,
     textDecoration: 'none',
     outline: 'none',
     backgroundColor: { default: 'transparent', [media.hover]: { default: 'transparent', ':hover': colors.hover } },
@@ -200,12 +206,13 @@ const styles = stylex.create({
     transitionProperty: 'background-color',
     transitionDuration: duration.quick,
   },
-  // the thread from the agent down to its companion: a hairline corner
+  // the thread from the agent down to its companion
   joint: {
+    gridArea: 'mark',
+    justifySelf: 'end',
     alignSelf: 'start',
     width: 10,
-    height: 14,
-    marginTop: 2,
+    height: { default: 14, [desk]: 11 },
     borderInlineStartWidth: 1.5,
     borderBlockEndWidth: 1.5,
     borderInlineStartStyle: 'solid',
@@ -213,220 +220,196 @@ const styles = stylex.create({
     borderColor: colors.line2,
     borderEndStartRadius: 5,
   },
-  companionName: { display: 'grid', minWidth: 0 },
-  companionTitle: {
-    fontSize: type.body,
+  subName: {
+    gridArea: 'name',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.md,
+    minWidth: 0,
+    fontSize: type.subhead,
     fontWeight: 500,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
   },
-  companionDetail: {
-    fontSize: type.footnote,
+  subMain: {
+    gridArea: 'main',
+    display: { default: 'none', [desk]: 'block' },
+    minWidth: 0,
+    fontSize: type.subhead,
     color: colors.muted,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
-  none: {
-    marginTop: 'auto',
-    paddingBlock: space.lg,
-    paddingInline: space.xl,
-    borderTopWidth: 1,
-    borderTopStyle: 'solid',
-    borderTopColor: colors.separator,
-    fontSize: type.footnote,
-    color: colors.faint,
+  subState: { gridArea: 'state', display: 'flex', alignItems: 'center', fontSize: type.subhead, whiteSpace: 'nowrap' },
+  // the healthy, idle rest: one quiet line of names
+  quietBlock: { display: 'grid', gap: 0, marginTop: { default: -10, [desk]: -12 } },
+  quiet: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: space.xs,
+    rowGap: space.xs,
+    margin: 0,
+    paddingInline: { default: space.md, [desk]: 0 },
+    fontFamily: font.sans,
+    fontSize: type.subhead,
+    color: colors.muted,
   },
+  quietLabel: { minWidth: { default: null, [desk]: '4.5rem' }, paddingInline: space.md, fontWeight: 600, color: colors.muted },
+  chip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: size.touch,
+    paddingInline: space.md,
+    borderRadius: radius.sm,
+    color: colors.fg,
+    textDecoration: 'none',
+    outline: 'none',
+    backgroundColor: { default: 'transparent', [media.hover]: { default: 'transparent', ':hover': colors.hover } },
+    boxShadow: { default: 'none', ':focus-visible': `inset 0 0 0 2px ${colors.focus}` },
+  },
+  chipMore: { color: colors.faint, fontVariantNumeric: 'tabular-nums' },
 });
 
-const TONE = stylex.create({
-  ok: { color: colors.ok },
-  warn: { color: colors.warn },
-  bad: { color: colors.bad },
-  info: { color: colors.info },
-  idle: { color: colors.muted },
-});
-
-const DOT = stylex.create({
-  ok: { backgroundColor: colors.ok },
-  warn: { backgroundColor: colors.warn },
-  bad: { backgroundColor: colors.bad },
-  info: { backgroundColor: colors.info },
-  idle: { backgroundColor: colors.line2 },
-});
-
-export interface GlanceTile {
-  label: string;
-  value: number;
-  /** "of 3 agents", "resumes 2:05 PM" */
-  detail?: string;
-  /** Its dot and number's tone when the value isn't 0. */
-  tone?: StateTone;
-  to?: string;
+/** A run on the issue board, as a row shows it. */
+export interface FleetRun {
+  key: string;
+  title: string;
+  step: string;
+  waiting: boolean;
+  to: string;
 }
 
-/** The fleet's counts in a row of tiles, each a link to where they are when it has one. */
-export function GlanceStrip({ label, tiles }: { label: string; tiles: GlanceTile[] }) {
+/** A group of agents under its heading, on one panel. */
+export function FleetGroup({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   return (
-    <ul aria-label={label} {...stylex.props(styles.strip)}>
-      {tiles.map((t) => {
-        const on = t.value > 0 && t.tone;
-        const inner = (
-          <>
-            <span {...stylex.props(styles.tileHead)}>
-              <i aria-hidden {...stylex.props(styles.dot, on ? DOT[t.tone ?? 'idle'] : null)} />
-              <span {...stylex.props(styles.tileLabel)}>{t.label}</span>
-            </span>
-            <span
-              {...stylex.props(
-                styles.value,
-                t.value === 0 && styles.zero,
-                on && (t.tone === 'info' || t.tone === 'warn' || t.tone === 'bad') ? TONE[t.tone] : null,
-              )}
-            >
-              {t.value}
-            </span>
-            {t.detail && <span {...stylex.props(styles.tileDetail)}>{t.detail}</span>}
-          </>
-        );
-        return (
-          <li key={t.label} {...stylex.props(styles.cell)}>
-            {t.to ? (
-              <Link to={t.to} {...stylex.props(styles.tile, styles.pressable)}>
-                {inner}
-              </Link>
-            ) : (
-              <span {...stylex.props(styles.tile)}>{inner}</span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** The agents' cards side by side, as many to a row as fit. */
-export function AgentGrid({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section aria-label={label} {...stylex.props(styles.grid)}>
-      {children}
+    <section aria-label={title} {...stylex.props(styles.group)}>
+      <h2 {...stylex.props(styles.head)}>
+        {title}
+        {count !== undefined && <span {...stylex.props(styles.headCount)}>{count}</span>}
+      </h2>
+      <ul {...stylex.props(styles.list)}>{children}</ul>
     </section>
   );
 }
 
-interface GlanceCompanion {
-  name: string;
-  title: string;
-  app: string;
-  /** Its chat apps, named. */
-  detail: string;
-  live: boolean;
-  /** What waits on you there. */
-  waiting: number;
-  to: string;
-}
-
-interface GlanceStat {
-  label: string;
-  value: number;
-  tone?: 'info' | 'warn' | 'bad';
-}
-
-/** One agent: its mark and name over where it stands, what it is doing, its counts, a pause or a meter, and its
- * companions joined under it. Each part opens its page. */
-export function AgentGlanceCard({
-  name,
-  host,
-  to,
-  state,
-  since,
-  line,
-  quiet,
-  stats,
-  notes,
-  meter,
-  companions,
-  noCompanions,
-}: {
-  name: string;
-  host?: boolean;
-  to: string;
-  state: { label: string; tone: StateTone; live?: boolean };
-  since?: string;
-  line: string;
-  /** The line says nothing is happening, or that its chats aren't yours to see. */
-  quiet?: boolean;
-  stats?: GlanceStat[];
-  notes?: { tone: 'warn' | 'bad'; text: string }[];
-  meter?: { value: number; label: string };
-  companions: GlanceCompanion[];
-  /** Said where its companions would be when it has none. */
-  noCompanions: string;
-}) {
+function ActionLink({ label, href }: { label: string; href: string }) {
   return (
-    <article aria-label={name} {...stylex.props(styles.card)}>
-      <Link to={to} {...stylex.props(styles.head)}>
-        <AgentMark name={name} host={host} />
-        <span {...stylex.props(styles.who)}>
-          <span {...stylex.props(styles.name)}>{name}</span>
-          {since && <span {...stylex.props(styles.since)}>{since}</span>}
+    <a href={href} {...(/^https?:/.test(href) ? { target: '_blank', rel: 'noreferrer' } : {})} {...stylex.props(styles.action)}>
+      {label}
+    </a>
+  );
+}
+
+/** One agent: its name opening its page, why it needs you, its runs and counts, its state and when it last moved,
+ * and its companions under it. `action`: a link of its own at the end (the host agent's chat). */
+export function FleetRow({
+  entry: e,
+  runs = [],
+  action,
+}: {
+  entry: FleetEntry;
+  runs?: FleetRun[];
+  action?: { label: string; href: string };
+}) {
+  const said = [e.title, e.state.label, e.reason?.text].filter(Boolean).join(' · ');
+  return (
+    <li {...stylex.props(styles.item)}>
+      <div {...stylex.props(styles.row)}>
+        <span {...stylex.props(styles.mark)}>
+          <AgentMark name={e.name} host={e.host} size="small" />
+        </span>
+        <Link to={e.to} aria-label={said} {...stylex.props(styles.name)}>
+          {e.title}
+        </Link>
+        <span {...stylex.props(styles.main)}>
+          {e.reason && (
+            <span {...stylex.props(styles.line, styles.wrap, e.reason.tone === 'bad' ? styles.bad : styles.warn)}>
+              {e.reason.text}
+            </span>
+          )}
+          {runs.map((r) => (
+            <Link key={r.key} to={r.to} aria-label={`${r.title} · ${r.step}`} {...stylex.props(styles.run)}>
+              <i aria-hidden {...stylex.props(styles.runDot, r.waiting && styles.runDotWaiting)} />
+              <span {...stylex.props(styles.runTitle)}>{r.title}</span>
+              <span {...stylex.props(styles.runStep)}>{r.step}</span>
+            </Link>
+          ))}
+          {e.detail && <span {...stylex.props(styles.line, styles.wrapPhone)}>{e.detail}</span>}
         </span>
         <span {...stylex.props(styles.state)}>
-          <Status tone={state.tone} toned={state.tone !== 'ok'} live={state.live}>
-            {state.label}
+          <Status tone={e.state.tone} toned={e.state.tone === 'warn' || e.state.tone === 'bad'} live={e.state.live}>
+            {e.state.label}
           </Status>
         </span>
-      </Link>
-      <div {...stylex.props(styles.body)}>
-        {line && <p {...stylex.props(styles.line, quiet && styles.quiet)}>{line}</p>}
-        {stats && (
-          <dl {...stylex.props(styles.stats)}>
-            {stats.map((s) => (
-              <div key={s.label} {...stylex.props(styles.stat)}>
-                <dt {...stylex.props(styles.statLabel)}>{s.label}</dt>
-                <dd {...stylex.props(styles.statValue, s.value === 0 ? styles.zero : s.tone ? TONE[s.tone] : null)}>{s.value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {notes && notes.length > 0 && (
-          <div {...stylex.props(styles.notes)}>
-            {notes.map((n) => (
-              <p key={n.text} {...stylex.props(styles.note, n.tone === 'bad' ? styles.noteBad : styles.noteWarn)}>
-                <span {...stylex.props(styles.noteIcon)}>
-                  <Icon name={n.tone === 'bad' ? 'alert' : 'clock'} />
-                </span>
-                {n.text}
-              </p>
-            ))}
-          </div>
-        )}
-        {meter && <Meter value={Math.round(meter.value)} label={meter.label} />}
+        <span {...stylex.props(styles.since)}>
+          {e.since && <span>{e.since}</span>}
+          {action && <ActionLink {...action} />}
+        </span>
       </div>
-      {companions.length > 0 ? (
-        <ul aria-label={`${name}’s companions`} {...stylex.props(styles.foot)}>
-          {companions.map((c) => (
+      {e.companions.length > 0 && (
+        <ul aria-label={`${e.title}’s companions`} {...stylex.props(styles.subs)}>
+          {e.companions.map((c) => (
             <li key={c.name}>
-              <Link to={c.to} {...stylex.props(styles.companion)}>
+              <Link to={c.to} {...stylex.props(styles.sub)}>
                 <span aria-hidden {...stylex.props(styles.joint)} />
-                <AppTile app={c.app} />
-                <span {...stylex.props(styles.companionName)}>
-                  <span {...stylex.props(styles.companionTitle)}>{c.title}</span>
-                  <span {...stylex.props(styles.companionDetail)}>{c.detail}</span>
+                <span {...stylex.props(styles.subName)}>
+                  <AppTile app={c.app} />
+                  <span {...stylex.props(styles.line)}>{c.title}</span>
                 </span>
-                {c.waiting > 0 ? (
-                  <Count n={c.waiting} capsule label={`${c.waiting} waiting on you`} />
-                ) : (
-                  <Status tone={c.live ? 'ok' : 'bad'}>{c.live ? 'Live' : 'Offline'}</Status>
-                )}
+                <span {...stylex.props(styles.subMain)}>{c.apps}</span>
+                <span {...stylex.props(styles.subState)}>
+                  {c.waiting > 0 ? (
+                    <Count n={c.waiting} capsule label={`${c.waiting} waiting on you`} />
+                  ) : (
+                    <Status tone={c.live ? 'ok' : 'bad'} toned={!c.live}>
+                      {c.live ? 'Live' : 'Offline'}
+                    </Status>
+                  )}
+                </span>
               </Link>
             </li>
           ))}
         </ul>
-      ) : (
-        <p {...stylex.props(styles.none)}>{noCompanions}</p>
       )}
-    </article>
+    </li>
+  );
+}
+
+/** The healthy, idle agents, a quiet line each kind: each name opens its page, its companions named after it. */
+export function FleetQuiet({
+  lines,
+  actionOf,
+}: {
+  lines: { title: string; entries: FleetEntry[] }[];
+  /** A link of an agent's own after its name (the host agent's chat). */
+  actionOf?: (e: FleetEntry) => { label: string; href: string } | undefined;
+}) {
+  return (
+    <div {...stylex.props(styles.quietBlock)}>
+      {lines.map((l) => (
+        <section key={l.title} aria-label={l.title}>
+          <p {...stylex.props(styles.quiet)}>
+            <span {...stylex.props(styles.quietLabel)}>{l.title}</span>
+            {l.entries.map((e) => {
+              const action = actionOf?.(e);
+              return (
+                <Fragment key={e.name}>
+                  <Link to={e.to} {...stylex.props(styles.chip)}>
+                    <AgentMark name={e.name} host={e.host} size="tiny" />
+                    <span>{e.title}</span>
+                    {e.companions.length > 0 && (
+                      <span {...stylex.props(styles.chipMore)}>{`+ ${e.companions.map((c) => c.title).join(', ')}`}</span>
+                    )}
+                    {e.since && <span {...stylex.props(styles.chipMore)}>{e.since}</span>}
+                  </Link>
+                  {action && <ActionLink {...action} />}
+                </Fragment>
+              );
+            })}
+          </p>
+        </section>
+      ))}
+    </div>
   );
 }
