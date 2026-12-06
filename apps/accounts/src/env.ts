@@ -66,6 +66,7 @@ export interface Paths {
   t3Settings: string;
   t3Secrets: string;
   t3Db: string;
+  t3Mcp: string; // what Accounts put into T3's MCP servers, and T3's sign-in of each as last read
   teamclaude: string;
   state: string; // ~/.local/state/agent/accounts: runs.db, hand-over files, migrations
   runsDb: string;
@@ -112,6 +113,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     t3Settings: join(t3Home, 'userdata', 'settings.json'),
     t3Secrets: join(t3Home, 'userdata', 'secrets'),
     t3Db: join(t3Home, 'userdata', 'statev2.sqlite'),
+    t3Mcp: join(config, 't3-mcp.json'),
     teamclaude: join(home, '.config', 'teamclaude.json'),
     state,
     runsDb: join(state, 'runs.db'),

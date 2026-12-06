@@ -338,6 +338,15 @@ export interface Connector {
   flow?: ConnectorFlow;
 }
 
+export interface T3Server {
+  name: string;
+  title: string;
+  /** T3’s own sign-in of it: signed-in, signed-out, no-sign-in or unreachable. */
+  signIn: string;
+  /** Switched off in T3. */
+  off: boolean;
+}
+
 export interface PoolWindow {
   label: string;
   /** 0-100 */
@@ -376,6 +385,9 @@ export interface AccountsPage {
   github: Flow;
   tools?: Flow[]; // absent on older agents
   connectors: Connector[];
+  /** From T3 0.1.14: the MCP servers T3 gives chats, managed in T3’s Settings → Tools (absent before). */
+  t3Mcp?: { servers: T3Server[] };
+  t3ToolsUrl?: string;
   pool?: AccountPool; // absent on older agents
   devices: Device[];
   onboarding: Onboarding;

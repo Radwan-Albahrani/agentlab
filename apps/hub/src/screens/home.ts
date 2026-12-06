@@ -474,10 +474,12 @@ export async function agent(v: View, prof: string): Promise<Json> {
   return out;
 }
 
-// The agent's own Accounts page minus hidden items, plus its browser link.
+// The agent's own Accounts page minus hidden items, plus its browser link and (T3 0.1.14 on) T3's Settings → Tools.
 export function accountsPage(ctx: Ctx, prof: string, page: Json): Json {
   const out = { ...page };
   if (!shown(ctx, 'agent.env')) delete out['env'];
-  out['browserUrl'] = page['browserUp'] ? links(ctx.cluster, prof, ctx.host).browser : null;
+  const l = links(ctx.cluster, prof, ctx.host);
+  out['browserUrl'] = page['browserUp'] ? l.browser : null;
+  if (page['t3Mcp']) out['t3ToolsUrl'] = l.t3Tools;
   return out;
 }

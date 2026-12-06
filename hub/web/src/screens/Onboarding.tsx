@@ -5,7 +5,7 @@ import { useAccounts } from '../api/queries';
 import type { AccountsPage } from '../api/types';
 import { EmptyState, GlyphTile, Group, Icon, press, Row, Screen, SkeletonRows, Status, sayError } from '../ds';
 import { useAct } from './act';
-import { AddConnector, CODEX_NOTE, ConnectorRow, FlowRow } from './signIns';
+import { AddConnector, CODEX_NOTE, ConnectorRow, FlowRow, T3Servers } from './signIns';
 
 /** A new agent's setup: an AI account, then (optional) connectors and GitHub, then into its chat. */
 export default function Onboarding() {
@@ -58,15 +58,19 @@ function Steps({ agent, d }: { agent: string; d: AccountsPage }) {
           <FlowRow key={f.key} agent={agent} f={f} keys={d.keys} next={now === 0} />
         ))}
       </Group>
-      <Group
-        header={tools ? '2 · Connect your tools · done' : '2 · Connect your tools · optional'}
-        footer="Each connector becomes a tool for both Claude and Codex, like Linear or Notion. One sign-in each."
-      >
-        {d.connectors.map((c) => (
-          <ConnectorRow key={c.key} agent={agent} c={c} />
-        ))}
-        <AddConnector agent={agent} />
-      </Group>
+      {d.t3Mcp ? (
+        <T3Servers d={d} header={() => (tools ? '2 · Connect your tools · done' : '2 · Connect your tools · optional')} />
+      ) : (
+        <Group
+          header={tools ? '2 · Connect your tools · done' : '2 · Connect your tools · optional'}
+          footer="Each connector becomes a tool for both Claude and Codex, like Linear or Notion. One sign-in each."
+        >
+          {d.connectors.map((c) => (
+            <ConnectorRow key={c.key} agent={agent} c={c} />
+          ))}
+          <AddConnector agent={agent} />
+        </Group>
+      )}
       <Group
         header={github ? '3 · GitHub · done' : '3 · GitHub · optional'}
         footer="So the agent can clone, push and open pull requests as you."

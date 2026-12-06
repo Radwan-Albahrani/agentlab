@@ -13,6 +13,7 @@ import * as onboarding from './onboarding.ts';
 import * as pairing from './pairing.ts';
 import * as pool from './pool.ts';
 import * as signin from './signin.ts';
+import * as t3mcp from './t3mcp.ts';
 
 // An action or target the page does not have (a 400, never a message to show).
 export class Unknown extends Error {}
@@ -30,6 +31,18 @@ async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise
   return out;
 }
 
+// From T3 0.1.14 the MCP servers chats get are T3's, and the page shows them as T3 last said (asked again soon).
+function t3Servers(ctx: Ctx): Pick<Page, 't3Mcp'> {
+  if (!t3mcp.ready(ctx)) return {};
+  t3mcp.nudge();
+  const names = new Map([
+    ...Object.entries(connectors.CATALOG).map(([k, c]): [string, string] => [k, c.name]),
+    ['github', 'GitHub'],
+  ]);
+  const servers = t3mcp.readState(ctx).servers.filter((s) => s.name !== 'code');
+  return { t3Mcp: { servers: servers.map((s) => ({ ...s, title: names.get(s.name) ?? s.name })) } };
+}
+
 export async function page(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Queue): Promise<Page> {
   const flow = (f: string) => signin.flowOf(ctx, signIns, f);
   const github = { ...(await flow('github')), mcpReady: 'github' in connectors.load(ctx) };
@@ -42,6 +55,7 @@ export async function page(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Queue
     github,
     tools: await Promise.all(signin.TOOL_FLOWS.map(flow)),
     connectors: await Promise.all(Object.entries(connectors.servers(ctx)).map(([k, s]) => connector(ctx, k, s))),
+    ...t3Servers(ctx),
     pool: await pool.state(ctx),
     devices: await pairing.devices(ctx),
     onboarding: await onboarding.state(ctx, signIns),
@@ -60,7 +74,12 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
     const v = body[key];
     return (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '').trim();
   };
-  if (action === 'code-mode') return codemode.turn(ctx, Boolean(body['on']));
+  if (action === 'code-mode') {
+    const on = Boolean(body['on']);
+    return t3mcp.ready(ctx) && t3mcp.readState(ctx).added.includes('code')
+      ? t3mcp.setCode(ctx, on)
+      : codemode.turn(ctx, on);
+  }
   if (action === 'code-index') return codeindex.turn(ctx, Boolean(body['on']));
   if (action === 'token' && target === 'github') return signin.saveGithubToken(ctx, signIns, text('token'));
   try {
@@ -76,6 +95,7 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
 }
 
 async function connectorAction(ctx: Ctx, action: string, name: string, text: (key: string) => string): Promise<string> {
+  if (t3mcp.ready(ctx)) return 'MCP servers are added and signed in to in T3 now: Settings → Tools.';
   if (action === 'mcp-custom') return connectors.addCustom(ctx, text('name').toLowerCase(), text('url'));
   if (action === 'mcp-add') {
     const entry = Object.hasOwn(connectors.CATALOG, name) ? connectors.CATALOG[name] : undefined;

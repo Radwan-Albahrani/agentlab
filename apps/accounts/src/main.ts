@@ -16,13 +16,15 @@ import * as resumer from './resumer.ts';
 import { PORT } from '@agentlab/contracts/accounts';
 import { server } from './server.ts';
 import { FLOWS } from './signin.ts';
+import * as t3mcp from './t3mcp.ts';
 
-// Each rewrites Codex's config, so one after the other.
+// Each rewrites Codex's config, so one after the other; then T3's MCP servers are kept in line for good.
 async function setupTools(ctx: Ctx): Promise<void> {
   await connectors.migrate(ctx);
   const why = await register(ctx);
   if (why) ctx.log.warn(why);
   await codeindex.follow(ctx);
+  await t3mcp.loop(ctx);
 }
 
 async function accounts(ctx: Ctx): Promise<void> {

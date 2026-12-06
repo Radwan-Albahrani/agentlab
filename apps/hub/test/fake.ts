@@ -340,6 +340,20 @@ export class Upstream {
         { key: 'linear', name: 'Linear', what: 'Issues', added: true, custom: false, ready: true },
         { key: 'notion', name: 'Notion', what: 'Docs', added: false, custom: false, ready: false },
       ],
+      // sara's T3 is 0.1.14: its MCP servers are T3's
+      ...(agent === 'sara'
+        ? {
+            t3Mcp: {
+              servers: [
+                { name: 'linear', title: 'Linear', signIn: 'signed-in', off: false },
+                { name: 'sentry', title: 'Sentry', signIn: 'signed-out', off: false },
+                { name: 'github', title: 'GitHub', signIn: 'no-sign-in', off: false },
+                { name: 'notion', title: 'Notion', signIn: 'signed-out', off: true },
+                { name: 'posthog', title: 'PostHog', signIn: 'signed-out', off: true },
+              ],
+            },
+          }
+        : {}),
       pool: this.pool(agent),
       devices: this.devices[agent] ?? [],
       onboarding: this.onboarding(agent),

@@ -6,6 +6,7 @@ import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
 import { writeText } from './files.ts';
 import type { SignIns } from './signin.ts';
+import * as t3mcp from './t3mcp.ts';
 
 export async function state(ctx: Ctx, signIns: SignIns): Promise<z.infer<typeof Onboarding>> {
   const claude = (await signIns.status('claude')).signedIn;
@@ -16,7 +17,9 @@ export async function state(ctx: Ctx, signIns: SignIns): Promise<z.infer<typeof 
     { id: 'codex', done: codex, optional: false },
     {
       id: 'connectors',
-      done: Object.keys(connectors.load(ctx)).some((k) => connectors.signedIn(ctx, k)),
+      done:
+        Object.keys(connectors.load(ctx)).some((k) => connectors.signedIn(ctx, k)) ||
+        (t3mcp.ready(ctx) && t3mcp.readState(ctx).servers.some((s) => !s.off && s.signIn === 'signed-in')),
       optional: true,
     },
     { id: 'github', done: (await signIns.status('github')).signedIn, optional: true },

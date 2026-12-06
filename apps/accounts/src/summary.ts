@@ -9,6 +9,7 @@ import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 import * as onboarding from './onboarding.ts';
 import * as signin from './signin.ts';
+import * as t3mcp from './t3mcp.ts';
 
 const MB = 2 ** 20;
 export const CGROUP = '/sys/fs/cgroup';
@@ -108,7 +109,13 @@ export async function summary(ctx: Ctx, signIns: signin.SignIns): Promise<Summar
   }
   const conns: Summary['connectors'] = {};
   for (const [k, s] of Object.entries(connectors.servers(ctx))) {
-    conns[k] = { name: s.name, added: s.added, signedIn: s.added && connectors.signedIn(ctx, k) };
+    const inT3 = t3mcp.seen(ctx, k);
+    const t3On = inT3 !== undefined && !inT3.off;
+    conns[k] = {
+      name: s.name,
+      added: s.added || t3On,
+      signedIn: (s.added && connectors.signedIn(ctx, k)) || (t3On && inT3.signIn === 'signed-in'),
+    };
   }
   return {
     agent: ctx.env.agentId,

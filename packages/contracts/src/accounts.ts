@@ -92,6 +92,13 @@ export const Page = z.object({
   github: Flow.extend({ mcpReady: z.boolean() }),
   tools: z.array(Flow),
   connectors: z.array(Connector),
+  // from T3 0.1.14: the MCP servers T3 gives chats (signIn: signed-in, signed-out, no-sign-in or unreachable; off when
+  // switched off in T3), managed in T3's Settings → Tools
+  t3Mcp: z
+    .object({
+      servers: z.array(z.object({ name: z.string(), title: z.string(), signIn: z.string(), off: z.boolean() })),
+    })
+    .optional(),
   pool: Pool,
   devices: z.array(Device),
   onboarding: Onboarding,

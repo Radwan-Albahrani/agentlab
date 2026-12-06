@@ -13,10 +13,23 @@ import { isRecord, readJsonLoose, readText, str } from './files.ts';
 const LOW_EFFORT: Record<string, string> = { claudeAgent: 'effort=low', codex: 'reasoningEffort=low' }; // by driver
 const SONNET = 'claude-sonnet-5-5'; // a companion's standard model
 
+// The running server's version ('' when T3 isn't running or never ran).
+export function serverVersion(t3Home: string): string {
+  const runtime = readJsonLoose(join(t3Home, 'userdata', 'server-runtime.json'));
+  return isRecord(runtime) ? str(runtime['serverVersion']) : '';
+}
+
+// Whether the running server is at least `min` (as [major, minor, patch]).
+export function atLeast(version: string, min: number[]): boolean {
+  const got = (/^(\d+)\.(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number);
+  if (got.length !== 3) return false;
+  for (let i = 0; i < 3; i++) if ((got[i] ?? 0) !== (min[i] ?? 0)) return (got[i] ?? 0) > (min[i] ?? 0);
+  return true;
+}
+
 // The running server's own t3: a newer installed CLI refuses its database until the server restarts onto it.
 export function binary(t3Home: string): string {
-  const runtime = readJsonLoose(join(t3Home, 'userdata', 'server-runtime.json'));
-  const v = isRecord(runtime) ? str(runtime['serverVersion']) : '';
+  const v = serverVersion(t3Home);
   if (!v || v.includes('/')) return 't3';
   const path = join(t3Home, 'runtime', 'versions', v, 't3');
   try {
@@ -214,9 +227,17 @@ export interface Tools {
   call(name: string, args: Json): Promise<unknown>;
 }
 
-// Runs work on a 5-minute T3 bearer token (reading and operating chats only), revoked straight after. T3 takes an
-// `mcp-client` token only on /mcp, and any other only off it.
-async function withToken<T>(ctx: Ctx, label: string, subject: string, work: (token: string) => Promise<T>): Promise<T> {
+const CHAT_SCOPES = ['orchestration:read', 'orchestration:operate'];
+
+// Runs work on a 5-minute T3 bearer token (reading and operating chats, unless scopes says otherwise), revoked
+// straight after. T3 takes an `mcp-client` token only on /mcp, and any other only off it.
+export async function withToken<T>(
+  ctx: Ctx,
+  label: string,
+  subject: string,
+  work: (token: string) => Promise<T>,
+  scopes = CHAT_SCOPES,
+): Promise<T> {
   const bin = binary(ctx.paths.t3Home);
   const issued = await ctx.sh.exec(
     [
@@ -231,10 +252,7 @@ async function withToken<T>(ctx: Ctx, label: string, subject: string, work: (tok
       label,
       '--subject',
       subject,
-      '--scope',
-      'orchestration:read',
-      '--scope',
-      'orchestration:operate',
+      ...scopes.flatMap((s) => ['--scope', s]),
     ],
     { cwd: ctx.env.workspace, timeoutMs: 30_000 },
   );
@@ -302,6 +320,11 @@ function causeText(cause: unknown): string {
 
 // Sends one orchestration command over T3's WebSocket RPC; its result, or why T3 refused it.
 export function dispatchCommand(url: string, token: string, command: Json, timeoutMs = 30_000): Promise<unknown> {
+  return rpc(url, token, 'orchestration.dispatchCommand', command, timeoutMs);
+}
+
+// One call of T3's WebSocket RPC (`tag` as T3's own app names it); its result, or why T3 refused it.
+export function rpc(url: string, token: string, tag: string, payload: Json, timeoutMs = 30_000): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
     let settled = false;
@@ -317,7 +340,7 @@ export function dispatchCommand(url: string, token: string, command: Json, timeo
       end(new Error('T3 did not answer in time'));
     }, timeoutMs);
     ws.addEventListener('open', () => {
-      const request = { _tag: 'Request', id: '1', tag: 'orchestration.dispatchCommand', payload: command, headers: [] };
+      const request = { _tag: 'Request', id: '1', tag, payload, headers: [] };
       ws.send(JSON.stringify(request));
     });
     ws.addEventListener('message', (e: MessageEvent) => {

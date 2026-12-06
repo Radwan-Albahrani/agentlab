@@ -152,14 +152,22 @@ export function FlowRow({ agent, f, keys, next }: { agent: string; f: Flow; keys
         }
       />
       {f.active && (
-        <SignInSheet agent={agent} f={f} keys={keys} open={open} onOpenChange={setOpen} title={`Sign in to ${f.name}`} />
+        <SignInSheet
+          agent={agent}
+          f={f}
+          keys={keys}
+          open={open}
+          onOpenChange={setOpen}
+          title={`Sign in to ${f.name}`}
+        />
       )}
     </>
   );
 }
 
 /** Codex's note on its two ways in, under the AI accounts. */
-export const CODEX_NOTE = 'Codex signs in with a code; use a browser link if your ChatGPT workspace has code sign-in off.';
+export const CODEX_NOTE =
+  'Codex signs in with a code; use a browser link if your ChatGPT workspace has code sign-in off.';
 
 /** The second step: paste a code or the address that fails to load, or enter the code the page asks for. */
 function SecondStep({ f, send }: { f: Flow; send: (text: string) => unknown }) {
@@ -263,7 +271,12 @@ function OpenStep({
   return (
     <Group header={`1 · ${title}`} footer={hint || undefined}>
       {url ? (
-        <Row icon={<GlyphTile icon="link" tone="accent" />} title={`Open ${name} sign-in`} variant="action" render={link(url)} />
+        <Row
+          icon={<GlyphTile icon="link" tone="accent" />}
+          title={`Open ${name} sign-in`}
+          variant="action"
+          render={link(url)}
+        />
       ) : (
         <Row icon={<Spinner />} title="Waiting for the sign-in link…" />
       )}
@@ -473,6 +486,49 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
         </PageSheet>
       )}
     </>
+  );
+}
+
+const T3_STATE: Record<string, [tone: 'ok' | 'warn' | 'idle', label: string]> = {
+  'signed-in': ['ok', 'Ready'],
+  'no-sign-in': ['ok', 'Ready'],
+  'signed-out': ['warn', 'Sign in in T3'],
+  unreachable: ['warn', 'Unreachable'],
+};
+
+/** From T3 0.1.14 chats get their MCP servers from T3: each with its state there, and the way to T3’s Settings → Tools,
+ * where servers are switched on, added and signed in to. */
+export function T3Servers({ d, header }: { d: AccountsPage; header: (ready: number, on: number) => string }) {
+  const servers = (d.t3Mcp?.servers ?? []).toSorted((a, b) => Number(a.off) - Number(b.off));
+  const on = servers.filter((s) => !s.off);
+  const ready = on.filter((s) => T3_STATE[s.signIn]?.[0] === 'ok').length;
+  return (
+    <Group
+      header={header(ready, on.length)}
+      footer="Chats get these from T3. Switch one on, add your own and sign in under T3’s Settings → Tools."
+    >
+      {servers.map((s) => {
+        const [tone, label] = s.off ? (['idle', 'Off'] as const) : (T3_STATE[s.signIn] ?? ['idle', s.signIn]);
+        return (
+          <Row
+            key={s.name}
+            icon={<BrandTile name={s.name} label={s.title} />}
+            title={s.title}
+            trailing={<Status tone={tone}>{label}</Status>}
+          />
+        );
+      })}
+      {d.t3ToolsUrl && (
+        <Row
+          icon={<GlyphTile icon="gear" />}
+          title="Manage in T3"
+          detail="Settings → Tools"
+          variant="action"
+          chevron
+          render={link(d.t3ToolsUrl)}
+        />
+      )}
+    </Group>
   );
 }
 

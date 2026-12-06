@@ -1,5 +1,6 @@
 // MCP connectors for Claude Code and Codex. OAuth servers run through mcp-remote, so both share one sign-in (its token
-// in ~/.mcp-auth); token servers (GitHub's) are called over HTTP with the token as a header.
+// in ~/.mcp-auth); token servers (GitHub's) are called over HTTP with the token as a header. From T3 0.1.14 T3 serves
+// them to chats instead (t3mcp.ts): a connector T3 took over (`t3`) is no longer written into Claude Code or Codex.
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,7 +30,7 @@ const URL_RE = /https:\/\/\S+/g;
 const CODEX_BLOCK = /\n?# BEGIN agent-connections[\s\S]*?# END agent-connections\n?/g;
 
 // shared: an OAuth server through mcp-remote; header: a token server's Authorization header; oauth: from before the
-// shared sign-in (migrate() converts it)
+// shared sign-in (migrate() converts it); t3: T3 serves it to chats, so Claude Code and Codex don't get ours
 export interface Stored {
   url: string;
   shared?: boolean;
@@ -37,6 +38,7 @@ export interface Stored {
   header?: string;
   who?: string;
   oauth?: boolean;
+  t3?: boolean;
 }
 
 export type Store = Record<string, Stored>;
@@ -53,6 +55,7 @@ export function load(ctx: Ctx): Store {
     if (typeof s['header'] === 'string') kept.header = s['header'];
     if (typeof s['who'] === 'string') kept.who = s['who'];
     if (s['oauth'] === true) kept.oauth = true;
+    if (s['t3'] === true) kept.t3 = true;
     out[name] = kept;
   }
   return out;
@@ -68,7 +71,7 @@ export function writeCodexBlock(ctx: Ctx, store: Store): void {
   const block = ['# BEGIN agent-connections (managed by the Accounts page; edits are overwritten)'];
   for (const name of Object.keys(store).sort()) {
     const s = store[name];
-    if (!s) continue;
+    if (!s || s.t3) continue;
     block.push(`[mcp_servers.${name}]`);
     if (s.shared) {
       block.push(
@@ -94,11 +97,24 @@ async function claudeAdd(ctx: Ctx, name: string, cfg: unknown): Promise<{ ok: bo
   return { ok: r.code === 0, out: r.out };
 }
 
-export function registerToken(ctx: Ctx, name: string, url: string, header: string, who: string) {
+// A token server T3 took over gets the new header there (t3mcp.ts follows the store), not in Claude Code.
+export async function registerToken(ctx: Ctx, name: string, url: string, header: string, who: string) {
   const store = load(ctx);
-  store[name] = { url, header, who };
+  const t3 = store[name]?.t3 === true;
+  store[name] = { url, header, who, ...(t3 ? { t3 } : {}) };
   save(ctx, store);
+  if (t3) return { ok: true, out: '' };
   return claudeAdd(ctx, name, { type: 'http', url, headers: { Authorization: header } });
+}
+
+// T3 serves it to chats now: ours leaves Claude Code and Codex, and stays for the background callers (background()).
+export async function handOver(ctx: Ctx, name: string): Promise<void> {
+  const store = load(ctx);
+  const s = store[name];
+  if (!s || s.t3) return;
+  store[name] = { ...s, t3: true };
+  save(ctx, store);
+  await ctx.sh.run(`claude mcp remove ${name} -s user`);
 }
 
 export async function unregister(ctx: Ctx, name: string): Promise<void> {
@@ -108,10 +124,13 @@ export async function unregister(ctx: Ctx, name: string): Promise<void> {
   await ctx.sh.run(`claude mcp remove ${name} -s user`);
 }
 
-export function addShared(ctx: Ctx, name: string, url: string) {
+export async function addShared(ctx: Ctx, name: string, url: string) {
   const store = load(ctx);
-  store[name] = { url, shared: true, command: ctx.paths.mcpRemote };
+  const had = store[name];
+  const t3 = had?.t3 === true && had.url === url;
+  store[name] = { url, shared: true, command: ctx.paths.mcpRemote, ...(t3 ? { t3 } : {}) };
   save(ctx, store);
+  if (t3) return { ok: true, out: '' };
   return claudeAdd(ctx, name, { type: 'stdio', command: ctx.paths.mcpRemote, args: [url] });
 }
 
@@ -149,6 +168,27 @@ function tokenFiles(ctx: Ctx, url: string): string[] {
   } catch {
     return [];
   }
+}
+
+export interface Spec {
+  command: string[];
+  env: Record<string, string>;
+}
+
+// How a caller outside T3's chats (code mode's pctx, the PR watch) reaches a connector: the one place that picks its
+// credential, today mcp-remote with our sign-in, or a token server's header in `authVar`. 'not_signed_in' for an OAuth
+// one never signed in here; undefined when it is no connector.
+export function background(ctx: Ctx, name: string, authVar: string): Spec | 'not_signed_in' | undefined {
+  const s = load(ctx)[name];
+  if (!s) return undefined;
+  if (s.shared) return signedIn(ctx, name) ? { command: [ctx.paths.mcpRemote, s.url], env: {} } : 'not_signed_in';
+  if (s.header) {
+    return {
+      command: [ctx.paths.mcpRemote, s.url, '--header', `Authorization:\${${authVar}}`],
+      env: { [authVar]: s.header },
+    };
+  }
+  return undefined;
 }
 
 export function signedIn(ctx: Ctx, name: string): boolean {
@@ -226,7 +266,7 @@ export async function migrate(ctx: Ctx): Promise<void> {
       await ctx.sh.run(`claude mcp logout ${name}`);
       await ctx.sh.run(`codex mcp logout ${name}`);
       await addShared(ctx, name, s.url);
-    } else if (s.shared && s.command !== ctx.paths.mcpRemote) {
+    } else if (s.shared && !s.t3 && s.command !== ctx.paths.mcpRemote) {
       await addShared(ctx, name, s.url);
     }
   }

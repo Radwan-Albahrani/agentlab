@@ -29,20 +29,35 @@ export function on(ctx: Ctx): boolean {
   return settings(ctx)['code_mode'] === true;
 }
 
-// Saves the setting, starts or stops the service, adds or removes the `code` server in Claude Code and Codex, and
-// rewrites the agent's notes (they say when to use it); '' or what went wrong.
+// Before T3 0.1.14: saves the setting, starts or stops the service, adds or removes the `code` server in Claude Code
+// and Codex, and rewrites the agent's notes (they say when to use it); '' or what went wrong. From 0.1.14 T3 has the
+// `code` server and its switch (t3mcp.ts).
 export async function turn(ctx: Ctx, want: boolean): Promise<string> {
-  writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), code_mode: want }, null, 1));
-  await supervise(ctx, SERVICE, want);
   writeCodex(ctx, want);
   await ctx.sh.run(`claude mcp remove ${NAME} -s user`);
   if (want) {
     const server = { type: 'http', url: codeservice.URL };
     const r = await ctx.sh.run(`claude mcp add-json ${NAME} ${shQuote(JSON.stringify(server))} -s user`);
-    if (r.code) return `Claude Code did not take the code tool: ${r.out.slice(0, 200)}`;
+    if (r.code) {
+      await set(ctx, want);
+      return `Claude Code did not take the code tool: ${r.out.slice(0, 200)}`;
+    }
   }
+  return set(ctx, want);
+}
+
+// Saves the setting, starts or stops the service and rewrites the agent's notes; '' or what went wrong.
+export async function set(ctx: Ctx, want: boolean): Promise<string> {
+  writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), code_mode: want }, null, 1));
+  await supervise(ctx, SERVICE, want);
   const notes = await ctx.sh.run(`agent-config notes ${shQuote(ctx.env.agentId)}`);
   return notes.code ? `The agent notes were not updated: ${notes.out.slice(0, 200)}` : '';
+}
+
+// T3 has the `code` server now: ours leaves Claude Code and Codex.
+export async function unregister(ctx: Ctx): Promise<void> {
+  writeCodex(ctx, false);
+  await ctx.sh.run(`claude mcp remove ${NAME} -s user`);
 }
 
 // The service runs exactly while code mode is on (the Accounts app makes it so at start too).

@@ -36,6 +36,7 @@ import {
   PoolGroup,
   poolSummary,
   signedIn,
+  T3Servers,
   useAccountAct,
 } from './signIns';
 
@@ -112,17 +113,27 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
         ))}
         {d.github.signedIn && !d.github.mcpReady && !d.github.active && <GithubToken agent={agent} />}
       </Group>
-      <Group
-        header={added.length ? `Connectors · ${ready} of ${added.length} ready` : 'Connectors'}
-        footer="Each becomes a tool for both Claude and Codex: one sign-in each, and new chats pick it up."
-      >
-        {d.connectors.map((c) => (
-          <ConnectorRow key={c.key} agent={agent} c={c} />
-        ))}
-        <AddConnector agent={agent} />
-      </Group>
+      {d.t3Mcp ? (
+        <T3Servers d={d} header={(n, on) => (on ? `MCP servers · ${n} of ${on} ready` : 'MCP servers')} />
+      ) : (
+        <Group
+          header={added.length ? `Connectors · ${ready} of ${added.length} ready` : 'Connectors'}
+          footer="Each becomes a tool for both Claude and Codex: one sign-in each, and new chats pick it up."
+        >
+          {d.connectors.map((c) => (
+            <ConnectorRow key={c.key} agent={agent} c={c} />
+          ))}
+          <AddConnector agent={agent} />
+        </Group>
+      )}
       {d.codeMode !== undefined && (
-        <Group footer="Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first.">
+        <Group
+          footer={
+            d.t3Mcp
+              ? 'Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first. The same switch is the code server in T3’s Settings → Tools.'
+              : 'Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first.'
+          }
+        >
           <SwitchRow
             icon={<GlyphTile icon="command" />}
             title="Code mode"

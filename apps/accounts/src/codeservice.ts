@@ -59,27 +59,15 @@ export function needsOwner(tool: { name: string; annotations?: Record<string, un
   return hints['destructiveHint'] === true || (w.some((x) => OWNER_WORDS.has(x)) && !w.some((x) => READ_WORDS.has(x)));
 }
 
-export interface Spec {
-  command: string[];
-  env: Record<string, string>;
-}
+export type Spec = connectors.Spec;
 
-// The connectors that may answer: token ones, and OAuth ones signed in, each through mcp-remote; the key is its
-// namespace in scripts.
+// The connectors that may answer (connectors.background picks how each is reached); the key is its namespace in
+// scripts.
 export function specs(ctx: Ctx): Record<string, Spec> {
   const out: Record<string, Spec> = {};
-  const store = connectors.load(ctx);
-  for (const name of Object.keys(store).sort()) {
-    const s = store[name];
-    if (!s) continue;
-    const key = name.replaceAll('-', '_');
-    if (s.shared && connectors.signedIn(ctx, name)) out[key] = { command: [ctx.paths.mcpRemote, s.url], env: {} };
-    else if (s.header) {
-      out[key] = {
-        command: [ctx.paths.mcpRemote, s.url, '--header', `Authorization:\${${AUTH_VAR}}`],
-        env: { [AUTH_VAR]: s.header },
-      };
-    }
+  for (const name of Object.keys(connectors.load(ctx)).sort()) {
+    const spec = connectors.background(ctx, name, AUTH_VAR);
+    if (typeof spec === 'object') out[name.replaceAll('-', '_')] = spec;
   }
   return out;
 }

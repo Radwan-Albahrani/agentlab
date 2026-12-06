@@ -22,7 +22,9 @@ test.afterEach(async ({ page }) => {
 const list = (page: Page, name: string) => group(page, name);
 const panel = (page: Page, name: string) => page.getByRole('main').getByRole('region', { name, exact: true });
 
-test('the agents list: yours with what each does, the one that needs you open beside it @one-theme', async ({ page }, info) => {
+test('the agents list: yours with what each does, the one that needs you open beside it @one-theme', async ({
+  page,
+}, info) => {
   await guard(page);
   await page.goto('/agents');
   await settled(page);
@@ -130,7 +132,9 @@ test('a down agent of yours: the list says when it last answered, its panel why 
   await expect(open.getByRole('link', { name: 'Open', exact: true })).toHaveAttribute('href', '/agents/admin');
 });
 
-test('a paused agent opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
+test('a paused agent opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   const at = Math.trunc(Date.now() / 1000);
   const idle = { running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
@@ -224,6 +228,24 @@ test('sign-ins: AI accounts, the account pool, tools, connectors and the environ
   await expect(group(page, /^Environment/)).not.toContainText('example-secret');
 });
 
+test('sign-ins from T3 0.1.14: T3’s MCP servers with their state there, and the way to T3’s Settings → Tools @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  await page.goto('/agents/sara/accounts');
+  await settled(page);
+  const servers = group(page, 'MCP servers · 2 of 3 ready');
+  await expect(servers).toContainText(/Linear\s*Ready/);
+  await expect(servers).toContainText(/Sentry\s*Sign in in T3/);
+  await expect(servers).toContainText(/Notion\s*Off/);
+  await expect(servers.getByRole('link', { name: /^Manage in T3/ })).toHaveAttribute(
+    'href',
+    /settings%2Ftools|settings\/tools/,
+  );
+  await expect(page.getByRole('main')).not.toContainText('Add any MCP server'); // no second sign-in here
+  await expect(page.getByRole('main').getByRole('switch', { name: 'Code mode' })).toBeVisible();
+});
+
 test('pair the T3 app: a name, then a QR code and link that expires; or why it cannot (intercepted) @one-theme', async ({
   page,
 }) => {
@@ -260,10 +282,14 @@ test('pair the T3 app: a name, then a QR code and link that expires; or why it c
   answer = { available: false, reason: 'No pair_domain on this cluster.' };
   await page.getByRole('main').getByRole('button', { name: 'Pair the T3 app' }).click();
   await (await opened(naming)).getByRole('button', { name: 'Make a code' }).click();
-  await expect(page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' })).toBeVisible();
+  await expect(
+    page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' }),
+  ).toBeVisible();
 });
 
-test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({ page }) => {
+test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   const finished: unknown[] = [];
   await page.route(/\/api\/agents\/sara\/onboarding\/finish$/, (route) => {
@@ -274,11 +300,19 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
     route.fulfill({
       json: {
         ok: true,
-        message: { available: true, kind: 'browser', url: 'https://agents.example.com/pair#token=t', expires: '', id: 'p' },
+        message: {
+          available: true,
+          kind: 'browser',
+          url: 'https://agents.example.com/pair#token=t',
+          expires: '',
+          id: 'p',
+        },
       },
     }),
   );
-  await page.route('https://agents.example.com/**', (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
+  await page.route('https://agents.example.com/**', (route) =>
+    route.fulfill({ body: 'T3', contentType: 'text/plain' }),
+  );
   await page.goto('/agents/sara/onboarding');
   await settled(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Set up sara');
@@ -384,7 +418,9 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
     '/api/secrets',
   ])
     expect((await request.get(path, { headers: sara })).status(), path).toBe(403);
-  expect((await request.post('/api/agents/admin/pair', { headers: sara, data: { kind: 'browser' } })).status()).toBe(403);
+  expect((await request.post('/api/agents/admin/pair', { headers: sara, data: { kind: 'browser' } })).status()).toBe(
+    403,
+  );
   const context = await browser.newContext({ extraHTTPHeaders: sara });
   const page = await context.newPage();
   await page.goto('/agents');
@@ -405,7 +441,9 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
   await context.close();
 });
 
-test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({ browser }) => {
+test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({
+  browser,
+}) => {
   const context = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
   const page = await context.newPage();
   const errors = await guard(page);

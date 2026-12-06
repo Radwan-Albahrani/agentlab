@@ -111,7 +111,8 @@ export function dig(value: unknown, ...path: (string | number)[]): unknown {
 }
 
 // T3 as the bridge uses it: each MCP tool answers with what `tools` gives it (an Error is a tool error), and each
-// command over its WebSocket RPC with what `tools[command.type]` gives (an Error is T3 refusing it, in T3's words).
+// command over its WebSocket RPC with what `tools[command.type]` gives (an Error is T3 refusing it, in T3's words);
+// any other RPC with what `tools[tag]` gives.
 export function fakeT3Mcp(tools: Record<string, (args: Record<string, unknown>) => unknown>): FakeMcp {
   const calls: FakeMcp['calls'] = [];
   const rpc = (id: unknown, result: unknown) => Response.json({ jsonrpc: '2.0', id, result });
@@ -152,8 +153,7 @@ export function fakeT3Mcp(tools: Record<string, (args: Record<string, unknown>) 
     websocket: {
       message: (ws, data) => {
         const msg = JSON.parse(String(data)) as { id: string; tag: string; payload: Record<string, unknown> };
-        if (msg.tag !== 'orchestration.dispatchCommand') return;
-        const type = String(msg.payload['type']);
+        const type = msg.tag === 'orchestration.dispatchCommand' ? String(msg.payload['type']) : msg.tag;
         calls.push({ tool: type, arguments: msg.payload });
         const command = tools[type];
         ws.send(JSON.stringify({ _tag: 'Exit', requestId: msg.id, exit: exitOf(command ? command(msg.payload) : {}) }));

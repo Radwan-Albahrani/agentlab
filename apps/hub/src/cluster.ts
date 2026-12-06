@@ -153,6 +153,7 @@ export function link(c: ClusterJson, agentId: string, path = '/'): string {
 
 export interface Links {
   chat: string;
+  t3Tools: string; // T3's Settings → Tools: its MCP servers and their sign-ins
   accounts: string;
   terminal: string;
   files: string;
@@ -162,6 +163,7 @@ export interface Links {
 export function links(c: ClusterJson, agentId: string, host: string): Links {
   const out: Links = {
     chat: link(c, agentId, '/'),
+    t3Tools: link(c, agentId, '/settings/tools'),
     accounts: link(c, agentId, '/_agentlab/accounts/'),
     terminal: link(c, agentId, '/_agentlab/terminal/'),
     files: link(c, agentId, '/_agentlab/files/'),
@@ -171,6 +173,7 @@ export function links(c: ClusterJson, agentId: string, host: string): Links {
   if (host) {
     const direct = {
       chat: ['t3', '/'],
+      t3Tools: ['t3', '/settings/tools'],
       terminal: ['terminal', '/_agentlab/terminal/'],
       files: ['files', '/_agentlab/files/'],
       browser: ['browser', '/vnc.html?autoconnect=1&resize=remote'],
