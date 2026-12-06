@@ -1,4 +1,4 @@
-import AxeBuilder from '@axe-core/playwright';
+import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 // Only reads, a logs request and display settings may reach the server; intercept anything else.
@@ -106,9 +106,9 @@ test('an agent card offers the live browser view, enabled only while a browser i
       'href',
       /\/_agentlab\/view\/admin\?next=\/_agentlab\/files\//,
     );
-    if (await link.count())
-      await expect(link).toHaveAttribute('href', /\/_agentlab\/view\/admin\?next=\/_agentlab\/accounts\/browser/);
-    else await expect(page.locator('main').getByRole('button', { name: 'Browser' }).first()).toBeDisabled();
+    await ((await link.count())
+      ? expect(link).toHaveAttribute('href', /\/_agentlab\/view\/admin\?next=\/_agentlab\/accounts\/browser/)
+      : expect(page.locator('main').getByRole('button', { name: 'Browser' }).first()).toBeDisabled());
   }
 });
 
@@ -138,7 +138,7 @@ test('tell the companion: pick a channel by typing, write, send (intercepted)', 
   const at = await toast.boundingBox();
   const view = page.viewportSize();
   // at the top, centred: where no bar (Safari's own on a phone) covers it
-  expect(at && at.y).toBeLessThan(40);
+  expect(at?.y).toBeLessThan(40);
   expect(at && view && Math.abs(at.x + at.width / 2 - view.width / 2)).toBeLessThan(4);
   await toast.getByRole('button', { name: 'Dismiss' }).click();
   await expect(toast).toHaveCount(0);
@@ -281,7 +281,7 @@ test('companion polls: results with voters, and the open ones can be changed (in
     await closes.fill('2030-01-01T12:00');
     await closes.press('Enter');
     await expect.poll(() => sent.length).toBe(2);
-    expect(sent[1]?.['closes']).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
+    expect(sent[1]?.closes).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
   }
 });
 
@@ -1198,7 +1198,9 @@ async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => vo
   });
 }
 
-type Need = { decisions?: { id: string; who: string; title: string }[] };
+interface Need {
+  decisions?: { id: string; who: string; title: string }[];
+}
 
 test('later: a row put off waits under Later; a swipe left only ever snoozes (intercepted) @phone @one-theme', async ({
   page,
@@ -1322,9 +1324,9 @@ test('live updates: a change notice from the hub refetches only the screen it na
   page,
 }) => {
   await guard(page);
-  let release = () => {};
-  const held = new Promise<void>((r) => {
-    release = r;
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
   await page.route(/\/api\/events$/, async (route) => {
     await held;
@@ -1339,7 +1341,7 @@ test('live updates: a change notice from the hub refetches only the screen it na
   await settled(page);
   const count = (path: string) => asked.filter((p) => p === path).length;
   const [overviews, navs] = [count('/api/overview'), count('/api/nav')];
-  release();
+  release?.();
   await expect.poll(() => count('/api/overview')).toBeGreaterThan(overviews);
   expect(count('/api/nav')).toBe(navs); // the menu did not change: not asked again
 });
@@ -1495,9 +1497,7 @@ async function clippedControls(page: Page, also?: (path: string) => Promise<void
           }
         }
         if (!scroller && (r.left < clip.left - 1 || r.right > clip.right + 1))
-          out.push(
-            `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`,
-          );
+          out.push(`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 40)}"`);
       }
       return out;
     });
@@ -1513,17 +1513,17 @@ test('every button and link sits fully inside the screen and its card', async ({
 });
 
 // 320: the width WCAG's reflow (1.4.10) is defined at; a phone layout never scrolls sideways
-const SIDEWAYS = [320, 390];
+const SIDEWAYS = new Set([320, 390]);
 for (const width of [320, 360, 390, 768])
   test(`phone and tablet at ${width}: every button and link sits fully inside the screen and its card${
-    SIDEWAYS.includes(width) ? ', and nothing scrolls sideways' : ''
+    SIDEWAYS.has(width) ? ', and nothing scrolls sideways' : ''
   } @phone`, async ({ page }, info) => {
     test.slow(); // every screen, on a loaded machine
     await guard(page);
     await page.setViewportSize({ width, height: 844 });
     const wide: string[] = [];
     const clipped = await clippedControls(page, async (path) => {
-      if (!SIDEWAYS.includes(width)) return;
+      if (!SIDEWAYS.has(width)) return;
       const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       if (by > 0) wide.push(`${path} at ${width}px: ${by}px too wide`);
       if (shots && width === 390 && SCREENS.includes(path)) await page.screenshot({ path: shotName(info, path), fullPage: true });
@@ -1672,7 +1672,12 @@ async function fakeKeyboard(page: Page) {
   });
 }
 
-type Box = { top: number; bottom: number; left: number; right: number };
+interface Box {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
 
 test('phone search: the field sits on the keyboard, the results above it within the screen, nothing over either @phone', async ({
   page,
@@ -1707,6 +1712,7 @@ test('phone search: the field sits on the keyboard, the results above it within 
     };
     const b = box(bar);
     const l = box(list);
+    const glass = bar?.querySelector('.lg-glass');
     return {
       bar: b,
       list: l,
@@ -1714,18 +1720,18 @@ test('phone search: the field sits on the keyboard, the results above it within 
       seen: (visualViewport?.height ?? innerHeight) + (visualViewport?.offsetTop ?? 0),
       header: box(document.querySelector('header'))?.bottom ?? 0,
       // the field's glass under its text: rgb() is opaque, rgba() says how much
-      tint: Number(/rgba\(.*,\s*([\d.]+)\)/.exec(getComputedStyle(bar!.querySelector('.lg-glass')!).backgroundColor)?.[1] ?? 1),
+      tint: glass ? Number(/rgba\(.*,\s*([\d.]+)\)/.exec(getComputedStyle(glass).backgroundColor)?.[1] ?? 1) : 0,
       barOnTop: !!b && [0.2, 0.5, 0.8].every((f) => mine(b.left + (b.right - b.left) * f, (b.top + b.bottom) / 2, bar)),
       listOnTop: !!l && [0.1, 0.5, 0.9].every((f) => mine((l.left + l.right) / 2, l.top + (l.bottom - l.top) * f, list)),
     };
   });
-  const bar = at.bar!;
-  const list = at.list!;
+  const { bar, list, input } = at;
+  if (!bar || !list || !input) throw new Error(`the search field, its bar or its results are missing: ${JSON.stringify(at)}`);
   expect(bar.bottom).toBeLessThanOrEqual(at.seen); // on the keyboard, not under it
   expect(bar.bottom).toBeGreaterThan(at.seen - 40);
   expect(list.bottom).toBeLessThanOrEqual(bar.top); // the results end above the field
   expect(list.top).toBeGreaterThanOrEqual(at.header); // and below the top bar
-  expect(at.input!.right - at.input!.left).toBeGreaterThan(150); // room to read what was typed
+  expect(input.right - input.left).toBeGreaterThan(150); // room to read what was typed
   expect(at.tint).toBeGreaterThanOrEqual(0.82); // the hub's floor behind muted text
   expect(at.barOnTop).toBe(true);
   expect(at.listOnTop).toBe(true);
@@ -1889,7 +1895,7 @@ test('secrets: actions stay usable on phones @phone', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'View', exact: true })).toHaveCount(rows);
   for (const view of await page.getByRole('button', { name: 'View', exact: true }).all()) {
     const box = await view.boundingBox();
-    expect(box && box.width).toBeGreaterThan(40);
+    expect(box?.width).toBeGreaterThan(40);
   }
 });
 

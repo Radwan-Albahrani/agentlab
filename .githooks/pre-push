@@ -38,10 +38,13 @@ if [ ${#web[@]} -gt 0 ]; then
 fi
 if [ ${#e2e[@]} -gt 0 ]; then
   (
-    cd hub/web/e2e || exit 1
-    [ -d node_modules/@playwright/test ] || bun install --frozen-lockfile >/dev/null
-    (cd .. && bun fmt --no-script --check "${e2e[@]/#/e2e/}") || exit 1
-    bun check --no-script
+    cd hub/web || exit 1
+    [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
+    [ -d e2e/node_modules/@playwright/test ] || (cd e2e && bun install --frozen-lockfile >/dev/null)
+    bun fmt --no-script --check "${e2e[@]/#/e2e/}" || exit 1
+    mapfile -t lint < <(lintable "${e2e[@]/#/e2e/}")
+    [ ${#lint[@]} -eq 0 ] || ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}" || exit 1
+    cd e2e && bun check --no-script
   ) || { rc=1; echo "pre-push: the browser tests' checks failed" >&2; }
 fi
 echo "pre-push: format, lint and types in $((($(date +%s%N) - start) / 1000000)) ms"

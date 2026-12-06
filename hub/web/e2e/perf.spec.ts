@@ -27,7 +27,8 @@ function probe() {
       },
     });
   }
-  Object.assign(window, { __perf: seen });
+  Object.assign(window, { agentlabPerf: seen });
+  /* oxlint-disable no-empty-function -- React calls every hook of its devtools; only commits are counted */
   Object.assign(window, {
     __REACT_DEVTOOLS_GLOBAL_HOOK__: {
       supportsFiber: true,
@@ -42,9 +43,11 @@ function probe() {
       checkDCE() {},
     },
   });
+  /* oxlint-enable no-empty-function */
   const raf = window.requestAnimationFrame.bind(window);
   let inside = false;
   let asked = false;
+  /* oxlint-disable promise/prefer-await-to-callbacks -- it wraps requestAnimationFrame, a callback API */
   window.requestAnimationFrame = (cb) => {
     if (inside) asked = true;
     return raf((t) => {
@@ -56,6 +59,7 @@ function probe() {
       }
     });
   };
+  /* oxlint-enable promise/prefer-await-to-callbacks */
   // one count per frame: whether any callback in it asked for the next
   const tick = () => {
     if (seen.on) {
@@ -86,11 +90,17 @@ interface Seen {
 
 const start = (page: Page) =>
   page.evaluate(() =>
-    Object.assign((window as unknown as { __perf: Seen }).__perf, { commits: 0, frames: 0, chained: 0, reads: 0, on: true }),
+    Object.assign((window as unknown as { agentlabPerf: Seen }).agentlabPerf, {
+      commits: 0,
+      frames: 0,
+      chained: 0,
+      reads: 0,
+      on: true,
+    }),
   );
 const stop = (page: Page) =>
   page.evaluate(() => {
-    const s = (window as unknown as { __perf: Seen }).__perf;
+    const s = (window as unknown as { agentlabPerf: Seen }).agentlabPerf;
     s.on = false;
     return { ...s };
   });
@@ -106,8 +116,9 @@ test('idle: no animation-frame loop, few renders, and the page itself is never f
     s = await stop(page);
     expect(s.chained / Math.max(1, s.frames), JSON.stringify(s)).toBeLessThan(0.2);
   }).toPass({ timeout: 45_000 });
+  if (!s) throw new Error('nothing was measured');
   // polls, clocks and counters: about one a second; a render per frame would be sixty
-  expect(s!.commits / 3, JSON.stringify(s)).toBeLessThan(5);
+  expect(s.commits / 3, JSON.stringify(s)).toBeLessThan(5);
   // Chromium bends what's behind glass at the glass's own size: a filter on the whole page redraws all of it per frame
   await page.mouse.wheel(0, 600);
   await page.waitForTimeout(500);
@@ -134,7 +145,7 @@ test('a slowed phone scrolling the companion page reads its layout back only a l
   await start(page);
   const gaps = await page.evaluate(
     () =>
-      new Promise<number[]>((done) => {
+      new Promise<number[]>((resolve) => {
         const times: number[] = [];
         const max = Math.min(2000, document.documentElement.scrollHeight - innerHeight);
         const step = (t: number) => {
@@ -142,7 +153,7 @@ test('a slowed phone scrolling the companion page reads its layout back only a l
           if (scrollY < max - 1 && times.length < 200) {
             scrollBy(0, 16);
             requestAnimationFrame(step);
-          } else done(times.slice(1).map((x, i) => x - times[i]!));
+          } else resolve(times.slice(1).map((x, i) => x - (times[i] ?? x)));
         };
         requestAnimationFrame(step);
       }),

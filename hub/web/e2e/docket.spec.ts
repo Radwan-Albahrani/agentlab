@@ -55,8 +55,10 @@ async function open(page: Page, view?: 'todo' | 'board' | 'list', path = '/docke
     }, view);
   await page.goto(path);
   // an issue's address opens its panel, which hides the page under it
-  if (/-\d+$/.test(path)) await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toBeVisible();
-  else await expect(page.getByRole('button', { name: 'New issue', exact: true }).first()).toBeVisible();
+  const shown = /-\d+$/.test(path)
+    ? sheet(page).getByRole('textbox', { name: 'Title', exact: true })
+    : page.getByRole('button', { name: 'New issue', exact: true }).first();
+  await expect(shown).toBeVisible();
 }
 
 // A page as sara: her own context, her sign-in header.
@@ -74,7 +76,7 @@ const column = (page: Page, name: string) => page.getByRole('region', { name });
 const sheet = (page: Page) => page.getByRole('dialog');
 // an option's name is its label, then its hint (a key, a handle)
 const option = (page: Page, name: string) =>
-  page.getByRole('option', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}(?![A-Za-z])`) });
+  page.getByRole('option', { name: new RegExp(`^${name.replace(/[()]/g, String.raw`\$&`)}(?![A-Za-z])`) });
 
 test('the board: a column per status, a drag between columns with Undo @one-theme', async ({ page }) => {
   const errors = await fresh(page);
@@ -710,7 +712,7 @@ async function withStates(page: Page, only?: (title: string) => boolean) {
         waitsOn: 'stuck',
       },
     };
-    d.issues = d.issues.map((c) => ({ ...c, ...patch[String(c['title'])] })).filter((c) => !only || only(String(c['title'])));
+    d.issues = d.issues.map((c) => ({ ...c, ...patch[String(c.title)] })).filter((c) => !only || only(String(c.title)));
     await route.fulfill({ response: res, json: d });
   });
 }
@@ -883,7 +885,9 @@ for (const width of [390, 320])
     await expect(filter).toBeVisible();
     await settledIn(filter);
     // a tap on the page above the sheet closes it; + is tapped at once, as a finger would, without waiting for it
-    const top = (await filter.boundingBox())!.y;
+    const box = await filter.boundingBox();
+    if (!box) throw new Error('the filter sheet is not on screen');
+    const top = box.y;
     await page.touchscreen.tap(width / 2, top / 2);
     expect(await filter.count()).toBe(1); // still leaving
     await page.getByRole('button', { name: 'New issue', exact: true }).first().tap({ force: true });
@@ -969,7 +973,7 @@ async function importWalk(page: Page, width: number, phone: boolean) {
     await keyboardUp(page, height - KEYBOARD);
     const go = form.getByRole('button', { name: 'Continue' });
     // the step's button rides the keyboard
-    await expect.poll(async () => bottomOf(go)).toBeLessThanOrEqual(height - KEYBOARD + 0.5);
+    await expect.poll(() => bottomOf(go)).toBeLessThanOrEqual(height - KEYBOARD + 0.5);
     expect(await key.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
     await shot('1-key-keyboard');
     await keyboardUp(page, height);

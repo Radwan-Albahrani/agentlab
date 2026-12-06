@@ -112,6 +112,11 @@ jobs:
         run: ../../scripts/ci/budget.sh 5 'typecheck (web)' -- bun check --no-script
       - working-directory: hub/web/e2e
         run: ../../../scripts/ci/budget.sh 2 'typecheck (e2e)' -- bun check --no-script
+      # the browser suite's lint: here, where its packages are, as the web lint runs only when the app changes
+      - working-directory: hub/web
+        run: |
+          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
+          ../../scripts/ci/budget.sh 3 'lint (e2e)' -- ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings e2e
       - run: scripts/ci/budget.sh 2 format -- bun run format:check
       - working-directory: hub/web
         run: ../../scripts/ci/budget.sh 2 'format (web)' -- bun fmt --no-script --check
