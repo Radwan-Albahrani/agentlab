@@ -5,7 +5,10 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as asks from '../src/asks.ts';
 import * as chat from '../src/chat/index.ts';
+import { channelContext } from '../src/chat/context.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
+import { App } from '@slack/bolt';
+import { WebClient } from '@slack/web-api';
 import { resendWhenReady, type SocketSender } from '@agentlab/chat-adapters/slack/link';
 import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
@@ -419,6 +422,26 @@ test('a refused post says why Slack refused', async () => {
   );
   expect(await chat.post('C_TECH', null, 'Hello', { md: 'Hello' })).toBeNull();
   expect(chat.lastError()).toContain('not_in_channel');
+});
+
+test("a raw API call Slack refuses comes back as Slack's answer, so a companion reads why", async () => {
+  let refuse = true;
+  const client = new WebClient('xoxb-test', {
+    retryConfig: { retries: 0 },
+    fetch: () =>
+      Promise.resolve(Response.json(refuse ? { ok: false, error: 'channel_not_found' } : { ok: true, messages: [] })),
+  });
+  const t = new SlackTransport(channelContext('slack'), {
+    client,
+    user: null,
+    app: new App({ token: 'xoxb-test', appToken: 'xapp-test', socketMode: true, tokenVerificationEnabled: false }),
+  });
+  expect(await t.api('conversations.history', { channel: 'D_SOMEONE' }, false)).toMatchObject({
+    ok: false,
+    error: 'channel_not_found',
+  });
+  refuse = false;
+  expect(await t.api('conversations.history', { channel: 'D_SOMEONE' }, false)).toMatchObject({ ok: true });
 });
 
 test('an upload finds its message only for a top-level video, when asked', async () => {
