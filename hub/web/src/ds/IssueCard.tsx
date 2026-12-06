@@ -607,7 +607,7 @@ function Assignee({ d, card }: { d: DocketBoard; card: DocketCard }) {
  * comments, sub-issues, the due date; where its run stands, and Blocked whatever the display says. */
 function Chips({ d, card, display }: { d: DocketBoard; card: DocketCard; display: Display }) {
   const on = (p: CardProp) => display.props.includes(p);
-  const run = card.stage && card.waitsOn !== 'you' && card.waitsOn !== 'stuck';
+  const run = card.stage && ((card.waitsOn !== 'you' && card.waitsOn !== 'stuck') || stuckQueued(card));
   const chips = [
     on('priority') && card.priority > 0 && (
       <span key="priority" {...stylex.props(styles.chip)}>
@@ -807,7 +807,7 @@ export function IssueRow({
         )}
         <span {...stylex.props(styles.rowDeskOnly)}>
           <Waits card={card} />
-          {!urgent && <RunLine card={card} />}
+          {(!urgent || stuckQueued(card)) && <RunLine card={card} />}
           {card.pr && <PrLine card={card} />}
           <JobLine d={d} card={card} />
           <SyncMark card={card} />
