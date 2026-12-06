@@ -4,7 +4,7 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { and, eq, gte } from 'drizzle-orm';
+import { and, eq, gte, lt } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { MigrationsJournal } from 'drizzle-orm/migrator';
@@ -80,6 +80,20 @@ export const links = sqliteTable('links', {
   at: real('at').notNull(),
 });
 
+// Each watch button the service posted (a hash of its action and value, on its message): it signs the person's press
+// of a watch button only when it posted that button there itself.
+export const buttons = sqliteTable(
+  'buttons',
+  {
+    channel: text('channel').notNull(),
+    conversation: text('conversation').notNull(),
+    ts: text('ts').notNull(),
+    hash: text('hash').notNull(),
+    at: real('at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.conversation, t.ts, t.hash] })],
+);
+
 const BASELINE = `
 CREATE TABLE IF NOT EXISTS channels (id TEXT PRIMARY KEY, config JSON NOT NULL, snapshot JSON, updated FLOAT NOT NULL);
 --> statement-breakpoint
@@ -100,7 +114,15 @@ CREATE TABLE IF NOT EXISTS policies (channel TEXT NOT NULL, companion TEXT NOT N
 CREATE TABLE IF NOT EXISTS links (channel TEXT PRIMARY KEY, link JSON NOT NULL, at FLOAT NOT NULL);
 `;
 
-const MIGRATIONS: MigrationsJournal = [{ name: '0000_baseline', timestamp: Date.UTC(2026, 11, 5), sql: BASELINE }];
+const BUTTONS = `
+CREATE TABLE IF NOT EXISTS buttons (channel TEXT NOT NULL, conversation TEXT NOT NULL, ts TEXT NOT NULL,
+  hash TEXT NOT NULL, at FLOAT NOT NULL, PRIMARY KEY (channel, conversation, ts, hash));
+`;
+
+const MIGRATIONS: MigrationsJournal = [
+  { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 5), sql: BASELINE },
+  { name: '0001_buttons', timestamp: Date.UTC(2026, 11, 7), sql: BUTTONS },
+];
 
 export type Db = SQLiteBunDatabase & { $client: Database };
 
@@ -127,6 +149,52 @@ export function threadOwner(db: Db, channel: string, conversation: string, threa
     .where(and(eq(threads.channel, channel), eq(threads.conversation, conversation), eq(threads.thread, thread)))
     .get();
   return row?.companion ?? null;
+}
+
+const BUTTON_DAYS = 30; // a watch button older than this is not signed (a watch runs a week at most)
+const buttonHash = (action: string, value: string) =>
+  new Bun.CryptoHasher('sha256').update(`${action}\n${value}`).digest('hex');
+
+// The watch buttons the service just posted on a message.
+export function postedButtons(
+  db: Db,
+  channel: string,
+  conversation: string,
+  ts: string,
+  posted: { action: string; value: string }[],
+): void {
+  const at = now();
+  db.delete(buttons)
+    .where(lt(buttons.at, at - BUTTON_DAYS * 86400))
+    .run();
+  for (const b of posted)
+    db.insert(buttons)
+      .values({ channel, conversation, ts, hash: buttonHash(b.action, b.value), at })
+      .onConflictDoUpdate({ target: [buttons.channel, buttons.conversation, buttons.ts, buttons.hash], set: { at } })
+      .run();
+}
+
+// Whether the service posted this exact button on that message.
+export function postedButton(
+  db: Db,
+  channel: string,
+  conversation: string,
+  ts: string,
+  b: { action: string; value: string },
+): boolean {
+  const row = db
+    .select({ at: buttons.at })
+    .from(buttons)
+    .where(
+      and(
+        eq(buttons.channel, channel),
+        eq(buttons.conversation, conversation),
+        eq(buttons.ts, ts),
+        eq(buttons.hash, buttonHash(b.action, b.value)),
+      ),
+    )
+    .get();
+  return row !== undefined && row.at >= now() - BUTTON_DAYS * 86400;
 }
 
 export function ownThread(db: Db, channel: string, conversation: string, thread: string, companion: string): void {

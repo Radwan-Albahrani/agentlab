@@ -18,6 +18,7 @@ import {
 import { loadAdapter } from '@agentlab/chat-adapters/registry';
 import { writingAs } from '@agentlab/chat-adapters/writer';
 import { adapter as registered } from '@agentlab/cluster';
+import { signApproval } from '@agentlab/contracts/approval';
 import {
   jobKey,
   WhatsappLink,
@@ -45,6 +46,8 @@ import {
   now,
   ownThread,
   policyOf,
+  postedButton,
+  postedButtons,
   setPolicy,
   threadOwner,
   type Db,
@@ -84,11 +87,29 @@ export interface ActorDeps {
   log: Logger;
   hooks: Hooks;
   sink: Sink;
-  // signs the approval a press of a watch's button by the person carries (@agentlab/contracts/approval); '' when it can't
-  approve?: (button: { action: string; value: string }) => string;
+  // signs the approval a press of a watch's button by the person carries (@agentlab/contracts/approval), or says why
+  // it can't (no key installed)
+  approve?: (button: { action: string; value: string }) => { approval: string } | { unsigned: string };
   open?: Opener;
   watchMs?: number;
   connectMs?: number;
+}
+
+export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update';
+
+// ActorDeps.approve with the private key at `path`, read at each press (a key apply makes later works without a
+// restart). With no key there the press says so, and the log, instead of going on unsigned.
+export function keyApprover(path: string, log: Logger): NonNullable<ActorDeps['approve']> {
+  return (button) => {
+    let pem: string;
+    try {
+      pem = readFileSync(path, 'utf8');
+    } catch (error) {
+      log.error(`${NO_APPROVAL_KEY} (${path}: ${error instanceof Error ? error.message : String(error)})`);
+      return { unsigned: NO_APPROVAL_KEY };
+    }
+    return { approval: signApproval(pem, 'chat', button) };
+  };
 }
 
 // The reason a connect error means the person has to act, or null when trying again may help.
@@ -530,15 +551,21 @@ export class ChannelActor {
       threadOwner(this.deps.db, this.channel.id, a.channel, a.thread ?? a.ts) ??
       threadOwner(this.deps.db, this.channel.id, a.channel, a.ts);
     if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return null;
-    // the person's own press of a watch's button carries their approval of it; anyone else's carries none
-    const mine = a.user !== '' && a.user === this.owner() && a.action.startsWith('watch_');
-    const approval = mine ? (this.deps.approve?.({ action: a.action, value: a.value }) ?? '') : '';
+    // the person's own press of a watch button this service posted on that message carries their approval of it;
+    // anyone else's, or one on a button it never posted (a companion's own), carries none
+    const button = { action: a.action, value: a.value };
+    const mine =
+      a.user !== '' &&
+      a.user === this.owner() &&
+      a.action.startsWith('watch_') &&
+      postedButton(this.deps.db, this.channel.id, a.channel, a.ts, button);
+    const signed = mine ? this.deps.approve?.(button) : undefined;
     await this.deps.sink.deliver(
       owner,
       {
         kind: 'action',
         channel: this.channel.id,
-        action: { ...a, ...(approval ? { approval } : {}) },
+        action: { ...a, ...signed },
         lookups: this.about([
           ...aboutPerson(a.user),
           ...aboutConversation(a.channel),
@@ -634,6 +661,12 @@ export class ChannelActor {
       ownThread(this.deps.db, this.channel.id, send.conversation, thread, companion);
       if (thread !== sent.ts) ownThread(this.deps.db, this.channel.id, send.conversation, sent.ts, companion);
     }
+    // the watch buttons it rendered itself: the only ones whose press it signs (pressed)
+    const watchButtons = ('look' in send ? (send.look?.buttons ?? []) : [])
+      .filter((b) => b[0].startsWith('watch_'))
+      .map((b) => ({ action: b[0], value: b[2] }));
+    if (sent.ts && watchButtons.length)
+      postedButtons(this.deps.db, this.channel.id, send.conversation, sent.ts, watchButtons);
     const lookups = sent.ts ? this.about(aboutMessage(send.conversation, sent.ts)) : [];
     return { ...sent, lookups };
   }

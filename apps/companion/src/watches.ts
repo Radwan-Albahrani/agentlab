@@ -3,6 +3,7 @@
 // where it was asked, with the owner's buttons only. The agent owns every watch (apps/accounts/src/watch); the
 // companion only starts them and carries their notices.
 import { client, CallError, type Client } from '@agentlab/contracts';
+import { buttonOf, partsOf } from '@agentlab/contracts/approval';
 import { KEY_HEADER } from '@agentlab/contracts/bridge';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/contracts/watch';
 import type { Action as ChatAction, Button } from '@agentlab/chat-adapters';
@@ -71,7 +72,7 @@ function buttonsOf(n: Notice): Button[] {
   return n.buttons.map((b: NoticeButton) => [
     `watch_${b.action}`,
     b.label,
-    `${n.watch}|${b.hit}`,
+    buttonOf({ id: n.watch, action: b.action, hit: b.hit, seen: b.seen }).value, // what it shows, for its approval
     b.action === 'merge' || b.action === 'confirm' ? 'primary' : b.action === 'stop' ? 'danger' : null,
   ]);
 }
@@ -115,13 +116,20 @@ const DONE: Record<Action, string> = {
 };
 
 // The owner pressed a notice's button: relayed to the agent (which refuses a second press), its answer said below.
-// Allow, Merge and Undo carry the approval their channels service signed for that press, as it came. A merge waits 6 s
-// on the agent, so its answer carries an Undo (its own press, signed again).
-export async function pressed(a: Pick<ChatAction, 'action' | 'value' | 'channel' | 'thread' | 'approval'>) {
+// Allow, Merge and Undo carry the approval their channels service signed for that press, as it came (or why it
+// couldn't sign it, said at once). A merge waits 6 s on the agent, so its answer carries an Undo (its own press,
+// signed again).
+export async function pressed(
+  a: Pick<ChatAction, 'action' | 'value' | 'channel' | 'thread' | 'approval' | 'unsigned'>,
+) {
   const action = a.action.replace(/^watch_/, '') as Action;
-  const [id = '', hit = ''] = a.value.split('|');
+  const { id, hit } = partsOf(a.value);
   const by = `the owner in ${chat.appName(a.channel)}`;
   const approval = a.approval ?? '';
+  if (a.unsigned && (action === 'merge' || action === 'undo' || action === 'confirm')) {
+    await chat.post(a.channel, a.thread, `Couldn't do that: ${a.unsigned.slice(0, 200)}.`);
+    return;
+  }
   const input =
     action === 'merge' || action === 'undo'
       ? { id, action, hit, by, approval }
