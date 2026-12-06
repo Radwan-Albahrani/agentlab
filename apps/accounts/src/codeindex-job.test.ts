@@ -272,6 +272,29 @@ describe('which repositories are due', () => {
     writeFileSync(join(repo, 'app.ts'), 'export const a = 5;\n');
     expect(await job.due(ctx, true)).toEqual([]);
   });
+
+  test('without repowise nothing is due and a job runs nothing', async () => {
+    const { ctx, repo } = setup();
+    ctx.env.repowise = join(tmp(), 'repowise');
+    t3(ctx, [{ id: 'p1', root: repo }]);
+    expect(await job.due(ctx, true)).toEqual([]);
+    const ran: string[][] = [];
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, undefined, never, fake(ran))).toContain('not installed');
+    expect(ran).toEqual([]);
+  });
+});
+
+describe('the lowest priority', () => {
+  test('nice 19 and idle I/O; in an agent through the throttle broker, on the host agent without one', () => {
+    expect(job.lowest('/opt/rw', '/usr/local/bin/agent-throttle-run')).toEqual([
+      '/usr/local/bin/agent-throttle-run',
+      'repowise',
+      'ionice',
+      '-c3',
+      '/opt/rw',
+    ]);
+    expect(job.lowest('/opt/rw', null)).toEqual(['nice', '-n', '19', 'ionice', '-c3', '/opt/rw']);
+  });
 });
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

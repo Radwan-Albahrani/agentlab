@@ -1,5 +1,5 @@
 // Fakes for the Accounts app's tests: a home of its own, the commands it runs, the sign-in sessions.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@agentlab/log';
@@ -65,7 +65,12 @@ export interface TestCtx extends Ctx {
 
 export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   const home = mkdtempSync(join(tmpdir(), 'agent-home-'));
-  const base = { ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com' }), ...env };
+  const repowise = join(home, 'repowise'); // installed, as in the image; a test of a missing one names another path
+  writeFileSync(repowise, '');
+  const base = {
+    ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_REPOWISE: repowise }),
+    ...env,
+  };
   const paths = { ...pathsOf(home, base.codexHome), ghWired: join(home, 'gh-post-done'), flash: join(home, 'flash') };
   const sessions = new FakeSessions();
   return {
