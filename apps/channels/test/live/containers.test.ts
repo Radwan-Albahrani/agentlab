@@ -3,11 +3,18 @@
 // channels offline (Slack near its retry cap) and WhatsApp linked under another device. Both channels go live and stay
 // live. Needs Docker and the image to test: AGENTLAB_CHANNELS_IMAGE=<tag> (scripts/check.sh channels).
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { invoke } from '@agentlab/contracts';
-import { channels as api, gowaHost, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
+import {
+  channels as api,
+  gowaHost,
+  SERVICE_QUEUE_USER,
+  type Channel,
+  type ChannelStatus,
+} from '@agentlab/contracts/channels';
 import { channels, openDb, store } from '../../src/db/index.ts';
 import { Lifecycle } from '../../src/machine.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
@@ -20,6 +27,7 @@ const RUN = `channels-live-${process.pid}`;
 const USER = `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`;
 const CONTROL = 'c'.repeat(64);
 const COMPANION_KEY = 'l'.repeat(64);
+const QUEUE_KEY = 'q'.repeat(64); // the service's Valkey user's password
 const OWNER = '491700000001@s.whatsapp.net'; // FakeGOWA's linked account
 const WATCH_S = 5; // the actor's WATCH_MS
 
@@ -89,6 +97,13 @@ beforeAll(() => {
   write(join(dir, 'config', 'channels.json'), JSON.stringify({ channels: [SLACK, WHATSAPP] }));
   write(join(dir, 'keys', 'control.key'), CONTROL);
   write(join(dir, 'keys', 'companions', 'leafy.key'), COMPANION_KEY);
+  write(join(dir, 'keys', 'queue', `${SERVICE_QUEUE_USER}.key`), QUEUE_KEY);
+  // the queue's users as agentctl renders them: the service reaches every key, the default user only pings
+  const hash = createHash('sha256').update(QUEUE_KEY).digest('hex');
+  write(
+    join(dir, 'acl', 'users.acl'),
+    `user default on nopass resetkeys resetchannels -@all +ping\nuser ${SERVICE_QUEUE_USER} on #${hash} ~* &* +@all\n`,
+  );
   const slack = join(dir, 'secrets', SLACK.id);
   write(join(slack, 'bot-token.txt'), 'xoxb-fake');
   write(join(slack, 'app-token.txt'), 'xapp-fake');
@@ -111,6 +126,8 @@ beforeAll(() => {
     'none',
     '-v',
     `${dir}/queue:/queue`,
+    '-v',
+    `${dir}/acl:/acl:ro`,
     VALKEY,
     'valkey-server',
     '--port',
@@ -121,6 +138,8 @@ beforeAll(() => {
     '770',
     '--save',
     '',
+    '--aclfile',
+    '/acl/users.acl',
   ]);
   docker([
     ...common,
