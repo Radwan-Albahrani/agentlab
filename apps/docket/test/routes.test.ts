@@ -176,6 +176,9 @@ describe('scope', () => {
     expect(shown[0]?.resolved).toBeGreaterThan(0);
     expect((await get(a, '/api/docket/inbox', as(OMAR))).body['unread']).toBe(2); // the invite and the mention
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2, waiting: 0, failed: 0 });
+    // an issue that is gone (a page open from before it was deleted) reads nothing
+    await post(a, '/api/docket/read-inbox', as(OMAR), { issue: 'gone0000000000' });
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2 });
     await post(a, '/api/docket/read-inbox', as(OMAR), {});
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 0 });
   });

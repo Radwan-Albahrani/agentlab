@@ -465,7 +465,8 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     guarded(() => {
       const who = viewerOf(ctx, deps, req);
       const issue = i.issue ? findIssue(ctx, i.issue) : undefined;
-      readInbox(ctx, who.email, issue?.id);
+      // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
+      if (!i.issue || issue) readInbox(ctx, who.email, issue?.id);
       return { message: '', issue: null };
     }),
   );
