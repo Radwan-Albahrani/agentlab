@@ -8,8 +8,8 @@
 #                    fake agents and host, a real seeded Docket of its own (apps/docket/test/instance.ts, on
 #                    7239), sign-in off and no phone pushes
 #                    (HUBS=<n>: n of them, on 7189 and up; SLOT=<k>: a separate set, on 7189+100k)
-#   e2e [url,...] [spec ...]   Playwright click-through, a worker per hub (default: the throwaway hubs; SHOTS=<dir>
-#                    saves screenshots)
+#   e2e [url,...] [spec ...]   Playwright click-through, a worker per hub (default: the throwaway hubs and every
+#                    spec; SHOTS=<dir> saves screenshots)
 #   browser          build, start throwaway hubs in a free slot, e2e, stop them (when `check` already ran, e.g. in
 #                    scripts/check.sh); runs side by side with others (HUBS=<n>, default 6)
 #   all              check, then browser
@@ -24,7 +24,6 @@ BUN=oven/bun:$(cat "${REPO}/.bun-version")   # the Bun every target runs (glibc,
 PLAYWRIGHT=mcr.microsoft.com/playwright:v1.64.1-noble
 DOCKET_TAG=agentlab/docket
 DOCKET_OFFSET=50   # hub i's own Docket answers on TEST_PORT+DOCKET_OFFSET+i
-SPECS=(app.spec.ts perf.spec.ts docket.spec.ts)
 POOL=()  # on an agentlab host the containers share the agents' memory pool (builds run in BuildKit, outside it),
 # each capped with no swap (scripts/check.sh sets CHECK_MEMORY outside CI): a check never takes the serving host
 [ -d /sys/fs/cgroup/agentlab.slice ] &&
@@ -105,7 +104,6 @@ cmd_e2e() {
   local base=${1:-} rc i
   [ -n "${base}" ] || for i in $(seq 0 $((${HUBS:-1} - 1))); do base+=${base:+,}http://127.0.0.1:$((TEST_PORT + i)); done
   local specs=("${@:2}")
-  [ ${#specs[@]} -gt 0 ] || specs=("${SPECS[@]}")
   # Playwright needs its own image (browsers and their libraries) and runs on Node; Bun installs its packages
   # once per Bun version, and never over a copy another run is executing
   local bin=agentlab-hub-bun-${BUN##*:}
