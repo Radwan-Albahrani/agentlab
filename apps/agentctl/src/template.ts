@@ -620,9 +620,16 @@ export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, change
   const t3 = ['docker', 'exec', '-i', '-u', 'agent', '-w', where, first, 't3'];
   // a chat starts in a T3 project, and /workspace itself is none: the checkout is one (already added is fine)
   run([...t3, 'project', 'add', '--title', `${comp.name} companion`, where], { check: false, timeout: 60 });
-  // a project added here has no default model of its own, and T3 then refuses the chat: name the agent's default
-  const model = defaultModel(first);
-  const pick = model ? ['--provider', model[0], '--model', model[1]] : [];
+  // a project added here has no default model of its own, and T3 then refuses the chat: always name one it has
+  const model = chooseModel(t3Json(first, 'settings.json'), t3Json(first, 'model-manifest.json'));
+  if (!model) {
+    warn(
+      `${comp.name}: could not ask the ${agent.id} agent to merge the template: its T3 has no enabled provider with a ` +
+        'known model (turn one on in T3 Code settings → Providers)',
+    );
+    return false;
+  }
+  const pick = ['--provider', model[0], '--model', model[1]];
   const [rc, out] = run(
     [
       ...t3,
@@ -642,33 +649,70 @@ export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, change
     },
   );
   if (rc) {
-    const hint = model ? '' : ' (its T3 has no default model: pick one in T3 Code settings)';
-    warn(`${comp.name}: could not ask the ${agent.id} agent to merge the template${hint}: ${out.slice(-200)}`);
+    warn(
+      `${comp.name}: could not ask the ${agent.id} agent to merge the template (on ${model.join(' ')}): ${out.slice(-200)}`,
+    );
   }
   return rc === 0;
 }
 
-// The agent's T3 default [provider instance, model] from its T3 settings, or null when it has none.
-function defaultModel(container: string): [string, string] | null {
-  const [rc, out] = run(
-    ['docker', 'exec', '-u', 'agent', container, 'sh', '-c', 'cat "$HOME/.t3/userdata/settings.json"'],
-    {
-      check: false,
-      timeout: 30,
-    },
-  );
-  if (rc !== 0) return null;
-  let chosen: Json = {};
+// A file of the agent's T3 (~/.t3/userdata), read as the agent inside its container; {} when it is missing or garbage.
+function t3Json(container: string, name: string): Json {
+  const [rc, out] = run(['docker', 'exec', '-u', 'agent', container, 'sh', '-c', `cat "$HOME/.t3/userdata/${name}"`], {
+    check: false,
+    timeout: 30,
+  });
+  if (rc !== 0) return {};
   try {
     const parsed: unknown = JSON.parse(out);
-    const sel = isObject(parsed) ? parsed['defaultModelSelection'] : undefined;
-    chosen = isObject(sel) ? sel : {};
+    return isObject(parsed) ? parsed : {};
   } catch {
-    return null;
+    return {};
   }
-  const provider = chosen['instanceId'];
-  const model = chosen['model'];
-  return typeof provider === 'string' && provider && typeof model === 'string' && model ? [provider, model] : null;
+}
+
+// T3's built-in provider instances, each named after its driver; settings.json's providerInstances adds or turns off.
+const BUILT_IN_INSTANCES = ['claudeAgent', 'codex'];
+const CLAUDE = 'claudeAgent';
+
+// The [provider instance, model] a chat started by agentctl runs on, from what the agent's T3 has: its default model
+// when that provider is on, else the best Claude model of an enabled Claude instance, else any enabled provider's chat
+// model. Providers and models come from T3's settings and its model manifest (what orchestrator_capabilities reads).
+export function chooseModel(settings: Json, manifest: Json): [string, string] | null {
+  const raw = isObject(settings['providerInstances']) ? settings['providerInstances'] : {};
+  const instances = new Map<string, string>(); // enabled instance -> driver
+  for (const id of BUILT_IN_INSTANCES) instances.set(id, id);
+  for (const [id, v] of Object.entries(raw)) {
+    if (!isObject(v)) continue;
+    if (v['enabled'] === false) instances.delete(id);
+    else instances.set(id, typeof v['driver'] === 'string' && v['driver'] ? v['driver'] : id);
+  }
+  const m = isObject(manifest['manifest']) ? manifest['manifest'] : {};
+  const providers = isObject(m['providers']) ? m['providers'] : {};
+  const current = isObject(m['currentModels']) ? m['currentModels'] : {};
+  // a driver's models, best first: its chat default, then its current models in the manifest's order
+  const modelsOf = (driver: string): string[] => {
+    const p = isObject(providers[driver]) ? providers[driver] : {};
+    const defaults = isObject(p['defaults']) ? p['defaults'] : {};
+    const listed = Array.isArray(current[driver]) ? (current[driver] as unknown[]) : [];
+    const known = Array.isArray(p['models']) ? (p['models'] as unknown[]) : [];
+    const live = known.filter((x) => isObject(x) && x['status'] === 'current').map((x) => (x as Json)['slug']);
+    const all = [defaults['chat'], ...listed, ...live].filter((s): s is string => typeof s === 'string' && s !== '');
+    return [...new Set(all)];
+  };
+  const def = isObject(settings['defaultModelSelection']) ? settings['defaultModelSelection'] : {};
+  const [defInstance, defModel] = [def['instanceId'], def['model']];
+  if (typeof defInstance === 'string' && instances.has(defInstance) && typeof defModel === 'string' && defModel) {
+    return [defInstance, defModel];
+  }
+  const enabled = [...instances].sort(
+    ([a, da], [b, db]) => Number(db === CLAUDE) - Number(da === CLAUDE) || a.localeCompare(b),
+  );
+  for (const [id, driver] of enabled) {
+    const best = modelsOf(driver)[0];
+    if (best) return [id, best];
+  }
+  return null;
 }
 
 // What an update reaches outside the checkout; tests replace these.

@@ -488,7 +488,8 @@ describe('AskAgent', () => {
       return [0, (cmd.at(-1) ?? '').includes('cat') ? settings : '{}'];
     });
     expect(template.askAgent(resolve(), companion('leafy'), 'src/prompts.ts')).toBe(true);
-    const [add = [], , start = []] = calls;
+    const [add = []] = calls;
+    const start = calls.find((c) => c.includes('start')) ?? [];
     expect(add.slice(-5)).toEqual(['project', 'add', '--title', 'leafy companion', '/workspace/companions/leafy']);
     expect(start.slice(-2)).toEqual(['/workspace/companions/leafy', '-']);
     expect(start).toContain('thread');
@@ -497,14 +498,80 @@ describe('AskAgent', () => {
     expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
   });
 
-  test('without a T3 default the chat is tried as before, and the warning says what to set', () => {
-    quiet();
+  test('without a T3 default the chat names the best Claude model the T3 has, never the project default', () => {
+    const calls: string[][] = [];
+    const files: Record<string, string> = {
+      'settings.json': JSON.stringify({ providerInstances: { codex: { driver: 'codex', enabled: true } } }),
+      'model-manifest.json': JSON.stringify({ manifest: MANIFEST }),
+    };
     spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    spyOn(util, 'run').mockImplementation((cmd) =>
-      (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [1, 'Pass modelSelection'],
-    );
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      const read = Object.keys(files).find((f) => (cmd.at(-1) ?? '').includes(`cat "$HOME/.t3/userdata/${f}"`));
+      return read ? [0, files[read] ?? ''] : [0, '{}'];
+    });
+    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(true);
+    const start = calls.find((c) => c.includes('start')) ?? [];
+    const at = start.indexOf('--provider');
+    expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
+  });
+
+  test('a T3 with no provider it can name starts no chat, and the warning says what to turn on', () => {
+    quiet();
+    const calls: string[][] = [];
+    spyOn(deploy, 'containers').mockReturnValue(['c1']);
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [0, '{}'];
+    });
     expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(false);
-    expect(OUT.warnings[0]).toContain('no default model');
+    expect(calls.some((c) => c.includes('start'))).toBe(false);
+    expect(OUT.warnings[0]).toContain('no enabled provider');
+  });
+});
+
+const MANIFEST = {
+  currentModels: { codex: ['gpt-6-astra', 'gpt-6-luna'], claudeAgent: ['claude-fable-5-2', 'claude-opus-5-5'] },
+  providers: {
+    codex: { models: [{ slug: 'gpt-6-astra', status: 'current' }] },
+    claudeAgent: { defaults: { chat: 'claude-opus-5-5' }, models: [{ slug: 'claude-opus-5-5', status: 'current' }] },
+  },
+};
+
+describe('ChooseModel', () => {
+  const manifest = { manifest: MANIFEST };
+
+  test("the agent's own T3 default wins while its provider is on", () => {
+    const settings = { defaultModelSelection: { instanceId: 'codex', model: 'gpt-6-luna' } };
+    expect(template.chooseModel(settings, manifest)).toEqual(['codex', 'gpt-6-luna']);
+  });
+
+  test("a default on a provider that is turned off is passed over for Claude's chat model", () => {
+    const settings = {
+      defaultModelSelection: { instanceId: 'codex', model: 'gpt-6-luna' },
+      providerInstances: { codex: { driver: 'codex', enabled: false } },
+    };
+    expect(template.chooseModel(settings, manifest)).toEqual(['claudeAgent', 'claude-opus-5-5']);
+  });
+
+  test('a Claude instance of its own counts as Claude; without the chat default the first current model', () => {
+    const settings = {
+      providerInstances: { claudeAgent: { enabled: false }, work: { driver: 'claudeAgent', enabled: true } },
+    };
+    const bare = { manifest: { ...MANIFEST, providers: {} } };
+    expect(template.chooseModel(settings, bare)).toEqual(['work', 'claude-fable-5-2']);
+  });
+
+  test('Claude off: any enabled provider with a model; none at all: null', () => {
+    const off = { providerInstances: { claudeAgent: { enabled: false } } };
+    expect(template.chooseModel(off, manifest)).toEqual(['codex', 'gpt-6-astra']);
+    expect(
+      template.chooseModel(
+        { providerInstances: { claudeAgent: { enabled: false }, codex: { enabled: false } } },
+        manifest,
+      ),
+    ).toBeNull();
+    expect(template.chooseModel({}, {})).toBeNull();
   });
 });
 
