@@ -5,7 +5,7 @@
     "filebrowser": "gtstef/filebrowser:2.0.2-stable",
     "gowa": "ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v9.11.0@sha256:b895cf042eddee80d819a3245fcdde09ae71e57fc5ab074c6cd81504c4d64e44",
     "tinyauth": "ghcr.io/tinyauthapp/tinyauth:v5.1.3",
-    "traefik": "traefik:v3.3.4",
+    "traefik": "traefik:v3.8.1",
     "valkey": "valkey/valkey:9.2.0-alpine"
   },
   "builds": {
