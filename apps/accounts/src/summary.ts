@@ -110,7 +110,7 @@ export async function summary(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Qu
   }
   const conns: Summary['connectors'] = {};
   for (const [k, s] of Object.entries(connectors.servers(ctx))) {
-    conns[k] = { name: s.name, added: s.added, signedIn: s.added && connectors.signedIn(ctx, k) };
+    conns[k] = { name: s.name, added: s.added, signedIn: s.added && connectors.connected(ctx, k) };
   }
   return {
     agent: ctx.env.agentId,

@@ -2,6 +2,7 @@
 // in ~/.mcp-auth); token servers (GitHub's) are called over HTTP with the token as a header.
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { BlockList, isIP } from 'node:net';
 import { join } from 'node:path';
 import type { LoginState } from '@agentlab/contracts/accounts';
 import type { Ctx } from './ctx.ts';
@@ -115,7 +116,15 @@ export function addShared(ctx: Ctx, name: string, url: string) {
   return claudeAdd(ctx, name, { type: 'stdio', command: ctx.paths.mcpRemote, args: [url] });
 }
 
+// ok: it answered the MCP handshake; refused: it turned the token down; offline: nothing answered as an MCP server
+// (the computer is off, the tunnel stopped, or the address is wrong).
+export type Reach = 'ok' | 'refused' | 'offline';
+
 export async function tokenWorks(ctx: Ctx, url: string, header: string): Promise<boolean> {
+  return (await reach(ctx, url, header)) === 'ok';
+}
+
+export async function reach(ctx: Ctx, url: string, header: string, ms = 15_000): Promise<Reach> {
   const body = {
     jsonrpc: '2.0',
     id: 1,
@@ -131,12 +140,13 @@ export async function tokenWorks(ctx: Ctx, url: string, header: string): Promise
         Accept: 'application/json, text/event-stream',
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(ms),
     });
     await res.body?.cancel();
-    return res.status === 200;
+    if (res.status === 200) return 'ok';
+    return res.status === 401 || res.status === 403 ? 'refused' : 'offline';
   } catch {
-    return false;
+    return 'offline';
   }
 }
 
@@ -154,6 +164,12 @@ export function tokenFiles(ctx: Ctx, url: string): string[] {
 export function signedIn(ctx: Ctx, name: string): boolean {
   const s = load(ctx)[name];
   return s !== undefined && tokenFiles(ctx, s.url).some((f) => f.endsWith('_tokens.json'));
+}
+
+// Set up to be used: an OAuth one signed in, or the owner's own token one (GitHub's counts as a sign-in of its own).
+export function connected(ctx: Ctx, name: string): boolean {
+  const s = load(ctx)[name];
+  return s !== undefined && ((Boolean(s.header) && name !== 'github') || signedIn(ctx, name));
 }
 
 export function flowOf(name: string): string {
@@ -191,31 +207,77 @@ export interface Server {
   url?: string;
   what: string;
   added: boolean;
+  token?: boolean; // the owner's own server, called with the token they gave (no sign-in)
 }
 
-// The catalogue first, then the owner's own servers.
+// The catalogue first, then the owner's own servers: OAuth ones and token ones (GitHub's has a row of its own).
 export function servers(ctx: Ctx): Record<string, Server> {
   const store = load(ctx);
   const out: Record<string, Server> = {};
   for (const [k, v] of Object.entries(CATALOG)) out[k] = { ...v, added: k in store };
   for (const [k, v] of Object.entries(store)) {
-    if ((v.shared || v.oauth) && !Object.hasOwn(out, k)) {
-      out[k] = { name: k, url: v.url, what: URL.canParse(v.url) ? new URL(v.url).host : '', added: true };
-    }
+    if (Object.hasOwn(out, k)) continue;
+    const what = URL.canParse(v.url) ? new URL(v.url).host : '';
+    if (v.shared || v.oauth) out[k] = { name: k, url: v.url, what, added: true };
+    else if (v.header && k !== 'github') out[k] = { name: k, url: v.url, what, added: true, token: true };
   }
   return out;
 }
 
-// '' when it was added (its sign-in starts), else what is wrong.
-export async function addCustom(ctx: Ctx, name: string, url: string): Promise<string> {
+// Networks only the agent's host and its neighbours reach (a LAN, a VPN, a tailnet): plain http is allowed there.
+const PRIVATE = new BlockList();
+for (const [net, bits] of [
+  ['10.0.0.0', 8],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+  ['100.64.0.0', 10],
+] as const) {
+  PRIVATE.addSubnet(net, bits, 'ipv4');
+}
+PRIVATE.addSubnet('fc00::', 7, 'ipv6');
+
+// https anywhere; plain http only to a private address (written as one, so no name can point it elsewhere).
+export function addressAllowed(url: string): boolean {
+  if (!URL.canParse(url) || /\s/.test(url)) return false;
+  const u = new URL(url);
+  if (u.protocol === 'https:') return u.hostname !== '';
+  if (u.protocol !== 'http:') return false;
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const family = isIP(host);
+  return family !== 0 && PRIVATE.check(host, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+// The token as pasted: its Bearer prefix is optional; it must fit in a header.
+function tokenOf(raw: string): string {
+  return raw.replace(/^bearer\s+/i, '').trim();
+}
+
+// '' when it was added (an OAuth one's sign-in starts; a token one answered with it), else what is wrong.
+export async function addCustom(ctx: Ctx, name: string, url: string, rawToken = ''): Promise<string> {
   if (!NAME.test(name) || RESERVED.has(name) || Object.hasOwn(CATALOG, name)) {
     return 'Name: 2-31 lowercase letters, digits or dashes, starting with a letter (not playwright, github, code, docket or channels).';
   }
-  if (!/^https:\/\/\S+$/.test(url)) return 'The address must start with https://';
-  const added = await addShared(ctx, name, url);
-  if (!added.ok) return `Could not add ${name}: ${added.out.slice(0, 200)}`;
-  await startLogin(ctx, name);
-  return '';
+  if (!addressAllowed(url)) {
+    return 'The address must start with https://, or http:// with a private address (10.x, 172.16-31.x, 192.168.x, 100.64-127.x).';
+  }
+  const token = tokenOf(rawToken);
+  if (!token) {
+    const added = await addShared(ctx, name, url);
+    if (!added.ok) return `Could not add ${name}: ${added.out.slice(0, 200)}`;
+    await startLogin(ctx, name);
+    return '';
+  }
+  if (!/^[!-~]{1,4096}$/.test(token)) return 'The token is one line of letters, digits and symbols, with no spaces.';
+  const header = `Bearer ${token}`;
+  const answer = await reach(ctx, url, header);
+  if (answer === 'refused') return 'The server turned the token down: copy it again from your computer.';
+  if (answer === 'offline') {
+    return 'Nothing answers at that address: check that the server and the way you reach it are running, and the address ends in /mcp.';
+  }
+  const added = await registerToken(ctx, name, url, header, '');
+  if (added.ok) return '';
+  await unregister(ctx, name);
+  return `Could not add ${name}: ${added.out.replaceAll(token, '…').slice(0, 200)}`;
 }
 
 // Connectors from before the shared sign-in become shared ones, and shared ones made with another mcp-remote (npm's,

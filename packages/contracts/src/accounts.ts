@@ -43,6 +43,8 @@ export const Connector = z.object({
   custom: z.boolean(),
   ready: z.boolean(),
   flow: LoginState.optional(), // while it is added
+  token: z.boolean().optional(), // called with a token the owner gave, so no sign-in
+  offline: z.boolean().optional(), // a token one whose address answers nothing (the computer is off, the tunnel stopped)
 });
 
 const Window = z.object({ label: z.string(), used: z.number(), resetsAt: z.number().nullable() });

@@ -63,7 +63,7 @@ export { SaveBar } from './SaveBar';
 export { Screen, StatusPart, type BarConfig } from './Screen';
 export { check, choose, link, page, press } from './targets';
 export { AskProvider, useAsk, type Question } from './ask';
-export { Console, OutputSheet } from './Console';
+export { Console, CopyBlock, OutputSheet } from './Console';
 export { BarButton } from './chrome';
 export { RowMenu, type RowAction } from './RowMenu';
 export { PageSheet } from './PageSheet';

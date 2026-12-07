@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
-import { Button } from 'liquid-glass-ui-sdk';
+import { Button, Footnote, GroupHeader } from 'liquid-glass-ui-sdk';
 import { colors, font, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { PageSheet } from './PageSheet';
 
 // Program output as the program wrote it: logs, a job's output, a config file. Mono, wrapped, newest at the bottom.
@@ -26,7 +26,53 @@ const styles = stylex.create({
   block: { display: 'grid', gap: space.md, minWidth: 0 },
   meta: { color: colors.muted, fontFamily: font.sans, fontSize: type.footnote },
   actions: { display: 'flex', gap: space.md, justifyContent: 'flex-end' },
+  // one command a line, as typed: a long one scrolls sideways rather than breaking inside a flag
+  command: { maxHeight: 'none', overflowX: 'auto', overflowY: 'hidden', whiteSpace: 'pre', overflowWrap: 'normal' },
+  copyHead: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr) auto',
+    alignItems: 'end',
+    gap: space.md,
+  },
 });
+
+/** Commands to paste into a terminal, under a caption with Copy (what `onCopy` gets is the text exactly as shown) and
+ * an optional footnote, laid out like a Group. */
+export function CopyBlock({
+  header,
+  footer,
+  text,
+  onCopy,
+}: {
+  header: string;
+  footer?: ReactNode;
+  text: string;
+  onCopy: (text: string) => void;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} {...stylex.props(styles.block)}>
+      <div {...stylex.props(styles.copyHead)}>
+        <GroupHeader id={id}>{header}</GroupHeader>
+        <Button
+          variant="gray"
+          size="sm"
+          aria-label={`Copy: ${header}`}
+          onClick={() => {
+            onCopy(text);
+          }}
+        >
+          Copy
+        </Button>
+      </div>
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region must take the keyboard */}
+      <pre tabIndex={0} aria-label={header} {...stylex.props(styles.pre, styles.command)}>
+        {text}
+      </pre>
+      {footer && <Footnote>{footer}</Footnote>}
+    </section>
+  );
+}
 
 /** Output text, scrolled to its end whenever it changes. `quiet` while it's a placeholder ("Fetching…"). */
 export function Console({ children, quiet, label }: { children: string; quiet?: boolean; label: string }) {

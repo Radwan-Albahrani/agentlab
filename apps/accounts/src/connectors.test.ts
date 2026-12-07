@@ -2,13 +2,33 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import * as codeservice from './codeservice.ts';
 import * as connectors from './connectors.ts';
+import * as page from './page.ts';
+import { SignIns } from './signin.ts';
+import { summary as summaryOf } from './summary.ts';
 import { testCtx, type TestCtx } from './testing.ts';
 
 function home(): TestCtx {
   const ctx = testCtx();
   mkdirSync(dirname(ctx.paths.codexConfig), { recursive: true });
   return ctx;
+}
+
+// An MCP server answering with the status `answer` gives each Authorization header; the calls it got.
+function withServer(ctx: TestCtx, answer: (auth: string) => number) {
+  const calls: { url: string; auth: string }[] = [];
+  ctx.fetch = (input, init) => {
+    const auth = new Headers(init?.headers).get('Authorization') ?? '';
+    calls.push({ url: input instanceof Request ? input.url : input.toString(), auth });
+    return Promise.resolve(new Response('{}', { status: answer(auth) }));
+  };
+  const logged: string[] = [];
+  const keep = (...args: unknown[]) => {
+    logged.push(args.map(String).join(' '));
+  };
+  ctx.log = { info: keep, warn: keep, error: keep };
+  return Object.assign(ctx, { calls, logged });
 }
 
 function codex(ctx: TestCtx): Record<string, unknown> {
@@ -124,6 +144,158 @@ describe('connectors', () => {
     await connectors.migrate(ctx);
     expect(ctx.sh.ran).toContain('claude mcp logout sentry');
     expect(connectors.load(ctx)['sentry']).toMatchObject({ shared: true, command: ctx.paths.mcpRemote });
+  });
+
+  test.each([
+    ['https://mcp.example.com/mcp', true],
+    ['https://203.0.113.5/mcp', true],
+    ['http://192.168.1.20:8000/mcp', true],
+    ['http://10.1.2.3:8000/mcp', true],
+    ['http://172.20.0.9/mcp', true],
+    ['http://100.101.102.103:8000/mcp', true],
+    ['http://[fd7a:115c:a1e0::1]:8000/mcp', true],
+    ['http://mcp.example.com/mcp', false],
+    ['http://203.0.113.5/mcp', false],
+    ['http://127.0.0.1:8000/mcp', false],
+    ['http://localhost:8000/mcp', false],
+    ['http://169.254.169.254/latest', false],
+    ['http://172.32.0.1/mcp', false],
+    ['http://100.128.0.1/mcp', false],
+    ['http://[::1]:8000/mcp', false],
+    ['http://0.0.0.0:8000/mcp', false],
+    ['http://192.168.1.20.example.com/mcp', false],
+    ['ftp://192.168.1.20/mcp', false],
+    ['https://mcp.example.com/a b', false],
+  ])('the address %p is allowed: %p', (url, allowed) => {
+    expect(connectors.addressAllowed(url)).toBe(allowed);
+  });
+
+  test('plain http to a public address is refused before anything is called', async () => {
+    const ctx = withServer(home(), () => 200);
+    expect(await connectors.addCustom(ctx, 'laptop', 'http://mcp.example.com/mcp', 's3cret')).toContain('private');
+    expect(ctx.calls).toEqual([]);
+    expect(connectors.load(ctx)).toEqual({});
+  });
+
+  test('a token connector is checked with its token, registered for Claude, Codex and code mode, and listed', async () => {
+    const ctx = withServer(home(), (auth) => (auth === 'Bearer s3cret-token' ? 200 : 401));
+    const url = 'https://laptop.example.com/mcp';
+    expect(await connectors.addCustom(ctx, 'laptop', url, 's3cret-token')).toBe('');
+    expect(ctx.calls).toEqual([{ url, auth: 'Bearer s3cret-token' }]);
+    expect(connectors.load(ctx)['laptop']).toEqual({ url, header: 'Bearer s3cret-token', who: '' });
+    expect(servers(ctx)['laptop']?.['http_headers']).toEqual({ Authorization: 'Bearer s3cret-token' });
+    expect(ctx.sh.ran.some((c) => c.startsWith('claude mcp add-json laptop') && c.includes('"type":"http"'))).toBe(
+      true,
+    );
+    expect(ctx.sessions.calls).toEqual([]); // no sign-in
+    expect(codeservice.specs(ctx)['laptop']?.env).toEqual({ CODE_MODE_AUTH: 'Bearer s3cret-token' });
+    expect(connectors.servers(ctx)['laptop']).toEqual({
+      name: 'laptop',
+      url,
+      what: 'laptop.example.com',
+      added: true,
+      token: true,
+    });
+    expect(connectors.connected(ctx, 'laptop')).toBe(true);
+  });
+
+  test('a pasted Bearer prefix is dropped, and a private http address takes a token too', async () => {
+    const ctx = withServer(home(), (auth) => (auth === 'Bearer abc' ? 200 : 401));
+    expect(await connectors.addCustom(ctx, 'desk', 'http://192.168.1.20:8000/mcp', 'Bearer abc')).toBe('');
+    expect(connectors.load(ctx)['desk']?.header).toBe('Bearer abc');
+  });
+
+  test('a refused token or a silent address adds nothing', async () => {
+    const refused = withServer(home(), () => 401);
+    expect(await connectors.addCustom(refused, 'laptop', 'https://laptop.example.com/mcp', 'nope')).toContain(
+      'turned the token down',
+    );
+    expect(connectors.load(refused)).toEqual({});
+    const silent = home();
+    expect(await connectors.addCustom(silent, 'laptop', 'https://laptop.example.com/mcp', 'tok')).toContain(
+      'Nothing answers',
+    );
+    expect(connectors.load(silent)).toEqual({});
+    expect(await connectors.addCustom(silent, 'laptop', 'https://laptop.example.com/mcp', 'two words')).toContain(
+      'no spaces',
+    );
+  });
+
+  test("a failed registration never echoes the token, and doesn't keep it", async () => {
+    const ctx = withServer(home(), () => 200);
+    ctx.sh.replies.set('claude mcp add-json', { code: 1, out: 'bad config {"Authorization":"Bearer s3cret-token"}' });
+    const said = await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
+    expect(said).toStartWith('Could not add laptop');
+    expect(said).not.toContain('s3cret-token');
+    expect(connectors.load(ctx)).toEqual({});
+  });
+
+  test.each([
+    [200, 'ok'],
+    [401, 'refused'],
+    [403, 'refused'],
+    [404, 'offline'],
+    [502, 'offline'],
+  ] as const)('a server answering %p is %p', async (status, said) => {
+    expect(
+      await connectors.reach(
+        withServer(home(), () => status),
+        'https://x.example.com/mcp',
+        'Bearer t',
+      ),
+    ).toBe(said);
+  });
+
+  test('an address nothing listens on is offline', async () => {
+    expect(await connectors.reach(home(), 'https://x.example.com/mcp', 'Bearer t')).toBe('offline');
+  });
+
+  test('the page shows a token connector ready, or offline, and never its token', async () => {
+    let status = 200;
+    const ctx = withServer(home(), () => status);
+    await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
+    const shown = async () => {
+      const p = await page.page(ctx, new SignIns(ctx));
+      expect(JSON.stringify(p)).not.toContain('s3cret-token');
+      return p.connectors.find((c) => c.key === 'laptop');
+    };
+    expect(await shown()).toEqual({
+      key: 'laptop',
+      name: 'laptop',
+      what: 'laptop.example.com',
+      added: true,
+      custom: true,
+      ready: true,
+      token: true,
+      offline: false,
+    });
+    status = 502;
+    expect(await shown()).toMatchObject({ ready: false, offline: true });
+    status = 401;
+    expect(await shown()).toMatchObject({ ready: false, offline: false });
+    const summary = await summaryOf(ctx, new SignIns(ctx));
+    expect(summary.connectors['laptop']).toEqual({ name: 'laptop', added: true, signedIn: true });
+    expect(JSON.stringify(summary)).not.toContain('s3cret-token');
+    expect(ctx.logged.join('\n')).not.toContain('s3cret-token');
+  });
+
+  test('Disconnect drops the connector and its token everywhere', async () => {
+    const ctx = withServer(home(), () => 200);
+    await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
+    expect(await page.act(ctx, new SignIns(ctx), { action: 'mcp-remove', p: 'laptop' })).toBe('');
+    expect(connectors.load(ctx)).toEqual({});
+    expect(readFileSync(ctx.paths.mcpStore, 'utf8')).not.toContain('s3cret-token');
+    expect(readFileSync(ctx.paths.codexConfig, 'utf8')).not.toContain('s3cret-token');
+    expect(ctx.sh.ran).toContain('claude mcp remove laptop -s user');
+    expect(connectors.servers(ctx)['laptop']).toBeUndefined();
+    expect(codeservice.specs(ctx)['laptop']).toBeUndefined();
+  });
+
+  test("GitHub's token connector keeps its own row", async () => {
+    const ctx = home();
+    await connectors.registerToken(ctx, 'github', connectors.GITHUB_MCP, 'Bearer t0k', '@me');
+    expect(connectors.servers(ctx)['github']).toBeUndefined();
+    expect(connectors.connected(ctx, 'github')).toBe(false);
   });
 
   test('the store keeps the tokens private and the JSON the Python app wrote', () => {
