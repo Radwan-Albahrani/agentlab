@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { useRestart } from '../api/actions';
-import { useAgent, useDevices, useNowBoard, useWatches } from '../api/queries';
+import { useAgent, useDevices, useJobs, useNowBoard, useWatches } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import type { AgentCard, AgentPage, RunningChat } from '../api/types';
 import { AGENT_STATES, agentState, chatSince, chatTitle, ONLINE, stateLink } from '../lib/agentState';
 import { useNow } from '../lib/useNow';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
-import { capitalize, gb, gbFromMB, pct, plural } from '../lib/format';
+import { groupOf } from '../lib/jobs';
+import { capitalize, gb, gbFromMB, named, pct, plural } from '../lib/format';
 import { agentName, HOST_AGENT_WHERE } from '../lib/hostAgent';
 import { watchesLine, watchesWaiting } from '../lib/watch';
 import { useCanSee } from '../api/useCanSee';
@@ -396,7 +397,7 @@ function Companions({ name, d }: { name: string; d: AgentPage }) {
             key={c.name}
             icon={<AppTile app={c.app ?? c.apps[0]?.id ?? ''} />}
             title={c.display}
-            detail={[apps.join(', '), `${c.working} working`].filter(Boolean).join(' · ')}
+            detail={[apps.join(', '), c.working > 0 && `${plural(c.working, 'task')} working`].filter(Boolean).join(' · ')}
             trailing={
               <>
                 {c.waiting > 0 && <Count n={c.waiting} label={`${c.waiting} need you`} />}
@@ -427,6 +428,10 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
   const a = d.agent;
   const r = a.resources;
   const connectors = a.connectors?.filter((c) => c.signedIn).length ?? 0;
+  // the jobs running for this agent, by name (its owner's jobs only: `owned`)
+  const jobs = useJobs(d.mine && canSee('/jobs')).data?.jobs;
+  const going = (jobs ?? []).filter((j) => j.agent === name && j.owned && groupOf(j) === 'running');
+  const runningJobs = going.length ? `${plural(going.length, 'job')} running: ${named(going.map((j) => j.title))}` : '';
   const all = d.containers?.flatMap((s) => s.containers) ?? [];
   const down = all.filter((c) => !c.healthy).length;
   return (
@@ -469,7 +474,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
           icon={<GlyphTile icon="bolt" />}
           title="Jobs"
           // the host agent runs no reviews or Docket steps: its jobs are its chats' usage-limit restarts
-          detail={a.host ? 'Its chats’ restarts' : 'Reviews, Docket steps and restarts'}
+          detail={runningJobs || (a.host ? 'Its chats’ restarts' : 'Reviews, Docket steps and restarts')}
           chevron
           render={page(`/jobs?where=${encodeURIComponent(`agent:${name}`)}`)}
         />

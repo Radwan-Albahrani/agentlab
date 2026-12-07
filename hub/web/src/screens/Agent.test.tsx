@@ -240,6 +240,26 @@ describe('running chats', () => {
     expect(screen.getByRole('link', { name: /Working7 chats/ }).getAttribute('href')).toBe('/agents/host#running');
   });
 
+  it('Agents names the work in your own agent’s row, and keeps counts for the rest', async () => {
+    const mixed = board([chat(1), chat(2), chat(3)]);
+    mixed.agents.push({ ...mixed.agents[0], name: 'sara', chats: [], running: 2 } as never);
+    show('/agents', { '/api/now': mixed });
+    const host = await screen.findByRole('region', { name: 'Host agent' });
+    expect(within(host).getByText('3 chats · Chat number 1')).toBeTruthy();
+    await expect(screen.findByText('2 chats working')).resolves.toBeTruthy(); // no names, never someone else's chats
+    expect(screen.queryByText(/Chat number 2/)).toBeNull();
+  });
+
+  it('the Jobs row names the running jobs of its owner', async () => {
+    const job = { agent: 'host', owned: true, state: 'active', title: 'Review app#11', queue: 'q', id: 'j1' };
+    show('/agents/host', {
+      '/api/now': board([]),
+      '/api/jobs': { sources: [], jobs: [job, { ...job, id: 'j2', title: 'Restart chat' }], queues: [], schedules: [] },
+      '/api/nav': { ...nav, system: [{ key: 'jobs', path: '/jobs', label: 'Jobs' }] },
+    });
+    await expect(screen.findByText('2 jobs running: Review app#11 +1')).resolves.toBeTruthy();
+  });
+
   it('the full list has every chat', async () => {
     show('/agents/host#running', { '/api/now': board([1, 2, 3, 4, 5, 6, 7].map((n) => chat(n))) });
     await screen.findByRole('button', { name: /Chat number 7/ });

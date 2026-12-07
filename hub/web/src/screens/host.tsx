@@ -1,6 +1,6 @@
 import { useOpenT3 } from '../api/t3';
 import type { AgentCard, NowAgent } from '../api/types';
-import { AGENT_STATES, agentState, ONLINE, pageOf } from '../lib/agentState';
+import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '../lib/agentState';
 import { HOST_AGENT, HOST_AGENT_LINE } from '../lib/hostAgent';
 import { HostCard, Status } from '../ds';
 
@@ -14,7 +14,7 @@ export function HostAgentCard({ a, now }: { a: AgentCard; now?: NowAgent }) {
   return (
     <HostCard
       title={HOST_AGENT}
-      detail={HOST_AGENT_LINE}
+      detail={(shown && now ? chatsLine(now) : '') || HOST_AGENT_LINE}
       status={
         shown ? (
           <Status tone={shown.tone} live={work?.state === 'working'}>

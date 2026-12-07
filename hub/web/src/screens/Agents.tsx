@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { useAgents, useNowBoard } from '../api/queries';
 import type { AgentCard, NowAgent } from '../api/types';
-import { AGENT_STATES, agentState, ONLINE, pageOf } from '../lib/agentState';
+import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '../lib/agentState';
 import { gbFromMB, plural } from '../lib/format';
 import { peopleOnline } from '../lib/hostAgent';
 import { useCanSee } from '../api/useCanSee';
@@ -16,7 +16,8 @@ function AgentRow({ a, now }: { a: AgentCard; now?: NowAgent }) {
     <Row
       icon={<AgentMark name={a.name} />}
       title={a.name}
-      detail={work?.step ?? online.label}
+      // your own agent's row names its chats; anyone else's says how many
+      detail={(work && work.state !== 'done' && now ? chatsLine(now) : '') || (work?.step ?? online.label)}
       trailing={
         shown ? (
           <Status tone={shown.tone} live={work?.state === 'working'}>

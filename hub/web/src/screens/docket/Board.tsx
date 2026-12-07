@@ -69,6 +69,7 @@ import {
   SelectionBar,
   SkeletonRows,
   Status,
+  ToggleChip,
   StatusPart,
   press,
   say,
@@ -800,9 +801,10 @@ function BoardView({
           <span>{kindLine(d)}</span>
           {d.issues.length > 0 && <StatusPart>{`${openCount} open · ${started} in progress`}</StatusPart>}
           {running.size > 0 && (
-            <Status tone="info" live>
-              {plural(running.size, 'agent running', 'agents running')}
-            </Status>
+            // a tap narrows the board to exactly those issues, by name
+            <ToggleChip icon="bolt" on={runningOnly} onChange={setRunningOnly}>
+              {plural(running.size, 'issue running', 'issues running')}
+            </ToggleChip>
           )}
           {needs > 0 && (
             <Status tone="warn" toned>
