@@ -976,6 +976,7 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
     const task = state.tasks[(job.data as { task?: string }).task ?? ''];
     let why = '';
     if (task?.thread) {
+      task.owner_stop = Date.now() / 1000; // the interrupt this causes is no restart's cut
       const res = await t3.stop(task.thread);
       if (!res.ok) why = `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
       else if (!(await t3.settles(task.thread))) why = `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;

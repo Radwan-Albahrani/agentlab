@@ -50,6 +50,13 @@ export class MemoryBackground implements Background {
     return Promise.resolve();
   }
 
+  unreachable = false; // the companion does not take a stop within the tap's wait
+
+  stop(companion: string, task: string): Promise<boolean> {
+    this.asks.push([companion, { type: 'stop', task }]);
+    return Promise.resolve(!this.unreachable);
+  }
+
   hold(companion: string, decision: string): Promise<void> {
     this.held.set(`${companion}|${decision}`, companion);
     return Promise.resolve();

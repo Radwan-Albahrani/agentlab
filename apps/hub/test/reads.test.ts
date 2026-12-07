@@ -134,6 +134,9 @@ describe('what the hub derives', () => {
     expect(await refusal(act('window', 'stop', { task: 'over' }))).toContain('not running');
     expect(await act('window', 'stop', { task: 'busy' })).toContain('Stopping it');
     expect(t.background.asks).toEqual([['window', { type: 'stop', task: 'busy' }]]);
+    t.background.unreachable = true; // the companion is restarting: the tap says so, and the stop stays queued to retry
+    expect(await act('window', 'stop', { task: 'busy' })).toContain('keeps trying');
+    expect(t.background.asks.at(-1)).toEqual(['window', { type: 'stop', task: 'busy' }]);
   });
 
   test('a long thread shows its newest lines, oldest first', () => {

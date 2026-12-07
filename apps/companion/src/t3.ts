@@ -1,6 +1,6 @@
 // The agent's T3: actions through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt), progress read
 // from its database (read-only, @agentlab/t3db).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { CallError, client, type Client } from '@agentlab/contracts';
 import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/contracts/bridge';
 import {
@@ -73,6 +73,17 @@ export function errorText(res: Reply): string {
 
 export function dbPath(): string {
   return `${T3_DIR}/statev2.sqlite`;
+}
+
+// When the running T3 server started, from its runtime file (epoch s, 0 when it says none).
+export function serverStarted(): number {
+  try {
+    const runtime: unknown = JSON.parse(readFileSync(`${T3_DIR}/server-runtime.json`, 'utf8'));
+    const at = typeof runtime === 'object' && runtime ? (runtime as Record<string, unknown>)['startedAt'] : null;
+    return epoch(at);
+  } catch {
+    return 0;
+  }
 }
 
 function read<R>(fn: (db: T3) => R): R {

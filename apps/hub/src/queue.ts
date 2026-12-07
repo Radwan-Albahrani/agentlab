@@ -27,6 +27,9 @@ import { HubAsk, type AskBox } from './upstream/asks.ts';
 
 export const PUSH = 'push';
 export const ASKS = 'asks';
+// a stop that waits an hour is no stop: a companion restarts in a minute or two, so it is tried every 5 s for 4 min
+const STOP_TRIES = { attempts: 48, backoff: { type: 'fixed', delay: 5000 } };
+const STOP_WAIT_MS = 4000; // how long the owner's tap waits to hear the companion took the stop
 export const HOLD_MS = 6000; // an approval waits this long in the hub before it reaches the companion
 
 // a notification an hour late is noise: a few tries, then failed with its reason
@@ -99,6 +102,9 @@ export interface Background {
   webPush(data: WebPushData): Promise<void>;
   bark(p: Ping): Promise<void>;
   ask(companion: string, ask: HubAsk): Promise<void>;
+  // a stop of a task, tried again every few seconds while the companion can't take it; false when it had not taken it
+  // after a few seconds (it is restarting)
+  stop(companion: string, task: string): Promise<boolean>;
   // an approval held HOLD_MS before it goes; a newer answer to the same decision replaces it
   hold(companion: string, decision: string): Promise<void>;
   // takes back a held approval; false when there was none (or it has gone to the companion)
@@ -166,6 +172,17 @@ export class Queues implements Background {
 
   async ask(companion: string, ask: HubAsk): Promise<void> {
     await add(this.asks, askJob, { companion, ask });
+  }
+
+  async stop(companion: string, task: string): Promise<boolean> {
+    const ask: HubAsk = { type: 'stop', task };
+    const job = await add(this.asks, askJob, { companion, ask }, STOP_TRIES);
+    const end = Date.now() + STOP_WAIT_MS;
+    do {
+      if (job && (await job.getState()) === 'completed') return true;
+      await Bun.sleep(200);
+    } while (Date.now() < end);
+    return false;
   }
 
   async hold(companion: string, decision: string): Promise<void> {

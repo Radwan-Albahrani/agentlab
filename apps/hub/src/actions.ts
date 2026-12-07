@@ -139,7 +139,9 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       const found = db.task(str(b['task']));
       if (!found) throw new Refusal('That task is not there any more.');
       if (!['working', 'paused', 'waiting'].includes(found[0].status)) throw new Refusal('That task is not running.');
-      await ask({ type: 'stop', task: found[0].id });
+      if (!(await h.background.stop(name, found[0].id))) {
+        return `${nice} isn't answering right now, maybe restarting. The hub keeps trying and stops it as soon as ${nice} is back.`;
+      }
       return `Stopping it. ${nice} says so here once T3 shows it stopped.`;
     }
     case 'pulls':
