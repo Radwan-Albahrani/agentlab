@@ -4,17 +4,24 @@ import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
 import { HALT_CHECK_MS, STALL_S } from '@agentlab/docket';
-import { add, handle, queueOf, ReleasedError, workerOf } from '@agentlab/queue';
+import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/queue';
+import type { z } from 'zod';
 import { askRung } from '@agentlab/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
 import { claudeDefault } from './t3.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import type { RunsDb } from './db/index.ts';
+import { runs, type RunsDb } from './db/index.ts';
 import { realChats, type Chats } from './docket/chats.ts';
 import { Grants } from './docket/grants.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import * as mentions from './docket/mentions.ts';
+import { drain, pendingRuns } from './docket/core/effects.ts';
+import { NotWaiting } from './docket/core/errors.ts';
+import * as owner from './docket/core/owner.ts';
+import { tick } from './docket/core/reconcile.ts';
+import { run as runDocket } from './docket/core/services.ts';
+import { loadWith } from './docket/core/store.ts';
 import * as pipeline from './docket/pipeline.ts';
 import { realWorkspace, type Workspace } from './docket/repos.ts';
 import { due, enqueue, runIndex } from './codeindex-job.ts';
@@ -24,7 +31,9 @@ import {
   codeIndex,
   codeIndexNightly,
   DOCKET,
+  docketEffects,
   docketReport,
+  docketTick,
   mentionRun,
   pipelineStall,
   pipelineStep,
@@ -88,7 +97,9 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const workspace = workspaceOf(ctx);
   const link = new DocketLink(ctx, async (client) => {
     await tellCompanions(ctx, client, workspace);
-    await pipeline.reportResumables(pipe); // runs that ended before Docket knew what they can go back to
+    for (const p of pendingRuns(pipe)) if (p.lane === 'link') await pipe.drain(p.runId, 'link'); // reports held while it was down
+    // runs that ended before Docket knew what they can go back to
+    await runDocket(pipe, 'resumables', {}, owner.reportResumables()).catch(() => undefined);
   });
   let poolSeen: [number, number | undefined] | undefined; // when the pool was last read, and when it frees Claude
   const poolFreeAt = async () => {
@@ -102,13 +113,13 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     const held = [await resumer.pausedUntil(agentQueue, ctx.now()), await poolFreeAt()].filter((t) => t !== undefined);
     return held.length ? Math.min(...held) : undefined;
   };
-  let reports = 0;
-  const report: pipeline.PipelineDeps['report'] = async (runId, stage, r) => {
-    reports += 1;
-    const data = { kind: 'stage' as const, runId, stage, at: ctx.now(), ...r };
-    await add(docketQueue, docketReport, data, { jobId: `report-${safe(runId)}-${Date.now()}-${reports}` });
-  };
+  let reports = 0; // a mention's reports, for their job ids
   const stopping = new AbortController();
+  // its Docket card, for people reading a run's jobs
+  const cardOf = (runId: string) => {
+    const issue = loadWith(pipe, runId)?.dispatch.issue;
+    return { card: issue?.identifier ?? '', cardUrl: issue?.url ?? '' };
+  };
   const pipe: pipeline.PipelineDeps = {
     ctx,
     db,
@@ -117,26 +128,12 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       const r = await ctx.sh.exec(['gh', ...args], { cwd: ctx.env.workspace, timeoutMs: 120_000 });
       return { code: r.code, out: (r.stdout || r.stderr).trim() };
     },
-    enqueue: async (jobId, data, delayMs = 0) => {
-      await add(docketQueue, pipelineStep, data, { jobId: safe(jobId), delay: delayMs });
-    },
-    arm: async (jobId, data, delayMs) => {
-      await add(docketQueue, pipelineStall, data, { jobId: safe(jobId), delay: delayMs });
-    },
-    wake: async (runId) => {
-      let found = false;
-      for (const job of await docketQueue.getJobs(['waiting', 'prioritized', 'delayed', 'active'])) {
-        if (job.name !== pipelineStep.name || (job.data as { runId?: string }).runId !== runId) continue;
-        found = true;
-        if (await job.isDelayed()) await job.promote();
-      }
-      return found;
-    },
-    line: async () => {
-      const counts = await docketQueue.getJobCounts('active', 'waiting');
-      return (counts['active'] ?? 0) >= STEP_SLOTS ? Math.max(0, (counts['waiting'] ?? 0) - 1) : undefined;
-    },
-    report,
+    kick: (runId, delayMs = 0) =>
+      schedule(docketQueue, docketTick, `tick-${safe(runId)}`, { runId, ...cardOf(runId) }, delayMs),
+    drain: (runId, lane, delayMs = 0) =>
+      schedule(docketQueue, docketEffects, `fx-${safe(runId)}-${lane}`, { runId, lane, ...cardOf(runId) }, delayMs),
+    link: () => link.client,
+    role: (handle) => roleOf(ctx, handle),
     hasBot: () => companions.hasBot(ctx),
     pausedUntil,
     workspace,
@@ -147,13 +144,9 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
     claude: () => claudeDefault(ctx),
     pollMs: 5000,
-    sendWaitsMs: pipeline.SEND_WAITS_MS,
-    holdRetryMs: pipeline.HOLD_RETRY_MS,
-    heldLookMs: pipeline.HELD_LOOK_MS,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
     stallS: STALL_S,
-    stopped: stopping.signal,
   };
   const ment: mentions.MentionDeps = {
     ctx,
@@ -176,7 +169,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     },
     pollMs: 5000,
     checkMs: HALT_CHECK_MS,
-    retryMs: pipeline.HALT_RETRY_MS,
+    retryMs: pipeline.HALT_RETRY_S * 1000,
     stopped: stopping.signal,
   };
   const watch: watchEngine.WatchDeps = {
@@ -222,9 +215,11 @@ export function safe(id: string): string {
 
 export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
   const refused = (error: unknown): never => {
-    if (error instanceof pipeline.StepError) throw refuse(409, error.message);
+    if (error instanceof NotWaiting) throw refuse(409, error.why);
     throw error;
   };
+  const d = a.pipeline;
+  const fields = (runId: string) => ({ run: { id: runId } });
   return {
     hello: () => Promise.resolve({ agent: a.ctx.env.agentId }),
     runMention: async (input) => {
@@ -235,18 +230,20 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
       return { ok: true as const };
     },
     startRun: async (input) => {
-      await pipeline.startRun(a.pipeline, input).catch(refused);
+      await runDocket(d, 'start', fields(input.runId), owner.startRun(input));
       return { ok: true as const };
     },
     decide: async (input) => {
-      await pipeline.decide(a.pipeline, input).catch(refused);
+      await runDocket(d, 'decide', fields(input.runId), owner.decide(input)).catch(refused);
       return { ok: true as const };
     },
     stopRun: async (input) => {
-      await pipeline.stopRun(a.pipeline, input.runId, input.by);
+      await runDocket(d, 'stop', fields(input.runId), owner.stopRun(input.runId, input.by));
       return { ok: true as const };
     },
-    steer: async (input) => ({ taken: await pipeline.steer(a.pipeline, input.runId, input.text) }),
+    steer: async (input) => ({
+      taken: await runDocket(d, 'steer', fields(input.runId), owner.steer(input.runId, input.text)),
+    }),
   };
 }
 
@@ -259,6 +256,39 @@ export function stopChatOn(cancelled: AbortSignal, ctx: Ctx, chats: Chats, threa
         ctx.log.error(`a cancelled job's chat ${t} could not be stopped:`, error);
       });
   });
+}
+
+// A run's tick or effects job asked for again while it ran (kicked) runs once more at once; else at `at`, if anything.
+async function again(id: string | undefined, at: number | undefined, why: string): Promise<void> {
+  if (id && kicked.delete(id)) await delayUntil(Date.now(), why);
+  else if (at !== undefined) await delayUntil(at, why);
+}
+
+const kicked = new Set<string>();
+
+// One job per run (and lane) under its id: a kick brings a delayed one forward, marks a running one to run again, and
+// adds one that is not there (or is done).
+export async function schedule<S extends z.ZodType>(
+  queue: Queue,
+  def: JobDef<S>,
+  id: string,
+  data: z.input<S>,
+  delayMs: number,
+): Promise<void> {
+  const job = await queue.getJob(id);
+  const state = job ? await job.getState() : 'unknown';
+  if (job && state === 'active') {
+    if (delayMs === 0) kicked.add(id);
+    return;
+  }
+  if (job && state === 'delayed') {
+    if (delayMs === 0) await job.promote();
+    else if (job.delay + job.timestamp > Date.now() + delayMs) await job.changeDelay(delayMs);
+    return;
+  }
+  if (job && (state === 'waiting' || state === 'prioritized' || state === 'waiting-children')) return;
+  if (job) await job.remove().catch(() => undefined); // done or failed: a fresh one takes its id
+  await add(queue, def, data, { jobId: id, delay: delayMs });
 }
 
 export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
@@ -276,23 +306,23 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const docketWorker = workerOf(
     DOCKET,
     [
-      handle(pipelineStep, async (data, job, cancelled) => {
-        // cancelled by its owner: the step's chat stops and its run fails, saying who stopped it
-        stopChatOn(cancelled, ctx, a.pipeline.chats, () => (job.data as { thread?: string }).thread);
+      handle(docketTick, async (data, job, cancelled) => {
+        const d = a.pipeline;
+        // cancelled by its owner: the run stops, as its card's Stop does
         cancelled.addEventListener('abort', () => {
-          void pipeline.stepFailed(a.pipeline, data, `cancelled by ${String(cancelled.reason)}`).catch(() => undefined);
+          const by = String(cancelled.reason);
+          void runDocket(d, 'stop', { run: { id: data.runId } }, owner.stopRun(data.runId, by)).catch(() => undefined);
         });
-        try {
-          await pipeline.runStep(a.pipeline, rolesOf(ctx), data, pipeline.checkpointOf(job, data));
-        } catch (error) {
-          const letGo = error instanceof ReleasedError; // back in line, not a try
-          if (!cancelled.aborted && !letGo && job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
-            await pipeline.stepFailed(a.pipeline, data, pipeline.plainWhy(error));
-          }
-          throw error;
-        }
+        const next = await runDocket(d, 'tick', { run: { id: data.runId } }, tick(data.runId), cancelled);
+        await again(job.id, next === undefined ? undefined : Date.now() + next, 'the next look');
       }),
-      handle(pipelineStall, (data) => pipeline.stallJob(a.pipeline, data)),
+      handle(docketEffects, async (data, job, cancelled) => {
+        const fields = { run: { id: data.runId }, effect: { lane: data.lane } };
+        const due = await runDocket(a.pipeline, 'effects', fields, drain(data.runId, data.lane), cancelled);
+        await again(job.id, due, 'its next try');
+      }),
+      handle(pipelineStep, (data) => a.pipeline.kick(data.runId)),
+      handle(pipelineStall, (data) => a.pipeline.kick(data.runId)),
       handle(mentionRun, (data, job, cancelled) => {
         stopChatOn(cancelled, ctx, a.mentions.chats, () => (job.data as { thread?: string }).thread);
         // cancelled by its owner: its machine stops the chat in a job of its own, which sees T3 settle it
@@ -348,13 +378,19 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   return [agentWorker, docketWorker, indexWorker, ...watchWorkers(ctx, a.watch, connection)];
 }
 
-export function rolesOf(ctx: Ctx): pipeline.Roles {
-  return {
-    role: (handle) => {
-      const c = handle ? companions.find(ctx, handle) : undefined;
-      return c ? { name: c.name, role: c.role, prompt: c.prompt } : undefined;
-    },
-  };
+export function roleOf(ctx: Ctx, handle: string | undefined): ReturnType<pipeline.PipelineDeps['role']> {
+  const c = handle ? companions.find(ctx, handle) : undefined;
+  return c ? { name: c.name, role: c.role, prompt: c.prompt } : undefined;
+}
+
+// After a start: each Docket run that is not over ticks, and each lane with effects pending drains (an upgrade from
+// before the reconciler left none of its jobs; a crash may have lost a kick).
+export async function docketSweep(a: Agent): Promise<void> {
+  const d = a.pipeline;
+  const done = new Set(['stopped', 'merged']); // a failed run may still be halting its chats
+  const going = d.db.select({ runId: runs.runId, stage: runs.stage }).from(runs).all();
+  for (const r of going) if (!done.has(r.stage)) await d.kick(r.runId);
+  for (const p of pendingRuns(d)) await d.drain(p.runId, p.lane);
 }
 
 // Each minute: a repository cloned into the workspace or removed from it reaches the Docket service.

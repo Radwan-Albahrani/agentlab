@@ -435,7 +435,9 @@ describe('the bridge', () => {
       })
       .run();
     const listed = await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY });
-    expect(listed.json()).toEqual({ items: [{ id: 'run1-a1-r0-review', kind: 'review', repo: 'o/r', number: 4 }] });
+    expect(listed.json()).toEqual({
+      items: [{ id: 'run1-a1-r0-review', kind: 'review', repo: 'o/r', number: 4, state: 'open' }],
+    });
     const done = { id: 'run1-a1-r0-review', state: 'done', verdict: 'approve', summary: 'fine', url: 'u' };
     expect((await post('/api/handovers/done', done)).status).toBe(200);
     expect((await post('/api/handovers/done', { ...done, verdict: 'changes' })).status).toBe(200);
@@ -459,13 +461,32 @@ describe('the bridge', () => {
     expect(db.select().from(handovers).get()?.taken).toBe(taken?.taken ?? null);
     // a companion that lost its job for it finds it again
     expect((await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY })).json()).toEqual({
-      items: [{ id: 'h1', kind: 'review', repo: 'o/r', number: 4 }],
+      items: [{ id: 'h1', kind: 'review', repo: 'o/r', number: 4, state: 'taken' }],
     });
     expect((await post('/api/handovers/done', { id: 'h1', state: 'refused', problem: 'no App' })).status).toBe(200);
     expect(db.select().from(handovers).get()).toMatchObject({ state: 'refused', problem: 'no App' });
     // a refused one is never taken again
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
     expect(db.select().from(handovers).get()?.state).toBe('refused');
+  });
+
+  test('bug 6: a hand-over the run withdrew is listed as withdrawn to the companion that took it, for an hour', async () => {
+    const ctx = testCtx();
+    const { app, db, post } = await bridged(ctx);
+    db.insert(handovers)
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', created: 1 })
+      .run();
+    expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
+    const withdraw = (answered: number) =>
+      db.update(handovers).set({ state: 'withdrawn', problem: 'the run no longer wants it', answered }).run();
+    const listed = async (headers: Record<string, string>) =>
+      (await app.inject({ method: 'GET', url: '/api/handovers', headers })).json<{ items: { state: string }[] }>()
+        .items;
+    withdraw(ctx.now());
+    expect((await listed(KEY)).map((h) => h.state)).toEqual(['withdrawn']);
+    expect(await listed(SAGE)).toEqual([]); // not another companion's to stop
+    withdraw(ctx.now() - 3601);
+    expect(await listed(KEY)).toEqual([]); // stopped long ago, or never run
   });
 
   test('a hand-over one companion took is no other companion to see, take or answer', async () => {

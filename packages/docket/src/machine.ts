@@ -1,13 +1,19 @@
-// The card pipeline as a machine: which stage a run may go to from which, on what fact. Pure: the agent's jobs do the
-// side effects (chats, pull requests, merges) and send it what happened; a move it does not allow throws.
+// The card pipeline as a machine: which stage a run may go to from which, on what fact, and the effects each move owes
+// (its `owe` actions). Pure: the agent's reconciler feeds it what it observed (T3's chats, the hand-over files, GitHub)
+// and records the effects it owes in an outbox, in the same transaction as the new snapshot; a move it does not allow
+// throws.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
-import { canMove, CHAT_STAGES, HALT_CHECKS, HALT_TRIES, type Ask, type Halt, type Stage } from './model.ts';
+import { canMove, CHAT_STAGES, HALT_CHECKS, HALT_TRIES, type Ask, type Halt, type Hold, type Stage } from './model.ts';
 
 export interface PipelineSettings {
   plans: 'always' | 'risky' | 'never'; // when the owner OKs a plan
   merge: 'ask' | 'low_risk' | 'never'; // low_risk: an approved, green, low-risk PR merges alone
   rounds: number; // fix rounds before the run asks the owner
 }
+
+export const SEND_BACKS = 2; // a partial hand-over is sent back this often before the owner is asked
+export const REMINDERS = 1; // a chat that ended without its hand-over is reminded this often before the owner is asked
+export const CONTINUES = 5; // a turn T3's restarts cut (and T3 did not continue) is told to carry on this often
 
 export interface PipelineContext {
   settings: PipelineSettings;
@@ -16,25 +22,40 @@ export interface PipelineContext {
   blockedFrom: Stage | null;
   verdict: '' | 'approve' | 'changes';
   risky: boolean; // the plan touches something risky (or says high risk)
+  split: boolean; // the plan splits into parts: the OK makes the later parts sub-issues
   halts: number; // stops sent to T3 (or that T3 refused) since it stopped or failed
   checks: number; // reads of T3 since the last stop was sent
   haltWhy: string; // what the last halt step saw: T3's refusal, its chats' runs still going, or settled
+  sendBacks: number; // partial hand-overs sent back in this stage
+  reminders: number; // missing hand-overs reminded in this stage
+  continues: number; // restart-cut turns told to carry on in this stage
+  hold: Hold | ''; // why a chat stage is stuck ('' : it is not)
+}
+
+export type ResumeTo = 'plan' | 'work' | 'review';
+
+// Whether a plan needs its owner's OK before the work starts.
+export function needsOk(settings: PipelineSettings, risky: boolean): boolean {
+  return settings.plans === 'always' || (settings.plans === 'risky' && risky);
 }
 
 export type PipelineEvent =
-  | { type: 'begin' } // the planning chat started
-  | { type: 'planned'; risky: boolean }
-  | { type: 'plan_answer'; yes: boolean; change: boolean } // change: the owner asked for another plan
+  | { type: 'begin' } // the planning chat is owed
+  | { type: 'resumed'; to: ResumeTo } // a run resumed goes straight to where its last one got to
+  | { type: 'planned'; risky: boolean; split?: boolean }
+  | { type: 'plan_answer'; yes: boolean; change: boolean; text?: string } // change: the owner asked for another plan
   | { type: 'question' } // the chat asks the owner something only they can answer
-  | { type: 'answered' }
-  | { type: 'pr_opened' }
+  | { type: 'answered'; text?: string }
+  | { type: 'pr_opened' } // the work was handed over whole, with its PR
+  | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
   | { type: 'review_started' }
+  | { type: 'review_fallback' } // the companion refused, was late or was withdrawn: the agent's own review chat does it
   | { type: 'reviewed'; verdict: 'approve' | 'changes' }
   | { type: 'fixed' }
   | { type: 'merge_answer'; yes: boolean }
   | { type: 'auto_merge'; lowRisk: boolean } // merge setting low_risk: the agent checked CI, risk and files
   | { type: 'merged' } // by the run, or by someone on GitHub
-  | { type: 'merge_failed' } // no right to merge: the owner merges on GitHub, the run follows
+  | { type: 'merge_failed' } // no right to merge, or CI not green: the owner merges on GitHub, the run follows
   | { type: 'stop' }
   | { type: 'fail' }
   // a stopped or failed run's chats, each a fact the agent read from T3 or got from its stop call (why: what it saw)
@@ -43,34 +64,94 @@ export type PipelineEvent =
   | { type: 'chats_settled'; why: string } // T3's database shows none of its chats' runs going
   | { type: 'still_running'; why: string } // T3's database still shows one going
   | { type: 'requeue' }
-  | { type: 'stalled' } // the chat showed no activity for STALL_S (the stall job read it from T3)
-  | { type: 'nudged' }; // the owner's Nudge reached the chat
+  | { type: 'stalled'; why: Hold } // the run's chat needs its owner (see Hold)
+  | { type: 'cut' } // T3's restart cut the chat's turn and T3 did not continue it within its grace
+  | { type: 'released' } // the chat runs again without the run sending anything (its owner wrote in it)
+  | { type: 'nudged' }; // the owner's Nudge
 
+// What a move owes, done by the agent's effect outbox; each is idempotent under the key the agent gives it.
+export type Effect =
+  | { effect: 'startPlan' } // the plan-and-work chat, in its worktree
+  | { effect: 'goAhead' } // the work prompt into the plan's chat
+  | { effect: 'planChange'; text: string }
+  | { effect: 'answer'; text: string } // the owner's answer into the chat that asked
+  | { effect: 'split' } // the later parts of a split plan become sub-issues on Docket
+  | { effect: 'prReady' } // the draft PR out of draft
+  | { effect: 'startReview' } // to the companion, or the agent's own review chat (again after a fix)
+  | { effect: 'findings' } // the review's findings into the work chat
+  | { effect: 'sendBack'; missing: string[] } // the plan steps a hand-over left out
+  | { effect: 'remind' } // the hand-over a chat ended without
+  | { effect: 'carryOn' } // a turn T3's restart cut and T3 did not continue
+  | { effect: 'nudge' } // the owner's Nudge: a "continue", or the held effect again
+  | { effect: 'haltChats' } // T3's stop for the run's chats that run
+  | { effect: 'withdrawReview' } // the companion's review hand-over, if one is open
+  | { effect: 'merge' };
+export type EffectName = Effect['effect'];
+
+type Owed = (a: { context: PipelineContext; event: PipelineEvent }) => Effect | null;
+const owe = (effect: Effect | Owed) => ({ type: 'owe' as const, params: effect });
+// the go-ahead, and the split of a plan that has parts
+const GO_AHEAD = [owe({ effect: 'goAhead' }), owe(({ context }) => (context.split ? { effect: 'split' } : null))];
+const ANSWER = owe(({ event }) => ({ effect: 'answer', text: event.type === 'answered' ? (event.text ?? '') : '' }));
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
+const QUESTION = (from: Stage) => ({ target: 'blocked', actions: { type: 'blockFrom', params: { from } } }) as const;
 
-// A chat stage's own states: active while its chat shows activity, stuck once it showed none for STALL_S, until the
-// owner nudges it (or stops the run). A fact the chat hands over meanwhile moves the run on as ever.
-const WATCHED = {
-  initial: 'active',
-  states: {
-    active: { on: { stalled: { target: 'stuck' } } },
-    stuck: { on: { nudged: { target: 'active' } } },
-  },
-} as const;
+// A chat stage's own states: active while its chat works, stuck while the chat needs its owner (hold says why) until
+// they nudge it, or the chat runs again by itself (released). A fact the chat hands over moves the run on as ever.
+// While active: a hand-over that is not whole is sent back (or reminded), then the owner is asked; a turn T3's
+// restart cut is told to carry on, CONTINUES times at most.
+function watched(stage: Stage) {
+  return {
+    initial: 'active',
+    entry: 'freshTries',
+    states: {
+      active: {
+        on: {
+          stalled: { target: 'stuck', actions: 'rememberHold' },
+          handed: [
+            {
+              guard: 'sendBackLeft',
+              actions: [
+                'countSendBack',
+                owe(({ event }) => ({
+                  effect: 'sendBack',
+                  missing: event.type === 'handed' ? (event.missing ?? []) : [],
+                })),
+              ],
+            },
+            { guard: 'reminderLeft', actions: ['countReminder', owe({ effect: 'remind' })] },
+            { target: `#pipeline.blocked`, actions: { type: 'blockFrom', params: { from: stage } } },
+          ],
+          cut: [
+            { guard: 'continueLeft', actions: ['countContinue', owe({ effect: 'carryOn' })] },
+            { target: 'stuck', actions: 'holdRestart' },
+          ],
+        },
+      },
+      stuck: {
+        on: {
+          nudged: { guard: 'nudgeable', target: 'active', actions: ['clearHold', owe({ effect: 'nudge' })] },
+          released: { target: 'active', actions: 'clearHold' },
+        },
+      },
+    },
+  } as const;
+}
 
-// stopping and failed: the run is over, and its chats halt. requesting: a stop must be sent; confirming: it was, and
-// T3 is read until its chats' runs show settled (`settled`: halted for a failed run, stopped for a stopping one);
-// HALT_CHECKS reads that still see one going send another stop, and HALT_TRIES stops (sent or refused) that did not
-// settle them leave it stuck.
+// stopping and failed: the run is over, its chats halt and its companion review is withdrawn. requesting: a stop
+// must be sent; confirming: it was, and T3 is read until its chats' runs show settled (`settled`: halted for a failed
+// run, stopped for a stopping one); HALT_CHECKS reads that still see one going send another stop, and HALT_TRIES
+// stops (sent or refused) that did not settle them leave it stuck.
 function halting<T extends string>(settled: T) {
   return {
     requesting: {
+      entry: owe({ effect: 'haltChats' }),
       on: {
         chats_settled: { target: settled, actions: 'rememberHaltWhy' },
         interrupt_sent: { target: 'confirming', actions: ['countHalt', 'rememberHaltWhy'] },
         interrupt_failed: [
-          { guard: 'haltTriesLeft', actions: ['countHalt', 'rememberHaltWhy'] },
+          { guard: 'haltTriesLeft', actions: ['countHalt', 'rememberHaltWhy', owe({ effect: 'haltChats' })] },
           { target: 'stuck', actions: ['countHalt', 'rememberHaltWhy'] },
         ],
       },
@@ -89,11 +170,13 @@ function halting<T extends string>(settled: T) {
   } as const;
 }
 
+const OVER = [owe({ effect: 'withdrawReview' })];
 // asked to stop: stopped only once a read of T3 saw its chats settled
-const STOPPING = { initial: 'requesting', states: halting('#pipeline.stopped'), on: REQUEUE } as const;
+const STOPPING = { initial: 'requesting', entry: OVER, states: halting('#pipeline.stopped'), on: REQUEUE } as const;
 // failed (a fact already): its chats halt within it
 const FAILING = {
   initial: 'requesting',
+  entry: OVER,
   states: { ...halting('halted'), halted: {} },
   on: REQUEUE,
 } as const;
@@ -105,9 +188,7 @@ export const pipeline = setup({
     input: {} as { settings: PipelineSettings; attempt?: number },
   },
   guards: {
-    planNeedsOk: ({ context, event }) =>
-      event.type === 'planned' &&
-      (context.settings.plans === 'always' || (context.settings.plans === 'risky' && event.risky)),
+    planNeedsOk: ({ context, event }) => event.type === 'planned' && needsOk(context.settings, event.risky),
     planApproved: ({ event }) => event.type === 'plan_answer' && event.yes && !event.change,
     planChange: ({ event }) => event.type === 'plan_answer' && event.change,
     approved: ({ event }) => event.type === 'reviewed' && event.verdict === 'approve',
@@ -118,16 +199,36 @@ export const pipeline = setup({
     fromReview: ({ context }) => context.blockedFrom === 'reviewing',
     fromPlanning: ({ context }) => context.blockedFrom === 'planning',
     fromFixing: ({ context }) => context.blockedFrom === 'fixing',
+    split: ({ context }) => context.split,
+    toPlan: ({ event }) => event.type === 'resumed' && event.to === 'plan',
+    toWork: ({ event }) => event.type === 'resumed' && event.to === 'work',
+    sendBackLeft: ({ context, event }) =>
+      event.type === 'handed' && event.outcome === 'partial' && context.sendBacks < SEND_BACKS,
+    reminderLeft: ({ context, event }) =>
+      event.type === 'handed' && event.outcome === 'missing' && context.reminders < REMINDERS,
+    continueLeft: ({ context }) => context.continues < CONTINUES,
+    nudgeable: ({ context }) => context.hold !== 'gone', // an archived or deleted chat takes nothing: Stop or Resume
     haltTriesLeft: ({ context }) => context.halts + 1 < HALT_TRIES,
     haltTriesSent: ({ context }) => context.halts >= HALT_TRIES,
     haltChecksLeft: ({ context }) => context.checks + 1 < HALT_CHECKS,
   },
   actions: {
+    owe: (_args, _effect: Effect | null) => undefined, // recorded by the agent from the transition's actions
     blockFrom: assign({ blockedFrom: (_, params: { from: Stage }) => params.from }),
-    rememberRisk: assign({ risky: ({ event }) => event.type === 'planned' && event.risky }),
+    rememberRisk: assign({
+      risky: ({ event }) => event.type === 'planned' && event.risky,
+      split: ({ event }) => event.type === 'planned' && event.split === true,
+    }),
     rememberVerdict: assign({ verdict: ({ event }) => (event.type === 'reviewed' ? event.verdict : '') }),
+    rememberHold: assign({ hold: ({ event }) => (event.type === 'stalled' ? event.why : '') }),
+    clearHold: assign({ hold: '' as const }),
     countRound: assign({ rounds: ({ context }) => context.rounds + 1 }),
     resetRounds: assign({ rounds: 0 }),
+    freshTries: assign({ sendBacks: 0, reminders: 0, continues: 0, hold: '' as const }),
+    countSendBack: assign({ sendBacks: ({ context }) => context.sendBacks + 1 }),
+    countReminder: assign({ reminders: ({ context }) => context.reminders + 1 }),
+    countContinue: assign({ continues: ({ context }) => context.continues + 1 }),
+    holdRestart: assign({ hold: 'restart' }),
     countHalt: assign({ halts: ({ context }) => context.halts + 1, checks: 0 }),
     countCheck: assign({ checks: ({ context }) => context.checks + 1 }),
     rememberHaltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? event.why.slice(0, 300) : '') }),
@@ -139,6 +240,10 @@ export const pipeline = setup({
       halts: 0,
       checks: 0,
       haltWhy: '',
+      sendBacks: 0,
+      reminders: 0,
+      continues: 0,
+      hold: '',
     }),
   },
 }).createMachine({
@@ -151,66 +256,93 @@ export const pipeline = setup({
     blockedFrom: null,
     verdict: '',
     risky: false,
+    split: false,
     halts: 0,
     checks: 0,
     haltWhy: '',
+    sendBacks: 0,
+    reminders: 0,
+    continues: 0,
+    hold: '',
   }),
   states: {
-    queued: { on: { begin: { target: 'planning' }, ...STOPPABLE } },
+    queued: {
+      on: {
+        begin: { target: 'planning', actions: owe({ effect: 'startPlan' }) },
+        resumed: [
+          { guard: 'toPlan', target: 'plan_ok' },
+          { guard: 'toWork', target: 'working', actions: owe({ effect: 'goAhead' }) },
+          { target: 'pr_open', actions: owe({ effect: 'prReady' }) },
+        ],
+        ...STOPPABLE,
+      },
+    },
     planning: {
-      ...WATCHED,
+      ...watched('planning'),
       on: {
         planned: [
           { guard: 'planNeedsOk', target: 'plan_ok', actions: 'rememberRisk' },
-          { target: 'working', actions: 'rememberRisk' },
+          { target: 'working', actions: ['rememberRisk', ...GO_AHEAD] },
         ],
-        question: { target: 'blocked', actions: { type: 'blockFrom', params: { from: 'planning' } } },
+        question: QUESTION('planning'),
         ...STOPPABLE,
       },
     },
     plan_ok: {
       on: {
         plan_answer: [
-          { guard: 'planChange', target: 'planning' },
-          { guard: 'planApproved', target: 'working' },
+          {
+            guard: 'planChange',
+            target: 'planning',
+            actions: owe(({ event }) => ({
+              effect: 'planChange',
+              text: event.type === 'plan_answer' ? (event.text ?? '') : '',
+            })),
+          },
+          { guard: 'planApproved', target: 'working', actions: GO_AHEAD },
           { target: 'stopping' },
         ],
         ...STOPPABLE,
       },
     },
     working: {
-      ...WATCHED,
+      ...watched('working'),
       on: {
-        pr_opened: { target: 'pr_open' },
-        question: { target: 'blocked', actions: { type: 'blockFrom', params: { from: 'working' } } },
+        pr_opened: { target: 'pr_open', actions: owe({ effect: 'prReady' }) },
+        question: QUESTION('working'),
         ...STOPPABLE,
       },
     },
-    pr_open: { on: { review_started: { target: 'reviewing' }, ...STOPPABLE } },
+    pr_open: { on: { review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) }, ...STOPPABLE } },
     reviewing: {
-      ...WATCHED,
+      ...watched('reviewing'),
       on: {
         reviewed: [
           { guard: 'approved', target: 'merge_ok', actions: 'rememberVerdict' },
-          { guard: 'roundsLeft', target: 'fixing', actions: ['rememberVerdict', 'countRound'] },
+          {
+            guard: 'roundsLeft',
+            target: 'fixing',
+            actions: ['rememberVerdict', 'countRound', owe({ effect: 'findings' })],
+          },
           { target: 'blocked', actions: ['rememberVerdict', { type: 'blockFrom', params: { from: 'reviewing' } }] },
         ],
-        question: { target: 'blocked', actions: { type: 'blockFrom', params: { from: 'reviewing' } } },
+        review_fallback: { actions: owe({ effect: 'startReview' }) },
+        question: QUESTION('reviewing'),
         ...STOPPABLE,
       },
     },
     fixing: {
-      ...WATCHED,
+      ...watched('fixing'),
       on: {
-        fixed: { target: 'reviewing' },
-        question: { target: 'blocked', actions: { type: 'blockFrom', params: { from: 'fixing' } } },
+        fixed: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        question: QUESTION('fixing'),
         ...STOPPABLE,
       },
     },
     merge_ok: {
       on: {
-        merge_answer: [{ guard: 'mergeYes', target: 'merging' }, {}], // a no leaves it open: the owner may merge on GitHub
-        auto_merge: { guard: 'mayAutoMerge', target: 'merging' },
+        merge_answer: [{ guard: 'mergeYes', target: 'merging', actions: owe({ effect: 'merge' }) }, {}], // a no leaves it open
+        auto_merge: { guard: 'mayAutoMerge', target: 'merging', actions: owe({ effect: 'merge' }) },
         merged: { target: 'merged' },
         ...STOPPABLE,
       },
@@ -221,10 +353,10 @@ export const pipeline = setup({
       on: {
         // the owner's answer goes back to where the question came from; after the fix rounds ran out, to a new fix
         answered: [
-          { guard: 'fromReview', target: 'fixing', actions: 'resetRounds' },
-          { guard: 'fromPlanning', target: 'planning' },
-          { guard: 'fromFixing', target: 'fixing' },
-          { target: 'working' },
+          { guard: 'fromReview', target: 'fixing', actions: ['resetRounds', ANSWER] },
+          { guard: 'fromPlanning', target: 'planning', actions: ANSWER },
+          { guard: 'fromFixing', target: 'fixing', actions: ANSWER },
+          { target: 'working', actions: ANSWER },
         ],
         ...STOPPABLE,
       },
@@ -241,22 +373,33 @@ export type PipelineSnapshot = SnapshotFrom<typeof pipeline>;
 // stopped or failed run's; one saved before halts existed comes back halted (stopped), as its stop or failure had
 // already run its course, and one saved halting (before requesting and confirming) comes back requesting, so a stop is
 // sent and confirmed. One saved stopped before stopping, its chats not halted yet, comes back stopping. stuck: a chat
-// stage's chat went quiet (none: active).
+// stage's chat needs its owner (none: active); one saved before holds were named comes back held as quiet.
 export interface SavedRun {
   stage: Stage;
   halt?: Halt | 'halting';
   stuck?: true;
-  context: Omit<PipelineContext, 'halts' | 'checks' | 'haltWhy'> & Partial<PipelineContext>;
+  context: Omit<
+    PipelineContext,
+    'halts' | 'checks' | 'haltWhy' | 'split' | 'sendBacks' | 'reminders' | 'continues' | 'hold'
+  > &
+    Partial<PipelineContext>;
 }
 
 export function begin(settings: PipelineSettings, attempt = 1): PipelineSnapshot {
   return initialTransition(pipeline, { settings, attempt })[0];
 }
 
-// The next snapshot; an event the run's stage does not take is a bug, so it throws.
-export function move(snapshot: PipelineSnapshot, event: PipelineEvent): PipelineSnapshot {
+// The next snapshot and the effects the move owes; an event the run's stage does not take is a bug, so it throws.
+export function step(snapshot: PipelineSnapshot, event: PipelineEvent): [PipelineSnapshot, Effect[]] {
   if (!snapshot.can(event)) throw new Error(`a run in ${stageOf(snapshot)} cannot take ${event.type}`);
-  return transition(pipeline, snapshot, event)[0];
+  const [next, actions] = transition(pipeline, snapshot, event);
+  const owed = actions.filter((a) => a.type === 'owe').map((a) => a.params as Effect | null);
+  return [next, owed.filter((e): e is Effect => e !== null)];
+}
+
+// The next snapshot alone.
+export function move(snapshot: PipelineSnapshot, event: PipelineEvent): PipelineSnapshot {
+  return step(snapshot, event)[0];
 }
 
 export function save(snapshot: PipelineSnapshot): SavedRun {
@@ -266,10 +409,21 @@ export function save(snapshot: PipelineSnapshot): SavedRun {
 }
 
 export function restore(saved: SavedRun): PipelineSnapshot {
-  const context = { halts: 0, checks: 0, haltWhy: '', ...saved.context };
+  const context: PipelineContext = {
+    halts: 0,
+    checks: 0,
+    haltWhy: '',
+    split: false,
+    sendBacks: 0,
+    reminders: 0,
+    continues: 0,
+    hold: '',
+    ...saved.context,
+  };
+  if (saved.stuck && !context.hold) context.hold = 'quiet';
   const halt = saved.halt === 'halting' ? 'requesting' : saved.halt;
   let value: string | Record<string, string> = saved.stage;
-  if (saved.stuck && CHAT_STAGES.includes(saved.stage)) value = { [saved.stage]: 'stuck' };
+  if (CHAT_STAGES.includes(saved.stage)) value = { [saved.stage]: saved.stuck ? 'stuck' : 'active' };
   else if (saved.stage === 'failed') value = { failed: halt ?? 'halted' };
   else if (saved.stage === 'stopping') value = halt === 'halted' ? 'stopped' : { stopping: halt ?? 'requesting' };
   else if (saved.stage === 'stopped') value = halt === undefined || halt === 'halted' ? 'stopped' : { stopping: halt };
@@ -291,7 +445,7 @@ export function haltOf(snapshot: PipelineSnapshot): Halt | null {
   return null;
 }
 
-// Whether a run in a chat stage is stuck there: its chat showed no activity for STALL_S.
+// Whether a run in a chat stage is stuck there, waiting on its owner (its context's hold says why).
 export function stuckOf(snapshot: PipelineSnapshot): boolean {
   const value = snapshot.value;
   if (typeof value === 'string') return false;

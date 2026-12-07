@@ -2,7 +2,7 @@
 // background, each kind a job with retries that the hub shows and can retry.
 import type { JobLink } from '@agentlab/contracts/jobs';
 import { defineJob } from '@agentlab/queue';
-import { toAgent, toDocket } from '@agentlab/contracts/docket-link';
+import { toAgent } from '@agentlab/contracts/docket-link';
 import { z } from 'zod';
 
 export const AGENT = 'agent';
@@ -49,70 +49,51 @@ export const release = defineJob({
 });
 
 const RunId = z.string().min(1);
+const Pr = z.object({ repo: z.string(), number: z.number(), url: z.string() });
+const Card = { card: z.string().default(''), cardUrl: z.string().default('') }; // its Docket card (ENG-12) and page
 
-// One step of a Docket run, its side effects done here and its result sent to the run's machine. thread: the chat it
-// started, kept so a step picked up again after a crash follows that chat instead of starting another.
-export const STEPS = [
-  'plan',
-  'work',
-  'review',
-  'fix',
-  'offer-merge',
-  'merge',
-  'answer',
-  'follow-merge',
-  'stop',
-] as const;
-export const STEP_WORDS: Record<(typeof STEPS)[number], string> = {
-  plan: 'Plan the work',
-  work: 'Do the work',
-  review: 'Review the PR',
-  fix: 'Fix what the review found',
-  'offer-merge': 'Offer the PR for merging',
-  merge: 'Merge the PR',
-  answer: 'Pass on your answer',
-  'follow-merge': 'Follow the merge through',
-  stop: "Stop the run's T3 chats",
-};
+// A Docket run's reconciler (docket/reconcile.ts), one job per run under its id: it looks at the run's chat, files,
+// companion hand-over and PR, moves the run, and waits delayed until it looks again; it ends while the run waits on
+// its owner, whose answer queues it again.
+export const docketTick = defineJob({
+  queue: DOCKET,
+  name: 'docket-tick',
+  schema: z.object({ runId: RunId, ...Card }),
+  title: (d) => `Follow ${d.card || `the Docket run ${d.runId}`}`,
+  link: (d) => (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
+  options: { attempts: 1000, backoff: { type: 'exponential', delay: 5000 }, removeOnComplete: true, removeOnFail: 50 },
+});
+
+export const LANE_WORDS = { t3: 'its chats', gh: 'GitHub', link: 'Docket' } as const;
+// A Docket run's effects in one lane (docket/effects.ts), in order, one job per run and lane under its id; each effect
+// is idempotent, so a job picked up again after a crash does what is left.
+export const docketEffects = defineJob({
+  queue: DOCKET,
+  name: 'docket-effects',
+  schema: z.object({ runId: RunId, lane: z.enum(['t3', 'gh', 'link']), ...Card }),
+  title: (d) => `Do what ${d.card || `the Docket run ${d.runId}`} owes ${LANE_WORDS[d.lane]}`,
+  link: (d) => (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
+  options: { attempts: 1000, backoff: { type: 'exponential', delay: 5000 }, removeOnComplete: true, removeOnFail: 50 },
+});
+
+// Before the reconciler: one step of a Docket run. A job of it left in the queue by an upgrade only ticks its run.
 export const pipelineStep = defineJob({
   queue: DOCKET,
   name: 'pipeline-step',
-  schema: z.object({
-    runId: RunId,
-    step: z.enum(STEPS),
-    attempt: z.number().int(),
-    round: z.number().int().default(0),
-    text: z.string().default(''), // the owner's words for an answer or a changed plan
-    thread: z.string().default(''),
-    handover: z.string().default(''),
-    reminded: z.boolean().default(false),
-    continued: z.number().int().default(0), // how often a T3 restart's cut turn was told to carry on
-    held: z.boolean().default(false), // a look at a chat its owner stopped, for it to run again
-    card: z.string().default(''), // the run's Docket card (ENG-12) and its page, for people reading the job
-    cardUrl: z.string().default(''),
-  }),
-  title: (d) => `${STEP_WORDS[d.step]} for ${d.card || `the Docket run ${d.runId}`}`,
-  link: (d) => chat(d.thread) ?? (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
-  // a step that fails after its tries fails its run: the owner sees why and starts it again from Docket
-  options: { attempts: 4 },
+  schema: z.looseObject({ runId: RunId, step: z.string(), ...Card }),
+  title: (d) => `Follow ${d.card || `the Docket run ${d.runId}`} (its ${d.step} step from before an upgrade)`,
+  link: (d) => (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
 });
 
-// A Docket run's watch on its chat, one per attempt: delayed until STALL_S after the chat last showed activity, it
-// waits on again while there was some, and leaves the run stuck (asking its owner: Nudge or Stop) when there was none.
-// It ends while the run waits on something else; entering a chat stage, or a nudge, arms it again.
+// Before the reconciler: a Docket run's watch on its chat. A job of it left in the queue by an upgrade only ticks its
+// run (the stall watch is part of the tick now).
 export const pipelineStall = defineJob({
   queue: DOCKET,
   name: 'pipeline-stall',
-  schema: z.object({
-    runId: RunId,
-    attempt: z.number().int(),
-    card: z.string().default(''),
-    cardUrl: z.string().default(''),
-  }),
-  title: (d) => `Watch ${d.card || `the Docket run ${d.runId}`} for a chat gone quiet`,
+  schema: z.looseObject({ runId: RunId, ...Card }),
+  title: (d) => `Follow ${d.card || `the Docket run ${d.runId}`} (its stall watch from before an upgrade)`,
   link: (d) => (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
-  // removed when done, so the same attempt's watch can be armed again under its id
-  options: { attempts: 3, backoff: { type: 'fixed', delay: 60_000 }, removeOnComplete: true, removeOnFail: true },
+  options: { removeOnComplete: true, removeOnFail: true },
 });
 
 // A companion's chat for an @mention on Docket; the reply goes back as its comment.
@@ -125,13 +106,14 @@ export const mentionRun = defineJob({
   link: (d) => chat(d.thread) ?? { label: d.issue.identifier, href: d.issue.url },
 });
 
-// A run's stage or a mention's state for the Docket service, retried while the link is down.
+// A mention's state for the Docket service, retried while the link is down. (A run's stage went this way before its
+// reports moved to the run's outbox: one left in the queue by an upgrade is sent as the link's report, which reads its
+// time in seconds.)
 export const docketReport = defineJob({
   queue: DOCKET,
   name: 'docket-report',
   schema: z.discriminatedUnion('kind', [
-    // the link's own report, so no field it carries (picked, resumable) is dropped on the way
-    toDocket.report.input.extend({ kind: z.literal('stage'), runId: RunId }),
+    z.looseObject({ kind: z.literal('stage'), runId: RunId, stage: z.string(), pr: Pr.optional() }),
     z.object({
       kind: z.literal('mention'),
       mentionId: z.string().min(1),
@@ -180,6 +162,8 @@ export const codeIndexNightly = defineJob({
 export const DEFS = [
   resume,
   release,
+  docketTick,
+  docketEffects,
   pipelineStep,
   pipelineStall,
   mentionRun,

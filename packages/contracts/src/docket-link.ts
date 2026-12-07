@@ -23,6 +23,13 @@ export const IssueBrief = z.object({
   priority: z.number().int().min(0).max(4),
 });
 
+// A report from an agent from before atMs said `at` in epoch seconds: the one place it becomes ms.
+function legacyAt(input: unknown): unknown {
+  if (typeof input !== 'object' || input === null || 'atMs' in input || !('at' in input)) return input;
+  const { at, ...rest } = input;
+  return { ...rest, atMs: typeof at === 'number' ? Math.round(at * 1000) : at };
+}
+
 // Served by the Docket service; the agent calls them.
 export const toDocket = {
   // one message from a chat's MCP client; the tools it gets are the companion's (granted thread) or the agent's own
@@ -49,27 +56,42 @@ export const toDocket = {
     }),
     output: Done,
   }),
-  // a pipeline run moved; reports are jobs on the agent, retried until the service has them
+  // a pipeline run moved; the agent keeps its reports in an outbox and sends each run's in order, until the service
+  // has them: seq counts a run's reports, and one the service has seen (sent again, or late) changes nothing
   report: call({
     method: 'POST',
     path: 'report',
+    input: z.preprocess(
+      legacyAt,
+      z.object({
+        runId: Id,
+        seq: z.number().int().min(1).optional(), // none: an agent from before the outbox, its reports checked by stage
+        stage: Stage,
+        atMs: z.number().int(), // epoch ms, the agent's clock
+        detail: z.string().max(2000).default(''),
+        pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
+        ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),
+        picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
+        // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
+        halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),
+        // why a queued run has not started yet (none: nothing holds it); on a running stage, a usage limit holding its
+        // chat (null: it lifted; none: left as it was), told on its own so the stage's detail stays
+        wait: RunWait.nullable().optional(),
+        // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
+        resumable: Resumable.optional(),
+      }),
+    ),
+    output: Done,
+  }),
+  // a plan the owner OK'd with parts: each later part becomes a sub-issue of the run's issue, made once per key
+  split: call({
+    method: 'POST',
+    path: 'split',
     input: z.object({
       runId: Id,
-      stage: Stage,
-      at: z.number(), // epoch SECONDS, the agent's clock; the Docket service turns it to its own ms where it takes it in
-      detail: z.string().max(2000).default(''),
-      pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
-      ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),
-      picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
-      // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
-      halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),
-      // why a queued run has not started yet (none: nothing holds it); on a running stage, a usage limit holding its
-      // chat (null: it lifted; none: left as it was), told on its own so the stage's detail stays
-      wait: RunWait.nullable().optional(),
-      // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
-      resumable: Resumable.optional(),
+      parts: z.array(z.object({ key: Id, title: z.string().min(1).max(200), body: z.string().max(20_000) })).max(20),
     }),
-    output: Done,
+    output: z.object({ issues: z.array(z.string()) }), // their identifiers, in the parts' order
   }),
   // a companion's @mention run: its chat started, answered (its reply is a comment through the mcp call) or failed
   mention: call({

@@ -5,7 +5,7 @@
 // the owner wrote for it.
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, gt, gte, isNull, lt, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
@@ -27,6 +27,7 @@ import type { WatchDeps } from './watch/engine.ts';
 import { serveWatchBridge } from './watch/routes.ts';
 
 const START_KEPT_S = 86_400; // a retried start gets its chat back for a day
+const WITHDRAWN_SHOWN_S = 3600; // a withdrawn hand-over is listed this long, for its companion to stop the review
 
 export interface BridgeDeps {
   ctx: Ctx;
@@ -259,19 +260,28 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       return { cancelled: await cancelledIn(b.agentQueue, input.thread) };
     });
     // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
-    // kept is anyone's)
+    // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops
     serve(scope, bridge.handovers, (_input, req) => {
-      const open = b.db
+      const mineOrAnyone = or(isNull(handovers.taker), eq(handovers.taker, caller(req)));
+      const listed = b.db
         .select()
         .from(handovers)
         .where(
           or(
             eq(handovers.state, 'open'),
-            and(eq(handovers.state, 'taken'), or(isNull(handovers.taker), eq(handovers.taker, caller(req)))),
+            and(eq(handovers.state, 'taken'), mineOrAnyone),
+            and(eq(handovers.state, 'withdrawn'), mineOrAnyone, gte(handovers.answered, ctx.now() - WITHDRAWN_SHOWN_S)),
           ),
         )
         .all();
-      return Promise.resolve({ items: open.map((h) => ({ id: h.id, kind: h.kind, repo: h.repo, number: h.number })) });
+      const items = listed.map((h) => ({
+        id: h.id,
+        kind: h.kind,
+        repo: h.repo,
+        number: h.number,
+        state: h.state as 'open' | 'taken' | 'withdrawn',
+      }));
+      return Promise.resolve({ items });
     });
     serve(scope, bridge.take, (input, req) => {
       const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();

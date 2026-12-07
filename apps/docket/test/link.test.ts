@@ -143,7 +143,7 @@ describe('the link', () => {
     expect(toolsOf(w.ctx, 'omar', 'rex')).toEqual(['get_issue']);
     expect(toolsOf(w.ctx, 'sara', 'rex')).toEqual([]); // what omar's agent sent is omar's only
     const refused: unknown = await omar.service
-      ?.report({ runId: 'nope', stage: 'planning', at: 0, detail: '' })
+      ?.report({ runId: 'nope', stage: 'planning', atMs: 0, detail: '' })
       .catch((error: unknown) => error);
     expect(refused).toMatchObject({ status: 404, message: 'No run nope of omar.' });
   });

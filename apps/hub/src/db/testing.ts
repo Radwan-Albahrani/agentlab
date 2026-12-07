@@ -101,7 +101,7 @@ create table projection_projects (project_id text primary key, title text, works
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
   runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
-  requested_at text, completed_at text);
+  requested_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
   role text, streaming integer, created_at text, payload_json text not null);
 create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key, thread_id text not null,

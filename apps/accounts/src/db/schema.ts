@@ -1,5 +1,6 @@
 // runs.db: what the Accounts app keeps between restarts besides its queue's jobs. Small; the agent user's alone.
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { EFFECT_LANES, EFFECT_STATES, type Owed } from '../docket/owed.ts';
 import { HANDOVER_STATES } from '../docket/handover-machine.ts';
 import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.ts';
 import {
@@ -43,6 +44,21 @@ export const runs = sqliteTable('runs', {
   facts: text('facts', { mode: 'json' }).$type<unknown>().notNull(), // its chats, plan, pull request, notes
   stage: text('stage').notNull(),
   updated: real('updated').notNull(),
+});
+
+// What a Docket run's moves owe, kept until done (docket/effects.ts): saved with the move that owes it, so a restart
+// between deciding and doing does it then; each is idempotent under its key. A lane's rows are done in id order.
+export const effects = sqliteTable('effects', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  runId: text('run_id').notNull(),
+  key: text('key').notNull().unique(), // the effect's own: T3's command and message ids, Docket's report seq
+  lane: text('lane', { enum: EFFECT_LANES }).notNull(),
+  effect: text('effect', { mode: 'json' }).$type<Owed>().notNull(),
+  state: text('state', { enum: EFFECT_STATES }).notNull(),
+  tries: integer('tries').notNull().default(0),
+  due: real('due').notNull().default(0), // not before (epoch s)
+  why: text('why').notNull().default(''), // the last try's failure
+  at: real('at').notNull(),
 });
 
 // A companion's @mention run: its chat, so a reply in the same thread to the same companion goes on there.

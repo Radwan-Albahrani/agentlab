@@ -32,6 +32,8 @@ export const Handover = z.object({
   kind: z.enum(['review']), // merges run as the owner in their own agent, never as the companion's GitHub App
   repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   number: z.number().int().positive(),
+  // withdrawn: the run no longer wants it (stopped, failed, or its owner stopped the review): its review chat stops
+  state: z.enum(['open', 'taken', 'withdrawn']).default('open'),
 });
 
 // refused: no GitHub App, or it may not do this on that repository; the agent then does it itself or asks the owner

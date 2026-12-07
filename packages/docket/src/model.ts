@@ -71,10 +71,10 @@ export type Tool = z.infer<typeof Tool>;
 
 // A pipeline run's stages and the moves between them. blocked: the agent asked its owner something; stopping: the
 // owner (or a move out of the status) asked it to stop, and its chats are being stopped; stopped: T3 was seen to
-// settle them; failed: it could not go on.
+// settle them; failed: it could not go on. A resumed run goes from queued straight to where its last one got to.
 const SIDE = ['blocked', 'stopping', 'failed'] as const;
 export const STAGES = {
-  queued: ['planning', 'stopping', 'failed'],
+  queued: ['planning', 'plan_ok', 'working', 'pr_open', 'stopping', 'failed'],
   planning: ['plan_ok', 'working', ...SIDE],
   plan_ok: ['working', 'planning', 'stopping', 'failed'],
   working: ['pr_open', ...SIDE],
@@ -161,9 +161,21 @@ export function stuckQueued(
 }
 
 // What a failed or stopped run's owner can take it back to: its agent keeps a chat holding the issue's plan, one the
-// owner has not OK'd yet (plan) or has (approved); '' : nothing to go back to.
-export const Resumable = z.enum(['', 'plan', 'approved']);
+// owner has not OK'd yet (plan: back to the plan), has (approved: back to work), or whose work was handed over whole
+// with its PR still open (review: review again); '' : nothing to go back to.
+export const Resumable = z.enum(['', 'plan', 'approved', 'review']);
 export type Resumable = z.infer<typeof Resumable>;
+export const RESUME_WORDS: Record<Exclude<Resumable, ''>, string> = {
+  plan: 'back to the plan',
+  approved: 'back to work',
+  review: 'review again',
+};
+
+// Why a run in a chat stage is stuck there, waiting on its owner: quiet, its chat showed no activity for STALL_S;
+// owner, they stopped the chat in T3 (final until they act); refused, T3 would not take what the run owes the chat;
+// restart, T3 cut its turns more often than CONTINUES; gone, the chat was archived or deleted in T3.
+export const HOLDS = ['quiet', 'owner', 'refused', 'restart', 'gone'] as const;
+export type Hold = (typeof HOLDS)[number];
 
 // The status role a stage puts its issue in (blocked, stopping, stopped and failed leave it where it is).
 export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {

@@ -1257,7 +1257,7 @@ describe('reminders', () => {
     expect(e?.nudged).toBeUndefined();
   });
 
-  test('a review its owner stopped in T3 settles as stopped, not reminded', async () => {
+  test('bug 7 and bug 12: a review its owner stopped in T3 settles as stopped, never "working" and never reminded', async () => {
     const sent = t3QuietSends();
     const task = await started();
     const e = batchPrs().at(0);

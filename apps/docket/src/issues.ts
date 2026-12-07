@@ -281,6 +281,7 @@ export async function createIssue(
       (who.kind === 'person' && !opts.creator ? actorOf(who) : null),
     creator,
     run: '',
+    part: '',
     start: null,
     approved: null,
     archived: false,

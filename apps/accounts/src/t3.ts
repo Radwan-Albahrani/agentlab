@@ -18,6 +18,7 @@ import {
   TurnItem,
   readT3,
 } from '@agentlab/t3db';
+import { dispatchOf, landed, messageIdOf, readTurn, startedWith, type Turn } from '@agentlab/t3db/turns';
 import { watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
 import { and, desc, eq, inArray, like, max, notInArray, sql } from 'drizzle-orm';
 import type { Models } from '@agentlab/review/brief';
@@ -207,6 +208,49 @@ export async function sendChat(ctx: Ctx, threadId: string, message: string): Pro
   return r.ok ? { ok: true } : { ok: false, why: failure(r, 'T3 did not take it') };
 }
 
+// A message into the chat under ids from `key` (T3's command receipts take it once, however often it is sent): whether
+// T3 took it, else why not. A busy chat gets it as its next turn.
+export async function dispatchChat(ctx: Ctx, threadId: string, key: string, message: string): Promise<Sent> {
+  try {
+    await withToken(ctx, 'docket send', 'agentlab-accounts', (token) =>
+      dispatchCommand(t3Socket(ctx), token, dispatchOf(threadId, key, message)),
+    );
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, why: (error instanceof Error ? error.message : String(error)).slice(0, 300) };
+  }
+}
+
+// The chat's turn as T3's database shows it.
+export function chatTurn(ctx: Ctx, threadId: string): Turn {
+  return readT3(ctx.paths.t3Db, (db) => readTurn(db, threadId, serverStarted(ctx)));
+}
+
+// Which of the messages sent under these keys T3 has.
+export function landedKeys(ctx: Ctx, keys: readonly string[]): Set<string> {
+  const ids = new Map(keys.map((k) => [messageIdOf(k), k]));
+  const found = readT3(ctx.paths.t3Db, (db) => landed(db, [...ids.keys()]));
+  return new Set([...found].map((id) => ids.get(id) ?? ''));
+}
+
+// A new chat for `key` (its first message ends with it): the one T3 already made for it if a start was cut off, else a
+// new one.
+export async function startKeyed(
+  ctx: Ctx,
+  key: string,
+  since: number,
+  project: string,
+  title: string,
+  message: string,
+  fast: boolean | 'standard' | Pick = false,
+  tree?: Tree,
+): Promise<{ thread: string } | { error: string }> {
+  const marker = `(docket:${key})`;
+  const found = readT3(ctx.paths.t3Db, (db) => startedWith(db, title.slice(0, 120), since - 5, marker));
+  if (found) return { thread: found };
+  return startChat(ctx, project, title, `${message}\n\n${marker}`, fast, tree);
+}
+
 // Whether the chat has a run without a finished status.
 export function chatRunning(ctx: Ctx, threadId: string): boolean {
   return (
@@ -229,7 +273,7 @@ export interface ChatRuns {
 }
 
 // When the running T3 server started, from its runtime file (epoch s, 0 when it says none).
-function serverStarted(ctx: Ctx): number {
+export function serverStarted(ctx: Ctx): number {
   const runtime = readJsonLoose(join(ctx.paths.t3Home, 'userdata', 'server-runtime.json'));
   return isRecord(runtime) ? epoch(runtime['startedAt']) : 0;
 }

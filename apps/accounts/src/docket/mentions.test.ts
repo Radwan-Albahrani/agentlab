@@ -9,7 +9,7 @@ import { HALT_TRIES } from '@agentlab/docket';
 import { freshMention, mentionState } from './mention-machine.ts';
 import { ReleasedError } from '@agentlab/queue';
 import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
-import type { Chats } from './chats.ts';
+import type { Chats, Turn } from './chats.ts';
 import { Grants } from './grants.ts';
 import * as mentions from './mentions.ts';
 
@@ -93,6 +93,27 @@ class World implements Chats {
 
   running(thread: string) {
     return Promise.resolve(this.live.has(thread));
+  }
+
+  // what Docket runs use of T3, not mentions
+  startKeyed(): Promise<{ thread: string }> {
+    return Promise.reject(new Error('mentions never start a keyed chat'));
+  }
+
+  dispatch(): Promise<{ ok: true }> {
+    return Promise.reject(new Error('mentions never dispatch'));
+  }
+
+  landed(): Promise<Set<string>> {
+    return Promise.resolve(new Set<string>());
+  }
+
+  turn(): Promise<Turn> {
+    return Promise.reject(new Error('mentions never read a turn'));
+  }
+
+  restarted(): number {
+    return 0;
   }
 
   // T3's database: a live chat's run is going; a stopped one's was interrupted, an ended one's completed

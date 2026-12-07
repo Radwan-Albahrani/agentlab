@@ -10,6 +10,7 @@ import * as machine from '../src/machine.ts';
 import * as reviews from '../src/reviews.ts';
 import type { Task } from '../src/shapes.ts';
 import * as t3 from '../src/t3.ts';
+import * as tasks from '../src/tasks.ts';
 
 type Item = Awaited<ReturnType<typeof t3.handovers>>[number];
 type Back = Parameters<typeof t3.handBack>[0];
@@ -64,6 +65,7 @@ const item = (id: string, number = 12, kind: Item['kind'] = 'review', repo = 'ac
   kind,
   repo,
   number,
+  state: 'open',
 });
 
 test('a handed pr is reviewed and its verdict handed back', async () => {
@@ -144,6 +146,29 @@ test('only reviews are handed over: merges run as the owner, never as the compan
 
 test('a hand over id becomes a job id without colons', () => {
   expect(handovers.jobIdOf('docket:card/1')).toBe('handover-docket-card-1');
+});
+
+test('bug 6: a hand-over the run withdrew (its owner stopped the run) has its running review stopped, never queued', async () => {
+  const task = reviewTask(stamp(), { published: false, running: true });
+  latestIs(task);
+  const stopped: Task[] = [];
+  spyOn(tasks, 'stopByOwner').mockImplementation((t) => {
+    stopped.push(t);
+    return Promise.resolve('');
+  });
+  waiting = [{ ...item('card-5'), state: 'withdrawn' }];
+  await handovers.tick();
+  expect(stopped).toEqual([task]);
+  expect(asked).toEqual([]);
+  expect(jobs.inlineRuns().some((r) => r.id === 'handover-card-5')).toBe(false);
+});
+
+test('a withdrawn hand-over whose review is not running is left alone', async () => {
+  latestIs(reviewTask(stamp(), { published: false, running: false }));
+  const stop = spyOn(tasks, 'stopByOwner');
+  waiting = [{ ...item('card-6'), state: 'withdrawn' }];
+  await handovers.tick();
+  expect(stop).not.toHaveBeenCalled();
 });
 
 test('a review its owner stopped is withdrawn, not refused: the run waits on them', async () => {

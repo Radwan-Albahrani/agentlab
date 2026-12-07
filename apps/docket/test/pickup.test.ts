@@ -119,7 +119,7 @@ describe('auto pickup', () => {
     expect(get(w.ctx, second.id).assignee).toBeNull();
     const runId = runOf(w.ctx, get(w.ctx, first.id))?.id ?? '';
     w.tick();
-    await report(w.ctx, 'sara', { runId, stage: 'failed', at: w.clock.now, detail: 'gave up' });
+    await report(w.ctx, 'sara', { runId, stage: 'failed', atMs: w.clock.now, detail: 'gave up' });
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([first.id, second.id]);
   });
 

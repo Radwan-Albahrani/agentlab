@@ -2,7 +2,7 @@
 // through the hub, which forwards /api/docket/* as it came with the edge's identity headers and the gate's proof: the
 // service finds the viewer itself, so a hub bug can't widen anyone's view.
 import { client, type Client } from '@agentlab/contracts';
-import { docket } from '@agentlab/contracts/docket';
+import { docket, type RESUME_WORDS } from '@agentlab/contracts/docket';
 
 export const IDENTITY = ['x-agentlab-user', 'x-agentlab-admin', 'x-agentlab-agent', 'x-agentlab-proof'] as const;
 export const FORWARD_TIMEOUT_MS = 60_000;
@@ -13,7 +13,7 @@ export interface DocketNeeds {
   unreadAt: number | null;
   failed: number; // the viewer's agents' Docket jobs that ran out of tries
   stuck: number; // their agents' runs queued with nothing holding them
-  resumes: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' }[]; // runs to resume
+  resumes: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: keyof typeof RESUME_WORDS }[]; // runs to resume
   version: string; // changes whenever anything in Docket does
 }
 

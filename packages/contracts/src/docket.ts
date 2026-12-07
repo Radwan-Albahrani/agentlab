@@ -20,6 +20,8 @@ import { z } from 'zod';
 import { JobView } from './jobs.ts';
 import { Failure, call } from './rpc.ts';
 
+export { RESUME_WORDS } from '@agentlab/docket';
+
 const Id = z.string().min(1).max(100);
 const Ref = z.string().trim().min(1).max(100); // an issue's id or its identifier (ENG-12)
 // where a page of closed issues starts: "<closed at>:<issue id>" ('' : nothing more)
@@ -437,7 +439,7 @@ export const docket = {
             issue: z.string(), // the identifier (ENG-12)
             board: z.string(), // its key
             stage: z.enum(['failed', 'stopped']),
-            kind: z.enum(['plan', 'approved']),
+            kind: z.enum(['plan', 'approved', 'review']),
           }),
         )
         .default([]),
