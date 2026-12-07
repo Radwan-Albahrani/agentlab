@@ -262,7 +262,7 @@ async function whenFree(d: WatchDeps, thread: string): Promise<void> {
 // The watch's chat given a message: the one it has, else a new one in the repository's checkout; its thread, or why not.
 async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
   await whenFree(d, w.thread);
-  if (w.thread && (await d.chats.send(w.thread, prompt))) return { thread: w.thread };
+  if (w.thread && (await d.chats.send(w.thread, prompt)).ok) return { thread: w.thread };
   const started = await d.chats.start(await projectOf(d, w.repo), `Watch #${w.number}: ${w.title}`, prompt, 'standard');
   if ('error' in started) return started;
   store.patchWatch(d, w.id, { thread: started.thread });
@@ -280,7 +280,8 @@ async function tellStrongest(
   if (!w.thread) return { error: 'the watch has no chat' };
   await d.t3.strongest(w.thread);
   const model = await d.t3.model(w.thread);
-  if (!(await d.chats.send(w.thread, prompt))) return { error: 'T3 did not take it' };
+  const sent = await d.chats.send(w.thread, prompt);
+  if (!sent.ok) return { error: `T3 did not take it: ${sent.why}` };
   return { thread: w.thread, model };
 }
 
@@ -476,7 +477,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   if (failures.length && w.thread && store.snapshotOf(must(d, w.id)).can({ type: 'repair' })) {
     const file = join(folder(d, w.id), 'watch.json');
     rmSync(file, { force: true });
-    if (await d.chats.send(w.thread, prompts.repairPrompt(failures, file))) {
+    if ((await d.chats.send(w.thread, prompts.repairPrompt(failures, file))).ok) {
       store.move(d, w.id, { type: 'repair' });
       await d.jobs.add(
         'watch-explore',

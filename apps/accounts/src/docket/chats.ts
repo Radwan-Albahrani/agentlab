@@ -3,6 +3,7 @@ import type { Ctx } from '../ctx.ts';
 import * as t3 from '../t3.ts';
 
 export type ChatRuns = t3.ChatRuns;
+export type Sent = t3.Sent;
 
 export interface Chats {
   start(
@@ -11,7 +12,7 @@ export interface Chats {
     message: string,
     fast?: boolean | 'standard',
   ): Promise<{ thread: string } | { error: string }>;
-  send(thread: string, message: string): Promise<boolean>;
+  send(thread: string, message: string): Promise<Sent>; // not ok: why T3 did not take it
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet
   runs(thread: string): Promise<ChatRuns>; // what T3's database shows of its runs and its workers'
   stop(thread: string): Promise<void>; // asks T3 to stop it: whether it did, only runs() shows

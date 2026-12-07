@@ -7,10 +7,10 @@ import type { Queue, Worker } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES, STALL_S, type WorkspaceRepo } from '@agentlab/docket';
 import { add, connection, handle, queueOf, ReleasedError, workerOf } from '@agentlab/queue';
-import { handovers, openRuns } from '../db/index.ts';
+import { handovers, openRuns, runs } from '../db/index.ts';
 import { DOCKET, pipelineStall, pipelineStep } from '../queue.ts';
 import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
-import type { Chats } from './chats.ts';
+import type { Chats, Sent } from './chats.ts';
 import * as pipeline from './pipeline.ts';
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -42,6 +42,9 @@ class World implements Chats {
     files: [{ path: 'app/login.py' }],
   };
   mergeOk = true;
+  sendFails: string[] = []; // the next sends T3 refuses, each saying one of these
+  landsAnyway = false; // a refused send was taken all the same (T3 restarted right after it)
+  startFails: string[] = []; // the next chats T3 will not start, each saying one of these
   stopRefused = ''; // T3 refuses a stop, saying this
   stopIgnored = false; // T3 takes a stop, but the chat's run goes on
   bot = false;
@@ -102,6 +105,8 @@ class World implements Chats {
         return Promise.resolve(this.answer);
       },
       pollMs: 2,
+      sendWaitsMs: [1, 1, 1],
+      holdRetryMs: 20,
       pickupS: 3600,
       companionWaitS: 3600,
       stallS: STALL_S,
@@ -114,16 +119,21 @@ class World implements Chats {
   }
 
   start(project: string, title: string, message: string) {
+    const error = this.startFails.shift();
+    if (error !== undefined) return Promise.resolve({ error });
     const thread = `t${this.started.length + 1}`;
     this.started.push({ thread, project, title, message });
     this.live.add(thread);
     return Promise.resolve({ thread });
   }
 
-  send(thread: string, message: string) {
+  send(thread: string, message: string): Promise<Sent> {
+    const why = this.sendFails.shift();
+    if (why !== undefined && !this.landsAnyway) return Promise.resolve({ ok: false, why });
     this.sent.push([thread, message]);
     this.live.add(thread);
-    return Promise.resolve(true);
+    this.activityAt[thread] = Math.max(this.activityAt[thread] ?? 0, this.ctx.now()); // T3 saw it
+    return Promise.resolve(why === undefined ? { ok: true } : { ok: false, why });
   }
 
   running(thread: string) {
@@ -399,8 +409,11 @@ describe('the card pipeline', () => {
       text: 'keep the old redirect',
     });
     expect(w.stage()).toBe('planning');
-    expect(w.sent.at(-1)?.[1]).toContain('keep the old redirect');
-    step = w.next();
+    step = w.next(); // its step sends the change
+    await until(
+      () => w.sent.at(-1)?.[1] ?? '',
+      (m) => m.includes('keep the old redirect'),
+    );
     w.end('t1', 'card.json', { ...PLAN, plan: ['Keep the old redirect'] });
     await step;
     expect(w.facts()?.plan).toEqual(['Keep the old redirect']);
@@ -444,8 +457,14 @@ describe('the card pipeline', () => {
       text: 'the findings are wrong, merge it',
     });
     expect(w.stage()).toBe('fixing');
-    expect(w.sent.at(-1)?.[1].endsWith('merge it')).toBe(true);
     expect(w.queue.at(-1)?.data.step).toBe('fix');
+    step = w.next(); // its step sends the answer
+    await until(
+      () => w.sent.at(-1)?.[1] ?? '',
+      (m) => m.endsWith('merge it'),
+    );
+    w.end('t1', 'card.json', { pr: 'acme/app#12' });
+    await step;
   });
 
   test('a chat that asks a question blocks the run, and the answer sends it back where it was', async () => {
@@ -1145,15 +1164,19 @@ describe('a chat that goes quiet', () => {
     w.queue.length = 0;
     clock.at += 10;
     await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
-    expect(w.sent.at(-1)?.[0]).toBe('t1');
-    expect(w.sent.at(-1)?.[1]).toStartWith('Continue: Docket saw no activity in this chat for 2 h.');
-    expect(w.sent.at(-1)?.[1]).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
     expect(w.reports.at(-1)).toMatchObject({ stage: 'working', report: { detail: 'nudged by owner' } });
     expect(w.reports.at(-1)?.report.ask).toBeUndefined();
     expect(w.armed).toHaveLength(3); // armed again, counting from the nudge
     expect(await pipeline.watch(w.deps, job)).toBe((clock.at + STALL_S) * 1000);
     expect(w.queue.map((q) => [q.data.step, q.data.thread])).toEqual([['work', 't1']]);
-    const again = w.next();
+    const again = w.next(); // its step sends the "continue"
+    await until(
+      () => w.sent.at(-1)?.[1] ?? '',
+      (m) => m.startsWith('Continue'),
+    );
+    expect(w.sent.at(-1)?.[0]).toBe('t1');
+    expect(w.sent.at(-1)?.[1]).toStartWith('Continue: Docket saw no activity in this chat for 2 h.');
+    expect(w.sent.at(-1)?.[1]).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
     w.end('t1', 'card.json', PR);
     await again;
     expect(w.stage()).toBe('pr_open');
@@ -1190,9 +1213,14 @@ describe('a chat that goes quiet', () => {
     expect(own.lastAsk()?.text).toStartWith('No activity in the review chat for 2 h.');
     own.queue.length = 0;
     await pipeline.decide(own.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    expect(own.queue.map((q) => [q.data.step, q.data.thread])).toEqual([['review', 't2']]);
+    void own.next(); // the review step sends the "continue" into the review chat
+    await until(
+      () => own.sent.at(-1)?.[1] ?? '',
+      (m) => m.startsWith('Continue'),
+    );
     expect(own.sent.at(-1)?.[0]).toBe('t2');
     expect(own.sent.at(-1)?.[1]).toContain('review.json');
-    expect(own.queue.map((q) => [q.data.step, q.data.thread])).toEqual([['review', 't2']]);
 
     const bot = world();
     bot.bot = true;
@@ -1208,6 +1236,276 @@ describe('a chat that goes quiet', () => {
     expect(bot.lastAsk()).toBeUndefined();
     await pipeline.stopRun(bot.deps, 'run1', 'owner');
     await handed;
+  });
+});
+
+// A run planned in t1 with the owner's OK, its work step queued.
+async function approved(w: World, d = dispatch({}, { plans: 'always' })): Promise<void> {
+  await pipeline.startRun(w.deps, d);
+  const step = w.next();
+  await until(
+    () => w.started.length,
+    (n) => n === 1,
+  );
+  w.end('t1', 'card.json', PLAN, d.runId);
+  await step;
+  await pipeline.decide(w.deps, { runId: d.runId, ask: 'plan', yes: true, by: 'owner' });
+}
+
+const goAheads = (w: World) => w.sent.filter(([, m]) => m.startsWith('Go: the plan is approved'));
+const asks = (w: World, kind: string) => w.reports.filter((r) => r.report.ask?.kind === kind);
+
+describe('a run sticks to its chat', () => {
+  test('the plan ask reaches the owner once, and approving it does not ask again', async () => {
+    const w = world();
+    await approved(w);
+    expect(asks(w, 'plan')).toHaveLength(1);
+    expect(asks(w, 'plan')[0]?.report.ask?.text).toContain('Fix it');
+    expect(w.reports.at(-1)?.report.ask).toBeUndefined();
+  });
+
+  test('a go-ahead T3 refuses is sent again on the same chat, and the card says why each time', async () => {
+    const w = world();
+    await approved(w);
+    w.sendFails = ['T3 is restarting', 'No running T3 Code server'];
+    const step = w.next();
+    await until(
+      () => goAheads(w).length,
+      (n) => n === 1,
+    );
+    expect(goAheads(w)[0]?.[0]).toBe('t1');
+    expect(w.started).toHaveLength(1);
+    const said = w.reports.map((r) => r.report.detail ?? '');
+    expect(said.some((s) => s.includes('T3 did not take the go-ahead: T3 is restarting (try 1'))).toBe(true);
+    expect(said.some((s) => s.includes('No running T3 Code server (try 2'))).toBe(true);
+    w.end('t1', 'card.json', PR);
+    await step;
+    expect(w.stage()).toBe('pr_open');
+    expect(goAheads(w)).toHaveLength(1);
+  });
+
+  test('a send that landed but errored (a timeout) is not sent twice', async () => {
+    const w = world();
+    await approved(w);
+    w.sendFails = ['t3 timed out'];
+    w.landsAnyway = true;
+    const step = w.next();
+    await until(() => w.reports.some((r) => (r.report.detail ?? '').includes('t3 timed out')), Boolean);
+    await until(() => w.live.has('t1'), Boolean);
+    w.end('t1', 'card.json', PR);
+    await step;
+    expect(goAheads(w)).toHaveLength(1);
+    expect(w.stage()).toBe('pr_open');
+  });
+
+  test('a step the worker lost right after the send landed goes on in the same chat without sending again', async () => {
+    const w = world();
+    await approved(w);
+    const lost = structuredClone(w.queue[0]);
+    expect(lost).toBeDefined();
+    const send = w.send.bind(w);
+    w.send = async (thread, message) => {
+      await send(thread, message);
+      throw new ReleasedError(); // its worker stopped before the step could note it
+    };
+    const lostStep = await w.next().then(
+      () => 'ended',
+      (error: unknown) => error,
+    );
+    expect(lostStep).toBeInstanceOf(ReleasedError);
+    w.send = send;
+    expect(goAheads(w)).toHaveLength(1);
+    if (lost) w.queue.unshift(lost);
+    const again = w.next();
+    await until(
+      () => w.facts()?.send?.state,
+      (s) => s === 'sent',
+    );
+    w.end('t1', 'card.json', PR);
+    await again;
+    expect(goAheads(w)).toHaveLength(1);
+    expect(w.started).toHaveLength(1);
+    expect(w.stage()).toBe('pr_open');
+  });
+
+  test('a send that keeps failing holds the run with its chat and asks once; a Nudge sends it again', async () => {
+    const w = world();
+    await approved(w);
+    w.sendFails = ['T3 is down', 'T3 is down', 'T3 is down', 'T3 is down']; // the first try and each wait's
+    await w.next();
+    expect(w.stage()).toBe('working');
+    expect(w.started).toHaveLength(1);
+    expect(w.sent).toHaveLength(0);
+    expect(w.facts()?.send?.state).toBe('held');
+    expect(asks(w, 'stalled')).toHaveLength(1);
+    expect(asks(w, 'stalled')[0]?.report.ask?.text).toContain('T3 did not take the go-ahead: T3 is down');
+    expect(asks(w, 'stalled')[0]?.report.ask?.text).toContain('Nudge to try again');
+    expect(w.queue.map((q) => [q.data.step, q.delayMs])).toEqual([['work', 20]]); // it tries again by itself
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    expect(w.woken).toEqual(['run1']); // and now
+    const step = w.next();
+    await until(
+      () => goAheads(w).length,
+      (n) => n === 1,
+    );
+    expect(goAheads(w)[0]?.[0]).toBe('t1');
+    await until(() => w.reports.some((r) => r.report.detail === 'T3 took the go-ahead'), Boolean);
+    expect(asks(w, 'stalled')).toHaveLength(1);
+    w.end('t1', 'card.json', PR);
+    await step;
+    expect(w.stage()).toBe('pr_open');
+    expect(w.started).toHaveLength(1);
+  });
+
+  test('findings T3 will not take hold the run in fixing, with the work chat kept', async () => {
+    const w = world();
+    await toReview(w);
+    const review = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    );
+    w.end('t2', 'review.json', {
+      verdict: 'changes',
+      summary: 'no',
+      findings: [{ title: 'x', path: 'a', line: 1, body: 'b' }],
+    });
+    await review;
+    w.sendFails = ['T3 is down', 'T3 is down', 'T3 is down', 'T3 is down'];
+    await w.next();
+    expect(w.stage()).toBe('fixing');
+    expect(w.started).toHaveLength(2);
+    expect(w.facts()?.send).toMatchObject({ what: 'findings', state: 'held' });
+    expect(asks(w, 'stalled')).toHaveLength(1);
+  });
+
+  test("a stopped run's retry, a new run of the issue, goes back to the chat that holds the approved plan", async () => {
+    const w = world();
+    await approved(w);
+    w.sendFails = ['T3 is down', 'T3 is down', 'T3 is down', 'T3 is down'];
+    await w.next(); // held
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: false, by: 'owner' }); // the owner stops it
+    w.queue.length = 0;
+    w.live.delete('t1');
+    const retry = dispatch({ runId: 'run2' }, { plans: 'always' });
+    await pipeline.startRun(w.deps, retry);
+    await w.next(); // its plan step
+    expect(w.started).toHaveLength(1); // no new chat
+    expect(w.facts('run2')).toMatchObject({ thread: 't1', plan: PLAN.plan, approved: true });
+    expect(w.reports.filter((r) => r.runId === 'run2' && r.report.ask)).toEqual([]); // its OK is not asked again
+    expect(w.queue.map((q) => q.data.step)).toEqual(['work']);
+    const step = w.next();
+    await until(
+      () => goAheads(w).length,
+      (n) => n === 1,
+    );
+    expect(goAheads(w)[0]?.[0]).toBe('t1');
+    w.end('t1', 'card.json', PR, 'run2');
+    await step;
+    expect(w.stage('run2')).toBe('pr_open');
+    expect(w.started).toHaveLength(1);
+  });
+
+  test('a run from before approvals were kept, failed on its go-ahead, is taken back as approved; one only stopped asks once', async () => {
+    const w = world();
+    await approved(w);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    w.queue.length = 0;
+    const legacy = (ended: string) => {
+      const facts = { ...w.facts(), approved: false, planThread: '', ended };
+      w.deps.db.update(runs).set({ facts }).where(eq(runs.runId, 'run1')).run();
+    };
+    legacy('T3 did not take the go-ahead.');
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run2' }, { plans: 'always' }));
+    await w.next();
+    expect(w.facts('run2')).toMatchObject({ thread: 't1', approved: true });
+    expect(w.stage('run2')).toBe('working');
+    expect(w.reports.filter((r) => r.runId === 'run2' && r.report.ask)).toEqual([]);
+
+    legacy('stopped by owner'); // its plan was never OK'd
+    w.queue.length = 0;
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run3' }, { plans: 'always' }));
+    await w.next();
+    expect(w.facts('run3')).toMatchObject({ thread: 't1', approved: false });
+    expect(w.stage('run3')).toBe('plan_ok');
+    expect(w.reports.filter((r) => r.runId === 'run3' && r.report.ask?.kind === 'plan')).toHaveLength(1);
+    expect(w.started).toHaveLength(1);
+  });
+
+  test('a declined plan is never taken back, and an unknown chat is not either', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch({}, { plans: 'always' }));
+    let step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1', 'card.json', PLAN);
+    await step;
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: false, by: 'owner' });
+    w.queue.length = 0;
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run2' }, { plans: 'always' }));
+    step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    ); // a new chat plans again
+    expect(w.facts('run2')?.thread).toBe('t2');
+    w.end('t2', 'card.json', PLAN, 'run2');
+    await step;
+    await pipeline.stopRun(w.deps, 'run2', 'owner');
+    w.queue.length = 0;
+    w.runs = () => Promise.resolve({ going: [], last: '' }); // T3 shows no such chat any more
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run3' }, { plans: 'always' }));
+    await until(
+      () => w.queue.length,
+      (n) => n > 0,
+    );
+    const fresh = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 3,
+    );
+    expect(w.facts('run3')?.thread).toBe('t3');
+    w.end('t3', 'card.json', PLAN, 'run3');
+    await fresh;
+  });
+
+  test('a chat another run went back to is not stopped by the run that was over', async () => {
+    const w = world();
+    await approved(w);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    const stop = w.queue.find((q) => q.data.step === 'stop');
+    w.queue.length = 0;
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run2' }, { plans: 'always' }));
+    await w.next(); // run2 goes back to t1
+    expect(w.facts('run2')?.thread).toBe('t1');
+    if (stop) w.queue.unshift(stop);
+    await w.next(); // run1's stop: t1 is run2's now
+    expect(w.stopped).toEqual([]);
+    expect(w.stage('run1')).toBe('stopped');
+  });
+
+  test('a chat T3 will not start yet (it is restarting) is tried again before the run fails', async () => {
+    const w = world();
+    w.startFails = ['No running T3 Code server', 'No running T3 Code server'];
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    expect(w.stage()).toBe('planning');
+    expect(w.reports.some((r) => (r.report.detail ?? '').includes('No running T3 Code server (try 1'))).toBe(true);
+    w.end('t1', 'card.json', PLAN);
+    await step;
+
+    const down = world();
+    down.startFails = Array.from({ length: 10 }, () => 'No running T3 Code server');
+    await pipeline.startRun(down.deps, dispatch());
+    await down.next();
+    expect(down.stage()).toBe('failed'); // no chat yet: nothing to keep
+    expect(down.facts()?.ended).toBe('Could not start a chat: No running T3 Code server');
   });
 });
 

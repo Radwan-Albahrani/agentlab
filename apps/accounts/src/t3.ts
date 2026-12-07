@@ -126,12 +126,21 @@ export async function startChat(
   const r = await thread(ctx, ['start', '--json', '--title', title.slice(0, 120), ...model, project, '-'], message);
   const tid = str(r.out['threadId']);
   if (r.ok && tid) return { thread: tid };
-  if (r.timedOut) return { error: 't3 timed out' };
-  return { error: (str(r.out['error']) || str(r.out['raw']) || r.stderr || 'T3 did not start it').slice(0, 300) };
+  return { error: failure(r, 'T3 did not start it') };
 }
 
-export async function sendChat(ctx: Ctx, threadId: string, message: string): Promise<boolean> {
-  return (await thread(ctx, ['send', '--json', threadId, '-'], message)).ok;
+// Why a `t3 thread` call failed, in T3's own words (or that it timed out).
+function failure(r: Threaded, fallback: string): string {
+  if (r.timedOut) return 't3 timed out';
+  return (str(r.out['error']) || str(r.out['message']) || str(r.out['raw']) || r.stderr || fallback).slice(0, 300);
+}
+
+export type Sent = { ok: true } | { ok: false; why: string };
+
+// A message into the chat: whether T3 took it, else why not (a timeout may still have delivered it: see chatActivity).
+export async function sendChat(ctx: Ctx, threadId: string, message: string): Promise<Sent> {
+  const r = await thread(ctx, ['send', '--json', threadId, '-'], message);
+  return r.ok ? { ok: true } : { ok: false, why: failure(r, 'T3 did not take it') };
 }
 
 // Whether the chat has a run without a finished status.

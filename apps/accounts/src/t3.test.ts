@@ -14,6 +14,7 @@ import {
   pendingRequests,
   respond,
   runtimeModeOf,
+  sendChat,
   settle,
   strongestModel,
   submitted,
@@ -292,6 +293,46 @@ describe("a watch's check chats as T3 shows them", () => {
     } finally {
       t3.stop();
     }
+  });
+});
+
+describe('a message into a chat', () => {
+  const homes: string[] = [];
+  afterAll(() => {
+    for (const home of homes) rmSync(home, { recursive: true, force: true });
+  });
+  const sending = (reply: { code: number; stdout: string; stderr: string }) => {
+    const ctx = testCtx();
+    homes.push(ctx.env.home);
+    ctx.sh.answer = () => reply;
+    return ctx;
+  };
+
+  test('is taken, or says why T3 did not take it: its own error, its stderr, or a timeout', async () => {
+    expect(await sendChat(sending({ code: 0, stdout: '{"runId":"r1"}', stderr: '' }), 't1', 'go')).toEqual({
+      ok: true,
+    });
+    const error = JSON.stringify({ error: 'the chat is still settling' });
+    expect(await sendChat(sending({ code: 1, stdout: error, stderr: '' }), 't1', 'go')).toEqual({
+      ok: false,
+      why: 'the chat is still settling',
+    });
+    expect(await sendChat(sending({ code: 1, stdout: 'not json', stderr: '' }), 't1', 'go')).toEqual({
+      ok: false,
+      why: 'not json',
+    });
+    expect(await sendChat(sending({ code: 1, stdout: '', stderr: 'No running T3 Code server' }), 't1', 'go')).toEqual({
+      ok: false,
+      why: 'No running T3 Code server',
+    });
+    expect(await sendChat(sending({ code: 124, stdout: '', stderr: '' }), 't1', 'go')).toEqual({
+      ok: false,
+      why: 't3 timed out',
+    });
+    expect(await sendChat(sending({ code: 1, stdout: '', stderr: '' }), 't1', 'go')).toEqual({
+      ok: false,
+      why: 'T3 did not take it',
+    });
   });
 });
 

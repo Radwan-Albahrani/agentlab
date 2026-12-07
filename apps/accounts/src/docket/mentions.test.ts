@@ -88,7 +88,7 @@ class World implements Chats {
   send(thread: string, message: string) {
     this.sent.push([thread, message]);
     this.live.add(thread);
-    return Promise.resolve(true);
+    return Promise.resolve({ ok: true as const });
   }
 
   running(thread: string) {
