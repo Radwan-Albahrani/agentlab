@@ -145,10 +145,14 @@ never touches Tailscale's settings; links (pairing, Open T3, Files, the browser 
 
 **Public URLs** (`[public]`, opt-in, any `auth.mode`). An agent publishes one of its ports on the internet with
 `agentlab expose <port> [name] [--path /prefix]` (image command, `apps/agent-tools/src/expose.ts`), for webhooks or
-demos. The hostname is `[public] hostname` with `{name}` and `{agent}` filled in: flat (`{name}-{agent}.example.com`,
-one `*.example.com` wildcard, free Universal SSL; route names then take no dash, so no two agents' names can meet)
-or nested (`{name}.{agent}.pub.example.com`, a `*.<agent>.pub.example.com` per agent, which needs an Advanced
-Certificate). Shared logic (pattern, checks, Traefik routes) is `@agentlab/cluster`'s `public.ts`.
+demos. The hostname is `[public] hostname` with `{name}` and `{agent}` filled in: flat (`{name}-{agent}.example-pub.com`,
+one `*.example-pub.com` wildcard, free Universal SSL; route names then take no dash, so no two agents' names can meet)
+or nested (`{name}.{agent}.pub.example-pub.com`, a `*.<agent>.pub.example-pub.com` per agent, which needs an Advanced
+Certificate per agent and puts every agent id in the public Certificate Transparency logs; prefer flat). The zone must
+be a separate one: config refuses a pattern whose wildcard parent or zone equals, is above or is below any of
+`domain`, `hub_domain`, `pair_domain`, `coolify_domain`, the tinyauth domain or Bark's name (cookie scope; `scopeProblems`).
+The public routers strip the gate's `X-Agentlab-*`, `Cookie`, tinyauth's `Remote-*`, `Cf-Access-*` and `Tailscale-User-*`
+headers (`STRIPPED`), and a `--path` prefix matches whole segments (`/hook` and `/hook/x`, never `/hook-admin`). Shared logic (pattern, checks, Traefik routes) is `@agentlab/cluster`'s `public.ts`.
 - **Set up once, token on the host.** `agentctl apply` (`cloudflare.syncPublic`) keeps a tunnel of its own,
   `agentlab-<cluster>-public` (never the cluster's tunnel, whose ingress a private setup sets to 404 only): its
   ingress sends each wildcard name to `http://edge:8091` and anything else to 404; one proxied wildcard CNAME per

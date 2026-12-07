@@ -33,7 +33,9 @@ export const DENIED_PORTS: Readonly<Record<number, string>> = {
   8792: 'code mode',
   9222: "Chrome's debugging port",
 };
-// The headers the edge's gate signs: a public request must never carry them to an agent.
+// Headers a public request must never carry to an agent: the ones the edge's gate signs, the cookies (the cluster's
+// session cookies are scoped to its own names, but a client may still send any), and every identity header the other
+// auth layers set (tinyauth's Remote-*, Cloudflare Access, Tailscale), which an agent's app might trust.
 export const STRIPPED = [
   'X-Agentlab-User',
   'X-Agentlab-Admin',
@@ -41,6 +43,16 @@ export const STRIPPED = [
   'X-Agentlab-Proof',
   'X-Agentlab-Site',
   'X-Agentlab-Target',
+  'Cookie',
+  'Remote-User',
+  'Remote-Email',
+  'Remote-Name',
+  'Remote-Groups',
+  'Cf-Access-Jwt-Assertion',
+  'Cf-Access-Authenticated-User-Email',
+  'Tailscale-User-Login',
+  'Tailscale-User-Name',
+  'Tailscale-User-Profile-Pic',
 ];
 const STRIP = 'public-strip';
 
@@ -96,6 +108,53 @@ export function patternProblems(pattern: string, zone: string): string[] {
   return out;
 }
 
+// Every hostname the cluster owns, whatever the network mode: no public route may take one. Shared by the config check
+// and the host's request check; agentctl's render.publicHosts and privateNames are subsets (its tests keep them so).
+// Bark's private name is not in cluster.json (it never leaves the host): the config check passes it as `bark`, and
+// scopeProblems then keeps every public host away from it, so no request can collide with it.
+export function ownNames(
+  cluster: Pick<ClusterJson, 'agents' | 'domain' | 'hub_domain' | 'coolify_domain' | 'auth'>,
+  bark = '',
+): string[] {
+  const names = [
+    cluster.domain,
+    cluster.hub_domain,
+    cluster.coolify_domain,
+    cluster.auth.tinyauth.domain,
+    bark,
+    ...cluster.agents.map((a) => a.pair_host),
+  ];
+  return [...new Set(names.filter(Boolean))];
+}
+
+const related = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+
+// Cookies: a browser sends a cookie set for example.com to every name under it, and a name under example.com may set
+// one for it. Public routes are the agents' own apps, so a public wildcard's parent (per agent, for a nested pattern)
+// and the [public] zone (a nested pattern's apps may set a cookie for it) must not equal, sit above or sit below any
+// name that holds a session (the cluster's, the hub's, tinyauth's, the pair
+// hosts', Coolify's, Bark's): a public app could read or set those cookies. Use a zone of its own, as GitHub keeps
+// githubusercontent.com apart from github.com. Config check: [] when the pattern is safe.
+export function scopeProblems(
+  pattern: string,
+  zone: string,
+  agents: readonly string[],
+  names: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const parents = agents.map((a) => routeHost(pattern, a, 'x').split('.').slice(1).join('.'));
+  for (const parent of new Set([...parents, zone].filter(Boolean))) {
+    const hit = names.find((n) => related(n, parent));
+    if (!hit) continue;
+    out.push(
+      `[public] hostname: ${parent} is, or is above or below, the cluster's own name ${hit}, so a public app could ` +
+        `read and set its cookies. Use a separate zone for public URLs (like githubusercontent.com vs github.com), ` +
+        `e.g. "{name}-{agent}.example-pub.com"`,
+    );
+  }
+  return out;
+}
+
 // The zone when [public] doesn't name one: [cloudflare] zone when the pattern is under it, else its last two labels.
 export function zoneFor(pattern: string, cloudflareZone: string): string {
   if (cloudflareZone && pattern.endsWith(`.${cloudflareZone}`)) return cloudflareZone;
@@ -137,7 +196,7 @@ export type Checked = { ok: true; route: PublicRoute; host: string } | { ok: fal
 
 // The host's check of one agent's request: the agent is the one whose disk it came from, never one the request names.
 export function checkExpose(
-  cluster: Pick<ClusterJson, 'agents' | 'domain' | 'hub_domain'> & { public: PublicCfg },
+  cluster: Pick<ClusterJson, 'agents' | 'domain' | 'hub_domain' | 'coolify_domain' | 'auth'> & { public: PublicCfg },
   agent: string,
   ask: Ask,
   routes: readonly PublicRoute[],
@@ -162,8 +221,7 @@ export function checkExpose(
   const host = routeHost(pub.hostname, agent, ask.name);
   if (!LABEL.test(host.split('.')[0] ?? ''))
     return { ok: false, why: `${host}: its first label is over 63 characters` };
-  const own = new Set([cluster.domain, cluster.hub_domain, ...cluster.agents.map((a) => a.pair_host)]);
-  if (own.has(host)) return { ok: false, why: `${host} is one of the cluster's own names` };
+  if (ownNames(cluster).includes(host)) return { ok: false, why: `${host} is one of the cluster's own names` };
   const clash = routes.find((r) => r.agent !== agent && routeHost(pub.hostname, r.agent, r.name) === host);
   if (clash) return { ok: false, why: `${host} is taken` };
   const mine = routes.filter((r) => r.agent === agent);
@@ -214,8 +272,15 @@ export function liveRoutes(
   return out;
 }
 
+// A prefix is whole path segments: /webhook matches /webhook and /webhook/x, never /webhook-admin.
+export function pathRule(path: string): string {
+  const base = path.replace(/\/+$/, '');
+  if (!base) return 'PathPrefix(`/`)';
+  return `(Path(\`${base}\`) || PathPrefix(\`${base}/\`))`;
+}
+
 // Traefik's routes for them: on the `public` entrypoint only, each router naming it (a router without entryPoints
-// would join every entrypoint), the gate's headers removed.
+// would join every entrypoint), the gate's and other identity headers and cookies removed.
 export function publicEdge(
   cluster: Pick<ClusterJson, 'agents'> & { public: PublicCfg },
   routes: readonly PublicRoute[],
@@ -225,7 +290,7 @@ export function publicEdge(
   for (const { route, host, upstream } of liveRoutes(cluster, routes)) {
     const id = `public-${route.agent}_${route.name}`; // '_' is in neither an agent id nor a route name
     let rule = `Host(\`${host}\`)`;
-    if (route.path) rule += ` && PathPrefix(\`${route.path}\`) && !PathRegexp(\`${TRAVERSAL}\`)`;
+    if (route.path) rule += ` && ${pathRule(route.path)} && !PathRegexp(\`${TRAVERSAL}\`)`;
     routers[id] = { entryPoints: [PUBLIC_ENTRYPOINT], rule, service: id, middlewares: [STRIP] };
     services[id] = { loadBalancer: { servers: [{ url: upstream }], passHostHeader: true } };
   }

@@ -153,9 +153,13 @@ protocol = "http2" # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works
 # the host; it also needs "Cloudflare Tunnel → Edit" and "Zone · DNS → Edit"), in any auth.mode
 # enabled = false
 # zone = "" # the Cloudflare zone; "" = [cloudflare] zone, or the hostname's last two labels
-# hostname = "{name}-{agent}.example.com" # {name}: the route's name, {agent}: the agent's id. Flat like this, one
-# *.example.com wildcard covers every agent (free Universal SSL) and route names take no dashes; nested,
-# "{name}.{agent}.pub.example.com", needs an Advanced Certificate for the 2-level wildcards (one per agent)
+# hostname = "{name}-{agent}.example-pub.com" # {name}: the route's name, {agent}: the agent's id.
+# USE A SEPARATE ZONE for public URLs (like githubusercontent.com vs github.com): agents' public apps must not share
+# a zone with the hub, tinyauth or the cluster's own names (domain, hub_domain, pair_domain, coolify_domain), or they
+# could read and set those cookies; agentctl refuses a pattern that does.
+# Flat, as above: one *.example-pub.com wildcard covers every agent (free Universal SSL), route names take no dashes.
+# Nested, "{name}.{agent}.pub.example-pub.com": needs an Advanced Certificate for the 2-level wildcards, one per
+# agent, and a certificate per agent puts every agent id in the public Certificate Transparency logs. Prefer flat.
 
 [coolify] # only with deploy = "coolify"
 url = "http://127.0.0.1:8000"

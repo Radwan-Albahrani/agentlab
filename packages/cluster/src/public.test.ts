@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   checkExpose,
   liveRoutes,
+  ownNames,
   patternProblems,
+  pathRule,
+  scopeProblems,
   PUBLIC_ENTRYPOINT,
   publicEdge,
   publicEdgeText,
@@ -18,12 +21,12 @@ import {
 } from './public.ts';
 import { exampleCluster } from './testing.ts';
 
-const FLAT = '{name}-{agent}.example.com';
-const NESTED = '{name}.{agent}.pub.example.com';
+const FLAT = '{name}-{agent}.example-pub.com';
+const NESTED = '{name}.{agent}.pub.example-pub.com';
 
 function cluster(hostname = FLAT, enabled = true) {
   const c = exampleCluster();
-  return { ...c, public: { enabled, zone: 'example.com', hostname } };
+  return { ...c, public: { enabled, zone: 'example-pub.com', hostname } };
 }
 
 type Rec = Record<string, Record<string, Record<string, unknown>>>;
@@ -31,40 +34,113 @@ const http = (doc: Record<string, unknown>): Rec['x'] => (doc as Rec)['http'] ??
 
 describe('hostname patterns', () => {
   test('flat and nested patterns are accepted', () => {
-    expect(patternProblems(FLAT, 'example.com')).toEqual([]);
-    expect(patternProblems(NESTED, 'example.com')).toEqual([]);
-    expect(patternProblems('{agent}--{name}.example.com', 'example.com')).toEqual([]);
+    expect(patternProblems(FLAT, 'example-pub.com')).toEqual([]);
+    expect(patternProblems(NESTED, 'example-pub.com')).toEqual([]);
+    expect(patternProblems('{agent}--{name}.example-pub.com', 'example-pub.com')).toEqual([]);
   });
 
   test('bad patterns name the problem', () => {
-    expect(patternProblems('', 'example.com').join(',')).toContain('required');
-    expect(patternProblems('{name}.example.com', 'example.com').join(',')).toContain('once each');
-    expect(patternProblems('{name}{name}-{agent}.example.com', 'example.com').join(',')).toContain('once each');
-    expect(patternProblems('{agent}.{name}.example.com', 'example.com').join(',')).toContain('first label');
-    expect(patternProblems('{name}x{agent}.example.com', 'example.com').join(',')).toContain('"-" between');
-    expect(patternProblems('{name}-{agent}.other.org', 'example.com').join(',')).toContain('must end in .example.com');
-    expect(patternProblems('{name}-{agent}.Example.com', 'example.com').join(',')).toContain('lowercase');
+    expect(patternProblems('', 'example-pub.com').join(',')).toContain('required');
+    expect(patternProblems('{name}.example-pub.com', 'example-pub.com').join(',')).toContain('once each');
+    expect(patternProblems('{name}{name}-{agent}.example-pub.com', 'example-pub.com').join(',')).toContain('once each');
+    expect(patternProblems('{agent}.{name}.example-pub.com', 'example-pub.com').join(',')).toContain('first label');
+    expect(patternProblems('{name}x{agent}.example-pub.com', 'example-pub.com').join(',')).toContain('"-" between');
+    expect(patternProblems('{name}-{agent}.other.org', 'example-pub.com').join(',')).toContain(
+      'must end in .example-pub.com',
+    );
+    expect(patternProblems('{name}-{agent}.Example.com', 'example-pub.com').join(',')).toContain('lowercase');
     expect(patternProblems('{name}-{agent}', '').join(',')).toContain('host name under the zone');
   });
 
   test('the zone defaults to the Cloudflare zone, else the last two labels', () => {
-    expect(zoneFor(NESTED, 'example.com')).toBe('example.com');
+    expect(zoneFor(NESTED, 'example-pub.com')).toBe('example-pub.com');
     expect(zoneFor('{name}-{agent}.example.co', 'other.org')).toBe('example.co');
   });
 
   test('hosts for both patterns', () => {
-    expect(routeHost(FLAT, 'jaicome', 't3')).toBe('t3-jaicome.example.com');
-    expect(routeHost(NESTED, 'jaicome', 't3')).toBe('t3.jaicome.pub.example.com');
+    expect(routeHost(FLAT, 'sara', 't3')).toBe('t3-sara.example-pub.com');
+    expect(routeHost(NESTED, 'sara', 't3')).toBe('t3.sara.pub.example-pub.com');
   });
 
   test('wildcards: one for a flat pattern, one per agent for a nested one; none when off', () => {
-    expect(wildcards(cluster(FLAT))).toEqual(['*.example.com']);
+    expect(wildcards(cluster(FLAT))).toEqual(['*.example-pub.com']);
     expect(wildcards(cluster(NESTED))).toEqual([
-      '*.adam.pub.example.com',
-      '*.sara-side.pub.example.com',
-      '*.sara.pub.example.com',
+      '*.adam.pub.example-pub.com',
+      '*.sara-side.pub.example-pub.com',
+      '*.sara.pub.example-pub.com',
     ]);
     expect(wildcards(cluster(FLAT, false))).toEqual([]);
+  });
+});
+
+describe('cookie scope', () => {
+  const ids = ['sara', 'adam'];
+  const names = ['agents.example.com', 'agents-hub.example.com', 'sara-t3.example.com', 'auth.example.com'];
+
+  test("a pattern whose parent is, is above or is below one of the cluster's names is refused", () => {
+    // example.com is above every name of the cluster
+    expect(scopeProblems('{name}-{agent}.example.com', 'example.com', ids, names).join(',')).toContain('separate zone');
+    // equal, and below
+    expect(scopeProblems('{name}-{agent}.agents.example.com', '', ids, names)).toHaveLength(1);
+    expect(scopeProblems('{name}-{agent}.x.agents.example.com', '', ids, names)).toHaveLength(1);
+    // nested: the parent is per agent
+    expect(scopeProblems('{name}.{agent}.agents.example.com', '', ids, names)).toHaveLength(2);
+    // the zone counts too: a nested app may set a cookie for it
+    expect(scopeProblems('{name}.{agent}.pub.example.com', 'example.com', ids, names)).toHaveLength(1);
+    expect(scopeProblems('{name}.{agent}.agents.example.com', '', ids, ['sara.agents.example.com'])).toHaveLength(1);
+  });
+
+  test('each name the cluster owns counts, including tinyauth, Coolify and Bark', () => {
+    for (const own of [
+      'hub.example-pub.com',
+      'tiny.example-pub.com',
+      'coolify.example-pub.com',
+      'bark.example-pub.com',
+    ])
+      expect(scopeProblems(FLAT, 'example-pub.com', ids, [own]), own).toHaveLength(1);
+  });
+
+  test('a zone of its own is fine, flat or nested', () => {
+    expect(scopeProblems(FLAT, 'example-pub.com', ids, names)).toEqual([]);
+    expect(scopeProblems(NESTED, 'example-pub.com', ids, names)).toEqual([]);
+    expect(scopeProblems('{name}-{agent}.example.org', 'example.org', ids, names)).toEqual([]);
+  });
+
+  test('ownNames: every name of the cluster, once, and Bark when given', () => {
+    const c = exampleCluster();
+    c.coolify_domain = 'coolify.example.com';
+    c.auth.tinyauth.domain = 'auth.example.com';
+    expect(ownNames(c)).toEqual([
+      'agents.example.com',
+      'agents-hub.example.com',
+      'coolify.example.com',
+      'auth.example.com',
+      'sara-t3.example.com',
+      'sara-side-t3.example.com',
+      'adam-t3.example.com',
+    ]);
+    expect(ownNames(c, 'bark.example.com')).toContain('bark.example.com');
+  });
+
+  test('checkExpose refuses tinyauth and Coolify names as hosts', () => {
+    const c = cluster('{name}-{agent}.example-pub.com');
+    c.coolify_domain = 'app-sara.example-pub.com';
+    expect(checkExpose(c, 'sara', { name: 'app', port: 8080 }, []).ok).toBe(false);
+    const t = cluster('{name}-{agent}.example-pub.com');
+    t.auth = { ...t.auth, tinyauth: { domain: 'app-sara.example-pub.com' } };
+    expect(checkExpose(t, 'sara', { name: 'app', port: 8080 }, []).ok).toBe(false);
+  });
+});
+
+describe('path prefixes', () => {
+  test('whole segments: /webhook never matches /webhook-admin', () => {
+    expect(pathRule('/webhook')).toBe('(Path(`/webhook`) || PathPrefix(`/webhook/`))');
+    expect(pathRule('/webhook/')).toBe('(Path(`/webhook`) || PathPrefix(`/webhook/`))');
+    expect(pathRule('/')).toBe('PathPrefix(`/`)');
+    const doc = http(publicEdge(cluster(), [{ agent: 'sara', name: 'api', port: 3000, path: '/webhook', at: 1 }]));
+    const rule = String((doc['routers']?.['public-sara_api'] as { rule?: string } | undefined)?.rule);
+    expect(rule).toContain('(Path(`/webhook`) || PathPrefix(`/webhook/`)) && !PathRegexp(');
+    expect(rule).not.toContain('PathPrefix(`/webhook`)');
   });
 });
 
@@ -76,7 +152,7 @@ describe('checkExpose', () => {
     const got = ask('sara', 'app', 8080);
     expect(got).toEqual({
       ok: true,
-      host: 'app-sara.example.com',
+      host: 'app-sara.example-pub.com',
       route: { agent: 'sara', name: 'app', port: 8080, path: '', at: 1, status: 'pending' },
     });
   });
@@ -121,19 +197,19 @@ describe('checkExpose', () => {
     const bs = [{ agent: 'adam', name: 'app', port: 8080, path: '', at: 1, status: 'approved' as const }];
     // with a dashed agent id, a flat pattern still can't make another agent's host: names have no dash
     const mine = ask('sara', 'app', 9000, bs);
-    expect(mine.ok && mine.host).toBe('app-sara.example.com');
-    // sara-side's x-sara-side.example.com can't be made by sara (name "x-side"): flat names take no dash
+    expect(mine.ok && mine.host).toBe('app-sara.example-pub.com');
+    // sara-side's x-sara-side.example-pub.com can't be made by sara (name "x-side"): flat names take no dash
     const theirs = [{ agent: 'sara-side', name: 'x', port: 8080, path: '', at: 1, status: 'approved' as const }];
     expect(ask('sara', 'x-side', 8080, theirs).ok).toBe(false);
     // the same host anyway (another pattern) is refused: first come, first served, never taken over
-    const loose = cluster('{name}.{agent}.example.com');
+    const loose = cluster('{name}.{agent}.example-pub.com');
     const held = [{ agent: 'adam', name: 'app', port: 8080, path: '', at: 1, status: 'approved' as const }];
     expect(ask('adam', 'app', 9000, held, undefined, loose).ok).toBe(true); // its own: replaced
   });
 
   test("the cluster's own names are refused", () => {
-    const c = { ...cluster('{name}-{agent}.example.com') };
-    c.agents = c.agents.map((a) => ({ ...a, pair_host: a.id === 'sara' ? 'app-sara.example.com' : a.pair_host }));
+    const c = { ...cluster('{name}-{agent}.example-pub.com') };
+    c.agents = c.agents.map((a) => ({ ...a, pair_host: a.id === 'sara' ? 'app-sara.example-pub.com' : a.pair_host }));
     expect(checkExpose(c, 'sara', { name: 'app', port: 8080 }, []).ok).toBe(false);
   });
 
@@ -178,14 +254,32 @@ describe('the edge routes', () => {
       expect((r as Record<string, unknown>)['middlewares']).toEqual(['public-strip']);
     }
     expect(doc['routers']?.['public-sara_t3']).toMatchObject({
-      rule: `Host(\`t3-sara.example.com\`) && PathPrefix(\`/api/hooks/\`) && !PathRegexp(\`${TRAVERSAL}\`)`,
+      rule: `Host(\`t3-sara.example-pub.com\`) && (Path(\`/api/hooks\`) || PathPrefix(\`/api/hooks/\`)) && !PathRegexp(\`${TRAVERSAL}\`)`,
     });
-    expect(doc['routers']?.['public-adam_demo']).toMatchObject({ rule: 'Host(`demo-adam.example.com`)' });
+    expect(doc['routers']?.['public-adam_demo']).toMatchObject({ rule: 'Host(`demo-adam.example-pub.com`)' });
     expect(doc['services']?.['public-adam_demo']).toEqual({
       loadBalancer: { servers: [{ url: 'http://agent-adam:8080' }], passHostHeader: true },
     });
     const strip = doc['middlewares']?.['public-strip'] as { headers: { customRequestHeaders: Record<string, string> } };
     expect(Object.keys(strip.headers.customRequestHeaders)).toEqual(STRIPPED);
+    expect(Object.values(strip.headers.customRequestHeaders).every((v) => v === '')).toBe(true);
+  });
+
+  test('cookies and every identity header of the other auth layers are stripped', () => {
+    for (const h of [
+      'Cookie',
+      'Remote-User',
+      'Remote-Email',
+      'Remote-Name',
+      'Remote-Groups',
+      'Cf-Access-Jwt-Assertion',
+      'Cf-Access-Authenticated-User-Email',
+      'Tailscale-User-Login',
+      'Tailscale-User-Name',
+      'Tailscale-User-Profile-Pic',
+      'X-Agentlab-Proof',
+    ])
+      expect(STRIPPED, h).toContain(h);
   });
 
   test('a prefix route refuses dot segments and encoded dots, slashes and backslashes (Traefik 3.3 forwards them)', () => {
@@ -212,8 +306,8 @@ describe('the edge routes', () => {
 
   test('nested hosts; off means no routes; the older of a clash wins', () => {
     expect(liveRoutes(cluster(NESTED), routes).map((r) => r.url)).toEqual([
-      'https://t3.sara.pub.example.com/api/hooks/',
-      'https://demo.adam.pub.example.com',
+      'https://t3.sara.pub.example-pub.com/api/hooks/',
+      'https://demo.adam.pub.example-pub.com',
     ]);
     expect(Object.keys(http(publicEdge(cluster(FLAT, false), routes))['routers'] ?? {})).toEqual([]);
     const clash = [

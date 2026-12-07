@@ -12,7 +12,8 @@ export const USAGE = `agentlab: this agent's public URLs (when the cluster has t
   agentlab expose <port> [name] [--path /prefix]
                           publish a port of this agent on https://<name>…, printed when it is live. The service must
                           listen on 0.0.0.0 (not 127.0.0.1). name defaults to the port; T3's port (3773) is public
-                          only under /api/hooks/ (its webhooks). --path limits the route to one path prefix.
+                          only under /api/hooks/ (its webhooks). --path limits the route to one path prefix
+                          (whole segments: /hook serves /hook and /hook/x, not /hook-admin).
   agentlab unexpose <name>  take it off the internet
   agentlab exposed          this agent's public URLs
 Anyone on the internet can reach an exposed route: no sign-in is in front of it.

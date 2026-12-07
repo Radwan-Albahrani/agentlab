@@ -3,11 +3,13 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
+  ownNames,
   PUBLIC_EDGE,
   PUBLIC_EDGE_FILE,
   PUBLIC_READY,
   PUBLIC_VIEW,
   readPublicReady,
+  STRIPPED,
   TRAVERSAL,
   type PublicRoute,
 } from '@agentlab/cluster';
@@ -20,8 +22,8 @@ import { OUT, Plan } from '../src/util.ts';
 import { FakeCloudflare } from './fake-cloudflare.ts';
 import { at, BASE, ONE, problems, quiet, resolve, tempDir } from './helpers.ts';
 
-const FLAT = '\n[public]\nenabled = true\nhostname = "{name}-{agent}.example.com"\n';
-const NESTED = '\n[public]\nenabled = true\nhostname = "{name}.{agent}.pub.example.com"\n';
+const FLAT = '\n[public]\nenabled = true\nhostname = "{name}-{agent}.example-pub.com"\n';
+const NESTED = '\n[public]\nenabled = true\nhostname = "{name}.{agent}.pub.example-pub.com"\n';
 const NONE = ONE.replace('mode = "tailscale"', 'mode = "none"');
 
 type Rec = Record<string, unknown>;
@@ -32,32 +34,70 @@ describe('[public] config', () => {
     expect(resolve().public).toEqual({ enabled: false, zone: '', hostname: '' });
     expect(resolve(BASE + FLAT).public).toEqual({
       enabled: true,
-      zone: 'example.com',
-      hostname: '{name}-{agent}.example.com',
+      zone: 'example-pub.com',
+      hostname: '{name}-{agent}.example-pub.com',
     });
-    const zoned = `${BASE}\n[cloudflare]\nzone = "example.com"\n${NESTED}`;
-    expect(resolve(zoned).public.zone).toBe('example.com');
-    expect(resolve(`${BASE}${NESTED}zone = "pub.example.com"\n`).public.zone).toBe('pub.example.com');
+    const zoned = `${BASE}\n[cloudflare]\nzone = "example-pub.com"\n${NESTED}`;
+    expect(resolve(zoned).public.zone).toBe('example-pub.com');
+    expect(resolve(`${BASE}${NESTED}zone = "pub.example-pub.com"\n`).public.zone).toBe('pub.example-pub.com');
   });
 
   test('cluster.json carries it (the host and hub read it)', () => {
     const json = JSON.parse(config.toJson(resolve(BASE + FLAT))) as Rec;
-    expect(json['public']).toEqual({ enabled: true, zone: 'example.com', hostname: '{name}-{agent}.example.com' });
+    expect(json['public']).toEqual({
+      enabled: true,
+      zone: 'example-pub.com',
+      hostname: '{name}-{agent}.example-pub.com',
+    });
   });
 
   test('problems are named', () => {
     expect(problems(`${BASE}\n[public]\nenabled = true\n`)).toContain('[public] hostname is required');
-    expect(problems(`${BASE}\n[public]\nenabled = "yes"\nhostname = "{name}-{agent}.example.com"\n`)).toContain(
+    expect(problems(`${BASE}\n[public]\nenabled = "yes"\nhostname = "{name}-{agent}.example-pub.com"\n`)).toContain(
       '[public] enabled must be true or false',
     );
-    expect(problems(`${BASE}\n[public]\nenabled = true\nhostname = "{agent}.example.com"\n`)).toContain('once each');
+    expect(problems(`${BASE}\n[public]\nenabled = true\nhostname = "{agent}.example-pub.com"\n`)).toContain(
+      'once each',
+    );
     expect(problems(`${BASE}${FLAT}zone = "other.org"\n`)).toContain('must end in .other.org');
     expect(problems(`${BASE}${FLAT}color = "red"\n`)).toContain("[public] unknown key 'color'");
     expect(problems(`${BASE}${FLAT}zone = "not a zone"\n`)).toContain('[public] zone must be a domain');
   });
+
+  test("a zone shared with the cluster's own names is refused (cookie scope); a separate one is fine", () => {
+    const same = '\n[public]\nenabled = true\nhostname = "{name}-{agent}.example.com"\n'; // domain: agents.example.com
+    expect(problems(BASE + same)).toContain('separate zone');
+    expect(problems(BASE + '\n[public]\nenabled = true\nhostname = "{name}-{agent}.agents.example.com"\n')).toContain(
+      'separate zone',
+    );
+    expect(
+      problems(`${BASE}\n[cloudflare]\nzone = "example.com"\n${NESTED.replace('example-pub.com', 'example.com')}`),
+    ).toContain('separate zone');
+    expect(problems(BASE + FLAT)).not.toContain('separate zone');
+    expect(problems(BASE + NESTED)).not.toContain('separate zone');
+  });
+
+  test('pair_domain, the tinyauth domain and the hub domain count as cluster names', () => {
+    const pair = BASE.replace('pair_domain = ', 'x = ').replace(
+      '[cluster]',
+      '[cluster]\npair_domain = "{id}-t3.example-pub.com"',
+    );
+    expect(problems(pair + FLAT)).toContain('separate zone');
+    expect(problems(BASE.replace('agents-hub.example.com', 'hub.example-pub.com') + FLAT)).toContain('separate zone');
+  });
+
+  test("ownNames covers every name publicHosts and privateNames return (apart from Bark's, checked at config time)", () => {
+    const cfg = resolve(BASE + FLAT);
+    const own = ownNames(cfg, cfg.bark.hostname);
+    for (const name of [...render.publicHosts(cfg), ...render.privateNames(cfg)]) expect(own).toContain(name);
+  });
 });
 
 describe('[public] rendering', () => {
+  test('the strip list holds every header tinyauth and the gate set', () => {
+    for (const h of [...render.TINYAUTH_HEADERS, ...render.CLIENT_HEADERS, 'Cookie']) expect(STRIPPED).toContain(h);
+  });
+
   test('the edge gets a container-only `public` entrypoint; none when off', () => {
     const on = strings(render.edgeService(resolve(BASE + FLAT))['command']);
     expect(on).toContain('--entrypoints.public.address=:8091');
@@ -99,7 +139,7 @@ describe('[public] rendering', () => {
     const doc = JSON.parse(edgeText.slice(edgeText.indexOf('\n') + 1)) as Rec;
     expect(at(doc, 'http', 'routers', 'public-sara_t3')).toEqual({
       entryPoints: ['public'],
-      rule: `Host(\`t3-sara.example.com\`) && PathPrefix(\`/api/hooks/\`) && !PathRegexp(\`${TRAVERSAL}\`)`,
+      rule: `Host(\`t3-sara.example-pub.com\`) && (Path(\`/api/hooks\`) || PathPrefix(\`/api/hooks/\`)) && !PathRegexp(\`${TRAVERSAL}\`)`,
       service: 'public-sara_t3',
       middlewares: ['public-strip'],
     });
@@ -112,7 +152,7 @@ describe('[public] rendering', () => {
         name: 't3',
         port: 3773,
         path: '/api/hooks/',
-        url: 'https://t3-sara.example.com/api/hooks/',
+        url: 'https://t3-sara.example-pub.com/api/hooks/',
         at: 1,
         status: 'approved',
       },
@@ -121,7 +161,7 @@ describe('[public] rendering', () => {
         name: 'app',
         port: 8080,
         path: '',
-        url: 'https://app-sara.example.com',
+        url: 'https://app-sara.example-pub.com',
         at: 2,
         status: 'pending',
       },
@@ -165,7 +205,7 @@ describe('[public] rendering', () => {
       writeFileSync(`${tmp}/state/public-routes.json`, JSON.stringify({ routes: [route] }));
       const cfg = resolve((BASE + NESTED).replace('data = "/srv/agentlab"', `data = "${tmp}"`));
       expect(JSON.parse(render.allFiles(cfg).get(PUBLIC_VIEW) ?? '')).toEqual([
-        { ...route, url: 'https://demo.omar.pub.example.com' },
+        { ...route, url: 'https://demo.omar.pub.example-pub.com' },
       ]);
     } finally {
       done();
@@ -205,12 +245,12 @@ describe('[public] Cloudflare setup on apply', () => {
     await cloudflare.syncPublic(cfg, new Plan(false));
     expect(fake.tunnels.map((t) => t['name'])).toEqual(['agentlab-test-public']);
     expect(fake.configs['t1']).toEqual({
-      config: { ingress: [{ hostname: '*.example.com', service: PUBLIC_EDGE }, { service: 'http_status:404' }] },
+      config: { ingress: [{ hostname: '*.example-pub.com', service: PUBLIC_EDGE }, { service: 'http_status:404' }] },
     });
     expect(fake.dns).toEqual([
       {
         type: 'CNAME',
-        name: '*.example.com',
+        name: '*.example-pub.com',
         content: 't1.cfargotunnel.com',
         proxied: true,
         comment: 'agentlab-test-public',
@@ -227,8 +267,8 @@ describe('[public] Cloudflare setup on apply', () => {
     expect(fake.calls.filter(([m]) => m !== 'GET').length).toBe(writes);
     await cloudflare.syncPublic(cfgOf(NONE + NESTED), new Plan(false));
     expect(fake.dns.map((r) => String(r['name'])).toSorted((x, y) => x.localeCompare(y))).toEqual([
-      '*.omar.pub.example.com',
-      '*.sara.pub.example.com',
+      '*.omar.pub.example-pub.com',
+      '*.sara.pub.example-pub.com',
     ]);
   });
 
@@ -238,7 +278,7 @@ describe('[public] Cloudflare setup on apply', () => {
     const before = structuredClone(fake.configs['main']);
     await cloudflare.syncPublic(cfgOf(BASE + FLAT), new Plan(false));
     expect(fake.configs['main']).toEqual(before);
-    fake.dns = [{ id: 'x', type: 'A', name: '*.example.com', content: '1.2.3.4' }];
+    fake.dns = [{ id: 'x', type: 'A', name: '*.example-pub.com', content: '1.2.3.4' }];
     const refused = await cloudflare.syncPublic(cfgOf(BASE + FLAT), new Plan(false)).then(
       () => null,
       (error: unknown) => error,
@@ -261,7 +301,7 @@ describe('[public] Cloudflare setup on apply', () => {
   });
 
   test('apply.publicTunnel warns instead of stopping when Cloudflare refuses', async () => {
-    fake.dns = [{ id: 'x', type: 'A', name: '*.example.com', content: '1.2.3.4' }];
+    fake.dns = [{ id: 'x', type: 'A', name: '*.example-pub.com', content: '1.2.3.4' }];
     await apply.publicTunnel(cfgOf(NONE + FLAT), new Plan(true));
     expect(OUT.warnings.join('\n')).toContain('public URLs not set up');
   });
