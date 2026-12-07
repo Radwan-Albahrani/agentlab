@@ -112,8 +112,33 @@ describe('pairing', () => {
     ctx.sh.replies.set('t3 auth session list', { code: 0, out: JSON.stringify(sessions) });
     ctx.sh.replies.set('t3 auth session revoke', { code: 0, out: '' });
     expect((await pairing.devices(ctx)).map((d) => d.id)).toEqual(['d1']);
+    expect((await pairing.devices(ctx))[0]?.app).toBe('');
     expect(await pairing.revoke(ctx, 'b1')).toBe(pairing.NO_DEVICE);
     expect(await pairing.revoke(ctx, 'd1')).toBe('');
     expect(ctx.sh.ran.at(-1)).toBe("t3 auth session revoke 'd1'");
+  });
+
+  test('a device says which T3 app it is: the apps hold a bearer token, a browser a cookie', async () => {
+    const ctx = t3();
+    const session = (id: string, method: string, deviceType: string) => ({
+      sessionId: id,
+      subject: 'one-time-token',
+      method,
+      client: { deviceType },
+      issuedAt: `2026-01-0${id}`,
+    });
+    const sessions = [
+      session('1', 'bearer-access-token', 'mobile'),
+      session('2', 'bearer-access-token', 'desktop'),
+      session('3', 'browser-session-cookie', 'mobile'),
+      session('4', 'dpop-access-token', 'tablet'),
+    ];
+    ctx.sh.replies.set('t3 auth session list', { code: 0, out: JSON.stringify(sessions) });
+    expect((await pairing.devices(ctx)).map((d) => [d.id, d.app])).toEqual([
+      ['4', 'phone'],
+      ['3', ''],
+      ['2', 'desktop'],
+      ['1', 'phone'],
+    ]);
   });
 });

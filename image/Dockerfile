@@ -8,17 +8,26 @@ FROM oven/bun:${BUN_VERSION} AS bun
 FROM ${VALKEY_IMAGE} AS valkey
 
 # Our programs: the Accounts app (run from its source, with its dependencies) and one bundle per agent command.
+FROM oven/bun:${BUN_VERSION}-slim AS manifests
+WORKDIR /app
+COPY packages/ packages/
+COPY apps/ apps/
+# only the members' package.json: the install below stays cached until one of them or the lockfile changes
+RUN find packages apps -type f ! -name package.json -delete && find packages apps -type d -empty -delete
+
 FROM oven/bun:${BUN_VERSION}-slim AS tools
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
+COPY --from=manifests /app/ ./
+RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools
 COPY packages/ packages/
 COPY apps/ apps/
-RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools \
- && bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
+RUN bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
  && mkdir -p /out/app/apps \
  && cp -a package.json node_modules packages /out/app/ \
  && cp -a apps/accounts /out/app/apps/ \
- && rm -rf /out/app/apps/accounts/test
+ && rm -rf /out/app/apps/accounts/test \
+ && chmod -R u=rwX,go=rX /out/app
 
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
@@ -141,8 +150,9 @@ COPY image/skills /etc/agent/skills
 COPY --chmod=755 image/throttle/shim /usr/local/lib/agent-throttle/shim
 COPY image/nodump.c /tmp/
 RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-nodump.so /tmp/nodump.c && rm /tmp/nodump.c
-# The build context may be on a Windows drive (everything 777).
-RUN chmod -R u=rwX,go=rX /opt/agentlab /etc/agent/skills \
+# The build context may be on a Windows drive (everything 777); /opt/agentlab/app got its modes in the tools stage,
+# where a chmod is quick (a chmod here copies every file of it into a new layer).
+RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
  && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null
 
 USER agent

@@ -380,6 +380,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     edge: edgeService(cfg),
     gate: {
       ...image(cfg, 'gate'),
+      user: `${GATE_UID}:${GATE_UID}`, // the group the Accounts keys are readable by
       restart: 'unless-stopped',
       init: true,
       environment: gateEnv,
@@ -792,7 +793,10 @@ export function edge(cfg: Cluster): Doc {
     if (a.pair_host) {
       // Apps can't do a browser sign-in: this host goes straight to T3, which accepts only paired sessions.
       const entry = privateHttps(cfg) ? ['websecure'] : pass1;
-      route(`pair-${a.id}`, `Host(\`${a.pair_host}\`)`, `${a.id}-t3`, [strip('strip')], entry);
+      // The apps reach a pair host only over https (config requires it), but Traefik says `wss` on a TLS WebSocket and
+      // `http` behind Cloudflare's tunnel; T3 checks the desktop app's DPoP proof against an https URL (#162).
+      middlewares['pair-https'] = { headers: { customRequestHeaders: { 'X-Forwarded-Proto': 'https' } } };
+      route(`pair-${a.id}`, `Host(\`${a.pair_host}\`)`, `${a.id}-t3`, [strip('strip'), 'pair-https'], entry);
     }
   }
   if (cfg.bark.hostname) {

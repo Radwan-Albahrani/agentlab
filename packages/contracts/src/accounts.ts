@@ -73,6 +73,7 @@ export const Device = z.object({
   lastSeen: z.string(),
   expires: z.string(),
   connected: z.boolean(),
+  app: z.enum(['', 'phone', 'desktop']).default(''), // the T3 app it is; '' for a browser
 });
 
 export const Onboarding = z.object({

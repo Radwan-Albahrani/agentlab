@@ -145,6 +145,10 @@ async function schedule(): Promise<void> {
 
 // Say on the hub what a chat app's setup lacks (Slack: scopes its manifest asks for): messages go unseen.
 async function checkSetup(): Promise<void> {
+  if (!chat.KEYS.length) {
+    log.info('not configured: no chat app is attached to this companion');
+    COMP.event('failed', 'Not configured: no chat app is attached', { detail: 'attach one on the hub', ok: false });
+  }
   for (const [problem, fix] of await chat.checkSetup()) COMP.event('failed', problem, { detail: fix, ok: false });
 }
 

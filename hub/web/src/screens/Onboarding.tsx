@@ -1,9 +1,8 @@
-import { useState } from 'react';
 import { useParams } from 'react-router';
-import { api } from '../api/client';
 import { useAccounts } from '../api/queries';
 import type { AccountsPage } from '../api/types';
-import { EmptyState, GlyphTile, Group, Icon, press, Row, Screen, SkeletonRows, Status, sayError } from '../ds';
+import { EmptyState, GlyphTile, Group, Icon, press, Row, Screen, SkeletonRows, Status } from '../ds';
+import { webRoute } from '../lib/t3';
 import { useAct } from './act';
 import { AddConnector, CODEX_NOTE, ConnectorRow, FlowRow } from './signIns';
 
@@ -80,21 +79,6 @@ function Steps({ agent, d }: { agent: string; d: AccountsPage }) {
 
 function Finish({ agent, d }: { agent: string; d: AccountsPage }) {
   const act = useAct();
-  const [opening, setOpening] = useState(false);
-  const openT3 = async () => {
-    setOpening(true);
-    try {
-      const link = await api.pair(agent, 'browser', 'Browser');
-      if (link.available) {
-        window.location.assign(link.url);
-        return;
-      }
-      sayError(link.reason);
-    } catch (e) {
-      sayError(e);
-    }
-    setOpening(false);
-  };
   if (d.onboarding.done)
     return (
       <Group footer="Open your chat: this browser signs in to it on the way.">
@@ -103,8 +87,9 @@ function Finish({ agent, d }: { agent: string; d: AccountsPage }) {
           icon={<GlyphTile icon="chat" />}
           title="Open T3"
           variant="action"
-          loading={opening}
-          render={press(() => void openT3())}
+          render={press(() => {
+            window.location.assign(webRoute(agent));
+          })}
         />
       </Group>
     );

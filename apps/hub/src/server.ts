@@ -18,6 +18,7 @@ import { Forbidden, NotFound, resolve, type Json } from './routes.ts';
 import type { View } from './screens/common.ts';
 import { changes } from './screens/home.ts';
 import { Refusal } from './store/files.ts';
+import { OPEN_T3, openT3, type Opened } from './t3open.ts';
 import { identityOf } from './upstream/docket.ts';
 import { notifyDocket } from './notify/docket.ts';
 
@@ -241,6 +242,42 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     }
     return json(h, req, reply, method === 'GET' ? out : { ok: true, message: out });
   };
+  // "Open T3": a navigation to the agent's T3, signed in on the way (t3open.ts), so a redirect, never JSON
+  app.get('/api/agents/:agent/t3', async (req, reply) => {
+    const text = (code: number, why: string) => send(h, req, reply, code, why, 'text/plain; charset=utf-8');
+    const who = viewerOf(h, req, opts.published);
+    if (!who.ok) return text(403, `Not allowed (${who.why}).`);
+    // another site's page may not pair this browser: only the hub's own pages, or an address typed in
+    const site = header(req)('sec-fetch-site');
+    if (site !== undefined && site !== 'same-origin' && site !== 'none')
+      return text(403, 'Cross-site request refused.');
+    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)), docket };
+    const url = new URL(req.url, 'http://hub');
+    const agent = url.pathname.split('/')[3] ?? '';
+    let opened: Opened;
+    try {
+      resolve([OPEN_T3], v.ctx, 'GET', url.pathname.replace(/\/+$/, ''));
+      const forwarded = (header(req)('x-forwarded-for') ?? '').split(',')[0]?.trim();
+      opened = await openT3(v, agent, url.searchParams.get('to') ?? '/', {
+        cookie: header(req)('cookie') ?? '',
+        userAgent: header(req)('user-agent') ?? '',
+        ip: forwarded || req.ip,
+      });
+    } catch (error) {
+      if (error instanceof Forbidden) return text(403, 'Not yours.');
+      if (error instanceof NotFound) return text(404, 'Not found.');
+      h.log.error('opening T3 failed:', error);
+      return text(500, 'Something went wrong on the hub.');
+    }
+    if (opened.cookies.length) void reply.header('Set-Cookie', opened.cookies);
+    return reply
+      .code(302)
+      .header('Location', opened.location)
+      .header('Cache-Control', 'no-store')
+      .header('Referrer-Policy', 'no-referrer')
+      .header('X-Hub-Build', h.build)
+      .send();
+  });
   app.get('/api/*', api);
   app.post('/api/*', api);
 

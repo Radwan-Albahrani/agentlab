@@ -9,11 +9,12 @@ summary() { [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "$1" >>"$GITHUB_STEP_SUMMA
 
 if [ "${1:-}" = setup ]; then
   budget=${SETUP_BUDGET:-30}
+  now=$(date +%s)  # setup ends here: gh's own first start below (1-3 s off a cold disk) is the budget's, not setup's
   times=$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${JOB_ID}" --jq '[.created_at, .started_at] | @tsv') || {
     echo "budget: cannot read this job's times"; exit 1; }
   read -r created started <<<"$times"
   wait_s=$(($(date -d "$started" +%s) - $(date -d "$created" +%s)))
-  setup_s=$(($(date +%s) - $(date -d "$started" +%s)))
+  setup_s=$((now - $(date -d "$started" +%s)))
   summary "| ${GITHUB_JOB} | wait | ${wait_s} s | ${WAIT_BUDGET:-10} s |"
   summary "| ${GITHUB_JOB} | setup | ${setup_s} s | ${budget} s |"
   [ "$wait_s" -le "${WAIT_BUDGET:-10}" ] || echo "::warning::queued ${wait_s} s, over the ${WAIT_BUDGET:-10} s budget"

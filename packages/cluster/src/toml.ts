@@ -28,6 +28,7 @@ export interface ClusterConfig extends ClusterJson {
     acme_token_file: string;
     login_method: string;
     client_session: string;
+    tunnel_idp: boolean; // the login provider's host joins Include-mode split tunnels too
     protocol: TunnelProtocol;
   };
   coolify: { url: string; token_file: string; project: string };
@@ -198,6 +199,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     network: 'private',
     require_warp: false,
     client_session: '24h',
+    tunnel_idp: false,
     https: false,
   },
   'auth.tinyauth': {
@@ -230,7 +232,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     agent_tools_hours: 6,
     wait_hours: 4,
     on_busy: 'defer',
-    deps_git_home: '',
+    deps_git_home: '', // no longer read (the dependency job tests on the machine): accepted so older files still load
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
   host_agent: {
@@ -640,6 +642,10 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   if (mode === 'cloudflare-access' && cf['network'] === 'private' && cf['require_warp'] === true) {
     problems.push('[auth.cloudflare] require_warp is for network = "public"; private is WARP-only already');
   }
+  if (typeof cf['tunnel_idp'] !== 'boolean') problems.push('[auth.cloudflare] tunnel_idp must be true or false');
+  if (mode === 'cloudflare-access' && cf['tunnel_idp'] === true && cf['network'] !== 'private' && !cf['require_warp']) {
+    problems.push('[auth.cloudflare] tunnel_idp is for network = "private" or require_warp (devices on the client)');
+  }
   if (cf['team'] && !/^[a-z0-9][a-z0-9-]*$/.test(str(cf['team']))) {
     problems.push('[auth.cloudflare] team must be the <team> of <team>.cloudflareaccess.com');
   }
@@ -717,9 +723,6 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
   }
   if (!str(updates['branch']).trim()) problems.push('[updates] branch must name a branch');
-  if (str(updates['deps_git_home']) && !str(updates['deps_git_home']).startsWith('/')) {
-    problems.push('[updates] deps_git_home must be an absolute path');
-  }
   const policy = section(raw['companion_policy'] ?? {}, 'companion_policy', problems);
   if (typeof policy['self_service'] !== 'boolean') {
     problems.push('[companion_policy] self_service must be true or false');
@@ -1020,8 +1023,6 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       agent_tools_hours: updates['agent_tools_hours'] as number,
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
-      // unset: the host agent's home, whose git signs and whose gh is signed in
-      deps_git_home: str(updates['deps_git_home']) || (hostAgentCfg.enabled ? hostAgentCfg.home : ''),
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {
@@ -1031,6 +1032,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       acme_token_file: acmeToken,
       login_method: str(authCf['login_method']),
       client_session: str(authCf['client_session']),
+      tunnel_idp: authCf['tunnel_idp'] === true && mode === 'cloudflare-access',
       protocol: cloudflare['protocol'] as TunnelProtocol,
     },
     coolify: { url: str(coolify['url']), token_file: coolifyToken, project: str(coolify['project']) },

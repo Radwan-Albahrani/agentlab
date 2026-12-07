@@ -93,6 +93,15 @@ it do that without Gateway TLS decryption. agentlab's own public DNS records and
 `require_warp = true` adds a `device_posture` require rule (the account's Gateway posture check) to the people policy
 there.
 
+Re-authentication through the client (private or `require_warp`): setup adds only the team domain
+(`<team>.cloudflareaccess.com`, or the organization's `auth_domain`) to every Include-mode device profile's split
+tunnel, described `agentlab: client re-authentication`, and never changes how the company's other sign-ins are routed.
+`[auth.cloudflare] tunnel_idp = true` adds the login provider's host too (e.g. `accounts.google.com`), which sends every
+sign-in with that provider on enrolled devices through WARP; setup records the hosts it added in
+`<data>/state/cloudflare-idp.json` and never adds back one a person removed (`agentctl cloudflare setup --readd-idp`
+does). With `tunnel_idp` off, setup removes the IdP entries it added itself and keeps everyone else's; `doctor` warns
+about a general sign-in host (Google, Microsoft, GitHub, Okta) left in an Include list.
+
 **Private over HTTPS** (`[auth.cloudflare] https = true`, written by setup for new installs). Gateway TLS decryption
 stays off, so no Cloudflare root certificate goes on devices; Access still allows or refuses each connection to the
 private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypted request. Instead:
@@ -316,6 +325,20 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
      why.
    - `tailscale`: the tailnet URL itself (identity comes with the connection).
      Paired devices are listed and revocable (`t3 auth session`).
+5. **Every "Open T3" lands signed in.** A chat button on the hub first tries the T3 app (`t3code://threads/<env>/<id>`)
+   when an app of this device's kind (phone or desktop: T3 apps hold bearer sessions, `GET /api/t3-apps`) is paired
+   with that agent and this browser hasn't seen it fail; if the page is still visible and focused 1.6 s later, it goes
+   to the web instead and remembers that for a week. The web way is `GET /api/agents/<id>/t3?to=<path>`, a redirect.
+   T3 keeps a browser's session in an HttpOnly cookie on its own host and answers `/api/auth/session` for it, so only
+   whoever serves a page on that host can tell whether this browser is signed in and set a new cookie: the hub when T3
+   is published on a port of the hub's own host (cookies ignore ports), else the gate at `/_agentlab/t3/<id>?next=`
+   on the cluster domain (the view switch plus the sign-in). Either one passes the browser's `t3_session_*` cookies
+   to T3; when T3 doesn't take them, it mints a one-time browser credential through the agent's Accounts app (`t3 auth
+pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`, as the browser's user agent and
+   address) and hands the browser T3's Set-Cookie with the redirect, so the credential never reaches the browser, a
+   URL or a log. Only the agent's owner is paired; an admin opening someone else's agent and the host agent (whose T3
+   takes no container's calls) are sent there plainly, and so is anyone when T3 doesn't answer. The hub route refuses a
+   `Sec-Fetch-Site: cross-site` request.
 
 ## Companions the agent can change
 
@@ -676,7 +699,7 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                       |
-| `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from main plus the accepted upgrades, checked here quickly and decided by CI on a `deps/*` branch (only the jobs the change affects; a red job is rerun with and without the upgrade before anything is held), kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
+| `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from the deployed release plus the accepted upgrades, tested on this machine (install, typecheck and the tests the change affects, one app or package at a time, capped; a red test is rerun with and without the upgrade before anything is held), kept only when that passes (the next `update` builds a release with them; see Staying up to date) |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
@@ -753,13 +776,14 @@ minutes on a first start.
 - `agentctl update` never deploys during heavy work: agentlab's transient units in `agentlab.slice` (host jobs, the
   dependency checks' sandboxes, conversions, the storage scan), or a host short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
   `--force`. `update --dry-run` says what would hold it.
-- Once a deploy is verified (agents healthy, host units active, core and Docket services up after 30 s), its release
+- Once a deploy is verified (agents healthy, host units active, core and Docket services up, each started at least 30 s
+  before; only those the deploy restarted are waited for), its release
   is linked as `/opt/agentlab/releases/good`. A deploy that fails or comes up unhealthy puts the previous agent image
   back, re-links `current` to the last good release and runs that release's `apply`; the failed release goes into
   `releases/held`, and the launcher doesn't build it again until the commit or the dependency overlay moves on.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
-- Its output is a line per step with a short result and a closing summary (`rollback armed` only when a last good
+- Its output is a line per step with a short result and how long it took, and a closing summary with the total (`rollback armed` only when a last good
   release was there to go back to); the running step has a spinner in a terminal. Warnings and failures print in
   full; the details go to `<data>/state/update.log`, or to the terminal with `--verbose` (or `AGENTLAB_VERBOSE=1`).
 
@@ -867,83 +891,80 @@ Two layers, both of which never cut off a running T3 turn by default:
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
   again. Config files a new version reads are agentctl's renders (`apply` writes them), so they change with the code
   that needs them.
-- **Our images** carry what they were built from (`agentlab.source`: the release, i.e. commit and accepted overlay,
-  and the build arguments), so `update` builds only those that differ and, with nothing new, builds and deploys
-  nothing. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
+- **Our images** carry what they were built from (`agentlab.source`: a hash of the build arguments and of every file
+  the image is built from: its Dockerfile, the workspace's install files and every member's `package.json`, the
+  folders of the members it runs and those they depend on, and what else its Dockerfile copies;
+  `apps/agentctl/src/images.ts`), so `update` builds only the images a change reaches, at most two at a time, and
+  deploys only their stacks; with nothing new it builds and deploys nothing. Each Dockerfile installs from the
+  members' `package.json` alone, so a source change keeps the install layer cached. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
   (`REFRESH`, the ISO week, one of its build arguments). The agent image before is kept as `agentlab/agent:previous`
   when a new one replaces it; when the
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
-- **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are decided
-  by CI, never by suites on the host (a full `bun test` once grew to 28 GB and took the homelab down). The host's
-  daily `deps-upgrade` job (`apps/host/src/deps/`) keeps these promises:
-  - **One base, main's.** Every run starts from origin/main as it is when the run starts, plus the accepted overlay
-    (applied by the release's own `apps/agentctl/src/overlay.ts`, as a release would build it), never from the
-    deployed release, so a fix pushed to main counts at once. When the overlay changes main's dependency files, the
-    base is one signed commit on main holding them; every branch of the run (candidates, reruns, controls) sits on it,
-    so a candidate's own commit holds only its change. A run stays on the main it started from whatever is deployed
-    meanwhile.
-  - **A quick check here, CI decides.** The candidates are applied to a scratch copy of the base, and when packages
-    or Bun moved, checked: `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run typecheck` (a sandboxed
-    unit without network, the same cap, 15 min; a failure lists the code it points at, `path:line message`). The
-    dependency files are then committed, signed, as a `deps/<date>-<hash>` branch and pushed to the checkout's GitHub
-    origin with the git and gh of `[updates] deps_git_home` (a home whose git config signs commits and whose gh is
-    signed in with `repo`; empty: every run fails saying so). `ci-ok`, read job by job from the workflow run on that
-    commit (`gh api`, polled every 2 min as a delayed job, at most 2 h per run), is the verdict.
-  - **Only what the change can affect.** CI's one selector, `scripts/ci/affected.ts` (run by every job's setup), reads
-    a `deps/**` commit against its parent, as it reads a pull request's diff: the same file rules, with the files that
+- **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are kept
+  current on every machine that runs agentlab by the host's daily `deps-upgrade` job (`apps/host/src/deps/`): each
+  machine upgrades, tests on itself (capped), and deploys through `update`. It needs no GitHub sign-in, push access
+  or host agent. The repo itself is kept current by Dependabot (`.github/dependabot.yml`), whose pull requests CI
+  checks like any other. The job keeps these promises:
+  - **One base, the deployed release's.** Every run starts from the release the machine runs (agentctl's `current`
+    link), read as its commit has it (the dependency files the release build replaced are put back from its
+    `.deps-base`), plus this install's pins and the accepted overlay (applied by the release's own
+    `apps/agentctl/src/overlay.ts`, as a release would build it). A run stays on the release it started from.
+  - **Tested here, never a whole suite at once.** The candidates are applied to a scratch copy of the base and
+    checked: when packages or Bun moved, `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run
+    typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,
+    `path:line message`); then the tests the change can affect, one app or package per sandboxed unit (the same cap,
+    15 min each; a full `bun test` once grew to 28 GB and took the homelab down). Tests that run on a real Valkey get
+    one of their own inside their unit (the host's `valkey-server`, on a socket in the unit's private `/tmp`).
+  - **Only what the change can affect.** The copy's own `scripts/ci/affected.ts --deps-dirs <base> <copy>` reads its
+    dependency files against the base's, with the same rules CI applies to a pull request and the files that
     otherwise reach everything read key by key. A new Bun, a lock moved with no manifest, or anything but a version
-    moved there runs everything; an image pin runs the stacks' render tests (`apps/agentctl`), Valkey's also the agent
-    image and the tests on a real Valkey; a build pin the agent image and the render tests; a root tool only the linter
-    runs (`oxlint`, `oxlint-tsgolint`) the workspace lint, any other root package every test too; a member's package
-    what its manifest reaches (its tests and its dependents', their lint, the browser suite through the hub or Docket,
-    every image). `CI-Job: <kind>` lines in a commit message narrow that to the job kinds they name (a kind is a job
-    without its shard: `tests`, `lint (workspace)`, `browser`, `image (apps/gate)`). A job the selection does not
-    reach passes having run nothing; `ci-ok` passes when no job failed.
-  - **Attribution, not guessing.** A red run is not yet the upgrade's: its red job kinds (red when any shard is) are
-    pushed again, side by side, on the candidate (`-rerun`) and on the base's tree alone (`-control`, committed on the
-    rerun so its diff, the upgrade undone, selects the same jobs), each naming exactly those kinds. Only a kind red on
-    the candidate again while green on the base holds the upgrade back. Red on the base too
-    is main's own failure; green on the rerun is a flake. Either way the upgrade is taken (when nothing else failed)
-    and the job is recorded as a flake with its job's link: shown once, on the run's card, as a bug to fix. A job
-    already red on the base this run is the base's at once, without reruns.
+    moved there runs every app and package; an image pin runs the stacks' render tests (`apps/agentctl`), Valkey's also
+    the tests on a real Valkey; a build pin the render tests; a root tool only the linter runs (`oxlint`,
+    `oxlint-tsgolint`) only the install (no lint runs here), any other root package every test; a member's package its tests and its dependents'.
+    When the selector can't say, every app and package with tests runs, still one at a time.
+  - **Attribution, not guessing.** A red test is not yet the upgrade's: its folder runs again on the candidate and on
+    the base alone (installed once a run from its own lock). Only a test red on the candidate again while green on the
+    base holds the upgrade back. Red on the base too fails on this machine without the upgrade (a missing tool, say);
+    green on the rerun is a flake. Either way the upgrade is taken (when nothing else failed) and the test is recorded
+    as a flake: shown once, on the run's card, as a bug to fix. A test already red on the base this run is the base's
+    at once, without reruns.
   - **A real failure explains itself.** A held upgrade (`held.json`) keeps its check (`install`, `typecheck`,
-    `download`, `ci`), the CI run's URL and, for CI, which jobs failed twice with it and passed without it and their
-    first errors (`path:line message`); the hub says the first one in a sentence and Jobs has the whole log, as the
-    task for whoever fixes the code. Nothing fixes code by itself. A set of many that is held is bisected: each upgrade
-    alone on top of what passed, at most 4 a run (the rest wait for the next run).
-  - **Retried once per change.** A hold is tried again only when main has moved on (a fix may be in it) or a newer
-    version is out, never silently every day.
+    `download`, `test`) and, for tests, which failed twice with it and passed without it and their failed cases; the
+    hub says the first one in a sentence and Jobs has the whole log, as the task for whoever fixes the code. Nothing
+    fixes code by itself. A set of many that is held is bisected: each upgrade alone on top of what passed, at most 4 a
+    run (the rest wait for the next run).
+  - **Retried once per change.** A hold is tried again only when the deployed release has moved on (a fix may be in
+    it) or a newer version is out, never silently every day.
   - **A hold ends when its version arrives.** A hold counts only while the tree it is judged against has not reached
     its version (`@agentlab/releases/held`, `liveHolds`): the job judges against its base, the hub's card and
-    `agentctl status` against the running release. When main takes the version another way, or a newer one replaces
-    it, the hold is gone from the card on the next deploy and from `held.json` on the next run.
+    `agentctl status` against the running release. When a release takes the version another way, or a newer one
+    replaces it, the hold is gone from the card on the next deploy and from `held.json` on the next run.
   - **Durable and bounded.** The run is an XState machine (`machine.ts`) saved in `<data>/state/deps/run.json` after
-    every move: `finding → checking → pushing → awaiting_ci → accepting → done`, with `attributing → awaiting_reruns`
-    (and `rerun_push_failed`) for a red run, `bisecting` (where to next), `push_failed` (a failed push tried again in
-    15 min, at most 3 pushes, then `failed`) and `failed`. A restart or deploy mid-run carries on where it was, waiting
-    for the same CI runs. One process moves the run at a time (`run.lock`), and the job waiting on CI owns it
-    (`lease.json`, until its wait ends plus an hour): a job started meanwhile (the schedule, `update` after a deploy,
-    the hub's "run now") joins the run in flight and ends at once. A CI run that doesn't finish in 2 h defers its set
-    to the next run; the whole run is bounded at 8 h, past which what passed is taken and the rest deferred.
+    every move: `finding → checking → accepting → done`, with `bisecting` (where to next) and `failed` (the release
+    could not be read). A restart mid-run carries on where it was. One process moves the run at a time (`run.lock`): a
+    job started meanwhile (the schedule, `update` after a deploy, the hub's "run now") joins the run in flight and
+    ends at once. The whole run is bounded at 8 h, past which what passed is taken and the rest deferred.
   - **Never losing what was taken.** What passes becomes the accepted overlay (`<data>/state/deps/overlay`, the one
-    before kept as `overlay.prev`), whose `overlay.json` lists everything the passing files differ from main's own by
-    (kept in the base's `.deps-base`), so upgrades accepted before stay; its `baseLock` is main's `bun.lock`. The
-    launcher applies it to the release it builds for HEAD (`overlay.ts`). Made against another `bun.lock` (main moved
-    on), the release (`-partial`) still takes the image, build and Bun pins (the health-checked rollout holds a failing
-    one) and leaves the packages out, naming them; `update` then asks the watcher to run `deps-upgrade`, which makes
-    them again on the new main (or joins the run in flight). `update --dry-run` says the same.
+    before kept as `overlay.prev`), whose `overlay.json` lists everything the passing files differ from the commit's
+    own by (kept in the base's `.deps-base`), so upgrades accepted before stay; its `baseLock` is the commit's
+    `bun.lock`. The next `update` applies it to the release it builds for HEAD (`overlay.ts`) and deploys it, rolling
+    back what breaks a service. Made against another `bun.lock` (the pull moved it), the release (`-partial`) still
+    takes the image, build and Bun pins (the health-checked rollout holds a failing one) and leaves the packages out,
+    naming them; `update` then asks the watcher to run `deps-upgrade`, which makes them again on the new release (or
+    joins the run in flight). `update --dry-run` says the same.
   - **A pull brings code, never versions.** The `versions.json` pins and Bun are each install's own state
     (`<data>/state/deps/pins.json`, seeded from the release it ran before, rewritten with each release the launcher
     builds): a release takes the commit's list of pins (one it adds starts at the commit's version, one it drops
     goes), each at the install's version, the accepted overlay over them, and Bun never below the commit's. So pulling
-    main changes no image or tool version; only `deps-upgrade` does, and its base is main with these pins, so its
+    main changes no image or tool version; only `deps-upgrade` does, and its base is the release with these pins, so its
     7-day rule holds for every version an install runs. Packages follow the commit's `bun.lock`, which its code needs.
     The launcher prints a `deps:` line only for what changes against the release the install ran before.
   - **One calm card.** Each run ends with one event (taken N, held M, flaky K) and `status.json`; the hub's Overview
     shows one card for the dependency job's holds and the last run's flakes ("Dependencies: 1 update held back, 1 flaky
-    check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. Every branch is
-    deleted once CI has said.
+    check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. `agentctl
+    status` and `doctor` say the last run was tested on this machine. A machine with no push access is no failure:
+    nothing here needs one.
 - Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: one "Dependencies" card, see above).
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never
   merges or discards local changes), builds the release for the new commit (`cli/agentctl`: `git archive`, the

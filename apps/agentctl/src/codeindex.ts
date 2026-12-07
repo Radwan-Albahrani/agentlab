@@ -77,7 +77,8 @@ export const probe = {
   image: (image: string): string | null => images.codeIndexVersion(image),
   container: (id: string): string | null => version(['docker', 'exec', '-u', 'agent', id, PROGRAM, '--version']),
   host: (bin: string): string | null => hostagent.host.codeIndexVersion(bin),
-  hostCache: (bin: string): string => hostagent.host.codeIndexCacheRefused(bin, hostagent.host.codeIndexCache),
+  hostCache: (cfg: Cluster, bin: string): string =>
+    hostagent.host.codeIndexCacheRefused(bin, hostagent.environment(cfg)),
   // inside the agent's container, where its Accounts app listens on every address
   containerSummary: (id: string, key: string): unknown =>
     summary(
@@ -206,7 +207,7 @@ export async function survey(cfg: Cluster, opts: SurveyOptions = {}): Promise<Pl
   if (cfg.host_agent.enabled) {
     const key = probe.key(cfg, HOST_AGENT_ID);
     const bin = hostagent.codeIndexLink(cfg);
-    const refused = probe.hostCache(bin);
+    const refused = probe.hostCache(cfg, bin);
     const seen: Seen = {
       id: 'host-agent-code-index',
       name: 'host agent',

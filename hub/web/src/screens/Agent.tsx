@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { useRestart } from '../api/actions';
 import { useAgent, useDevices, useNowBoard, useWatches } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
 import type { AgentCard, AgentPage } from '../api/types';
 import { AGENT_STATES, agentState, ONLINE, stateLink } from '../lib/agentState';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
@@ -18,7 +19,6 @@ import {
   GlyphTile,
   Group,
   Icon,
-  link,
   LiveCard,
   Meter,
   page,
@@ -145,6 +145,7 @@ function PartView({ part, name, d, pairing }: { part: Part; name: string; d: Age
 
 function AgentView({ name, title, d }: { name: string; title: string; d?: AgentPage }) {
   const now = useNowBoard().data?.agents.find((a) => a.name === name);
+  const openT3 = useOpenT3();
   const a = d?.agent;
   const own = !!d?.mine && !!a?.online;
   const off = a?.state && a.state !== 'online' ? ONLINE[a.state] : null;
@@ -186,11 +187,11 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
                 // the host agent has its chat alone: no terminal, files or browser behind the gate
                 a.host
                   ? [
-                      { label: 'Chat', icon: 'chat', href: a.links.chat },
+                      { label: 'Chat', icon: 'chat', onClick: openT3(a.links.chat) },
                       { label: 'Pair', icon: 'plus', to: `/agents/${name}?pair#devices` },
                     ]
                   : [
-                      { label: 'Chat', icon: 'chat', href: a.links.chat },
+                      { label: 'Chat', icon: 'chat', onClick: openT3(a.links.chat) },
                       { label: 'Terminal', icon: 'terminal', href: a.links.terminal, disabled: !a.links.terminal },
                       { label: 'Files', icon: 'folder', href: a.links.files, disabled: !a.links.files },
                       {
@@ -276,9 +277,10 @@ function RightNow({
   stuck: boolean;
 }) {
   const failing = failed - recovered;
+  const openT3 = useOpenT3();
   return (
     <Group header="Right now">
-      <Row icon={<GlyphTile icon="chat" />} title="Open the chat" detail={line} chevron render={link(chat)} />
+      <Row icon={<GlyphTile icon="chat" />} title="Open the chat" detail={line} chevron render={press(openT3(chat))} />
       {/* the Stuck card above says it already */}
       {own && failed > 0 && !stuck && (
         <Row
@@ -308,6 +310,7 @@ function NudgeAllRow({ name }: { name: string }) {
 }
 
 function Companions({ name, d }: { name: string; d: AgentPage }) {
+  const openT3 = useOpenT3();
   // companions are the people's agents': the host agent never has any
   if (d.agent.host || (!d.companions.length && !d.mine)) return null;
   return (
@@ -342,7 +345,7 @@ function Companions({ name, d }: { name: string; d: AgentPage }) {
           title="Set up a companion"
           detail={`Type /companion in ${name}’s chat`}
           chevron
-          render={link(d.agent.links.chat)}
+          render={press(openT3(d.agent.links.chat))}
         />
       )}
     </Group>

@@ -85,6 +85,11 @@ function keyOfFile(file: Json): string {
   return [...transports.keys()].find((k) => config.appOfKey(k) === app) ?? app;
 }
 
+// Whether the channel of an id (else the home one) is attached to this companion: one detached since has no transport.
+export function attached(ident?: string | null): boolean {
+  return transports.has(keyOf(ident));
+}
+
 function on(ident?: string | null, key?: string | null): Transport {
   const which = key || keyOf(ident);
   const t = transports.get(which);

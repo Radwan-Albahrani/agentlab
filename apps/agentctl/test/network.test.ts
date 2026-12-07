@@ -230,7 +230,13 @@ describe('PrivateNetwork', () => {
     expect(new Set(objs(fake.apps[0]?.['destinations']).map((d) => d['type']))).toEqual(new Set(['private']));
   });
 
-  test('include-mode profiles get the team domain and the sign-in provider', async () => {
+  const hosts = (profile: Json | undefined): unknown[] => objs(profile?.['include']).map((e) => e['host']);
+  const reauth = (host: string): Json => ({ host, description: cloudflare.REAUTH });
+  function tunnelIdp(): void {
+    writeFileSync(configPath, text.replace('team = "example"', 'team = "example"\ntunnel_idp = true'));
+  }
+
+  test('include-mode profiles get only the team domain by default', async () => {
     const own = [{ host: 'intranet.example.com' }];
     fake.profile = { default: true, include: [...own] };
     fake.profiles = [
@@ -239,19 +245,121 @@ describe('PrivateNetwork', () => {
     ];
     fake.idps = [{ id: 'g1', type: 'google-apps', name: 'Google' }];
     await runSetup();
-    const want = ['intranet.example.com', 'example.cloudflareaccess.com', 'accounts.google.com'];
-    expect(objs(fake.profile['include']).map((e) => e['host'])).toEqual(want);
+    const want = ['intranet.example.com', 'example.cloudflareaccess.com'];
+    expect(hosts(fake.profile)).toEqual(want);
     const [mac, ops] = fake.profiles;
-    expect(objs(mac?.['include']).map((e) => e['host'])).toEqual(want);
+    expect(hosts(mac)).toEqual(want);
     expect(ops).not.toHaveProperty('include');
+    const checks = await checksOf();
+    expect(checks['client-reauth']?.[1]).toBe(true);
+    expect(checks).not.toHaveProperty('split-tunnel-sign-in');
+    expect(existsSync(cloudflare.idpStatePath(config.load(configPath)))).toBe(false);
+  });
+
+  test('tunnel_idp adds the sign-in provider and says what it routes', async () => {
+    tunnelIdp();
+    fake.profile = { default: true, include: [{ host: 'intranet.example.com' }] };
+    fake.idps = [{ id: 'g1', type: 'google-apps', name: 'Google' }];
+    await runSetup();
+    expect(hosts(fake.profile)).toEqual([
+      'intranet.example.com',
+      'example.cloudflareaccess.com',
+      'accounts.google.com',
+    ]);
+    const changes = OUT.changes.map((c) => c.change).join('\n');
+    expect(changes).toContain('every Google sign-in on enrolled devices goes through WARP');
+    expect(cloudflare.addedIdps(config.load(configPath))).toEqual({
+      '/accounts/acc/devices/policy/include': ['accounts.google.com'],
+    });
     expect((await checksOf())['client-reauth']?.[1]).toBe(true);
   });
 
-  test('doctor names a profile that cannot re-authenticate', async () => {
-    fake.profile = { default: true, include: [{ host: 'example.cloudflareaccess.com' }] };
+  test("setup removes the IdP hosts agentlab added and keeps a person's own", async () => {
+    fake.profile = {
+      default: true,
+      include: [
+        { host: 'intranet.example.com' },
+        reauth('example.cloudflareaccess.com'),
+        reauth('accounts.google.com'),
+      ],
+    };
+    fake.profiles = [
+      { policy_id: 'mac', name: 'Macs', include: [{ host: 'accounts.google.com', description: 'ours' }] },
+    ];
+    fake.idps = [{ id: 'g1', type: 'google-apps', name: 'Google' }];
+    const before = await checksOf();
+    const [, ok, message, fix, severity] = before['split-tunnel-sign-in'] ?? [];
+    expect([ok, severity]).toEqual([false, 'warning']);
+    expect(message).toContain("the default device profile's Include list has accounts.google.com");
+    expect(message).toContain('every Google sign-in on enrolled devices goes through WARP');
+    expect(fix).toContain('agentctl cloudflare setup');
+    expect(fix).toContain('Zero Trust');
+
+    const cfg = config.load(configPath);
+    const writes = fake.writes.length;
+    await cloudflare.setup(cfg, new Plan(true), configPath);
+    expect(fake.writes.length).toBe(writes);
+    expect(OUT.changes.map((c) => c.change).join('\n')).toContain(
+      'remove accounts.google.com from the Include list of the default device profile (agentlab added it; it ' +
+        'routed every Google sign-in through WARP)',
+    );
+
+    await runSetup();
+    expect(hosts(fake.profile)).toEqual(['intranet.example.com', 'example.cloudflareaccess.com']);
+    expect(objs(fake.profiles[0]?.['include'])).toEqual([
+      { host: 'accounts.google.com', description: 'ours' },
+      reauth('example.cloudflareaccess.com'),
+    ]);
+    // the person's own entry still draws the warning, now without agentlab's
+    const after = String((await checksOf())['split-tunnel-sign-in']?.[2]);
+    expect(after).toContain("the 'Macs' device profile's Include list has accounts.google.com");
+    expect(after).not.toContain('default');
+  });
+
+  test('an IdP host a person removed is not added back without --readd-idp', async () => {
+    tunnelIdp();
+    fake.profile = { default: true, include: [{ host: 'intranet.example.com' }] };
+    fake.idps = [{ id: 'g1', type: 'google-apps', name: 'Google' }];
+    await runSetup();
+    fake.profile = {
+      ...fake.profile,
+      include: objs(fake.profile['include']).filter((e) => e['host'] !== 'accounts.google.com'),
+    };
+    const writes = fake.writes.length;
+    await runSetup();
+    expect(fake.writes.slice(writes).filter(([, p]) => p.endsWith('/include'))).toEqual([]);
+    expect(hosts(fake.profile)).not.toContain('accounts.google.com');
+    expect(OUT.warnings.join('\n')).toContain('--readd-idp');
+    const checks = await checksOf();
+    expect(checks['client-reauth']?.[1]).toBe(true);
+    expect(checks['client-reauth-idp']?.slice(1, 2)).toEqual([false]);
+    expect(checks['client-reauth-idp']?.[4]).toBe('warning');
+
+    await cloudflare.setup(config.load(configPath), new Plan(false), configPath, undefined, true);
+    expect(hosts(fake.profile)).toContain('accounts.google.com');
+  });
+
+  test('doctor names a profile without the team domain', async () => {
+    fake.profile = { default: true, include: [{ host: 'intranet.example.com' }] };
     const [, ok, message] = (await checksOf())['client-reauth'] ?? [];
     expect(ok).toBe(false);
-    expect(message).toContain('default device profile is in Include mode without accounts.google.com');
+    expect(message).toContain('default device profile is in Include mode without example.cloudflareaccess.com');
+    expect(message).not.toContain('accounts.google.com');
+  });
+
+  test('tunnel_idp is read, checked and off by default', () => {
+    expect(resolve(BASE).cloudflare.tunnel_idp).toBe(false); // an old cluster.toml without the key
+    expect(resolve(BASE.replace('team = "example"', 'team = "example"\ntunnel_idp = true')).cloudflare.tunnel_idp).toBe(
+      true,
+    );
+    expect(problems(BASE.replace('team = "example"', 'team = "example"\ntunnel_idp = "yes"'))).toContain(
+      'tunnel_idp must be true or false',
+    );
+    expect(problems(PUBLIC.replace('network = "public"', 'network = "public"\ntunnel_idp = true'))).toContain(
+      'tunnel_idp is for network = "private" or require_warp',
+    );
+    const warp = PUBLIC.replace('network = "public"', 'network = "public"\nrequire_warp = true\ntunnel_idp = true');
+    expect(problems(warp)).toBe('');
   });
 
   test("someone else's route for our name stops setup", async () => {

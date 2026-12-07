@@ -7,18 +7,18 @@ import { z } from 'zod';
 import { parseImage } from './index.ts';
 
 // Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
-// not reach the scratch copy; 3: CI decides; 4: a red base no longer holds anything; 5: runs start from main, CI runs
-// only what a change affects and a red job is attributed before anything is held).
-export const CHECKS = 5;
+// not reach the scratch copy; 3: CI decided; 4: a red base no longer holds anything; 5: runs started from main, CI ran
+// only what a change affects and a red job is attributed before anything is held; 6: every machine starts from its
+// deployed release and runs the tests a change affects itself).
+export const CHECKS = 6;
 
 export const DepsHold = z.object({
   version: z.string(),
-  check: z.string(), // which check failed: download, install, typecheck, ci
-  log: z.string().default(''), // its last lines (for ci: why it is the upgrade's, the run, the failed job and its errors)
+  check: z.string(), // which check failed: download, install, typecheck, test
+  log: z.string().default(''), // its last lines (for test: why it is the upgrade's, the failed tests and their errors)
   at: z.number(), // epoch ms
   checks: z.number().default(0), // the CHECKS it failed
-  main: z.string().optional(), // the commit of main it failed on: a newer one (a fix may be in it) tries it again
-  url: z.string().optional(), // the CI run that failed it
+  release: z.string().optional(), // the release's commit it failed on: a newer one (a fix may be in it) tries it again
 });
 export type DepsHold = z.infer<typeof DepsHold>;
 

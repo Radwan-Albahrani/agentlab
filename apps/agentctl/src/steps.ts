@@ -16,11 +16,12 @@ export function verbose(flag: boolean, env: Record<string, string | undefined> =
   return flag || ['1', 'true', 'yes'].includes((env[VERBOSE_ENV] ?? '').toLowerCase());
 }
 
-// `✓ label   result`, the result cut to fit WIDTH: a step's line where it isn't a terminal.
-export function line(mark: string, label: string, result: string): string {
-  const room = WIDTH - 2 - LABEL - 1;
+// `✓ label   result · took`, the result cut to fit WIDTH: a step's line where it isn't a terminal.
+export function line(mark: string, label: string, result: string, took = ''): string {
+  const time = took ? ` · ${took}` : '';
+  const room = WIDTH - 2 - LABEL - 1 - time.length;
   const short = result.length > room ? `${result.slice(0, room - 1)}…` : result;
-  return `${mark} ${label.padEnd(LABEL)} ${short}`.trimEnd();
+  return `${mark} ${label.padEnd(LABEL)} ${short}${time}`.trimEnd();
 }
 
 export interface Sink {
@@ -29,6 +30,7 @@ export interface Sink {
   columns?: () => number | undefined;
   style?: look.Style;
   animate?: boolean; // draw the running step from the spinner thread (the real terminal only)
+  now?: () => number; // ms, for each step's time
 }
 
 function columns(): number | undefined {
@@ -77,11 +79,15 @@ export class Steps {
   private next = 1;
   private running: Running | null = null;
   private failure: { label: string; error: string } | null = null;
+  private readonly now: () => number;
+  private last: number; // when the last step line was written: a marked step took the time since
   readonly on: boolean; // quiet: the steps print; verbose (or --json): they don't, and the details do
   readonly fancy: boolean; // a terminal: colors, bars and panels
 
   constructor(quiet: boolean, sink: Sink = stdout) {
     this.sink = sink;
+    this.now = sink.now ?? Date.now;
+    this.last = this.now();
     this.on = quiet && !OUT.json;
     this.fancy = this.on && sink.tty;
     if (!this.on) return;
@@ -118,7 +124,7 @@ export class Steps {
   async run<T>(label: string, fn: () => T | Promise<T>, result: (value: T) => string): Promise<T> {
     if (!this.on) return await fn();
     const id = this.next++;
-    this.running = { id, label, started: Date.now(), warnings: [] };
+    this.running = { id, label, started: this.now(), warnings: [] };
     this.spin(id, label);
     let value: T;
     try {
@@ -142,7 +148,7 @@ export class Steps {
   frame(tick = 0): string {
     const r = this.running;
     if (!r) return '';
-    return look.activeLine(this.style, this.width(), tick, r.label, (Date.now() - r.started) / 1000, r.progress);
+    return look.activeLine(this.style, this.width(), tick, r.label, (this.now() - r.started) / 1000, r.progress);
   }
 
   // A step that didn't run its own code (what another step already did), or a warning step; notes: amber lines under.
@@ -157,10 +163,18 @@ export class Steps {
 
   private marked(tone: look.Tone, label: string, result: string, notes: string[]): void {
     if (!this.on) return;
+    const took = this.took(this.last);
     this.held(() => {
-      this.sink.write(`${this.stepText(tone, label, result)}\n`);
+      this.sink.write(`${this.stepText(tone, label, result, took)}\n`);
       for (const n of notes) this.sink.write(this.warnText(n));
     });
+  }
+
+  // How long since `from` (ms), as the step line shows it; the next marked step counts from now.
+  private took(from: number): string {
+    const now = this.now();
+    this.last = now;
+    return look.elapsed((now - from) / 1000);
   }
 
   // The closing panel, then what to do next; the detailed output back on.
@@ -227,9 +241,9 @@ export class Steps {
     if (live.steps === this) live.steps = null;
   }
 
-  private stepText(tone: look.Tone, label: string, result: string): string {
-    if (!this.fancy) return line({ ok: '✓', bad: '✗', warn: '!' }[tone], label, result);
-    return look.stepLine(this.style, this.width(), tone, label, result);
+  private stepText(tone: look.Tone, label: string, result: string, took: string): string {
+    if (!this.fancy) return line({ ok: '✓', bad: '✗', warn: '!' }[tone], label, result, took);
+    return look.stepLine(this.style, this.width(), tone, label, result, took);
   }
 
   private warnText(msg: string): string {
@@ -270,10 +284,11 @@ export class Steps {
 
   private finish(tone: look.Tone, label: string, result: string): void {
     const warnings = this.running?.warnings ?? [];
+    const took = this.took(this.running?.started ?? this.last);
     this.running = null;
     this.held(() => {
       Atomics.store(this.shared, 1, 0);
-      this.sink.write(`${this.stepText(tone, label, result)}\n${warnings.map((w) => this.warnText(w)).join('')}`);
+      this.sink.write(`${this.stepText(tone, label, result, took)}\n${warnings.map((w) => this.warnText(w)).join('')}`);
     });
   }
 

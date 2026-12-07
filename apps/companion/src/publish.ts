@@ -70,6 +70,15 @@ function waiting(t: Task): string {
   return t.phase === 'waiting_answer' ? 'answer' : '';
 }
 
+// A person's name and a message's link in their app; a row of an app not attached any more shows the bare id, no link.
+function nameOf(uid: string): string {
+  return chat.attached(uid) ? chat.name(uid) : uid;
+}
+
+function linkOf(channel: string, ts: string): string {
+  return chat.attached(channel) ? chat.link(channel, ts) : '';
+}
+
 export function card(k: string, t: Task): CardRow {
   const phase = t.phase ?? machine.phaseOf(t);
   const poll = state.polls[t.poll ?? ''];
@@ -85,9 +94,9 @@ export function card(k: string, t: Task): CardRow {
   const by = a?.by ?? '';
   const askedBy = reviewOf(t).asked_by ?? [];
   const requester = askedBy.length
-    ? askedBy.map((u) => chat.name(u)).join(', ')
+    ? askedBy.map((u) => nameOf(u)).join(', ')
     : p.kind !== 'owner'
-      ? chat.name(p.user)
+      ? nameOf(p.user)
       : '';
   const c = t.case;
   const pause = machine.paused(t);
@@ -102,15 +111,15 @@ export function card(k: string, t: Task): CardRow {
     started: t.start || '',
     ended: t.ended ?? '',
     thread: t.thread || '',
-    slack: chat.link(t.channel || '', t.thread_ts || ''), // the hub's name, whatever the app
+    slack: linkOf(t.channel || '', t.thread_ts || ''), // the hub's name, whatever the app
     source: t.source ?? '',
     resumes_at: phase === 'paused' ? (pause?.resumes_at ?? '') || '' : '',
-    started_by: by && !isOwner(by) ? chat.name(by) : '',
+    started_by: by && !isOwner(by) ? nameOf(by) : '',
     via: a?.via ?? '',
-    approved_by: a?.approved_by ? chat.name(a.approved_by) : '',
+    approved_by: a?.approved_by ? nameOf(a.approved_by) : '',
     party: p.kind,
     phase,
-    case_link: c ? chat.link(c.private.ch, c.private.ts) : '', // where the owner steers it
+    case_link: c ? linkOf(c.private.ch, c.private.ts) : '', // where the owner steers it
     project: t.route.project,
     route_by: t.route.by,
     route_why: t.route.why,
@@ -171,7 +180,7 @@ async function heartbeat(): Promise<void> {
 
 // Each channel's connection, moved through CHANNEL from where it stood on the last beat. Exported for tests.
 export function channels(at: number): ChannelData[] {
-  const apps = [...chat.KEYS];
+  const apps = chat.KEYS.filter((k) => chat.transportOf(k));
   for (const app of apps) {
     const start: ChannelState = chat.PAUSED.has(app) ? 'paused' : 'connecting';
     const row = channelRows.get(app) ?? { app, state: start, detail: '', since: at, link: '', features: [] };
@@ -209,7 +218,9 @@ function gather(): [CardRow[], ItemRow[], PollRow[], DecisionRow[], PullRow[]] {
   const items = Object.entries(state.tasks)
     .filter(([k]) => shown.has(k))
     .flatMap(([, t]) => ledger.rows(t));
-  const pollCards = Object.values(state.polls).map((p) => polls.card(p));
+  const pollCards = Object.values(state.polls)
+    .filter((p) => chat.attached(p.channel)) // its votes and voters live in its app
+    .map((p) => polls.card(p));
   return [cards, items, pollCards, decisions.rows(), reviews.rows(card)];
 }
 

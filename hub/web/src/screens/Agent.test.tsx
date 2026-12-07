@@ -1,6 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ApiProvider } from '../api/provider';
+import { go } from '../api/t3';
 import type { AgentPage, Nav } from '../api/types';
 import { AskProvider } from '../ds';
 import Agent from './Agent';
@@ -154,12 +155,24 @@ describe('failed chats', () => {
 
   it('lists each failed chat with why, apart from those that work again', async () => {
     show('/agents/host#failed', { '/api/now': stuck, '/api/agents/host/failed': failed });
-    const link = await screen.findByRole('link', { name: /Bump dependencies/ });
-    expect(link.getAttribute('href')).toBe('t3code://threads/e/t1');
-    expect(within(link).getByText(/Your sign-in expired/)).toBeTruthy();
+    const row = await screen.findByRole('button', { name: /Bump dependencies/ });
+    expect(within(row).getByText(/Your sign-in expired/)).toBeTruthy();
     expect(screen.getByText('Still failing · 1')).toBeTruthy();
     expect(screen.getByText('Working again · 1')).toBeTruthy();
     expect(screen.getByText(/^Recovered · failed/)).toBeTruthy();
+  });
+
+  it('a failed chat opens in the T3 app when one is paired, else on the web signed in', async () => {
+    const tab = vi.spyOn(go, 'tab').mockReturnValue(true);
+    const app = vi.spyOn(go, 'app').mockReturnValue(undefined);
+    const apps = { agents: [{ agent: 'host', environment: 'e', phone: false, desktop: false }] };
+    show('/agents/host#failed', { '/api/now': stuck, '/api/agents/host/failed': failed, '/api/t3-apps': apps });
+    const row = await screen.findByRole('button', { name: /Bump dependencies/ });
+    await vi.waitFor(() => {
+      fireEvent.click(row);
+      expect(tab).toHaveBeenCalledWith('/api/agents/host/t3?to=%2Fthreads%2Fe%2Ft1');
+    });
+    expect(app).not.toHaveBeenCalled();
   });
 });
 
@@ -238,7 +251,9 @@ describe('paused chats', () => {
     expect(screen.getByText('Leafy continues it')).toBeTruthy();
     expect(screen.getByText('Nobody continues it: continue it yourself')).toBeTruthy();
     expect(screen.getAllByText(/^hit the limit .* · resets /)).toHaveLength(3);
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('t3code://threads/e/t3');
+    const app = vi.spyOn(go, 'app').mockReturnValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(app).toHaveBeenCalledWith('t3code://threads/e/t3'); // another person's or not known yet: as before
     expect(screen.getByRole('button', { name: 'Migrate the billing tables options' })).toBeTruthy();
   });
 
@@ -254,11 +269,12 @@ describe('the host agent', () => {
     await expect(screen.findByText('Admins only · on this machine')).resolves.toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Host agent' })).toBeTruthy();
     const open = screen.getByRole('navigation', { name: 'Open' });
+    expect(within(open).getByRole('button', { name: 'Chat' })).toBeTruthy();
     expect(
       within(open)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Chat', 'Pair']);
+    ).toEqual(['Pair']);
     for (const gone of ['Terminal', 'Files', 'Browser', 'Companions', 'Containers', 'Docket', 'Config'])
       expect(screen.queryByText(gone)).toBeNull();
     await expect(screen.findByText('Its chats’ restarts')).resolves.toBeTruthy();
@@ -272,7 +288,9 @@ describe('the host agent', () => {
     show('/agents');
     const host = await screen.findByRole('region', { name: 'Host agent' });
     expect(within(host).getByText('Root on this machine · manages agentlab')).toBeTruthy();
-    expect(within(host).getByRole('link', { name: /Chat/ }).getAttribute('href')).toBe('http://box.example.com:7181/');
+    const tab = vi.spyOn(go, 'tab').mockReturnValue(true);
+    fireEvent.click(within(host).getByRole('button', { name: /Chat/ }));
+    expect(tab).toHaveBeenCalledWith('http://box.example.com:7181/');
     expect(screen.getByText('1 of 2 agents online')).toBeTruthy();
     expect(screen.queryByText('Host')).toBeNull();
     expect(screen.queryByText('host')).toBeNull();

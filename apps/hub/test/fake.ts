@@ -92,6 +92,7 @@ export class Upstream {
         lastSeen: '2026-11-02T09:00:00Z',
         expires: '2026-12-01T09:00:00Z',
         connected: true,
+        app: 'phone',
       },
     ],
     sara: [],
@@ -107,6 +108,9 @@ export class Upstream {
   settled = new Set<string>(); // nudges whose chat is settled, left alone by Nudge all
   cancelled = new Map<string, Nudge['state']>(); // a cancelled nudge's run -> its state before
   pairBodies: Record<string, unknown>[] = [];
+  t3Credentials = new Set<string>(); // pairing credentials minted and not yet redeemed (single use)
+  t3Sessions = new Set<string>(); // the session cookies each agent's T3 takes, as name=value
+  t3Redeemed: { agent: string; credential: string; userAgent: string; ip: string }[] = [];
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
@@ -396,6 +400,7 @@ export class Upstream {
   }
 
   private readonly agentApps = new Map<string, FastifyInstance>();
+  private readonly t3Apps = new Map<string, FastifyInstance>();
   private readonly companionApps = new Map<string, FastifyInstance>();
   private readonly channelsApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
@@ -437,6 +442,7 @@ export class Upstream {
         });
       }
       const at = input.kind === 'browser' ? 'agents.example.com' : `${agent}-t3.example.com`;
+      this.t3Credentials.add(`${agent}:example-${input.kind}`);
       return Promise.resolve({
         available: true as const,
         kind: input.kind,
@@ -554,6 +560,30 @@ export class Upstream {
       });
     }
     this.agentApps.set(agent, app);
+    return app;
+  }
+
+  // An agent's T3, its browser sign-in only: whether a session cookie is signed in, and a credential redeemed once.
+  private t3App(agent: string): FastifyInstance {
+    const made = this.t3Apps.get(agent);
+    if (made) return made;
+    const app = Fastify();
+    const name = `t3_session_3773_${agent}`;
+    app.get('/api/auth/session', (req, reply) => {
+      const sent = String(req.headers.cookie ?? '').split('; ');
+      return reply.send({ authenticated: sent.some((c) => this.t3Sessions.has(c)), auth: { sessionCookieName: name } });
+    });
+    app.post('/api/auth/browser-session', (req, reply) => {
+      const { credential } = req.body as { credential: string };
+      if (!this.t3Credentials.delete(`${agent}:${credential}`))
+        return reply.code(401).send({ reason: 'invalid_credential' });
+      const header = (k: string) => String(req.headers[k] ?? '');
+      this.t3Redeemed.push({ agent, credential, userAgent: header('user-agent'), ip: header('x-forwarded-for') });
+      const value = `${name}=s${this.t3Redeemed.length}`;
+      this.t3Sessions.add(value);
+      return reply.header('set-cookie', `${value}; Path=/; HttpOnly; SameSite=Lax`).send({ authenticated: true });
+    });
+    this.t3Apps.set(agent, app);
     return app;
   }
 
@@ -807,6 +837,11 @@ export class Upstream {
       const [, agent = '', ...rest] = url.pathname.split('/');
       if (this.down.has(agent)) throw new TypeError('fetch failed: connection refused');
       app = this.agentApp(agent);
+      path = `/${rest.join('/')}${url.search}`;
+    } else if (url.host === 't3') {
+      const [, agent = '', ...rest] = url.pathname.split('/');
+      if (this.down.has(`t3:${agent}`)) throw new TypeError('fetch failed: connection refused');
+      app = this.t3App(agent);
       path = `/${rest.join('/')}${url.search}`;
     } else if (
       url.host === 'companions' &&

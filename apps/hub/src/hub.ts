@@ -30,6 +30,7 @@ export interface Hub {
   cluster(): ClusterJson;
   readonly host: Host;
   readonly agents: Agents;
+  readonly fetch: typeof fetch | undefined; // tests: the fakes (an agent's T3 here; the rest have their own clients)
   readonly docket: Docket;
   readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
   readonly secrets: Secrets;
@@ -88,6 +89,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     cluster,
     host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
     agents,
+    fetch: parts.fetch,
     docket: new Docket(env.docketUrl, parts.fetch),
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     secrets,

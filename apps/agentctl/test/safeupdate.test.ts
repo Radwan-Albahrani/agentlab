@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as safe from '../src/safeupdate.ts';
+import * as deploy from '../src/deploy.ts';
+import * as health from '../src/health.ts';
+import * as util from '../src/util.ts';
 import { Failed } from '../src/util.ts';
-import { quiet, tempDir } from './helpers.ts';
+import { quiet, resolve, tempDir } from './helpers.ts';
 
 let done: () => void = () => undefined;
 let dir = '';
@@ -190,5 +193,52 @@ describe('Releases', () => {
     symlinkSync('good-none', join(dir, 'good'));
     spyOn(safe.rollbackRun, 'apply').mockImplementation(() => [3, '']);
     expect(safe.rollBack('/c.toml')).toEqual({ to: 'good-none', error: 'apply of good-none failed (exit 3)' });
+  });
+});
+
+describe('Services', () => {
+  // the host as servicesDown reads it: units and containers started at `started` (seconds), all up
+  function up(started: number | null): number[] {
+    const waits: number[] = [];
+    spyOn(deploy, 'containers').mockImplementation((_cfg, stack) => [`c-${stack}`]);
+    spyOn(health, 'serviceState').mockImplementation(() => ['healthy', '']);
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      if (cmd[1] === 'show') return [0, started === null ? '' : `@${started}\n`];
+      if (cmd[1] === 'inspect') {
+        const at = started === null ? '0001-01-01T00:00:00Z' : new Date(started * 1000).toISOString();
+        return [
+          0,
+          cmd
+            .slice(4)
+            .map(() => at)
+            .join('\n'),
+        ];
+      }
+      return [0, ''];
+    });
+    return waits;
+  }
+  const sleeper =
+    (waits: number[]) =>
+    (s: number): Promise<void> => {
+      waits.push(s);
+      return Promise.resolve();
+    };
+
+  test('a service restarted 10 s ago is waited for until it has been up 30 s; long-running ones are not', async () => {
+    const cfg = resolve();
+    let waits = up(1000);
+    expect(await safe.servicesDown(cfg, sleeper(waits), () => 1010)).toBe('');
+    expect(waits).toEqual([20]);
+    mock.restore();
+    waits = up(1000);
+    expect(await safe.servicesDown(cfg, sleeper(waits), () => 5000)).toBe('');
+    expect(waits).toEqual([]);
+  });
+
+  test('when no start time can be read, the whole 30 s, as before', async () => {
+    const waits = up(null);
+    expect(await safe.servicesDown(resolve(), sleeper(waits), () => 5000)).toBe('');
+    expect(waits).toEqual([safe.SETTLE_S]);
   });
 });

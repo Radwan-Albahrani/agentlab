@@ -9,6 +9,7 @@ import { TokenError } from './jwt.ts';
 import * as landing from './landing.ts';
 import { CALLBACK, cleared, LOGOUT, PENDING, SESSION, SignInError, type SignIn } from './oidc.ts';
 import type { Onboarding } from './onboarding.ts';
+import { signInT3, type T3Web } from './t3.ts';
 import { cookie, Headers, isT3Path, safeNext, safePath, splitUri, wantsPage } from './request.ts';
 import { emailOf, type AccessKeys } from './tokens.ts';
 
@@ -16,6 +17,7 @@ export const LOCAL = 'local@localhost';
 export const VIEW = 'agentlab_view';
 export const T3_OPEN = 'agentlab_t3'; // set once T3 was opened in this browser session: the main domain's / is T3 again
 const VIEW_PATH = /^\/_agentlab\/view\/([a-z0-9-]+)\/?$/;
+const T3_PATH = /^\/_agentlab\/t3\/([a-z0-9-]+)\/?$/; // the view switch that also signs the owner in to T3 (t3.ts)
 const TEXT = 'text/plain';
 const HTML = 'text/html; charset=utf-8';
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -25,6 +27,7 @@ export interface Gate {
   config: GateConfig;
   keys: AccessKeys;
   onboarding: Onboarding;
+  t3: T3Web;
   signin: SignIn | undefined; // undefined without GATE_SECRETS: no proofs, no HTTPS sign-in
   log: Logger;
 }
@@ -250,12 +253,27 @@ export function buildGate(gate: Gate): FastifyInstance {
     if (url.path.replace(/\/+$/, '') === '/_agentlab/view/me') {
       return redirect(reply, safeNext(url.query), `${VIEW}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
     }
-    const m = VIEW_PATH.exec(url.path);
+    const m = VIEW_PATH.exec(url.path) ?? T3_PATH.exec(url.path);
     if (m?.[1]) {
-      if (!cfg.mayOpen(email, admin).includes(m[1])) return deny(reply, h, host, email, 'not an agent you may open');
+      const id = m[1];
+      if (!cfg.mayOpen(email, admin).includes(id)) return deny(reply, h, host, email, 'not an agent you may open');
       const to = safeNext(url.query);
+      const view = `${VIEW}=${id}; Path=/; HttpOnly; SameSite=Lax${secure}`;
+      // only the owner's own browser is paired: an admin opening someone else's agent never is
+      const paired =
+        !T3_PATH.test(url.path) || !cfg.owned(email).includes(id)
+          ? []
+          : await signInT3(gate.t3, gate.log, id, cfg.upstream(id), {
+              cookie: h.cookie ?? '',
+              userAgent: h['user-agent'] ?? '',
+              ip: (h['x-forwarded-for'] ?? '').split(',')[0]?.trim() ?? '',
+            });
       // opening an agent's chats: T3, not the front door
-      return redirect(reply, to === '/' ? '/?t3' : to, `${VIEW}=${m[1]}; Path=/; HttpOnly; SameSite=Lax${secure}`);
+      return send(reply, 303, TEXT, '', [
+        ['Location', to === '/' ? '/?t3' : to],
+        ['Set-Cookie', view],
+        ...paired.map((c): [string, string] => ['Set-Cookie', c]),
+      ]);
     }
     let pending = false;
     if (cfg.owned(email).includes(current)) pending = await gate.onboarding.pending(current, cfg.upstream(current));

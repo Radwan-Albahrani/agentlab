@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useJob, useJobs } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
+import { isT3Link } from '../lib/t3';
 import type { HeldUpdate, HubJob, JobAction, JobQueue, JobSchedule, JobsPage } from '../api/types';
 import { plural } from '../lib/format';
 import {
@@ -29,6 +31,7 @@ import {
   Button,
   check,
   ChipMenu,
+  CodeText,
   Console,
   EmptyState,
   GlyphTile,
@@ -612,11 +615,15 @@ function Detail({ at, onClose }: { at: { source: string; queue: string; id: stri
 
 function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: () => void }) {
   const act = useJobAct();
+  const openT3 = useOpenT3();
   const now = useNow(30_000) * 1000;
   const g = groupOf(j);
   const s = (ms: number) => clockAt(ms, now);
   const target = j.link ? hubPath(j.link.href) : null;
+  const out = j.link?.href ?? '';
   const audit = j.audit ?? [];
+  // a reason's first line, and the lines it lists under it (what failed, one a line)
+  const [why = '', ...whyLines] = (j.failedReason ?? '').split('\n');
   return (
     <>
       {!j.owned && (
@@ -626,7 +633,12 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
       )}
       {j.owned && g === 'failed' && j.failedReason && (
         <Group header="Why it failed">
-          <Row icon={<GlyphTile icon="alert" tone="bad" />} title={j.failedReason} wrap />
+          <Row
+            icon={<GlyphTile icon="alert" tone="bad" />}
+            title={why}
+            detail={whyLines.length ? <CodeText text={whyLines.map((l) => l.trim()).join('\n')} /> : undefined}
+            wrap
+          />
         </Group>
       )}
       <Group>
@@ -637,7 +649,14 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
           detail={g === 'failed' || stateWords(j, now) === stateLabel(j) ? undefined : <Wraps>{stateWords(j, now)}</Wraps>}
           wrap
         />
-        {j.link && <Row title="For" value={j.link.label} chevron render={target ? page(target) : link(j.link.href)} />}
+        {j.link && (
+          <Row
+            title="For"
+            value={j.link.label}
+            chevron
+            render={isT3Link(out) ? press(openT3(out)) : target ? page(target) : link(out)}
+          />
+        )}
         <Row title="Where" value={j.sourceLabel} />
         <Row title="Kind" value={kindLabel(j.name)} />
         <Row title="Tries" value={`${j.attempt} of ${j.attempts}`} />

@@ -57,7 +57,7 @@ export const DROP_IN_PATH = `/etc/systemd/system/${UNIT}.d/10-agents-pool.conf`;
 export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
 export const CODE_INDEX_SCRIPT = join(REPO, 'host', 'hostagent', 'codebase-memory.sh');
-export const WRAPPERS = ['agent-teamclaude']; // the image's scripts the Accounts app runs by name
+export const WRAPPERS = ['agent-teamclaude', 'use-t3-threads']; // the image's scripts it runs by name
 export const TOOLS: Record<string, string> = {
   claude: '.local/bin/claude',
   codex: '.bun/bin/codex',
@@ -374,12 +374,17 @@ export const host = {
       return null; // timed out
     }
   },
-  // why `bin` can't keep its settings in `cache`, or '' (reading one creates the cache when it is missing)
-  codeIndexCacheRefused: (bin: string, cache: string): string => {
+  // why `bin` can't keep its settings in its cache, or '': run with the environment its Accounts app gives it (`env`,
+  // its HOME and CBM_CACHE_DIR), as a check outside it has no HOME (reading one creates the cache when it is missing)
+  codeIndexCacheRefused: (bin: string, env: Record<string, string>): string => {
     if (!exists(bin)) return '';
+    const cache = env['CBM_CACHE_DIR'] ?? '';
     try {
-      const env = { ...process.env, CBM_CACHE_DIR: cache };
-      const [rc, out] = run([bin, 'config', 'get', 'auto_index'], { check: false, timeout: 60, env });
+      const [rc, out] = run([bin, 'config', 'get', 'auto_index'], {
+        check: false,
+        timeout: 60,
+        env: { ...process.env, ...env },
+      });
       return rc ? codeIndexCacheProblem(cache, out) : '';
     } catch {
       return ''; // timed out: the version check says so
@@ -565,6 +570,23 @@ async function chmod(plan: Plan, path: string, mode: number): Promise<void> {
   });
 }
 
+// Its Claude Code settings with the agent image's hook that sends built-in subagents to T3 child threads (the image
+// sets it in managed-settings.json); undefined when it is there already or the file isn't JSON (left as it is).
+export function claudeSettings(current: string | undefined, hook: string): string | undefined {
+  let doc: Record<string, unknown>;
+  try {
+    doc = JSON.parse(current ?? '{}') as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  const hooks = (doc['hooks'] ?? {}) as Record<string, unknown>;
+  const pre = Array.isArray(hooks['PreToolUse']) ? (hooks['PreToolUse'] as unknown[]) : [];
+  if (JSON.stringify(pre).includes(JSON.stringify(hook))) return undefined;
+  const entry = { matcher: '^(Agent|Task)$', hooks: [{ type: 'command', command: hook, timeout: 5 }] };
+  doc['hooks'] = { ...hooks, PreToolUse: [...pre, entry] };
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
 // ~/.claude/CLAUDE.md imports the context file; Codex's AGENTS.md (no imports) says to read it.
 export function claudeMd(current: string | undefined, context: string): string {
   const line = `@${context}`;
@@ -683,7 +705,7 @@ async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
         if (!kept.has(join(versions, v))) rmSync(join(versions, v), { recursive: true, force: true });
       }
     });
-  const refused = plan.dry ? '' : host.codeIndexCacheRefused(link, host.codeIndexCache);
+  const refused = plan.dry ? '' : host.codeIndexCacheRefused(link, environment(cfg));
   if (refused) warn(`the host agent's code index waits: ${refused}`);
   const old = oldCodeIndex(cfg).filter((p) => lexists(p));
   if (old.length)
@@ -742,6 +764,9 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
     const text = `${JSON.stringify(CLAUDE_SETTINGS, null, 2)}\n`;
     await write(plan, "set the host agent's Claude Code to auto mode", settings, text);
   }
+  const hooked = claudeSettings(readText(settings), `${folder(cfg)}/bin/use-t3-threads`);
+  if (hooked !== undefined)
+    await write(plan, "send the host agent's Claude Code helpers to T3 child threads", settings, hooked);
   await contextFiles(safe, plan);
   const last = readApplied(cfg);
   await t3Settings(safe, plan, last);

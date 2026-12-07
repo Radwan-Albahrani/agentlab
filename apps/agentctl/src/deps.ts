@@ -78,13 +78,15 @@ function day(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-// "up to date", "3 upgraded on 2026-12-01", "held: zod@4.7.0 (bun test)", or both; "not checked yet" before a run.
+// "up to date (tested on this machine)", "3 upgraded on 2026-12-01 (tested on this machine)", "held: zod@4.7.0
+// (test)", or both; "not checked yet" before a run.
 export function line(d: Dependencies): string {
   if (d.checked_at === null && !d.held.length) return 'not checked yet';
+  const tested = d.checked_at === null ? '' : ' (tested on this machine)';
   const parts: string[] = [];
-  if (d.upgraded && d.checked_at !== null) parts.push(`${d.upgraded} upgraded on ${day(d.checked_at)}`);
+  if (d.upgraded && d.checked_at !== null) parts.push(`${d.upgraded} upgraded on ${day(d.checked_at)}${tested}`);
   if (d.held.length) {
     parts.push(`held: ${d.held.map((h) => `${shortName(h.name)}@${shortVersion(h.version)} (${h.check})`).join(', ')}`);
   }
-  return parts.join('; ') || 'up to date';
+  return parts.join('; ') || `up to date${tested}`;
 }

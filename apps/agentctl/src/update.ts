@@ -24,7 +24,7 @@ import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safe from './safeupdate.ts';
 import { hubUrls } from '@agentlab/cluster';
-import type { NextStep, Tone } from './look.ts';
+import { elapsed, type NextStep, type Tone } from './look.ts';
 import { progress, Steps } from './steps.ts';
 import type * as template from './template.ts';
 import {
@@ -360,7 +360,7 @@ export function agentsLine(cfg: Cluster, waited: Waited): string {
 
 // The closing line: how long it took, whether anything rolled out, and whether a failure would have been rolled back.
 export function summaryLine(seconds: number, rolledOut: boolean, armed: boolean): string {
-  const took = seconds < 90 ? `${Math.round(seconds)}s` : `${Math.round(seconds / 60)} min`;
+  const took = elapsed(seconds);
   return [
     rolledOut ? `rolled out in ${took}` : `nothing changed, checked in ${took}`,
     ...(armed ? ['rollback armed'] : []),

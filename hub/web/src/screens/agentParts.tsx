@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useDevices, useFailedChats, useNowBoard, useNudges, usePausedChats, useRestoreNudge } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
 import type { Device, FailedChat, Nudge, NudgeState, PairLink, PausedChat } from '../api/types';
 import { ago, capitalize, clock, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
@@ -11,7 +12,6 @@ import {
   GlyphTile,
   Group,
   Icon,
-  link,
   LongValue,
   PageSheet,
   Split,
@@ -328,6 +328,7 @@ export function useNudgeAll(agent: string) {
  * limit resets. */
 export function Restarts({ agent }: { agent: string }) {
   const act = useAct();
+  const openT3 = useOpenT3();
   const restore = useRestoreNudge(agent);
   const all = useNudges(agent).data?.nudges ?? [];
   const chats = usePausedChats(agent).data?.chats ?? [];
@@ -342,7 +343,7 @@ export function Restarts({ agent }: { agent: string }) {
     say(`Won’t continue “${title}”`, { undo: () => restore(run), for: 8000 });
   };
   const actions = (n: { run: string; state: NudgeState } | null, title: string, chat: string) => [
-    ...(chat ? [{ label: 'Open the chat', icon: 'chat', onSelect: () => window.open(chat, '_blank', 'noopener') }] : []),
+    ...(chat ? [{ label: 'Open the chat', icon: 'chat', onSelect: openT3(chat) }] : []),
     ...(n && OPEN.has(n.state)
       ? [
           {
@@ -407,7 +408,7 @@ export function Restarts({ agent }: { agent: string }) {
         wrap
         trailing={
           c.by === 'you' && c.link ? (
-            <Button variant="tinted" size="sm" render={link(c.link)}>
+            <Button variant="tinted" size="sm" onClick={openT3(c.link)}>
               Open
             </Button>
           ) : (
@@ -482,6 +483,7 @@ const SINCE: Record<FailedChat['since'], [string, Tone, string]> = {
 /** The agent's chats that failed in the last 6 hours: why each failed, and which work again since. */
 export function FailedChats({ agent }: { agent: string }) {
   const read = useFailedChats(agent);
+  const openT3 = useOpenT3();
   if (read.isPending) return <SkeletonRows count={3} />;
   const all = read.data?.chats ?? [];
   if (!all.length)
@@ -511,7 +513,7 @@ export function FailedChats({ agent }: { agent: string }) {
           .join(' · ')}
         wrap
         chevron={!!c.link}
-        render={c.link ? link(c.link) : undefined}
+        render={c.link ? press(openT3(c.link)) : undefined}
       />
     );
   };

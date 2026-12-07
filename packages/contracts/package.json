@@ -19,6 +19,7 @@
     "./accounts": "./src/accounts.ts",
     "./mcp": "./src/mcp.ts",
     "./docket-steer": "./src/docket-steer.ts",
+    "./t3-web": "./src/t3-web.ts",
     "./watch": "./src/watch.ts"
   },
   "dependencies": {

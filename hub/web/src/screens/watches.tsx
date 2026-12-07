@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { usePost } from '../api/actions';
 import { useWatches } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
 import type { Watch, WatchClaim, WatchHit } from '../api/types';
 import { useFeedback } from '../lib/feedback';
 import { capitalize } from '../lib/format';
@@ -193,15 +194,14 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
 }
 
 function CardMenu({ w, run }: { w: Watch; run: Run }) {
+  const openT3 = useOpenT3();
   return (
     <RowMenu
       label={`#${w.number}: actions`}
       actions={[
         { label: 'Open the PR', icon: 'external', onSelect: () => window.open(w.url, '_blank', 'noopener') },
-        ...(w.link ? [{ label: 'Open its chat', icon: 'chat', onSelect: () => window.open(w.link, '_self') }] : []),
-        ...(w.checks.link
-          ? [{ label: 'Open its check chat', icon: 'eye', onSelect: () => window.open(w.checks.link, '_self') }]
-          : []),
+        ...(w.link ? [{ label: 'Open its chat', icon: 'chat', onSelect: openT3(w.link) }] : []),
+        ...(w.checks.link ? [{ label: 'Open its check chat', icon: 'eye', onSelect: openT3(w.checks.link) }] : []),
         ...(w.state === 'watching' || w.state === 'waiting_release' || w.state === 'armed'
           ? [{ label: 'Check now', icon: 'restart', onSelect: () => void run({ action: 'check' }) }]
           : []),
@@ -371,6 +371,7 @@ function HitRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
 // Its scheduled checks: how many, the last and the next, any missed and why, the quick model they run on and what they
 // read; it opens the check chat.
 function ChecksRow({ w }: { w: Watch }) {
+  const openT3 = useOpenT3();
   const c = w.checks;
   const watchFor = w.plan.watchFor.map((f) => f.title);
   return (
@@ -395,7 +396,7 @@ function ChecksRow({ w }: { w: Watch }) {
         </Stack>
       }
       chevron={!!c.link}
-      render={c.link ? link(c.link) : undefined}
+      render={c.link ? press(openT3(c.link)) : undefined}
     />
   );
 }

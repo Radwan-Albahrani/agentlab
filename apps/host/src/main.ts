@@ -18,13 +18,12 @@ import { migrate } from './migrate.ts';
 import { mountStorage } from './mount-storage.ts';
 import { run } from './run.ts';
 import { SOURCES } from './deps/sources.ts';
-import { ciOf } from './deps/ci.ts';
 import {
   AGENTCTL,
-  CHECKOUT,
   CLUSTER_PATH,
   CURRENT_RELEASE,
   dataFallback,
+  HOST_VALKEY,
   pathsOf,
   QUEUE_SOCKET,
   SECRETS_MAP,
@@ -176,18 +175,15 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'deps-upgrade': {
-      const [flag, job, ...extra] = rest;
-      if (extra.length || (flag !== undefined && (flag !== '--job' || !job))) break;
+      if (rest.length) break;
       const log = logger('host-deps');
       const host = hostOf(await clusterOf(log), log, NO_QUEUE);
-      const dir = join(host.paths.state, 'deps');
       const env = {
         release: CURRENT_RELEASE,
-        dir,
+        dir: join(host.paths.state, 'deps'),
         sources: SOURCES,
         bun: process.execPath,
-        ci: await ciOf(host, host.cluster().updates.deps_git_home, CHECKOUT, join(dir, 'git')),
-        ...(job ? { job } : {}),
+        valkey: HOST_VALKEY,
         step: (text: string): void => {
           process.stdout.write(`${STEP}${text}\n`);
         },
@@ -200,7 +196,7 @@ async function main(argv: string[]): Promise<number> {
       break;
   }
   process.stderr.write(
-    'usage: host watch | throttle | mount-storage | scan | janitor [--dry] [--why <reason>] | deps-upgrade [--job <id>]\n',
+    'usage: host watch | throttle | mount-storage | scan | janitor [--dry] [--why <reason>] | deps-upgrade\n',
   );
   return 2;
 }

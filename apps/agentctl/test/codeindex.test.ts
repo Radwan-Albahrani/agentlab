@@ -164,8 +164,9 @@ describe('The update line', () => {
     spyOn(codeindex, 'survey').mockResolvedValue(places);
     const r = await update.codeIndex(cfg, steps);
     steps.done('');
-    expect(out.join('')).toContain(
-      `✗ code index           0/1 environments · 3 projects indexed\n  ! sara: no working`,
+    // the step's time ends its line
+    expect(out.join('')).toMatch(
+      /✗ code index {11}0\/1 environments · 3 projects indexed · \d+(\.\d+)?m?s\n {2}! sara: no working/,
     );
     expect(update.nextSteps(cfg, { result: 'ok', ...(r ? { code_index: r } : {}) })).toContainEqual({
       what: `code index, sara: no working codebase-memory-mcp ${PIN}`,
@@ -250,7 +251,7 @@ describe('Finding each place', () => {
       'codebase-memory-mcp refuses its cache /srv/x/.cache/codebase-memory-mcp (could not load saved runtime settings): ' +
       '/srv/x is owned by uid 1000, and it takes only folders root owns';
     const asked: string[] = [];
-    spyOn(codeindex.probe, 'hostCache').mockImplementation((bin) => {
+    spyOn(codeindex.probe, 'hostCache').mockImplementation((_cfg, bin) => {
       asked.push(bin);
       return why;
     });
@@ -265,21 +266,29 @@ describe('Finding each place', () => {
     });
   });
 
-  test('the host agent asks codebase-memory-mcp for a setting in its own cache, never its home', () => {
+  test('the host agent asks codebase-memory-mcp for a setting in its own cache, with the HOME its indexer has', () => {
+    const cfg = resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181 });
     const cache = '/var/cache/agentlab/host-agent/codebase-memory-mcp';
     expect(hostagent.host.codeIndexCache).toBe(cache);
-    const calls: [string[], string | undefined][] = [];
+    const calls: [string[], string | undefined, string | undefined][] = [];
     spyOn(util, 'exists').mockReturnValue(true);
     spyOn(util, 'run').mockImplementation((cmd, opts) => {
-      calls.push([cmd, opts?.env?.['CBM_CACHE_DIR']]);
+      calls.push([cmd, opts?.env?.['CBM_CACHE_DIR'], opts?.env?.['HOME']]);
       return [1, 'codebase-memory-mcp: could not load saved runtime settings\n'];
     });
-    expect(codeindex.probe.hostCache('/srv/agentlab/hostagent/bin/codebase-memory-mcp')).toStartWith(
-      `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings)`,
-    );
+    const saved = process.env['HOME'];
+    delete process.env['HOME']; // as under agentctl's own service, which has none
+    try {
+      expect(codeindex.probe.hostCache(cfg, '/srv/agentlab/hostagent/bin/codebase-memory-mcp')).toStartWith(
+        `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings)`,
+      );
+    } finally {
+      if (saved !== undefined) process.env['HOME'] = saved;
+    }
     expect(calls).toEqual([
-      [['/srv/agentlab/hostagent/bin/codebase-memory-mcp', 'config', 'get', 'auto_index'], cache],
+      [['/srv/agentlab/hostagent/bin/codebase-memory-mcp', 'config', 'get', 'auto_index'], cache, cfg.host_agent.home],
     ]);
+    expect(hostagent.environment(cfg)['HOME']).toBe(cfg.host_agent.home); // what its Accounts app runs it with
   });
 
   test('without Docker only the host agent is checked', async () => {

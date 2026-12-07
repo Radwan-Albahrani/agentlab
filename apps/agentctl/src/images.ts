@@ -1,14 +1,14 @@
 // The agentlab images: built locally (agentlab/<name>:latest, never pulled) or pulled from the [images] registry. Every
 // image builds with the repo root as its context, on the Bun the release names (.bun-version). Each built image is
-// labelled with what it was built from (the release and its build arguments), so an update with nothing new builds
-// nothing and so deploys nothing.
+// labelled with what it was built from (a hash of its input files and build arguments), so an update builds only the
+// images its change reaches, and deploys only those.
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { progress } from './steps.ts';
-import { Failed, isDir, isFile, readText, REPO, run, say, TimeoutExpired, type Plan } from './util.ts';
+import { Failed, isDir, isFile, readText, REPO, run, runAsync, say, TimeoutExpired, type Plan } from './util.ts';
 
 export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket', 'channels'] as const;
 export type ImageName = (typeof IMAGE_NAMES)[number];
@@ -96,29 +96,109 @@ export function keepPrevious(cfg: Cluster): Record<string, string> | null {
 }
 
 export const SOURCE_LABEL = 'agentlab.source';
-const RELEASE_NAME = /^[0-9a-f]{40}-[\w-]+$/; // <commit>-<overlay sum or none>, as the launcher names a release
 
-// The release this code runs from by name (the commit and the accepted dependency overlay); a checkout run from source
-// is named by its commit while it has no changes, else null and its images always build.
-export function releaseName(repo: string = REPO): string | null {
-  let real: string;
-  try {
-    real = realpathSync(repo);
-  } catch {
-    return null;
+// The workspace members an image runs (with every member they depend on); the companion image installs from the
+// template instead.
+const RUNS: Record<ImageName, string[]> = {
+  agent: ['apps/accounts', 'apps/agent-tools'],
+  gate: ['apps/gate'],
+  hub: ['apps/hub'],
+  docket: ['apps/docket'],
+  channels: ['apps/channels'],
+  companion: [],
+};
+// What else of the repo its Dockerfile copies.
+const ALSO: Record<ImageName, string[]> = {
+  agent: ['image'],
+  gate: [],
+  hub: ['hub/web'],
+  docket: [],
+  channels: [],
+  companion: ['dist/companion-template', 'apps/companion/launcher/launcher.ts'],
+};
+// Every workspace install reads these and each member's package.json.
+const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
+
+// Each workspace member's folder (apps/x, packages/x) by package name, with the @agentlab members it depends on.
+function members(repo: string): Map<string, { dir: string; deps: string[] }> {
+  const out = new Map<string, { dir: string; deps: string[] }>();
+  for (const top of ['apps', 'packages']) {
+    if (!isDir(join(repo, top))) continue;
+    for (const entry of readdirSync(join(repo, top)).sort()) {
+      const text = readText(join(repo, top, entry, 'package.json'));
+      if (text === undefined) continue;
+      const pkg = JSON.parse(text) as { name: string; dependencies?: object; devDependencies?: object };
+      const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((d) =>
+        d.startsWith('@agentlab/'),
+      );
+      out.set(pkg.name, { dir: `${top}/${entry}`, deps });
+    }
   }
-  if (RELEASE_NAME.test(basename(real))) return basename(real);
-  const [rc, commit] = run(['git', '-C', repo, 'rev-parse', 'HEAD'], { check: false });
-  const [dirtyRc, dirty] = run(['git', '-C', repo, 'status', '--porcelain'], { check: false });
-  return rc === 0 && dirtyRc === 0 && !dirty ? commit.trim() : null;
+  return out;
 }
 
-// The label value for an image built from `release` with these build arguments.
-export function sourceKey(release: string, name: ImageName, args: readonly string[]): string {
-  return createHash('sha256')
-    .update(JSON.stringify([release, DOCKERFILES[name], args]))
-    .digest('hex')
-    .slice(0, 32);
+// The member folders an image's code is made of: those it runs and every one they depend on, transitively (imports
+// follow package.json, scripts/boundaries.ts).
+export function memberDirs(repo: string, runs: readonly string[]): string[] {
+  const all = members(repo);
+  const byDir = new Map([...all.values()].map((m) => [m.dir, m]));
+  const seen = new Set<string>();
+  const visit = (dir: string): void => {
+    const m = byDir.get(dir);
+    if (!m || seen.has(dir)) return;
+    seen.add(dir);
+    for (const d of m.deps) visit(all.get(d)?.dir ?? '');
+  };
+  for (const dir of runs) visit(dir);
+  return [...seen].sort();
+}
+
+// The repo paths an image is built from: its Dockerfile, .dockerignore, the workspace's install files and every
+// member's package.json (bun install reads them all), its members' folders and what else its Dockerfile copies.
+export function inputs(name: ImageName, repo: string = REPO): string[] {
+  const out = [DOCKERFILES[name], '.dockerignore', ...ALSO[name]];
+  if (RUNS[name].length) {
+    out.push(...WORKSPACE_FILES, ...memberDirs(repo, RUNS[name]));
+    for (const m of members(repo).values()) out.push(`${m.dir}/package.json`);
+  }
+  return [...new Set(out)].sort();
+}
+
+// What .dockerignore keeps out of the build context: `**/name` anywhere, else that path and what is under it.
+function ignoredBy(repo: string): (rel: string) => boolean {
+  const rules = (readText(join(repo, '.dockerignore')) ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  return (rel) =>
+    rules.some((r) =>
+      r.startsWith('**/') ? rel.split('/').includes(r.slice(3)) : rel === r || rel.startsWith(`${r}/`),
+    );
+}
+
+// The label value for an image: a hash of its build arguments and the content of every file it is built from, so a
+// release that changes none of them builds (and so deploys) nothing new.
+export function sourceKey(name: ImageName, args: readonly string[], repo: string = REPO): string {
+  const hash = createHash('sha256').update(JSON.stringify([DOCKERFILES[name], args]));
+  const ignored = ignoredBy(repo);
+  const add = (rel: string): void => {
+    if (ignored(rel)) return;
+    const path = join(repo, rel);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(path);
+    } catch {
+      return; // not there: its absence is in the hash by its missing name
+    }
+    if (st.isDirectory()) {
+      for (const entry of readdirSync(path).sort()) add(`${rel}/${entry}`);
+      return;
+    }
+    hash.update(`\0${rel}\0${st.isSymbolicLink() ? 'l' : st.mode & 0o111 ? 'x' : 'f'}\0`);
+    hash.update(st.isSymbolicLink() ? readlinkSync(path) : readFileSync(path));
+  };
+  for (const rel of inputs(name, repo)) add(rel);
+  return hash.digest('hex').slice(0, 32);
 }
 
 function labelOf(image: string, label: string): string {
@@ -145,17 +225,15 @@ function buildArgs(cfg: Cluster, name: ImageName): string[] {
   return args;
 }
 
-// Whether the image on the host was built from this release with today's build arguments (the agent image's weekly
+// Whether the image on the host was built from these files with today's build arguments (the agent image's weekly
 // REFRESH among them, so its system packages still renew once a week).
-export function current(cfg: Cluster, name: ImageName, release: string | null = releaseName()): boolean {
-  if (!release) return false;
-  return labelOf(ref(cfg, name), SOURCE_LABEL) === sourceKey(release, name, buildArgs(cfg, name));
+export function current(cfg: Cluster, name: ImageName): boolean {
+  return labelOf(ref(cfg, name), SOURCE_LABEL) === sourceKey(name, buildArgs(cfg, name));
 }
 
-// The images the cluster needs that aren't built from this release yet.
+// The images the cluster needs that aren't built from this code yet.
 export function stale(cfg: Cluster, names?: ImageName[]): ImageName[] {
-  const release = releaseName();
-  return (names ?? needed(cfg)).filter((n) => !current(cfg, n, release));
+  return (names ?? needed(cfg)).filter((n) => !current(cfg, n));
 }
 
 // agentlab/valkey:<version>: Valkey built from source, static (host/valkey/Dockerfile); the agent image copies it.
@@ -219,46 +297,55 @@ function checkCodeIndex(cfg: Cluster, image: string, before: string): void {
   );
 }
 
-// Build the images: those missing (force false), every one (true), or those not built from this release ('stale').
-// The images it built.
+// Builds at once: Docker runs each one's own stages side by side already, and the host's memory has to hold them all.
+export const BUILDS_AT_ONCE = 2;
+
+// Build the images: those missing (force false), every one (true), or those not built from this code ('stale'), up to
+// BUILDS_AT_ONCE at a time. The images it built, in the order asked; the first failure once the builds running end.
 export async function build(
   cfg: Cluster,
   plan: Plan,
   names?: ImageName[],
   force: boolean | 'stale' = false,
 ): Promise<ImageName[]> {
-  const release = releaseName();
-  const built: ImageName[] = [];
   const todo = (names ?? needed(cfg)).filter((name) =>
-    force === false ? !present(ref(cfg, name)) : force !== 'stale' || !current(cfg, name, release),
+    force === false ? !present(ref(cfg, name)) : force !== 'stale' || !current(cfg, name),
   );
-  for (const [i, name] of todo.entries()) {
+  const built = new Set<ImageName>();
+  let next = 0;
+  const failures: Error[] = [];
+  const one = async (name: ImageName): Promise<void> => {
     const image = ref(cfg, name);
-    progress({ done: i, total: todo.length, item: name });
     const dockerfile = join(REPO, DOCKERFILES[name]);
     if (!isFile(dockerfile)) throw new Failed(`${dockerfile} missing: cannot build ${image}`);
-    const args = buildArgs(cfg, name);
-    if (release) args.push('--label', `${SOURCE_LABEL}=${sourceKey(release, name, buildArgs(cfg, name))}`);
     if (name === 'agent') await buildValkey(cfg, plan);
     if (name === 'companion') await companionTemplate(plan);
+    const args = buildArgs(cfg, name);
+    args.push('--label', `${SOURCE_LABEL}=${sourceKey(name, buildArgs(cfg, name))}`);
     const before = name === 'agent' ? imageId(image) : '';
-    await plan.do(`build ${image} from ${DOCKERFILES[name]}`, [
-      'docker',
-      'build',
-      '--progress=plain',
-      '-t',
-      image,
-      '-f',
-      dockerfile,
-      ...KEEP,
-      ...args,
-      REPO,
-    ]);
+    const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
+    const what = `build ${image} from ${DOCKERFILES[name]}`;
+    if (plan.dry) await plan.do(what, cmd);
+    else await plan.do(what, null, () => runAsync(cmd));
     if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
-    built.push(name);
-    progress({ done: i + 1, total: todo.length, item: name });
-  }
-  return built;
+    built.add(name);
+    progress({ done: built.size, total: todo.length, item: name });
+  };
+  const worker = async (): Promise<void> => {
+    while (next < todo.length && !failures.length) {
+      const name = todo[next++] as ImageName;
+      try {
+        await one(name);
+      } catch (error) {
+        failures.push(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+  };
+  const [first] = todo;
+  if (first) progress({ done: 0, total: todo.length, item: first });
+  await Promise.all(Array.from({ length: Math.min(BUILDS_AT_ONCE, todo.length) }, worker));
+  if (failures[0]) throw failures[0];
+  return todo.filter((n) => built.has(n));
 }
 
 export async function pull(cfg: Cluster, plan: Plan, names?: ImageName[]): Promise<void> {

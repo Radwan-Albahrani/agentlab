@@ -128,6 +128,11 @@ export class Harness {
   readonly asked: string[] = [];
   jwks: Record<string, unknown>[] = [KEY1.jwk];
   done: Record<string, boolean | Error> = { sara: true, omar: true, admin: true };
+  // each agent's T3 (at http://agent-<id>:3773): the session cookies it takes, credentials minted, what it redeemed
+  readonly t3Sessions = new Set<string>();
+  readonly minted: string[] = [];
+  readonly redeemed: { url: string; credential: string; userAgent: string; ip: string }[] = [];
+  t3Down = false;
   readonly gate: Gate;
   readonly app: FastifyInstance;
   private writes = 0;
@@ -150,11 +155,43 @@ export class Harness {
         if (answer instanceof Error) return Promise.reject(answer);
         return Promise.resolve(answer ?? false);
       }),
+      t3: {
+        mint: (agent, upstream) => {
+          this.minted.push(`${agent} ${upstream}`);
+          return Promise.resolve(`credential-${this.minted.length}`);
+        },
+        io: { fetch: this.fakeT3 },
+      },
       signin: undefined,
       log: quiet,
     };
     this.app = buildGate(this.gate);
   }
+
+  // T3's browser sign-in, for the gate's /_agentlab/t3/<id>: a credential minted here works once
+  private readonly fakeT3 = ((input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = input instanceof Request ? input.url : input.toString();
+    if (this.t3Down) return Promise.reject(new TypeError('fetch failed: connection refused'));
+    const headers = new Headers(init?.headers);
+    if (url.endsWith('/api/auth/session')) {
+      const sent = (headers.get('cookie') ?? '').split('; ');
+      return Promise.resolve(Response.json({ authenticated: sent.some((c) => this.t3Sessions.has(c)) }));
+    }
+    const body = typeof init?.body === 'string' ? init.body : '{}';
+    const { credential } = JSON.parse(body) as { credential: string };
+    if (!this.minted[Number(credential.split('-')[1]) - 1] || this.redeemed.some((r) => r.credential === credential))
+      return Promise.resolve(Response.json({ reason: 'invalid_credential' }, { status: 401 }));
+    this.redeemed.push({
+      url,
+      credential,
+      userAgent: headers.get('user-agent') ?? '',
+      ip: headers.get('x-forwarded-for') ?? '',
+    });
+    const value = `t3_session_3773_x=s${this.redeemed.length}`;
+    this.t3Sessions.add(value);
+    const cookie = { 'set-cookie': `${value}; Path=/; HttpOnly` };
+    return Promise.resolve(Response.json({ authenticated: true }, { headers: cookie }));
+  }) as typeof fetch;
 
   write(data: unknown, raw?: string): void {
     writeFileSync(this.path, raw ?? JSON.stringify(data));
@@ -229,6 +266,9 @@ export class Harness {
         'X-Agentlab-Agent': o.agent ?? 'sara',
         'X-Agentlab-Admin': o.admin ?? '0',
         'X-Agentlab-Site': o.site,
+        Cookie: o.cookie,
+        'User-Agent': o.userAgent,
+        'X-Forwarded-For': o.forwardedFor,
       },
       o.method,
     );
@@ -257,4 +297,7 @@ export interface PageOptions {
   host?: string;
   site?: string;
   method?: string;
+  cookie?: string;
+  userAgent?: string;
+  forwardedFor?: string;
 }

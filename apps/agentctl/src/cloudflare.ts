@@ -16,6 +16,7 @@ import {
   isFile,
   isObject,
   isRoot,
+  loadJson,
   Needs,
   Plan,
   readText,
@@ -364,6 +365,7 @@ export class Setup {
   readonly account: string;
   readonly name: string;
   private orgSignIn: boolean | undefined;
+  readdIdp = false; // --readd-idp: add back IdP hosts a person removed
 
   constructor(cfg: Cluster, api: Api, plan: Plan) {
     this.cfg = cfg;
@@ -1062,16 +1064,7 @@ export class Setup {
         body,
       );
     }
-    for (const gap of await reauthGaps(this.cfg, this.api, this.account, org)) {
-      const added = gap.missing.map((h) => ({ host: h, description: 'agentlab: client re-authentication' }));
-      await this.write(
-        `add ${gap.missing.join(', ')} to the Include list of the ${gap.profile} device profile (re-authentication goes ` +
-          'through the client; nothing is removed)',
-        'PUT',
-        gap.path,
-        [...gap.have, ...added],
-      );
-    }
+    await this.reauthHosts(org);
     if (priv) {
       const devices = `/accounts/${this.account}/devices/settings`;
       const settings = await this.api.object('GET', devices);
@@ -1086,6 +1079,53 @@ export class Setup {
         );
       }
     }
+  }
+
+  // Include-mode profiles get the team domain (and the IdP hosts with tunnel_idp); IdP hosts agentlab added while
+  // tunnel_idp is off go, and ones a person removed stay removed unless --readd-idp.
+  async reauthHosts(org: Json): Promise<void> {
+    const gaps = await reauthGaps(this.cfg, this.api, this.account, org, this.readdIdp);
+    for (const gap of gaps) {
+      if (!gap.missing.length && !gap.drop.length) continue;
+      const what: string[] = [];
+      const idps = gap.missing.filter((h) => gap.idps.includes(h));
+      const team = gap.missing.filter((h) => !idps.includes(h));
+      if (team.length) what.push(`add ${team.join(', ')} to the Include list of the ${gap.profile} device profile`);
+      for (const h of idps) {
+        what.push(
+          `add ${h} to the Include list of the ${gap.profile} device profile ([auth.cloudflare] tunnel_idp: ` +
+            `${routedThrough(h)} on enrolled devices goes through WARP)`,
+        );
+      }
+      for (const h of gap.drop) {
+        what.push(
+          `remove ${h} from the Include list of the ${gap.profile} device profile (agentlab added it; it routed ` +
+            `${routedThrough(h)} through WARP)`,
+        );
+      }
+      const kept = gap.have.filter((e) => !(e['description'] === REAUTH && gap.drop.includes(s(e['host']))));
+      const added = gap.missing.map((h) => ({ host: h, description: REAUTH }));
+      await this.write(what.join('; '), 'PUT', gap.path, [...kept, ...added]);
+    }
+    for (const gap of gaps) {
+      for (const h of gap.removed) {
+        warn(
+          `${h} was removed from the Include list of the ${gap.profile} device profile after agentlab added it, so ` +
+            'it stays out (run agentctl cloudflare setup --readd-idp to add it back)',
+        );
+      }
+    }
+    const tunneled = [...new Set(gaps.flatMap((g) => g.idps.filter((h) => !g.removed.includes(h))))];
+    if (tunneled.length) {
+      say(
+        `  Split tunnel: ${tunneled.map((h) => `${routedThrough(h)} (${h})`).join(', ')} on enrolled devices goes ` +
+          'through WARP ([auth.cloudflare] tunnel_idp)',
+      );
+    }
+    if (this.plan.dry) return;
+    const record = Object.fromEntries(gaps.filter((g) => g.idps.length).map((g) => [g.path, g.idps]));
+    const path = idpStatePath(this.cfg);
+    if (Object.keys(record).length || exists(path)) writeIfChanged(path, `${JSON.stringify(record, null, 2)}\n`);
   }
 
   // Append agentlab's policy to the account's device enrollment app, after the existing ones (kept in order).
@@ -1211,11 +1251,18 @@ export async function missingEditPermissions(
   });
 }
 
-export async function setup(cfg: Cluster, plan: Plan, configPath: string, fetcher?: Fetch): Promise<void> {
+export async function setup(
+  cfg: Cluster,
+  plan: Plan,
+  configPath: string,
+  fetcher?: Fetch,
+  readdIdp = false,
+): Promise<void> {
   if (cfg.auth.ingress !== 'cloudflared' && cfg.auth.mode !== 'cloudflare-access') {
     throw new Failed(`nothing to set up: auth.mode is ${cfg.auth.mode} with ${cfg.auth.ingress} ingress`);
   }
   const st = new Setup(cfg, await apiFor(cfg, fetcher), plan);
+  st.readdIdp = readdIdp;
   const priv = privateNetwork(cfg);
   const tunneled = cfg.auth.ingress === 'cloudflared';
   const access = cfg.auth.mode === 'cloudflare-access';
@@ -1411,19 +1458,58 @@ export function idpHosts(cfg: Cluster, providers: Json[]): string[] {
   return [...new Set(hosts)];
 }
 
+export const REAUTH = 'agentlab: client re-authentication'; // the description of Include entries setup adds
+
+// General sign-in hosts: in a split tunnel, every sign-in with that provider on the device goes through the client.
+const SIGN_IN: Record<string, string> = {
+  'accounts.google.com': 'Google',
+  'login.microsoftonline.com': 'Microsoft',
+  'github.com': 'GitHub',
+};
+
+export function signInProvider(host: string): string {
+  return SIGN_IN[host] ?? (/\.okta(preview)?\.com$/.test(host) ? 'Okta' : '');
+}
+
+// Which IdP hosts setup put in each Include list (by its API path), kept to tell a person's removal from never added.
+export function idpStatePath(cfg: Cluster): string {
+  return `${cfg.data}/state/cloudflare-idp.json`;
+}
+
+export function addedIdps(cfg: Cluster): Record<string, string[]> {
+  const v = loadJson(idpStatePath(cfg));
+  if (!isObject(v)) return {};
+  return Object.fromEntries(
+    Object.entries(v).map(([k, hosts]) => [k, Array.isArray(hosts) ? hosts.filter((h) => typeof h === 'string') : []]),
+  );
+}
+
 export interface ReauthGap {
   profile: string; // the device profile, as shown to people
   path: string; // its Include list's API path
   have: Json[]; // its Include list now
-  missing: string[]; // hosts it lacks
+  missing: string[]; // hosts it lacks, which setup adds
+  drop: string[]; // IdP hosts agentlab added while tunnel_idp is off, which setup removes
+  removed: string[]; // IdP hosts agentlab added that a person removed since: not added back unless asked
+  idps: string[]; // IdP hosts agentlab keeps in it after setup (tunnel_idp on), recorded in idpStatePath
+  signIn: string[]; // general sign-in hosts in it while tunnel_idp is off, whoever added them
 }
 
-// Include-mode profiles lacking hosts needed to re-authenticate.
-export async function reauthGaps(cfg: Cluster, api: Api, account: string, org: Json): Promise<ReauthGap[]> {
+// Every Include-mode profile and what re-authentication needs in it: the team domain, plus the IdP hosts only when
+// tunnel_idp is on.
+export async function reauthGaps(
+  cfg: Cluster,
+  api: Api,
+  account: string,
+  org: Json,
+  readdIdp = false,
+): Promise<ReauthGap[]> {
   if (!(privateNetwork(cfg) || cfg.auth.cloudflare.require_warp)) return [];
-  const providers = await api.list('GET', `/accounts/${account}/access/identity_providers`);
   const team = s(org['auth_domain']) || `${cfg.auth.cloudflare.team}.cloudflareaccess.com`;
-  const want = [team, ...idpHosts(cfg, providers)];
+  const tunnelIdp = cfg.cloudflare.tunnel_idp;
+  const providers = await api.list('GET', `/accounts/${account}/access/identity_providers`);
+  const idp = idpHosts(cfg, providers).filter((h) => h !== team);
+  const recorded = addedIdps(cfg);
   const base = `/accounts/${account}/devices/policy`;
   const profiles: [string, string, Json][] = [['default', `${base}/include`, await api.object('GET', base)]];
   for (const p of await api.list('GET', `/accounts/${account}/devices/policies`)) {
@@ -1433,10 +1519,34 @@ export async function reauthGaps(cfg: Cluster, api: Api, account: string, org: J
   for (const [profile, path, prof] of profiles) {
     const have = objs(prof['include']);
     if (!have.length || (Array.isArray(prof['exclude']) && (prof['exclude'] as unknown[]).length)) continue;
-    const missing = want.filter((h) => !have.some((e) => e['host'] === h));
-    if (missing.length) gaps.push({ profile, path, have, missing });
+    const hosts = have.map((e) => s(e['host']));
+    const ours = have.filter((e) => e['description'] === REAUTH && s(e['host']) !== team).map((e) => s(e['host']));
+    const missing = hosts.includes(team) ? [] : [team];
+    const gap: ReauthGap = { profile, path, have, missing, drop: [], removed: [], idps: [], signIn: [] };
+    if (tunnelIdp) {
+      for (const h of idp) {
+        if (hosts.includes(h)) {
+          if (ours.includes(h)) gap.idps.push(h);
+        } else if (recorded[path]?.includes(h) && !readdIdp) {
+          gap.removed.push(h);
+          gap.idps.push(h);
+        } else {
+          missing.push(h);
+          gap.idps.push(h);
+        }
+      }
+    } else {
+      gap.drop = ours;
+      gap.signIn = hosts.filter((h) => h !== team && (signInProvider(h) || idp.includes(h)));
+    }
+    gaps.push(gap);
   }
   return gaps;
+}
+
+function routedThrough(host: string): string {
+  const provider = signInProvider(host);
+  return provider ? `every ${provider} sign-in` : `every sign-in through ${host}`;
 }
 
 // Token permissions per area, named as the dashboard's token page shows them.
@@ -1554,18 +1664,43 @@ export async function clientOnlyChecks(cfg: Cluster, fetcher?: Fetch): Promise<F
   }
   const gaps = await tryRead(() => reauthGaps(cfg, api, account, org ?? {}));
   if (gaps) {
+    const short = gaps.filter((g) => g.missing.length);
     out.push([
       'client-reauth',
-      !gaps.length,
-      gaps.length
-        ? gaps
+      !short.length,
+      short.length
+        ? short
             .map((g) => `the ${g.profile} device profile is in Include mode without ${g.missing.join(', ')}`)
             .join('; ') + ': an expired client asks to be connected and cannot be'
-        : 'an expired client session can re-authenticate (Include-mode profiles list the team domain and the ' +
-          'sign-in provider)',
+        : 'an expired client session can re-authenticate (Include-mode profiles list the team domain' +
+          (cfg.cloudflare.tunnel_idp ? ' and the sign-in provider, as tunnel_idp asks)' : ')'),
       'agentctl cloudflare setup',
       'error',
     ]);
+    const signIn = gaps.filter((g) => g.signIn.length);
+    if (signIn.length) {
+      out.push([
+        'split-tunnel-sign-in',
+        false,
+        signIn.map((g) => `the ${g.profile} device profile's Include list has ${g.signIn.join(', ')}`).join('; ') +
+          `: ${[...new Set(signIn.flatMap((g) => g.signIn))].map(routedThrough).join(', ')} on enrolled devices ` +
+          'goes through WARP, and a Gateway rule that blocks someone breaks that sign-in in every app they use',
+        `if agentlab added it (description "${REAUTH}"): agentctl cloudflare setup; otherwise remove it in Zero ` +
+          'Trust → Team & Resources → Devices → Device profiles → Split Tunnels',
+        'warning',
+      ]);
+    }
+    const removed = gaps.filter((g) => g.removed.length);
+    if (removed.length) {
+      out.push([
+        'client-reauth-idp',
+        false,
+        removed.map((g) => `${g.removed.join(', ')} was removed from the ${g.profile} device profile`).join('; ') +
+          ' after agentlab added it for tunnel_idp; setup leaves it out',
+        'agentctl cloudflare setup --readd-idp to add it back, or set [auth.cloudflare] tunnel_idp = false',
+        'warning',
+      ]);
+    }
   } else {
     out.push(['client-reauth', true, "couldn't read the device profiles with this token", '', 'info']);
   }

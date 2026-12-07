@@ -48,22 +48,20 @@ and retries or dismisses failed jobs through the jobs API on the same socket.
 `deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
 images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
 and pctx) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
-`@agentlab/releases`; stable releases only, in the tag's variant), in a scratch copy of the current release. Only a
-quick check runs on the host: when packages or Bun moved, the install (with network, a scope in `agentlab.slice` capped
-at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, a dynamic user, read-only
-system, the same cap, 15 min). CI decides the rest: the dependency files are committed, signed, on the release's commit
-as a `deps/<date>-<hash>` branch and pushed to the checkout's GitHub origin (`src/deps/ci.ts`; git and gh run with
-`[updates] deps_git_home` as their home, so its git config signs and its gh sign-in pushes and reads the runs), and
-the CI workflow's run on that commit is the verdict (every suite, the browser click-through and the image builds, so
-images and build pins are checked there too; the deploy's rollout and the agent image build still roll back and
-hold). The job waits for CI as a delayed job (looking every 2 min, for at most 2 h) and deletes the branch once CI said.
-What passes becomes `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`); when the whole set fails, each
-upgrade is tried alone on the passing set (one CI run each, at most 4 a run; the rest wait for the next run) and the
-ones that fail are held in `held.json` with the check (`install`, `typecheck`, `download` or `ci`), its lines (for CI:
-the run's URL, the failed job and its failed tests) and the run's `url`, tried again once a newer version appears or
-the checks change (`CHECKS`). The run is an XState machine (`src/deps/machine.ts`: finding → checking → pushing →
-awaiting_ci → accepting → done, with bisecting, push_failed, failed and ci_timeout) saved in `run.json` after every
-move, so a restart carries on waiting for the same CI run. A new Bun is downloaded from its GitHub release, the checksum list's
+`@agentlab/releases`; stable releases only, in the tag's variant), in a scratch copy of the deployed release with the
+accepted overlay, and tested on this machine: when packages or Bun moved, the install (with network, a scope in
+`agentlab.slice` capped at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, a
+dynamic user, read-only system, the same cap, 15 min); then the tests the change can affect (the copy's own
+`scripts/ci/affected.ts --deps-dirs`), one app or package per sandboxed unit (the same cap, 15 min each; a Valkey of its
+own for the queue tests). A red test runs again on the set and on the base alone before it holds anything back
+(`src/deps/attribute.ts`); red on the base too, or green again, is recorded as a flake and the set is taken. Nothing
+needs GitHub: every machine keeps itself current, and Dependabot keeps the repo current. What passes becomes
+`<data>/state/deps/overlay/` (the one before kept as `overlay.prev`) for the next `agentctl update` to deploy (rolling
+back what breaks a service); when the whole set fails, each upgrade is tried alone on the passing set (at most 4 a run;
+the rest wait for the next run) and the ones that fail are held in `held.json` with the check (`install`, `typecheck`,
+`download` or `test`) and its lines, tried again once the release moves on, a newer version appears or the checks
+change (`CHECKS`). The run is an XState machine (`src/deps/machine.ts`: finding → checking → accepting → done, with
+bisecting and failed) saved in `run.json` after every move, so a restart carries on. A new Bun is downloaded from its GitHub release, the checksum list's
 signature checked with `cli/bun-release-key.asc` from the release. `status.json` is what `agentctl status` reports;
 `held.json` and agentctl's `rolled-back.json` (updates that broke a service once deployed) are what the host API's
 `held` call gives the hub.

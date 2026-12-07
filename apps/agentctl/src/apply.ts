@@ -271,12 +271,18 @@ export async function docketFiles(cfg: Cluster, plan: Plan): Promise<void> {
     });
 }
 
+// Whether `path` is root's and the gate's group's, with `mode`: what lets the gate read the Accounts keys.
+export function gateReadable(path: string, mode: number): boolean {
+  const st = statSync(path, { throwIfNoEntry: false });
+  return st?.uid === 0 && st.gid === render.GATE_UID && (st.mode & 0o777) === mode;
+}
+
 // Each agent's Accounts key, which only the hub (root) and the gate (its group) have besides the agent:
 // <data>/secrets/accounts/<id>.key and the agent's ~/.config/agent/accounts-key (0600), the host agent's too.
 export async function accountsKeys(cfg: Cluster, plan: Plan): Promise<void> {
   const dir = `${cfg.data}/${render.ACCOUNTS_KEYS_DIR}`;
-  if (!isDir(dir))
-    await plan.do(`create ${dir}`, null, () => {
+  if (!gateReadable(dir, 0o750))
+    await plan.do(`let the gate's group read ${dir}`, null, () => {
       mkdirSync(dir, { recursive: true, mode: 0o750 });
       chownSync(dir, 0, render.GATE_UID);
       chmodSync(dir, 0o750);
@@ -287,7 +293,14 @@ export async function accountsKeys(cfg: Cluster, plan: Plan): Promise<void> {
     const mine = `${dir}/${id}.key`;
     const host = id === HOST_AGENT_ID;
     const theirs = host ? read(`${home}/${render.ACCOUNTS_KEY}`) : agentKeyOf(home, render.ACCOUNTS_KEY);
-    if (read(mine) && read(mine) === theirs) continue;
+    if (read(mine) && read(mine) === theirs) {
+      if (!gateReadable(mine, 0o640))
+        await plan.do(`let the gate's group read the Accounts key of agent ${id}`, null, () => {
+          chownSync(mine, 0, render.GATE_UID);
+          chmodSync(mine, 0o640);
+        });
+      continue;
+    }
     await plan.do(`create the Accounts key of agent ${id}`, null, () => {
       const key = read(mine) || theirs || token(32);
       writeAtomic(mine, `${key}\n`, 0o640, { uid: 0, gid: render.GATE_UID });
