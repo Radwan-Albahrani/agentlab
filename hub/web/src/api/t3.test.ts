@@ -14,6 +14,7 @@ beforeEach(() => {
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
   focused = true;
+  localStorage.removeItem(FAILED);
   visibility = 'visible';
 });
 
