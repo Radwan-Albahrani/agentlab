@@ -3,8 +3,9 @@ import { useLocation, useParams } from 'react-router';
 import { useRestart } from '../api/actions';
 import { useAgent, useDevices, useNowBoard, useWatches } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
-import type { AgentCard, AgentPage } from '../api/types';
-import { AGENT_STATES, agentState, ONLINE, stateLink } from '../lib/agentState';
+import type { AgentCard, AgentPage, RunningChat } from '../api/types';
+import { AGENT_STATES, agentState, chatSince, chatTitle, ONLINE, stateLink } from '../lib/agentState';
+import { useNow } from '../lib/useNow';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
 import { capitalize, gb, gbFromMB, pct, plural } from '../lib/format';
@@ -47,6 +48,7 @@ function readiness(a: AgentCard): string {
 
 // the agent's own parts, each opened from its row (a #hash on this page, as bookmarks have them)
 const PARTS = {
+  running: 'Running chats',
   devices: 'Devices',
   restarts: 'Usage-limit restarts',
   failed: 'Failed chats',
@@ -92,7 +94,26 @@ export default function Agent() {
   return <AgentView name={name} title={title} d={d} />;
 }
 
+/** Every chat running now, by name: the owner's alone. */
+function RunningPart({ own, name }: { own: boolean; name: string }) {
+  const board = useNowBoard();
+  const chats = own ? (board.data?.agents.find((a) => a.name === name)?.chats ?? []) : [];
+  if (board.isPending) return <SkeletonRows count={3} />;
+  if (!chats.length)
+    return (
+      <EmptyState icon={<Icon name="chat" />} title="Nothing running">
+        Chats that are working or waiting on you show up here.
+      </EmptyState>
+    );
+  return (
+    <Group footer="Tap one to open it in T3.">
+      <RunningChats chats={chats} all />
+    </Group>
+  );
+}
+
 function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
+  if (part === 'running') return <RunningPart own={d.mine && d.agent.online} name={name} />;
   if (part === 'devices') return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'failed') return <FailedChats agent={name} />;
@@ -161,6 +182,9 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
             ? ['Setting up', 'warn' as const]
             : ['Ready', 'ok' as const];
   const work = now && a?.online ? agentState(now) : null;
+  // the Working card names its one chat and opens it; with several it opens the list
+  const isBusy = work?.state === 'working' || work?.state === 'you';
+  const onlyChat = own && isBusy && now?.chats.length === 1 ? now.chats[0] : undefined;
   return (
     <Screen
       title={title}
@@ -218,15 +242,17 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
             <LiveCard
               mark={<AgentMark name={name} host={a.host} />}
               title={AGENT_STATES[work.state].label}
-              step={work.step}
+              step={onlyChat ? chatTitle(onlyChat) : work.step}
               waiting={work.state === 'you'}
               to={own ? stateLink(name, work.state) : undefined}
+              onOpen={own && onlyChat?.link && isBusy ? openT3(onlyChat.link) : undefined}
             />
           )}
           {now && (
             <RightNow
               name={name}
               chat={now.chat}
+              chats={own ? now.chats : []}
               line={nowLine(now)}
               own={own}
               limited={now.limited}
@@ -256,10 +282,45 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
   );
 }
 
-/** How busy it is, in counts only: never what its chats are about. */
+const SHOWN_CHATS = 5;
+
+/** The chats working or waiting on you, newest first, each opening that chat in T3; `all` lists every one. */
+function RunningChats({ chats, all }: { chats: RunningChat[]; all?: boolean }) {
+  const openT3 = useOpenT3();
+  const now = useNow(30_000);
+  const shown = all ? chats : chats.slice(0, SHOWN_CHATS);
+  return (
+    <>
+      {shown.map((c) => (
+        <Row
+          key={c.thread}
+          icon={<GlyphTile icon="chat" tone={c.waiting ? 'warn' : undefined} />}
+          title={chatTitle(c)}
+          detail={[c.waiting ? 'Waits on you' : 'Working', c.background && 'background', chatSince(c, now)]
+            .filter(Boolean)
+            .join(' · ')}
+          chevron
+          render={press(openT3(c.link))}
+        />
+      ))}
+      {!all && chats.length > shown.length && (
+        <Row
+          icon={<GlyphTile icon="list" />}
+          title={`+${chats.length - shown.length} more`}
+          detail="Every chat running now"
+          chevron
+          render={page('#running')}
+        />
+      )}
+    </>
+  );
+}
+
+/** How busy it is: the running chats by name for its owner, counts for everyone. */
 function RightNow({
   name,
   chat,
+  chats,
   line,
   own,
   limited,
@@ -269,6 +330,7 @@ function RightNow({
 }: {
   name: string;
   chat: string;
+  chats: RunningChat[];
   line: string;
   own: boolean;
   limited: number;
@@ -280,7 +342,14 @@ function RightNow({
   const openT3 = useOpenT3();
   return (
     <Group header="Right now">
-      <Row icon={<GlyphTile icon="chat" />} title="Open the chat" detail={line} chevron render={press(openT3(chat))} />
+      <RunningChats chats={chats} />
+      <Row
+        icon={<GlyphTile icon="chat" />}
+        title={chats.length ? 'Open the latest chat' : 'Open the chat'}
+        detail={line}
+        chevron
+        render={press(openT3(chat))}
+      />
       {/* the Stuck card above says it already */}
       {own && failed > 0 && !stuck && (
         <Row

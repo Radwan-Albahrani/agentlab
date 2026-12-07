@@ -123,10 +123,21 @@ export interface ReviewSummary {
   batch: { of: number; done: number; now: { number: number; title: string } | null } | null;
 }
 
-/** How busy an agent is, as counts only: the hub never sends what a chat is about. */
+/** A chat working or waiting on its owner right now; only the agent's owner is sent these. */
+export interface RunningChat {
+  thread: string;
+  title: string;
+  since: number; // epoch seconds
+  waiting: boolean;
+  background: boolean;
+  link: string; // opens it through openT3
+}
+
+/** How busy an agent is: counts for everyone's view of it, and the running chats' names for its owner alone. */
 export interface NowAgent {
   name: string;
   chat: string;
+  chats: RunningChat[]; // newest first
   running: number; // the owner's chats
   background: number; // started through T3's API, e.g. a companion's review
   waiting: number; // asking a question or an approval

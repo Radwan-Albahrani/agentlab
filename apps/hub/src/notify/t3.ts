@@ -232,6 +232,7 @@ export function counted({ paused, ...live }: LiveRead, cancelled: ReadonlySet<st
 }
 
 const NO_LIVE: Live = {
+  chats: [],
   running: 0,
   background: 0,
   waiting: 0,
@@ -316,8 +317,39 @@ export function readLive(db: T3, at = Date.now() / 1000): LiveRead {
   const since = sinceFailing(db, failed);
   out.failed = failed.length;
   out.recovered = [...since.values()].filter((s) => s === 'recovered').length;
+  out.chats = activeChats(db);
   const paused = pausedChats(db, at).map((p) => ({ run: p.run, resets_at: p.resets_at }));
   return { ...counted({ ...out, paused }, new Set()), paused };
+}
+
+// The chats working or waiting on an answer, newest first; a subagent is part of its lead's.
+function activeChats(db: T3): RunningChat[] {
+  const worker = sql<number>`${isWorker()}`;
+  const running = db
+    .select({ thread: Thread.threadId, title: Thread.title, since: sql<string>`max(${Run.requestedAt})`, worker })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(isActive(), isNull(Thread.deletedAt), not(isSubagent())))
+    .groupBy(Thread.threadId)
+    .all();
+  const asking = db
+    .select({ thread: Thread.threadId, title: Thread.title, since: sql<string>`min(${Request.createdAt})`, worker })
+    .from(Request)
+    .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
+    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), not(isSubagent())))
+    .groupBy(Thread.threadId)
+    .all();
+  const waiting = new Set(asking.map((c) => c.thread));
+  const chats = new Map<string, RunningChat>();
+  for (const c of [...asking, ...running])
+    chats.set(c.thread, {
+      thread: c.thread,
+      title: c.title ?? '',
+      since: epoch(c.since),
+      waiting: waiting.has(c.thread),
+      background: Boolean(c.worker),
+    });
+  return [...chats.values()].toSorted((a, b) => b.since - a.since);
 }
 
 // A chat a usage limit paused, as Live.limited counts it.
@@ -452,7 +484,17 @@ function errorReason(item: Json | undefined): string {
 export const NEWEST_TTL = 10; // s
 export const RECENT_S = 6 * 3600;
 
+// A chat that is working or waits on its owner right now; for the agent's owner alone.
+export interface RunningChat {
+  thread: string;
+  title: string;
+  since: number; // epoch seconds its run was asked for
+  waiting: boolean; // asking a question or an approval
+  background: boolean; // started through T3's API, e.g. a companion's review
+}
+
 export interface Live {
+  chats: RunningChat[]; // newest first
   running: number;
   background: number;
   waiting: number;

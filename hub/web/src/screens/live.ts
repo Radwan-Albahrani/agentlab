@@ -3,6 +3,7 @@ import { useNav, useNowBoard } from '../api/queries';
 import { agentName, hostNames } from '../lib/hostAgent';
 import type { DocketCard } from '../api/types';
 import { isRunning, runHeld, runLabel, runNote, STEPS, stepOf } from '../lib/docket';
+import { agentState, chatSince, chatTitle } from '../lib/agentState';
 import { plural, span } from '../lib/format';
 import { useNow } from '../lib/useNow';
 
@@ -21,6 +22,8 @@ export interface Live {
   steps?: readonly string[];
   at?: number;
   to: string;
+  /** A T3 chat link, when tapping it opens that one chat (through openT3) rather than `to`. */
+  open?: string;
 }
 
 const agentOf = (c: DocketCard) => (c.assignee?.kind === 'agent' ? c.assignee.agent : c.assigneeName || 'agent');
@@ -61,15 +64,20 @@ export function useLive(): { live: Live[]; loading: boolean } {
     .map((l) => (hosts.has(l.agent) ? { ...l, host: true } : l));
   const chats = (now.data?.agents ?? [])
     .filter((a) => a.running + a.background > 0)
-    .map((a): Live => ({
-      key: `agent ${a.name}`,
-      agent: a.name,
-      ...(hosts.has(a.name) ? { host: true } : {}),
-      title: agentName({ name: a.name, host: hosts.has(a.name) }),
-      step: a.waiting > 0 ? `${plural(a.waiting, 'chat')} asking` : `${plural(a.running + a.background, 'chat')} running`,
-      waiting: a.waiting > 0,
-      elapsed: '',
-      to: `/agents/${a.name}`,
-    }));
+    .map((a): Live => {
+      // one chat opens itself and is named; several open the agent's list of them
+      const only = a.chats.length === 1 ? a.chats[0] : undefined;
+      return {
+        key: `agent ${a.name}`,
+        agent: a.name,
+        ...(hosts.has(a.name) ? { host: true } : {}),
+        title: agentName({ name: a.name, host: hosts.has(a.name) }),
+        step: only ? chatTitle(only) : a.waiting > 0 ? agentState(a).step : `${plural(a.running + a.background, 'chat')} running`,
+        waiting: a.waiting > 0,
+        elapsed: only ? chatSince(only, at) : '',
+        to: `/agents/${a.name}`, // its page names what runs, first under Right now
+        ...(only?.link ? { open: only.link } : {}),
+      };
+    });
   return { live: [...runs, ...chats], loading: boards.isPending || now.isPending };
 }

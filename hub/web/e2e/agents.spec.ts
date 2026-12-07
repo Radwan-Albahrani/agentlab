@@ -21,7 +21,7 @@ test('the agents list: each with what it is doing, opening its page @one-theme',
 test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const at = Math.trunc(Date.now() / 1000);
-  const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
   await page.route(/\/api\/now$/, (route) =>
     route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3600 }], at } }),
   );
