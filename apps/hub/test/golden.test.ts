@@ -32,6 +32,10 @@ export const EXPECTED: [RegExp, string][] = [
     /: "\/api\/agents\/[\w-]+\/t3" != "https:\/\/agents\.example\.com\/_agentlab\/view\//,
     "your own agent's chat opens through the hub's sign-in redirect, which pairs the browser on the way",
   ],
+  [
+    /^\.(local|[\w.]+@example\.com)\.agent\.[\w-]+\.public: \[\] != "<missing>"$/,
+    "an agent's public URLs ([public]), new",
+  ],
 ];
 
 function relative(value: unknown, at = ''): unknown {

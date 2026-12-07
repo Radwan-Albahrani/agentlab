@@ -263,6 +263,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
             />
           )}
           <Companions name={name} d={d} />
+          <PublicUrls name={name} d={d} />
           <Settings name={name} d={d} own={own} />
           {!d.mine && a.accounts && a.accounts.length > 0 && (
             <Group header="Accounts" footer="Whether it can work, never its sign-ins themselves.">
@@ -418,6 +419,26 @@ function Companions({ name, d }: { name: string; d: AgentPage }) {
           render={press(openT3(d.agent.links.chat))}
         />
       )}
+    </Group>
+  );
+}
+
+/** What this agent has put on the internet (`agentlab expose`): anyone can open these, no sign-in. */
+function PublicUrls({ name, d }: { name: string; d: AgentPage }) {
+  if (!d.public?.length) return null;
+  return (
+    <Group header="Public URLs" footer="Open to anyone, no sign-in. Change them with agentlab expose / unexpose.">
+      {d.public.map((r) => (
+        <Row
+          key={r.name}
+          icon={<GlyphTile icon="link" />}
+          title={r.name}
+          detail={`port ${r.port}${r.path ? ` · ${r.path} only` : ''} · ${r.url}`}
+          chevron
+          render={link(r.url)}
+          aria-label={`${name}'s public URL ${r.name}`}
+        />
+      ))}
     </Group>
   );
 }

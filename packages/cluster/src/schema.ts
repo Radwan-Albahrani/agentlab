@@ -1,6 +1,7 @@
 // cluster.json: the resolved cluster.toml agentctl writes, the only config the gate, hub, edge, host and agents read.
 import { z } from 'zod';
 import { accountProblem, CHAT_APPS } from './chat-apps.ts';
+import { PUBLIC_OFF, PublicCfg } from './public.ts';
 
 export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'tinyauth', 'none'] as const;
 export const INGRESSES = ['cloudflared', 'tailscale', 'public', 'loopback'] as const;
@@ -126,6 +127,8 @@ export const ClusterJson = z.object({
     wait_hours: z.number(),
     on_busy: z.enum(['defer', 'resume']),
   }),
+  // [public]: agents' public URLs (public.ts); off in a cluster.json from before it
+  public: PublicCfg.default(PUBLIC_OFF),
 });
 export type ClusterJson = z.infer<typeof ClusterJson>;
 

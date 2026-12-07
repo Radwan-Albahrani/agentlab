@@ -76,5 +76,6 @@ export function exampleCluster(): ClusterJson {
       wait_hours: 6,
       on_busy: 'defer',
     },
+    public: { enabled: false, zone: '', hostname: '' },
   };
 }
