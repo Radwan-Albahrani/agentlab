@@ -223,6 +223,25 @@ describe('pushing', () => {
     expect([...linear.issues.values()].some((i) => i.title === 'A member’s')).toBe(true);
   });
 
+  test('an edit made while a push is in flight stays pending, to be pushed next', async () => {
+    const { w, deps, linear, board } = await connected();
+    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
+    await push(w.ctx, deps, board, made.id);
+    const update = linear.updateIssue.bind(linear);
+    linear.updateIssue = async (id, input) => {
+      const sent = await update(id, input);
+      await editIssue(w.ctx, person(SARA), made.id, { title: 'Newer' });
+      return sent;
+    };
+    await editIssue(w.ctx, person(SARA), made.id, { title: 'Older' });
+    await push(w.ctx, deps, board, made.id);
+    expect(get(w.ctx, made.id)).toMatchObject({ title: 'Newer', linearSync: { state: 'pending' } });
+    linear.updateIssue = update;
+    await push(w.ctx, deps, board, made.id);
+    expect(linear.issues.get(get(w.ctx, made.id).linearId)).toMatchObject({ title: 'Newer' });
+    expect(get(w.ctx, made.id).linearSync).toEqual({ state: 'ok', note: '' });
+  });
+
   test('the re-sync makes in Linear the issues of a synced board that it lacks, and not an archived one', async () => {
     const { w, deps, board } = await connected();
     const left = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Left behind' });
