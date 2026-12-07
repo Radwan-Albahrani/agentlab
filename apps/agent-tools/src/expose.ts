@@ -1,12 +1,12 @@
 // agentlab expose | unexpose | exposed: this agent's public URLs ([public] in the cluster's config). The agent has no
-// network path to the host, so each change is a request file the host's watcher checks and acts on
-// (@agentlab/requests/expose); the host answers in ~/.agentlab/results/<id>.json within a second or two.
+// network path to the host, so each change is a request file on the agent-requests intake (@agentlab/requests): the
+// host checks it for this agent and answers in ~/.agentlab/results/<id>.json within a second or two. An expose waits
+// for the owner's approval on the hub; the answer says so at once, with where to approve it.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { EXPOSED_FILE } from '@agentlab/cluster';
-import { newRequestId, RESULTS_DIR } from '@agentlab/requests';
-import { ExposeResult, writeExposeRequest, type ExposeRequest } from '@agentlab/requests/expose';
+import { newRequestId, PublicAnswer, RESULTS_DIR, Result, writeRequest, type PublicRequest } from '@agentlab/requests';
 
 export const USAGE = `agentlab: this agent's public URLs (when the cluster has them on).
   agentlab expose <port> [name] [--path /prefix]
@@ -43,27 +43,42 @@ function readJson(path: string): unknown {
 }
 
 // The request written, then the host's answer (or a timeout: the watcher is down or [public] is off).
-export async function ask(d: Deps, request: ExposeRequest): Promise<ExposeResult> {
-  writeExposeRequest(d.home, request);
+export async function ask(d: Deps, request: PublicRequest): Promise<Result> {
+  writeRequest(d.home, request);
   const path = join(d.home, RESULTS_DIR, `${request.id}.json`);
   for (let waited = 0; waited < d.waitS * 1000; waited += 250) {
-    const got = ExposeResult.safeParse(readJson(path));
+    const got = Result.safeParse(readJson(path));
     if (got.success) return got.data;
     await d.sleep(250);
   }
   throw new Error(`no answer from the host in ${d.waitS} s (is its watcher running?); the request stays queued`);
 }
 
+interface Listed {
+  name: string;
+  port: number;
+  url: string;
+  status?: string;
+  live?: boolean;
+  why?: string;
+}
+
+// Where a route stands: live, waiting on the owner, or approved but not served yet (and why).
+function standing(r: Listed): string {
+  if (r.status === 'pending') return 'waiting for approval';
+  if (r.live === false) return `not live yet: ${r.why ?? ''}`.trim();
+  return 'live';
+}
+
 function exposed(d: Deps): number {
-  const list = readJson(join(d.home, EXPOSED_FILE)) as
-    { enabled?: boolean; routes?: { name: string; port: number; url: string }[] } | undefined;
+  const list = readJson(join(d.home, EXPOSED_FILE)) as { enabled?: boolean; routes?: Listed[] } | undefined;
   if (list?.enabled === false) d.say('public URLs are off on this cluster');
   const routes = list?.routes ?? [];
   if (!routes.length) {
     d.say('nothing is public');
     return 0;
   }
-  for (const r of routes) d.say(`${r.name}\tport ${r.port}\t${r.url}`);
+  for (const r of routes) d.say(`${r.name}\tport ${r.port}\t${r.url}\t${standing(r)}`);
   return 0;
 }
 
@@ -81,7 +96,7 @@ export async function run(d: Deps, argv: string[]): Promise<number> {
   }
   const [command, ...rest] = args;
   if (command === 'exposed' && !rest.length) return exposed(d);
-  let request: ExposeRequest;
+  let request: PublicRequest;
   if (command === 'expose' && rest.length >= 1 && rest.length <= 2) {
     const port = Number(rest[0]);
     if (!Number.isInteger(port)) {
@@ -96,14 +111,16 @@ export async function run(d: Deps, argv: string[]): Promise<number> {
     d.say(USAGE.trimEnd());
     return command === 'help' || command === '--help' || command === '-h' ? 0 : 2;
   }
-  let result: ExposeResult;
+  let result: Result;
   try {
     result = await ask(d, request);
   } catch (error) {
     d.say((error as Error).message);
     return 1;
   }
-  d.say(result.url && result.ok ? result.url : result.message);
-  if (result.ok && result.url) d.say(result.message);
+  const data = PublicAnswer.safeParse(result.data);
+  // the URL on a line of its own only once it is served; otherwise the answer says what it waits for
+  if (result.ok && data.success && data.data.live && data.data.url) d.say(data.data.url);
+  d.say(result.message);
   return result.ok ? 0 : 1;
 }

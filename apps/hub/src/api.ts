@@ -2,13 +2,14 @@
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import { readFileSync } from 'node:fs';
+import { exposeButton } from '@agentlab/cluster';
 import { buttonOf, signApproval } from '@agentlab/contracts/approval';
 import { ActInput } from '@agentlab/contracts/watch';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/contracts/accounts';
 import { apps, chatApps, companions, displayName } from './cluster.ts';
 import { cancelledRuns } from './notify/t3.ts';
-import { mineSecret } from './ctx.ts';
+import { mine, mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
 import { t3Apps } from './t3open.ts';
@@ -47,6 +48,11 @@ export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update'
 // The hub's approval of a watch's act, of what the owner saw (seen: the calls' hash, or the fix's commit). With no key
 // yet the owner is told so, and the log, instead of the agent refusing an unsigned act.
 function hubApproval(v: View, act: { id: string; action: string; hit?: string; seen: string }): string {
+  return hubSigned(v, buttonOf(act));
+}
+
+// The hub's signed approval of one button the owner pressed (@agentlab/contracts/approval).
+function hubSigned(v: View, button: { action: string; value: string }): string {
   let pem: string;
   try {
     pem = readFileSync(v.hub.env.approvalKey, 'utf8');
@@ -54,7 +60,29 @@ function hubApproval(v: View, act: { id: string; action: string; hit?: string; s
     v.hub.log.error(`${NO_APPROVAL_KEY} (${v.hub.env.approvalKey}: ${error instanceof Error ? error.message : ''})`);
     throw new Refusal(`Couldn't do that: ${NO_APPROVAL_KEY}.`);
   }
-  return signApproval(pem, 'hub', buttonOf(act));
+  return signApproval(pem, 'hub', button);
+}
+
+// An agent's public route ([public]): its owner's (or an admin's) Approve, Decline or Remove. Approve signs the route as
+// the page showed it (name, port, path, when it was asked); the host serves it only with that signature, so nothing in
+// the agent can approve its own route. Decline and Remove take it off and need none.
+async function publicAct(v: View, agent: string, act: string, b: Record<string, unknown>): Promise<string> {
+  const name = str(b['name']);
+  if (!name) throw new Refusal('Which route?');
+  const by = v.ctx.viewer.email || HUB_OWNER;
+  const host = v.hub.host;
+  if (act === 'approve') {
+    const port = Number(b['port']);
+    const at = Number(b['at']);
+    if (!Number.isInteger(port) || !Number.isInteger(at)) throw new Refusal('That is not a public route.');
+    const approval = hubSigned(v, exposeButton({ agent, name, port, path: str(b['path']), at, by }));
+    const done = await host.call(() => host.api.publicApprove({ approval }));
+    if (!done.ok) throw new Refusal(`Not approved: ${done.message}.`);
+    return done.message;
+  }
+  const done = await host.call(() => host.api.publicRemove({ agent, name, by }));
+  if (!done.ok) throw new Refusal(done.message);
+  return act === 'decline' ? `Declined: ${name} stays private.` : done.message;
 }
 const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'owncompanion.{0}', ...extra];
 
@@ -351,6 +379,11 @@ export const POST: readonly Route[] = [
     if (act.action === 'confirm' || act.action === 'merge' || act.action === 'undo')
       act.approval = hubApproval(v, { ...act, seen: str(seen) });
     return v.hub.agents.watch(m[0] ?? '', { act });
+  }),
+  // the agent's owner, or an admin (own.{0} is the owner's alone)
+  route('POST', `/api/agents/${AGENT}/public/(approve|decline|remove)`, 'profile.{0}', (v, m, b) => {
+    if (!mine(v.ctx, m[0] ?? '') && !v.ctx.viewer.admin) throw new Forbidden();
+    return publicAct(v, m[0] ?? '', m[1] ?? '', b);
   }),
   route('POST', `/api/agents/${AGENT}/companions/delete`, OWN(), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'deleteCompanion', { id: str(b['id']) }), 'Removed.'),

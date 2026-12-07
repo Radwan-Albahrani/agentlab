@@ -17,6 +17,7 @@ import { logTail } from '../jobs/units.ts';
 import { CURRENT_RELEASE, JOB_LOG_TAIL, LOG_TAIL_LINES } from '../settings.ts';
 import { notices as alertNotices } from '../watch/alerts.ts';
 import { startScan } from '../watch/storage.ts';
+import { approveRoute, listRoutes, removeRoute } from '../watch/expose.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };
 
@@ -172,6 +173,20 @@ export function app(host: Host, queues: Queues): FastifyInstance {
     return cleanupLog(host.store);
   });
   serve(server, calls.cleanupPreview, async () => previewCleanup(queues));
+  serve(server, calls.publicRoutes, async () => {
+    await Promise.resolve();
+    return { routes: listRoutes(host) };
+  });
+  // the hub's signed approval is checked here: the socket alone is not taken as the owner's yes
+  serve(server, calls.publicApprove, async (input) => {
+    await Promise.resolve();
+    return approveRoute(host, input.approval);
+  });
+  serve(server, calls.publicRemove, async (input) => {
+    await Promise.resolve();
+    if (!host.cluster().agents.some((a) => a.id === input.agent)) throw refuse(404, `no agent ${input.agent}`);
+    return removeRoute(host, input.agent, input.name, input.by || 'the hub');
+  });
   return server;
 }
 

@@ -1,4 +1,4 @@
-// Agents' companion and channel requests, from ~/.agentlab/requests on each agent's own disk (read through SafeFolder: an agent's
+// Agents' companion, channel and public-route requests, from ~/.agentlab/requests on each agent's own disk (read through SafeFolder: an agent's
 // symlink never sends root elsewhere). Each file is taken at once; a secret is written here and now, so its value never
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
 import { existsSync, mkdirSync } from 'node:fs';
@@ -12,6 +12,7 @@ import {
   newRequestId,
   parseRequest,
   isChannelRequest,
+  isPublicRequest,
   Request,
   REQUESTS_DIR,
   RESULTS_DIR,
@@ -84,7 +85,7 @@ export function answerAgent(
   } catch (error) {
     message += ` (result not written: ${(error as NodeJS.ErrnoException).code ?? (error as Error).name})`;
   }
-  const kind = request.channel ? 'channel' : 'companion';
+  const kind = request.channel ? 'channel' : request.action.endsWith('expose') ? 'agent' : 'companion';
   host.store.event(kind, `${agent}: ${request.action} ${request.channel || request.companion}`, message, ok);
 }
 
@@ -211,6 +212,10 @@ export async function take(
   legacy?: string,
   reach: Reach = dockerReach,
 ): Promise<void> {
+  if (isPublicRequest(request)) {
+    await queue(request); // checked and done by its job, for this agent (the disk the file was on)
+    return;
+  }
   if (isChannelRequest(request)) {
     const cfg = host.cluster();
     const why = channelRefusal(cfg, agent, request);

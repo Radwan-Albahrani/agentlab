@@ -81,7 +81,10 @@ describe('[public] rendering', () => {
 
   test('allFiles: the routes file and the hub view, from the routes asked for', () => {
     const cfg = resolve(BASE + FLAT);
-    const routes: PublicRoute[] = [{ agent: 'sara', name: 't3', port: 3773, path: '/api/hooks/', at: 1 }];
+    const routes: PublicRoute[] = [
+      { agent: 'sara', name: 't3', port: 3773, path: '/api/hooks/', at: 1, status: 'approved' },
+      { agent: 'sara', name: 'app', port: 8080, path: '', at: 2, status: 'pending' }, // never served
+    ];
     const files = render.allFiles(cfg, routes);
     const edgeText = files.get(PUBLIC_EDGE_FILE) ?? '';
     const doc = JSON.parse(edgeText.slice(edgeText.indexOf('\n') + 1)) as Rec;
@@ -95,8 +98,26 @@ describe('[public] rendering', () => {
       'http://agent-sara:3773',
     );
     expect(JSON.parse(files.get(PUBLIC_VIEW) ?? '')).toEqual([
-      { agent: 'sara', name: 't3', port: 3773, path: '/api/hooks/', url: 'https://t3-sara.example.com/api/hooks/' },
+      {
+        agent: 'sara',
+        name: 't3',
+        port: 3773,
+        path: '/api/hooks/',
+        url: 'https://t3-sara.example.com/api/hooks/',
+        at: 1,
+        status: 'approved',
+      },
+      {
+        agent: 'sara',
+        name: 'app',
+        port: 8080,
+        path: '',
+        url: 'https://app-sara.example.com',
+        at: 2,
+        status: 'pending',
+      },
     ]);
+    expect(Object.keys(at(doc, 'http', 'routers') as Rec)).toEqual(['public-sara_t3']);
     // off: the file is still written, with no routes, so routes from before stop
     const off = render.allFiles(resolve(), routes).get(PUBLIC_EDGE_FILE) ?? '';
     expect(at(JSON.parse(off.slice(off.indexOf('\n') + 1)), 'http', 'routers')).toEqual({});
@@ -106,12 +127,12 @@ describe('[public] rendering', () => {
     const [tmp, done] = tempDir();
     try {
       mkdirSync(`${tmp}/state`);
-      const route = { agent: 'omar', name: 'demo', port: 8080, path: '', at: 1 };
+      const route = { agent: 'omar', name: 'demo', port: 8080, path: '', at: 1, status: 'approved' };
       writeFileSync(`${tmp}/state/public-routes.json`, JSON.stringify({ routes: [route] }));
       const cfg = resolve((BASE + NESTED).replace('data = "/srv/agentlab"', `data = "${tmp}"`));
-      expect(JSON.parse(render.allFiles(cfg).get(PUBLIC_VIEW) ?? '')).toEqual(
-        [{ ...route, url: 'https://demo.omar.pub.example.com', at: undefined }].map(({ at: _at, ...r }) => r),
-      );
+      expect(JSON.parse(render.allFiles(cfg).get(PUBLIC_VIEW) ?? '')).toEqual([
+        { ...route, url: 'https://demo.omar.pub.example.com' },
+      ]);
     } finally {
       done();
     }

@@ -19,6 +19,7 @@ import * as init from './init.ts';
 import * as install from './install.ts';
 import * as lock from './lock.ts';
 import * as privileges from './privileges.ts';
+import * as publicops from './publicops.ts';
 import * as secret from './secret.ts';
 import * as setup from './setup.ts';
 import * as sizing from './sizing.ts';
@@ -261,6 +262,13 @@ export const CLI: Command = {
         },
       },
     },
+    public: {
+      help: "agents' public URLs ([public], agentlab expose): list them, or take one off",
+      sub: {
+        ls: { help: 'every public route, and whether it is live or waits for its owner' },
+        rm: { help: "take an agent's route off the internet", pos: [{ name: 'agent' }, { name: 'name' }] },
+      },
+    },
     channel: {
       help: "a person's chat-app connections, run by their channels service, and the companions listening on them",
       sub: {
@@ -495,6 +503,8 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   if (cmd === 'companion' && action === 'create') {
     return companions.create(path, need(args, 'agent'), need(args, 'name'), args.value('display_name') ?? '');
   }
+  if (cmd === 'public' && action === 'ls') return publicops.list(path);
+  if (cmd === 'public' && action === 'rm') return publicops.remove(path, need(args, 'agent'), need(args, 'name'));
   if (cmd === 'channel' && action === 'add')
     return channelops.add(path, need(args, 'id'), need(args, 'app'), need(args, 'owner'), args.value('label') ?? '');
   if (cmd === 'channel' && action === 'remove') return channelops.remove(path, need(args, 'id'));

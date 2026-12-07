@@ -1,7 +1,7 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { adapter, type ClusterJson } from '@agentlab/cluster';
 import { RESUME_WORDS } from '@agentlab/contracts/docket';
-import type { Usage } from '@agentlab/contracts/host';
+import type { PublicRouteView, Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
 import type { NeedKind, WatchView } from '@agentlab/contracts/watch';
 import type { DecisionRow } from '@agentlab/companion-store';
@@ -611,6 +611,30 @@ function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
   }
 }
 
+// An agent's request to put one of its ports on the internet, waiting on its owner (`agentlab expose`). Approve signs
+// what the row shows (its port, path and when it was asked); Decline keeps it private.
+function* publicNeeds(routes: readonly PublicRouteView[]): Generator<Need> {
+  for (const r of routes) {
+    if (r.status !== 'pending') continue;
+    const body = { name: r.name, port: r.port, path: r.path, at: r.at };
+    const base = `/api/agents/${r.agent}/public`;
+    const where = r.path ? ` under ${r.path}` : '';
+    const why = `Port ${r.port}${where} at ${r.url}, open to anyone with no sign-in.`;
+    yield item(
+      `own.${r.agent}`,
+      'warn',
+      'link',
+      `${r.agent} wants to make ${r.name} public`,
+      why,
+      [
+        { ...post('Approve', `${base}/approve`, 'check'), body, primary: true },
+        { ...post('Decline', `${base}/decline`, 'close'), body },
+      ],
+      { count: 1, since: r.at / 1000, to: `/agents/${r.agent}#public` },
+    );
+  }
+}
+
 // The viewer's iPhone that Bark has no push token for: their pushes are held until they add the server again.
 function* phone(mark: Reregister | null): Generator<Need> {
   if (!mark) return;
@@ -632,6 +656,7 @@ export interface NeedSources {
   failed: FailedJobs;
   phone: Reregister | null;
   watches: Map<string, WatchView[]>; // the viewer's own agents' PR watches
+  publicRoutes?: readonly PublicRouteView[]; // agents' public routes ([public]): the pending ones wait on their owner
 }
 
 export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
@@ -650,6 +675,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),
     ...watchNeeds(s.watches),
+    ...publicNeeds(s.publicRoutes ?? []),
     ...phone(s.phone),
   ];
   return all
@@ -668,6 +694,7 @@ export function count(
   usage: Usage | null,
   docket: DocketNeeds | null,
   watchAsks: Map<string, number>,
+  publicRoutes: readonly PublicRouteView[] = [],
 ): number {
   const asks = comps.reduce((a, c) => a + waiting(ctx, c), 0) + [...chats.values()].reduce((a, [n]) => a + n, 0);
   const downs = comps.filter(down).length;
@@ -676,7 +703,15 @@ export function count(
   for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
   const watching = [...watchAsks].reduce((a, [agent, n]) => a + (shown(ctx, `own.${agent}`) ? n : 0), 0);
+  const exposing = publicRoutes.filter((r) => r.status === 'pending' && shown(ctx, `own.${r.agent}`)).length;
   return (
-    asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0) + (docket?.resumes.length ?? 0) + watching
+    asks +
+    downs +
+    fullDisks +
+    (docket?.waiting ?? 0) +
+    (docket?.stuck ?? 0) +
+    (docket?.resumes.length ?? 0) +
+    watching +
+    exposing
   );
 }

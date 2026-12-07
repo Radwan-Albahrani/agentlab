@@ -77,7 +77,7 @@ describe('checkExpose', () => {
     expect(got).toEqual({
       ok: true,
       host: 'app-sara.example.com',
-      route: { agent: 'sara', name: 'app', port: 8080, path: '', at: 1 },
+      route: { agent: 'sara', name: 'app', port: 8080, path: '', at: 1, status: 'pending' },
     });
   });
 
@@ -118,16 +118,16 @@ describe('checkExpose', () => {
   });
 
   test("agent A cannot take B's host, and the same name is each agent's own", () => {
-    const bs = [{ agent: 'adam', name: 'app', port: 8080, path: '', at: 1 }];
+    const bs = [{ agent: 'adam', name: 'app', port: 8080, path: '', at: 1, status: 'approved' as const }];
     // with a dashed agent id, a flat pattern still can't make another agent's host: names have no dash
     const mine = ask('sara', 'app', 9000, bs);
     expect(mine.ok && mine.host).toBe('app-sara.example.com');
     // sara-side's x-sara-side.example.com can't be made by sara (name "x-side"): flat names take no dash
-    const theirs = [{ agent: 'sara-side', name: 'x', port: 8080, path: '', at: 1 }];
+    const theirs = [{ agent: 'sara-side', name: 'x', port: 8080, path: '', at: 1, status: 'approved' as const }];
     expect(ask('sara', 'x-side', 8080, theirs).ok).toBe(false);
     // the same host anyway (another pattern) is refused: first come, first served, never taken over
     const loose = cluster('{name}.{agent}.example.com');
-    const held = [{ agent: 'adam', name: 'app', port: 8080, path: '', at: 1 }];
+    const held = [{ agent: 'adam', name: 'app', port: 8080, path: '', at: 1, status: 'approved' as const }];
     expect(ask('adam', 'app', 9000, held, undefined, loose).ok).toBe(true); // its own: replaced
   });
 
@@ -144,14 +144,15 @@ describe('checkExpose', () => {
       port: 8000 + i,
       path: '',
       at: i,
+      status: 'approved' as const,
     }));
     expect(ask('sara', 'one', 9000, routes).ok).toBe(false);
     expect(ask('sara', 'r3', 9000, routes).ok).toBe(true); // a replacement is no new route
   });
 
   test('withRoute replaces by agent and name; withoutRoute removes only that agent', () => {
-    const a = { agent: 'sara', name: 'app', port: 1, path: '', at: 1 };
-    const b = { agent: 'adam', name: 'app', port: 2, path: '', at: 2 };
+    const a = { agent: 'sara', name: 'app', port: 1, path: '', at: 1, status: 'approved' as const };
+    const b = { agent: 'adam', name: 'app', port: 2, path: '', at: 2, status: 'approved' as const };
     const routes = withRoute(withRoute([a], b), { ...a, port: 3 });
     expect(routes.map((r) => [r.agent, r.port])).toEqual([
       ['adam', 2],
@@ -163,10 +164,10 @@ describe('checkExpose', () => {
 
 describe('the edge routes', () => {
   const routes: PublicRoute[] = [
-    { agent: 'sara', name: 't3', port: 3773, path: T3_HOOKS, at: 1 },
-    { agent: 'adam', name: 'demo', port: 8080, path: '', at: 2 },
-    { agent: 'gone', name: 'x', port: 8080, path: '', at: 3 },
-    { agent: 'sara', name: 'bad', port: 7681, path: '', at: 4 },
+    { agent: 'sara', name: 't3', port: 3773, path: T3_HOOKS, at: 1, status: 'approved' as const },
+    { agent: 'adam', name: 'demo', port: 8080, path: '', at: 2, status: 'approved' as const },
+    { agent: 'gone', name: 'x', port: 8080, path: '', at: 3, status: 'approved' as const },
+    { agent: 'sara', name: 'bad', port: 7681, path: '', at: 4, status: 'approved' as const },
   ];
 
   test('only on the public entrypoint, gate headers stripped, to the agent itself', () => {
@@ -216,8 +217,8 @@ describe('the edge routes', () => {
     ]);
     expect(Object.keys(http(publicEdge(cluster(FLAT, false), routes))['routers'] ?? {})).toEqual([]);
     const clash = [
-      { agent: 'sara', name: 'a', port: 1, path: '', at: 5 },
-      { agent: 'sara', name: 'a', port: 2, path: '', at: 1 },
+      { agent: 'sara', name: 'a', port: 1, path: '', at: 5, status: 'approved' as const },
+      { agent: 'sara', name: 'a', port: 2, path: '', at: 1, status: 'approved' as const },
     ];
     expect(liveRoutes(cluster(), clash).map((r) => r.route.port)).toEqual([2]);
   });

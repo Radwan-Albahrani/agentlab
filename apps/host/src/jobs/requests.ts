@@ -1,11 +1,12 @@
-// An agent's companion or channel request as a job: agentctl for what changes the cluster (create, remove, channels),
+// An agent's companion, channel or public-route request as a job: agentctl for what changes the cluster (create, remove, channels),
 // Docker for restart, stop and start. agentctl's answer, yes or no, is the agent's answer; a run that never got one is
 // tried again, and the agent hears of the last failure too.
 import { join } from 'node:path';
-import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/requests';
+import { isChannelRequest, isPublicRequest, type ChannelRequest, type Request } from '@agentlab/requests';
 import type { Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '../watch/agent-requests.ts';
+import { performPublic } from '../watch/expose.ts';
 import { agentctlRun, jsonReply } from './units.ts';
 
 // The companion's containers: Docker first (the snapshot may miss a new companion), then the inventory (Coolify's
@@ -102,6 +103,7 @@ async function performChannel(host: Host, job: Job, agent: string, request: Chan
 }
 
 export async function perform(host: Host, job: Job, agent: string, request: Request): Promise<Answer> {
+  if (isPublicRequest(request)) return performPublic(host, agent, request);
   if (isChannelRequest(request)) return performChannel(host, job, agent, request);
   const name = request.companion;
   if (request.action !== 'create' && !companionsOf(host.cluster(), agent).has(name)) {

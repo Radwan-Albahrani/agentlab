@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PUBLIC_VIEW } from '@agentlab/cluster';
+import { PublicRouteView } from '@agentlab/contracts/host';
 import {
   ACCOUNTS,
   agents as agentsOf,
@@ -106,7 +107,7 @@ export async function nav(v: View): Promise<Json> {
     if (color) colors[p] = color;
   }
   return {
-    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks),
+    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks, publicRoutes(v.hub.env.rendered)),
     agents,
     colors,
     allAgents: shown(v.ctx, 'page.agents'),
@@ -176,7 +177,18 @@ export async function overview(v: View): Promise<Json> {
     const who = person(v.ctx);
     const phone = who ? v.hub.phones.reregister(who) : null;
     const chats = askingChats(v);
-    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches });
+    const exposed = publicRoutes(v.hub.env.rendered);
+    out['needs'] = needs(v.ctx, {
+      summaries: sums,
+      comps,
+      chats,
+      snapshot,
+      docket,
+      failed,
+      phone,
+      watches,
+      publicRoutes: exposed,
+    });
     out['snoozed'] = v.hub.inbox.snoozed(v.ctx.viewer.email); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);
@@ -437,11 +449,9 @@ export async function agent(v: View, prof: string): Promise<Json> {
   return out;
 }
 
-// The agent's public routes ([public]), as the host's watcher last wrote them; [] when off or unreadable.
-export function publicRoutesOf(
-  rendered: string,
-  prof: string,
-): { name: string; port: number; path: string; url: string }[] {
+// Every agent's public routes ([public]) as the host's watcher last wrote them, each with where it stands; [] when off
+// or unreadable.
+export function publicRoutes(rendered: string): PublicRouteView[] {
   let list: unknown;
   try {
     list = JSON.parse(readFileSync(join(rendered, PUBLIC_VIEW), 'utf8')) as unknown;
@@ -449,15 +459,17 @@ export function publicRoutesOf(
     return [];
   }
   if (!Array.isArray(list)) return [];
-  return list
-    .filter((r: unknown): r is Record<string, unknown> => typeof r === 'object' && r !== null)
-    .filter((r) => r['agent'] === prof)
-    .map((r) => ({
-      name: String(r['name']),
-      port: Number(r['port']),
-      path: typeof r['path'] === 'string' ? r['path'] : '',
-      url: String(r['url']),
-    }));
+  return list.flatMap((r: unknown) => {
+    const got = PublicRouteView.safeParse(r);
+    return got.success ? [got.data] : [];
+  });
+}
+
+// The agent's own public routes, for its page.
+export function publicRoutesOf(rendered: string, prof: string): Omit<PublicRouteView, 'agent'>[] {
+  return publicRoutes(rendered)
+    .filter((r) => r.agent === prof)
+    .map(({ agent: _agent, ...r }) => r);
 }
 
 // The agent's own Accounts page minus hidden items, plus its browser link.

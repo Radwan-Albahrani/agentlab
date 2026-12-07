@@ -53,7 +53,11 @@ export const PublicRoute = z.object({
   name: z.string().regex(ROUTE_NAME),
   port: z.number().int().min(1).max(65535),
   path: z.string(), // '' for every path
-  at: z.number(), // epoch ms it was asked for: the older wins a clash
+  at: z.number(), // epoch ms it was asked for: the older wins a clash; an approval names it
+  // pending until the agent's owner (or an admin) approves it on the hub; only approved routes are served
+  status: z.enum(['pending', 'approved']).default('pending'),
+  approvedAt: z.number().optional(), // epoch ms
+  approvedBy: z.string().optional(), // who approved it
 });
 export type PublicRoute = z.infer<typeof PublicRoute>;
 export const PublicState = z.object({ routes: z.array(PublicRoute) });
@@ -166,7 +170,7 @@ export function checkExpose(
   if (!mine.some((r) => r.name === ask.name) && mine.length >= MAX_ROUTES) {
     return { ok: false, why: `an agent may have ${MAX_ROUTES} public routes: remove one first` };
   }
-  return { ok: true, route: { agent, name: ask.name, port, path, at: now }, host };
+  return { ok: true, route: { agent, name: ask.name, port, path, at: now, status: 'pending' }, host };
 }
 
 // A route added or replaced (same agent and name), or removed; the list kept in the order asked.
@@ -186,17 +190,19 @@ export interface Live {
   upstream: string;
 }
 
-// The routes the edge serves now: agents that still exist, names the pattern still takes, the oldest of a clash.
+// The routes the edge serves now: approved ones of agents that still exist, names the pattern still takes, the
+// oldest of a clash. `status` 'pending' gives the routes waiting on their owner the same way (never served).
 export function liveRoutes(
   cluster: Pick<ClusterJson, 'agents'> & { public: PublicCfg },
   routes: readonly PublicRoute[],
+  status: PublicRoute['status'] = 'approved',
 ): Live[] {
   const pub = cluster.public;
   if (!pub.enabled || !pub.hostname) return [];
   const agents = new Map(cluster.agents.map((a) => [a.id, a]));
   const seen = new Set<string>();
   const out: Live[] = [];
-  for (const route of [...routes].sort((x, y) => x.at - y.at)) {
+  for (const route of routes.filter((r) => r.status === status).sort((x, y) => x.at - y.at)) {
     const a = agents.get(route.agent);
     if (!a || nameProblem(pub.hostname, route.name) || DENIED_PORTS[route.port]) continue;
     if (route.port === T3_PORT && !route.path.startsWith(T3_HOOKS)) continue;
@@ -243,19 +249,26 @@ export interface ViewRoute {
   port: number;
   path: string;
   url: string;
+  at: number; // when it was asked for: an approval names it
+  status: PublicRoute['status'];
+  approvedAt?: number | undefined;
+  approvedBy?: string | undefined;
 }
 
-// What the hub and the agent see: each live route and its URL.
+// What the hub and the agent see: each approved route and its URL, then each one waiting on its owner.
 export function publicView(
   cluster: Pick<ClusterJson, 'agents'> & { public: PublicCfg },
   routes: readonly PublicRoute[],
 ): ViewRoute[] {
-  return liveRoutes(cluster, routes).map(({ route, url }) => ({
+  return [...liveRoutes(cluster, routes), ...liveRoutes(cluster, routes, 'pending')].map(({ route, url }) => ({
     agent: route.agent,
     name: route.name,
     port: route.port,
     path: route.path,
     url,
+    at: route.at,
+    status: route.status,
+    ...(route.approvedAt === undefined ? {} : { approvedAt: route.approvedAt, approvedBy: route.approvedBy ?? '' }),
   }));
 }
 

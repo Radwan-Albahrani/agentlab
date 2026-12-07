@@ -1,9 +1,9 @@
 // The host queue's kinds of job. Four queues, for four kinds of concurrency: `host` runs the admin's changes one at a
-// time, oldest first (agentctl also takes one change at a time); `host-requests` answers agents' companion requests;
+// time, oldest first (agentctl also takes one change at a time); `host-requests` answers agents' companion, channel and public-route requests;
 // `host-chores` tidies and upgrades beside them; `host-network` fixes networks at once, never behind a long chore (an
 // agent left on a network Coolify added could reach past its firewall).
 import { DISK, Manage } from '@agentlab/contracts/host';
-import { isChannelRequest, Request } from '@agentlab/requests';
+import { isChannelRequest, isPublicRequest, Request } from '@agentlab/requests';
 import { defineJob } from '@agentlab/queue';
 import { z } from 'zod';
 import { command } from './manage.ts';
@@ -77,9 +77,12 @@ const REQUEST_WORDS: Record<Request['action'], string> = {
   'channel-list': 'List',
   'channel-people': 'List the people of',
   'channel-link': 'Link a phone to',
+  expose: 'Make public',
+  unexpose: 'Take off the internet',
 };
 
 function requestTitle(r: Request, agent: string): string {
+  if (isPublicRequest(r)) return `${REQUEST_WORDS[r.action]} the ${r.name} route of ${agent}`;
   const what = isChannelRequest(r) ? `the ${r.channel} channel` : `the ${r.companion} companion`;
   return `${REQUEST_WORDS[r.action]} ${what} for ${agent}`;
 }
