@@ -501,15 +501,30 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   with root, so it could read the private keys too. The gate decides what the watch does, not what the agent's
   sign-ins can do.
 - **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, kept from its last watch): a
-  GitHub deployment, a workflow run, a release, a tag, or a connected tool's deploys, counted when its commit contains
-  the PR's merge commit; a newer deploy without it is a rollback and pauses the watch.
+  GitHub deployment, a workflow run, a release, a tag (newest by commit date), or a connected tool's deploys, counted
+  from the oldest deploy whose commit contains the PR's merge commit. It is not polled while the plan waits for the
+  owner. A newer deploy without it is a rollback and pauses the watch; GitHub not answering the compare is no rollback.
 - **Triage starts only on a hit**, in the watch's own T3 thread: it triages from evidence quoted as data, and "ours"
   starts one draft fix PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
-  `handovers` review flow). Nothing merges, deploys or rolls back without the owner: a merge is their button, run as
-  them.
+  `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
+  started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
+  of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
+  declined; one nobody answers ends its watch a day after the window, freeing its slot.
+- **Notices**: a watch started from a chat posts there (its companion only), with the PR's number, a claim's own words
+  or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
+  started in T3 or the hub posts to no chat app: it shows in the hub's Needs you and on its card.
 - **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
   companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
   for, and `act` for the owner's buttons only, on its own watches).
+- **The hub** passes the owner's calls on (`/api/agents/<id>/watches`, `…/start`, `…/act`, the owner's only, the hub
+  naming them as the actor and signing their Allow, Merge and Undo with its approval key) and shows each watch as a
+  card on the agent page (PR watches), titled by the PR: its way to production as a track (open with its review and
+  checks, merged, in production, checking, the verdict), what it needs (allow its plan: the connectors its checks read
+  and any call that isn't read-only, shown with its arguments; sign in, connect, say how production is checked,
+  retry), each claim with how it is checked, the last check's verdict and evidence, what broke, the fix with Merge and
+  Undo, its checks (how many, the check chat and its model, missed ones) and the model each step ran on. What a watch
+  asks of the owner is in Needs you. A pull request's menu on a companion's Pull requests page starts one ("Watch to
+  production").
 
 ## Your hub
 

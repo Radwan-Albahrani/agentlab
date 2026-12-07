@@ -69,7 +69,20 @@ const styles = stylex.create({
   long: { display: 'flex', minWidth: 0, userSelect: 'all', cursor: 'text' },
   longStart: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   longEnd: { flexShrink: 0, whiteSpace: 'pre' },
-  wraps: { whiteSpace: 'normal' },
+  // a word longer than the line (an error's name, a path) breaks rather than being cut
+  wraps: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  code: {
+    display: 'block',
+    marginBlockStart: space.xs,
+    padding: space.md,
+    borderRadius: radius.sm,
+    backgroundColor: colors.idleSoft,
+    color: colors.fg,
+    fontFamily: font.mono,
+    fontSize: type.footnote,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+  },
   // side by side on a desktop; on a phone its parts stand in the column it sits in
   split: {
     display: { default: 'contents', [media.desktop]: 'grid' },
@@ -172,6 +185,9 @@ export const Mono = ({ children }: { children: ReactNode }) => <span {...stylex.
 
 /** A row's detail that wraps instead of being cut, for a line that must be read whole. */
 export const Wraps = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.wraps)}>{children}</span>;
+
+/** Code shown whole, as written (a tool call's arguments): its own block in a row's detail, wrapped, never cut. */
+export const CodeText = ({ text }: { text: string }) => <code {...stylex.props(styles.code)}>{text}</code>;
 
 /** A long identifier shown whole on purpose (a link, a key): one line cut in its middle, selected whole on a click,
  * so it can be copied by hand where the clipboard is refused. */

@@ -1,0 +1,353 @@
+// The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind, state and
+// verdict, each watch verdict), for the hub's tests and its throwaway instance's screenshots.
+import type { ClaimView, HitView, WatchView } from '@agentlab/contracts/watch';
+
+const H = 3600;
+const QUICK = 'claude-haiku-4-5';
+const STRONG = 'claude-opus-4-5';
+const USUAL = 'claude-sonnet-4-5';
+
+const errors = (n: number) => ({ label: `errors issue ${n}`, url: `https://errors.example.com/issues/${n}` });
+const logs = (q: string) => ({ label: q, url: `https://logs.example.com/q/${encodeURIComponent(q)}` });
+
+function claim(id: string, kind: ClaimView['kind'], text: string, extra: Partial<ClaimView> = {}): ClaimView {
+  return {
+    id,
+    kind,
+    text,
+    how: '',
+    state: 'watching',
+    verdict: '',
+    checkedAt: 0,
+    detail: '',
+    evidence: [],
+    report: '',
+    ...extra,
+  };
+}
+
+function hit(id: string, extra: Partial<HitView> = {}): HitView {
+  return {
+    id,
+    claim: '',
+    isNew: false,
+    title: 'PaymentDeclined: card_token missing',
+    why: 'PaymentDeclined rose from about 2 an hour to 41 in the last 15 minutes, all on /checkout/pay',
+    severe: true,
+    evidence: [errors(4211)],
+    models: { triage: '', fix: '' },
+    first: 0,
+    last: 0,
+    fix: null,
+    ...extra,
+  };
+}
+
+const checks = (now: number, count: number, extra: Partial<WatchView['checks']> = {}): WatchView['checks'] => ({
+  thread: count ? 'check-thread-1' : '',
+  model: count ? QUICK : '',
+  last: count ? now - 140 : 0,
+  count,
+  missed: 0,
+  note: '',
+  ...extra,
+});
+
+function watch(id: string, number: number, title: string, state: WatchView['state'], now: number): WatchView {
+  return {
+    id,
+    repo: 'acme/shop',
+    number,
+    title,
+    url: `https://github.com/acme/shop/pull/${number}`,
+    by: 'the owner in Slack',
+    app: 'slack',
+    state,
+    need: null,
+    hours: 4,
+    created: now - 2 * H,
+    pr: { openedAt: now - 26 * H, mergedAt: 0, review: 'pending', checks: 'pending' },
+    releasedAt: 0,
+    endsAt: 0,
+    rollbackAt: 0,
+    why: '',
+    thread: `watch-thread-${id}`,
+    models: { explore: USUAL, look: '' },
+    release: 'a “deploy.yml” run on main succeeds',
+    plan: {
+      reads: ['errors', 'logs'],
+      watchFor: [{ title: 'New checkout errors', how: 'errors: new issues tagged checkout since release' }],
+    },
+    asks: [],
+    seen: '',
+    claims: [],
+    verdict: '',
+    hits: [],
+    checks: checks(now, 0),
+    signins: [],
+    next: { check: null, release: now + 120 },
+    budget: { wakes: 0, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
+    noSignal: [],
+    summary: '',
+    log: [],
+  };
+}
+
+export function fakeWatches(now: number): WatchView[] {
+  const merged = { mergedAt: now - 2 * H, review: 'approved' as const, checks: 'passing' as const };
+  const released = {
+    pr: { openedAt: now - 26 * H, ...merged },
+    releasedAt: now - 75 * 60,
+    endsAt: now - 75 * 60 + 4 * H,
+    checks: checks(now, 5),
+    next: { check: now + 760, release: null },
+  };
+  const ended = (hoursAgo: number) => ({
+    pr: {
+      openedAt: now - (hoursAgo + 30) * H,
+      mergedAt: now - (hoursAgo + 6) * H,
+      review: 'approved' as const,
+      checks: 'passing' as const,
+    },
+    releasedAt: now - (hoursAgo + 4) * H,
+    endsAt: now - hoursAgo * H,
+    created: now - (hoursAgo + 7) * H,
+    checks: { ...checks(now, 9), last: now - hoursAgo * H },
+    next: { check: null, release: null },
+  });
+  return [
+    {
+      ...watch('w-hit', 412, 'Retry card tokens on timeout', 'hit', now),
+      ...released,
+      claims: [
+        claim('timeouts', 'fix', 'stops the card token timeouts', {
+          how: 'logs: count of "card token timeout" per hour',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'down from about 14 an hour before release to 1 in the last hour',
+          evidence: [logs('card token timeout | count by hour')],
+        }),
+      ],
+      hits: [hit('h1', { first: now - 600, last: now - 140, isNew: true, models: { triage: STRONG, fix: '' } })],
+      budget: { wakes: 1, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
+    },
+    {
+      ...watch('w-fix', 409, 'Gift card balance check at checkout', 'fixing', now),
+      ...released,
+      claims: [
+        claim('balance', 'feature', 'adds the gift card balance check', {
+          how: 'logs: requests to /gift-cards/balance and their status',
+          state: 'failing',
+          verdict: 'not_working',
+          checkedAt: now - 1800,
+          detail: 'every balance check fails with DrizzleQueryError on gift_cards.balance (12 since 14:05)',
+          evidence: [errors(4230), logs('path:/gift-cards/balance status>=500')],
+        }),
+      ],
+      hits: [
+        hit('h2', {
+          claim: 'balance',
+          title: 'adds the gift card balance check isn’t working',
+          why: 'every balance check fails with DrizzleQueryError on gift_cards.balance (12 since 14:05)',
+          evidence: [errors(4230)],
+          models: { triage: STRONG, fix: STRONG },
+          first: now - 1800,
+          last: now - 400,
+          fix: {
+            state: 'waiting_owner',
+            summary: 'The migration adding gift_cards.balance never ran in production.',
+            pr: { repo: 'acme/shop', number: 415, url: 'https://github.com/acme/shop/pull/415' },
+            review: 'approve',
+            reviewUrl: 'https://github.com/acme/shop/pull/415#pullrequestreview-1',
+            why: '',
+            sha: 'c415',
+          },
+        }),
+      ],
+      budget: { wakes: 1, maxWakes: 3, fixes: 1, maxFixes: 1, reported: 0 },
+    },
+    {
+      ...watch('w-signin', 405, 'Cache product pages for an hour', 'needs_you', now),
+      ...released,
+      need: { kind: 'signin', server: 'errors', detail: 'its sign-in expired' },
+      checks: checks(now, 4, { missed: 1, note: 'errors needs a new sign-in' }),
+      signins: [{ server: 'errors', state: 'needs_signin', why: 'errors needs a new sign-in' }],
+    },
+    {
+      ...watch('w-connect', 404, 'New shipping rates', 'needs_you', now),
+      need: { kind: 'connect', server: 'logs', detail: 'logs is not connected' },
+    },
+    {
+      ...watch('w-confirm', 403, 'Rename the coupon field', 'needs_you', now),
+      pr: { openedAt: now - 5 * H, mergedAt: 0, review: 'approved', checks: 'passing' },
+      release: 'a GitHub deployment to production succeeds',
+      plan: {
+        reads: ['logs'],
+        watchFor: [{ title: 'Coupon errors at checkout', how: 'logs: errors mentioning coupon_code since release' }],
+      },
+      // the release call of its plan not marked read-only, with its arguments: the confirm shows exactly this
+      asks: [
+        {
+          server: 'deploys',
+          tool: 'run_query',
+          args: JSON.stringify({ query: "deploys | where env == 'production' | top 5", since: '{{start}}' }, null, 1),
+        },
+      ],
+      seen: 'a403',
+      need: { kind: 'confirm', server: '', detail: '' },
+      claims: [
+        claim('coupon-api', 'feature', 'accepts coupon_code at checkout', {
+          how: 'logs: checkouts with a coupon_code and their status',
+          state: 'proposed',
+        }),
+        claim('copy', 'feature', 'rewords the coupon email', {
+          state: 'not_observable',
+          detail: 'an email’s words can’t be checked from production logs',
+        }),
+      ],
+      next: { check: null, release: null },
+    },
+    {
+      ...watch('w-nosignal', 402, 'Faster search suggestions', 'needs_you', now),
+      need: { kind: 'no_signal', server: '', detail: 'no connected tool lists this service' },
+      plan: { reads: [], watchFor: [] },
+    },
+    {
+      ...watch('w-error', 401, 'Split the orders worker', 'needs_you', now),
+      ...released,
+      need: { kind: 'error', server: '', detail: 'three checks in a row didn’t come back' },
+      checks: checks(now, 2, { missed: 3, note: 'it asked for a tool it may not use: Bash' }),
+    },
+    {
+      ...watch('w-watching', 400, 'Speed up the board query', 'watching', now),
+      ...released,
+      claims: [
+        claim('board', 'performance', 'speeds up the board query', {
+          how: 'logs: p95 of board_query_ms per hour',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'p95 is 315 ms since release, against 420 ms the day before',
+          evidence: [logs('board_query_ms | p95 by hour')],
+        }),
+        claim('board-ok', 'feature', 'keeps the board loading for everyone', {
+          how: 'errors: new issues on /board',
+          state: 'confirmed',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'loaded 640 times since release, no errors on its path',
+          evidence: [errors(4100)],
+        }),
+        claim('board-cache', 'performance', 'serves repeat board loads from cache', {
+          how: 'logs: share of board loads with cache=hit',
+          verdict: 'unclear',
+          checkedAt: now - 140,
+          detail: 'the logs don’t say whether a load was cached',
+        }),
+      ],
+    },
+    {
+      ...watch('w-rollback', 399, 'Bigger image cache', 'paused_rollback', now),
+      ...released,
+      rollbackAt: now - 600,
+      next: { check: null, release: now + 300 },
+    },
+    {
+      ...watch('w-waiting', 398, 'Order export in the background', 'waiting_release', now),
+      pr: { openedAt: now - 9 * H, ...merged },
+      claims: [
+        claim('export', 'feature', 'exports orders without a timeout', {
+          how: 'logs: export jobs and their outcome',
+          state: 'proposed',
+        }),
+      ],
+      next: { check: null, release: now + 90 },
+    },
+    {
+      ...watch('w-armed', 397, 'Order history paging', 'armed', now),
+      claims: [
+        claim('paging', 'performance', 'loads order history faster', {
+          how: 'logs: p95 of order_history_ms',
+          state: 'proposed',
+        }),
+      ],
+      next: { check: null, release: now + 480 },
+    },
+    {
+      ...watch('w-mapping', 396, 'Address autocomplete', 'mapping', now),
+      pr: { openedAt: now - 3 * H, mergedAt: 0, review: 'changes', checks: 'failing' },
+      models: { explore: '', look: '' },
+      plan: { reads: [], watchFor: [] },
+      next: { check: null, release: null },
+    },
+    {
+      ...watch('w-validating', 395, 'Wishlist sharing', 'validating', now),
+    },
+    {
+      ...watch('w-done', 390, 'Checkout button copy', 'done', now),
+      ...ended(26),
+      verdict: 'verified',
+      claims: [
+        claim('cta', 'feature', 'shows the new checkout button', {
+          how: 'logs: clicks on checkout_cta_v2',
+          state: 'confirmed',
+          verdict: 'working',
+          checkedAt: now - 27 * H,
+          detail: 'clicked 2,140 times in production, no errors on its path',
+          evidence: [logs('event:checkout_cta_v2 | count')],
+        }),
+      ],
+      summary: '#390: Verified. shows the new checkout button: confirmed; no new issues in 4 h after release.',
+    },
+    {
+      ...watch('w-partly', 389, 'Index the board query', 'done', now),
+      ...ended(30),
+      verdict: 'partly',
+      models: { explore: USUAL, look: STRONG },
+      claims: [
+        claim('index', 'performance', 'speeds up the board query', {
+          how: 'logs: p95 of board_query_ms per hour',
+          state: 'not_confirmed',
+          verdict: 'unclear',
+          checkedAt: now - 31 * H,
+          detail: 'no real change: 420 ms before, 415 ms since',
+          evidence: [logs('board_query_ms | p95 by hour')],
+          report:
+            'The new index isn’t used: the planner picks a scan on boards.updated_at. Follow-up: add the composite index.',
+        }),
+      ],
+    },
+    {
+      ...watch('w-failed', 387, 'Drop the legacy price column', 'done', now),
+      ...ended(44),
+      verdict: 'failed',
+      hits: [
+        hit('h9', {
+          title: 'DrizzleQueryError: column "price_legacy" does not exist',
+          why: '12 errors since release from the nightly price report, never seen before',
+          isNew: true,
+          evidence: [errors(4302)],
+          models: { triage: STRONG, fix: '' },
+          fix: {
+            state: 'dismissed',
+            summary: '',
+            pr: null,
+            review: '',
+            reviewUrl: '',
+            why: 'the report is retired next week; the owner chose to leave it',
+            sha: '',
+          },
+        }),
+      ],
+    },
+    {
+      ...watch('w-stopped', 388, 'Remove the old banner', 'stopped', now),
+      created: now - 50 * H,
+      why: 'stopped by the owner on the hub',
+    },
+    {
+      ...watch('w-expired', 385, 'Promo code limits', 'expired', now),
+      created: now - 80 * H,
+      why: 'it was never released within 3 days',
+    },
+  ];
+}

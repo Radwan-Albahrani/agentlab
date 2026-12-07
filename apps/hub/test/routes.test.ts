@@ -1,12 +1,15 @@
 // The hub's routes and the jobs they hand the host and the companions (hub/tests/test_hub.py Routes): unknown things
 // are 404, agents' pages come from their Accounts app, and every change goes out as a checked job, never a file.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Nudge } from '@agentlab/contracts/accounts';
+import { readApproval } from '@agentlab/contracts/approval';
 import type { Payload } from '@agentlab/t3db';
 import * as actions from '../src/actions.ts';
 import { addT3 } from '../src/db/testing.ts';
+import { overview } from '../src/screens/home.ts';
 import { accessSetup } from '../src/screens/system.ts';
 import { editCluster, get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from './harness.ts';
 
@@ -143,6 +146,82 @@ describe('routes', () => {
     expect(state()).toBe('scheduled');
     expect((await post(t, '/api/agents/admin/nudges/restore', { run: 'r1' }, ADMIN)).status).toBe(400);
     expect((await post(t, '/api/agents/admin/nudges/cancel', { run: 'r2' }, ADMIN)).status).toBe(400); // already sent
+  });
+
+  test("an agent's PR watches are its owner's: read, started and acted on as the owner on the hub", async () => {
+    const list = (await get(t, '/api/agents/admin/watches', ADMIN)).json as {
+      watches: { id: string; link: string; checks: { thread: string; link: string } }[];
+    };
+    expect(list.watches.length).toBeGreaterThan(5);
+    // no T3 environment in a test hub: no link to make to its chat or its check chat
+    expect([list.watches[0]?.link, list.watches[0]?.checks.thread, list.watches[0]?.checks.link]).toEqual([
+      '',
+      'check-thread-1',
+      '',
+    ]);
+    expect((await get(t, '/api/agents/admin/watches', SARA)).status).toBe(403);
+    const pr = 'https://github.com/acme/shop/pull/420';
+    expect(
+      said(await post(t, '/api/agents/admin/watches/start', { pr, hours: 3, called: { companion: 'x' } }, ADMIN)),
+    ).toBe('Watching acme/shop#420 to production, then 3 h of checks.');
+    expect(
+      said(await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'stop', by: 'me' }, ADMIN)),
+    ).toBe('Stopped watching #400.');
+    expect(said(await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'explode' }, ADMIN))).toBe(
+      'That is not something a watch does.',
+    );
+    expect(said(await post(t, '/api/agents/admin/watches/start', { pr: 'the PR' }, ADMIN))).toBe(
+      'Give a pull request link or owner/repo#123.',
+    );
+    expect(t.up.acts.filter((a) => a.path.includes('watches'))).toEqual([
+      { agent: 'admin', path: '/api/watches/start', body: { pr, hours: 3, by: 'the owner on the hub' } },
+      {
+        agent: 'admin',
+        path: '/api/watches/act',
+        body: { id: 'w-watching', action: 'stop', by: 'the owner on the hub' },
+      },
+      { agent: 'admin', path: '/api/watches/start', body: { pr: 'the PR', by: 'the owner on the hub' } },
+    ]);
+  });
+
+  test('the owner’s Merge, Undo and Allow on the hub carry the hub’s signed approval of what the page showed; never the browser’s', async () => {
+    const before = t.up.acts.length;
+    const merge = { id: 'w-watching', action: 'merge', hit: 'h1', seen: 'c131', approval: 'forged' };
+    // no key yet: the owner is told what to do, the log says it, and nothing unsigned reaches the agent
+    expect(said(await post(t, '/api/agents/admin/watches/act', merge, ADMIN))).toBe(
+      "Couldn't do that: approval key not installed: run agentctl update.",
+    );
+    expect(t.logged.join('\n')).toContain('approval key not installed: run agentctl update');
+    expect(t.up.acts.length).toBe(before);
+    const keys = generateKeyPairSync('ed25519');
+    mkdirSync(dirname(t.env.approvalKey), { recursive: true });
+    writeFileSync(t.env.approvalKey, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+    const pub = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    await post(t, '/api/agents/admin/watches/act', merge, ADMIN);
+    await post(t, '/api/agents/admin/watches/act', { id: 'w-watching', action: 'stop' }, ADMIN);
+    const [merged, stop] = t.up.acts.slice(before).map((a) => a.body as Record<string, unknown>);
+    const approved = readApproval(String(merged?.['approval']), (by) => (by === 'hub' ? pub : ''));
+    expect([approved?.by, approved?.action, approved?.value]).toEqual(['hub', 'watch_merge', 'w-watching|h1|c131']);
+    expect(merged).not.toHaveProperty('seen');
+    expect(stop).toEqual({ id: 'w-watching', action: 'stop', by: 'the owner on the hub' });
+  });
+
+  test('what a watch asks of its owner is in their needs-you, counted, and nobody else’s', async () => {
+    const titles = async (email: string) =>
+      (
+        (await overview(viewAs(t, email))) as { needs: { title: string; count: number; to: string | null }[] }
+      ).needs.filter((n) => n.to === '/agents/admin#watches');
+    expect((await titles('admin@example.com')).map((n) => [n.title, n.count])).toEqual([
+      ['Merge the fix for #409?', 1],
+      ['Sign in to errors again', 1],
+      ['Connect logs', 1],
+      ['Allow #403’s watch?', 1],
+      ['Tell me how you check #402 in production', 1],
+      ['#401’s watch stopped on an error', 1],
+    ]);
+    expect(await titles('sara@example.com')).toEqual([]);
+    t.up.down.add('admin'); // an agent that doesn't answer: Home goes on without its watches
+    expect(await titles('admin@example.com')).toEqual([]);
   });
 
   test('a deploy is a job for the host', async () => {

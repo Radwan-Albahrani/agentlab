@@ -1224,7 +1224,14 @@ export interface DocketLinear {
   teams: { id: string; key: string; name: string }[];
   me: string; // the key's Linear user, by name ('' : not known yet)
   // the re-sync of every linked issue: "Re-syncing 340 of 1,214" while running
-  repair: { state: '' | 'running' | 'done' | 'error'; done: number; total: number; changed: number; at: number; note: string };
+  repair: {
+    state: '' | 'running' | 'done' | 'error';
+    done: number;
+    total: number;
+    changed: number;
+    at: number;
+    note: string;
+  };
 }
 
 /** Someone in Linear who is not on the board, as Linear shows them; read-only. */
@@ -1712,4 +1719,128 @@ export interface ListensOn {
   name: string;
   default: boolean;
   words: string[];
+}
+
+// A PR watch (contracts' watch.ts): the states are its machines', read as they are, never inferred
+export type WatchState =
+  | 'mapping'
+  | 'validating'
+  | 'armed'
+  | 'waiting_release'
+  | 'watching'
+  | 'hit'
+  | 'fixing'
+  | 'paused_rollback'
+  | 'needs_you'
+  | 'done'
+  | 'stopped'
+  | 'expired';
+export type WatchNeed = 'signin' | 'connect' | 'confirm' | 'no_signal' | 'error';
+export type ClaimKind = 'performance' | 'feature' | 'fix';
+export type ClaimState = 'proposed' | 'watching' | 'confirmed' | 'not_confirmed' | 'failing' | 'not_observable';
+export type CheckVerdict = 'working' | 'not_working' | 'unclear';
+export type Verdict = 'verified' | 'partly' | 'failed';
+export type SigninState = 'not_connected' | 'ok' | 'refreshing' | 'expired' | 'needs_signin';
+export type FixState =
+  | 'triage'
+  | 'drafting'
+  | 'pr_open'
+  | 'reviewed'
+  | 'waiting_owner'
+  | 'merging'
+  | 'merge_running'
+  | 'merged'
+  | 'dismissed'
+  | 'declined'
+  | 'failed';
+
+/** A link a check gave for what it saw (an issue, a query): https only. */
+export interface WatchEvidence {
+  label: string;
+  url: string;
+}
+
+export interface WatchClaim {
+  id: string;
+  kind: ClaimKind;
+  text: string;
+  how: string; // how a check sees it in production: the connector, the query or dashboard
+  state: ClaimState;
+  verdict: CheckVerdict | ''; // the last check's judgment, '' before the first
+  checkedAt: number; // epoch s of that check, 0 before the first
+  detail: string; // why, in the check's words
+  evidence: WatchEvidence[];
+  report: string; // the model's look into a claim not confirmed
+}
+
+export interface WatchHit {
+  id: string;
+  claim: string; // the claim whose failure it is, '' for something new that broke
+  isNew: boolean; // never seen before release
+  title: string;
+  why: string; // what the check saw, in its words
+  severe: boolean;
+  evidence: WatchEvidence[];
+  models: { triage: string; fix: string }; // the model its triage and its fix ran on, '' not yet
+  first: number;
+  last: number;
+  fix: {
+    state: FixState;
+    summary: string;
+    pr: { repo: string; number: number; url: string } | null;
+    review: '' | 'approve' | 'changes' | 'none';
+    reviewUrl: string;
+    why: string;
+    sha: string; // the reviewed commit: a Merge pressed here is signed with it, so it merges only what was shown
+  } | null;
+}
+
+export interface Watch {
+  id: string;
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  by: string;
+  app: string;
+  state: WatchState;
+  need: { kind: WatchNeed; server: string; detail: string } | null;
+  hours: number;
+  created: number;
+  // the PR's way to production: when each stage was reached (epoch s, 0 not yet), and before the merge its review and CI
+  pr: {
+    openedAt: number;
+    mergedAt: number;
+    review: '' | 'pending' | 'approved' | 'changes';
+    checks: '' | 'pending' | 'passing' | 'failing';
+  };
+  releasedAt: number;
+  endsAt: number;
+  rollbackAt: number;
+  why: string;
+  thread: string;
+  link: string; // opens its T3 chat ('' when unknown)
+  models: { explore: string; look: string }; // the model its exploration and its looks ran on, '' not yet
+  release: string; // how it knows the PR is live, in words
+  // what its checks read (each connector read-only) and what else they watch for that could break
+  plan: { reads: string[]; watchFor: { title: string; how: string }[] };
+  // the release calls its plan needs that aren't marked read-only, each with its arguments (JSON)
+  asks: { server: string; tool: string; args: string }[];
+  seen: string; // the hash of its reads and calls: an Allow pressed here is signed with it, so it allows only what was shown
+  claims: WatchClaim[];
+  verdict: Verdict | '';
+  hits: WatchHit[];
+  // its scheduled checks: the read-only T3 chat they run in now (link opens it, '' when unknown), its model, how they went
+  checks: { thread: string; link: string; model: string; last: number; count: number; missed: number; note: string };
+  signins: { server: string; state: SigninState; why: string }[];
+  next: { check: number | null; release: number | null };
+  budget: { wakes: number; maxWakes: number; fixes: number; maxFixes: number; reported: number };
+  noSignal: string[];
+  summary: string;
+  log: { at: number; by: string; what: string }[];
+}
+
+export interface WatchesPage {
+  watches: Watch[];
+  connectors: string[];
 }

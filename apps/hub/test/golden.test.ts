@@ -68,6 +68,7 @@ const screens: Record<string, Record<string, unknown>> = {};
 
 beforeAll(async () => {
   t = testHub();
+  t.up.watches = {}; // PR watches came after the Python hub, so its needs had none
   for (const who of ['', 'admin@example.com', 'sara@example.com']) {
     const v = viewAs(t, who);
     const views: Record<string, () => unknown> = {

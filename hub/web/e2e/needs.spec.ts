@@ -28,17 +28,21 @@ async function snoozes(page: Page) {
   return asked;
 }
 
-/** The overview as the hub sends it, changed by `edit` (a second request from Omar, a row put off). */
+/** The overview as the hub sends it, without its PR watches' asks (agents.spec has those), changed by `edit`. */
 async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => void) {
   await page.route(/\/api\/overview$/, async (route) => {
     const res = await route.fetch();
     const d = (await res.json()) as Record<string, unknown>;
+    d.needs = (d.needs as Need[] | undefined)?.filter((n) => !n.to?.endsWith('#watches'));
     edit(d);
     await route.fulfill({ response: res, json: d });
   });
 }
 
+test.beforeEach(({ page }) => overviewWith(page, () => undefined));
+
 interface Need {
+  to?: string;
   decisions?: { id: string; who: string; title: string }[];
 }
 

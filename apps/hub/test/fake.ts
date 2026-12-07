@@ -25,8 +25,10 @@ import {
 } from '@agentlab/contracts/host';
 import { channels, type ChannelStatus } from '@agentlab/contracts/channels';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
+import { watchOwner, type WatchView } from '@agentlab/contracts/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
+import { fakeWatches } from './watches.ts';
 
 // a code index paused by a missing program, in the Accounts app's words
 const MISSING = 'The code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp';
@@ -108,6 +110,7 @@ export class Upstream {
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
+  watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW) }; // each agent's PR watches
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
@@ -515,6 +518,31 @@ export class Upstream {
     serve(app, accounts.setTools, (input) => {
       did('/api/companions/tools', input);
       return Promise.resolve({ ok: true as const });
+    });
+    serve(app, watchOwner.list, () =>
+      Promise.resolve({ watches: this.watches[agent] ?? [], connectors: ['errors', 'logs'] }),
+    );
+    serve(app, watchOwner.needs, () => {
+      const list = this.watches[agent] ?? [];
+      const needs = list.filter((w) => w.state === 'needs_you' && w.need).length;
+      const fixes = list.flatMap((w) => w.hits).filter((h) => h.fix?.state === 'waiting_owner').length;
+      return Promise.resolve({ asks: needs + fixes });
+    });
+    serve(app, watchOwner.start, (input) => {
+      did(watchOwner.start.path, input);
+      if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|^[\w.-]+\/[\w.-]+#\d+$/.test(input.pr))
+        throw refuse(400, 'Give a pull request link or owner/repo#123.');
+      return Promise.resolve({ id: 'w-new', repo: 'acme/shop', number: 420, hours: input.hours ?? 4, again: false });
+    });
+    serve(app, watchOwner.act, (input) => {
+      did(watchOwner.act.path, input);
+      if (!(this.watches[agent] ?? []).some((w) => w.id === input.id)) throw refuse(404, 'No such watch.');
+      const said: Partial<Record<string, string>> = {
+        stop: 'Stopped watching #400.',
+        merge: 'Merging #415 in 6 s.',
+        undo: 'Undone: nothing was merged.',
+      };
+      return Promise.resolve({ message: said[input.action] ?? 'Done.' });
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.agentJobs[agent] ?? [] }));
     this.jobControls(app, agent, () => this.agentJobs[agent] ?? []);

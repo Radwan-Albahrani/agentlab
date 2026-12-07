@@ -123,6 +123,13 @@ export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15_000) });
 export const usePausedChats = (name: string) =>
   useQuery({ queryKey: ['paused-chats', name], queryFn: () => api.pausedChats(name), refetchInterval: every(15_000) });
+export const useWatches = (name: string, on = true) =>
+  useQuery({
+    queryKey: ['watches', name],
+    queryFn: () => api.watches(name),
+    enabled: on,
+    refetchInterval: every(15_000),
+  });
 export const useFailedChats = (name: string) =>
   useQuery({ queryKey: ['failed-chats', name], queryFn: () => api.failedChats(name), refetchInterval: every(15_000) });
 export const useCompanionCases = (name: string, show: string, limit: number) =>

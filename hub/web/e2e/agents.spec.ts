@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { group, guard, opened, settled, shotName, shots, withHostAgent } from './support';
+import { expect, test, type Page } from '@playwright/test';
+import { group, guard, isPhone, menuItem, opened, settled, shotName, shots, toast, withHostAgent } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -154,7 +154,13 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
     route.fulfill({
       json: {
         ok: true,
-        message: { available: true, kind: 'browser', url: 'https://agents.example.com/pair#token=t', expires: '', id: 'p' },
+        message: {
+          available: true,
+          kind: 'browser',
+          url: 'https://agents.example.com/pair#token=t',
+          expires: '',
+          id: 'p',
+        },
       },
     }),
   );
@@ -303,4 +309,152 @@ test('an admin sees how someone else’s agent and companion are, never their in
     await expect(main.getByRole('link', { name: insides })).toHaveCount(0);
   expect(errors).toEqual([]);
   await context.close();
+});
+
+// PR watches: an agent's owner sees each watch as a card read from its machines, acts on it, and starts one.
+
+// A watch's card, found by its PR's number and title (every card's caption is its repository).
+const card = (page: Page, n: number) =>
+  page
+    .getByRole('main')
+    .getByRole('list')
+    .filter({ has: page.getByText(new RegExp(`^#${n} `)) })
+    .first();
+
+test('PR watches: a card per PR on its way to production, its claims, what broke and its fix', async ({ page }, info) => {
+  const errors = await guard(page);
+  await page.goto('/agents/admin');
+  await settled(page);
+  const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
+  await expect(row).toContainText('13 running · 6 need you');
+  await row.click();
+  await expect(page).toHaveURL(/\/agents\/admin#watches$/);
+  await settled(page);
+  // its way to production: each stage reached, the one it's at, and before the merge its review and checks
+  const track = card(page, 400).getByRole('list', { name: '#400 on its way to production' });
+  await expect(track.getByRole('listitem')).toHaveText([
+    /^Open, done/,
+    /^Merged, done/,
+    /^In production, done/,
+    /^Checking \(4\sh\), now, until /,
+    /^Verdict, not yet/,
+  ]);
+  await expect(card(page, 396)).toContainText('changes asked · checks failing');
+  // each claim with its last check's verdict and why, and how it's checked; something new since the release
+  await expect(card(page, 400)).toContainText('Speeds up the board query');
+  await expect(card(page, 400)).toContainText('Working · p95 is 315 ms since release, against 420 ms the day before');
+  await expect(card(page, 400)).toContainText('Checked in logs: p95 of board_query_ms per hour');
+  await expect(card(page, 400)).toContainText('Couldn’t tell · the logs don’t say whether a load was cached');
+  await expect(card(page, 400)).toContainText('No new issues so far · until');
+  await expect(card(page, 409)).toContainText('Failing · Every balance check fails with DrizzleQueryError');
+  await expect(card(page, 412)).toContainText('New since release · PaymentDeclined rose from about 2 an hour');
+  await expect(card(page, 412).getByRole('list', { name: /on its way/ })).toContainText('New issues');
+  // the model each step ran on: the PR's reading, triage and the fix, and the quick model the checks run on
+  await expect(
+    page
+      .getByRole('main')
+      .getByText(/PR read by Sonnet\s4\.5/)
+      .first(),
+  ).toBeVisible(); // a card's footer
+  await expect(card(page, 412)).toContainText('looked into on Opus 4.5');
+  await expect(card(page, 409)).toContainText('on Opus 4.5');
+  await expect(card(page, 400)).toContainText(/5 checks · last \d+ min ago · next/);
+  await expect(card(page, 400)).toContainText('Reads errors, logs, read-only · on Haiku 4.5');
+  await expect(card(page, 400)).toContainText('Also watching for New checkout errors');
+  await expect(card(page, 401)).toContainText('3 missed · it asked for a tool it may not use: Bash');
+  await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute('href', '/agents/admin/accounts');
+  // a confirm shows the plan: what its checks read and a release call that isn't marked read-only, with its arguments
+  await expect(card(page, 403)).toContainText(
+    '#403’s watch asks first. Its checks will read logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+  );
+  await expect(card(page, 403).locator('code')).toContainText("deploys | where env == 'production' | top 5");
+  await expect(card(page, 403).getByRole('button', { name: /^Allow/ })).toBeVisible();
+  await expect(card(page, 403)).toContainText('An email’s words can’t be checked from production logs');
+  await expect(card(page, 402)).toContainText('I can’t see production for acme/shop');
+  const finished = group(page, 'Finished');
+  await expect(finished).toContainText('Verified · acme/shop · No new issues in 4 h after release');
+  await expect(finished).toContainText('Partly verified');
+  await expect(finished).toContainText('Didn’t work · acme/shop · 1 new issue since release');
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
+  // what each press sends names what the page showed (the reviewed commit, the calls' hash), which the hub signs
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  // the fix waits on the owner: a merge goes to the agent at once, with 6 s to take it back
+  await card(page, 409)
+    .getByRole('button', { name: /^Merge the fix/ })
+    .click();
+  const undo = toast(page, 'Merging #415');
+  await expect(undo).toBeVisible();
+  await undo.getByRole('button', { name: 'Undo' }).click();
+  await expect(toast(page, '(test) not sent')).toBeVisible();
+  await card(page, 403)
+    .getByRole('button', { name: /^Allow/ })
+    .click();
+  await expect.poll(() => acted.length).toBe(3);
+  expect(acted).toEqual([
+    expect.objectContaining({ action: 'merge', seen: 'c415' }),
+    expect.objectContaining({ action: 'undo', seen: 'c415' }),
+    expect.objectContaining({ action: 'confirm', seen: 'a403' }),
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
+  const errors = await guard(page);
+  await page.route(/\/api\/agents\/admin\/watches$/, (route) => route.fulfill({ json: { watches: [], connectors: [] } }));
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await expect(page.getByRole('main').getByText('No PR watches yet')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Watch a PR…' })).toBeVisible();
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches-empty'), fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: the cards fit, the sheets ride the keyboard @phone @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    const errors = await guard(page);
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto('/agents/admin#watches');
+    await settled(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-${width}`), fullPage: true });
+    await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).tap();
+    const start = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
+    await start.getByRole('textbox', { name: 'Pull request' }).fill('https://github.com/acme/shop/pull/420');
+    // the sheet holds the focus over the tab bar (the shell moves the bar aside once a real keyboard is up)
+    await expect(start.getByRole('textbox', { name: 'Pull request' })).toBeFocused();
+    await expect(page.getByRole('navigation', { name: 'Places' })).toHaveAttribute('inert', '');
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-start-${width}`) });
+    await start.getByRole('button', { name: 'Watch', exact: true }).tap();
+    await expect(start).toBeHidden();
+    await card(page, 402)
+      .getByRole('button', { name: /^Tell me how…/ })
+      .tap();
+    const answer = await opened(page.getByRole('dialog', { name: 'How do you check it?' }));
+    await answer.getByRole('textbox', { name: 'How you check production' }).fill('The API errors board');
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-answer-${width}`) });
+    expect(errors).toEqual([]);
+  });
+
+test('a pull request is watched after release from its menu @one-theme', async ({ page }) => {
+  const errors = await guard(page);
+  const asked: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: 'Watching example/app#13 to production, then 4 h of checks.' } });
+  });
+  await page.goto('/companions/scout/pulls');
+  await settled(page);
+  await page.getByRole('main').getByRole('button', { name: '#13: actions' }).click();
+  await menuItem(page, 'Watch to production').click();
+  await expect(toast(page, 'Watching example/app#13')).toBeVisible();
+  expect(asked).toEqual([{ pr: expect.stringContaining('/pull/13') }]);
+  expect(errors).toEqual([]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

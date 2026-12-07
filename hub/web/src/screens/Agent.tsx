@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { useRestart } from '../api/actions';
-import { useAgent, useDevices, useNowBoard } from '../api/queries';
+import { useAgent, useDevices, useNowBoard, useWatches } from '../api/queries';
 import type { AgentCard, AgentPage } from '../api/types';
 import { AGENT_STATES, agentState, ONLINE, stateLink } from '../lib/agentState';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
 import { capitalize, gb, gbFromMB, pct, plural } from '../lib/format';
 import { agentName, HOST_AGENT_WHERE } from '../lib/hostAgent';
+import { watchesLine, watchesWaiting } from '../lib/watch';
 import { useCanSee } from '../api/useCanSee';
 import {
   AgentMark,
@@ -35,6 +36,7 @@ import {
 import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
 import { ContainerRow, stackTitle } from './containers';
 import { Conversion } from './Storage';
+import { Watches } from './watches';
 
 /** "Ready · Claude + Codex · no GitHub", or why it isn't. */
 function readiness(a: AgentCard): string {
@@ -48,6 +50,7 @@ const PARTS = {
   devices: 'Devices',
   restarts: 'Usage-limit restarts',
   failed: 'Failed chats',
+  watches: 'PR watches',
   containers: 'Containers',
   resources: 'Memory and disk',
 };
@@ -93,6 +96,7 @@ function PartView({ part, name, d, pairing }: { part: Part; name: string; d: Age
   if (part === 'devices') return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'failed') return <FailedChats agent={name} />;
+  if (part === 'watches') return <Watches agent={name} />;
   if (part === 'containers')
     return d.containers?.length ? (
       <>
@@ -364,7 +368,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
           render={page(`/agents/${name}/accounts`)}
         />
       )}
-      {own && <OwnRows name={name} />}
+      {own && <OwnRows name={name} host={!!a.host} />}
       {d.containers && !a.host && (
         <Row
           icon={<GlyphTile icon="server" tone={down ? 'bad' : undefined} />}
@@ -411,11 +415,23 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
 }
 
 /** The parts only the agent's owner opens, read only for them. */
-function OwnRows({ name }: { name: string }) {
+function OwnRows({ name, host }: { name: string; host: boolean }) {
   const devices = useDevices(name).data?.devices;
   const restarts = useRestartsLine(name);
+  // the host agent runs no Accounts watches: its chats are its whole work
+  const watches = useWatches(name, !host).data?.watches;
+  const waiting = watches ? watchesWaiting(watches) : 0;
   return (
     <>
+      {!host && (
+        <Row
+          icon={<GlyphTile icon="eye" tone={waiting ? 'warn' : undefined} />}
+          title="PR watches"
+          detail={watches ? watchesLine(watches) : undefined}
+          chevron
+          render={page(`/agents/${name}#watches`)}
+        />
+      )}
       <Row
         icon={<GlyphTile icon="person" />}
         title="Devices"
