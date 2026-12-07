@@ -77,11 +77,19 @@ async function infoOf(queue: Queue, job: Job): Promise<JobInfo> {
   };
 }
 
+// A start the agent already answered (or gave up on) must not swallow a new try of the same run: BullMQ keeps an ended job's id.
+async function dropEnded(queue: Queue, id: string): Promise<void> {
+  const job = await queue.getJob(id);
+  if (job && ((await job.isCompleted()) || (await job.isFailed()))) await job.remove();
+}
+
 export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
   const list = async (states: JobType[] = STATES): Promise<Job[]> => queue.getJobs(states, 0, LIMIT - 1);
   return {
     dispatch: async (data) => {
-      await add(queue, dispatch, data, { jobId: idOf(data, now()) });
+      const jobId = idOf(data, now());
+      if (data.call === 'startRun') await dropEnded(queue, jobId);
+      await add(queue, dispatch, data, { jobId });
     },
     notify: async (data: NotifyData) => {
       await add(queue, notify, data, { jobId: `notify-${data.notice}` });

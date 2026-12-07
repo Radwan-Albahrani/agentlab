@@ -127,6 +127,42 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(missed[0]).toBe('r1'); // but its run can say it waits for its agent
   });
 
+  test('a start tried again after it went through is a new job', async () => {
+    const start: DispatchData = {
+      call: 'startRun',
+      agent: 'omar',
+      issue: 'issue-r2',
+      input: {
+        runId: 'r2',
+        issue: {
+          identifier: 'ENG-1',
+          title: 'T',
+          body: '',
+          url: '',
+          board: { id: 'b1', key: 'ENG', name: 'Eng' },
+          labels: [],
+          priority: 0,
+        },
+        hints: { comments: [], links: [] },
+        settings: { plans: 'risky', merge: 'ask', rounds: 1 },
+        resume: false,
+        earlier: [],
+      },
+    };
+    reachable.add('omar');
+    await jobs.dispatch(start);
+    await until(
+      async () => (await jobs.find('start-r2'))?.view.state,
+      (s) => s === 'completed',
+    );
+    await jobs.dispatch(start); // the owner's Try again
+    await until(
+      () => Promise.resolve(called.length),
+      (n) => n === 2,
+    );
+    expect(called.map(idOf)).toEqual(['r2', 'r2']);
+  });
+
   test('a refusal no retry changes fails at once, is counted for its agent, retried and dismissed', async () => {
     refusing.add('sara');
     await jobs.dispatch(stop('r2', 'sara'));
