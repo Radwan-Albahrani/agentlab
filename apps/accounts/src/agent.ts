@@ -5,7 +5,9 @@ import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
 import { HALT_CHECK_MS, STALL_S } from '@agentlab/docket';
 import { add, handle, queueOf, ReleasedError, workerOf } from '@agentlab/queue';
+import { askRung } from '@agentlab/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
+import { claudeDefault } from './t3.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import type { RunsDb } from './db/index.ts';
@@ -142,6 +144,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       const r = await triage(ctx, prompt);
       return r.ok ? r.text : '';
     },
+    rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
+    claude: () => claudeDefault(ctx),
     pollMs: 5000,
     sendWaitsMs: pipeline.SEND_WAITS_MS,
     holdRetryMs: pipeline.HOLD_RETRY_MS,

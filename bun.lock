@@ -20,6 +20,7 @@
         "@agentlab/log": "workspace:*",
         "@agentlab/queue": "workspace:*",
         "@agentlab/requests": "workspace:*",
+        "@agentlab/review": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "@fastify/websocket": "11.3.7",
         "@modelcontextprotocol/sdk": "1.32.2",
@@ -93,6 +94,7 @@
         "@agentlab/files": "workspace:*",
         "@agentlab/log": "workspace:*",
         "@agentlab/queue": "workspace:*",
+        "@agentlab/review": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "@slack/bolt": "5.1.0",
         "@slack/web-api": "8.5.0",
@@ -252,6 +254,13 @@
         "zod": "4.6.7",
       },
     },
+    "packages/review": {
+      "name": "@agentlab/review",
+      "dependencies": {
+        "@agentlab/contracts": "workspace:*",
+        "zod": "4.6.7",
+      },
+    },
     "packages/scope": {
       "name": "@agentlab/scope",
       "dependencies": {
@@ -303,6 +312,8 @@
     "@agentlab/releases": ["@agentlab/releases@workspace:packages/releases"],
 
     "@agentlab/requests": ["@agentlab/requests@workspace:packages/requests"],
+
+    "@agentlab/review": ["@agentlab/review@workspace:packages/review"],
 
     "@agentlab/scope": ["@agentlab/scope@workspace:packages/scope"],
 

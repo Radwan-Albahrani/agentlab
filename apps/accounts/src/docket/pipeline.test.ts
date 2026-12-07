@@ -13,6 +13,7 @@ import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
 import type { Tree } from '../t3.ts';
 import type { Chats, Sent } from './chats.ts';
 import * as pipeline from './pipeline.ts';
+import type { Pick } from '@agentlab/review/triage';
 
 const closers: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -27,7 +28,14 @@ interface Queued {
 
 // The agent's T3 and GitHub as the run sees them: chats that run until a test ends them, and gh calls.
 class World implements Chats {
-  started: { thread: string; project: string; title: string; message: string; tree: Tree | undefined }[] = [];
+  started: { thread: string; project: string; title: string; message: string; tree: Tree | undefined; model?: Pick }[] =
+    [];
+  claude = false; // the default model is Claude's: a PR is sized on the review ladder
+  rungs: Record<string, string | null> = {}; // what each rung answers (haiku, sonnet, opus); null: it fails
+  prFiles: { filename: string; status: string; additions: number; deletions: number; patch: string }[] = [
+    { filename: 'src/app.ts', status: 'modified', additions: 3, deletions: 1, patch: '@@ -1 +1 @@' },
+  ];
+  asks: string[] = []; // the rungs asked, in order
   sent: [string, string][] = [];
   stopped: string[] = [];
   live = new Set<string>(); // the chats that run
@@ -101,6 +109,11 @@ class World implements Chats {
         this.asked.push(prompt);
         return Promise.resolve(this.answer);
       },
+      rung: (_prompt, rung) => {
+        this.asks.push(rung);
+        return Promise.resolve(this.rungs[rung] ?? null);
+      },
+      claude: () => this.claude,
       pollMs: 2,
       sendWaitsMs: [1, 1, 1],
       holdRetryMs: 20,
@@ -115,11 +128,11 @@ class World implements Chats {
     return Promise.resolve(this.activityAt[thread] ?? 0);
   }
 
-  start(project: string, title: string, message: string, _fast?: boolean | 'standard', tree?: Tree) {
+  start(project: string, title: string, message: string, model?: boolean | 'standard' | Pick, tree?: Tree) {
     const error = this.startFails.shift();
     if (error !== undefined) return Promise.resolve({ error });
     const thread = `t${this.started.length + 1}`;
-    this.started.push({ thread, project, title, message, tree });
+    this.started.push({ thread, project, title, message, tree, ...(typeof model === 'object' ? { model } : {}) });
     this.live.add(thread);
     return Promise.resolve({ thread });
   }
@@ -163,6 +176,14 @@ class World implements Chats {
   gh(args: string[]): { code: number; out: string } {
     this.ghCalls.push(args.slice(0, 2));
     if (args[0] === 'pr' && args[1] === 'view') return { code: 0, out: JSON.stringify(this.pr) };
+    if (args[0] === 'api' && args[1]?.includes('/pulls/12/files'))
+      return { code: 0, out: JSON.stringify(this.prFiles) };
+    if (args[0] === 'api' && args[1]?.endsWith('/pulls/12')) {
+      return {
+        code: 0,
+        out: JSON.stringify({ title: 'Fix login', body: 'It redirects once.', changed_files: this.prFiles.length }),
+      };
+    }
     if (args[0] === 'pr' && args[1] === 'merge') {
       if (!this.mergeOk) return { code: 1, out: 'Resource not accessible by integration' };
       this.pr.state = 'MERGED';
@@ -1058,6 +1079,77 @@ describe('with a companion', () => {
     w.end('t2', 'review.json', { verdict: 'approve' });
     await step;
     expect(w.stage()).toBe('merge_ok');
+  });
+
+  describe("the agent's own review chat on the ladder", () => {
+    const SURE = '{"complexity":"small","risk":false,"guard":false,"runnable":true,"removes":false,"sure":true}';
+
+    async function review(w: World): Promise<World['started'][number]> {
+      w.claude = true;
+      await toReview(w);
+      const step = w.next();
+      await until(
+        () => w.started.length,
+        (n) => n === 2,
+      );
+      const chat = w.started[1];
+      if (!chat) throw new Error('no review chat');
+      w.end('t2', 'review.json', { verdict: 'approve', summary: 'good', advised: 2 });
+      await step;
+      return chat;
+    }
+
+    test('Haiku sizes it, Sonnet leads on its effort, and the run says who sized, led and advised', async () => {
+      const w = world();
+      w.rungs = { haiku: SURE };
+      const chat = await review(w);
+      expect(w.asks).toEqual(['haiku']);
+      expect(chat.model).toEqual({ model: 'sonnet', effort: 'low' });
+      expect(chat.message).toContain('This chat runs on Sonnet');
+      expect(chat.message).toContain('the advisor');
+      expect(chat.message).toContain('review.json');
+      expect(w.facts()?.reviewPlan).toMatchObject({ sized: 'haiku', advised: 2 });
+      const details = w.reports.map((r) => r.report.detail ?? '');
+      expect(details.some((x) => x.startsWith('Haiku sized it · Sonnet lead'))).toBe(true);
+      expect(details.some((x) => x.includes('Haiku sized it · Sonnet lead · Opus advised 2×'))).toBe(true);
+    });
+
+    test('a guarded PR gets Opus on its correctness lanes, with Sonnet still the lead', async () => {
+      const w = world();
+      w.rungs = { haiku: SURE };
+      w.prFiles = [{ filename: 'src/auth/session.ts', status: 'modified', additions: 5, deletions: 2, patch: '@@' }];
+      const chat = await review(w);
+      expect(chat.model?.model).toBe('sonnet');
+      expect(w.facts()?.reviewPlan?.guard).toBe(true);
+      expect(chat.message).toContain('run on Opus\ndirectly');
+      expect(chat.message).toContain('- lane a: target.model "claude-opus-5-5", target.options {"effort": "medium"}');
+      expect(chat.message).toContain('- lane b: target.model "claude-opus-5-5"');
+    });
+
+    test('when Haiku, Sonnet and Opus all fail, Opus leads with every lane', async () => {
+      const w = world();
+      const chat = await review(w);
+      expect(w.asks).toEqual(['haiku', 'sonnet', 'opus']);
+      expect(chat.model).toEqual({ model: 'opus', effort: 'medium' });
+      expect(chat.message).toContain('no model could size it');
+      expect(w.facts()?.reviewPlan?.sized).toBe('none');
+    });
+
+    test('an agent that is not on Claude gets the plain brief on its default model', async () => {
+      const w = world();
+      await toReview(w);
+      const step = w.next();
+      await until(
+        () => w.started.length,
+        (n) => n === 2,
+      );
+      expect(w.asks).toEqual([]);
+      expect(w.started[1]?.model).toBeUndefined();
+      expect(w.started[1]?.message).toContain('Approve only what you would merge');
+      w.end('t2', 'review.json', { verdict: 'approve' });
+      await step;
+      expect(w.facts()?.reviewPlan).toBeNull();
+    });
   });
 
   test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {

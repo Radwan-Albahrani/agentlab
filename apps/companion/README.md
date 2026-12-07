@@ -80,7 +80,7 @@ What it does:
   (medium) leads the review with every lane. No review runs un-sized; only an agent that is not on Claude gets the
   plain brief on its default model. From the sizing come the lead's model and effort, the finding lanes (none for a
   trivial PR, which the lead reviews in one pass; no QA for docs-only; the traced lane only from medium up or when
-  risky) and a model and effort per child (`reviewer/triage.ts`; the model ids are `COMPANION_MODEL_QUICK`,
+  risky) and a model and effort per child (`packages/review`, shared with Docket's review chat; the model ids are `COMPANION_MODEL_QUICK`,
   `_STANDARD` and `_DEEP`). Effort ceilings: Haiku low, Sonnet medium (low for trivial and small diffs, docs and
   tests), Opus medium; high exists only as the second step of an advisor consult, for a confirmed serious finding
   medium could not settle. Sonnet leads, runs the lanes and the verify, and Haiku the context and the rules lane (the
