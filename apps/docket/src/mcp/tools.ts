@@ -177,10 +177,13 @@ function visible(ctx: Ctx, who: AgentWho): IssueRow[] {
 function knownBoards(ctx: Ctx, who: AgentWho): { board: BoardRow; level: Level; whole: boolean }[] {
   const out = agentBoards(ctx, who.agent).map((b) => ({ ...b, whole: true }));
   for (const i of visible(ctx, who)) {
-    if (out.some((b) => b.board.id === i.board)) continue;
     const board = boardOf(ctx, i);
     const level = issueLevel(ctx, who, i, board);
-    if (level) out.push({ board, level, whole: false });
+    const known = out.find((b) => b.board.id === i.board);
+    if (known) {
+      // an issue assigned to it can give it more than its grant on a board it was given
+      if (level === 'work' && assignedTo(i, who.agent)) known.level = 'work';
+    } else if (level) out.push({ board, level, whole: false });
   }
   return out;
 }
@@ -203,7 +206,7 @@ function perBoard(ctx: Ctx, who: AgentWho, args: Args, key: string, list: (b: Bo
 }
 
 function workBoard(ctx: Ctx, who: AgentWho, ref: string): BoardRow {
-  const mine = agentBoards(ctx, who.agent).filter((b) => b.level === 'work');
+  const mine = knownBoards(ctx, who).filter((b) => b.level === 'work');
   if (ref) {
     const board = findBoard(ctx, ref);
     const found = mine.find((b) => b.board.id === board?.id);
@@ -214,7 +217,7 @@ function workBoard(ctx: Ctx, who: AgentWho, ref: string): BoardRow {
     throw new DocketError(
       mine.length
         ? 'Say which board (its key): list_boards lists them.'
-        : 'Your owner gave you no board to add issues to.',
+        : 'No board to add issues to: your owner gives you one in Docket under the board’s Settings, Members, “Your agents here” (set Work), or assigns you an issue on a board where they can work.',
     );
   }
   return mine[0]?.board as BoardRow;

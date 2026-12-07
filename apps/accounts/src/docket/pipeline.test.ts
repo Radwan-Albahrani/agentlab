@@ -479,6 +479,63 @@ describe('the card pipeline', () => {
     expect(w.stage()).toBe('working');
   });
 
+  test('endedBy: a cut after the running server started and under RESTART_CUT_S ago is unsure, later the owner', () => {
+    const cut = (ended: number, restarted: number) => ({ going: [], last: 'cancelled', ended, restarted });
+    expect(pipeline.endedBy(cut(1000, 0), 1001)).toBe('owner');
+    expect(pipeline.endedBy(cut(1000, 990), 1001)).toBe('restart');
+    expect(pipeline.endedBy(cut(5000, 1000), 5001)).toBe('unsure');
+    expect(pipeline.endedBy(cut(5000, 1000), 5000 + pipeline.RESTART_CUT_S)).toBe('owner');
+    expect(pipeline.endedBy({ going: [], last: 'completed', ended: 5000, restarted: 1000 }, 5001)).toBe('finished');
+  });
+
+  test('a cut seen before T3 wrote its new start is a restart once it does: no hold, no "You stopped"', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    const ended = w.ctx.now();
+    let restarted = ended - 3600; // the old server's start: the new one has not started yet
+    w.runs = () => Promise.resolve({ going: [], last: 'cancelled', ended, restarted });
+    w.live.delete('t1');
+    await Bun.sleep(50);
+    expect(w.stage()).toBe('planning');
+    expect(w.facts()?.note).not.toBe('the owner stopped the chat');
+    expect(w.lastAsk()).toBeUndefined();
+    restarted = ended + 16; // T3 started: the cut was its restart, which it continues itself
+    await Bun.sleep(20);
+    w.runs = () =>
+      Promise.resolve({ going: [{ thread: 't1', status: 'running' }], last: 'running', ended: 0, restarted });
+    w.live.add('t1');
+    await Bun.sleep(20);
+    w.end('t1', 'card.json', PLAN);
+    await step;
+    expect(w.sent).toEqual([]);
+    expect(w.stage()).toBe('working');
+    expect(w.lastAsk()).toBeUndefined();
+  });
+
+  test('a cut with no restart within RESTART_CUT_S is the owner stop: the run is held', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    const ended = w.ctx.now() - pipeline.RESTART_CUT_S + 1; // the window closes in a second
+    w.runs = () => Promise.resolve({ going: [], last: 'cancelled', ended, restarted: ended - 3600 });
+    w.live.delete('t1');
+    await Bun.sleep(50);
+    expect(w.lastAsk()).toBeUndefined(); // still unsure
+    await step;
+    expect(w.stage()).toBe('planning');
+    expect(w.lastAsk()?.text).toContain('You stopped the chat in T3');
+    expect(w.facts()?.note).toBe('the owner stopped the chat');
+  });
+
   test('a turn its owner stopped in T3 is neither continued nor reminded: the run is held, asking Nudge or Stop', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
@@ -1149,6 +1206,31 @@ describe('with a companion', () => {
     await until(open, (rows) => rows.length === 1);
     expect(open()[0]?.id).toBe('run1-a1-r1-review'); // a new hand-over for the new round
     answer('run1-a1-r1-review', 'approve', 'good');
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('a review chat held by the usage limit tells Docket until when, and the report clears when it lifts', async () => {
+    const w = world();
+    w.bot = true;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    const reset = Math.floor(w.ctx.now()) + 3600;
+    w.paused = reset;
+    const told = () => w.reports.filter((r) => r.stage === 'reviewing' && r.report.wait !== undefined);
+    await until(told, (rows) => rows.length === 1);
+    await Bun.sleep(30); // it looks again each pollMs: the same reset is told once
+    expect(told()).toEqual([
+      { runId: 'run1', stage: 'reviewing', report: { wait: { why: 'usage', until: reset * 1000, ahead: 0 } } },
+    ]);
+    w.paused = undefined;
+    await until(told, (rows) => rows.length === 2);
+    expect(told().at(-1)?.report.wait).toBeNull();
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve', summary: 'good' }).run();
     await step;
     expect(w.stage()).toBe('merge_ok');
   });

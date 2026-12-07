@@ -118,9 +118,16 @@ export const queuedSince = (c: Pick<DocketCard, 'ran' | 'updated'>, now: number)
 
 /** Why a queued run, or a start waiting for a slot, has not started, with a time when there is one; '' when nothing
  * names why. `now` in seconds. */
-export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName'>, now: number): string {
+export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName' | 'stage'>, now: number): string {
   const w = c.wait;
   if (!w) return '';
+  // a running run's chat held by the limit: the run is paused, not waiting to start
+  if (w.why === 'usage' && c.stage && c.stage !== 'queued') {
+    if (!w.until) return 'Paused: usage limit, carries on when it resets';
+    return sec(w.until) > now
+      ? `Paused: usage limit, carries on at ${upcoming(sec(w.until), now)}`
+      : 'Paused: usage limit reset, carrying on';
+  }
   if (w.why === 'usage') {
     if (!w.until) return 'Waiting for usage · starts when it resets';
     return sec(w.until) > now ? `Waiting for usage · starts ${upcoming(sec(w.until), now)}` : 'Starting · usage reset';
@@ -132,6 +139,7 @@ export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName
 /** Where its run stands, in words: a queued run says what it waits for (the agent's own note, "attempt N", says
  * nothing until a retry). `now` in seconds. */
 export function runNote(c: Queued, now = Date.now() / 1000): string {
+  if (c.stage !== 'queued' && c.wait) return waitLine(c, now) || c.note;
   if (c.stage === 'queued') {
     if (c.waitsOn === 'stuck') return QUEUED_STUCK;
     const waits = waitLine(c, now);
@@ -145,7 +153,7 @@ export function runNote(c: Queued, now = Date.now() / 1000): string {
 
 /** How a live run is held: paused while it waits for something that will pass, stuck when nothing will. */
 export function runHeld(c: Queued): 'paused' | 'stuck' | undefined {
-  if (c.stage !== 'queued') return undefined;
+  if (c.stage !== 'queued') return c.wait?.why === 'usage' ? 'paused' : undefined;
   if (c.waitsOn === 'stuck') return 'stuck';
   return c.wait ? 'paused' : undefined;
 }

@@ -1,5 +1,6 @@
 {
   "env": { "DISABLE_AUTOUPDATER": "1" },
+  "permissions": { "additionalDirectories": ["/workspace", "/tmp"] },
   "hooks": {
     "PreToolUse": [
       {

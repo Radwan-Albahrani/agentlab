@@ -143,7 +143,7 @@ export function freshFacts(): Facts {
 
 export interface Report {
   detail?: string;
-  wait?: RunWait;
+  wait?: RunWait | null;
   pr?: { repo: string; number: number; url: string };
   ask?: { kind: Ask; text: string };
   picked?: string;
@@ -501,7 +501,8 @@ async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: 
     going(d.stopped);
     const run = load(d, runId);
     if (!run || watched(run.snapshot) !== stage) return false;
-    await untilUnpaused(d); // a chat the limit stopped is not over: it goes on after the reset
+    await untilUnpaused(d, (until) => pausedWait(d, runId, until)); // a chat the limit stopped is not over: it goes on after the reset
+    await pausedWait(d, runId, undefined); // unpaused here: a pause told before is over
     if (!(await d.chats.running(thread))) return true;
     await pause(d.stopped, d.pollMs);
   }
@@ -516,6 +517,24 @@ export async function untilUnpaused(d: PipelineDeps, held?: (until: number) => P
     await waitOutUsageLimit(Math.min(until * 1000, d.ctx.now() * 1000 + PAUSE_LOOK_MS));
     await pause(d.stopped, Math.max(d.pollMs, 1000));
   }
+}
+
+// A run in a chat stage while a usage limit holds the agent (any of its chats: the work, fix or review chat, or the
+// companion's review chat): the limit and when it lifts, told to Docket on its own (its detail stays) and cleared when
+// the limit lifts. `limit`: epoch s, as pausedUntil gives it (undefined: none holds it).
+async function pausedWait(d: PipelineDeps, runId: string, limit: number | undefined): Promise<void> {
+  const run = load(d, runId);
+  if (!run) return;
+  const stage = watched(run.snapshot);
+  if (!stage) return;
+  const key = limit === undefined ? '' : `${stage} usage ${limit * 1000}`;
+  if (run.facts.wait === key) return;
+  patch(d, runId, (f) => {
+    f.wait = key;
+  });
+  // a pause of another stage, already cleared by its move on, needs no report of its own
+  if (!key && !run.facts.wait.startsWith(`${stage} `)) return;
+  await d.report(runId, stage, { wait: limit === undefined ? null : { why: 'usage', until: limit * 1000, ahead: 0 } });
 }
 
 // A queued run's wait, told to Docket each time it changes.
@@ -694,10 +713,13 @@ async function startChat(
 }
 
 // How the chat's newest run ended: cut off by a T3 restart (cancelled or interrupted within RESTART_CUT_S of the
-// server's start), stopped by its owner (any other cancel), or finished its turn.
-export function endedBy(runs: ChatRuns): 'finished' | 'restart' | 'owner' {
+// server's start), stopped by its owner (any other cancel), or finished its turn. A cut after the running server's
+// start and under RESTART_CUT_S ago is unsure: a restart may be under way, with its new start not yet written.
+export function endedBy(runs: ChatRuns, now: number): 'finished' | 'restart' | 'owner' | 'unsure' {
   if (runs.last !== 'cancelled' && runs.last !== 'interrupted') return 'finished';
-  return runs.restarted > 0 && Math.abs(runs.ended - runs.restarted) <= RESTART_CUT_S ? 'restart' : 'owner';
+  if (runs.restarted <= 0) return 'owner';
+  if (Math.abs(runs.ended - runs.restarted) <= RESTART_CUT_S) return 'restart';
+  return runs.ended > runs.restarted && now - runs.ended < RESTART_CUT_S ? 'unsure' : 'owner';
 }
 
 // The owner stopped the chat in T3: the run waits, stuck, asking to be nudged or stopped (never overriding the stop).
@@ -768,7 +790,11 @@ async function awaitFile(
     const got = handed(d, step.runId, name);
     if (ok(got)) return got;
     const runs = await d.chats.runs(thread);
-    const how = endedBy(runs);
+    const how = endedBy(runs, d.ctx.now());
+    if (how === 'unsure') {
+      await pause(d.stopped, d.pollMs); // a restart may be under way: look again until T3's start moves past the cut
+      continue;
+    }
     if (how === 'owner') {
       await heldByOwner(d, step);
       return undefined;
@@ -1110,6 +1136,7 @@ async function handover(
     if (!row) return undefined;
     if (handoverOver(row.state)) return row;
     if (stageOfRun(d, runId) !== stage) return undefined;
+    await pausedWait(d, runId, await d.pausedUntil()); // the companion's review chat may be held by the limit too
     const late =
       row.state === 'open'
         ? d.ctx.now() - row.created >= d.pickupS && `the companion did not pick it up within ${minutes(d.pickupS)}`

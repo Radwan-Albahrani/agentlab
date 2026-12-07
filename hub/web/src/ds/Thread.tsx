@@ -44,6 +44,46 @@ const styles = stylex.create({
   ours: { borderInlineStartColor: colors.accent },
   private: { backgroundColor: colors.warnSoft },
   t3: { backgroundColor: colors.infoSoft },
+  // as Linear's comments: each its own card, its face and name on top, the words under across the width
+  cards: { paddingBlock: 0, backgroundColor: 'transparent', gap: space.md },
+  card: {
+    display: 'grid',
+    gridTemplateColumns: '28px minmax(0, 1fr)',
+    gridTemplateAreas: '"face head" "body body"',
+    columnGap: space.md,
+    rowGap: space.md,
+    paddingBlock: space.lg,
+    paddingInline: space.lg,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    backgroundColor: colors.panel,
+  },
+  cardFace: { gridArea: 'face', alignSelf: 'center', paddingTop: 0 },
+  cardHead: { gridArea: 'head', display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: space.sm, minWidth: 0 },
+  cardBody: { gridArea: 'body', display: 'grid', gap: space.md, minWidth: 0 },
+  cardTime: { color: colors.muted, fontSize: type.footnote, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+  foldRow: {
+    appearance: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: { default: 44, [media.desktop]: 32 },
+    paddingInline: space.lg,
+    borderWidth: 0,
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    borderRadius: radius.sm,
+    color: colors.muted,
+    fontFamily: font.sans,
+    fontSize: type.footnote,
+    fontWeight: 600,
+    textAlign: 'start',
+    cursor: 'pointer',
+    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
+    outlineWidth: 2,
+    outlineColor: colors.focus,
+  },
   gutter: { display: 'grid', justifyItems: 'center', alignContent: 'start', paddingTop: 2 },
   body: { display: 'grid', gap: space.xs, minWidth: 0, fontSize: type.subhead, lineHeight: 1.45 },
   time: { fontSize: type.footnote, color: colors.muted, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', paddingTop: 2 },
@@ -93,6 +133,7 @@ const styles = stylex.create({
   muted: { color: colors.muted },
   // a reply sits in under what it answers
   nested: { paddingInlineStart: { default: 40, [media.desktop]: 56 } },
+  nestedCard: { marginInlineStart: { default: space.xl, [media.desktop]: space.huge } },
   foot: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.xs, minWidth: 0 },
   reaction: {
     appearance: 'none',
@@ -119,9 +160,9 @@ const styles = stylex.create({
 });
 
 /** The whole conversation, newest at the end. */
-export function Thread({ label, children }: { label: string; children: ReactNode }) {
+export function Thread({ label, cards, children }: { label: string; cards?: boolean; children: ReactNode }) {
   return (
-    <section aria-label={label} {...stylex.props(styles.thread)}>
+    <section aria-label={label} {...stylex.props(styles.thread, cards && styles.cards)}>
       {children}
     </section>
   );
@@ -141,6 +182,7 @@ export function ThreadRow({
   tint,
   first = true,
   nested,
+  card,
   children,
 }: {
   gutter?: ReactNode;
@@ -152,8 +194,27 @@ export function ThreadRow({
   first?: boolean;
   /** A reply, in under what it answers. */
   nested?: boolean;
+  /** A comment: its own card, the time after the name. */
+  card?: boolean;
   children?: ReactNode;
 }) {
+  if (card)
+    return (
+      <article aria-label={label} {...stylex.props(styles.card, nested && styles.nestedCard)}>
+        <div {...stylex.props(styles.gutter, styles.cardFace)}>{gutter}</div>
+        <div {...stylex.props(styles.cardHead)}>
+          {head && <div {...stylex.props(styles.head)}>{head}</div>}
+          {timeLink ? (
+            <a href={timeLink} target="_blank" rel="noreferrer" {...stylex.props(styles.cardTime, styles.timeLink)}>
+              · {time}
+            </a>
+          ) : (
+            <span {...stylex.props(styles.cardTime)}>· {time}</span>
+          )}
+        </div>
+        <div {...stylex.props(styles.cardBody)}>{children}</div>
+      </article>
+    );
   return (
     <article
       aria-label={label}
@@ -172,6 +233,16 @@ export function ThreadRow({
         <span {...stylex.props(styles.time)}>{time}</span>
       )}
     </article>
+  );
+}
+
+/** A run of folded activity, between the first and the last of it: a tap shows it in place. */
+export function ThreadFold({ label, onOpen }: { label: string; onOpen: () => void }) {
+  return (
+    <button type="button" {...stylex.props(styles.foldRow)} onClick={onOpen}>
+      <Icon name="down" size={14} />
+      {label}
+    </button>
   );
 }
 

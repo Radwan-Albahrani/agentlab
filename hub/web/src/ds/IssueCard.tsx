@@ -341,7 +341,9 @@ export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn' | 'stage'> })
  * a run. */
 export function RunLine({ card }: { card: DocketCard }) {
   // a queued run that waits on something says what, in place of how long it has been queued
-  const waits = (now: number) => (card.stage === 'queued' && card.waitsOn !== 'stuck' ? waitLine(card, now) : '');
+  // (so does a running run whose chat a usage limit holds)
+  const held = card.stage === 'queued' ? card.waitsOn !== 'stuck' : isRunning(card);
+  const waits = (now: number) => (held ? waitLine(card, now) : '');
   const since = (now: number) => (isRunning(card) ? ago(sec(card.ran ?? card.updated), now) : '');
   const now = useNowFor((n) => waits(n) || since(n));
   if (!card.stage) return null;

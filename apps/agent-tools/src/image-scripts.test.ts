@@ -268,6 +268,13 @@ test('the policy hooks the agent tools to it', () => {
   expect(first?.hooks[0]?.command).toBe('/usr/local/bin/use-t3-threads');
 });
 
+test("the policy lets a worktree's chat reach the workspace its links point into, without asking", () => {
+  const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
+    permissions: { additionalDirectories: string[] };
+  };
+  expect(settings.permissions.additionalDirectories).toEqual(['/workspace', '/tmp']);
+});
+
 const gcc = Bun.which('gcc');
 
 // `android-emulator run` with a stand-in emulator (a small C program) in place of qemu.

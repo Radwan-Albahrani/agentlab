@@ -34,6 +34,7 @@ import {
 } from '../../lib/docket';
 import { isUploading, toggleTask } from '../../lib/editing';
 import { useFeedback } from '../../lib/feedback';
+import { foldRuns } from '../../lib/fold';
 import { ago, dayMonth, plural } from '../../lib/format';
 import { couldNot } from '../../lib/jobs';
 import { useWide } from '../../lib/useMedia';
@@ -85,6 +86,7 @@ import {
   Text,
   Thread,
   ThreadDim,
+  ThreadFold,
   ThreadFoot,
   ThreadGone,
   ThreadMark,
@@ -787,7 +789,7 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
   const tone = card.waitsOn === 'you' ? 'waits' : card.stage === 'failed' || card.waitsOn === 'stuck' ? 'failed' : 'now';
   const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
   // the run's line above already says what a queued run waits for, or that it hasn't started
-  const said = card.stage === 'queued' && (card.wait !== null || stuckInQueue);
+  const said = card.stage === 'queued' ? card.wait !== null || stuckInQueue : isRunning(card) && card.wait !== null;
   const notes = [
     said ? '' : runNote(card),
     haltLine(card),
@@ -1208,6 +1210,9 @@ function Activity({
   const now = useNow(60_000);
   const wide = useWide();
   const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
+  // comments are the focus: stretches of activity fold to their first and last until tapped open
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const shown = useMemo(() => foldRuns(entries, (e) => e.kind === 'log', unfolded), [entries, unfolded]);
   const [draft, setDraft] = useState('');
   const editor = useRef<EditorHandle>(null);
   // a phone's composer, pinned at the foot, opens up while it has the focus
@@ -1243,9 +1248,17 @@ function Activity({
       }
     >
       {entries.length > 0 && (
-        <Thread label="History and comments">
-          {entries.map((e) =>
-            e.kind === 'log' ? (
+        <Thread label="History and comments" cards>
+          {shown.map((e) =>
+            'fold' in e ? (
+              <ThreadFold
+                key={`fold-${e.key}`}
+                label={`Show ${plural(e.hidden.length, 'activity item')}`}
+                onOpen={() => {
+                  setUnfolded((was) => new Set(was).add(e.key));
+                }}
+              />
+            ) : e.kind === 'log' ? (
               <ThreadRow key={e.key} gutter={<ThreadMark icon={e.icon} />} time={ago(sec(e.at), now)} label={e.text}>
                 <ThreadDim>{e.text}</ThreadDim>
               </ThreadRow>
@@ -1571,8 +1584,8 @@ function OneComment({
   ];
   return (
     <ThreadRow
+      card
       nested={nested}
-      first={!nested}
       gutter={face(d, c)}
       head={
         <>
@@ -1618,7 +1631,7 @@ function OneComment({
           }
         />
       ) : (
-        <Markdown text={c.body} board={d.board.id} />
+        <Markdown text={c.body} board={d.board.id} compact />
       )}
       {!c.deleted && !editing && (
         <ThreadFoot>

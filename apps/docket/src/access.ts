@@ -4,7 +4,7 @@
 import { actorKey, roleAtLeast, type Actor, type BoardRole } from '@agentlab/docket';
 import { and, eq } from 'drizzle-orm';
 import { DocketError, type Ctx } from './ctx.ts';
-import { boards, grants, members, type issues } from './db/schema.ts';
+import { boards, grants, issues, members } from './db/schema.ts';
 
 export type BoardRow = typeof boards.$inferSelect;
 export type IssueRow = typeof issues.$inferSelect;
@@ -90,6 +90,20 @@ export function agentLevel(ctx: Ctx, board: BoardRow, agent: string): Level | un
 
 export function assignedTo(issue: IssueRow, agent: string): boolean {
   return issue.assignee?.kind === 'agent' && issue.assignee.agent === agent;
+}
+
+// What an agent may do on a board as a whole when it adds issues: its grant, or an issue assigned to it there worked as
+// far as its owner's role goes (so an owner who left, or only reads, gives it nothing more).
+export function agentWorkLevel(ctx: Ctx, board: BoardRow, agent: string): Level | undefined {
+  const granted = agentLevel(ctx, board, agent);
+  if (granted === 'work' || board.archived) return granted;
+  const open = ctx.db
+    .select()
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
+    .all();
+  if (!open.some((i) => assignedTo(i, agent))) return granted;
+  return cap(roleOn(ctx, board, ownerOf(ctx, agent) ?? '')) ?? granted;
 }
 
 // What `who` may do with one issue (undefined: they may not know it exists).
