@@ -30,8 +30,13 @@
 - ⚡ **Code mode, if you want it.** Your agent can script its connectors in one go; anything that needs your OK still
   asks first.
 - 🌍 **Public URLs when you need them.** Turn on `[public]` in `cluster.toml` once; then any agent runs
-  `agentlab expose 3000 demo` and gets `https://demo-<agent>.example.com` for a webhook or a demo. Only the ports
-  agents expose are public; the Cloudflare token stays on the host.
+  `agentlab expose 3000 demo` and gets `https://demo-<agent>.example-pub.com` for a webhook or a demo. Only the ports
+  agents expose are public; the Cloudflare token stays on the host. Give public URLs a zone of their own
+  (`example-pub.com`, not `example.com`, when the cluster lives under `example.com`), as GitHub keeps
+  githubusercontent.com apart from github.com: apps on the same zone as the hub could read and set its cookies, so
+  agentctl refuses a hostname pattern that shares one. The flat pattern needs one wildcard certificate; the nested
+  one (`{name}.{agent}.pub.example-pub.com`) needs one per agent, and every agent id then shows in the public
+  Certificate Transparency logs, so prefer the flat one.
 - 🔄 **Keeps itself up to date.** T3, Claude and Codex update inside each agent; agentlab updates itself nightly,
   never mid-task. Disks move to btrfs on their own, with progress on the hub.
 

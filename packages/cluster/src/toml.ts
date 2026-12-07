@@ -1,7 +1,7 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
-import { patternProblems, zoneFor } from './public.ts';
+import { patternProblems, scopeProblems, zoneFor } from './public.ts';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
@@ -898,6 +898,18 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     }
   } else if (hub['bark_hostname']) {
     problems.push('[hub] bark_hostname is a private name: it needs bark_port and network = "private"');
+  }
+
+  if (pub['enabled'] === true && pubPattern && !patternProblems(pubPattern, pubZone).length) {
+    const own = [...hosts, ...pairHosts, barkHost, str(c['hub_domain'])];
+    problems.push(
+      ...scopeProblems(
+        pubPattern,
+        pubZone,
+        agents.map((x) => x.id),
+        [...new Set(own.filter(Boolean))],
+      ),
+    );
   }
 
   let companions: Companion[] = [];
