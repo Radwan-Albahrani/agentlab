@@ -149,6 +149,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     pollMs: 5000,
     sendWaitsMs: pipeline.SEND_WAITS_MS,
     holdRetryMs: pipeline.HOLD_RETRY_MS,
+    heldLookMs: pipeline.HELD_LOOK_MS,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
     stallS: STALL_S,

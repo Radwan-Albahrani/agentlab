@@ -100,6 +100,40 @@ describe("a chat's runs as T3's database shows them", () => {
     expect(chatRuns(ctx, 'none').restarted).toBe(Date.parse(at) / 1000 + 7);
   });
 
+  test('the run that ended last is its last, not the one asked last: a queued message cancelled early changes nothing', () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'lead', updated: '2026-12-03T17:57:26.000Z', deleted: null, createdBy: 'user' },
+    ]);
+    const secs = (iso: string) => Date.parse(iso) / 1000;
+    const r14 = {
+      id: 'r14',
+      thread: 'lead',
+      status: 'cancelled',
+      requested: '2026-12-03T17:41:19.000Z',
+      completed: '2026-12-03T17:55:06.000Z',
+    };
+    const r15 = {
+      id: 'r15',
+      thread: 'lead',
+      status: 'cancelled',
+      requested: '2026-12-03T17:42:11.000Z',
+      completed: '2026-12-03T17:42:13.000Z',
+    };
+    const r16 = {
+      id: 'r16',
+      thread: 'lead',
+      status: 'completed',
+      requested: '2026-12-03T17:55:35.000Z',
+      completed: '2026-12-03T17:57:26.000Z',
+    };
+    writeRuns(ctx.paths.t3Db, [r14, r15]);
+    expect(chatRuns(ctx, 'lead')).toMatchObject({ last: 'cancelled', ended: secs(r14.completed) });
+    writeRuns(ctx.paths.t3Db, [r14, r15, r16]);
+    expect(chatRuns(ctx, 'lead')).toMatchObject({ last: 'completed', ended: secs(r16.completed) });
+  });
+
   test("its last activity: its own or a worker's change, run or message, whichever is newest", () => {
     const ctx = testCtx();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });

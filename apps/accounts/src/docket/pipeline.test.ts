@@ -40,6 +40,7 @@ class World implements Chats {
   stopped: string[] = [];
   live = new Set<string>(); // the chats that run
   restartedAt: number | undefined; // when T3 last started (epoch s; undefined: long ago)
+  endedAt: Record<string, number> = {}; // when a chat's last turn ended on its own (epoch s)
   cutBy: Record<string, 'restart' | 'owner'> = {}; // the chats whose last turn was cancelled, and by whom
   ghCalls: string[][] = [];
   reports: { runId: string; stage: string; report: pipeline.Report }[] = [];
@@ -118,6 +119,7 @@ class World implements Chats {
       pollMs: 2,
       sendWaitsMs: [1, 1, 1],
       holdRetryMs: 20,
+      heldLookMs: 20,
       pickupS: 3600,
       companionWaitS: 3600,
       stallS: STALL_S,
@@ -162,7 +164,7 @@ class World implements Chats {
     return Promise.resolve({
       going,
       last,
-      ended: cut ? restarted - 7 : 0,
+      ended: cut ? restarted - 7 : (this.endedAt[thread] ?? 0),
       restarted: cut === 'restart' ? restarted : -2600,
     });
   }
@@ -207,6 +209,7 @@ class World implements Chats {
     }
     delete this.cutBy[thread];
     this.live.delete(thread);
+    this.endedAt[thread] = this.ctx.now() + 1;
   }
 
   // The next queued step, run as the worker runs it (its checkpoints kept in its data).
@@ -527,6 +530,52 @@ describe('the card pipeline', () => {
     w.end('t1', 'card.json', PLAN);
     await again;
     expect(w.stage()).toBe('working');
+    expect(w.sent).toEqual([]);
+  });
+
+  async function heldWorld() {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const first = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.cut('t1', 'owner');
+    await first;
+    return w;
+  }
+
+  test('a held chat that ran a turn and finished between two looks is followed, and told to hand over', async () => {
+    const w = await heldWorld();
+    w.end('t1'); // the owner wrote in the chat, its turn ran and ended, no file
+    const again = w.next();
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    expect(w.sent[0]?.[1]).toContain('Docket is waiting for');
+    expect(w.facts()?.note).toBe('');
+    w.end('t1', 'card.json', PLAN);
+    await again;
+    expect(w.stage()).toBe('working');
+  });
+
+  test('a held chat whose file is already handed over is taken at the next look', async () => {
+    const w = await heldWorld();
+    w.end('t1', 'card.json', PLAN);
+    await w.next();
+    expect(w.sent).toEqual([]);
+    expect(w.stage()).toBe('working');
+    expect(w.facts()?.note).toBe('');
+  });
+
+  test('a held chat that is still stopped stays held and looks again', async () => {
+    const w = await heldWorld();
+    await w.next();
+    expect(w.stage()).toBe('planning');
+    expect(w.facts()?.note).toBe('the owner stopped the chat');
+    expect(w.queue.map((q) => q.data.held)).toEqual([true]);
     expect(w.sent).toEqual([]);
   });
 
