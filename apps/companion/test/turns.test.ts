@@ -179,11 +179,33 @@ test.each([
 test('a child cut off by a restart holds the turn until T3 resumes it', async () => {
   // the lead ended its turn waiting on QA; a restart interrupted QA's run: nothing is over yet
   t3Quiet();
-  snap('completed', 'Waiting on the QA child thread.', { interrupted_at: stamp() });
+  const before = new Date(Date.now() - 5000).toISOString();
+  snap('completed', 'Waiting on the QA child thread.', { last_done: before, interrupted_at: stamp() });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(bot.text()).not.toContain('Waiting on the QA');
+});
+
+test('a helper cut well before the lead ran and ended again does not hold the turn', async () => {
+  // a usage limit cut a helper, the lead started it again and finished 132 s later: nothing is left for T3 to resume
+  t3Quiet();
+  const cut = new Date(Date.now() - 132_000).toISOString();
+  snap('completed', 'The review is published.', { last_done: stamp(), interrupted_at: cut });
+  const t = aTask();
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(false);
+  expect(machine.outcome(t)).toBe('answered');
+});
+
+test('a helper cut just before the lead ended still holds the turn for T3 to resume it', async () => {
+  // a restart cut QA and the lead's carried-on turn ended at once, before T3 got to QA
+  t3Quiet();
+  const cut = new Date(Date.now() - 30_000).toISOString();
+  snap('completed', 'Waiting on the QA child thread.', { last_done: stamp(), interrupted_at: cut });
+  const t = aTask();
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(true);
 });
 
 test('a cut off run that T3 never resumes ends the turn after the grace', async () => {

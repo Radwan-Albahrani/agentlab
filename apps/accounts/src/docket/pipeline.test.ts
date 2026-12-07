@@ -1395,6 +1395,26 @@ describe('with a companion', () => {
     expect(w.stage()).toBe('merge_ok');
   });
 
+  test('the time a usage limit holds the companion does not count toward the answer cap', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.companionWaitS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    w.paused = w.ctx.now() + 3600;
+    await Bun.sleep(200); // four times the cap, all of it paused
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([{ state: 'taken' }]);
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve', summary: 'good' }).run();
+    await step;
+    expect(w.started).toHaveLength(1); // no review chat of its own
+    expect(w.stage()).toBe('merge_ok');
+  });
+
   test('a review the owner stopped is withdrawn: the run is held asking Nudge or Stop, and a Nudge hands it over again', async () => {
     const w = world();
     w.bot = true;
