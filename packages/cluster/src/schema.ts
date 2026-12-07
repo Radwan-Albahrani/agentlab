@@ -100,6 +100,7 @@ export const ClusterJson = z.object({
   defaults: z.object({ memory: z.string(), cpus: z.number() }),
   storage: z.object({
     mode: z.enum(['shared', 'per-person']),
+    budget: z.string().default('100G'), // everything agentlab writes, together (@agentlab/storage)
     pool_size: z.string(),
     pool_image: z.string(),
     person_size: z.string(),

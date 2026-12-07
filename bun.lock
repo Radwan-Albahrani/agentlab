@@ -298,6 +298,13 @@
         "@agentlab/cluster": "workspace:*",
       },
     },
+    "packages/storage": {
+      "name": "@agentlab/storage",
+      "dependencies": {
+        "@agentlab/cluster": "workspace:*",
+        "zod": "4.6.7",
+      },
+    },
     "packages/t3": {
       "name": "@agentlab/t3",
       "dependencies": {
@@ -361,6 +368,8 @@
     "@agentlab/review": ["@agentlab/review@workspace:packages/review"],
 
     "@agentlab/scope": ["@agentlab/scope@workspace:packages/scope"],
+
+    "@agentlab/storage": ["@agentlab/storage@workspace:packages/storage"],
 
     "@agentlab/t3": ["@agentlab/t3@workspace:packages/t3"],
 

@@ -1,5 +1,6 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
+import { dirname } from 'node:path';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
@@ -88,6 +89,7 @@ export interface HostAgentJson {
   owner: string;
   upstream: string;
   publish: { t3: number };
+  folder: string; // its folder on the host (HOME's parent), whose bytes count toward the storage budget
   host: true;
 }
 
@@ -211,6 +213,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   defaults: { memory: '12g', cpus: 4 },
   storage: {
     mode: 'shared',
+    budget: 'auto',
     pool_size: '',
     pool_image: '',
     person_size: '80G',
@@ -510,6 +513,10 @@ function storage(raw: Table, problems: string[]): Table {
     s['filesystem'] = 'btrfs';
   }
   if (s['pool_size']) s['pool_size'] = size(s['pool_size'], '[storage] pool_size', problems);
+  // the one disk budget everything agentlab writes counts toward; "auto": a fixed shared pool's size, else 100G
+  const budget = str(s['budget']).toLowerCase();
+  if (budget === 'auto' || !budget) s['budget'] = s['mode'] === 'shared' && s['pool_size'] ? s['pool_size'] : '100g';
+  else s['budget'] = size(s['budget'], '[storage] budget', problems);
   s['person_size'] =
     str(s['person_size']).toLowerCase() === 'auto' ? 'auto' : size(s['person_size'], '[storage] person_size', problems);
   s['host_reserve'] = reserve(s['host_reserve'], '[storage] host_reserve', problems);
@@ -990,6 +997,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     defaults: { memory: defaultMemory, cpus: defaultCpus },
     storage: {
       mode: st['mode'] as ClusterJson['storage']['mode'],
+      budget: str(st['budget']),
       pool_size: str(st['pool_size']),
       pool_image: str(st['pool_image']) || `${data}/disks/pool.img`,
       person_size: str(st['person_size']),
@@ -1205,6 +1213,7 @@ export function publicCluster(cfg: ClusterConfig): ClusterJson & { host_agent?: 
       owner: cfg.auth.admins[0] ?? '',
       upstream: `http://${HOST_AGENT_ADDRESS}`,
       publish: { t3: ha.port },
+      folder: dirname(ha.home),
       host: true,
     };
     out['host_agent'] = listed;

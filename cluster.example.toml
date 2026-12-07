@@ -53,6 +53,7 @@ memory = "12g" # or "auto": all of [limits] total_memory (limits cap, they don't
 cpus = 4
 
 [storage]
+budget = "100G" # everything agentlab writes, together: never grows past it ("auto": pool_size, else 100G)
 mode = "shared" # "shared": one pool for all agents; "per-person": a capped disk per owner
 pool_size = "" # shared: "" = plain directory, or e.g. "100G" for a fixed-size pool image
 pool_image = "" # shared with pool_size: the image file ("" = <data>/disks/pool.img)

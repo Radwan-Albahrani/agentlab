@@ -74,6 +74,7 @@ describe('Config', () => {
       owner: 'boss@example.com',
       upstream: 'http://10.207.0.1',
       publish: { t3: 7181 },
+      folder: '/srv/agentlab/hostagent',
       host: true,
     });
     expect(config.HOST_AGENT_ADDRESS).toBe(config.gateway(render.EDGE_SUBNET));
