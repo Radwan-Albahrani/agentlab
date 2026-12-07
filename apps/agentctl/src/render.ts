@@ -13,7 +13,7 @@ import {
 } from '@agentlab/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/contracts/accounts';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   agentIp,
@@ -938,11 +938,13 @@ export function allFiles(cfg: Cluster, routes: PublicRoute[] = publicRoutes(cfg)
   const out = new Map<string, string>([
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
-    // the host's watcher writes these two the same way as agents add routes (apps/host watch/expose.ts)
-    [PUBLIC_EDGE_FILE, publicEdgeText(cfg, routes)],
-    [PUBLIC_VIEW, `${JSON.stringify(publicView(cfg, routes), null, 2)}\n`],
     ['firewall/agentlab.nft', firewall(cfg)],
   ]);
+  if (cfg.public.enabled) {
+    // the host's watcher writes these two the same way as agents add routes (apps/host watch/expose.ts)
+    out.set(PUBLIC_EDGE_FILE, publicEdgeText(cfg, routes));
+    out.set(PUBLIC_VIEW, `${JSON.stringify(publicView(cfg, routes), null, 2)}\n`);
+  }
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(
       `compose/${stack}/docker-compose.yml`,
@@ -961,6 +963,17 @@ export async function writeRendered(cfg: Cluster, plan: Plan): Promise<string[]>
     if (!differs(path, text)) continue;
     changed.push(rel);
     await plan.do(`write rendered/${rel}`, null, () => writeIfChanged(path, text));
+  }
+  if (!cfg.public.enabled) {
+    // [public] off: copies from when it was on go (the edge then serves no public route, the hub lists none)
+    for (const rel of [PUBLIC_EDGE_FILE, PUBLIC_VIEW]) {
+      const path = join(cfg.data, 'rendered', rel);
+      if (!existsSync(path)) continue;
+      changed.push(rel);
+      await plan.do(`remove rendered/${rel} ([public] is off)`, null, () => {
+        rmSync(path, { force: true });
+      });
+    }
   }
   return changed;
 }

@@ -31,7 +31,11 @@
   asks first.
 - 🌍 **Public URLs when you need them.** Turn on `[public]` in `cluster.toml` once; then any agent runs
   `agentlab expose 3000 demo` and gets `https://demo-<agent>.example.com` for a webhook or a demo. Only the ports
-  agents expose are public; the Cloudflare token stays on the host.
+  agents expose are public; the Cloudflare token stays on the host. Turn `[public]` off and the next `agentctl apply`
+  removes its tunnel and wildcard DNS records again (only the ones agentlab made).
+  **Moving from DockFlare:** remove each agent's DockFlare stack and its exact DNS records (say `t3-sara.example.com`
+  as a CNAME to another tunnel: an exact record beats the wildcard, and `agentctl apply` warns and names them), then
+  run `agentlab expose` inside the agent.
 - 🔄 **Keeps itself up to date.** T3, Claude and Codex update inside each agent; agentlab updates itself nightly,
   never mid-task. Disks move to btrfs on their own, with progress on the hub.
 
