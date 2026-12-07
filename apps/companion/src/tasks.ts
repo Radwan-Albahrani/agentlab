@@ -6,6 +6,7 @@ import { policy } from '@agentlab/companion-store';
 import { handle, defineJob } from '@agentlab/queue';
 import { epoch, stamp } from '@agentlab/t3db';
 import * as limits from '@agentlab/t3db/limits';
+import { RESTART_CUT_S } from '@agentlab/t3db/turns';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
@@ -1343,12 +1344,24 @@ async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boole
   } else {
     delete task.down_since;
   }
-  if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE) return true; // T3 carries on soon
+  if (task.owner_stop) return false; // its owner's stop, not a restart's cut
+  if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE && restartCut(epoch(s.last_done), at)) {
+    return true; // T3 carries on soon
+  }
   const cut = s.interrupted_at;
-  if (!cut) return false;
+  if (!cut || !restartCut(epoch(cut), at)) return false;
   // the lead ended well after the cut: T3 had its time to resume what was cut, and did not
   if (s.last_done && epoch(s.last_done) - epoch(cut) >= CANCEL_GRACE) return false;
   return at - epoch(cut) < RESUME_GRACE;
+}
+
+// Whether an interrupt or cancel at `cut` may be a T3 restart's (epoch s): it falls within RESTART_CUT_S of the
+// server's start, or came after the start and under RESTART_CUT_S ago (a restart not yet written is unsure). Any other
+// is its owner's stop, as the Accounts service reads it (t3db endedBy).
+function restartCut(cut: number, at: number): boolean {
+  const start = t3.serverStarted();
+  if (!start) return false;
+  return Math.abs(cut - start) <= RESTART_CUT_S || (cut > start && at - cut < RESTART_CUT_S);
 }
 
 const NO_ACTION = /^\s*`?NO_ACTION:?\s*([\s\S]*?)`?\s*$/; // an errand that needs nothing from the companion
@@ -1431,8 +1444,14 @@ export async function stopByOwner(task: Task): Promise<string> {
   if (!machine.running(task)) return '';
   const s = t3.snapshot(task.thread, task.seen);
   const helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
+  task.owner_stop = Date.now() / 1000;
+  save();
   const res = await t3.stop(task.thread);
-  if (!res.ok) return `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+  if (!res.ok) {
+    delete task.owner_stop; // nothing was interrupted
+    save();
+    return `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+  }
   for (const id of helpers) await t3.stop(id);
   if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
   if (!machine.running(task)) return ''; // its own pass ended it meanwhile

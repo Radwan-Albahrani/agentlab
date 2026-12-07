@@ -147,6 +147,19 @@ describe.skipIf(!conn)('the hub queue', () => {
     expect(await stateOf(await queues.asks.getJob(other.id ?? ''))).toBe('gone');
   });
 
+  test('a stop the companion cannot take is retried every few seconds until it can, and the tap hears it did not go', async () => {
+    const queues = hubQueues();
+    refuse = true;
+    expect(await queues.stop('scout', 'busy')).toBe(false);
+    refuse = false;
+    await until(
+      () => Promise.resolve(given.length),
+      (n) => n > 0,
+    );
+    expect(given.map(([c, , a]) => [c, a])).toEqual([['scout', { type: 'stop', task: 'busy' }]]);
+    expect(await queues.stop('scout', 'busy2')).toBe(true); // taken at once: the tap hears so
+  }, 30_000);
+
   test('a push to a device the service calls gone fails at once, without retries, and forgets the device', async () => {
     const queues = hubQueues();
     const ecdh = createECDH('prime256v1');

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { epoch, stamp } from '@agentlab/t3db';
+import { RESTART_CUT_S } from '@agentlab/t3db/turns';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import { AGENT_DOWN_LIMIT, RESUME_GRACE } from '../src/config.ts';
 import * as errands from '../src/errands.ts';
@@ -33,6 +34,11 @@ const ERRAND_CASE: Task['case'] = {
 
 function snap(status: string | null, answer: string | null = null, extra: Partial<t3.Snapshot> = {}): void {
   spyOn(t3, 'snapshot').mockImplementation(snapshot(status, answer, extra));
+}
+
+// The T3 server started `s` seconds ago.
+function restartedAgo(s: number): void {
+  spyOn(t3, 'serverStarted').mockReturnValue(Date.now() / 1000 - s);
 }
 
 function kinds(t: Task, ...fields: string[]): unknown[][] {
@@ -180,6 +186,7 @@ test('a child cut off by a restart holds the turn until T3 resumes it', async ()
   // the lead ended its turn waiting on QA; a restart interrupted QA's run: nothing is over yet
   t3Quiet();
   const before = new Date(Date.now() - 5000).toISOString();
+  restartedAgo(10);
   snap('completed', 'Waiting on the QA child thread.', { last_done: before, interrupted_at: stamp() });
   const t = aTask();
   await tasks.tick(t);
@@ -202,6 +209,7 @@ test('a helper cut just before the lead ended still holds the turn for T3 to res
   // a restart cut QA and the lead's carried-on turn ended at once, before T3 got to QA
   t3Quiet();
   const cut = new Date(Date.now() - 30_000).toISOString();
+  restartedAgo(31);
   snap('completed', 'Waiting on the QA child thread.', { last_done: stamp(), interrupted_at: cut });
   const t = aTask();
   await tasks.tick(t);
@@ -478,6 +486,7 @@ test('a task too big for the standard model moves once to the default model in t
 test('a run a T3 restart cancelled holds the turn until T3 carries on', async () => {
   t3Quiet();
   const t = aTask();
+  restartedAgo(5);
   snap('cancelled');
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
@@ -497,16 +506,52 @@ test('a cancelled run nothing carries on ends the turn as stopped', async () => 
   expect(bot.text()).toContain('Stopped');
 });
 
-test('a run its owner interrupted in T3 is stopped once the restart window is over, never before', async () => {
+const ago = (s: number) => stamp(Date.now() / 1000 - s);
+
+test('a run interrupted with no restart around is its owner stopping it in T3: stopped, no grace', async () => {
   t3Quiet();
   const t = aTask();
-  const ago = (s: number) => stamp(Date.now() / 1000 - s);
-  snap('interrupted', null, { last_done: ago(1), interrupted_at: ago(1) });
+  restartedAgo(3600);
+  snap('interrupted', null, { last_done: ago(RESTART_CUT_S + 5), interrupted_at: ago(RESTART_CUT_S + 5) });
   await tasks.tick(t);
-  expect(machine.running(t)).toBe(true); // T3 may still resume it
+  expect(machine.outcome(t)).toBe('stopped');
+});
+
+test('an interrupt after the server started and under the window ago is unsure: the turn looks again', async () => {
+  t3Quiet();
+  const t = aTask();
+  restartedAgo(3600);
+  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5) });
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(true);
+});
+
+test('a run interrupted right after a T3 restart is held for T3 to resume it, then stopped once the grace is over', async () => {
+  t3Quiet();
+  const t = aTask();
+  restartedAgo(30);
+  snap('interrupted', null, { last_done: ago(20), interrupted_at: ago(20) });
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(true);
+  restartedAgo(RESUME_GRACE + 100);
   snap('interrupted', null, { last_done: ago(RESUME_GRACE + 1), interrupted_at: ago(RESUME_GRACE + 1) });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped');
+});
+
+test("the owner's stop through the companion is never read as a restart's cut, even right after a restart", async () => {
+  t3Quiet();
+  const t = aTask();
+  restartedAgo(30);
+  snap('', null, { running: true });
+  const stop = spyOn(t3, 'stop').mockResolvedValue({ ok: true });
+  spyOn(t3, 'settles').mockResolvedValue(false); // T3 slow to show it settled: not told stopped yet
+  expect(await tasks.stopByOwner(t)).toContain('still shows it running');
+  expect(stop).toHaveBeenCalled();
+  expect(t.owner_stop).toBeGreaterThan(0);
+  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5) });
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('stopped'); // its own pass ends it at once
 });
 
 test("the owner's stop from the hub stops the chat and its helpers, and the turn is stopped once T3 settles them", async () => {
