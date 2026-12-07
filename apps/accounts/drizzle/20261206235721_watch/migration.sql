@@ -3,6 +3,19 @@ CREATE TABLE `watch_approvals` (
 	`at` real NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE `watch_checks` (
+	`id` text PRIMARY KEY,
+	`watch_id` text NOT NULL,
+	`thread` text NOT NULL,
+	`model` text DEFAULT '' NOT NULL,
+	`run_id` text DEFAULT '' NOT NULL,
+	`from` real NOT NULL,
+	`at` real NOT NULL,
+	`state` text NOT NULL,
+	`why` text DEFAULT '' NOT NULL,
+	`output` text
+);
+--> statement-breakpoint
 CREATE TABLE `watch_claims` (
 	`id` text PRIMARY KEY,
 	`watch_id` text NOT NULL,
@@ -14,33 +27,18 @@ CREATE TABLE `watch_claims` (
 CREATE TABLE `watch_hits` (
 	`id` text PRIMARY KEY,
 	`watch_id` text NOT NULL,
-	`monitor_id` text NOT NULL,
 	`claim` text DEFAULT '' NOT NULL,
 	`is_new` integer DEFAULT false NOT NULL,
-	`group` text NOT NULL,
 	`title` text NOT NULL,
-	`value` real NOT NULL,
-	`usual` real NOT NULL,
-	`minutes` real NOT NULL,
-	`total` real NOT NULL,
+	`why` text DEFAULT '' NOT NULL,
 	`severe` integer DEFAULT false NOT NULL,
-	`link` text DEFAULT '' NOT NULL,
 	`evidence` text DEFAULT '[]' NOT NULL,
 	`first` real NOT NULL,
 	`last` real NOT NULL,
 	`woken` integer DEFAULT false NOT NULL,
+	`models` text DEFAULT '{"triage":"","fix":""}' NOT NULL,
 	`fix_state` text,
 	`fix_context` text
-);
---> statement-breakpoint
-CREATE TABLE `watch_monitors` (
-	`id` text PRIMARY KEY,
-	`watch_id` text NOT NULL,
-	`spec` text NOT NULL,
-	`state` text NOT NULL,
-	`context` text NOT NULL,
-	`baseline` text,
-	`last_tick` real DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `watch_notices` (
@@ -54,17 +52,14 @@ CREATE TABLE `watch_notices` (
 	`taken` real
 );
 --> statement-breakpoint
-CREATE TABLE `watch_points` (
-	`id` text PRIMARY KEY,
-	`watch_id` text NOT NULL,
-	`monitor_id` text NOT NULL,
-	`from` real NOT NULL,
-	`to` real NOT NULL,
-	`value` real NOT NULL,
-	`usual` real NOT NULL,
-	`samples` real DEFAULT 0 NOT NULL,
-	`verdict` text NOT NULL,
-	`why` text DEFAULT '' NOT NULL
+CREATE TABLE `watch_reads` (
+	`key` text PRIMARY KEY,
+	`repo` text NOT NULL,
+	`server` text NOT NULL,
+	`approval` text NOT NULL,
+	`plan` text NOT NULL,
+	`by` text NOT NULL,
+	`at` real NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `watch_repos` (
@@ -88,7 +83,7 @@ CREATE TABLE `watch_tools` (
 	`tool` text NOT NULL,
 	`args` text NOT NULL,
 	`approval` text NOT NULL,
-	`calls` text NOT NULL,
+	`plan` text NOT NULL,
 	`by` text NOT NULL,
 	`at` real NOT NULL
 );
@@ -105,7 +100,9 @@ CREATE TABLE `watches` (
 	`state` text NOT NULL,
 	`context` text NOT NULL,
 	`thread` text DEFAULT '' NOT NULL,
+	`models` text DEFAULT '{"explore":"","look":""}' NOT NULL,
 	`config` text,
+	`plan` text DEFAULT '{"reads":[],"watchFor":[]}' NOT NULL,
 	`asks` text DEFAULT '[]' NOT NULL,
 	`answer` text DEFAULT '' NOT NULL,
 	`no_signal` text DEFAULT '[]' NOT NULL,

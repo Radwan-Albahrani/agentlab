@@ -86,7 +86,7 @@ export function moveSignin(snapshot: SigninSnapshot, event: SigninEvent): Signin
   return transition(signinMachine, snapshot, event)[0];
 }
 
-// Whether monitors may call the connector.
+// Whether a check can read the connector.
 export function signinUsable(state: SigninState): boolean {
   return state === 'ok' || state === 'refreshing';
 }

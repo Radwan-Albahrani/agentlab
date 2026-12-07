@@ -207,7 +207,7 @@ export async function deploys(
       if (trust === 'missing') throw new SignalRefused(`${server} has no tool ${name}`);
       if (trust === 'refused') throw new SignalRefused(`${server} marks ${name} as one that changes things`);
       if (trust === 'asks') throw new SignalRefused(`${server}/${name} is not approved`);
-      const doc = parsed(await mcp.call(signal.server, signal.tool, signal.args), 'json');
+      const doc = parsed(await mcp.call(signal.server, signal.tool, signal.args));
       const rows = at(doc, signal.rows);
       return list(rows)
         .map((r) => ({ sha: s(at(r, signal.sha)), at: epoch(at(r, signal.at)), label: `${signal.server} deploy` }))

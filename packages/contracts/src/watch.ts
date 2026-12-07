@@ -1,8 +1,8 @@
 // PR watch: the owner tags their companion (or T3, or the hub) to follow one pull request all the way to production
-// and validate it there: did it do what it said (its claims, each checked against the usual before release), and did
-// it break anything (new errors on what it touched). The agent maps the PR's claims and log footprint once, then
-// watches with model-free monitors and wakes its model only when a claim fails or isn't confirmed, or something new
-// rises. The agent's Accounts app owns every watch; companions start them (bridge, their own key) and carry the notices
+// and validate it there: did it do what it said (its claims), and did it break anything (new problems on what it
+// touched). The agent maps the PR's claims and how production shows them once, then checks them on a schedule in a
+// read-only chat on its cheapest model, and wakes its own model only when a claim isn't working or something new
+// broke. The agent's Accounts app owns every watch; companions start them (bridge, their own key) and carry the notices
 // of watches started from a chat; the hub shows them all (owner routes, the Accounts key). States are the machines'
 // (apps/accounts/src/watch/*-machine.ts): the hub and the notices read them, never infer them.
 import { z } from 'zod';
@@ -24,16 +24,13 @@ export const WATCH_STATES = [
 ] as const;
 export type WatchState = (typeof WATCH_STATES)[number];
 
-// confirm: the watch asks the owner before code calls a tool not marked read-only (it could change data); the owner's
-// own call started the watch, so a plan of read-only tools and GitHub reads runs without one
+// confirm: the watch asks the owner before its checks read a connector they didn't allow for this repository before,
+// or before code calls a release tool not marked read-only (it could change data)
 export const NEEDS = ['signin', 'connect', 'confirm', 'no_signal', 'error'] as const;
 export type NeedKind = (typeof NEEDS)[number];
 
-export const MONITOR_STATES = ['proposed', 'validating', 'armed', 'quiet', 'firing', 'disabled'] as const;
-export type MonitorState = (typeof MONITOR_STATES)[number];
-
-// What the PR says it does, checked in production: faster (a measure drops), a feature (its path is used and works), a
-// fix (its error goes away).
+// What the PR says it does, checked in production: faster, a feature (its path is used and works), a fix (its error
+// goes away).
 export const CLAIM_KINDS = ['performance', 'feature', 'fix'] as const;
 export type ClaimKind = (typeof CLAIM_KINDS)[number];
 export const CLAIM_STATES = [
@@ -45,6 +42,14 @@ export const CLAIM_STATES = [
   'not_observable',
 ] as const;
 export type ClaimState = (typeof CLAIM_STATES)[number];
+
+// One check's judgment of a claim: production shows it working, not working, or can't tell.
+export const CHECK_VERDICTS = ['working', 'not_working', 'unclear'] as const;
+export type CheckVerdict = (typeof CHECK_VERDICTS)[number];
+
+// A link a check gave for what it saw (an issue, a query): https only.
+export const Evidence = z.object({ label: z.string().max(120), url: z.string().max(2000) });
+export type Evidence = z.infer<typeof Evidence>;
 
 // The answer at the end: every claim confirmed and nothing new broke; some claims not seen or not confirmed; a claim
 // failed or something broke.
@@ -100,7 +105,7 @@ export const NoticeButton = z.object({
 });
 export type NoticeButton = z.infer<typeof NoticeButton>;
 
-// Short text with links only: the error's title, counts against the usual and links; never log lines or payloads.
+// Short text with checked links only: a claim's or problem's words made plain; never log lines or payloads.
 export const Notice = z.object({
   id: z.string(),
   watch: z.string(),
@@ -147,8 +152,6 @@ export const ActInput = z.discriminatedUnion('action', [
     by: z.string().default(''),
   }),
   z.object({ id: z.string(), action: z.literal('retry'), by: z.string().default('') }),
-  z.object({ id: z.string(), action: z.literal('mute'), monitor: z.string(), by: z.string().default('') }),
-  z.object({ id: z.string(), action: z.literal('unmute'), monitor: z.string(), by: z.string().default('') }),
   z.object({
     id: z.string(),
     action: z.literal('merge'),
@@ -168,44 +171,16 @@ export const ActInput = z.discriminatedUnion('action', [
 ]);
 export type ActInput = z.infer<typeof ActInput>;
 
-export const Point = z.object({
-  to: z.number(),
-  value: z.number(),
-  usual: z.number(),
-  verdict: z.enum(['quiet', 'fired', 'missed']),
-});
-
-export const MonitorView = z.object({
-  id: z.string(),
-  title: z.string(),
-  why: z.string(),
-  server: z.string(),
-  tool: z.string(),
-  claim: z.string(), // the claim it measures, '' for a "did it break anything" monitor
-  state: z.enum(MONITOR_STATES),
-  note: z.string(), // why it is disabled, or why the last tick missed
-  maybeNotThisPr: z.boolean(),
-  op: z.enum(['count', 'sum', 'value']), // what its number is: events counted, a sum over them, or a value (a p95)
-  points: z.array(Point), // the last 48 ticks
-});
-export type MonitorView = z.infer<typeof MonitorView>;
-
-// A claim's numbers before and after release: a p95 in ms, uses or errors per hour; null where none was read.
-export const Measure = z.object({
-  before: z.number().nullable(),
-  after: z.number().nullable(),
-  unit: z.string(), // "ms", "/h", "uses"
-  samples: z.number(), // events behind `after`
-});
-
 export const ClaimView = z.object({
   id: z.string(),
   kind: z.enum(CLAIM_KINDS),
   text: z.string(), // the claim in words: "speeds up the board query"
+  how: z.string(), // how a check sees it in production: the connector, the query or dashboard
   state: z.enum(CLAIM_STATES),
-  measure: Measure.nullable(),
-  detail: z.string(), // why: "DrizzleQueryError on gift_cards.balance (12×)", "can't be checked from production logs"
-  link: z.string(), // the evidence
+  verdict: z.enum(CHECK_VERDICTS).or(z.literal('')), // the last check's judgment, '' before the first
+  checkedAt: z.number(), // epoch s of that check, 0 before the first
+  detail: z.string(), // why, in the check's words: "DrizzleQueryError on gift_cards.balance since 14:05"
+  evidence: z.array(Evidence),
   report: z.string(), // the model's look into a claim not confirmed: why, and a follow-up when there's a clear one
 });
 export type ClaimView = z.infer<typeof ClaimView>;
@@ -214,16 +189,13 @@ export const FixPr = z.object({ repo: Repo, number: z.number().int(), url: z.str
 
 export const HitView = z.object({
   id: z.string(),
-  monitor: z.string(),
   claim: z.string(), // the claim whose failure it is, '' for something new that broke
   isNew: z.boolean(), // never seen before release (a new error), not only more of it
   title: z.string(),
-  value: z.number(),
-  usual: z.number(),
-  minutes: z.number(),
-  total: z.number(),
+  why: z.string(), // what the check saw, in its words
   severe: z.boolean(),
-  link: z.string(),
+  evidence: z.array(Evidence),
+  models: z.object({ triage: z.string(), fix: z.string() }), // the model its triage and its fix ran on, '' not yet
   first: z.number(),
   last: z.number(),
   fix: z
@@ -263,18 +235,31 @@ export const WatchView = z.object({
   endsAt: z.number(),
   rollbackAt: z.number(),
   why: z.string(), // why it is done, stopped or expired
-  thread: z.string(), // its T3 chat
+  thread: z.string(), // its T3 chat: the exploration, triage and the fix
+  models: z.object({ explore: z.string(), look: z.string() }), // the model its exploration and its looks ran on
   release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
-  // the calls its confirm asks for: each tool not marked read-only, with the exact arguments code would send it
+  // what its checks read (each connector read-only) and what else they watch for that could break
+  plan: z.object({
+    reads: z.array(z.string()),
+    watchFor: z.array(z.object({ title: z.string(), how: z.string() })),
+  }),
+  // the release tool its confirm asks for when it isn't marked read-only, with the exact arguments code would send it
   asks: z.array(z.object({ server: z.string(), tool: z.string(), args: z.string() })),
-  seen: z.string(), // the hash of those exact calls, which an Allow pressed on them is signed with (approval.ts buttonOf)
+  seen: z.string(), // the hash of the reads and calls its confirm shows, which an Allow is signed with (approval.ts)
   claims: z.array(ClaimView),
   verdict: z.enum(VERDICTS).or(z.literal('')), // once it is done
-  monitors: z.array(MonitorView),
   hits: z.array(HitView),
+  // its scheduled checks: the read-only T3 chat they run in now, its model, and how they went
+  checks: z.object({
+    thread: z.string(),
+    model: z.string(),
+    last: z.number(), // epoch s of the last check that came back, 0 before the first
+    count: z.number(), // checks that came back
+    missed: z.number(), // checks that didn't (no answer in time, or it asked for a tool it may not use)
+    note: z.string(), // why the last one didn't come back
+  }),
   signins: z.array(z.object({ server: z.string(), state: z.enum(SIGNIN_STATES), why: z.string() })),
-  next: z.object({ tick: z.number().nullable(), release: z.number().nullable() }), // its jobs' next runs, epoch s
-  lastTick: z.number(),
+  next: z.object({ check: z.number().nullable(), release: z.number().nullable() }), // its jobs' next runs, epoch s
   budget: z.object({
     wakes: z.number(),
     maxWakes: z.number(),

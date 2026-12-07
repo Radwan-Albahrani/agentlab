@@ -1,128 +1,93 @@
-// One claim of a PR as a machine: proposed (the exploration wrote it down) -> watching (released: its monitors' readings
-// add up here) -> confirmed / not_confirmed / failing; not_observable when nothing connected can show it. A feature
-// confirmed by its first uses can still fail on a later error. A claim not confirmed or failing wakes the model: its
-// report is kept here. Pure; the claim's row keeps the snapshot, and claims.ts decides from it.
-import type { ClaimState } from '@agentlab/contracts/watch';
-import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
-import type { Role } from './spec.ts';
+// One claim of a PR as a machine: proposed (the exploration wrote it down) -> watching (released: each check judges it)
+// -> confirmed (two checks in a row saw it working) / failing (a check saw it not working) / not_confirmed (the window
+// ended first) / not_observable (nothing connected can show it, or three checks in a row couldn't tell). A confirmed
+// claim can still fail on a later check. A claim not confirmed or failing wakes the model: its report is kept here.
+// Pure; the claim's row keeps the snapshot.
+import type { CheckVerdict, ClaimState, Evidence } from '@agentlab/contracts/watch';
+import { and, assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
 export { CLAIM_STATES, type ClaimState } from '@agentlab/contracts/watch';
 
+export const CONFIRM_AFTER = 2; // checks in a row that saw it working
+export const UNCLEAR_AFTER = 3; // checks in a row that couldn't tell
+
 export interface ClaimContext {
-  before: number | null; // the usual before release: a value (performance), per hour (fix); null when none was read
-  sum: number; // measure: the values weighted by samples (a value), or the events (a count)
-  weight: number; // measure: the samples (or ticks) behind `sum`, for a value
-  samples: number; // the events behind the measure, or a feature's uses
-  minutes: number; // how long its readings cover
-  uses: number;
-  errors: Record<string, number>; // a feature's failures on its path, per error
-  link: string;
+  verdict: CheckVerdict | ''; // the last check's
+  checkedAt: number; // epoch s of the last check, 0 before the first
+  working: number; // checks in a row that saw it working
+  unclear: number; // checks in a row that couldn't tell
+  evidence: Evidence[];
   detail: string; // why it is in its state, in words
   report: string; // the model's look into it
 }
 
 export type ClaimEvent =
-  | { type: 'arm'; before: number | null } // released: the usual before it, from the baseline
+  | { type: 'arm' } // released: its checks start
   | { type: 'unobservable'; why: string }
-  | {
-      type: 'read';
-      role: Role;
-      op: 'count' | 'sum' | 'value';
-      groups: Record<string, number>;
-      samples: number;
-      minutes: number;
-      link: string;
-    }
-  | { type: 'confirm'; detail: string }
-  | { type: 'fail'; detail: string }
-  | { type: 'unconfirmed'; detail: string }
+  | { type: 'checked'; verdict: CheckVerdict; why: string; evidence: Evidence[]; at: number }
+  | { type: 'unconfirmed'; detail: string } // the window ended before it was confirmed
   | { type: 'report'; text: string };
 
-const total = (groups: Record<string, number>) => Object.values(groups).reduce((a, b) => a + b, 0);
+const verdictIs = (v: CheckVerdict) => ({ type: 'verdictIs' as const, params: { v } });
 
 export const claimMachine = setup({
   types: { context: {} as ClaimContext, events: {} as ClaimEvent },
+  guards: {
+    verdictIs: ({ event }, params: { v: CheckVerdict }) => event.type === 'checked' && event.verdict === params.v,
+    confirms: ({ context }) => context.working + 1 >= CONFIRM_AFTER,
+    unseen: ({ context }) => context.unclear + 1 >= UNCLEAR_AFTER,
+  },
   actions: {
-    arm: assign(({ event }) => (event.type === 'arm' ? { before: event.before } : {})),
+    checked: assign(({ context, event }) => {
+      if (event.type !== 'checked') return {};
+      return {
+        verdict: event.verdict,
+        checkedAt: event.at,
+        working: event.verdict === 'working' ? context.working + 1 : 0,
+        unclear: event.verdict === 'unclear' ? context.unclear + 1 : 0,
+        evidence: event.evidence.slice(0, 5),
+        detail: event.why.slice(0, 500),
+      };
+    }),
     detail: assign(({ event }) =>
       'detail' in event
-        ? { detail: event.detail.slice(0, 300) }
+        ? { detail: event.detail.slice(0, 500) }
         : 'why' in event
-          ? { detail: event.why.slice(0, 300) }
+          ? { detail: event.why.slice(0, 500) }
           : {},
     ),
     report: assign(({ event }) => (event.type === 'report' ? { report: event.text.slice(0, 2000) } : {})),
-    read: assign(({ context, event }) => {
-      if (event.type !== 'read') return {};
-      const link = event.link || context.link;
-      if (event.role === 'errors') {
-        const errors = { ...context.errors };
-        for (const [g, n] of Object.entries(event.groups)) if (n > 0) errors[g] = (errors[g] ?? 0) + n;
-        return { errors, link };
-      }
-      if (event.role === 'uses') {
-        const uses = total(event.groups);
-        return {
-          uses: context.uses + uses,
-          samples: context.samples + uses,
-          minutes: context.minutes + event.minutes,
-          link,
-        };
-      }
-      if (event.op === 'value') {
-        const value = Math.max(0, ...Object.values(event.groups));
-        const w = event.samples || 1;
-        return {
-          sum: context.sum + value * w,
-          weight: context.weight + w,
-          samples: context.samples + event.samples,
-          minutes: context.minutes + event.minutes,
-          link,
-        };
-      }
-      const events = total(event.groups);
-      return {
-        sum: context.sum + events,
-        samples: context.samples + events,
-        minutes: context.minutes + event.minutes,
-        link,
-      };
-    }),
   },
 }).createMachine({
   id: 'claim',
   initial: 'proposed',
-  context: {
-    before: null,
-    sum: 0,
-    weight: 0,
-    samples: 0,
-    minutes: 0,
-    uses: 0,
-    errors: {},
-    link: '',
-    detail: '',
-    report: '',
-  },
+  context: { verdict: '', checkedAt: 0, working: 0, unclear: 0, evidence: [], detail: '', report: '' },
   states: {
     proposed: {
       on: {
-        arm: { target: 'watching', actions: 'arm' },
+        arm: { target: 'watching' },
         unobservable: { target: 'not_observable', actions: 'detail' },
       },
     },
     watching: {
       on: {
-        read: { actions: 'read' },
-        confirm: { target: 'confirmed', actions: 'detail' },
-        fail: { target: 'failing', actions: 'detail' },
+        checked: [
+          { guard: verdictIs('not_working'), target: 'failing', actions: 'checked' },
+          { guard: and([verdictIs('working'), 'confirms']), target: 'confirmed', actions: 'checked' },
+          { guard: and([verdictIs('unclear'), 'unseen']), target: 'not_observable', actions: 'checked' },
+          { actions: 'checked' },
+        ],
         unconfirmed: { target: 'not_confirmed', actions: 'detail' },
         unobservable: { target: 'not_observable', actions: 'detail' },
       },
     },
-    confirmed: { on: { read: { actions: 'read' }, fail: { target: 'failing', actions: 'detail' } } },
+    confirmed: {
+      on: {
+        checked: [{ guard: verdictIs('not_working'), target: 'failing', actions: 'checked' }, { actions: 'checked' }],
+      },
+    },
     not_confirmed: { on: { report: { actions: 'report' } } },
-    failing: { on: { read: { actions: 'read' }, report: { actions: 'report' } } },
+    failing: { on: { checked: { actions: 'checked' }, report: { actions: 'report' } } },
     not_observable: {},
   },
 });
@@ -141,6 +106,11 @@ export function restoreClaim(state: ClaimState, context: ClaimContext): ClaimSna
 export function moveClaim(snapshot: ClaimSnapshot, event: ClaimEvent): ClaimSnapshot {
   if (!snapshot.can(event)) throw new Error(`a claim ${snapshot.value} cannot take ${event.type}`);
   return transition(claimMachine, snapshot, event)[0];
+}
+
+// Whether its checks still judge it.
+export function claimChecked(state: ClaimState): boolean {
+  return state === 'watching' || state === 'confirmed' || state === 'failing';
 }
 
 // Settled for the verdict: it will not change on its own any more.

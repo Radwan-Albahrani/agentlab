@@ -15,7 +15,6 @@ export interface Chats {
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet
   runs(thread: string): Promise<ChatRuns>; // what T3's database shows of its runs and its workers'
   stop(thread: string): Promise<void>; // asks T3 to stop it: whether it did, only runs() shows
-  escalate?(thread: string): Promise<void>; // its next turns on the agent's default model
   activity(thread: string): Promise<number>; // when it or a chat it started last showed activity (epoch s, 0: never)
 }
 
@@ -43,9 +42,5 @@ export function realChats(ctx: Ctx): Chats {
       await t3.interrupt(ctx, thread);
     },
     activity: (thread) => Promise.resolve(t3.chatActivity(ctx, thread)),
-    escalate: async (thread) => {
-      const selection = t3.defaultSelection(ctx);
-      if (selection) await t3.configure(ctx, thread, selection);
-    },
   };
 }

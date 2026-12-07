@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "03a0d743-9707-43ea-aa3c-dc2ecc0997be",
+  "id": "766d84b6-c8ec-471a-9fb9-f65b58a1afff",
   "prevIds": ["2ac6b321-4694-4abe-b1c9-51be5f47b222"],
   "ddl": [
     {
@@ -33,6 +33,10 @@
       "entityType": "tables"
     },
     {
+      "name": "watch_checks",
+      "entityType": "tables"
+    },
+    {
       "name": "watch_claims",
       "entityType": "tables"
     },
@@ -41,15 +45,11 @@
       "entityType": "tables"
     },
     {
-      "name": "watch_monitors",
-      "entityType": "tables"
-    },
-    {
       "name": "watch_notices",
       "entityType": "tables"
     },
     {
-      "name": "watch_points",
+      "name": "watch_reads",
       "entityType": "tables"
     },
     {
@@ -459,6 +459,106 @@
       "entityType": "columns"
     },
     {
+      "table": "watch_checks",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "watch_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "thread",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "model",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "''",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "run_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "''",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "from",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "at",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "state",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "why",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "''",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_checks",
+      "name": "output",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "watch_claims",
       "name": "id",
       "type": "text",
@@ -530,16 +630,6 @@
     },
     {
       "table": "watch_hits",
-      "name": "monitor_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_hits",
       "name": "claim",
       "type": "text",
       "notNull": true,
@@ -560,16 +650,6 @@
     },
     {
       "table": "watch_hits",
-      "name": "group",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_hits",
       "name": "title",
       "type": "text",
       "notNull": true,
@@ -580,41 +660,11 @@
     },
     {
       "table": "watch_hits",
-      "name": "value",
-      "type": "real",
+      "name": "why",
+      "type": "text",
       "notNull": true,
       "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_hits",
-      "name": "usual",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_hits",
-      "name": "minutes",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_hits",
-      "name": "total",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
+      "default": "''",
       "generated": null,
       "entityType": "columns"
     },
@@ -625,16 +675,6 @@
       "notNull": true,
       "autoincrement": false,
       "default": "false",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_hits",
-      "name": "link",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "''",
       "generated": null,
       "entityType": "columns"
     },
@@ -680,6 +720,16 @@
     },
     {
       "table": "watch_hits",
+      "name": "models",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'{\"triage\":\"\",\"fix\":\"\"}'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_hits",
       "name": "fix_state",
       "type": "text",
       "notNull": false,
@@ -695,76 +745,6 @@
       "notNull": false,
       "autoincrement": false,
       "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "watch_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "spec",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "state",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "context",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "baseline",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_monitors",
-      "name": "last_tick",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
       "generated": null,
       "entityType": "columns"
     },
@@ -849,8 +829,8 @@
       "entityType": "columns"
     },
     {
-      "table": "watch_points",
-      "name": "id",
+      "table": "watch_reads",
+      "name": "key",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -859,8 +839,8 @@
       "entityType": "columns"
     },
     {
-      "table": "watch_points",
-      "name": "watch_id",
+      "table": "watch_reads",
+      "name": "repo",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -869,8 +849,8 @@
       "entityType": "columns"
     },
     {
-      "table": "watch_points",
-      "name": "monitor_id",
+      "table": "watch_reads",
+      "name": "server",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -879,58 +859,8 @@
       "entityType": "columns"
     },
     {
-      "table": "watch_points",
-      "name": "from",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_points",
-      "name": "to",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_points",
-      "name": "value",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_points",
-      "name": "usual",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_points",
-      "name": "samples",
-      "type": "real",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "watch_points",
-      "name": "verdict",
+      "table": "watch_reads",
+      "name": "approval",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -939,12 +869,32 @@
       "entityType": "columns"
     },
     {
-      "table": "watch_points",
-      "name": "why",
+      "table": "watch_reads",
+      "name": "plan",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
-      "default": "''",
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_reads",
+      "name": "by",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watch_reads",
+      "name": "at",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
       "generated": null,
       "entityType": "columns"
     },
@@ -1090,7 +1040,7 @@
     },
     {
       "table": "watch_tools",
-      "name": "calls",
+      "name": "plan",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -1230,11 +1180,31 @@
     },
     {
       "table": "watches",
+      "name": "models",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'{\"explore\":\"\",\"look\":\"\"}'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watches",
       "name": "config",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "watches",
+      "name": "plan",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'{\"reads\":[],\"watchFor\":[]}'",
       "generated": null,
       "entityType": "columns"
     },
@@ -1358,6 +1328,13 @@
       "entityType": "pks"
     },
     {
+      "table": "watch_checks",
+      "name": "watch_checks_pk",
+      "columns": ["id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "watch_claims",
       "name": "watch_claims_pk",
       "columns": ["id"],
@@ -1372,13 +1349,6 @@
       "entityType": "pks"
     },
     {
-      "table": "watch_monitors",
-      "name": "watch_monitors_pk",
-      "columns": ["id"],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
       "table": "watch_notices",
       "name": "watch_notices_pk",
       "columns": ["id"],
@@ -1386,9 +1356,9 @@
       "entityType": "pks"
     },
     {
-      "table": "watch_points",
-      "name": "watch_points_pk",
-      "columns": ["id"],
+      "table": "watch_reads",
+      "name": "watch_reads_pk",
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "pks"
     },

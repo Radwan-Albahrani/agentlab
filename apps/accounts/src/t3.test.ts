@@ -1,8 +1,23 @@
-import { describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { writeMessages, writeRuns, writeThreads } from './db/t3-fixture.ts';
-import { appIds, chatActivity, chatRuns, dispatchCommand, interrupt, t3Socket } from './t3.ts';
+import { writeMessages, writeModes, writeRuns, writeThreads, writeTurns } from './db/t3-fixture.ts';
+import {
+  appIds,
+  chatActivity,
+  chatRuns,
+  compacted,
+  dispatchCommand,
+  holdApproval,
+  interrupt,
+  pendingRequests,
+  respond,
+  runtimeModeOf,
+  settle,
+  strongestModel,
+  submitted,
+  t3Socket,
+} from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx } from './testing.ts';
 
 describe("the T3 app's ids", () => {
@@ -111,6 +126,144 @@ describe("changes to a chat over T3's WebSocket RPC", () => {
     }
     // its port, closed now (a fixed port like 9 may hang instead of refusing, as on WSL)
     expect(await failure(dispatchCommand(url, 't0k', {}, 2000))).toStartWith('T3 closed the connection');
+  });
+});
+
+describe("a watch's check chats as T3 shows them", () => {
+  const ctxs: string[] = [];
+  afterAll(() => {
+    for (const home of ctxs) rmSync(home, { recursive: true, force: true });
+  });
+  const chats = () => {
+    const ctx = testCtx();
+    ctxs.push(ctx.env.home);
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'check', updated: '2026-12-07T10:00:00.000Z', deleted: null, createdBy: 'user' },
+      { id: 'other', updated: '2026-12-07T10:00:00.000Z', deleted: null, createdBy: 'user' },
+    ]);
+    return ctx;
+  };
+
+  test('the approvals it waits on, each with the tool it is for; answered ones and other chats’ are not', () => {
+    const ctx = chats();
+    const claude = (call: string) => `approval:check:native-request:${call}:1`;
+    writeTurns(
+      ctx.paths.t3Db,
+      [
+        { id: claude('toolu_1'), thread: 'check', kind: 'command', status: 'pending' },
+        { id: 'codex:elicit:7', thread: 'check', kind: 'mcp-elicitation', status: 'pending' },
+        { id: claude('toolu_2'), thread: 'check', kind: 'command', status: 'resolved' },
+        { id: claude('toolu_3'), thread: 'other', kind: 'command', status: 'pending' },
+      ],
+      [
+        {
+          id: 'run-1:native-item:toolu_1',
+          thread: 'check',
+          run: 'run-1',
+          type: 'dynamic_tool',
+          status: 'inProgress',
+          payload: { toolName: 'mcp__logs__resolve_issue' },
+        },
+        {
+          id: 'run-1:native-item:toolu_2',
+          thread: 'check',
+          run: 'run-1',
+          type: 'dynamic_tool',
+          status: 'completed',
+          payload: { toolName: 'Bash' },
+        },
+      ],
+    );
+    expect(pendingRequests(ctx, 'check')).toEqual([
+      { requestId: claude('toolu_1'), kind: 'command', tool: 'mcp__logs__resolve_issue' },
+      { requestId: 'codex:elicit:7', kind: 'mcp-elicitation', tool: '' }, // no tool shown: the gate refuses it
+    ]);
+  });
+
+  test('a check’s answer is what its run handed T3’s submit tool; none when it handed nothing or not JSON', () => {
+    const ctx = chats();
+    const submit = (id: string, run: string, json: string) => ({
+      id,
+      thread: 'check',
+      run,
+      type: 'dynamic_tool',
+      status: 'completed',
+      payload: { toolName: 'mcp__t3-code__t3_submit_output', input: { json } },
+    });
+    writeTurns(
+      ctx.paths.t3Db,
+      [],
+      [
+        submit('a', 'run-1', '{"claims":[]}'),
+        submit('b', 'run-2', 'not json'),
+        {
+          id: 'c',
+          thread: 'check',
+          run: 'run-3',
+          type: 'dynamic_tool',
+          status: 'completed',
+          payload: { toolName: 'mcp__logs__query_logs', input: { json: '{}' } },
+        },
+        { id: 'd', thread: 'other', run: 'run-4', type: 'compaction', status: 'completed', payload: {} },
+      ],
+    );
+    expect([submitted(ctx, 'run-1'), submitted(ctx, 'run-2'), submitted(ctx, 'run-3')]).toEqual([
+      { claims: [] },
+      undefined,
+      undefined,
+    ]);
+    expect([compacted(ctx, 'check'), compacted(ctx, 'other')]).toEqual([false, true]);
+  });
+
+  test('its runtime mode as T3 keeps it', () => {
+    const ctx = chats();
+    writeModes(ctx.paths.t3Db, [
+      ['check', 'approval-required'],
+      ['other', 'full-access'],
+    ]);
+    expect([runtimeModeOf(ctx, 'check'), runtimeModeOf(ctx, 'other'), runtimeModeOf(ctx, 'gone')]).toEqual([
+      'approval-required',
+      'full-access',
+      '',
+    ]);
+  });
+
+  test('the strongest model: the first current model of the default provider in T3’s manifest, else the default', () => {
+    const ctx = chats();
+    const settings = {
+      defaultModelSelection: { instanceId: 'claude', model: 'claude-sonnet-4-5' },
+      textGenerationModelSelection: { instanceId: 'claude', model: 'claude-haiku-4-5' },
+      providerInstances: { claude: { driver: 'claudeAgent' } },
+    };
+    mkdirSync(dirname(ctx.paths.t3Settings), { recursive: true });
+    writeFileSync(ctx.paths.t3Settings, JSON.stringify(settings));
+    expect(strongestModel(ctx)).toEqual(settings.defaultModelSelection); // no manifest yet
+    const manifest = {
+      manifest: { currentModels: { claudeAgent: ['claude-opus-4-5', 'claude-sonnet-4-5'], codex: ['gpt-5.5'] } },
+    };
+    writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifest));
+    expect(strongestModel(ctx)).toEqual({ instanceId: 'claude', model: 'claude-opus-4-5' });
+  });
+
+  test('held to approval-required mode, answered, and settled over T3’s RPC', async () => {
+    const t3 = fakeT3Mcp({});
+    try {
+      const ctx = testCtx();
+      ctxs.push(ctx.env.home);
+      ctx.env.t3Mcp = t3.url;
+      t3Sessions(ctx.sh);
+      await holdApproval(ctx, 'check');
+      await respond(ctx, 'check', 'req-1', 'decline');
+      await settle(ctx, 'check');
+      expect(t3.calls.map((c) => c.arguments)).toMatchObject([
+        { type: 'thread.runtime-mode.set', threadId: 'check', runtimeMode: 'approval-required' },
+        { type: 'runtime-request.respond', threadId: 'check', requestId: 'req-1', decision: 'decline' },
+        { type: 'thread.settle', threadId: 'check' },
+      ]);
+    } finally {
+      t3.stop();
+    }
   });
 });
 

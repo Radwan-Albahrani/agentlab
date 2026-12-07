@@ -16,6 +16,7 @@ export const Thread = sqliteTable('orchestration_v2_projection_threads', {
   threadId: text('thread_id').primaryKey(),
   projectId: text('project_id'),
   title: text('title'),
+  runtimeMode: text('runtime_mode'), // approval-required | auto-accept-edits | auto | full-access
   createdAt: text('created_at'),
   updatedAt: text('updated_at'),
   deletedAt: text('deleted_at'),
@@ -52,10 +53,12 @@ export const Request = sqliteTable('orchestration_v2_projection_runtime_requests
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });
 
-// A step of a run: reasoning, assistant_message, command_execution, dynamic_tool, error, *request* ...
+// A step of a run: reasoning, assistant_message, command_execution, dynamic_tool (payload.toolName, input, output),
+// approval_request (payload.requestId, requestKind, prompt), compaction, error ...
 export const TurnItem = sqliteTable('orchestration_v2_projection_turn_items', {
   turnItemId: text('turn_item_id').primaryKey(),
   threadId: text('thread_id').notNull(),
+  runId: text('run_id'),
   ordinal: integer('ordinal'),
   type: text('type'),
   status: text('status'),

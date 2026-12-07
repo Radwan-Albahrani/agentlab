@@ -180,7 +180,7 @@ describe('the watch machine', () => {
     expect(watchState(moveWatch(merged, { type: 'validated', confirm: false }))).toBe('waiting_release');
   });
 
-  test('a plan with something new waits for the owner: approved, its monitors are tried, then as far along as the PR is', () => {
+  test('a plan with something new waits for the owner: approved, it is looked over again, then as far along as the PR is', () => {
     const asked = moveWatch(run([{ type: 'mapped' }]), { type: 'validated', confirm: true });
     expect([watchState(asked), asked.context.need?.kind]).toEqual(['needs_you', 'confirm']);
     const approved = moveWatch(run([{ type: 'merged', sha: 'abc' }], asked), { type: 'confirmed' });
@@ -222,7 +222,7 @@ describe('the watch machine', () => {
     expect([watchState(back), back.context.rollbackAt]).toEqual(['watching', 0]);
   });
 
-  test('no way to monitor waits for the owner: an answer or a new connector explores again', () => {
+  test('nothing that can see production waits for the owner: an answer or a new connector explores again', () => {
     const none = run([{ type: 'no_signal', detail: 'nothing connected sees production' }]);
     expect([watchState(none), none.context.need]).toEqual([
       'needs_you',
@@ -275,7 +275,7 @@ describe('the watch machine', () => {
     );
   });
 
-  test('one repair round for monitors that failed validation', () => {
+  test('one repair round for what a check couldn’t follow', () => {
     const repaired = run([{ type: 'mapped' }, { type: 'repair' }, { type: 'mapped' }]);
     expect([watchState(repaired), repaired.context.repairs]).toEqual(['validating', 1]);
     expect(() => moveWatch(repaired, { type: 'repair' })).toThrow();
