@@ -254,7 +254,7 @@ function setup(): Rig {
       return Promise.resolve({ ok: true as const });
     },
     running: () => Promise.resolve(false),
-    runs: () => Promise.resolve({ going: [], last: 'completed' }),
+    runs: () => Promise.resolve({ going: [], last: 'completed', ended: 0, restarted: 0 }),
     stop: (thread) => {
       fake.stop(thread);
       return Promise.resolve();

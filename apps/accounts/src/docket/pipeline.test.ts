@@ -31,6 +31,7 @@ class World implements Chats {
   sent: [string, string][] = [];
   stopped: string[] = [];
   live = new Set<string>(); // the chats that run
+  cutBy: Record<string, 'restart' | 'owner'> = {}; // the chats whose last turn was cancelled, and by whom
   ghCalls: string[][] = [];
   reports: { runId: string; stage: string; report: pipeline.Report }[] = [];
   queue: Queued[] = [];
@@ -139,8 +140,17 @@ class World implements Chats {
   // T3's database: a live chat's run is going; a stopped one's was interrupted, an ended one's completed
   runs(thread: string) {
     const live = this.live.has(thread);
-    const last = live ? 'running' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
-    return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last });
+    const cut = this.cutBy[thread];
+    const last = live ? 'running' : cut ? 'cancelled' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
+    const going = live ? [{ thread, status: 'running' }] : [];
+    // T3 started 7 s after a restart's cancel; a stop by its owner came an hour after the start
+    return Promise.resolve({ going, last, ended: cut ? 1000 : 0, restarted: cut === 'restart' ? 1007 : -2600 });
+  }
+
+  // The chat's turn is cancelled: by a T3 restart, or by its owner pressing stop in T3.
+  cut(thread: string, by: 'restart' | 'owner'): void {
+    this.cutBy[thread] = by;
+    this.live.delete(thread);
   }
 
   stop(thread: string) {
@@ -167,6 +177,7 @@ class World implements Chats {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, name), JSON.stringify(data));
     }
+    delete this.cutBy[thread];
     this.live.delete(thread);
   }
 
@@ -358,6 +369,116 @@ describe('the card pipeline', () => {
     await w.next(); // merge, as the agent's own sign-in
     expect(w.stage()).toBe('merged');
     expect(w.ghCalls).toContainEqual(['pr', 'merge']);
+  });
+
+  test('a turn a T3 restart cut off is told to carry on, not reminded; a later finished turn without the file is', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.cut('t1', 'restart');
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    const file = `${pipeline.folder(w.deps, 'run1')}/card.json`;
+    expect(w.sent[0]?.[1]).toBe(
+      `Your last turn was cut off because T3 restarted. Carry on exactly where you left off. Write ${file} only once the plan is really done, then end your turn.`,
+    );
+    expect(w.queue).toHaveLength(0);
+    w.end('t1'); // finished without the file: the one reminder is still there
+    await until(
+      () => w.sent.length,
+      (n) => n === 2,
+    );
+    expect(w.sent[1]?.[1]).toContain('Docket is waiting');
+    w.cut('t1', 'restart');
+    await until(
+      () => w.sent.length,
+      (n) => n === 3,
+    );
+    expect(w.sent[2]?.[1]).toContain('cut off because T3 restarted');
+    w.end('t1', 'card.json', PLAN);
+    await step;
+    expect(w.stage()).toBe('working');
+  });
+
+  test('a turn its owner stopped in T3 is neither continued nor reminded: the run is held, asking Nudge or Stop', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.cut('t1', 'owner');
+    await step;
+    expect(w.sent).toEqual([]);
+    expect(w.stage()).toBe('planning');
+    expect(w.lastAsk()?.kind).toBe('stalled');
+    expect(w.lastAsk()?.text).toContain('You stopped the chat in T3');
+    expect(w.facts()?.note).toBe('the owner stopped the chat');
+    expect(w.queue.map((q) => [q.data.step, q.data.held])).toEqual([['plan', true]]); // it looks again later
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    expect(w.queue.map((q) => [q.data.step, q.data.held])).toEqual([
+      ['plan', true],
+      ['plan', false],
+    ]);
+    await w.next(); // the later look gives the Nudge's one "continue" and leaves the run to the Nudge's step
+    expect(w.sent.map(([, m]) => m.startsWith('Continue'))).toEqual([true]);
+    expect(w.queue.map((q) => q.data.held)).toEqual([false]);
+  });
+
+  test('a held chat that runs again is followed as if nudged, sending nothing', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const first = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.cut('t1', 'owner');
+    await first;
+    await w.next(); // still stopped: looks again later
+    expect(w.queue.map((q) => q.data.held)).toEqual([true]);
+    expect(w.lastAsk()?.kind).toBe('stalled');
+    w.live.add('t1'); // the owner wrote in the chat in T3
+    const again = w.next();
+    await until(
+      () => w.reports.at(-1)?.report.detail ?? '',
+      (detail) => detail === 'the chat runs again',
+    );
+    expect(w.reports.at(-1)?.report.ask).toBeUndefined();
+    expect(w.facts()?.note).toBe('');
+    expect(w.sent).toEqual([]);
+    w.end('t1', 'card.json', PLAN);
+    await again;
+    expect(w.stage()).toBe('working');
+    expect(w.sent).toEqual([]);
+  });
+
+  test('a chat cut off by restarts more than CONTINUES times fails the run', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    for (let n = 1; n <= pipeline.CONTINUES; n++) {
+      w.cut('t1', 'restart');
+      await until(
+        () => w.sent.length,
+        (sent) => sent === n,
+      );
+    }
+    w.cut('t1', 'restart');
+    await step;
+    expect(w.sent).toHaveLength(pipeline.CONTINUES);
+    expect(w.stage()).toBe('failed');
   });
 
   test('a risky plan waits for the owner, and declining stops the chat once', async () => {
@@ -1463,7 +1584,7 @@ describe('a run sticks to its chat', () => {
     await step;
     await pipeline.stopRun(w.deps, 'run2', 'owner');
     w.queue.length = 0;
-    w.runs = () => Promise.resolve({ going: [], last: '' }); // T3 shows no such chat any more
+    w.runs = () => Promise.resolve({ going: [], last: '', ended: 0, restarted: 0 }); // T3 shows no such chat any more
     await pipeline.startRun(w.deps, dispatch({ runId: 'run3' }, { plans: 'always' }));
     await until(
       () => w.queue.length,

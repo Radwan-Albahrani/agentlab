@@ -87,10 +87,17 @@ describe("a chat's runs as T3's database shows them", () => {
         { thread: 'kid', status: 'running' },
       ],
       last: 'running',
+      ended: 0,
+      restarted: 0,
     });
     writeRuns(ctx.paths.t3Db, runs('interrupted'));
-    expect(chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted' });
-    expect(chatRuns(ctx, 'none')).toEqual({ going: [], last: '' });
+    expect(chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted', ended: 0, restarted: 0 });
+    expect(chatRuns(ctx, 'none')).toEqual({ going: [], last: '', ended: 0, restarted: 0 });
+    writeFileSync(
+      join(ctx.paths.t3Home, 'userdata', 'server-runtime.json'),
+      '{"startedAt":"2026-12-01T11:00:07.000Z"}',
+    );
+    expect(chatRuns(ctx, 'none').restarted).toBe(Date.parse(at) / 1000 + 7);
   });
 
   test("its last activity: its own or a worker's change, run or message, whichever is newest", () => {
