@@ -1096,6 +1096,7 @@ describe('the card pipeline', () => {
     const b = pipeline.workPrompt(w.deps, 'run2', two);
     expect(a).toContain('docket/age-1-fix-login');
     expect(b).toContain('docket/age-2-fix-login');
+    expect(a).toContain('Helpers you start through T3'); // parallel helpers stay allowed, in T3's own worktrees
     for (const text of [a, b, pipeline.fixPrompt(w.deps, 'run1', facts, 1, 3)])
       expect(text).not.toContain('worktree add');
     expect(pipeline.folder(w.deps, 'run1')).not.toBe(pipeline.folder(w.deps, 'run2'));
