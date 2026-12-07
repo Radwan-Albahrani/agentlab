@@ -103,6 +103,7 @@ const linearIssues = () =>
     relations: [],
     subscribers: [],
     history: [],
+    stateChange: null,
   }));
 const fakeLinear = (teams: LinearTeam[]): LinearApi => ({
   teams: () => Promise.resolve(teams),

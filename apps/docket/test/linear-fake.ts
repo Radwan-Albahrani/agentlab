@@ -117,6 +117,7 @@ export class FakeLinear implements LinearApi {
       relations: [],
       subscribers: [],
       history: [],
+      stateChange: null,
       ...fields,
     };
     this.issues.set(issue.id, issue);
@@ -136,8 +137,12 @@ export class FakeLinear implements LinearApi {
     const names = input.labelIds.map((id) => this.labels.find((l) => l.id === id)?.name ?? '');
     const assignee =
       input.assigneeId === undefined ? issue.assignee : (this.people.find((p) => p.id === input.assigneeId) ?? null);
+    const at = this.stamp();
+    const moved = state !== undefined && state.id !== issue.stateId;
     const next: LinearIssue = {
       ...issue,
+      // Docket's push changes it as the key's user, as Linear's history then says
+      stateChange: moved ? { at, person: { id: ME.id, email: ME.email } } : issue.stateChange,
       title: input.title,
       description: input.description,
       priority: input.priority,
@@ -148,7 +153,7 @@ export class FakeLinear implements LinearApi {
       stateName: state?.name ?? issue.stateName,
       labels: names,
       assignee,
-      updatedAt: this.stamp(),
+      updatedAt: at,
     };
     this.issues.set(next.id, next);
     return next;

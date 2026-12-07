@@ -59,7 +59,7 @@ const LIVE: ReviewState[] = ['reviewing', 'waiting', 'paused'];
 export const REVIEW_ENDS: ReviewState[] = ['approved', 'changes', 'failed', 'stopped', 'asked'];
 const REOPENS: ReviewState[] = [...LIVE, 'asked', 'failed', 'stopped'];
 const reviewMoves = {
-  queued: ['reviewing', 'failed'],
+  queued: ['reviewing', 'failed', 'stopped'], // stopped: a Docket hand-over withdrawn before its review started
   approved: ['approved', 'changes'],
   changes: ['approved', 'changes'],
 } as Record<ReviewState, ReviewState[]>;

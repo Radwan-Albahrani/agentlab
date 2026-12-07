@@ -324,6 +324,7 @@ export class FakeGitHub {
     isDraft: true,
     statusCheckRollup: [{ conclusion: 'SUCCESS' }] as { conclusion: string; status?: string }[],
     files: [{ path: 'app/login.py' }],
+    headRefOid: 'c0ffee1',
   };
   prFiles = [{ filename: 'src/app.ts', status: 'modified', additions: 3, deletions: 1, patch: '@@ -1 +1 @@' }];
   mergeOk = true;
@@ -407,6 +408,7 @@ export function dispatch(over: Partial<Dispatch> = {}, settings: Partial<Dispatc
     hints: { comments: [], links: [] },
     settings: { plans: 'risky', merge: 'ask', rounds: 3, ...settings },
     resume: false,
+    earlier: [],
     ...over,
   };
 }
@@ -478,7 +480,7 @@ export class World {
       claude: () => this.claude,
       pollMs: 2000,
       pickupS: 300,
-      companionWaitS: 3600,
+      companionWaitS: 900, // past twice the pickup window; short, as every simulated look costs real time
       stallS: STALL_S,
     };
     this.deps = deps;

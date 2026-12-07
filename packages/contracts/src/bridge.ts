@@ -44,6 +44,7 @@ export const HandBack = z.discriminatedUnion('state', [
     verdict: z.enum(['approve', 'changes']).optional(), // reviews only
     summary: z.string().max(20_000).default(''),
     url: z.string().default(''),
+    head: z.string().max(64).default(''), // the commit the review was published at: an unchanged PR keeps its verdict
   }),
   z.object({ id: z.string().min(1), state: z.literal('refused'), problem: z.string().max(2000) }),
   // the owner stopped the review: the run waits on them instead of reviewing it itself
@@ -100,12 +101,13 @@ export const bridge = {
     input: z.object({}),
     output: z.object({ items: z.array(Handover) }),
   }),
-  // the companion started on one: the pipeline then waits for its answer instead of reviewing it itself
+  // the companion started on one: the pipeline then waits for its answer instead of reviewing it itself; taken false:
+  // the run no longer wants it (withdrawn or answered), so the companion does not review it
   take: call({
     method: 'POST',
     path: '/api/handovers/take',
     input: z.object({ id: z.string().min(1) }),
-    output: Done,
+    output: Done.extend({ taken: z.boolean() }),
   }),
   handBack: call({ method: 'POST', path: '/api/handovers/done', input: HandBack, output: Done }),
 } as const;

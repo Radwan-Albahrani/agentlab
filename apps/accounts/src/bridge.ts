@@ -5,7 +5,7 @@
 // the owner wrote for it.
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, eq, gt, gte, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, isNull, lt, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
@@ -14,9 +14,11 @@ import { refuse, serve } from '@agentlab/contracts/fastify';
 import { add } from '@agentlab/queue';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import { bridgedThreads, grants, handovers, starts, type RunsDb } from './db/index.ts';
+import type { Stage } from '@agentlab/docket';
+import { bridgedThreads, grants, handovers, runs, starts, type RunsDb } from './db/index.ts';
 import type { Grants } from './docket/grants.ts';
 import { handoverOver, moveHandover } from './docket/handover-machine.ts';
+import { isOver } from './docket/pipeline.ts';
 import { keyMatches } from './docket/link.ts';
 import { isRecord, readJsonLoose, str } from './files.ts';
 import { release } from './queue.ts';
@@ -262,6 +264,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
     // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops
     serve(scope, bridge.handovers, (_input, req) => {
+      withdrawOrphans(b.db, ctx.now());
       const mineOrAnyone = or(isNull(handovers.taker), eq(handovers.taker, caller(req)));
       const listed = b.db
         .select()
@@ -285,16 +288,15 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     });
     serve(scope, bridge.take, (input, req) => {
       const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
-      if (row && !handoverOver(row.state)) {
-        if (row.taker && row.taker !== caller(req)) throw refuse(409, 'another companion took it');
-        const state = moveHandover(row.state, { type: 'take' });
-        b.db
-          .update(handovers)
-          .set({ state, taken: row.taken ?? ctx.now(), taker: caller(req) })
-          .where(eq(handovers.id, row.id))
-          .run();
-      }
-      return Promise.resolve({ ok: true as const });
+      if (!row || handoverOver(row.state)) return Promise.resolve({ ok: true as const, taken: false });
+      if (row.taker && row.taker !== caller(req)) throw refuse(409, 'another companion took it');
+      const state = moveHandover(row.state, { type: 'take' });
+      b.db
+        .update(handovers)
+        .set({ state, taken: row.taken ?? ctx.now(), taker: caller(req) })
+        .where(eq(handovers.id, row.id))
+        .run();
+      return Promise.resolve({ ok: true as const, taken: true });
     });
     serve(scope, bridge.handBack, (input, req) => {
       const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
@@ -302,7 +304,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
         if (row.taker && row.taker !== caller(req)) throw refuse(403, 'another companion took it');
         const answer =
           input.state === 'done'
-            ? { verdict: input.verdict ?? '', summary: input.summary, url: input.url }
+            ? { verdict: input.verdict ?? '', summary: input.summary, url: input.url, head: input.head }
             : { problem: input.problem };
         const event = { done: 'answer', refused: 'refuse', withdrawn: 'withdraw' } as const;
         const state = moveHandover(row.state, { type: event[input.state] });
@@ -317,6 +319,24 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     if (b.watch) serveWatchBridge(scope, b.watch, caller);
     done();
   });
+}
+
+// A hand-over still open or taken whose run is over (one an earlier version left when its run stopped): withdrawn, so
+// its companion stops the review instead of keeping on with it.
+function withdrawOrphans(db: RunsDb, now: number): void {
+  const rows = db
+    .select({ id: handovers.id, state: handovers.state, stage: runs.stage })
+    .from(handovers)
+    .innerJoin(runs, eq(runs.runId, handovers.runId))
+    .where(inArray(handovers.state, ['open', 'taken']))
+    .all();
+  for (const r of rows) {
+    if (!isOver(r.stage as Stage)) continue;
+    db.update(handovers)
+      .set({ state: moveHandover(r.state, { type: 'withdraw' }), problem: 'the run no longer wants it', answered: now })
+      .where(eq(handovers.id, r.id))
+      .run();
+  }
 }
 
 function t3Failed(error: unknown): never {

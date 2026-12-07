@@ -48,12 +48,43 @@ export async function tick(): Promise<void> {
   }
 }
 
-// The review of a hand-over the run withdrew: stopped while it runs (its follow job then sees it stopped and ends).
+// The review of a hand-over the run withdrew: dropped while it waits to start (with the job that follows it), stopped
+// while it runs (its follow job then sees it stopped and ends).
 export async function withdrawn(item: Handover): Promise<void> {
-  const [, task] = reviews.latest(`${item.repo}#${item.number}`);
+  const pr = `${item.repo}#${item.number}`;
+  if (await reviews.unqueue(pr, 'Withdrawn: the Docket run no longer wants it')) {
+    if (!jobs.queues().length) return;
+    await jobs
+      .queue(jobs.QUEUES.handovers)
+      .remove(jobIdOf(item.id))
+      .catch((error: unknown) => {
+        log.warn('docket hand-over job not removed:', item.id, String(error));
+      });
+    return;
+  }
+  const [, task] = reviews.latest(pr);
   if (!task || !machine.running(task)) return;
   const why = await tasks.stopByOwner(task);
   if (why) log.warn('docket review not stopped:', item.id, why);
+}
+
+// A hand-over of a head the companion already reviewed and published: that review's verdict is handed back, and no
+// new review starts. (The owner asking for one in chat or on the hub still gets it.)
+export async function reviewedBefore(item: Handover): Promise<boolean> {
+  const pr = `${item.repo}#${item.number}`;
+  const [, task] = reviews.latest(pr);
+  if (!task || reviews.queued(pr) || machine.running(task)) return false;
+  const r = reviewOf(task);
+  if (!r.published || r.published !== (await reviews.headOf(item.repo, item.number))) return false;
+  log.info('docket hand-over of an unchanged head, its review kept:', item.id, r.published);
+  await t3.handBack({ id: item.id, state: 'done', ...verdictOf(r), head: r.published });
+  return true;
+}
+
+function verdictOf(r: ReturnType<typeof reviewOf>) {
+  const c = r.counts;
+  const changes = Boolean(c && (c.blocking || c.open_blocking));
+  return { verdict: changes ? ('changes' as const) : ('approve' as const), summary: r.summary ?? '', url: r.url ?? '' };
 }
 
 // Ask for the review; -> when it was asked (the review to wait for starts then or later), or the problem.
@@ -81,17 +112,20 @@ export async function follow(item: Handover, asked: string): Promise<boolean> {
     await t3.handBack({ id: item.id, state: 'refused', problem });
     return true;
   }
-  const c = r.counts;
-  const changes = Boolean(c && (c.blocking || c.open_blocking));
-  const verdict = changes ? 'changes' : 'approve';
-  await t3.handBack({ id: item.id, state: 'done', verdict, summary: r.summary ?? '', url: r.url ?? '' });
+  await t3.handBack({ id: item.id, state: 'done', ...verdictOf(r), head: r.published });
   return true;
 }
 
 async function run(data: Handover, job: Job): Promise<void> {
   let asked = data.asked;
   if (!asked) {
-    await t3.takeHandover(data.id); // a companion that never gets here leaves it to the agent after a few minutes
+    // a companion that never gets here leaves it to the agent after a few minutes; one the run withdrew meanwhile
+    // (stopped, failed) is not reviewed at all
+    if (!(await t3.takeHandover(data.id))) {
+      log.info('docket hand-over no longer wanted:', data.id);
+      return;
+    }
+    if (await reviewedBefore(data)) return;
     const took = await take(data);
     if ('problem' in took) {
       log.info('docket review refused:', data.id, took.problem);
