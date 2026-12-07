@@ -374,12 +374,17 @@ export const host = {
       return null; // timed out
     }
   },
-  // why `bin` can't keep its settings in `cache`, or '' (reading one creates the cache when it is missing)
-  codeIndexCacheRefused: (bin: string, cache: string): string => {
+  // why `bin` can't keep its settings in its cache, or '': run with the environment its Accounts app gives it (`env`,
+  // its HOME and CBM_CACHE_DIR), as a check outside it has no HOME (reading one creates the cache when it is missing)
+  codeIndexCacheRefused: (bin: string, env: Record<string, string>): string => {
     if (!exists(bin)) return '';
+    const cache = env['CBM_CACHE_DIR'] ?? '';
     try {
-      const env = { ...process.env, CBM_CACHE_DIR: cache };
-      const [rc, out] = run([bin, 'config', 'get', 'auto_index'], { check: false, timeout: 60, env });
+      const [rc, out] = run([bin, 'config', 'get', 'auto_index'], {
+        check: false,
+        timeout: 60,
+        env: { ...process.env, ...env },
+      });
       return rc ? codeIndexCacheProblem(cache, out) : '';
     } catch {
       return ''; // timed out: the version check says so
@@ -683,7 +688,7 @@ async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
         if (!kept.has(join(versions, v))) rmSync(join(versions, v), { recursive: true, force: true });
       }
     });
-  const refused = plan.dry ? '' : host.codeIndexCacheRefused(link, host.codeIndexCache);
+  const refused = plan.dry ? '' : host.codeIndexCacheRefused(link, environment(cfg));
   if (refused) warn(`the host agent's code index waits: ${refused}`);
   const old = oldCodeIndex(cfg).filter((p) => lexists(p));
   if (old.length)

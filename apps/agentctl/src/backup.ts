@@ -1,5 +1,6 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
 // WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
+import { SERVICE_QUEUE_USER } from '@agentlab/contracts/channels';
 import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
 import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -18,6 +19,7 @@ import {
   Needs,
   needRoot,
   Plan,
+  readText,
   run,
   say,
   TimeoutExpired,
@@ -160,6 +162,16 @@ export function queueSources(cfg: Cluster): [string, string, string][] {
   });
 }
 
+// Who a queue's snapshot runs as: on a person's channels queue the service's user (its default user may only ping),
+// elsewhere the default user.
+export function queueAuth(cfg: Cluster, name: string): queues.Auth | undefined {
+  const who = channels.people(cfg).find((p) => channels.queueName(p) === name);
+  if (who === undefined) return undefined;
+  const password = (readText(channels.queueKey(cfg, who, SERVICE_QUEUE_USER)) ?? '').trim();
+  if (!password) throw new Failed(`the password of its ${SERVICE_QUEUE_USER} user is missing`);
+  return { user: SERVICE_QUEUE_USER, password };
+}
+
 async function snapshotQueue(cfg: Cluster, name: string, socket: string): Promise<void> {
   if (name.startsWith('agent-')) {
     // the agent's queue lives in its container: asked from there
@@ -178,7 +190,7 @@ async function snapshotQueue(cfg: Cluster, name: string, socket: string): Promis
     }
     throw new Failed('the snapshot did not finish within 120 s');
   }
-  await queues.snapshot(socket);
+  await queues.snapshot(socket, queueAuth(cfg, name));
 }
 
 export async function runBackup(cfg: Cluster, configPath: string, today: Date = new Date()): Promise<Done> {

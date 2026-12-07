@@ -8,8 +8,8 @@ COPY apps/ apps/
 RUN bun install --frozen-lockfile --production --silent --filter @agentlab/gate
 
 FROM oven/bun:${BUN_VERSION}-slim
-# its secrets on the host are this uid's (agentctl's GATE_UID)
-RUN useradd --system --no-create-home --uid 10001 gate
+# its secrets on the host are this uid's and group's (agentctl's GATE_UID)
+RUN groupadd --system --gid 10001 gate && useradd --system --no-create-home --uid 10001 --gid 10001 gate
 WORKDIR /app
 COPY --from=deps /app/package.json ./
 COPY --from=deps /app/node_modules/ node_modules/

@@ -35,10 +35,22 @@ export function decode(text: string): { value: string | number | null; error?: s
   }
 }
 
-// Send one command to the Valkey on `socket` and return its reply.
-export async function command(socket: string, args: string[], timeoutS = 10): Promise<string | number | null> {
+// A Valkey user to run a command as, on a queue whose default user may only ping (a person's channels queue).
+export interface Auth {
+  user: string;
+  password: string;
+}
+
+// Send one command to the Valkey on `socket` (as `auth`'s user when given) and return its reply.
+export async function command(
+  socket: string,
+  args: string[],
+  timeoutS = 10,
+  auth?: Auth,
+): Promise<string | number | null> {
   return new Promise((resolve, reject) => {
     let got = '';
+    let authing = auth !== undefined;
     const timer = setTimeout(() => {
       reject(new Failed(`${socket}: no answer to ${args[0] ?? ''} in ${timeoutS} s`));
     }, timeoutS * 1000);
@@ -46,10 +58,24 @@ export async function command(socket: string, args: string[], timeoutS = 10): Pr
       unix: socket,
       socket: {
         open(s) {
-          s.write(encode(args));
+          s.write((auth ? encode(['AUTH', auth.user, auth.password]) : '') + encode(args));
         },
         data(s, chunk) {
           got += chunk.toString();
+          if (authing) {
+            // AUTH answers with one line: +OK or an error
+            const end = got.indexOf('\r\n');
+            if (end < 0) return;
+            const answer = decode(got.slice(0, end + 2));
+            if (answer?.error) {
+              clearTimeout(timer);
+              s.end();
+              reject(new Failed(`${socket}: ${answer.error}`));
+              return;
+            }
+            authing = false;
+            got = got.slice(end + 2);
+          }
           const reply = decode(got);
           if (!reply) return;
           clearTimeout(timer);
@@ -70,12 +96,12 @@ export async function command(socket: string, args: string[], timeoutS = 10): Pr
 }
 
 // A snapshot of the queue on `socket` in its folder's dump.rdb: BGSAVE, then wait for LASTSAVE to move.
-export async function snapshot(socket: string, waitS = 120, sleep: Sleep = clock.sleep): Promise<void> {
-  const before = await command(socket, ['LASTSAVE']);
-  await command(socket, ['BGSAVE']);
+export async function snapshot(socket: string, auth?: Auth, waitS = 120, sleep: Sleep = clock.sleep): Promise<void> {
+  const before = await command(socket, ['LASTSAVE'], 10, auth);
+  await command(socket, ['BGSAVE'], 10, auth);
   const deadline = clock.monotonic() + waitS;
   while (clock.monotonic() < deadline) {
-    if ((await command(socket, ['LASTSAVE'])) !== before) return;
+    if ((await command(socket, ['LASTSAVE'], 10, auth)) !== before) return;
     await sleep(0.5);
   }
   throw new Failed(`${socket}: the snapshot did not finish within ${waitS} s`);

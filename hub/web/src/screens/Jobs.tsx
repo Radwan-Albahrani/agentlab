@@ -29,6 +29,7 @@ import {
   Button,
   check,
   ChipMenu,
+  CodeText,
   Console,
   EmptyState,
   GlyphTile,
@@ -617,6 +618,8 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
   const s = (ms: number) => clockAt(ms, now);
   const target = j.link ? hubPath(j.link.href) : null;
   const audit = j.audit ?? [];
+  // a reason's first line, and the lines it lists under it (what failed, one a line)
+  const [why = '', ...whyLines] = (j.failedReason ?? '').split('\n');
   return (
     <>
       {!j.owned && (
@@ -626,7 +629,12 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
       )}
       {j.owned && g === 'failed' && j.failedReason && (
         <Group header="Why it failed">
-          <Row icon={<GlyphTile icon="alert" tone="bad" />} title={j.failedReason} wrap />
+          <Row
+            icon={<GlyphTile icon="alert" tone="bad" />}
+            title={why}
+            detail={whyLines.length ? <CodeText text={whyLines.map((l) => l.trim()).join('\n')} /> : undefined}
+            wrap
+          />
         </Group>
       )}
       <Group>
