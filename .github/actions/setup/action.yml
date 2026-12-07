@@ -31,9 +31,24 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: oven-sh/setup-bun@v2.2.0
-      with:
-        bun-version-file: .bun-version
+    # Bun straight from its release, checked against the release's sums: a cached copy (48 MB) took 2.7 s to restore
+    # and its download stalled now and then for 5 s more. Node's first start reads it off a cold disk (2-4 s): a
+    # job that starts a Node tool reads it now, beside the download.
+    - shell: bash
+      env:
+        START: ${{ inputs.start }}
+      run: |
+        s=$(date +%s%N)
+        [ -z "$START" ] || (cat "$(readlink -f "$(command -v node)")" >/dev/null 2>&1 &)
+        case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=aarch64 ;; *) echo "no Bun for $(uname -m)"; exit 1 ;; esac
+        url=https://github.com/oven-sh/bun/releases/download/bun-v$(cat .bun-version)
+        cd "$RUNNER_TEMP"
+        curl -fsSLZ --remote-name-all "$url/bun-linux-$arch.zip" "$url/SHASUMS256.txt"
+        grep " bun-linux-$arch.zip\$" SHASUMS256.txt | sha256sum -c --quiet
+        unzip -q -o "bun-linux-$arch.zip"
+        mkdir -p ~/.bun/bin && mv "bun-linux-$arch/bun" ~/.bun/bin/bun
+        echo "$HOME/.bun/bin" >>"$GITHUB_PATH"
+        echo "Bun $(~/.bun/bin/bun --version): $((($(date +%s%N) - s) / 1000000)) ms"
     - id: affected
       shell: bash
       run: bun scripts/ci/affected.ts ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
