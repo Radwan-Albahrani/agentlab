@@ -1,7 +1,12 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketUpload } from '../api/docket';
-import type { DocketActor, DocketBoard, DocketCard, DocketPriority } from '../api/types';
+import type {
+  Actor as DocketActor,
+  Board as DocketBoard,
+  IssueCard as DocketCard,
+  Priority as DocketPriority,
+} from '@agentlab/contracts/docket';
 import {
   actorKey,
   bulkShown,
@@ -206,7 +211,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
     const reply = await act('create-issue', { board: d.board.id, title: title.trim(), body, ...draft }, { quiet: true });
     setBusy(false);
     if (!reply) return;
-    const made = reply.issue;
+    const made = 'issue' in reply ? reply.issue : null;
     if (made)
       say(`${made.identifier} created`, {
         action: { label: 'Open', run: () => void navigate(`/docket/${made.identifier}`) },

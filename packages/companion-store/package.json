@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./policy": "./src/policy.ts",
+    "./tables": "./src/tables.ts",
     "./settings-rule": "./src/settings-rule.ts"
   },
   "dependencies": {

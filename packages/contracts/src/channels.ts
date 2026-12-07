@@ -2,7 +2,7 @@
 // companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel and
 // companion, reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served
 // by the channels service, except `hooks`, which a companion serves.
-import { accountProblem, CHAT_APPS, type ChatApp } from '@agentlab/cluster';
+import { accountProblem, CHANNEL_ID, CHAT_APPS, COMPANION_NAME, type ChatApp } from '@agentlab/cluster';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -18,8 +18,8 @@ export function gowaHost(channel: string): string {
 }
 
 // A channel's id: cluster-unique, a companion name's rules (leafy-slack, work-whatsapp).
-export const ChannelId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
-export const CompanionName = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
+export const ChannelId = z.string().regex(CHANNEL_ID);
+export const CompanionName = z.string().regex(COMPANION_NAME);
 export const Trigger = z.string().regex(/^\/[\p{L}\p{N}_-]{1,30}$/u);
 
 // --- the lifecycle (apps/channels/src/machine.ts) -----------------------------------------------------------------

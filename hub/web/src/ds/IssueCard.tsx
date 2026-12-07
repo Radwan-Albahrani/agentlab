@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Checkbox, Icon } from 'liquid-glass-ui-sdk';
 import { colors, duration, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { ReactNode } from 'react';
-import type { DocketBoard, DocketCard, DocketStatus } from '../api/types';
+import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/contracts/docket';
 import {
   ageIn,
   assigneeName,

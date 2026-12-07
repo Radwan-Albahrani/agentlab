@@ -3,8 +3,8 @@
 // status of everyone else's (what kind of job, its state and times: never its title, reason or log, which can carry
 // chat content) and controls the host's. Every control goes to the stack that owns the job, in the viewer's name.
 import { CallError, type Client } from '@agentlab/contracts';
-import type { HeldUpdate } from '@agentlab/contracts/host';
-import type { JobAction, JobRef, jobs, JobView, QueueView, ScheduleView } from '@agentlab/contracts/jobs';
+import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/contracts/hub-system';
+import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/contracts/jobs';
 import { JOB_ACTIONS } from '@agentlab/contracts/jobs';
 import { companions, displayName, ids, isHostAgent } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion } from '../ctx.ts';
@@ -14,11 +14,9 @@ import type { View } from './common.ts';
 
 type JobsApi = Client<typeof jobs>;
 
-export type SourceKind = 'host' | 'agent' | 'companion' | 'hub';
-
 interface Source {
   key: string;
-  kind: SourceKind;
+  kind: JobSourceKind;
   label: string;
   agent: string; // the agent it belongs to ('' for the host's and the hub's)
   owned: boolean; // the viewer controls its jobs (the hub's own: per job, by whose it is)
@@ -80,8 +78,6 @@ export function kindWords(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export type HubJob = JobView & { source: string; sourceLabel: string; kind: SourceKind; agent: string; owned: boolean };
-
 // Another person's job, as an admin may see it: its kind, state and times only (never a link into their chats).
 export function statusOnly(j: JobView): JobView {
   const { audit: _audit, link: _link, ...rest } = j;
@@ -95,16 +91,23 @@ export function statusOnly(j: JobView): JobView {
 }
 
 // The job's link as the viewer opens it: a T3 chat becomes a link into its agent's T3 app; none when it can't be.
-function linked(v: View, s: Source, j: JobView): JobView {
-  const { link, ...rest } = j;
-  if (!link) return rest;
+function linked(v: View, s: Source, link: JobLink): HubJob['link'] {
   const href = (link.thread && s.agent ? v.hub.t3.threadLink(s.agent, link.thread) : '') || link.href;
-  return href ? { ...rest, link: { label: link.label, href } } : rest;
+  return href ? { label: link.label, href } : undefined;
 }
 
 function shaped(v: View, s: Source, j: JobView, owned: boolean): HubJob {
-  const seen = owned ? linked(v, s, j) : statusOnly(j);
-  return { ...seen, source: s.key, sourceLabel: s.label, kind: s.kind, agent: s.agent, owned };
+  const { link, ...seen } = owned ? j : statusOnly(j);
+  const shown = link && linked(v, s, link);
+  return {
+    ...seen,
+    ...(shown ? { link: shown } : {}),
+    source: s.key,
+    sourceLabel: s.label,
+    kind: s.kind,
+    agent: s.agent,
+    owned,
+  };
 }
 
 async function hubOwned(v: View, j: JobView): Promise<boolean | null> {
@@ -125,14 +128,6 @@ async function through<T>(s: Source, work: () => Promise<T>): Promise<T> {
     if (error instanceof Error && error.name === 'Refused') throw new Refusal(error.message, { cause: error });
     throw new Refusal(`${s.label} is not reachable right now.`, { cause: error });
   }
-}
-
-export interface JobsPage {
-  sources: { key: string; label: string; kind: SourceKind; agent: string; owned: boolean; reachable: boolean }[];
-  jobs: HubJob[];
-  queues: (QueueView & { source: string; sourceLabel: string })[];
-  schedules: (ScheduleView & { source: string; sourceLabel: string })[];
-  held: HeldUpdate[]; // updates the host's dependency job held back (an admin's), with their logs
 }
 
 export async function jobsPage(v: View): Promise<JobsPage> {

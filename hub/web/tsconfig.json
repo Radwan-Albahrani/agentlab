@@ -13,7 +13,10 @@
     "isolatedModules": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
-    "types": ["vite/client", "vitest/globals"]
+    "types": ["vite/client", "vitest/globals"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "paths": { "@agentlab/contracts/*": ["../../packages/contracts/src/*.ts"] }
   },
   "include": ["src"]
 }

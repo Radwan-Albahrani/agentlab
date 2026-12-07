@@ -1,4 +1,4 @@
-import type { MyChannel } from '../api/types';
+import type { MyChannel } from '@agentlab/contracts/hub-system';
 import {
   accessOf,
   accountOf,
@@ -23,8 +23,8 @@ test('a state reads as a pill; no state is the service not answering', () => {
 });
 
 test('the detail comes first, else the reason', () => {
-  expect(lifeLine({ detail: 'waiting for the QR code', reason: 'x' })).toBe('waiting for the QR code');
-  expect(lifeLine({ detail: '', reason: 'token rejected' })).toBe('token rejected');
+  expect(lifeLine({ detail: 'waiting for the QR code', reason: 'banned' })).toBe('waiting for the QR code');
+  expect(lifeLine({ detail: '', reason: 'token_revoked' })).toBe('token_revoked');
   expect(lifeLine({ detail: '', reason: null })).toBe('');
 });
 
@@ -71,10 +71,10 @@ test('how a companion is called on a channel', () => {
   expect(attachLine({ default: false, words: [] })).toBe('');
 });
 
-test('a bot holds one companion, your own account several; a hub before the field says so by pairing', () => {
-  expect(accountOf({ pairing: 'bot' })).toBe('bot');
-  expect(accountOf({ pairing: 'device' })).toBe('self');
-  expect(accountOf({ pairing: 'bot', account: 'self' })).toBe('self');
+test('a bot holds one companion, your own account several; an app the registry lost reads as a bot', () => {
+  expect(accountOf({ account: 'bot' })).toBe('bot');
+  expect(accountOf({ account: 'self' })).toBe('self');
+  expect(accountOf(undefined)).toBe('bot');
 });
 
 const channel = (id: string, app: string, over: Partial<MyChannel> = {}): MyChannel => ({
@@ -97,13 +97,21 @@ test('a row says the tokens to set, else what is wrong, else who listens', () =>
   const s = { file: 'f', label: 'l', how: '', required: true, set: false };
   const leafy = { companion: 'leafy', display: 'Leafy', name: 'Leafy', default: true, triggers: [], words: [], access: [] };
   expect(channelDetail(channel('a', 'slack', { secrets: [s, { ...s, file: 'g' }] }))).toBe('2 tokens to set');
-  expect(channelDetail(channel('a', 'slack', { state: 'offline', reason: 'token revoked' }))).toBe('token revoked');
+  expect(channelDetail(channel('a', 'slack', { state: 'failed', reason: 'token_revoked' }))).toBe('token_revoked');
   expect(channelDetail(channel('a', 'slack', { attach: [leafy] }))).toBe('Leafy');
   expect(channelDetail(channel('a', 'slack'))).toBe('No companion');
 });
 
 test('channels group by app in the registry order, an app it lost last', () => {
-  const app = (id: string) => ({ id, name: id.toUpperCase(), icon: '', about: '', pairing: 'bot' as const, secrets: [] });
+  const app = (id: string) => ({
+    id,
+    name: id.toUpperCase(),
+    icon: '',
+    about: '',
+    pairing: 'bot' as const,
+    account: 'bot' as const,
+    secrets: [],
+  });
   const groups = byApp({
     apps: [app('slack'), app('whatsapp')],
     mine: [channel('fam', 'whatsapp'), channel('gone', 'irc'), channel('work', 'slack'), channel('team', 'slack')],

@@ -2,6 +2,7 @@
 
 export const ID = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$/; // an agent: its container, network and host names
 export const COMPANION_NAME = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion: its folders, container, requests
+export const CHANNEL_ID = /^[a-z][a-z0-9-]{1,40}$/; // a chat-app connection of the channels service
 export const RESERVED: ReadonlySet<string> = new Set(['edge', 'gate', 'hub', 'coolify', 'core', 'tinyauth']);
 export const EMAIL = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/; // who signs in; never a '/', as it can name a folder
 export const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/; // one DNS label: a host name with no dots

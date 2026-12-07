@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import type { Decision, NeedItem } from '../api/types';
+import type { NeedItem } from '@agentlab/contracts/hub';
+import type { Decision } from '@agentlab/contracts/hub-companions';
 import { inbox, samePerson, worthALook } from './inbox';
 
 const need = (title: string, over: Partial<NeedItem> = {}): NeedItem => ({

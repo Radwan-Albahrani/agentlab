@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { useAgents, useNowBoard } from '../api/queries';
-import type { AgentCard, NowAgent } from '../api/types';
+import type { NowAgent } from '@agentlab/contracts/hub';
+import type { AgentCard } from '@agentlab/contracts/hub-agents';
 import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '../lib/agentState';
 import { gbFromMB, plural } from '../lib/format';
 import { peopleOnline } from '../lib/hostAgent';

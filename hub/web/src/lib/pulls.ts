@@ -1,4 +1,4 @@
-import type { Pull, PullOutcome, ReviewPlan } from '../api/types';
+import type { Pull, PullOutcome, ReviewPlan } from '@agentlab/contracts/hub-companions';
 import { capitalize, plural } from './format';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';

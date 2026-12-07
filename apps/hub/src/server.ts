@@ -3,6 +3,7 @@
 import { UPLOAD_MAX } from '@agentlab/contracts/docket';
 import { notify as docketNotify } from '@agentlab/contracts/docket-notify';
 import { serve, useContracts } from '@agentlab/contracts/fastify';
+import type { HubEvent } from '@agentlab/contracts/hub';
 import { identify, keyBytes, type Viewer } from '@agentlab/scope';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { lookup } from 'node:dns/promises';
@@ -323,7 +324,8 @@ async function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions)
   raw.on('close', () => {
     tab.closed = true;
   });
-  raw.write(`retry: 3000\n\ndata: ${JSON.stringify({ changed: [], build: h.build })}\n\n`);
+  const data = (event: HubEvent) => `data: ${JSON.stringify(event)}\n\n`;
+  raw.write(`retry: 3000\n\n${data({ changed: [], build: h.build })}`);
   let seen: Record<string, string> | undefined;
   while (!tab.closed && performance.now() < end) {
     try {
@@ -332,7 +334,7 @@ async function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions)
       const fresh = await changes({ ...v, ctx });
       const changed = seen ? Object.keys(fresh).filter((k) => seen?.[k] !== fresh[k]) : [];
       seen = fresh;
-      raw.write(changed.length ? `data: ${JSON.stringify({ changed })}\n\n` : ': quiet\n\n');
+      raw.write(changed.length ? data({ changed }) : ': quiet\n\n');
     } catch (error) {
       h.log.warn('a look for changes failed:', error);
       raw.write(': quiet\n\n');

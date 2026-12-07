@@ -1,4 +1,4 @@
-import type { HubJob } from '../api/types';
+import type { HubJob } from '@agentlab/contracts/hub-system';
 import {
   actionsFor,
   clockAt,
@@ -26,6 +26,7 @@ function job(id: string, state: HubJob['state'], extra: Partial<HubJob> = {}): H
     attempts: 8,
     nextTryAt: null,
     failedReason: null,
+    progress: null,
     createdAt: NOW - 60_000,
     finishedAt: null,
     source: 'agent:sara',

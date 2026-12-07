@@ -1,15 +1,15 @@
+import type { AgentWatch as Watch } from '@agentlab/contracts/hub-agents';
+import type { Tone } from '@agentlab/contracts/hub-parts';
 import type {
   CheckVerdict,
   ClaimState,
+  ClaimView as WatchClaim,
   FixState,
+  NeedKind as WatchNeed,
   SigninState,
-  Tone,
   Verdict,
-  Watch,
-  WatchClaim,
-  WatchNeed,
   WatchState,
-} from '../api/types';
+} from '@agentlab/contracts/watch';
 import { ago, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,

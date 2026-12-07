@@ -1,5 +1,5 @@
 import { useDisplay } from '../api/queries';
-import type { DisplayMode } from '../api/types';
+import type { DisplayMode } from '@agentlab/contracts/hub-system';
 import { ChipMenu, EmptyState, Group, Icon, Row, Screen, SkeletonRows, Status, SwitchRow } from '../ds';
 import { useAct } from './act';
 

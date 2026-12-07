@@ -1,4 +1,9 @@
-import type { DocketBoard, DocketBoardSummary, DocketLinear, DocketStatus } from '../../api/types';
+import type {
+  Board as DocketBoard,
+  BoardSummary as DocketBoardSummary,
+  LinearState as DocketLinear,
+  Status as DocketStatus,
+} from '@agentlab/contracts/docket';
 import { moveQuestion, moveTargets } from './picks';
 import { scopeOf } from './sheets';
 

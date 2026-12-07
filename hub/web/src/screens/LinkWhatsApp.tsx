@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { MyChannel, WhatsappLink } from '../api/types';
+import type { WhatsappLink } from '@agentlab/contracts/hub-companions';
+import type { MyChannel } from '@agentlab/contracts/hub-system';
 import { useNow } from '../lib/useNow';
 import { FieldRow, GlyphTile, Group, Inline, press, Qr, Row, Text } from '../ds';
 import { useAct } from './act';

@@ -2,13 +2,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '../lib/decision';
 import { api, post } from './client';
-import type * as T from './types';
+import type { Companion, Decision } from '@agentlab/contracts/hub-companions';
 
 // What the hub's pages change, optimistically: the page shows the change at once and the hub is told after.
 
 export interface Asked {
   companion: string;
-  d: T.Decision;
+  d: Decision;
 }
 
 export interface Decisions {
@@ -221,9 +221,9 @@ export function useChannelFeature(companion: string) {
   return useCallback(
     async (app: string, key: string, value: unknown) => {
       const query = ['companion', companion];
-      const before = qc.getQueryData<T.Companion>(query);
+      const before = qc.getQueryData<Companion>(query);
       if (before)
-        qc.setQueryData<T.Companion>(query, {
+        qc.setQueryData<Companion>(query, {
           ...before,
           apps: before.apps.map((a) =>
             a.id === app ? { ...a, features: a.features.map((f) => (f.key === key ? { ...f, value } : f)) } : a,

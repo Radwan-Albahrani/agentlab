@@ -40,7 +40,7 @@ test('a member change runs the tests it reaches, without the web app or the imag
 test('the lint checks the members a change reaches and scripts/, never for the web app, a test fixture or docs', () => {
   expect(select(['packages/files/src/index.ts'], ws).lint).toBe('apps/host apps/hub packages/files scripts');
   expect(select(['scripts/boundaries.ts'], ws).lint).toBe('scripts');
-  for (const f of ['hub/web/src/api/types.ts', 'cluster.example.json', 'host/install', 'docs/architecture.md'])
+  for (const f of ['hub/web/src/api/client.ts', 'cluster.example.json', 'host/install', 'docs/architecture.md'])
     expect(select([f], ws).lint).toBe('');
   expect(select(['bun.lock'], ws).lint).toBe('all');
 });
@@ -77,11 +77,17 @@ test('the CI, the toolchain and the root configs run everything', () => {
   }
 });
 
-test("the web app runs its own checks, the hub's tests (they read its API types) and the browser", () => {
-  const s = select(['hub/web/src/api/types.ts'], ws);
+test("the web app runs its own checks, the hub's tests (they read its fixtures) and the browser", () => {
+  const s = select(['hub/web/src/api/client.ts'], ws);
   expect(s.tests).toBe('apps/hub');
   expect([s.web, s.e2e]).toEqual([true, true]);
   expect(s.images).toEqual([]);
+});
+
+test("the web app's checks also run for a change that reaches the contracts it reads", () => {
+  const s = select(['packages/contracts/src/hub.ts'], ws);
+  expect([s.web, s.e2e]).toEqual([true, true]);
+  expect(select(['packages/files/src/index.ts'], ws).web).toBe(false);
 });
 
 test('the browser specs run only the browser suite; docs run nothing', () => {

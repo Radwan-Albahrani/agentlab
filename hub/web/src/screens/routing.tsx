@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useCompanionRouting, useRoutingTry } from '../api/queries';
-import type { ChatAppId, Companion, Match, NoticeKind, Routing, Rule, RuleAction, Work } from '../api/types';
+import type { Companion, Match, NoticeKind, Routing, Rule, RuleAction, Work } from '@agentlab/contracts/hub-companions';
+import type { ChatAppId } from '@agentlab/contracts/hub-parts';
 import { chatApp } from '../lib/companion';
 import {
   ANY,

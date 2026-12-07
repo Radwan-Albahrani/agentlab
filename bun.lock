@@ -212,6 +212,7 @@
       "name": "@agentlab/contracts",
       "dependencies": {
         "@agentlab/cluster": "workspace:*",
+        "@agentlab/companion-store": "workspace:*",
         "@agentlab/docket": "workspace:*",
         "fastify": "5.12.8",
         "fastify-type-provider-zod": "7.0.0",
