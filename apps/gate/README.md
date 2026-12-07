@@ -3,7 +3,7 @@
 The gate decides who reaches what. It answers the edge's pass 1 (`GET /verify`, Traefik forwardAuth, on every
 request) and serves its own pages in pass 2. It is the one place that says yes or no, so it fails closed: anything
 it doesn't recognise is a 403. See `docs/architecture.md` ("Access modes", "Edge: two passes"). Fastify on Bun, no
-queue; runs as uid 10001.
+queue; runs as uid and gid 10001 (the group that reads the agents' Accounts keys).
 
 ## Pass 1: `/verify`
 

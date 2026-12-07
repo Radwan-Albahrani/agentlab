@@ -380,6 +380,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     edge: edgeService(cfg),
     gate: {
       ...image(cfg, 'gate'),
+      user: `${GATE_UID}:${GATE_UID}`, // the group the Accounts keys are readable by
       restart: 'unless-stopped',
       init: true,
       environment: gateEnv,

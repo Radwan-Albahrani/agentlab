@@ -1,16 +1,27 @@
 // The keys an agent's Accounts app checks: the hub's and the gate's (every route but the companions'), and each
 // companion's own bridge key, which says which companion calls.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chownSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { sign, verify } from 'node:crypto';
 import * as apply from '../src/apply.ts';
 import * as channels from '../src/channels.ts';
 import { HOST_AGENT_ID, type Cluster } from '../src/config.ts';
+import * as doctor from '../src/doctor.ts';
+import { Checks, type Check } from '../src/health.ts';
 import * as hostagent from '../src/hostagent.ts';
 import * as render from '../src/render.ts';
 import * as template from '../src/template.ts';
 import { Plan } from '../src/util.ts';
-import { BASE, quiet, resolve, tempDir } from './helpers.ts';
+import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from './helpers.ts';
 
 let tmp: string;
 let done: () => void;
@@ -151,5 +162,33 @@ describe('the gate', () => {
     ).services['gate'];
     expect(gate?.volumes).toContain(`${tmp}/${render.ACCOUNTS_KEYS_DIR}:${render.GATE_ACCOUNTS_KEYS}:ro`);
     expect(gate?.environment['GATE_ACCOUNTS_KEYS']).toBe(render.GATE_ACCOUNTS_KEYS);
+  });
+
+  test('runs as the group the keys are readable by', () => {
+    const gate = (render.core(cfg) as { services: Record<string, { user: string }> }).services['gate'];
+    expect(gate?.user).toBe(`${render.GATE_UID}:${render.GATE_UID}`);
+    expect(readFileSync(`${REPO_ROOT}/apps/gate/Dockerfile`, 'utf8')).toContain(
+      `--uid ${render.GATE_UID} --gid ${render.GATE_UID}`,
+    );
+  });
+
+  test("the next apply gives keys of another group back to the gate's; doctor names them until then", async () => {
+    await apply.accountsKeys(cfg, new Plan(false));
+    const dir = `${tmp}/${render.ACCOUNTS_KEYS_DIR}`;
+    const ok = (gid: number | null): Check | undefined => {
+      const c = new Checks();
+      doctor.gateKeys(cfg, c, gid);
+      return c.items[0];
+    };
+    expect(ok(render.GATE_UID)?.ok).toBe(true);
+    expect(ok(999)?.message).toBe(`the gate runs as group 999, but the Accounts keys are group ${render.GATE_UID}'s`);
+    chownSync(`${dir}/sara.key`, 0, 999);
+    chownSync(dir, 0, 999);
+    expect(ok(render.GATE_UID)?.message).toBe(
+      `the gate can't read ${dir}, ${dir}/sara.key (not root:${render.GATE_UID} 0750/0640)`,
+    );
+    await apply.accountsKeys(cfg, new Plan(false));
+    for (const p of [dir, `${dir}/sara.key`]) expect(statSync(p).gid).toBe(render.GATE_UID);
+    expect(ok(render.GATE_UID)?.ok).toBe(true);
   });
 });

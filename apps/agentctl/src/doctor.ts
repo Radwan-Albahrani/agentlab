@@ -2,6 +2,7 @@
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { release } from 'node:os';
 import { dirname } from 'node:path';
+import * as apply from './apply.ts';
 import * as backup from './backup.ts';
 import * as cloudflare from './cloudflare.ts';
 import * as codeindex from './codeindex.ts';
@@ -799,6 +800,40 @@ export async function cluster(cfg: Cluster, c: Checks): Promise<void> {
     );
   }
   stacks(cfg, c);
+  gateKeys(cfg, c);
+}
+
+// The running gate's group id, or null when no gate runs.
+function gateGid(cfg: Cluster): number | null {
+  const id = deploy.containers(cfg, 'agentlab-core', 'gate')[0];
+  if (!id) return null;
+  const [rc, out] = run(['docker', 'exec', id, 'id', '-g'], { check: false });
+  return rc === 0 && /^\d+$/.test(out.trim()) ? Number(out.trim()) : null;
+}
+
+// The gate reads each agent's Accounts key through its group; without it, it can't tell anyone's onboarding state.
+export function gateKeys(cfg: Cluster, c: Checks, gid: number | null = gateGid(cfg)): void {
+  if (!isRoot()) {
+    c.sudo('gate-keys', "the gate's access to the Accounts keys");
+    return;
+  }
+  const dir = `${cfg.data}/${render.ACCOUNTS_KEYS_DIR}`;
+  const keys = isDir(dir) ? readdirSync(dir).filter((n) => n.endsWith('.key')) : [];
+  const bad = [
+    ...(apply.gateReadable(dir, 0o750) ? [] : [dir]),
+    ...keys.map((n) => `${dir}/${n}`).filter((p) => !apply.gateReadable(p, 0o640)),
+  ];
+  const group = gid !== null && gid !== render.GATE_UID;
+  c.add(
+    'gate-keys',
+    !bad.length && !group,
+    group
+      ? `the gate runs as group ${gid}, but the Accounts keys are group ${render.GATE_UID}'s`
+      : bad.length
+        ? `the gate can't read ${bad.join(', ')} (not root:${render.GATE_UID} 0750/0640)`
+        : 'the gate reads the Accounts keys',
+    'agentctl apply',
+  );
 }
 
 // Every stack up, each of its containers running; a companion stopped until its owner sets it up is a warning.
