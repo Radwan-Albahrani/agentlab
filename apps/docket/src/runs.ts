@@ -792,7 +792,7 @@ export async function decide(
       return 'Left open: merge it on GitHub when you want; Docket follows.';
     }
     const at = ctx.now() + UNDO_MS;
-    ctx.db.update(runs).set({ mergeAt: at }).where(eq(runs.id, run.id)).run();
+    ctx.db.update(runs).set({ mergeAt: at, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
     await ctx.jobs.mergeOk(run.id, by, UNDO_MS);
     return `Merging in ${UNDO_MS / 1000} s.`;
   }
@@ -802,7 +802,7 @@ export async function decide(
     return 'Sent to the agent.';
   }
   if (kind === 'stop') {
-    ctx.db.update(runs).set({ ask: null }).where(eq(runs.id, run.id)).run();
+    ctx.db.update(runs).set({ ask: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
     if (yes) await stopRun(ctx, issue, by, 'taken off the agent');
     return yes ? 'Stopping its T3 chat.' : 'It finishes this run.';
   }
@@ -828,7 +828,7 @@ export async function undo(ctx: Ctx, who: PersonWho, issue: IssueRow): Promise<s
   if (run.mergeAt <= ctx.now() || !(await ctx.jobs.undoMerge(run.id))) {
     throw new DocketError('Too late to undo: it is merging.');
   }
-  ctx.db.update(runs).set({ mergeAt: 0 }).where(eq(runs.id, run.id)).run();
+  ctx.db.update(runs).set({ mergeAt: 0, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
   log(ctx, issue.id, 'decided', `person:${who.email}`, '', '', 'merge: undone');
   return 'Undone: nothing was merged.';
 }
@@ -837,7 +837,7 @@ export async function undo(ctx: Ctx, who: PersonWho, issue: IssueRow): Promise<s
 export async function mergeOkRan(ctx: Ctx, runId: string, by: string): Promise<void> {
   const run = ctx.db.select().from(runs).where(eq(runs.id, runId)).get();
   if (run?.stage !== 'merge_ok' || !run.mergeAt) return; // undone, stopped, or merged meanwhile
-  ctx.db.update(runs).set({ mergeAt: 0 }).where(eq(runs.id, run.id)).run();
+  ctx.db.update(runs).set({ mergeAt: 0, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
   await sendDecide(ctx, run, 'merge', true, by);
 }
 
@@ -879,11 +879,11 @@ export async function assigned(ctx: Ctx, before: IssueRow, after: IssueRow, boar
         text: 'It was taken off the agent while it works on it. Stop the run?',
         at: ctx.now(),
       };
-      ctx.db.update(runs).set({ ask }).where(eq(runs.id, run.id)).run();
+      ctx.db.update(runs).set({ ask, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
       if (owner) await addNotice(ctx, { person: owner, board, issue: after, kind: 'ask', by });
     }
   } else if (isRunning(run) && run.ask?.kind === 'stop') {
-    ctx.db.update(runs).set({ ask: null }).where(eq(runs.id, run.id)).run();
+    ctx.db.update(runs).set({ ask: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
   }
   if (before.start && after.assignee?.kind !== 'agent') setStart(ctx, after, null);
   const now = after.assignee;

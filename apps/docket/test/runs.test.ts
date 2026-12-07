@@ -325,6 +325,38 @@ describe('a run’s reports', () => {
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({ stage: 'merged', ask: null, waitsOn: '' });
   });
 
+  test('every change to a run’s ask or merge time bumps its updated stamp', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'Run',
+      assignee: OMARS,
+      status: role('ready'),
+    });
+    const stamp = () => runOf(w.ctx, get(w.ctx, issue.id))?.updated ?? 0;
+    const pr = { repo: 'acme/app', number: 7, url: 'https://github.com/acme/app/pull/7' };
+    const mergeAsk = { kind: 'merge', text: 'Approved, checks green' };
+    await say(w, issue.id, 'planning');
+    await say(w, issue.id, 'plan_ok', { ask: { kind: 'plan', text: 'Plan' } });
+    await say(w, issue.id, 'working');
+    await say(w, issue.id, 'pr_open', { pr });
+    await say(w, issue.id, 'reviewing');
+    await say(w, issue.id, 'merge_ok', { ask: mergeAsk });
+    let last = stamp();
+    w.tick();
+    await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, ''); // sets mergeAt
+    expect(stamp()).toBeGreaterThan(last);
+    last = stamp();
+    w.tick();
+    await undo(w.ctx, person(OMAR), get(w.ctx, issue.id)); // clears mergeAt
+    expect(stamp()).toBeGreaterThan(last);
+    await say(w, issue.id, 'merge_ok', { ask: mergeAsk });
+    await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '');
+    last = stamp();
+    w.tick(6000);
+    await mergeOkRan(w.ctx, runId(w, issue.id), `person:${OMAR}`); // clears mergeAt
+    expect(stamp()).toBeGreaterThan(last);
+  });
+
   test('moves only along the stages, and only from the agent that runs it', async () => {
     const { w, role, board } = await setup();
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
