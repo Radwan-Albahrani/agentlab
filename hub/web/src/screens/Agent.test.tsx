@@ -414,3 +414,110 @@ describe('the host agent', () => {
     await expect(screen.findByText('1 of 2')).resolves.toBeTruthy();
   });
 });
+
+describe('public URLs', () => {
+  const saraPage: AgentPage = {
+    ...hostPage,
+    agent: { ...hostPage.agent, name: 'sara', host: false, links: { chat: '' } },
+    owner: 'sara@example.com',
+    public: [
+      {
+        name: 'app',
+        port: 8080,
+        path: '',
+        url: 'https://app-sara.example.com',
+        at: 1_790_000_000_000,
+        status: 'pending',
+        live: false,
+        why: "waiting for sara@example.com's approval",
+      },
+      {
+        name: 't3',
+        port: 3773,
+        path: '/api/hooks/',
+        url: 'https://t3-sara.example.com/api/hooks/',
+        at: 1,
+        status: 'approved',
+        approvedBy: 'sara@example.com',
+        live: true,
+        why: '',
+      },
+      {
+        name: 'api',
+        port: 3000,
+        path: '/webhook',
+        url: 'https://api-sara.example.com/webhook',
+        at: 2,
+        status: 'approved',
+        live: false,
+        why: 'the public tunnel is not set up yet (agentctl apply)',
+      },
+    ],
+  };
+
+  // the reads as `show` answers them, and each POST with its body, answered with `message`
+  function showWithPosts(message = 'Done') {
+    const posts: [string, unknown][] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        const at = new URL(url, 'http://hub.example.com').pathname;
+        if (init?.method === 'POST') {
+          posts.push([at, JSON.parse(init.body as string) as unknown]);
+          return Promise.resolve(Response.json({ message }));
+        }
+        const body = at === '/api/agents/sara' ? saraPage : answers[at];
+        return Promise.resolve(body === undefined ? Response.json({}, { status: 404 }) : Response.json(body));
+      }),
+    );
+    render(
+      <ApiProvider>
+        <AskProvider>
+          <MemoryRouter initialEntries={['/agents/sara']}>
+            <Routes>
+              <Route path="/agents/:name" element={<Agent />} />
+            </Routes>
+          </MemoryRouter>
+        </AskProvider>
+      </ApiProvider>,
+    );
+    return posts;
+  }
+
+  it('shows each route with where it stands: waiting for you, live, or not live yet and why', async () => {
+    showWithPosts();
+    const app = await screen.findByLabelText("sara's public URL app");
+    expect(app.textContent).toContain('Waiting for you');
+    expect(app.textContent).toContain('port 8080');
+    const t3 = screen.getByLabelText("sara's public URL t3");
+    expect(t3.textContent).toContain('Live');
+    expect(t3.textContent).toContain('/api/hooks/ only');
+    const api = screen.getByLabelText("sara's public URL api");
+    expect(api.textContent).toContain('Not live yet');
+    expect(api.textContent).toContain('the public tunnel is not set up yet');
+  });
+
+  it('Approve sends the route as shown (port, path, when it was asked); Decline only its name', async () => {
+    const posts = showWithPosts('port 8080 is public at https://app-sara.example.com');
+    fireEvent.click(await screen.findByText('Approve'));
+    await vi.waitFor(() => {
+      expect(posts).toEqual([['/api/agents/sara/public/approve', { name: 'app', port: 8080, path: '', at: 1_790_000_000_000 }]]);
+    });
+    fireEvent.click(screen.getByText('Decline'));
+    await vi.waitFor(() => {
+      expect(posts.at(-1)).toEqual(['/api/agents/sara/public/decline', { name: 'app' }]);
+    });
+  });
+
+  it('Remove asks first, then takes an approved route off', async () => {
+    const posts = showWithPosts();
+    fireEvent.click(await screen.findByRole('button', { name: 't3: actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    await expect(screen.findByText('Take t3 off the internet?')).resolves.toBeTruthy();
+    expect(posts).toEqual([]); // nothing until it is confirmed
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    await vi.waitFor(() => {
+      expect(posts).toEqual([['/api/agents/sara/public/remove', { name: 't3' }]]);
+    });
+  });
+});

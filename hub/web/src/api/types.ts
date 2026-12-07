@@ -263,7 +263,22 @@ export interface AgentPage {
   convert?: Convert | null; // its disk's conversion to btrfs, while one is under way
   owner: string;
   mine: boolean; // false when an admin views someone else's
-  public?: { name: string; port: number; path: string; url: string }[]; // its public URLs ([public])
+  public?: PublicUrl[]; // its public URLs ([public])
+}
+
+/** One of an agent's public URLs (`agentlab expose`): pending until its owner (or an admin) approves it; live once
+ * approved and the cluster's public side is set up, else why not. */
+export interface PublicUrl {
+  name: string;
+  port: number;
+  path: string; // '' for every path
+  url: string;
+  at: number; // epoch ms it was asked for: an Approve names it
+  status: 'pending' | 'approved';
+  approvedAt?: number; // epoch ms
+  approvedBy?: string;
+  live: boolean;
+  why: string; // why it isn't served ('' when it is)
 }
 
 export interface Flow {
