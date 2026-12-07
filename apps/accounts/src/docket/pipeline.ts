@@ -42,7 +42,9 @@ import {
   type SavedRun,
   type Stage,
 } from '@agentlab/docket';
+import { ladderLine, modelsLine, type Ask as Rung, type Pick, type Plan } from '@agentlab/review/triage';
 import type { Ctx } from '../ctx.ts';
+import { REVIEW_MODELS } from '../t3.ts';
 import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import { STEP_WORDS, type pipelineStall, type pipelineStep } from '../queue.ts';
@@ -50,6 +52,7 @@ import type { Tree } from '../t3.ts';
 import { seen, type ChatRuns, type Chats } from './chats.ts';
 import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
+import { brief as reviewBrief, size as sizeReview } from './review-plan.ts';
 import { going, pause } from './stopping.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
@@ -89,6 +92,7 @@ export interface Facts {
   send: Owed | null;
   reviewThread: string;
   reviewBy: '' | 'agent' | 'companion';
+  reviewPlan: Plan | null; // the ladder's sizing of the PR for the agent's own review chat (null: not sized)
   pr: { repo: string; number: number; url: string } | null;
   branch: string;
   plan: string[];
@@ -115,6 +119,7 @@ export function freshFacts(): Facts {
     send: null,
     reviewThread: '',
     reviewBy: '',
+    reviewPlan: null,
     pr: null,
     branch: '',
     plan: [],
@@ -155,6 +160,8 @@ export interface PipelineDeps {
   pausedUntil(): Promise<number | undefined>; // a usage limit holds the agent until then
   workspace: Workspace;
   ask(prompt: string): Promise<string>; // one quick model call's answer ('' : none)
+  rung: Rung; // one call to a rung of the review ladder (null: it failed or was too slow)
+  claude(): boolean; // the agent's default model is Claude's, which the ladder's models are
   pollMs: number;
   sendWaitsMs: readonly number[]; // waits between the tries of a message T3 would not take (or a chat it would not start)
   holdRetryMs: number;
@@ -363,17 +370,13 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch): 
 }
 
 export function reviewPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts): string {
-  const pr = facts.pr;
-  return (
-    `Review pull request ${pr ? `${pr.repo}#${pr.number}` : ''} (${pr?.url ?? ''}) for Docket issue ` +
-    `${dispatch.issue.identifier}: "${dispatch.issue.title}".\n` +
-    "This chat's worktree has the PR's branch checked out. " +
-    'Read the diff and its context, run the tests and the app where it makes sense, and look for bugs, ' +
-    'regressions, missing tests and anything risky. Do not change the code and do not post on GitHub. Write ' +
-    `${folder(d, runId)}/review.json as {"verdict": "approve|changes", "summary": "...", "findings": ` +
-    '[{"title": "...", "path": "...", "line": 1, "body": "..."}]} and end your turn. Approve only what you ' +
-    'would merge.'
-  );
+  return reviewBrief({
+    pr: facts.pr,
+    issue: dispatch.issue,
+    box: folder(d, runId),
+    plan: facts.reviewPlan,
+    models: REVIEW_MODELS,
+  });
 }
 
 export function fixPrompt(d: PipelineDeps, runId: string, facts: Facts, round: number, rounds: number): string {
@@ -666,11 +669,12 @@ async function startChat(
   title: string,
   prompt: string,
   tree: Tree,
+  model?: Pick,
 ): Promise<{ thread: string } | { error: string }> {
   for (let n = 0; ; n++) {
     going(d.stopped);
     if (stageOfRun(d, runId) !== stage) return { error: 'the run moved on' };
-    const started = await d.chats.start(project, title, prompt, false, tree);
+    const started = await d.chats.start(project, title, prompt, model ?? false, tree);
     const wait = d.sendWaitsMs[n];
     if (!('error' in started) || wait === undefined) return started;
     await trying(
@@ -857,7 +861,16 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     thread = started.thread;
     await checkpoint({ thread });
     await advance(d, step.runId, { type: 'begin' }, { picked: found.why }, (f) => {
-      Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '', plan: [], planThread: '', approved: false });
+      Object.assign(f, {
+        thread,
+        note: '',
+        reviewThread: '',
+        reviewBy: '',
+        reviewPlan: null,
+        plan: [],
+        planThread: '',
+        approved: false,
+      });
     });
   } else if (stage !== 'planning') return;
   if (!thread) thread = run.facts.thread;
@@ -990,7 +1003,7 @@ async function goBack(d: PipelineDeps, step: Step, checkpoint: Checkpoint, back:
   await checkpoint({ thread });
   const detail = 'Back in the chat that holds its plan';
   await advance(d, step.runId, { type: 'begin' }, { detail, picked: facts.picked }, (f) => {
-    Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '' });
+    Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '', reviewPlan: null });
   });
   await handPlan(d, step.runId, thread, back.approved);
 }
@@ -1128,7 +1141,9 @@ async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Prom
     verdict = str(got['verdict']);
     summary = str(got['summary']);
     clear(d, step.runId, 'review.json');
+    const advised = Math.trunc(Number(got['advised']));
     patch(d, step.runId, (f) => {
+      if (f.reviewPlan && advised > 0) f.reviewPlan = { ...f.reviewPlan, advised };
       const findings = Array.isArray(got['findings']) ? got['findings'].filter(isRecord) : [];
       f.review = {
         summary,
@@ -1148,12 +1163,14 @@ async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Prom
     });
   }
   const word = verdict === 'approve' ? 'Review: approved.' : 'Review: changes asked.';
+  const now = factsOf(d, step.runId);
+  const plan = now?.reviewBy === 'agent' ? now.reviewPlan : null;
   const next = await advance(
     d,
     step.runId,
     { type: 'reviewed', verdict: verdict as 'approve' | 'changes' },
     {
-      detail: `${word} ${summary}`.slice(0, 2000),
+      detail: `${word} ${summary}${plan ? `\n${ladderLine(plan)}` : ''}`.slice(0, 2000),
     },
   );
   if (next === 'merge_ok') await enqueue(d, step.runId, 'offer-merge');
@@ -1172,11 +1189,10 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
   let thread = step.thread;
   if (!thread) {
     clear(d, step.runId, 'review.json');
-    const prompt = reviewPrompt(d, step.runId, run.dispatch, run.facts);
     const again = run.snapshot.context.rounds > 0 && run.facts.reviewThread;
     const told = again
       ? await deliver(d, step.runId, run.facts.reviewThread, 'reviewing', {
-          message: `The author pushed fixes. Review the pull request again. ${prompt}`,
+          message: `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, step.runId, run.dispatch, run.facts)}`,
           what: 'review request',
           at: d.ctx.now(),
           check: false,
@@ -1189,6 +1205,13 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
     } else {
       // a review chat holds no state worth keeping: one that won't take the second look is replaced
       const pr = run.facts.pr;
+      const plan = pr && d.claude() ? await sizeReview((args) => d.gh(args), d.rung, pr) : null;
+      if (plan) {
+        await d.report(step.runId, 'reviewing', { detail: modelsLine(plan), ...(pr ? { pr } : {}) });
+        patch(d, step.runId, (f) => {
+          f.reviewPlan = plan;
+        });
+      }
       const title = `Review ${run.dispatch.issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
       const started = await startChat(
         d,
@@ -1196,9 +1219,10 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
         'reviewing',
         `${d.ctx.env.workspace}/${run.facts.project}`,
         title,
-        prompt,
+        reviewPrompt(d, step.runId, run.dispatch, { ...run.facts, reviewPlan: plan }),
         // a checkout of the PR's branch to run its tests in, on a branch of its own
         { branch: `${branchOf(run.dispatch)}-review-${d.ctx.now()}`, base: branchOf(run.dispatch) },
+        plan?.reviewer,
       );
       if ('error' in started) {
         await fail(d, step.runId, `Could not start the review: ${started.error}`);

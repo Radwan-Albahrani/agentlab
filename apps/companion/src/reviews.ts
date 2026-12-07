@@ -38,7 +38,7 @@ import * as pulls from './reviewer/pulls.ts';
 import type { Target, Thread } from './reviewer/pulls.ts';
 import * as report from './reviewer/report.ts';
 import type { Finding, Severity } from './reviewer/report.ts';
-import * as triage from './reviewer/triage.ts';
+import * as triage from '@agentlab/review/triage';
 import {
   Origin,
   type Asker,
@@ -1625,29 +1625,7 @@ async function wrapUp(b: ReviewBatch): Promise<void> {
   await chat.post(b.channel ?? '', b.thread ?? null, `All ${prs.length} reviews done`, { md });
 }
 
-// Seconds each rung of the sizing ladder gets (Haiku reads the facts, Sonnet and Opus the diff); no usable answer by
-// then: the next rung.
-export const TRIAGE_WAIT = { haiku: 45, sonnet: 90, opus: 100 } as const;
-
-// Each rung's tier on the bridge, and the effort it runs at (Haiku: the quick model's own low).
-const RUNGS = {
-  haiku: ['quick', undefined],
-  sonnet: ['standard', 'medium'],
-  opus: ['deep', 'medium'],
-} as const;
-
-async function askRung(prompt: string, rung: triage.Model): Promise<string | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const slow = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(null);
-    }, TRIAGE_WAIT[rung] * 1000);
-  });
-  const [tier, effort] = RUNGS[rung];
-  const got = await Promise.race([t3.triage(prompt, tier, effort), slow]);
-  clearTimeout(timer);
-  return got?.ok ? got.text : null;
-}
+const askRung: triage.Ask = (prompt, rung) => triage.askRung(t3.triage, prompt, rung);
 
 // The models and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan). Null (the
 // plain brief on the agent's default model) only when the agent's models are not Claude's, which the tiers are.

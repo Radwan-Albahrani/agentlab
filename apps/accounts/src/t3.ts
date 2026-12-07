@@ -20,10 +20,15 @@ import {
 } from '@agentlab/t3db';
 import { watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
 import { and, desc, eq, inArray, like, max, notInArray } from 'drizzle-orm';
+import type { Models } from '@agentlab/review/brief';
+import type { Pick } from '@agentlab/review/triage';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
 const SONNET = 'claude-sonnet-5-5'; // a companion's standard model
+
+// The models a review's children run on, by ladder tier.
+export const REVIEW_MODELS: Models = { haiku: 'claude-haiku-5-5', sonnet: SONNET, opus: 'claude-opus-5-5' };
 
 // The running server's own t3: a newer installed CLI refuses its database until the server restarts onto it.
 export function binary(t3Home: string): string {
@@ -146,17 +151,37 @@ async function defaultBase(ctx: Ctx, project: string): Promise<string> {
   return r.code === 0 ? r.stdout.trim() || 'HEAD' : 'HEAD';
 }
 
-// A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude; tree: in a worktree T3 makes
-// and owns): its thread id, or why not.
+// Whether the default model runs on Claude: the review ladder's models are Claude's.
+export function claudeDefault(ctx: Ctx): boolean {
+  const instance = str(defaultSelection(ctx)?.['instanceId']);
+  return instance !== '' && driverOf(ctx, instance) === 'claudeAgent';
+}
+
+// A review's lead chat on its ladder pick: Sonnet, or the default model (Opus) at the pick's effort.
+export function pickArgs(ctx: Ctx, pick: Pick): string[] {
+  if (pick.model !== 'sonnet') return defaultArgs(ctx, pick.effort);
+  const args = standardArgs(ctx, pick.effort);
+  return args.length ? args : defaultArgs(ctx, pick.effort); // the default already is Sonnet
+}
+
+// A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude; a pick: that ladder model at
+// its effort; tree: in a worktree T3 makes and owns): its thread id, or why not.
 export async function startChat(
   ctx: Ctx,
   project: string,
   title: string,
   message: string,
-  fast: boolean | 'standard' = false,
+  fast: boolean | 'standard' | Pick = false,
   tree?: Tree,
 ): Promise<{ thread: string } | { error: string }> {
-  const model = fast === 'standard' ? standardArgs(ctx) : fast ? fastArgs(ctx) : [];
+  const model =
+    typeof fast === 'object'
+      ? pickArgs(ctx, fast)
+      : fast === 'standard'
+        ? standardArgs(ctx)
+        : fast
+          ? fastArgs(ctx)
+          : [];
   const worktree = tree ? ['--worktree', tree.base || (await defaultBase(ctx, project)), '--branch', tree.branch] : [];
   const r = await thread(
     ctx,

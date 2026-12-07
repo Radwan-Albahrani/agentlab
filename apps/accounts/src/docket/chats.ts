@@ -1,4 +1,5 @@
 // The agent's T3 chats as Docket's runs use them (tests replace them).
+import type { Pick } from '@agentlab/review/triage';
 import type { Ctx } from '../ctx.ts';
 import * as t3 from '../t3.ts';
 
@@ -10,7 +11,7 @@ export interface Chats {
     project: string,
     title: string,
     message: string,
-    fast?: boolean | 'standard',
+    fast?: boolean | 'standard' | Pick, // a pick: the review ladder's model and effort for the chat
     tree?: t3.Tree, // the chat runs in a worktree T3 makes and keeps
   ): Promise<{ thread: string } | { error: string }>;
   send(thread: string, message: string): Promise<Sent>; // not ok: why T3 did not take it

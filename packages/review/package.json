@@ -1,0 +1,13 @@
+{
+  "name": "@agentlab/review",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./triage": "./src/triage.ts",
+    "./brief": "./src/brief.ts"
+  },
+  "dependencies": {
+    "@agentlab/contracts": "workspace:*",
+    "zod": "4.6.7"
+  }
+}
