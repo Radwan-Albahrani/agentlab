@@ -552,6 +552,36 @@ describe('needs', () => {
     expect(held?.['to']).toBe('/jobs?held=npm%3Aoxlint-tsgolint');
   });
 
+  test('a failed ask offers Retry and Dismiss, and Dismiss clears the alert', async () => {
+    const view = {
+      queue: 'asks',
+      id: 'ask-1',
+      name: 'ask',
+      title: 'Stop a task',
+      state: 'failed' as const,
+      attempt: 1,
+      attempts: 1,
+      nextTryAt: null,
+      failedReason: 'internal error',
+      progress: null,
+      createdAt: Date.now() - 60_000,
+      finishedAt: Date.now() - 30_000,
+    };
+    t.background.failed['scout'] = [view];
+    const alert = async (): Promise<Json | undefined> =>
+      ((await overview(local())) as { needs: Json[] }).needs.find(
+        (n) => n['title'] === 'Stop a task did not go through',
+      );
+    const actions = ((await alert())?.['actions'] ?? []) as { label: string; url: string; body: unknown }[];
+    const buttons = actions.map((a) => [a.label, a.url, a.body]);
+    expect(buttons).toEqual([
+      ['Retry', '/api/companions/scout/asks/retry', { id: 'ask-1' }],
+      ['Dismiss', '/api/companions/scout/asks/dismiss', { id: 'ask-1' }],
+    ]);
+    expect((await post(t, '/api/companions/scout/asks/dismiss', { id: 'ask-1' })).status).toBe(200);
+    expect(await alert()).toBeUndefined();
+  });
+
   test('the dependency job’s holds and its last run’s flakes share one calm card; a rolled-back update keeps its own', async () => {
     const at = Date.now() - 3_600_000;
     const hold = { check: 'test', at, rolledBack: false, retryAt: Date.now() + 14 * 3_600_000 };

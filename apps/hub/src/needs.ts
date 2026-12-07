@@ -519,18 +519,25 @@ function jobLink(source: string, j: JobView): string {
   return `/jobs?state=failed&job=${encodeURIComponent(`${source}|${j.queue}|${j.id}`)}`;
 }
 
+// Retry and Dismiss of one failed job: both are posted to `base` + /retry or /dismiss with the same body.
+function again(base: string, body: Record<string, string>): Button[] {
+  const retry = post('Retry', `${base}/retry`, 'refresh');
+  retry.body = body;
+  const dismiss = post('Dismiss', `${base}/dismiss`, 'close');
+  dismiss.body = body;
+  return [retry, dismiss];
+}
+
 function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   for (const [agent, list] of f.agents) {
     for (const j of list) {
-      const retry = post('Retry', `/api/agents/${agent}/jobs/retry`, 'refresh');
-      retry.body = { queue: j.queue, id: j.id };
       yield item(
         `own.${agent}`,
         'bad',
         'alert',
         `${agent}: ${j.title} failed`,
         j.failedReason ?? 'It ran out of tries.',
-        [retry],
+        again(`/api/agents/${agent}/jobs`, { queue: j.queue, id: j.id }),
         {
           since: (j.finishedAt ?? j.createdAt) / 1000,
           to: jobLink(`agent:${agent}`, j),
@@ -539,29 +546,26 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     }
   }
   for (const j of f.host) {
-    const retry = post('Retry', '/api/host/jobs/retry', 'refresh');
-    retry.body = { queue: j.queue, id: j.id };
-    yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', [retry], {
+    const buttons = again('/api/host/jobs', { queue: j.queue, id: j.id });
+    yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', buttons, {
       since: (j.finishedAt ?? j.createdAt) / 1000,
       to: jobLink('host', j),
     });
   }
   for (const [name, j] of f.asks) {
     const c = comps.find((x) => x.name === name);
-    const retry = post('Retry', `/api/companions/${name}/asks/retry`, 'refresh');
-    retry.body = { id: j.id };
+    const buttons = again(`/api/companions/${name}/asks`, { id: j.id });
     const why = `${c?.display ?? name} could not take it: ${j.failedReason ?? 'it ran out of tries'}.`;
-    yield item(`companion.${name}`, 'bad', 'alert', `${j.title} did not go through`, why, [retry], {
+    yield item(`companion.${name}`, 'bad', 'alert', `${j.title} did not go through`, why, buttons, {
       since: (j.finishedAt ?? j.createdAt) / 1000,
       ...(c ? { companion: c, to: c.url } : {}),
     });
   }
   for (const [name, j] of f.companions) {
     const c = comps.find((x) => x.name === name);
-    const retry = post('Retry', `/api/companions/${name}/jobs/retry`, 'refresh');
-    retry.body = { queue: j.queue, id: j.id };
+    const buttons = again(`/api/companions/${name}/jobs`, { queue: j.queue, id: j.id });
     const title = `${c?.display ?? name}: ${j.title} failed`;
-    yield item(`companion.${name}`, 'bad', 'alert', title, j.failedReason ?? 'It ran out of tries.', [retry], {
+    yield item(`companion.${name}`, 'bad', 'alert', title, j.failedReason ?? 'It ran out of tries.', buttons, {
       since: (j.finishedAt ?? j.createdAt) / 1000,
       ...(c ? { companion: c, to: c.url } : {}),
     });

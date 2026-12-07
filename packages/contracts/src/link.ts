@@ -2,6 +2,7 @@
 // may not open connections to shared services), and the agent then calls back over the same socket. The calls are
 // ordinary contracts (rpc.ts); each side serves its list and calls the other's, validated both ways.
 import { z } from 'zod';
+import { logUnexpected } from './fastify.ts';
 import { CallError, type Calls, type Client } from './rpc.ts';
 
 export const Frame = z.discriminatedUnion('kind', [
@@ -65,7 +66,7 @@ export function peer<Mine extends Calls, Theirs extends Calls>(
       if (error instanceof CallError) {
         channel.send(JSON.stringify({ kind: 'error', id, status: error.status || 500, error: error.message }));
       } else {
-        opts.onError?.(path, error);
+        (opts.onError ?? logUnexpected)(path, error);
         channel.send(JSON.stringify({ kind: 'error', id, status: 500, error: 'internal error' }));
       }
     }
@@ -76,7 +77,7 @@ export function peer<Mine extends Calls, Theirs extends Calls>(
     try {
       frame = Frame.parse(JSON.parse(text));
     } catch (error) {
-      opts.onError?.('(frame)', error);
+      (opts.onError ?? logUnexpected)('(frame)', error);
       return;
     }
     if (frame.kind === 'call') {

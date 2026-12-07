@@ -7,9 +7,10 @@ import { CallError, client } from './rpc.ts';
 const app = Fastify();
 let base = '';
 const started: string[] = [];
+const unexpected: [string, unknown][] = [];
 
 beforeAll(async () => {
-  useContracts(app);
+  useContracts(app, (where, error) => unexpected.push([where, error]));
   serve(app, bridge.start, async (input, req) => {
     await Promise.resolve();
     if (req.headers[KEY_HEADER] !== 'k') throw refuse(401, 'bad key');
@@ -48,6 +49,7 @@ describe('a contract served and called', () => {
     expect(tooLong).not.toBeInstanceOf(CallError);
     const err = await t3.triage({ message: 'x' }).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 500 });
+    expect(unexpected.map(([where]) => where)).toEqual(['POST /api/t3/triage']); // the failure is logged, a refusal is not
   });
 
   test('a server that is not there is status 0', async () => {

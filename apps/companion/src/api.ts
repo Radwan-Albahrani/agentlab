@@ -12,7 +12,7 @@ import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
 import * as asks from './asks.ts';
 import * as channelHooks from './channel-hooks.ts';
-import { CHANNELS_KEY, optionalSecret } from './config.ts';
+import { CHANNELS_KEY, log, optionalSecret } from './config.ts';
 import * as jobs from './jobs.ts';
 
 // Whether `authorization` carries the hub's key; never without a key to compare with.
@@ -37,7 +37,10 @@ export function fromChannels(authorization: string): boolean {
 
 export function build(): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024 });
-  useContracts(app);
+  useContracts(app, (where, error) => {
+    log.error(`${where} failed:`, error);
+    if (error instanceof Error && error.stack) log.error(error.stack);
+  });
   app.addHook('onRequest', async (req, reply) => {
     if (req.url === '/health' || fromHub(req.headers.authorization ?? '')) return;
     if (req.url.startsWith(hooks.which.path) && fromChannels(req.headers.authorization ?? '')) return;

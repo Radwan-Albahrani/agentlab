@@ -1,15 +1,17 @@
 // The companion's API answers the hub alone: its calls carry the key agentctl wrote into the companion's secrets.
 import './env.ts';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { build, fromHub } from '../src/api.ts';
+import * as asks from '../src/asks.ts';
 import { SECRETS } from '../src/config.ts';
 
 const KEY = join(SECRETS, HUB_KEY_FILE);
 
 afterEach(() => {
+  mock.restore();
   rmSync(KEY, { force: true });
 });
 
@@ -21,6 +23,29 @@ test("only the hub's key opens the API; /health is open to all", async () => {
   expect((await app.inject(asked)).statusCode).toBe(401);
   expect((await app.inject({ ...asked, headers: { authorization: 'Bearer nope' } })).statusCode).toBe(401);
   expect(fromHub(`Bearer ${'k'.repeat(64)}`)).toBe(true);
+  await app.close();
+});
+
+test('a call that fails unexpectedly is logged with its route before the 500', async () => {
+  writeFileSync(KEY, 'k'.repeat(64));
+  const lines: string[] = [];
+  const write = spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  spyOn(asks, 'take').mockRejectedValue(new Error('redis went away'));
+  const app = build();
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/hub/ask',
+    headers: { authorization: `Bearer ${'k'.repeat(64)}` },
+    payload: { id: 'x', ask: { type: 'pulls' } },
+  });
+  write.mockRestore();
+  expect(res.statusCode).toBe(500);
+  expect(res.json()).toEqual({ error: 'internal error' });
+  expect(lines.join('')).toContain('POST /api/hub/ask failed:');
+  expect(lines.join('')).toContain('redis went away');
   await app.close();
 });
 
