@@ -205,13 +205,20 @@ function qaWord(verdict: unknown): string | undefined {
 }
 
 // What follows the findings in the review body.
-export function closing(findings: readonly Finding[], limitation: string, verdict: unknown, qaUrl: string): string {
+export function closing(
+  findings: readonly Finding[],
+  limitation: string,
+  verdict: unknown,
+  qaUrl: string,
+  models = '',
+): string {
   const lines: string[] = [];
   if (!findings.length && limitation) {
     lines.push('**No problems found in what was checked, but part of this PR was not checked.**');
   }
   if (limitation) lines.push(`**Not checked:** ${limitation}`);
   if (qaUrl) lines.push(`**QA:** ${qaWord(verdict) ?? 'report'} · [full report](${qaUrl})`);
+  if (models) lines.push(`**Models:** ${models}`);
   return lines.join('\n\n');
 }
 

@@ -407,8 +407,18 @@ export interface RunPos {
   done: boolean;
 }
 
+// How a review was sized: its size, the lead's model and how many finding lanes ran (0: one pass, no children).
+export interface ShownPlan {
+  complexity: string;
+  risk: boolean;
+  reviewer: string;
+  lanes: number;
+  models: string; // "Sonnet/low review · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
+}
+
 // A PR's latest review on the hub's list; queued/reviewing come from its review job.
 export interface PullReview {
+  plan?: ShownPlan;
   status?: TaskStatus | 'queued';
   outcome?: string;
   task?: string;

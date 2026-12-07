@@ -38,6 +38,7 @@ import * as pulls from './reviewer/pulls.ts';
 import type { Target, Thread } from './reviewer/pulls.ts';
 import * as report from './reviewer/report.ts';
 import type { Finding, Severity } from './reviewer/report.ts';
+import * as triage from './reviewer/triage.ts';
 import {
   Origin,
   type Asker,
@@ -215,6 +216,16 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
         url: r.url ?? '',
       };
       if (r.counts) review.counts = r.counts;
+      if (r.plan) {
+        const { complexity, risk, reviewer } = r.plan;
+        review.plan = {
+          complexity,
+          risk,
+          reviewer: reviewer.model,
+          lanes: r.plan.lanes.length,
+          models: triage.modelsLine(r.plan),
+        };
+      }
       const pause = c.status === 'paused' ? machine.paused(t) : null;
       if (pause) review.resumes_at = pause.resumes_at;
       if (pause?.why === 'signin') review.signin = true;
@@ -1611,6 +1622,26 @@ async function wrapUp(b: ReviewBatch): Promise<void> {
   await chat.post(b.channel ?? '', b.thread ?? null, `All ${prs.length} reviews done`, { md });
 }
 
+export const TRIAGE_WAIT = 45; // seconds the quick model gets to size a PR; no usable answer by then: no plan
+
+// The models and lanes the quick model's sizing picks for the PR. Null (every lane, the agent's default model) when
+// sizing is off, the agent's models are not Claude's, or the sizing failed or came back unreadable.
+export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
+  if (!config.reviewTriage() || !config.claudeAgent()) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(null);
+    }, TRIAGE_WAIT * 1000);
+  });
+  const sized = await Promise.race([t3.triage(triage.prompt(f)), slow]);
+  clearTimeout(timer);
+  const plan = sized?.ok ? triage.planFrom(f, sized.text) : null;
+  if (plan) log.info('review sized', `${f.repo}#${f.number}`, triage.modelsLine(plan));
+  else log.info('review sizing gave no plan, every lane on the default model:', `${f.repo}#${f.number}`);
+  return plan;
+}
+
 // The lead chat of a review, with its brief, PR facts and a short-lived token in its outbox folder; -> the task key.
 async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promise<string> {
   const a = app();
@@ -1634,16 +1665,20 @@ async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promis
   const whereTo = projects.route('review', '', '', f.repo);
   const inProject = whereTo.by === 'repo';
   const agentBox = prompts.outbox(folder);
+  const plan = await size(f);
   const message = brief.lead(f, {
     owner: chat.name(config.owner()),
     box: agentBox,
     workdir: inProject ? '' : `${agentBox}/code`,
     project: inProject ? whereTo.project : '',
     rereview,
+    plan,
+    models: config.REVIEW_MODELS,
   });
   const prId = `${f.repo}#${f.number}`;
   const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);
-  const [tid, err] = await t3.startThread(whereTo.project, title, message, requestId);
+  const tier = plan?.reviewer.model === 'sonnet' ? 'standard' : 'default';
+  const [tid, err] = await t3.startThread(whereTo.project, title, message, requestId, tier, plan?.reviewer.effort);
   if (!tid) throw new StartFailedError(`T3 didn't start the chat: ${err}`);
   const known = Object.entries(state.tasks).find(([, t]) => t.thread === tid);
   if (known) return known[0]; // a run before this one opened it (the start is keyed by the job's id)
@@ -1663,6 +1698,7 @@ async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promis
     author: f.author,
     title: f.title,
     asked_by: askers(e).map((x) => x.user), // colleagues who asked for it (the hub's "started by")
+    ...(plan ? { plan } : {}),
   };
   const t = newTask(ch, tts, tid, title, folder, card, null, whereTo, {
     key: k,
@@ -1749,7 +1785,9 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const limitation = str(data['limitation'] ?? '')
     .trim()
     .slice(0, 500);
-  const extra = report.closing(findings, limitation, qa['verdict'], qaUrl);
+  const escalated = Math.trunc(Number(data['escalated']));
+  if (r.plan && escalated > 0) r.plan = { ...r.plan, escalated };
+  const extra = report.closing(findings, limitation, qa['verdict'], qaUrl, r.plan ? triage.modelsLine(r.plan) : '');
   let url = '';
   let files: report.FilePatch[] = []; // the commented files' diffs only: where comments can sit, and the excerpts
   const commented = new Set(findings.filter((x) => x.path).map((x) => x.path));

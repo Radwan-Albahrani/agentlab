@@ -18,7 +18,7 @@ What it does:
   (questions, lookups, gathering info, summaries, research, drafting, a one-file change), and an unsure or slow
   verdict, start their chat on Sonnet (the standard model, derived by the agent on a Claude default; any other
   provider starts on its default model); deep work (multi-file code, PR reviews, hard debugging, architecture,
-  anything risky) and every PR review start on the agent's default model. A Sonnet chat that finds the work bigger
+  anything risky) start on the agent's default model; a PR review is sized first (below). A Sonnet chat that finds the work bigger
   writes `{"type": "escalate"}` to its outbox: the same chat switches to the default model (`/api/t3/escalate`) and
   carries on, once, with its whole conversation.
 - **Answered where it was asked.** Every message is answered in the thread it was written in: its side answer, the
@@ -69,7 +69,21 @@ What it does:
   one review as its GitHub App: findings on their lines (one-click suggestions when small), a QA comment with
   screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
   hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
-  one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. Reviews asked
+  one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
+  first** ("Size reviews first", on by default, Claude agents only): the quick model (Haiku) reads only the PR's facts
+  and answers its size (trivial, small, medium, large), a risk flag, whether it is runnable and removes behaviour, and
+  whether it is sure; the changed files can only raise that, and an unsure answer counts as risky. From it come the
+  lead's model and effort, the finding lanes (none for a trivial PR, which the lead reviews in one pass; no QA for
+  docs-only; the traced lane only from medium up or when risky) and a model and effort per child
+  (`reviewer/triage.ts`; the model ids are `COMPANION_MODEL_QUICK`, `_STANDARD` and `_DEEP`). Reviews used to run on
+  Opus at its default (medium) effort, and that is the ceiling: no pick goes above medium. Low: trivial and small
+  diffs, docs and tests. Sonnet: the lead, the lanes and the verify unless the PR is risky; Haiku: the context and the
+  rules lane (the context of a large PR: Sonnet). Opus at medium: the lead of a large or risky PR, the correctness
+  lanes and the verify of a risky one (the traced lane of a large one). A lead or lane on a smaller model that cannot
+  judge a candidate sends that one to an Opus verify child instead of redoing the review; high effort exists only as
+  the second step of that, for a confirmed serious finding medium could not settle. A sizing that fails or is
+  unreadable falls back to every lane on the default model. The plan is kept on the review (the hub shows "small ·
+  Sonnet · 3 lanes") and the GitHub review ends with a "Models" line. Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:

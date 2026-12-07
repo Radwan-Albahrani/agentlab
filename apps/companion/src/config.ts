@@ -1,4 +1,5 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { secretsIn } from '@agentlab/chat-adapters/secret';
 import {
@@ -164,6 +165,14 @@ export const SCHEMA: Field[] = [
     options: [1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: String(n) })),
     default: '4',
     help: 'More finishes a batch sooner and uses more memory.',
+    group: 'reviews',
+  },
+  {
+    key: 'review_triage',
+    label: 'Size reviews first',
+    type: 'bool',
+    default: true,
+    help: 'A quick model sizes each pull request, so small ones get a cheaper model and fewer lanes.',
     group: 'reviews',
   },
   {
@@ -424,6 +433,29 @@ export function evidenceRepo(): string {
 export function reviewSlots(): number {
   const n = Math.trunc(Number(COMP.setting('review_slots')));
   return Number.isNaN(n) ? 4 : Math.max(1, n);
+}
+
+// Sizing a review first (hub setting): the models its chat and children run on, by tier. The quick one also sizes it.
+export function reviewTriage(): boolean {
+  return COMP.setting('review_triage') === true;
+}
+
+export const REVIEW_MODELS = {
+  haiku: env['COMPANION_MODEL_QUICK'] || 'claude-haiku-5-5',
+  sonnet: env['COMPANION_MODEL_STANDARD'] || 'claude-sonnet-5-5',
+  opus: env['COMPANION_MODEL_DEEP'] || 'claude-opus-5-5',
+};
+
+// Whether the agent's default model is a Claude one: the tiers above are Claude models.
+export function claudeAgent(): boolean {
+  try {
+    const settings = JSON.parse(readFileSync(join(T3, 'settings.json'), 'utf8')) as {
+      defaultModelSelection?: { model?: string };
+    };
+    return (settings.defaultModelSelection?.model ?? '').startsWith('claude');
+  } catch {
+    return false;
+  }
 }
 
 export function githubUser(): string {

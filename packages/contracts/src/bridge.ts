@@ -6,6 +6,10 @@ import { call, Done } from './rpc.ts';
 export const KEY_HEADER = 'x-agent-key';
 export const MAX_TRIAGE = 20_000; // characters of a triage prompt
 
+// The reasoning efforts a chat or child can be asked to run at, and the name of that option in each driver's settings.
+export const EFFORTS = ['low', 'medium', 'high'] as const;
+export const EFFORT_OPTION: Readonly<Record<string, string>> = { claudeAgent: 'effort', codex: 'reasoningEffort' };
+
 const Thread = z.object({ thread: z.string().min(1) });
 const Message = Thread.extend({ message: z.string() });
 
@@ -17,6 +21,7 @@ export const StartInput = z.object({
   message: z.string(),
   companion: z.string().optional(), // its name: the chat gets this companion's Docket tools and role
   tier: z.enum(['default', 'standard']).default('default'), // standard: Sonnet on a Claude agent, else the default
+  effort: z.enum(EFFORTS).optional(), // the chat's reasoning effort; the model's own default when left out
 });
 
 // T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends

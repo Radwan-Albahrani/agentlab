@@ -398,15 +398,18 @@ describe('asking in a chat', () => {
     expect([task?.channel, task?.thread_ts]).toEqual(['C1', '50.1']);
   });
 
-  test('a review always starts on the default model', async () => {
+  test('a review whose sizing comes back unreadable starts on the default model with every lane', async () => {
     const asked: string[] = [];
     const tiers: string[] = [];
+    const briefs: string[] = [];
+    spyOn(config, 'claudeAgent').mockReturnValue(true);
     spyOn(t3, 'triage').mockImplementation((prompt) => {
       asked.push(prompt);
       return Promise.resolve({ ok: true, text: 'standard', error: '' });
     });
-    spyOn(t3, 'startThread').mockImplementation((_p, _t, _m, _r, tier) => {
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, message, _r, tier) => {
       tiers.push(tier ?? 'default');
+      briefs.push(message);
       return Promise.resolve([`T${tiers.length}`, '']);
     });
     for (const [ts, said] of [
@@ -417,7 +420,51 @@ describe('asking in a chat', () => {
     }
     await poll();
     expect(tiers).toEqual(['default', 'default']);
-    expect(asked).toEqual([]); // never sized: the big model
+    expect(asked).toHaveLength(2); // each was sized first
+    for (const b of briefs) {
+      expect(b).not.toContain('target.model');
+      expect(b).toContain('d. QA, only when the PR changes behaviour that can be run');
+    }
+    expect(Object.values(state.tasks).every((t) => reviewOf(t).plan === undefined)).toBe(true);
+  });
+
+  test('a small review starts on Sonnet with the lanes its sizing chose, and keeps the plan', async () => {
+    const tiers: string[] = [];
+    const briefs: string[] = [];
+    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    spyOn(t3, 'triage').mockResolvedValue({
+      ok: true,
+      text: '{"complexity": "small", "risk": false, "runnable": true, "removes": false, "sure": true}',
+      error: '',
+    });
+    const efforts: (string | undefined)[] = [];
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, message, _r, tier, effort) => {
+      tiers.push(tier ?? 'default');
+      efforts.push(effort);
+      briefs.push(message);
+      return Promise.resolve(['T_SMALL', '']);
+    });
+    const t = await started();
+    expect(tiers).toEqual(['standard']);
+    expect(efforts).toEqual(['low']);
+    expect(briefs[0]).toContain('claude-sonnet-5-5');
+    expect(briefs[0]).toContain('- lane c: target.model "claude-haiku-5-5"');
+    expect(reviewOf(t).plan).toMatchObject({ complexity: 'small', reviewer: { model: 'sonnet', effort: 'low' } });
+    expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'c', 'd']);
+  });
+
+  test('a review is not sized when the hub setting is off or the agent is not on Claude', async () => {
+    const asked: string[] = [];
+    spyOn(t3, 'triage').mockImplementation((prompt) => {
+      asked.push(prompt);
+      return Promise.resolve({ ok: true, text: '{}', error: '' });
+    });
+    spyOn(config, 'claudeAgent').mockReturnValue(false);
+    expect(await reviews.size({ title: '', body: '', files: [], changed: 0 } as never)).toBeNull();
+    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    setSettings({ review_triage: false });
+    expect(await reviews.size({ title: '', body: '', files: [], changed: 0 } as never)).toBeNull();
+    expect(asked).toEqual([]);
   });
 
   test('a bare pr link is a review', async () => {
