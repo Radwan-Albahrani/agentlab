@@ -581,7 +581,11 @@ export function files(cfg: Cluster, a: AgentCfg): Doc {
     image: pins.image(cfg, 'filebrowser'),
     restart: 'unless-stopped',
     user: '1000:1000',
-    environment: { FILEBROWSER_CONFIG: '/home/filebrowser/data/config.yaml', TZ: cfg.timezone },
+    environment: {
+      FILEBROWSER_CONFIG: '/home/filebrowser/data/config.yaml',
+      TZ: cfg.timezone,
+      AGENTLAB_CONFIG_HASH: filesConfigHash(filesConfig()),
+    },
     volumes: [
       `${a.path}/workspace:/workspace`,
       `${a.path}/home:/home-agent:ro`,
@@ -592,6 +596,11 @@ export function files(cfg: Cluster, a: AgentCfg): Doc {
   };
   if (a.publish['files'] !== undefined) svc['ports'] = [`${cfg.publish_address}:${a.publish['files']}:80`];
   return svc;
+}
+
+// File Browser reads config.yaml only at start, so its hash goes on the service: a changed config redeploys it.
+export function filesConfigHash(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
 // config.yaml for every agent's File Browser. The home is browsable but never indexed: it holds the agent's nested
