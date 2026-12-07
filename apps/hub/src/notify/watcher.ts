@@ -1,22 +1,12 @@
-// The phone-ping loop: reads each agent's T3 database and pings its owner once per finished top-level chat or pending
-// request. It senses; each ping it decides on is a `bark` job in the hub's queue, which delivers it.
-import { epoch, Project, Request, Run, Thread, isWorker, type T3 } from '@agentlab/t3db';
-import { asc, eq, gt, sql } from 'drizzle-orm';
+// The phone-ping loop: reads each agent's T3 database (the host agent's through its Accounts app) and pings its owner
+// once per finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job in the hub's
+// queue, which delivers it.
+import { epoch } from '@agentlab/t3db';
+import type { Watched, WorkerRun } from '@agentlab/t3db/watch';
 import { ping, type Ping } from './bark.ts';
 import { limitedRun } from './limited.ts';
 import type { BarkSettings, PhoneSettings } from './settings.ts';
-import {
-  describeApproval,
-  describeQuestion,
-  lastTexts,
-  requestItem,
-  requestItems,
-  runErrors,
-  runningChats,
-  workerRuns,
-  type T3Files,
-  type WorkerRun,
-} from './t3.ts';
+import { describeApproval, describeQuestion, requestItem, type T3Files } from './t3.ts';
 import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from './text.ts';
 
 export const POLL = 4; // s
@@ -49,18 +39,6 @@ export interface Job {
   workers: boolean; // orchestrator: worker chats ran in its project since it began
 }
 
-interface Finished {
-  rid: string;
-  tid: string;
-  status: string | null;
-  started: string | null;
-  done: string | null;
-  title: string | null;
-  worker: boolean;
-  projId: string | null;
-  proj: string | null;
-}
-
 interface Found {
   tid: string;
   kind: Kind;
@@ -70,22 +48,16 @@ interface Found {
   detail: string;
 }
 
-// What one poll needs to judge its jobs, read with a query per kind (never one per job).
+// What one poll needs to judge its jobs (watch in @agentlab/t3db/watch).
 class Reads {
   readonly texts: Map<string, string>;
   readonly running: Set<string>;
   readonly workers: WorkerRun[];
 
-  constructor(db: T3, jobs: Map<string, Job>, runs: Finished[]) {
-    const spans: [string | null, string | null][] = [
-      ...[...jobs.values()].map((j): [string | null, string | null] => [j.projId, j.start]),
-      ...runs.map((r): [string | null, string | null] => [r.projId, r.started]),
-    ];
-    const known = spans.filter((s): s is [string, string] => s[0] !== null && s[1] !== null);
-    this.texts = lastTexts(db, new Set([...[...jobs.values()].map((j) => j.rid), ...runs.map((r) => r.rid)]));
-    this.running = runningChats(db, new Set([...jobs.keys(), ...runs.map((r) => r.tid)]));
-    const oldest = known.map(([, start]) => start).sort()[0];
-    this.workers = oldest === undefined ? [] : workerRuns(db, new Set(known.map(([p]) => p)), oldest);
+  constructor(w: Watched) {
+    this.texts = new Map(Object.entries(w.texts));
+    this.running = new Set(w.running);
+    this.workers = w.workers;
   }
 
   text(rid: string): string {
@@ -147,64 +119,32 @@ export class Watcher {
   }
 
   async check(p: string, at = Date.now() / 1000): Promise<void> {
-    let found: Found[] = [];
-    let s: BarkSettings | undefined;
-    const first = this.t3.read(p, (db) => {
-      if (!this.mark.has(p)) {
-        // start from now: no backlog
-        const runs = db
-          .select({ m: sql<string>`coalesce(max(${Run.completedAt}), '')` })
-          .from(Run)
-          .get();
-        const reqs = db
-          .select({ m: sql<string>`coalesce(max(${Request.createdAt}), '')` })
-          .from(Request)
-          .get();
-        this.mark.set(p, [runs?.m ?? '', reqs?.m ?? '']);
-        return true;
-      }
-      s = this.settings.load(this.owner(p));
-      const [runEvents, runMark] = this.finishedRuns(db, p, s, at);
-      const [reqEvents, reqMark] = this.newRequests(db, p);
-      this.mark.set(p, [runMark, reqMark]); // only once both read cleanly: a failed poll is redone
-      found = [...runEvents, ...reqEvents];
-      return false;
+    const mark = this.mark.get(p);
+    const jobs = this.jobs.get(p) ?? new Map<string, Job>();
+    const w = await this.t3.watch(p, {
+      mark: mark ? { runs: mark[0], requests: mark[1] } : null,
+      jobs: [...jobs].map(([tid, j]) => ({ tid, rid: j.rid, projId: j.projId, start: j.start })),
     });
-    if (first || !s) return;
-    for (const f of found) await this.emit(p, f, s, at);
+    if (w.start) {
+      this.mark.set(p, [w.start.runs, w.start.requests]); // start from now: no backlog
+      this.t3.environment(p); // an asked agent answers its ids behind this, so its first ping links to the chat
+      return;
+    }
+    const s = this.settings.load(this.owner(p));
+    const [runEvents, runMark] = this.finishedRuns(w, p, s, at);
+    const [reqEvents, reqMark] = this.newRequests(w, p);
+    this.mark.set(p, [runMark, reqMark]); // only once both read cleanly: a failed poll is redone
+    for (const f of [...runEvents, ...reqEvents]) await this.emit(p, f, s, at);
   }
 
-  private finishedRuns(db: T3, p: string, s: BarkSettings, at: number): [Found[], string] {
+  private finishedRuns(w: Watched, p: string, s: BarkSettings, at: number): [Found[], string] {
     let runMark = this.mark.get(p)?.[0] ?? '';
     const jobs = this.jobs.get(p) ?? new Map<string, Job>();
     this.jobs.set(p, jobs);
     const events: Found[] = [];
-    const runs: Finished[] = db
-      .select({
-        rid: Run.runId,
-        tid: Run.threadId,
-        status: Run.status,
-        started: Run.requestedAt,
-        done: Run.completedAt,
-        title: Thread.title,
-        worker: sql<number>`${isWorker()}`,
-        projId: Thread.projectId,
-        proj: Project.title,
-      })
-      .from(Run)
-      .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-      .leftJoin(Project, eq(Project.projectId, Thread.projectId))
-      .where(gt(Run.completedAt, runMark))
-      .orderBy(asc(Run.completedAt))
-      .all()
-      .map((r) => ({ ...r, worker: Boolean(r.worker) }));
-    const reads = new Reads(
-      db,
-      jobs,
-      runs.filter((r) => !r.worker && r.status !== 'cancelled'),
-    );
-    const failed = runs.filter((r) => !r.worker && r.status === 'failed');
-    const errors = runErrors(db, new Set(failed.map((r) => r.tid)), new Set(failed.map((r) => r.rid)));
+    const runs = w.runs;
+    const reads = new Reads(w);
+    const errors = new Map(Object.entries(w.errors));
     for (const r of runs) {
       if ((r.done ?? '') > runMark) runMark = r.done ?? '';
       if (r.worker) continue;
@@ -243,30 +183,13 @@ export class Watcher {
     return [events, runMark];
   }
 
-  private newRequests(db: T3, p: string): [Found[], string] {
+  private newRequests(w: Watched, p: string): [Found[], string] {
     let reqMark = this.mark.get(p)?.[1] ?? '';
     const events: Found[] = [];
-    const requests = db
-      .select({
-        rqid: Request.runtimeRequestId,
-        tid: Request.threadId,
-        kind: Request.kind,
-        created: Request.createdAt,
-        status: Request.status,
-        title: Thread.title,
-        proj: Project.title,
-      })
-      .from(Request)
-      .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-      .leftJoin(Project, eq(Project.projectId, Thread.projectId))
-      .where(gt(Request.createdAt, reqMark))
-      .orderBy(asc(Request.createdAt))
-      .all();
-    const items = requestItems(db, new Set(requests.filter((r) => r.status === 'pending').map((r) => r.tid)));
-    for (const r of requests) {
+    for (const r of w.requests) {
       if ((r.created ?? '') > reqMark) reqMark = r.created ?? '';
       if (r.status !== 'pending') continue;
-      const item = requestItem(items.get(r.tid) ?? [], r.rqid);
+      const item = requestItem(w.items[r.tid] ?? [], r.rqid);
       const [head, detail] = r.kind === 'user_input' ? describeQuestion(item) : describeApproval(item);
       events.push({
         tid: r.tid,

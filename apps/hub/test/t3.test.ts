@@ -1,22 +1,17 @@
 // The phone pings and what the hub reads of T3 (hub/tests/test_hub.py Pings and T3Reads), on agent lab's own T3
 // database, which it has none of otherwise.
+import { accounts } from '@agentlab/contracts/accounts';
 import { epoch, readT3, type Payload } from '@agentlab/t3db';
+import { requestItems, runningChats, watch, workerRuns } from '@agentlab/t3db/watch';
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ids, owner } from '../src/cluster.ts';
 import { addT3, type T3Rows } from '../src/db/testing.ts';
 import type { Ping } from '../src/notify/bark.ts';
-import {
-  failedChats,
-  pausedChats,
-  requestItem,
-  requestItems,
-  runningChats,
-  T3Files,
-  workerRuns,
-} from '../src/notify/t3.ts';
+import { failedChats, pausedChats, requestItem, T3Files } from '../src/notify/t3.ts';
 import { Watcher } from '../src/notify/watcher.ts';
-import { testHub, type TestHub } from './harness.ts';
+import { editCluster, testHub, type TestHub } from './harness.ts';
 
 // thread payloads as T3 writes them: started by the owner, by a tool (a worker), or a subagent of another chat
 const PAYLOADS = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 't3-payloads.json'), 'utf8')) as Record<
@@ -384,8 +379,81 @@ describe('T3 reads', () => {
   });
 });
 
-describe("the host agent's T3 app links", () => {
-  test('come from asking it, answered behind the first look, never from its files', async () => {
+describe("the host agent's T3 data", () => {
+  const HOST = { id: 'host', owner: 'admin@example.com', upstream: 'http://10.207.0.1', publish: { t3: 7181 } };
+
+  test('a round asks its Accounts app, never its files, and pings its owner, the first admin, linked to the chat', async () => {
+    editCluster(t, (conf) => {
+      conf['host_agent'] = { ...HOST, host: true };
+    });
+    t.hub.phones.update('admin@example.com', { device_key: 'adminkey' });
+    // its database where only its Accounts app reads it: the hub's path for it has none
+    const host = t.hub.t3.db('on-the-host');
+    t.up.t3['host'] = { db: host, environment: 'env-h' };
+    const sent: Ping[] = [];
+    const watcher = new Watcher(
+      t.hub.t3,
+      t.hub.phones,
+      (id) => owner(t.hub.cluster(), id),
+      (p) => {
+        sent.push(p);
+        return Promise.resolve();
+      },
+    );
+    addT3(host, {});
+    expect(ids(t.hub.cluster())).toContain('host');
+    await watcher.round(ids(t.hub.cluster()));
+    expect(watcher.status.get('host')).toBe('watching'); // started from now
+    expect(existsSync(t.hub.t3.db('host'))).toBe(false);
+    for (let i = 0; i < 100 && !t.hub.t3.environment('host'); i++) await Bun.sleep(5); // its ids, asked behind it
+    addT3(host, {
+      projects: [{ projectId: 'p', title: 'agentlab' }],
+      threads: [
+        { threadId: 'mine', projectId: 'p', title: 'fix pings', payload: PAYLOADS.user },
+        { threadId: 'check', projectId: 'p', title: 'checks', payload: PAYLOADS.mcp },
+      ],
+      runs: [
+        { runId: 'r1', threadId: 'mine', status: 'failed', requestedAt: ago(30), completedAt: ago(10) },
+        { runId: 'r2', threadId: 'check', status: 'failed', requestedAt: ago(30), completedAt: ago(10) },
+      ],
+    });
+    await watcher.round(ids(t.hub.cluster()));
+    expect(watcher.status.get('host')).toBe('watching');
+    // the owner's chat alone: its worker chat (a check) is filtered as an agent's are
+    expect(sent.map((p) => [p.person, p.title, p.url])).toEqual([
+      ['admin@example.com', '❌ Failed · host', 't3code://threads/env-h/mine'],
+    ]);
+  });
+
+  test('an Accounts app that does not answer fails the poll, and the next poll asks again', async () => {
+    let up = false;
+    const files = new T3Files(
+      t.hub.t3.userdata('{id}'),
+      () => '',
+      undefined,
+      undefined,
+      () => (ask) => {
+        if (!up) return Promise.reject(new Error('host is not reachable right now'));
+        return Promise.resolve(
+          accounts.t3Watch.output.parse(readT3(t.hub.t3.db('on-the-host'), (db) => watch(db, ask))),
+        );
+      },
+    );
+    addT3(t.hub.t3.db('on-the-host'), {});
+    const watcher = new Watcher(
+      files,
+      t.hub.phones,
+      () => 'admin@example.com',
+      () => Promise.resolve(),
+    );
+    await watcher.round(['host']);
+    expect(watcher.status.get('host')).toBe('Error: host is not reachable right now');
+    up = true;
+    await watcher.round(['host']);
+    expect(watcher.status.get('host')).toBe('watching');
+  });
+
+  test('its app links come from asking it, answered behind the first look, never from its files', async () => {
     let asked = 0;
     const files = new T3Files(
       '/nonexistent/{id}',

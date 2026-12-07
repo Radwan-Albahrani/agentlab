@@ -26,6 +26,8 @@ import {
 import { channels, type ChannelStatus } from '@agentlab/contracts/channels';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
 import { watchOwner, type WatchView } from '@agentlab/contracts/watch';
+import { newestOwnerChat, readT3 } from '@agentlab/t3db';
+import { watch } from '@agentlab/t3db/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 import { fakeWatches } from './watches.ts';
@@ -98,6 +100,7 @@ export class Upstream {
     sara: [],
     lab: [],
   };
+  t3: Record<string, { db: string; environment: string }> = {}; // agent -> the T3 its Accounts app reads (the host's)
   nudges: Record<string, Record<string, Nudge>> = {
     admin: {
       r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
@@ -453,6 +456,16 @@ export class Upstream {
       });
     });
     serve(app, accounts.nudges, () => Promise.resolve({ nudges: Object.values(this.nudges[agent] ?? {}) }));
+    serve(app, accounts.t3App, () => {
+      const t3 = this.t3[agent];
+      if (!t3) throw refuse(404, 'no T3 here');
+      return Promise.resolve({ environment: t3.environment, newest: readT3(t3.db, newestOwnerChat) });
+    });
+    serve(app, accounts.t3Watch, (input) => {
+      const t3 = this.t3[agent];
+      if (!t3) throw refuse(404, 'no T3 here');
+      return Promise.resolve(readT3(t3.db, (db) => watch(db, input)));
+    });
     serve(app, accounts.nudgeNow, (input) => {
       const n = this.nudges[agent]?.[input.run];
       if (!n || !['scheduled', 'failed'].includes(n.state)) throw refuse(409, 'nothing is waiting to be nudged there');

@@ -104,6 +104,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
       (id) => agentDir(cluster(), env.agents, id),
       (id) => (isHostAgent(cluster(), id) ? () => agents.t3App(id) : null),
       async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
+      (id) => (isHostAgent(cluster(), id) ? (ask) => agents.t3Watch(id, ask) : null),
     ),
     background: parts.background,
     companionApi: new CompanionApi(

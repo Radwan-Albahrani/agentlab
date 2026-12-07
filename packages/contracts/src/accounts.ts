@@ -209,6 +209,47 @@ export const Companions = z.object({
 
 const Message = z.object({ message: z.string() }); // '' when it simply worked
 
+const WatchMark = z.object({ runs: z.string(), requests: z.string() });
+const WatchAsk = z.object({
+  mark: WatchMark.nullable(),
+  jobs: z.array(
+    z.object({ tid: z.string(), rid: z.string(), projId: z.string().nullable(), start: z.string().nullable() }),
+  ),
+});
+const Item = z.record(z.string(), z.unknown());
+const Watched = z.object({
+  start: WatchMark.nullable(),
+  runs: z.array(
+    z.object({
+      rid: z.string(),
+      tid: z.string(),
+      status: z.string().nullable(),
+      started: z.string().nullable(),
+      done: z.string().nullable(),
+      title: z.string().nullable(),
+      worker: z.boolean(),
+      projId: z.string().nullable(),
+      proj: z.string().nullable(),
+    }),
+  ),
+  requests: z.array(
+    z.object({
+      rqid: z.string(),
+      tid: z.string(),
+      kind: z.string().nullable(),
+      created: z.string().nullable(),
+      status: z.string().nullable(),
+      title: z.string().nullable(),
+      proj: z.string().nullable(),
+    }),
+  ),
+  texts: z.record(z.string(), z.string()),
+  running: z.array(z.string()),
+  workers: z.array(z.object({ projectId: z.string(), requestedAt: z.string(), going: z.boolean() })),
+  errors: z.record(z.string(), Item),
+  items: z.record(z.string(), z.array(Item)),
+});
+
 export const accounts = {
   page: call({ method: 'GET', path: '/api/page', input: z.object({}), output: Page }),
   // a button on the page: sign-ins (action start|send|key|stop|logout, p the flow), connectors (mcp-*), the pool
@@ -235,6 +276,8 @@ export const accounts = {
     input: z.object({}),
     output: z.object({ environment: z.string(), newest: z.string() }),
   }),
+  // what one phone-ping poll reads of T3's database (watch in @agentlab/t3db/watch), asked of the host agent alike
+  t3Watch: call({ method: 'POST', path: '/api/t3-watch', input: WatchAsk, output: Watched }),
   onboarding: call({ method: 'GET', path: '/api/onboarding', input: z.object({}), output: Onboarding }),
   // 409 until an AI sign-in is there
   finishOnboarding: call({ method: 'POST', path: '/api/onboarding/finish', input: z.object({}), output: Onboarding }),

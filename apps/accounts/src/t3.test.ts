@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { writeMessages, writeModes, writeRuns, writeThreads, writeTurns } from './db/t3-fixture.ts';
+import { accounts } from '@agentlab/contracts/accounts';
+import { writeMessages, writeModes, writeProjects, writeRuns, writeThreads, writeTurns } from './db/t3-fixture.ts';
 import {
   appIds,
   chatActivity,
@@ -17,6 +18,7 @@ import {
   strongestModel,
   submitted,
   t3Socket,
+  watched,
 } from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx } from './testing.ts';
 
@@ -32,6 +34,32 @@ describe("the T3 app's ids", () => {
       { id: 'gone', updated: '2026-12-03T10:00:00.000Z', deleted: '2026-12-03', createdBy: 'user' },
     ]);
     expect(appIds(ctx)).toEqual({ environment: 'env-1', newest: 'mine' });
+  });
+});
+
+describe("the hub's ping polls of the host agent", () => {
+  test("none before T3 has run; then where T3 is now, then the runs since, in the contract's shape", () => {
+    const ctx = testCtx();
+    expect(() => watched(ctx, { mark: null, jobs: [] })).toThrow();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'mine', updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'user' },
+    ]);
+    writeProjects(ctx.paths.t3Db, []);
+    writeTurns(ctx.paths.t3Db, [], []);
+    writeMessages(ctx.paths.t3Db, []);
+    const at = '2026-12-01T11:00:00.000Z';
+    writeRuns(ctx.paths.t3Db, [
+      { id: 'r1', thread: 'mine', status: 'completed', requested: '2026-12-01T10:00:00.000Z', completed: at },
+    ]);
+    const start = watched(ctx, { mark: null, jobs: [] });
+    expect(start.start).toEqual({ runs: at, requests: '' });
+    writeRuns(ctx.paths.t3Db, [
+      { id: 'r2', thread: 'mine', status: 'failed', requested: at, completed: '2026-12-01T12:00:00.000Z' },
+    ]);
+    const next = watched(ctx, { mark: start.start, jobs: [] });
+    expect(accounts.t3Watch.output.parse(next)).toEqual(next);
+    expect(next.runs.map((r) => [r.rid, r.status, r.worker])).toEqual([['r2', 'failed', false]]);
   });
 });
 
