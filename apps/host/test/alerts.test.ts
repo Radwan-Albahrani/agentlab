@@ -5,7 +5,61 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Container } from '@agentlab/contracts/host';
 import * as alerts from '../src/watch/alerts.ts';
-import { fakeHost } from './helpers.ts';
+import { fakeHost, type Fake } from './helpers.ts';
+
+const NO_MEMORY: alerts.MemoryFiles = { pressure: '/none', meminfo: '/none', cgroup: '/none' };
+const FILES_ID = 'ab12cd34ef56ab12cd34ef56';
+const MI = 2 ** 20;
+
+interface Group {
+  some: number;
+  full?: number;
+  current?: number;
+  max?: number;
+  high?: number;
+}
+
+// A /proc and a cgroup tree under the fake host's data: the host's PSI and available memory, and each cgroup's.
+function memoryOn(
+  fake: Fake,
+  host: { some: number; full?: number; availablePct: number },
+  groups: Record<string, Group>,
+) {
+  const root = join(fake.host.paths.data, 'mem');
+  const files = { pressure: join(root, 'pressure'), meminfo: join(root, 'meminfo'), cgroup: join(root, 'cgroup') };
+  mkdirSync(files.cgroup, { recursive: true });
+  const psi = (some: number, full = 0): string =>
+    `some avg10=${some.toFixed(2)} avg60=0 avg300=0 total=1\nfull avg10=${full.toFixed(2)} avg60=0 avg300=0 total=1\n`;
+  writeFileSync(files.pressure, psi(host.some, host.full));
+  writeFileSync(files.meminfo, `MemTotal: 32000000 kB\nMemAvailable: ${host.availablePct * 320000} kB\n`);
+  for (const [path, g] of Object.entries(groups)) {
+    const dir = join(files.cgroup, path);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'memory.pressure'), psi(g.some, g.full));
+    writeFileSync(join(dir, 'memory.current'), `${g.current ?? 10 * MI}\n`);
+    writeFileSync(join(dir, 'memory.max'), `${g.max ?? 'max'}\n`);
+    writeFileSync(join(dir, 'memory.high'), `${g.high ?? 'max'}\n`);
+  }
+  fake.answer = (cmd) =>
+    cmd.includes('{{.Name}}') && cmd.includes(FILES_ID)
+      ? { code: 0, out: '/files-sara\n' }
+      : cmd.includes('{{json .Config.Labels}}') && cmd.includes('files-sara')
+        ? { code: 0, out: JSON.stringify({ 'com.docker.compose.service': 'files' }) }
+        : { code: 1, out: '' };
+  fake.host.store.dump('containers.json', {
+    at: 0,
+    items: [{ name: 'files-sara', service: 'files', stack: 'agentlab-agent-sara', state: 'running' }],
+    stacks: [],
+  });
+  return files;
+}
+
+// The File Browser at its own 256 MB limit, stalling against it; the rest of the host barely.
+const CAPPED_FILES: Record<string, Group> = {
+  [`system.slice/docker-${FILES_ID}.scope`]: { some: 3.03, full: 3, current: 268374016, max: 256 * MI },
+  'system.slice/ssh.service': { some: 0.2 },
+  'agentlab.slice/agentlab-host-agent.service': { some: 0 },
+};
 
 function run(kind: Parameters<typeof alerts.fresh>[0], events: [alerts.AlertEvent['type'], number][]): string[] {
   let at: alerts.Persisted = alerts.fresh(kind);
@@ -87,7 +141,7 @@ describe('what an alert calls a container', () => {
       agent: true,
     });
     expect(alerts.whoIs(cfg, 'files-a1', { stack: 'agentlab-agent-sara', service: 'files' })).toEqual({
-      name: "sara's files",
+      name: "sara's File Browser",
       agent: false,
     });
   });
@@ -135,7 +189,7 @@ describe('sensors', () => {
     const { host } = fakeHost();
     const dir = join(host.paths.data, 'proc');
     mkdirSync(dir, { recursive: true });
-    const files = { pressure: join(dir, 'pressure'), meminfo: join(dir, 'meminfo') };
+    const files = { pressure: join(dir, 'pressure'), meminfo: join(dir, 'meminfo'), cgroup: '/none' };
     writeFileSync(
       files.pressure,
       'some avg10=31.50 avg60=10.00 avg300=2.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n',
@@ -147,6 +201,95 @@ describe('sensors', () => {
     expect(alerts.memoryReading(s).event).toBe('bad');
     expect(alerts.memoryReading({ ...s, some: 0 }).event).toBe('good');
     expect(alerts.memoryReading({ ...s, some: 0, available: s.total * 0.05 }).event).toBe('bad');
+    expect(alerts.memoryReading(s, { explained: true, top: [] }).event).toBe('good');
+    expect(alerts.memoryReading(s).alert.body).toBe(
+      '25% available (3.8 GB of 15.3 GB), stalled 32% of the last 10 s for two minutes. ' +
+        'earlyoom stops the largest runaway if free memory falls to 6%.',
+    );
+  });
+
+  test('a container stalling at its own limit: one calm notice, no host alert, no recovery push', async () => {
+    const fake = fakeHost();
+    const files = memoryOn(fake, { some: 25, full: 6, availablePct: 82 }, CAPPED_FILES);
+    const t = 1_000_000;
+    expect(await alerts.check(fake.host, files, t)).toEqual([]);
+    const notices = await alerts.check(fake.host, files, t + 130);
+    expect(notices.map((n) => [n.key, n.phase, n.title, n.body, n.quiet])).toEqual([
+      [
+        'memory:files-sara',
+        'alert',
+        "sara's File Browser is at its 256 MB memory limit",
+        'It slows down while it frees memory, but nothing else is affected.',
+        true,
+      ],
+    ]);
+    expect(await alerts.check(fake.host, files, t + 145)).toEqual([]); // the same episode
+    expect(alerts.load(fake.host).machines['memory']).toBeUndefined();
+    writeFileSync(
+      files.pressure,
+      'some avg10=0.00 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n',
+    );
+    await alerts.check(fake.host, files, t + 160);
+    expect(await alerts.check(fake.host, files, t + 500)).toEqual([]); // recovered, quietly
+    await alerts.check(fake.host, files, t + 515);
+    expect(alerts.load(fake.host).machines).toEqual({});
+    expect(alerts.load(fake.host).names).toEqual({});
+  });
+
+  test('real pressure with little memory available: the host alert, time-sensitive, naming who stalls', async () => {
+    const fake = fakeHost();
+    const files = memoryOn(fake, { some: 25, full: 6, availablePct: 4 }, CAPPED_FILES);
+    const t = 1_000_000;
+    await alerts.check(fake.host, files, t);
+    const notices = await alerts.check(fake.host, files, t + 130);
+    const host = notices.find((n) => n.key === 'memory');
+    expect(host?.quiet).toBeUndefined();
+    expect(host?.title).toBe('Memory pressure high');
+    expect(host?.body).toBe(
+      '4% available (1.2 GB of 30.5 GB), stalled 25% of the last 10 s for two minutes. ' +
+        "Most stalled: sara's File Browser (3%). earlyoom stops the largest runaway if free memory falls to 6%.",
+    );
+  });
+
+  test('pressure the capped containers do not explain: the host alert', async () => {
+    const fake = fakeHost();
+    const files = memoryOn(
+      fake,
+      { some: 30, availablePct: 40 },
+      {
+        ...CAPPED_FILES,
+        'system.slice/postgres.service': { some: 18 },
+        'user.slice/user-1000.slice/session-1.scope': { some: 9 },
+      },
+    );
+    const t = 1_000_000;
+    await alerts.check(fake.host, files, t);
+    const notices = await alerts.check(fake.host, files, t + 130);
+    expect(notices.map((n) => [n.key, n.quiet ?? false])).toEqual([
+      ['memory', false],
+      ['memory:files-sara', true],
+    ]);
+    expect(notices[0]?.body).toContain("Most stalled: postgres (18%), session-1 (9%), sara's File Browser (3%).");
+  });
+
+  test('stalls only count against a limit when the cgroup or a parent is at it', () => {
+    const fake = fakeHost();
+    const files = memoryOn(
+      fake,
+      { some: 25, availablePct: 50 },
+      {
+        'agentlab.slice/a.service': { some: 4, current: 100 * MI, high: 90 * MI }, // above memory.high
+        'system.slice/b.service': { some: 4, current: 200 * MI, max: 256 * MI }, // 78% of its max
+      },
+    );
+    const stalls = alerts.readStalls(files.cgroup).sort((a, b) => a.path.localeCompare(b.path));
+    expect(stalls.map((s) => [s.path, s.cap?.limit ?? null])).toEqual([
+      ['agentlab.slice/a.service', 90 * MI],
+      ['system.slice/b.service', null],
+    ]);
+    expect(alerts.capped(stalls)).toBe(false); // half the stall is not at a limit
+    expect(alerts.capped(stalls.slice(0, 1))).toBe(true);
+    expect(alerts.capped([])).toBe(false); // nothing to confirm it with
   });
 
   test('autoheal restarts alert once per container, recover when it is healthy, ignore old lines', async () => {
@@ -159,14 +302,14 @@ describe('sensors', () => {
     appendFileSync(log, `${JSON.stringify({ at: t, container: 'jellyfin', streak: 7, ok: true })}\n`);
     let health = 'running starting';
     fake.answer = (cmd) => (cmd[1] === 'inspect' ? { code: 0, out: health } : { code: 0, out: '' });
-    const first = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 10);
+    const first = await alerts.check(host, NO_MEMORY, t + 10);
     expect(first.map((n) => [n.key, n.phase, n.title])).toEqual([
       ['autoheal:jellyfin', 'alert', 'jellyfin restarted by autoheal'],
     ]);
-    expect(await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 25)).toEqual([]); // still starting
+    expect(await alerts.check(host, NO_MEMORY, t + 25)).toEqual([]); // still starting
     health = 'running healthy';
-    expect(await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 40)).toEqual([]);
-    const back = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 200);
+    expect(await alerts.check(host, NO_MEMORY, t + 40)).toEqual([]);
+    const back = await alerts.check(host, NO_MEMORY, t + 200);
     expect(back.map((n) => [n.key, n.phase])).toEqual([['autoheal:jellyfin', 'recovered']]);
     expect(alerts.notices(host).map((n) => n.phase)).toEqual(['alert', 'recovered']);
     expect(host.store.events(['alert']).map((e) => e.title)).toEqual([
@@ -194,17 +337,17 @@ describe('sensors', () => {
       `${JSON.stringify({ at: t, container: 'agent-q9', streak: 7, ok: true })}\n`,
     );
     fake.answer = () => ({ code: 1, out: 'No such object: agent-q9' });
-    const [first] = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 10);
+    const [first] = await alerts.check(host, NO_MEMORY, t + 10);
     expect(first?.title).toBe('lab (agent) restarted by autoheal');
     expect(first?.body).toBe(
       'Its health check failed 7 times in a row, so it was restarted. Chats in progress may need a nudge.',
     );
     expect(first?.key).toBe('autoheal:agent-q9');
     host.store.dump('containers.json', { at: t + 20, items: [], stacks: [] });
-    expect(await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 20)).toEqual([]);
-    const [back] = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 200);
+    expect(await alerts.check(host, NO_MEMORY, t + 20)).toEqual([]);
+    const [back] = await alerts.check(host, NO_MEMORY, t + 200);
     expect(back?.title).toBe('lab (agent) is healthy again');
-    await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 215);
+    await alerts.check(host, NO_MEMORY, t + 215);
     expect(alerts.load(host).names).toEqual({}); // its incident closed
   });
 
@@ -222,7 +365,7 @@ describe('sensors', () => {
       code: 0,
       out: cmd.includes('{{json .Config.Labels}}') ? JSON.stringify(labels) : 'running unhealthy',
     });
-    const [n] = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 10);
+    const [n] = await alerts.check(host, NO_MEMORY, t + 10);
     expect([n?.title, n?.body]).toEqual([
       'Sonarr is unhealthy and would not restart',
       'Its health check failed 3 times in a row, and restarting it failed.',

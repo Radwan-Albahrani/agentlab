@@ -761,10 +761,20 @@ Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server
 **Alerts reach the admins before things die** (Bark, on each admin's iPhone). Every 15 s the watcher reads memory
 pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal
 restarts, containers of known stacks down for 5 minutes (one stopped on purpose is not), and, with
-`[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `autoheal:<container>`,
+`[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `memory:<container>`, `autoheal:<container>`,
 `services:<container>`, `watchdog`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
 `<data>/hub/watch/alerts.json`: entering alerted writes one notice, entering recovered one recovery note, repeats stay
-quiet. The host API serves them (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
+quiet.
+
+The host-wide PSI also counts tasks a cgroup's own limit holds back, so when it crosses, the watcher reads every leaf
+cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it (or a parent) sits at its own limit
+(`memory.current` ≥ 95% of `memory.max`, or above `memory.high`) gets its own quiet `memory:<container>` notice ("sara's
+File Browser is at its 256 MB memory limit"), pushed without time-sensitive and with no recovery note. When those
+cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
+under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
+stops the largest runaway if free memory falls to 6%.
+
+The host API serves the notices (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
 phone is linked, not muted and has that kind on (Notifications page, all on by default), keeping its place in
 `<data>/notify/alerts-seen.json` so an alert raised while the hub was down still goes out, but nothing older than 30
 minutes on a first start.
