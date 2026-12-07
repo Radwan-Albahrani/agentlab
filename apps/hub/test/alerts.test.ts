@@ -58,6 +58,22 @@ describe('the alert loop', () => {
     expect(sent.at(-1)?.level).toBe('active');
   });
 
+  test('a quiet notice goes without breaking through Focus', async () => {
+    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey' });
+    const now = 10_000_000;
+    const [alerts, sent] = alertsWith([
+      notice('q', now, {
+        key: 'memory:files-sara',
+        title: "sara's File Browser is at its 256 MB memory limit",
+        quiet: true,
+      }),
+    ]);
+    await alerts.round(now);
+    expect(sent.map((p) => [p.title, p.level])).toEqual([
+      ["🧠 sara's File Browser is at its 256 MB memory limit", 'active'],
+    ]);
+  });
+
   test('a first start sends what was raised lately (the host just came back), not old backlog', async () => {
     t.hub.phones.update('admin@example.com', { device_key: 'AdminKey' });
     const now = 10_000_000;

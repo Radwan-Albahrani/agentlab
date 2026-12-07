@@ -4,8 +4,8 @@
 // recovered writes one notice there (the hub pushes it) and a line in the activity log. One alert per incident, one
 // recovery note when it clears.
 import { randomUUID } from 'node:crypto';
-import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/cluster';
 import type { AlertKind, AlertNotice, Container } from '@agentlab/contracts/host';
 import { assign, setup, transition } from 'xstate';
@@ -13,8 +13,11 @@ import type { Host } from '../context.ts';
 import {
   ALERT_BACKLOG_S,
   MEMORY_AVAILABLE_MIN,
+  MEMORY_CAPPED_AT,
+  MEMORY_CAPPED_SHARE,
   MEMORY_FULL_AVG10,
   MEMORY_SOME_AVG10,
+  MEMORY_STALL_MIN,
   NOTICES_KEPT,
 } from '../settings.ts';
 import { now } from '../store.ts';
@@ -134,6 +137,7 @@ export interface Reading {
   event: AlertEvent['type'];
   alert: Text;
   recovered: Text;
+  quiet?: boolean; // its alert is not urgent, and its recovery is not worth a push
 }
 
 export interface AlertsFile {
@@ -171,6 +175,7 @@ const COMPOSE_SERVICE = 'com.docker.compose.service';
 const CORE_SERVICES = new Set(['edge', 'gate', 'hub']);
 const OWN_STACKS: Readonly<Record<string, string>> = { 'agentlab-docket': 'docket', 'agentlab-bark': 'bark' };
 const CHANNELS_STACK = 'agentlab-channels-';
+const SERVICE_NAMES: Readonly<Record<string, string>> = { files: 'File Browser' };
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const whose = (owner: string): string => (owner.endsWith('s') ? `${owner}'` : `${owner}'s`);
@@ -182,7 +187,8 @@ export function whoIs(c: ClusterJson, container: string, seen: Seen = {}): Who {
   const labels = seen.labels ?? {};
   const stack = seen.stack || labels['coolify.resourceName'] || '';
   const service = (seen.stack ? seen.service : '') || labels[COMPOSE_SERVICE] || ''; // a row outside a stack holds its name
-  const owned = (owner: string, main: boolean): Who => plain(main || !service ? owner : `${whose(owner)} ${service}`);
+  const owned = (owner: string, main: boolean): Who =>
+    plain(main || !service ? owner : `${whose(owner)} ${SERVICE_NAMES[service] ?? service}`);
   if (stack.startsWith(AGENT_STACK)) {
     const id = stack.slice(AGENT_STACK.length);
     return service === 'agent' ? { name: `${id} (agent)`, agent: true } : owned(id, false);
@@ -247,7 +253,7 @@ export function apply(host: Host, file: AlertsFile, readings: readonly Reading[]
     const { to, notice } = step(from, { type: r.event, at });
     if (to.value === 'ok') delete file.machines[r.key];
     else file.machines[r.key] = { ...to, kind: r.kind };
-    if (notice === null || (notice === 'recover' && !KINDS[r.kind].recoveryNote)) continue;
+    if (notice === null || (notice === 'recover' && (!KINDS[r.kind].recoveryNote || r.quiet))) continue;
     const text = notice === 'alert' ? r.alert : r.recovered;
     const n: AlertNotice = {
       id: randomUUID(),
@@ -256,6 +262,7 @@ export function apply(host: Host, file: AlertsFile, readings: readonly Reading[]
       key: r.key,
       phase: notice === 'alert' ? 'alert' : 'recovered',
       ...text,
+      ...(r.quiet ? { quiet: true } : {}),
     };
     out.push(n);
     host.store.event('alert', text.title, text.body, notice !== 'alert');
@@ -271,15 +278,25 @@ function open(file: AlertsFile, kind: AlertKind): string[] {
     .map(([k]) => k);
 }
 
+const MB = 2 ** 20;
 const GB = 2 ** 30;
 const gb = (bytes: number): string => `${(bytes / GB).toFixed(1)} GB`;
+const size = (bytes: number): string => (bytes >= GB ? gb(bytes) : `${Math.round(bytes / MB)} MB`);
 
 export interface MemoryFiles {
   pressure: string;
   meminfo: string;
+  cgroup: string; // the cgroup v2 tree, whose memory.pressure says who is stalling
 }
 
-export const MEMORY_FILES: MemoryFiles = { pressure: '/proc/pressure/memory', meminfo: '/proc/meminfo' };
+export const MEMORY_FILES: MemoryFiles = {
+  pressure: '/proc/pressure/memory',
+  meminfo: '/proc/meminfo',
+  cgroup: '/sys/fs/cgroup',
+};
+
+const avg10 = (psi: string, line: 'some' | 'full'): number =>
+  Number(new RegExp(`^${line} avg10=([\\d.]+)`, 'm').exec(psi)?.[1] ?? 0);
 
 export interface MemorySample {
   some: number; // PSI avg10, %
@@ -301,16 +318,96 @@ export function readMemory(files: MemoryFiles = MEMORY_FILES): MemorySample | nu
   } catch {
     psi = ''; // a kernel without PSI: available memory alone decides
   }
-  const avg = (line: string): number => Number(new RegExp(`^${line} avg10=([\\d.]+)`, 'm').exec(psi)?.[1] ?? 0);
   const kb = (name: string): number => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, 'm').exec(info)?.[1] ?? 0) * 1024;
   const total = kb('MemTotal');
   if (!total) return null;
-  return { some: avg('some'), full: avg('full'), available: kb('MemAvailable'), total };
+  return { some: avg10(psi, 'some'), full: avg10(psi, 'full'), available: kb('MemAvailable'), total };
 }
 
-export function memoryReading(s: MemorySample): Reading {
+// A cgroup at its own limit: memory.max nearly reached, or above memory.high.
+export interface Limited {
+  path: string; // under the tree's root: system.slice/docker-<id>.scope
+  current: number;
+  limit: number;
+}
+
+// A leaf cgroup's memory stall, and the cgroup (itself or a parent) whose own limit holds it back, if any.
+export interface Stall {
+  path: string;
+  some: number;
+  full: number;
+  cap: Limited | null;
+}
+
+const CGROUP_DEPTH = 6;
+
+function readText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function readBytes(path: string): number | null {
+  const text = readText(path)?.trim();
+  return text && /^\d+$/.test(text) ? Number(text) : null; // 'max' or missing: no limit
+}
+
+function limited(dir: string, path: string): Limited | null {
+  const current = readBytes(join(dir, 'memory.current'));
+  if (current === null) return null;
+  const max = readBytes(join(dir, 'memory.max'));
+  if (max !== null && current >= max * MEMORY_CAPPED_AT) return { path, current, limit: max };
+  const high = readBytes(join(dir, 'memory.high'));
+  if (high !== null && current > high) return { path, current, limit: high };
+  return null;
+}
+
+// Every leaf cgroup's stall: a parent's memory.pressure already counts its children's.
+export function readStalls(root: string): Stall[] {
+  const out: Stall[] = [];
+  const walk = (path: string, above: Limited | null, depth: number): void => {
+    const dir = join(root, path);
+    let children: string[];
+    try {
+      children = readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name);
+    } catch {
+      return;
+    }
+    const cap = (path ? limited(dir, path) : null) ?? above;
+    if (children.length && depth < CGROUP_DEPTH) {
+      for (const c of children) walk(path ? `${path}/${c}` : c, cap, depth + 1);
+      return;
+    }
+    const psi = path ? readText(join(dir, 'memory.pressure')) : null;
+    if (psi !== null) out.push({ path, some: avg10(psi, 'some'), full: avg10(psi, 'full'), cap });
+  };
+  walk('', null, 0);
+  return out;
+}
+
+// Whether the stall is mostly cgroups reclaiming against their own limit, which the host-wide PSI counts too.
+export function capped(stalls: readonly Stall[]): boolean {
+  const sum = (list: readonly Stall[]): number => list.reduce((n, s) => n + s.some, 0);
+  const atLimit = sum(stalls.filter((s) => s.cap));
+  return atLimit >= MEMORY_STALL_MIN && atLimit >= sum(stalls) * MEMORY_CAPPED_SHARE;
+}
+
+export interface Stalling {
+  explained: boolean; // by cgroups at their own limit
+  top: string[]; // the most stalled cgroups, named, with their share
+}
+
+const UNKNOWN: Stalling = { explained: false, top: [] };
+
+export function memoryReading(s: MemorySample, stalling: Stalling = UNKNOWN): Reading {
   const pct = Math.round((s.available / s.total) * 100);
-  const bad = s.some >= MEMORY_SOME_AVG10 || s.full >= MEMORY_FULL_AVG10 || pct < MEMORY_AVAILABLE_MIN;
+  const stalled = s.some >= MEMORY_SOME_AVG10 || s.full >= MEMORY_FULL_AVG10;
+  const bad = pct < MEMORY_AVAILABLE_MIN || (stalled && !stalling.explained);
+  const most = stalling.top.length ? ` Most stalled: ${stalling.top.join(', ')}.` : '';
   return {
     key: 'memory',
     kind: 'memory',
@@ -319,10 +416,68 @@ export function memoryReading(s: MemorySample): Reading {
       title: 'Memory pressure high',
       body:
         `${pct}% available (${gb(s.available)} of ${gb(s.total)}), stalled ${Math.round(s.some)}% of the last 10 s ` +
-        'for two minutes. earlyoom stops the largest runaway at 6%.',
+        `for two minutes.${most} earlyoom stops the largest runaway if free memory falls to 6%.`,
     },
     recovered: { title: 'Memory back to normal', body: `${pct}% available (${gb(s.available)}).` },
   };
+}
+
+export function cappedReading(key: string, who: Who, cap: Limited | null): Reading {
+  const limit = cap ? `${size(cap.limit)} ` : '';
+  return {
+    key,
+    kind: 'memory',
+    event: cap ? 'bad' : 'good',
+    alert: {
+      title: `${who.name} is at its ${limit}memory limit`,
+      body: 'It slows down while it frees memory, but nothing else is affected.',
+    },
+    recovered: { title: `${who.name} is back under its memory limit`, body: '' },
+    quiet: true,
+  };
+}
+
+const DOCKER_SCOPE = /(?:^|\/)docker-([0-9a-f]{12,})\.scope$/;
+
+// A cgroup's incident name and who it is: a container by its name, a unit by its own.
+async function cgroupWho(host: Host, file: AlertsFile, path: string): Promise<[string, Who]> {
+  const id = DOCKER_SCOPE.exec(path)?.[1];
+  if (id) {
+    const { code, out } = await host.run(['docker', 'inspect', '-f', '{{.Name}}', id]);
+    const container = out.trim().replace(/^\//, '');
+    if (code === 0 && container) return [container, await named(host, file, container)];
+  }
+  const unit = basename(path).replace(/\.(service|scope|slice)$/, '');
+  return [unit, plain(unit)];
+}
+
+// The host's memory, and when it stalls, who is stalling: cgroups at their own limit get a calm notice each, and the
+// host alert stays for what they do not explain or for low available memory.
+export async function memoryReadings(host: Host, file: AlertsFile, files = MEMORY_FILES): Promise<Reading[]> {
+  const s = readMemory(files);
+  if (!s) return [];
+  const stalled = s.some >= MEMORY_SOME_AVG10 || s.full >= MEMORY_FULL_AVG10;
+  const stalls = stalled ? readStalls(files.cgroup) : [];
+  const out: Reading[] = [];
+  const caps = new Map<string, Limited>();
+  for (const st of stalls) if (st.cap && st.some >= MEMORY_STALL_MIN) caps.set(st.cap.path, st.cap);
+  const seen = new Set<string>();
+  for (const cap of caps.values()) {
+    const [name, who] = await cgroupWho(host, file, cap.path);
+    seen.add(`memory:${name}`);
+    out.push(cappedReading(`memory:${name}`, who, cap));
+  }
+  for (const key of open(file, 'memory')) {
+    if (key === 'memory' || seen.has(key)) continue;
+    const name = key.slice('memory:'.length);
+    out.push(cappedReading(key, file.names[name] ?? plain(name), null));
+  }
+  const top: string[] = [];
+  for (const st of [...stalls].sort((a, b) => b.some - a.some).slice(0, 3)) {
+    if (st.some < MEMORY_STALL_MIN) break;
+    top.push(`${(await cgroupWho(host, file, st.path))[1].name} (${Math.round(st.some)}%)`);
+  }
+  return [memoryReading(s, { explained: capped(stalls), top }), ...out];
 }
 
 export function autohealLog(host: Host): string {
@@ -558,10 +713,7 @@ export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at =
       failed.push(`${name}: ${(error as Error).message}`);
     }
   };
-  await sense('memory', () => {
-    const s = readMemory(memory);
-    return s ? [memoryReading(s)] : [];
-  });
+  await sense('memory', () => memoryReadings(host, file, memory));
   await sense('autoheal', () => autohealReadings(host, file, at));
   await sense('services', () =>
     servicesReadings(host.store.load('containers.json') as Snapshot | undefined, file, host.cluster(), at),

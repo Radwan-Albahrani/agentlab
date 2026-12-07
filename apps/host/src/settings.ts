@@ -25,6 +25,9 @@ export const ALERTS_EVERY_MS = 15_000;
 export const MEMORY_SOME_AVG10 = 20; // % of the last 10 s some task stalled on memory (PSI)
 export const MEMORY_FULL_AVG10 = 5; // % of the last 10 s every task stalled on memory
 export const MEMORY_AVAILABLE_MIN = 10; // % of RAM available; earlyoom acts at 6
+export const MEMORY_STALL_MIN = 1; // % of the last 10 s a cgroup stalled, to count as stalling
+export const MEMORY_CAPPED_AT = 0.95; // of its memory.max, a cgroup is at its own limit
+export const MEMORY_CAPPED_SHARE = 0.75; // of the stall in cgroups at their own limit, it is not host pressure
 export const ALERT_BACKLOG_S = 30 * 60; // older restarts and watchdog firings than this, found on a first look, stay quiet
 export const NOTICES_KEPT = 50;
 

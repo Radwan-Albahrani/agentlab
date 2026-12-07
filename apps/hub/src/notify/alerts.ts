@@ -79,7 +79,7 @@ export class Alerts {
       title: `${alert ? ICONS[n.kind] : '✅'} ${n.title}`,
       body: n.body,
       subtitle: 'Homelab',
-      level: alert ? 'timeSensitive' : 'active',
+      level: alert && !n.quiet ? 'timeSensitive' : 'active',
       group: 'homelab',
       kind: `alert-${n.kind}`,
       url: this.url,

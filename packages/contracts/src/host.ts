@@ -176,10 +176,11 @@ export const AlertNotice = z.object({
   id: z.string(),
   at: z.number(), // seconds since the epoch
   kind: AlertKind,
-  key: z.string(), // the incident's subject: 'memory', 'autoheal:<container>', 'services:<container>', 'watchdog'
+  key: z.string(), // the incident's subject: 'memory', 'memory:<container>', 'autoheal:<container>', 'services:<container>', 'watchdog'
   phase: z.enum(['alert', 'recovered']),
   title: z.string(),
   body: z.string(),
+  quiet: z.boolean().optional(), // worth knowing, not urgent: pushed without breaking through Focus
 });
 export type AlertNotice = z.infer<typeof AlertNotice>;
 
