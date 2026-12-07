@@ -571,6 +571,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
   or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
   the board and everything on it in one transaction, its uploads and its Linear key with it (nothing in Linear).
+  A run sticks to its T3 chat: every message to it is retried on that chat (a held send waits for its owner, never
+  starts another chat), and a new run of the same issue goes back to the chat that holds its plan. A failed or stopped
+  run whose agent still has that chat is a Needs-you item for its owner with Resume (a new run that goes back to it, or
+  fails if there is none) and Dismiss.
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.

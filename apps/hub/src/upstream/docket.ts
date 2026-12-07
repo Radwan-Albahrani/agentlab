@@ -13,6 +13,7 @@ export interface DocketNeeds {
   unreadAt: number | null;
   failed: number; // the viewer's agents' Docket jobs that ran out of tries
   stuck: number; // their agents' runs queued with nothing holding them
+  resumes: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' }[]; // runs to resume
   version: string; // changes whenever anything in Docket does
 }
 

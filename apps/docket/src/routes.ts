@@ -53,7 +53,7 @@ import { importBoard, importStates, setKey, setSettings, teamsFor } from './line
 import { catalogue } from './mcp/tools.ts';
 import { moveIssues } from './move.ts';
 import { setHandle } from './people.ts';
-import { decide, pickUp, start, stop, undo } from './runs.ts';
+import { decide, dismissResume, pickUp, resume, resumesOf, start, stop, undo } from './runs.ts';
 import { boardsView, boardView, card, closedPage, issueView, toolsView } from './shown.ts';
 import { retrying } from './unreached.ts';
 
@@ -115,7 +115,12 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     guarded(() => ({ ids: searchText(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer'), i.q) })),
   );
   serve(app, docket.inbox, async (_i, req) => guarded(() => inbox(ctx, viewerOf(ctx, deps, req).email)));
-  serve(app, docket.needs, async (_i, req) => guarded(() => needs(ctx, viewerOf(ctx, deps, req).email)));
+  serve(app, docket.needs, async (_i, req) =>
+    guarded(async () => {
+      const email = viewerOf(ctx, deps, req).email;
+      return { ...(await needs(ctx, email)), resumes: resumesOf(ctx, agentsOf(ctx, email)) };
+    }),
+  );
   serve(app, docket.tools, async (_i, req) => guarded(() => toolsView(ctx, viewerOf(ctx, deps, req), catalogue())));
 
   // boards
@@ -447,6 +452,16 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     app,
     docket.stop,
     run((who, issue) => stop(ctx, who, issue)),
+  );
+  serve(
+    app,
+    docket.resume,
+    run((who, issue) => resume(ctx, who, issue, need(ctx, who, issue, 'work'))),
+  );
+  serve(
+    app,
+    docket.dismissResume,
+    run((who, issue) => Promise.resolve(dismissResume(ctx, who, issue))),
   );
   serve(
     app,

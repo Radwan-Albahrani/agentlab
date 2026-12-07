@@ -16,6 +16,7 @@ import { readEnv, trustOf } from '../src/env.ts';
 import { issues } from '../src/db/schema.ts';
 import { FileStore } from '../src/files.ts';
 import { createIssue, moveIssue } from '../src/issues.ts';
+import { report, runOf } from '../src/runs.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from './helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);
@@ -181,6 +182,32 @@ describe('scope', () => {
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2 });
     await post(a, '/api/docket/read-inbox', as(OMAR), {});
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 0 });
+  });
+
+  test('a failed run its agent can resume is in its owner’s needs alone; Resume and Dismiss are the owner’s', async () => {
+    const w = world();
+    const made = await teamBoard(w);
+    const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
+    const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready')?.id ?? '';
+    const issue = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'R',
+      assignee: { kind: 'agent', agent: 'omar' },
+      status: ready,
+    });
+    const runId = runOf(w.ctx, issue)?.id ?? '';
+    await report(w.ctx, 'omar', { runId, stage: 'failed', at: w.clock.now, detail: 'broke', resumable: 'approved' });
+    const a = app(w);
+    const resumes = [{ issue: 'ENG-1', board: 'ENG', stage: 'failed', kind: 'approved' }];
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ resumes });
+    expect((await get(a, '/api/docket/needs', as(SARA))).body).toMatchObject({ resumes: [] });
+    expect(await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).toMatchObject({
+      body: { issue: { resume: 'approved' } },
+    });
+    expect((await post(a, '/api/docket/resume', as(SARA), { issue: 'ENG-1' })).status).toBe(403);
+    expect((await post(a, '/api/docket/dismiss-resume', as(SARA), { issue: 'ENG-1' })).status).toBe(403);
+    expect((await post(a, '/api/docket/dismiss-resume', as(OMAR), { issue: 'ENG-1' })).status).toBe(200);
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ resumes: [] });
+    expect((await post(a, '/api/docket/resume', as(OMAR), { issue: 'ENG-1' })).status).toBe(400); // dismissed: Start it
   });
 
   test('the tools route lists every tool and the viewer’s own agents’ sets only', async () => {

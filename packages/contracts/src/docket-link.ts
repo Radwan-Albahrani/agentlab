@@ -1,7 +1,7 @@
 // The Docket link: the Docket service opens one WebSocket into each agent's Accounts app (ws://agent-<id>:8790 +
 // LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
 // service dialled, so an agent can never speak for another; what it may see is decided by the service.
-import { Actor, Ask, Halt, RunWait, Stage, Tool } from '@agentlab/docket';
+import { Actor, Ask, Halt, Resumable, RunWait, Stage, Tool } from '@agentlab/docket';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -64,6 +64,8 @@ export const toDocket = {
       // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
       halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),
       wait: RunWait.optional(), // why a queued run has not started yet (none: nothing holds it)
+      // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
+      resumable: Resumable.optional(),
     }),
     output: Done,
   }),
@@ -116,6 +118,9 @@ export const toAgent = {
         merge: z.enum(['ask', 'low_risk', 'never']),
         rounds: z.number().int().min(0).max(10),
       }),
+      // the owner's Resume: go back to the issue's chat and plan, and fail if there is none (a Start goes back to one
+      // when it finds one, else plans in a new chat)
+      resume: z.boolean().default(false),
     }),
     output: Done,
   }),

@@ -220,6 +220,7 @@ function dispatch(over: Partial<pipeline.Dispatch> = {}, settings: Partial<pipel
     },
     hints: { comments: [] as string[], links: [] as string[] },
     settings: { plans: 'risky' as const, merge: 'ask' as const, rounds: 3, ...settings },
+    resume: false,
     ...over,
   };
 }
@@ -573,6 +574,7 @@ describe('the card pipeline', () => {
       report: {
         detail: 'stopped by owner',
         halt: { state: 'halted', why: "T3 shows the chat's run settled (status interrupted)" },
+        resumable: '',
       },
     });
     const reports = w.reports.length;
@@ -693,6 +695,7 @@ describe('the card pipeline', () => {
     expect(w.reports.at(-1)?.report).toEqual({
       detail: `Couldn’t plan the work: ${why}`,
       halt: { state: 'requesting', why: 'the chat: T3 closed the connection (1006)' },
+      resumable: '',
     });
     w.stopRefused = '';
     await w.next();
@@ -1255,6 +1258,13 @@ async function approved(w: World, d = dispatch({}, { plans: 'always' })): Promis
 const goAheads = (w: World) => w.sent.filter(([, m]) => m.startsWith('Go: the plan is approved'));
 const asks = (w: World, kind: string) => w.reports.filter((r) => r.report.ask?.kind === kind);
 
+// Leaves only the stop steps queued: a stopped run's work step is not run.
+function onlyStop(w: World): void {
+  const stops = w.queue.filter((q) => q.data.step === 'stop');
+  w.queue.length = 0;
+  w.queue.push(...stops);
+}
+
 describe('a run sticks to its chat', () => {
   test('the plan ask reaches the owner once, and approving it does not ask again', async () => {
     const w = world();
@@ -1484,6 +1494,59 @@ describe('a run sticks to its chat', () => {
     await w.next(); // run1's stop: t1 is run2's now
     expect(w.stopped).toEqual([]);
     expect(w.stage('run1')).toBe('stopped');
+  });
+
+  test('a run that is over says whether its issue has a chat to go back to, and whether its plan was approved', async () => {
+    const w = world();
+    await approved(w);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    const stopping = w.reports.findLast((r) => r.stage === 'stopping');
+    expect(stopping?.report.resumable).toBe('approved');
+    onlyStop(w);
+    await w.next(); // its stop step
+    expect(w.reports.findLast((r) => r.stage === 'stopped')?.report.resumable).toBe('approved');
+
+    const early = world();
+    await pipeline.startRun(early.deps, dispatch());
+    await pipeline.stopRun(early.deps, 'run1', 'owner'); // before any chat or plan
+    expect(early.reports.findLast((r) => r.stage === 'stopping')?.report.resumable).toBe('');
+  });
+
+  test('when Docket connects, the newest over run of each issue says what it can go back to', async () => {
+    const w = world();
+    await approved(w);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    onlyStop(w);
+    await w.next();
+    w.queue.length = 0;
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run2' })); // a run that began before the fix: no plan of its own
+    await pipeline.stopRun(w.deps, 'run2', 'owner');
+    onlyStop(w);
+    await w.next();
+    w.reports.length = 0;
+    await pipeline.reportResumables(w.deps);
+    expect(w.reports.map((r) => [r.runId, r.stage, r.report.resumable])).toEqual([['run2', 'stopped', 'approved']]);
+  });
+
+  test('a Resume goes back to the chat and its approved plan; with no chat to go back to it fails and starts none', async () => {
+    const w = world();
+    await approved(w);
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    onlyStop(w);
+    await w.next();
+    w.queue.length = 0;
+    await pipeline.startRun(w.deps, dispatch({ runId: 'run2', resume: true }, { plans: 'always' }));
+    await w.next();
+    expect(w.facts('run2')).toMatchObject({ thread: 't1', approved: true });
+    expect(w.stage('run2')).toBe('working');
+    expect(w.started).toHaveLength(1);
+
+    const none = world();
+    await pipeline.startRun(none.deps, dispatch({ resume: true }));
+    await none.next();
+    expect(none.stage()).toBe('failed');
+    expect(none.facts()?.ended).toContain('Nothing to resume');
+    expect(none.started).toEqual([]);
   });
 
   test('a chat T3 will not start yet (it is restarting) is tried again before the run fails', async () => {

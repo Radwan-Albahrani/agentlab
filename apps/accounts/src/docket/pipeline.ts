@@ -37,6 +37,7 @@ import {
   type Halt,
   type PipelineEvent,
   type PipelineSnapshot,
+  type Resumable,
   type RunWait,
   type SavedRun,
   type Stage,
@@ -135,6 +136,7 @@ export interface Report {
   ask?: { kind: Ask; text: string };
   picked?: string;
   halt?: { state: Halt; why: string };
+  resumable?: Resumable; // a run that is over: whether its issue has a chat to go back to
 }
 
 export interface PipelineDeps {
@@ -230,7 +232,9 @@ async function advance(
   const pr = run.facts.pr ?? undefined;
   const state = haltOf(run.snapshot);
   const halt = state ? { halt: { state, why: run.snapshot.context.haltWhy } } : {};
-  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...report });
+  const finished = stage === 'stopping' || stage === 'stopped' || stage === 'failed';
+  const resumable = finished ? { resumable: await resumableOf(d, runId, run.dispatch) } : {};
+  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...resumable, ...report });
   if (entered) {
     const attempt = run.snapshot.context.attempt;
     const card = { card: run.dispatch.issue.identifier, cardUrl: run.dispatch.issue.url };
@@ -764,6 +768,10 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
       await goBack(d, step, checkpoint, back);
       return;
     }
+    if (run.dispatch.resume) {
+      await fail(d, step.runId, 'Nothing to resume: the chat that held its plan is gone. Start it instead.');
+      return;
+    }
     const found = await projectOf(d, step.runId, run.dispatch);
     if ('error' in found) {
       await fail(d, step.runId, found.error);
@@ -880,6 +888,33 @@ async function earlier(d: PipelineDeps, runId: string, dispatch: Dispatch): Prom
 
 function approvedIn(facts: Facts): boolean {
   return facts.approved || facts.ended === LEGACY_REFUSED;
+}
+
+// What an over run's issue can be taken back to: the chat of its plan (approved or not), if T3 still has it.
+async function resumableOf(d: PipelineDeps, runId: string, dispatch: Dispatch): Promise<Resumable> {
+  const back = await earlier(d, runId, dispatch);
+  if (!back) return '';
+  return back.approved ? 'approved' : 'plan';
+}
+
+// Tells Docket, for each issue, what its newest over run can be resumed to: runs that ended before this was reported
+// (or while the link was down) become resumable too.
+export async function reportResumables(d: PipelineDeps): Promise<void> {
+  const rows = d.db
+    .select({ runId: runs.runId, dispatch: runs.dispatch, stage: runs.stage })
+    .from(runs)
+    .orderBy(desc(runs.updated))
+    .all();
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const dispatch = r.dispatch as Dispatch;
+    const key = `${dispatch.issue.board.id}/${dispatch.issue.identifier}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (r.stage !== 'failed' && r.stage !== 'stopped') continue;
+    const resumable = await resumableOf(d, r.runId, dispatch);
+    if (resumable) await d.report(r.runId, r.stage, { resumable });
+  }
 }
 
 // A run goes back to its plan's chat: the plan is kept (and its OK, if given), and the go-ahead is sent there.

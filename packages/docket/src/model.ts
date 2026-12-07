@@ -160,6 +160,11 @@ export function stuckQueued(
   return wait.until > 0 && now - wait.until >= QUEUED_STUCK_MS;
 }
 
+// What a failed or stopped run's owner can take it back to: its agent keeps a chat holding the issue's plan, one the
+// owner has not OK'd yet (plan) or has (approved); '' : nothing to go back to.
+export const Resumable = z.enum(['', 'plan', 'approved']);
+export type Resumable = z.infer<typeof Resumable>;
+
 // The status role a stage puts its issue in (blocked, stopping, stopped and failed leave it where it is).
 export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
   queued: 'working',

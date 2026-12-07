@@ -41,7 +41,7 @@ import {
 } from './issues.ts';
 import { mentionsOf } from './mentions.ts';
 import { displayName, emailsOf, person, syncPeople } from './people.ts';
-import { closed, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
+import { closed, resumeOf, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
@@ -182,6 +182,7 @@ export function card(
     creator: issue.creator,
     stage: run?.stage ?? null,
     halt: run?.halt ? { state: run.halt.state, why: run.halt.why } : null,
+    resume: resumeOf(run),
     ask,
     pr: run?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
     note,

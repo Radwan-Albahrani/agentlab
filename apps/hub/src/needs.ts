@@ -460,6 +460,23 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
     const why = 'Queued with nothing holding it: open it and try again.';
     yield item('overview.needs', 'bad', 'alert', title, why, [open], { count: n, to: open.href });
   }
+  for (const r of d.resumes) {
+    const what = r.kind === 'approved' ? 'after its plan was approved' : 'with its plan made';
+    const why = 'Its chat still holds the plan: Resume goes back to it, Dismiss leaves it as it is.';
+    const body = { issue: r.issue };
+    yield item(
+      'overview.needs',
+      'warn',
+      'alert',
+      `${r.issue} ${r.stage} ${what}`,
+      why,
+      [
+        { ...post('Resume', '/api/docket/resume', 'refresh'), body, primary: true },
+        { ...post('Dismiss', '/api/docket/dismiss-resume', 'close'), body },
+      ],
+      { count: 1, to: `/docket/${r.issue}` },
+    );
+  }
   if (d.unread) {
     // someone @mentioned them, a companion answered, an issue was assigned: counts only, the text stays on Docket
     const why = 'Someone mentioned you, assigned you an issue, or a companion answered you.';
@@ -642,5 +659,7 @@ export function count(
   for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
   const watching = [...watchAsks].reduce((a, [agent, n]) => a + (shown(ctx, `own.${agent}`) ? n : 0), 0);
-  return asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0) + watching;
+  return (
+    asks + downs + fullDisks + (docket?.waiting ?? 0) + (docket?.stuck ?? 0) + (docket?.resumes.length ?? 0) + watching
+  );
 }
