@@ -1,73 +1,57 @@
-// The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind and state,
-// each verdict), for the hub's tests and its throwaway instance's screenshots.
-import type { ClaimView, HitView, MonitorView, WatchView } from '@agentlab/contracts/watch';
+// The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind, state and
+// verdict, each watch verdict), for the hub's tests and its throwaway instance's screenshots.
+import type { ClaimView, HitView, WatchView } from '@agentlab/contracts/watch';
 
 const H = 3600;
+const QUICK = 'claude-haiku-4-5';
+const STRONG = 'claude-opus-4-5';
+const USUAL = 'claude-sonnet-4-5';
 
-// 48 ticks of a monitor, calm around `usual`, the last `spike` of them at `peak`.
-function ticks(now: number, usual: number, spike = 0, peak = 0): MonitorView['points'] {
-  return Array.from({ length: 48 }, (_, i) => {
-    const late = i >= 48 - spike;
-    const wobble = usual ? Math.sin(i / 2.5) + 0.4 * Math.sin(i * 1.7) : i % 9 === 0 ? 1 : 0;
-    return {
-      to: now - (47 - i) * 300,
-      value: late ? peak : Math.max(0, usual + wobble * Math.max(0.5, usual / 8)),
-      usual,
-      verdict: late ? ('fired' as const) : ('quiet' as const),
-    };
-  });
-}
-
-// A measure that moved after release: `before` for the first half, `after` since.
-function moved(now: number, before: number, after: number): MonitorView['points'] {
-  return Array.from({ length: 24 }, (_, i) => ({
-    to: now - (23 - i) * 300,
-    value: (i < 8 ? before : after) * (1 + 0.04 * Math.sin(i * 1.3)),
-    usual: before,
-    verdict: 'quiet' as const,
-  }));
-}
-
-function monitor(id: string, title: string, server: string, extra: Partial<MonitorView> = {}): MonitorView {
-  return {
-    id,
-    title,
-    why: '',
-    server,
-    tool: 'query',
-    claim: '',
-    state: 'quiet',
-    note: '',
-    maybeNotThisPr: false,
-    op: 'count',
-    points: [],
-    ...extra,
-  };
-}
+const errors = (n: number) => ({ label: `errors issue ${n}`, url: `https://errors.example.com/issues/${n}` });
+const logs = (q: string) => ({ label: q, url: `https://logs.example.com/q/${encodeURIComponent(q)}` });
 
 function claim(id: string, kind: ClaimView['kind'], text: string, extra: Partial<ClaimView> = {}): ClaimView {
-  return { id, kind, text, state: 'watching', measure: null, detail: '', link: '', report: '', ...extra };
+  return {
+    id,
+    kind,
+    text,
+    how: '',
+    state: 'watching',
+    verdict: '',
+    checkedAt: 0,
+    detail: '',
+    evidence: [],
+    report: '',
+    ...extra,
+  };
 }
 
 function hit(id: string, extra: Partial<HitView> = {}): HitView {
   return {
     id,
-    monitor: 'checkout-errors',
     claim: '',
     isNew: false,
     title: 'PaymentDeclined: card_token missing',
-    value: 41,
-    usual: 2,
-    minutes: 15,
-    total: 63,
+    why: 'PaymentDeclined rose from about 2 an hour to 41 in the last 15 minutes, all on /checkout/pay',
     severe: true,
-    link: 'https://errors.example.com/issues/4211',
+    evidence: [errors(4211)],
+    models: { triage: '', fix: '' },
     first: 0,
     last: 0,
     fix: null,
     ...extra,
   };
 }
+
+const checks = (now: number, count: number, extra: Partial<WatchView['checks']> = {}): WatchView['checks'] => ({
+  thread: count ? 'check-thread-1' : '',
+  model: count ? QUICK : '',
+  last: count ? now - 140 : 0,
+  count,
+  missed: 0,
+  note: '',
+  ...extra,
+});
 
 function watch(id: string, number: number, title: string, state: WatchView['state'], now: number): WatchView {
   return {
@@ -88,16 +72,20 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     rollbackAt: 0,
     why: '',
     thread: `watch-thread-${id}`,
+    models: { explore: USUAL, look: '' },
     release: 'a “deploy.yml” run on main succeeds',
+    plan: {
+      reads: ['errors', 'logs'],
+      watchFor: [{ title: 'New checkout errors', how: 'errors: new issues tagged checkout since release' }],
+    },
     asks: [],
     seen: '',
     claims: [],
     verdict: '',
-    monitors: [],
     hits: [],
+    checks: checks(now, 0),
     signins: [],
-    next: { tick: null, release: now + 120 },
-    lastTick: 0,
+    next: { check: null, release: now + 120 },
     budget: { wakes: 0, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
     noSignal: [],
     summary: '',
@@ -106,20 +94,13 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
 }
 
 export function fakeWatches(now: number): WatchView[] {
-  const calm = [
-    monitor('checkout-errors', 'Checkout errors', 'errors', {
-      points: ticks(now, 2),
-      why: 'src/checkout/pay.ts:88 raises PaymentDeclined',
-    }),
-    monitor('all-errors', 'All shop errors', 'errors', { points: ticks(now, 12), maybeNotThisPr: true }),
-  ];
-  const armed = calm.map((m) => ({ ...m, state: 'armed' as const, points: [] }));
   const merged = { mergedAt: now - 2 * H, review: 'approved' as const, checks: 'passing' as const };
   const released = {
     pr: { openedAt: now - 26 * H, ...merged },
     releasedAt: now - 75 * 60,
     endsAt: now - 75 * 60 + 4 * H,
-    lastTick: now - 140,
+    checks: checks(now, 5),
+    next: { check: now + 760, release: null },
   };
   const ended = (hoursAgo: number) => ({
     pr: {
@@ -131,22 +112,23 @@ export function fakeWatches(now: number): WatchView[] {
     releasedAt: now - (hoursAgo + 4) * H,
     endsAt: now - hoursAgo * H,
     created: now - (hoursAgo + 7) * H,
+    checks: { ...checks(now, 9), last: now - hoursAgo * H },
+    next: { check: null, release: null },
   });
-  const firing = calm.map((m, i) => (i === 0 ? { ...m, state: 'firing' as const, points: ticks(now, 2, 3, 41) } : m));
   return [
     {
       ...watch('w-hit', 412, 'Retry card tokens on timeout', 'hit', now),
       ...released,
       claims: [
         claim('timeouts', 'fix', 'stops the card token timeouts', {
-          measure: { before: 14, after: 1.2, unit: '/h', samples: 0 },
+          how: 'logs: count of "card token timeout" per hour',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'down from about 14 an hour before release to 1 in the last hour',
+          evidence: [logs('card token timeout | count by hour')],
         }),
       ],
-      monitors: [
-        ...firing,
-        monitor('timeouts', 'Card token timeouts', 'errors', { claim: 'timeouts', points: moved(now, 3.5, 0.3) }),
-      ],
-      hits: [hit('h1', { first: now - 600, last: now - 140, isNew: true, usual: 0 })],
+      hits: [hit('h1', { first: now - 600, last: now - 140, isNew: true, models: { triage: STRONG, fix: '' } })],
       budget: { wakes: 1, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
     },
     {
@@ -154,21 +136,21 @@ export function fakeWatches(now: number): WatchView[] {
       ...released,
       claims: [
         claim('balance', 'feature', 'adds the gift card balance check', {
+          how: 'logs: requests to /gift-cards/balance and their status',
           state: 'failing',
-          measure: { before: null, after: 31, unit: 'uses', samples: 31 },
-          detail: 'DrizzleQueryError on gift_cards.balance (12×)',
-          link: 'https://errors.example.com/issues/4230',
+          verdict: 'not_working',
+          checkedAt: now - 1800,
+          detail: 'every balance check fails with DrizzleQueryError on gift_cards.balance (12 since 14:05)',
+          evidence: [errors(4230), logs('path:/gift-cards/balance status>=500')],
         }),
-      ],
-      monitors: [
-        ...calm,
-        monitor('balance-errors', 'Gift card errors', 'errors', { claim: 'balance', points: ticks(now, 0, 4, 3) }),
       ],
       hits: [
         hit('h2', {
           claim: 'balance',
-          monitor: 'balance-errors',
           title: 'adds the gift card balance check isn’t working',
+          why: 'every balance check fails with DrizzleQueryError on gift_cards.balance (12 since 14:05)',
+          evidence: [errors(4230)],
+          models: { triage: STRONG, fix: STRONG },
           first: now - 1800,
           last: now - 400,
           fix: {
@@ -188,7 +170,7 @@ export function fakeWatches(now: number): WatchView[] {
       ...watch('w-signin', 405, 'Cache product pages for an hour', 'needs_you', now),
       ...released,
       need: { kind: 'signin', server: 'errors', detail: 'its sign-in expired' },
-      monitors: calm,
+      checks: checks(now, 4, { missed: 1, note: 'errors needs a new sign-in' }),
       signins: [{ server: 'errors', state: 'needs_signin', why: 'errors needs a new sign-in' }],
     },
     {
@@ -199,95 +181,106 @@ export function fakeWatches(now: number): WatchView[] {
       ...watch('w-confirm', 403, 'Rename the coupon field', 'needs_you', now),
       pr: { openedAt: now - 5 * H, mergedAt: 0, review: 'approved', checks: 'passing' },
       release: 'a GitHub deployment to production succeeds',
-      // the one call of its plan not marked read-only, with its arguments: the confirm asks for exactly this
+      plan: {
+        reads: ['logs'],
+        watchFor: [{ title: 'Coupon errors at checkout', how: 'logs: errors mentioning coupon_code since release' }],
+      },
+      // the release call of its plan not marked read-only, with its arguments: the confirm shows exactly this
       asks: [
         {
-          server: 'logs',
+          server: 'deploys',
           tool: 'run_query',
-          args: JSON.stringify(
-            { query: "checkouts | where coupon_code != '' | count", start: '{{start}}', end: '{{end}}' },
-            null,
-            1,
-          ),
+          args: JSON.stringify({ query: "deploys | where env == 'production' | top 5", since: '{{start}}' }, null, 1),
         },
       ],
       seen: 'a403',
       need: { kind: 'confirm', server: '', detail: '' },
       claims: [
-        claim('coupon-api', 'feature', 'accepts coupon_code at checkout', { state: 'proposed' }),
+        claim('coupon-api', 'feature', 'accepts coupon_code at checkout', {
+          how: 'logs: checkouts with a coupon_code and their status',
+          state: 'proposed',
+        }),
         claim('copy', 'feature', 'rewords the coupon email', {
           state: 'not_observable',
           detail: 'an email’s words can’t be checked from production logs',
         }),
       ],
-      monitors: [
-        ...armed,
-        monitor('coupon-uses', 'Checkouts with a coupon', 'logs', {
-          claim: 'coupon-api',
-          state: 'armed',
-          tool: 'run_query',
-        }),
-      ],
+      next: { check: null, release: null },
     },
     {
       ...watch('w-nosignal', 402, 'Faster search suggestions', 'needs_you', now),
       need: { kind: 'no_signal', server: '', detail: 'no connected tool lists this service' },
+      plan: { reads: [], watchFor: [] },
     },
     {
       ...watch('w-error', 401, 'Split the orders worker', 'needs_you', now),
-      need: { kind: 'error', server: '', detail: 'the exploration chat ended without writing its hand-over' },
+      ...released,
+      need: { kind: 'error', server: '', detail: 'three checks in a row didn’t come back' },
+      checks: checks(now, 2, { missed: 3, note: 'it asked for a tool it may not use: Bash' }),
     },
     {
       ...watch('w-watching', 400, 'Speed up the board query', 'watching', now),
       ...released,
       claims: [
         claim('board', 'performance', 'speeds up the board query', {
-          measure: { before: 420, after: 315, unit: 'ms', samples: 640 },
+          how: 'logs: p95 of board_query_ms per hour',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'p95 is 315 ms since release, against 420 ms the day before',
+          evidence: [logs('board_query_ms | p95 by hour')],
         }),
         claim('board-ok', 'feature', 'keeps the board loading for everyone', {
+          how: 'errors: new issues on /board',
           state: 'confirmed',
-          measure: { before: null, after: 640, unit: 'uses', samples: 640 },
-          detail: 'used 640× in production, no errors on its path',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'loaded 640 times since release, no errors on its path',
+          evidence: [errors(4100)],
+        }),
+        claim('board-cache', 'performance', 'serves repeat board loads from cache', {
+          how: 'logs: share of board loads with cache=hit',
+          verdict: 'unclear',
+          checkedAt: now - 140,
+          detail: 'the logs don’t say whether a load was cached',
         }),
       ],
-      monitors: [
-        ...calm,
-        monitor('board-p95', 'Board query p95', 'logs', { claim: 'board', op: 'value', points: moved(now, 420, 315) }),
-      ],
-      next: { tick: now + 160, release: null },
     },
     {
       ...watch('w-rollback', 399, 'Bigger image cache', 'paused_rollback', now),
       ...released,
       rollbackAt: now - 600,
-      monitors: calm.map((m) => ({ ...m, points: m.points.slice(0, 20) })),
+      next: { check: null, release: now + 300 },
     },
     {
       ...watch('w-waiting', 398, 'Order export in the background', 'waiting_release', now),
       pr: { openedAt: now - 9 * H, ...merged },
-      claims: [claim('export', 'feature', 'exports orders without a timeout', { state: 'proposed' })],
-      monitors: armed,
-      next: { tick: null, release: now + 90 },
+      claims: [
+        claim('export', 'feature', 'exports orders without a timeout', {
+          how: 'logs: export jobs and their outcome',
+          state: 'proposed',
+        }),
+      ],
+      next: { check: null, release: now + 90 },
     },
     {
       ...watch('w-armed', 397, 'Order history paging', 'armed', now),
       claims: [
         claim('paging', 'performance', 'loads order history faster', {
+          how: 'logs: p95 of order_history_ms',
           state: 'proposed',
-          measure: { before: 380, after: null, unit: 'ms', samples: 0 },
         }),
       ],
-      monitors: armed,
-      next: { tick: null, release: now + 480 },
+      next: { check: null, release: now + 480 },
     },
     {
       ...watch('w-mapping', 396, 'Address autocomplete', 'mapping', now),
       pr: { openedAt: now - 3 * H, mergedAt: 0, review: 'changes', checks: 'failing' },
-      next: { tick: null, release: null },
+      models: { explore: '', look: '' },
+      plan: { reads: [], watchFor: [] },
+      next: { check: null, release: null },
     },
     {
       ...watch('w-validating', 395, 'Wishlist sharing', 'validating', now),
-      monitors: calm.map((m) => ({ ...m, state: 'validating' as const, points: [] })),
     },
     {
       ...watch('w-done', 390, 'Checkout button copy', 'done', now),
@@ -295,40 +288,54 @@ export function fakeWatches(now: number): WatchView[] {
       verdict: 'verified',
       claims: [
         claim('cta', 'feature', 'shows the new checkout button', {
+          how: 'logs: clicks on checkout_cta_v2',
           state: 'confirmed',
-          detail: 'used 2,140× in production, no errors on its path',
+          verdict: 'working',
+          checkedAt: now - 27 * H,
+          detail: 'clicked 2,140 times in production, no errors on its path',
+          evidence: [logs('event:checkout_cta_v2 | count')],
         }),
       ],
-      monitors: calm,
       summary: '#390: Verified. shows the new checkout button: confirmed; no new issues in 4 h after release.',
     },
     {
       ...watch('w-partly', 389, 'Index the board query', 'done', now),
       ...ended(30),
       verdict: 'partly',
+      models: { explore: USUAL, look: STRONG },
       claims: [
         claim('index', 'performance', 'speeds up the board query', {
+          how: 'logs: p95 of board_query_ms per hour',
           state: 'not_confirmed',
-          measure: { before: 420, after: 415, unit: 'ms', samples: 900 },
-          detail: 'no real change: 420 ms → 415 ms',
+          verdict: 'unclear',
+          checkedAt: now - 31 * H,
+          detail: 'no real change: 420 ms before, 415 ms since',
+          evidence: [logs('board_query_ms | p95 by hour')],
           report:
             'The new index isn’t used: the planner picks a scan on boards.updated_at. Follow-up: add the composite index.',
         }),
       ],
-      monitors: calm,
     },
     {
       ...watch('w-failed', 387, 'Drop the legacy price column', 'done', now),
       ...ended(44),
       verdict: 'failed',
-      claims: [],
-      monitors: calm,
       hits: [
         hit('h9', {
           title: 'DrizzleQueryError: column "price_legacy" does not exist',
+          why: '12 errors since release from the nightly price report, never seen before',
           isNew: true,
-          usual: 0,
-          value: 12,
+          evidence: [errors(4302)],
+          models: { triage: STRONG, fix: '' },
+          fix: {
+            state: 'dismissed',
+            summary: '',
+            pr: null,
+            review: '',
+            reviewUrl: '',
+            why: 'the report is retired next week; the owner chose to leave it',
+            sha: '',
+          },
         }),
       ],
     },

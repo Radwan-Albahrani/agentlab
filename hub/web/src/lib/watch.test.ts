@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Watch, WatchClaim, WatchHit, WatchMonitor, WatchState } from '../api/types';
+import type { Watch, WatchClaim, WatchHit, WatchState } from '../api/types';
 import {
+  checksLine,
   claimLine,
-  hitCounts,
   issuesLine,
-  monitorLine,
+  modelName,
   NBSP,
   NEED,
   askLine,
@@ -38,16 +38,17 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     why: '',
     thread: '',
     link: '',
+    models: { explore: '', look: '' },
     release: '',
+    plan: { reads: [], watchFor: [] },
     asks: [],
     seen: '',
     claims: [],
     verdict: '',
-    monitors: [],
     hits: [],
+    checks: { thread: '', link: '', model: '', last: 0, count: 0, missed: 0, note: '' },
     signins: [],
-    next: { tick: null, release: null },
-    lastTick: 0,
+    next: { check: null, release: null },
     budget: { wakes: 0, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
     noSignal: [],
     summary: '',
@@ -56,45 +57,29 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
   };
 }
 
-const monitor = (extra: Partial<WatchMonitor>): WatchMonitor => ({
-  id: 'm',
-  title: 'Checkout errors',
-  why: '',
-  server: 'errors',
-  tool: 'query',
-  claim: '',
-  state: 'quiet',
-  note: '',
-  maybeNotThisPr: false,
-  op: 'count',
-  points: [],
-  ...extra,
-});
-
 const claim = (extra: Partial<WatchClaim>): WatchClaim => ({
   id: 'c',
   kind: 'performance',
   text: 'speeds up the board query',
+  how: '',
   state: 'watching',
-  measure: null,
+  verdict: '',
+  checkedAt: 0,
   detail: '',
-  link: '',
+  evidence: [],
   report: '',
   ...extra,
 });
 
 const hit = (extra: Partial<WatchHit>): WatchHit => ({
   id: 'h',
-  monitor: 'm',
   claim: '',
-  isNew: false,
+  isNew: true,
   title: 'TypeError',
-  value: 12,
-  usual: 0,
-  minutes: 15,
-  total: 12,
+  why: '',
   severe: false,
-  link: '',
+  evidence: [],
+  models: { triage: '', fix: '' },
   first: NOW,
   last: NOW,
   fix: null,
@@ -112,7 +97,7 @@ describe('a watch in words', () => {
     expect(watchLine(watch('expired', { why: 'it was never released' }), NOW)).toBe('It was never released');
   });
 
-  it('says what a need asks, by kind; the confirm says the whole plan and any tool not marked read-only', () => {
+  it('says what a need asks, by kind; the confirm says what its checks read and any call not marked read-only', () => {
     const need = (kind: NonNullable<Watch['need']>['kind'], server = '') =>
       watch('needs_you', { need: { kind, server, detail: '' } });
     expect(watchLine(need('signin', 'errors'), NOW)).toBe(
@@ -121,29 +106,34 @@ describe('a watch in words', () => {
     expect(watchLine(need('no_signal'), NOW)).toBe(
       'I can’t see production for acme/shop. Connect a log or error tool, or tell me how you check it.',
     );
-    const confirm = { ...need('confirm'), asks: [{ server: 'logs', tool: 'run_query', args: '{"q": "x"}' }] };
-    expect(askLine(confirm)).toBe(
-      '#7’s watch wants to call logs/run_query. It isn’t marked read-only, so it could change data. Allow it?',
+    const reads = { ...need('confirm'), plan: { reads: ['errors', 'logs'], watchFor: [] } };
+    expect(askLine(reads)).toBe(
+      '#7’s watch asks first. Its checks will read errors, logs with read-only tools, on a quick model, every 15 minutes at first. Allow?',
     );
-    const two = { ...confirm, asks: [...confirm.asks, { server: 'errors', tool: 'search', args: '{}' }] };
+    const confirm = { ...reads, asks: [{ server: 'deploys', tool: 'run_query', args: '{"q": "x"}' }] };
+    expect(askLine(confirm)).toBe(
+      '#7’s watch asks first. Its checks will read errors, logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+    );
+    const two = {
+      ...confirm,
+      plan: { reads: [], watchFor: [] },
+      asks: [...confirm.asks, { server: 'ci', tool: 'runs', args: '{}' }],
+    };
     expect(askLine(two)).toBe(
-      '#7’s watch wants to call logs/run_query, errors/search. They aren’t marked read-only, so they could change data. Allow them?',
+      '#7’s watch asks first. To see the release it calls deploys/run_query, ci/runs, which aren’t marked read-only, so they could change data. Allow?',
     );
     expect([watchLine(confirm, NOW), NEED.confirm.action]).toEqual([askLine(confirm), 'Allow']);
     expect(Object.keys(NEED)).toHaveLength(5);
   });
 
-  it('says each claim before → after, or why it can’t', () => {
-    expect(claimLine(claim({ state: 'proposed' }))).toBe('Checks it gets faster in production');
-    expect(claimLine(claim({ measure: { before: 420, after: 315, unit: 'ms', samples: 600 } }))).toBe(
-      '420 ms before · 315 ms so far',
+  it('says each claim’s last verdict and why, in the check’s words, or why it can’t', () => {
+    expect(claimLine(claim({ state: 'proposed' }), NOW)).toBe('Checks it gets faster in production');
+    expect(claimLine(claim({}), NOW)).toBe('Waiting for its first check');
+    const checked = { checkedAt: NOW - 120, detail: 'p95 is 315 ms against 420 ms the day before' };
+    expect(claimLine(claim({ verdict: 'working', ...checked }), NOW)).toBe(
+      'Working · p95 is 315 ms against 420 ms the day before · 2 min ago',
     );
-    expect(claimLine(claim({ kind: 'fix', measure: { before: 14, after: null, unit: '/h', samples: 0 } }))).toBe(
-      '14/h before · no readings yet',
-    );
-    expect(claimLine(claim({ kind: 'feature', measure: { before: null, after: 0, unit: 'uses', samples: 0 } }))).toBe(
-      'Not seen yet',
-    );
+    expect(claimLine(claim({ verdict: 'unclear', checkedAt: NOW - 30 }), NOW)).toBe('Couldn’t tell · just now');
     expect(claimLine(claim({ state: 'not_confirmed', detail: 'no real change: 420 ms → 415 ms' }))).toBe(
       'No real change: 420 ms → 415 ms',
     );
@@ -154,13 +144,13 @@ describe('a watch in words', () => {
   });
 
   it('says what broke against before the release, and ends with the verdict', () => {
-    expect(issuesLine(watch('watching', { hits: [hit({ isNew: true }), hit({ id: 'h2', isNew: true })] }))).toBe(
-      '2 new errors since release, none before',
-    );
+    expect(issuesLine(watch('watching', { hits: [hit({}), hit({ id: 'h2' })] }))).toBe('2 new issues since release');
     expect(issuesLine(watch('done'))).toBe('No new issues in 4 h after release');
     expect(issuesLine(watch('done', { hits: [hit({ claim: 'c' })] }))).toBe('No new issues in 4 h after release');
     const partly = watch('done', { verdict: 'partly', claims: [claim({ state: 'not_confirmed' })] });
-    expect(watchLine(partly, NOW)).toBe('Speeds up the board query: not confirmed · No new issues in 4 h after release');
+    expect(watchLine(partly, NOW)).toBe(
+      'Speeds up the board query: not confirmed · No new issues in 4 h after release',
+    );
     expect([watchPill(watch('done', { verdict: 'partly' })).label, watchPill(watch('done')).label]).toEqual([
       'Partly verified',
       'Done',
@@ -184,7 +174,10 @@ describe('a watch in words', () => {
     const live = stagesOf(watch('hit', { pr, releasedAt: NOW - 3600, hits: [hit({})] }), NOW);
     expect(live.map((s) => s.state)).toEqual(['done', 'done', 'done', 'now', 'bad']);
     expect(live[4]?.label).toBe('New issues');
-    const done = stagesOf(watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict: 'verified' }), NOW);
+    const done = stagesOf(
+      watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict: 'verified' }),
+      NOW,
+    );
     expect(done.map((s) => [s.label, s.state])).toEqual([
       ['Open', 'done'],
       ['Merged', 'done'],
@@ -194,24 +187,22 @@ describe('a watch in words', () => {
     ]);
   });
 
-  it('says what a monitor’s number is', () => {
-    const points = (value: number, usual: number) => [
-      { to: NOW - 900, value: 1, usual, verdict: 'quiet' as const },
-      { to: NOW, value, usual, verdict: 'quiet' as const },
-    ];
-    expect(monitorLine(monitor({ points: points(0, 2) }))).toBe('0 in the last 15 min · usually 2');
-    expect(monitorLine(monitor({ op: 'value', points: points(420, 410) }))).toBe('420 now · usually 410');
-    expect(monitorLine(monitor({ points: points(14, 12), maybeNotThisPr: true }))).toBe(
-      '14 in the last 15 min · usually 12 · whole service · may not be this PR',
-    );
-    expect(monitorLine(monitor({ state: 'armed' }))).toBe('Runs once it’s in production');
-    expect(monitorLine(monitor({ state: 'disabled', note: 'muted by you' }))).toBe('Off: muted by you');
+  it('says how its checks went, and when they start', () => {
+    expect(checksLine(watch('armed'), NOW)).toBe('Every 15 minutes once it’s in production, then hourly');
+    expect(checksLine(watch('watching', { releasedAt: NOW - 60 }), NOW)).toBe('The first check runs shortly');
+    const checks = { thread: 't', link: '', model: 'claude-haiku-4-5', last: NOW - 120, count: 5, missed: 1, note: '' };
+    expect(
+      checksLine(watch('watching', { releasedAt: NOW - 3600, checks, next: { check: null, release: null } }), NOW),
+    ).toBe('5 checks · last 2 min ago');
   });
 
-  it('counts against the usual, and says who waits', () => {
-    expect(hitCounts({ value: 41, usual: 2, minutes: 15, isNew: false })).toBe('41 in 15 min · usually 2');
-    expect(hitCounts({ value: 3, usual: 0.2, minutes: 5, isNew: false })).toBe('3 in 5 min · usually under 1');
-    expect(hitCounts({ value: 12, usual: 0, minutes: 15, isNew: true })).toBe('12 in 15 min · none before release');
+  it('names each model as people say it, on one line', () => {
+    expect(
+      ['claude-opus-4-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-4', 'gpt-5-codex', ''].map(modelName),
+    ).toEqual([`Opus${NBSP}4.5`, `Haiku${NBSP}4.5`, `Sonnet${NBSP}4`, 'gpt-5-codex', '']);
+  });
+
+  it('says who waits', () => {
     const need = { kind: 'confirm' as const, server: '', detail: '' };
     const all = [watch('watching'), watch('needs_you', { need }), watch('done')];
     expect([watchesWaiting(all), watchesLine(all), watchesLine([]), watchesLine([watch('done')])]).toEqual([
@@ -221,7 +212,15 @@ describe('a watch in words', () => {
       'None running',
     ]);
     // a watch held on a need with a fix waiting too is two asks, as Needs you lists them
-    const fix = { state: 'waiting_owner' as const, summary: '', pr: null, review: '' as const, reviewUrl: '', why: '', sha: '' };
+    const fix = {
+      state: 'waiting_owner' as const,
+      summary: '',
+      pr: null,
+      review: '' as const,
+      reviewUrl: '',
+      why: '',
+      sha: '',
+    };
     const both = watch('needs_you', { need, hits: [hit({ fix })] });
     expect([watchesWaiting([both]), watchesLine([both])]).toEqual([2, '1 running · 2 need you']);
   });

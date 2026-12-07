@@ -166,7 +166,8 @@ export interface AgentCard {
 }
 
 export type PairLink =
-  { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string } | { available: false; reason: string };
+  | { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string }
+  | { available: false; reason: string };
 
 // A chat a usage limit stopped and the "continue" its agent's resumer sends it (image/accounts/resumer.py)
 export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up' | 'cancelled';
@@ -603,7 +604,10 @@ export interface Match {
 
 /** What a rule does (policy.Action). */
 export type RuleAction =
-  { do: 'notify'; to: string } | { do: 'instructions'; text: string } | { do: 'approval' } | { do: 'post'; channel: string };
+  | { do: 'notify'; to: string }
+  | { do: 'instructions'; text: string }
+  | { do: 'approval' }
+  | { do: 'post'; channel: string };
 
 export interface Rule {
   id: string;
@@ -844,7 +848,8 @@ export interface Storage {
   scan?: DiskScan;
 }
 
-export type CleanupKind = 'container' | 'network' | 'volume' | 'process' | 'zombie' | 'worktree' | 'docker' | 'files' | 'temp';
+export type CleanupKind =
+  'container' | 'network' | 'volume' | 'process' | 'zombie' | 'worktree' | 'docker' | 'files' | 'temp';
 
 /** One thing a cleanup found (packages/contracts host.ts CleanupItem): cleaned (in a preview: would be), left, or failed. */
 export interface CleanupItem {
@@ -1224,7 +1229,14 @@ export interface DocketLinear {
   teams: { id: string; key: string; name: string }[];
   me: string; // the key's Linear user, by name ('' : not known yet)
   // the re-sync of every linked issue: "Re-syncing 340 of 1,214" while running
-  repair: { state: '' | 'running' | 'done' | 'error'; done: number; total: number; changed: number; at: number; note: string };
+  repair: {
+    state: '' | 'running' | 'done' | 'error';
+    done: number;
+    total: number;
+    changed: number;
+    at: number;
+    note: string;
+  };
 }
 
 /** Someone in Linear who is not on the board, as Linear shows them; read-only. */
@@ -1729,9 +1741,9 @@ export type WatchState =
   | 'stopped'
   | 'expired';
 export type WatchNeed = 'signin' | 'connect' | 'confirm' | 'no_signal' | 'error';
-export type MonitorState = 'proposed' | 'validating' | 'armed' | 'quiet' | 'firing' | 'disabled';
 export type ClaimKind = 'performance' | 'feature' | 'fix';
 export type ClaimState = 'proposed' | 'watching' | 'confirmed' | 'not_confirmed' | 'failing' | 'not_observable';
+export type CheckVerdict = 'working' | 'not_working' | 'unclear';
 export type Verdict = 'verified' | 'partly' | 'failed';
 export type SigninState = 'not_connected' | 'ok' | 'refreshing' | 'expired' | 'needs_signin';
 export type FixState =
@@ -1747,50 +1759,34 @@ export type FixState =
   | 'declined'
   | 'failed';
 
-export interface WatchPoint {
-  to: number; // epoch: the tick's window end
-  value: number;
-  usual: number;
-  verdict: 'quiet' | 'fired' | 'missed';
-}
-
-export interface WatchMonitor {
-  id: string;
-  title: string;
-  why: string;
-  server: string;
-  tool: string;
-  claim: string; // the claim it measures, '' for a "did it break anything" monitor
-  state: MonitorState;
-  note: string;
-  maybeNotThisPr: boolean;
-  op: 'count' | 'sum' | 'value'; // what its number is: events counted, a sum over them, or a value (a p95)
-  points: WatchPoint[];
+/** A link a check gave for what it saw (an issue, a query): https only. */
+export interface WatchEvidence {
+  label: string;
+  url: string;
 }
 
 export interface WatchClaim {
   id: string;
   kind: ClaimKind;
   text: string;
+  how: string; // how a check sees it in production: the connector, the query or dashboard
   state: ClaimState;
-  measure: { before: number | null; after: number | null; unit: string; samples: number } | null;
-  detail: string;
-  link: string;
+  verdict: CheckVerdict | ''; // the last check's judgment, '' before the first
+  checkedAt: number; // epoch s of that check, 0 before the first
+  detail: string; // why, in the check's words
+  evidence: WatchEvidence[];
   report: string; // the model's look into a claim not confirmed
 }
 
 export interface WatchHit {
   id: string;
-  monitor: string;
   claim: string; // the claim whose failure it is, '' for something new that broke
   isNew: boolean; // never seen before release
   title: string;
-  value: number;
-  usual: number;
-  minutes: number;
-  total: number;
+  why: string; // what the check saw, in its words
   severe: boolean;
-  link: string;
+  evidence: WatchEvidence[];
+  models: { triage: string; fix: string }; // the model its triage and its fix ran on, '' not yet
   first: number;
   last: number;
   fix: {
@@ -1829,17 +1825,20 @@ export interface Watch {
   why: string;
   thread: string;
   link: string; // opens its T3 chat ('' when unknown)
+  models: { explore: string; look: string }; // the model its exploration and its looks ran on, '' not yet
   release: string; // how it knows the PR is live, in words
-  // the calls its plan needs that aren't marked read-only, each with its arguments (JSON): the confirm asks for these
+  // what its checks read (each connector read-only) and what else they watch for that could break
+  plan: { reads: string[]; watchFor: { title: string; how: string }[] };
+  // the release calls its plan needs that aren't marked read-only, each with its arguments (JSON)
   asks: { server: string; tool: string; args: string }[];
-  seen: string; // the hash of those calls: an Allow pressed here is signed with it, so it allows only what was shown
+  seen: string; // the hash of its reads and calls: an Allow pressed here is signed with it, so it allows only what was shown
   claims: WatchClaim[];
   verdict: Verdict | '';
-  monitors: WatchMonitor[];
   hits: WatchHit[];
+  // its scheduled checks: the read-only T3 chat they run in now (link opens it, '' when unknown), its model, how they went
+  checks: { thread: string; link: string; model: string; last: number; count: number; missed: number; note: string };
   signins: { server: string; state: SigninState; why: string }[];
-  next: { tick: number | null; release: number | null };
-  lastTick: number;
+  next: { check: number | null; release: number | null };
   budget: { wakes: number; maxWakes: number; fixes: number; maxFixes: number; reported: number };
   noSignal: string[];
   summary: string;

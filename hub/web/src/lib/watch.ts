@@ -1,22 +1,20 @@
 import type {
+  CheckVerdict,
   ClaimState,
   FixState,
-  MonitorState,
   SigninState,
   Tone,
   Verdict,
   Watch,
   WatchClaim,
-  WatchHit,
-  WatchMonitor,
   WatchNeed,
   WatchState,
 } from '../api/types';
 import { ago, capitalize, plural, timeOfDay, upcoming } from './format';
 
-// A PR watch's words: every card state, need, stage, claim, monitor, fix and sign-in state has its copy here, keyed
-// by the machines' own states (the card reads them as they are and never works a state out of other fields). A watch
-// follows one PR to production, then checks there that it did what it said and broke nothing new.
+// A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
+// keyed by the machines' own states (the card reads them as they are and never works a state out of other fields). A
+// watch follows one PR to production, then checks there that it did what it said and broke nothing new.
 
 interface Pill {
   label: string;
@@ -60,11 +58,12 @@ export const CLAIM_STATE: Record<ClaimState, Pill> = {
   not_observable: { label: 'Can’t check', tone: 'idle', icon: 'close' },
 };
 
-function round(n: number): string {
-  return n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1);
-}
-
-const withUnit = (n: number, unit: string) => (unit === '/h' ? `${round(n)}/h` : unit ? `${round(n)} ${unit}` : round(n));
+/** What a check said of a claim the last time it looked. */
+export const CHECK_VERDICT: Record<CheckVerdict, string> = {
+  working: 'Working',
+  not_working: 'Not working',
+  unclear: 'Couldn’t tell',
+};
 
 /** What a claim asks of production, before it's checked: "gets faster", "is used without errors". */
 const ASKS: Record<WatchClaim['kind'], string> = {
@@ -73,24 +72,52 @@ const ASKS: Record<WatchClaim['kind'], string> = {
   fix: 'Checks its error stops in production',
 };
 
-/** A claim's line under its title: before → after in plain words, or why it can't say. */
-export function claimLine(c: WatchClaim): string {
-  const m = c.measure;
+/** A claim's line under its title: the last check's verdict and why, in its words, or why it can't say. */
+export function claimLine(c: WatchClaim, now = Date.now() / 1000): string {
   if (c.state === 'not_observable') return capitalize(c.detail || 'can’t be checked from what’s connected');
-  if (c.state !== 'proposed' && c.state !== 'watching') return capitalize(c.detail);
-  if (c.state === 'proposed' || !m) return ASKS[c.kind];
-  if (c.kind === 'feature') return m.after ? `Used ${round(m.after)}× so far · no errors on its path` : 'Not seen yet';
-  const before = m.before === null ? 'nothing read before' : `${withUnit(m.before, m.unit)} before`;
-  const after = m.after === null ? 'no readings yet' : `${withUnit(m.after, m.unit)} so far`;
-  return `${before} · ${after}`;
+  if (c.state === 'proposed') return ASKS[c.kind];
+  if (c.state !== 'watching') return capitalize(c.detail);
+  if (!c.verdict) return 'Waiting for its first check';
+  return [CHECK_VERDICT[c.verdict], c.detail, ago(c.checkedAt, now)].filter(Boolean).join(' · ');
 }
 
-/** What a confirm asks: the calls of its plan that aren't marked read-only (their arguments are shown under it). The
- * rest of the plan only reads, and the call that started the watch approved that. */
+/** A model's id as people say it, kept on one line: "claude-opus-4-5" is "Opus 4.5"; any other id stays as it is. */
+export function modelName(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (!m?.[1]) return id;
+  return `${capitalize(m[1])}${NBSP}${m[2] ?? ''}${m[3] ? `.${m[3]}` : ''}`;
+}
+
+/** What a confirm asks, as its chat notice does: the connectors its checks read, and any release call that isn't
+ * marked read-only (its arguments are shown under it). */
 export function askLine(w: Watch): string {
-  const calls = w.asks.map((a) => `${a.server}/${a.tool}`);
-  const one = calls.length <= 1;
-  return `#${w.number}’s watch wants to call ${calls.join(', ') || 'a tool'}. ${one ? 'It isn’t' : 'They aren’t'} marked read-only, so ${one ? 'it' : 'they'} could change data. Allow ${one ? 'it' : 'them'}?`;
+  const parts: string[] = [];
+  if (w.plan.reads.length)
+    parts.push(
+      `Its checks will read ${w.plan.reads.join(', ')} with read-only tools, on a quick model, every 15 minutes at first.`,
+    );
+  if (w.asks.length) {
+    const one = w.asks.length === 1;
+    const calls = w.asks.map((a) => `${a.server}/${a.tool}`).join(', ');
+    parts.push(
+      `To see the release it calls ${calls}, which ${one ? 'isn’t' : 'aren’t'} marked read-only, so ${one ? 'it' : 'they'} could change data.`,
+    );
+  }
+  return `#${w.number}’s watch asks first. ${parts.join(' ')} Allow?`;
+}
+
+/** How its scheduled checks went: "5 checks · last 2 min ago · next 14:30", or when they start. */
+export function checksLine(w: Watch, now = Date.now() / 1000): string {
+  const c = w.checks;
+  if (!c.count && !c.missed)
+    return w.releasedAt ? 'The first check runs shortly' : 'Every 15 minutes once it’s in production, then hourly';
+  return [
+    plural(c.count, 'check'),
+    c.last ? `last ${ago(c.last, now)}` : '',
+    w.next.check ? `next ${upcoming(w.next.check, now)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // What the owner is asked, said whole, and the one thing that answers it.
@@ -106,15 +133,6 @@ export const NEED: Record<WatchNeed, { line: (w: Watch) => string; action: strin
     action: 'Tell me how…',
   },
   error: { line: (w) => `Stopped on an error: ${w.need?.detail || 'it says no more'}`, action: 'Retry' },
-};
-
-export const MONITOR_STATE: Record<MonitorState, Pill> = {
-  proposed: { label: 'Proposed', tone: 'idle', icon: 'list' },
-  validating: { label: 'Checking', tone: 'info', live: true, icon: 'checklist' },
-  armed: { label: 'Ready', tone: 'idle', icon: 'check' },
-  quiet: { label: 'Calm', tone: 'ok', icon: 'check' },
-  firing: { label: 'Fired', tone: 'bad', icon: 'alert' },
-  disabled: { label: 'Off', tone: 'idle', icon: 'close' },
 };
 
 export const FIX_STATE: Record<FixState, Pill> = {
@@ -139,35 +157,11 @@ export const SIGNIN_STATE: Record<SigninState, Pill> = {
   needs_signin: { label: 'Sign in again', tone: 'warn', icon: 'key' },
 };
 
-const usualWords = (usual: number) => (usual >= 1 ? `usually ${round(usual)}` : usual > 0 ? 'usually under 1' : 'usually none');
-
-/** "41 in 15 min · usually 2", or "12 in 15 min · none before release" for an error new since release. */
-export function hitCounts(h: Pick<WatchHit, 'value' | 'usual' | 'minutes' | 'isNew'>): string {
-  return `${round(h.value)} in ${Math.round(h.minutes)} min · ${h.isNew ? 'none before release' : usualWords(h.usual)}`;
-}
-
-/** A monitor's line, saying what its number is: "0 in the last 15 min · usually 2", "420 now · usually 410". */
-export function monitorLine(m: WatchMonitor): string {
-  const [prev, last] = m.points.slice(-2);
-  const service = m.maybeNotThisPr ? ' · whole service · may not be this PR' : '';
-  if (m.state === 'disabled') return `Off: ${m.note || 'not running'}`;
-  if (m.state === 'proposed' || m.state === 'validating') return `Trying it once before it’s armed${service}`;
-  if (!last) return `Runs once it’s in production${service}`;
-  if (last.verdict === 'missed') return `Couldn’t read the last check${m.note ? `: ${m.note}` : ''}${service}`;
-  const minutes = prev ? Math.round((last.to - prev.to) / 60) : 5;
-  const now = m.op === 'value' ? `${round(last.value)} now` : `${round(last.value)} in the last ${minutes} min`;
-  return `${m.state === 'firing' ? `${MONITOR_STATE.firing.label} · ` : ''}${now} · ${usualWords(last.usual)}${service}`;
-}
-
-/** What broke, against before the release: "2 new errors since release, none before", or that nothing did. */
+/** What broke since the release ("2 new issues since release"), or that nothing did. */
 export function issuesLine(w: Watch): string {
   const broke = w.hits.filter((h) => !h.claim);
   if (!broke.length) return w.state === 'done' ? `No new issues in ${w.hours} h after release` : 'No new issues so far';
-  const fresh = broke.filter((h) => h.isNew).length;
-  const rose = broke.length - fresh;
-  return [fresh && `${plural(fresh, 'new error')} since release, none before`, rose && `${plural(rose, 'error')} above the usual`]
-    .filter(Boolean)
-    .join(' · ');
+  return `${plural(broke.length, 'new issue')} since release`;
 }
 
 interface Stage {
@@ -249,7 +243,7 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
     case 'mapping':
       return 'Reading what it says it does, and your connectors for how to check it';
     case 'validating':
-      return `Trying ${plural(w.monitors.length, 'check')} once before anything runs`;
+      return 'Checking its plan can see production before anything runs';
     case 'armed':
       return `Ready when #${w.number} merges${w.next.release ? ` · looks again ${upcoming(w.next.release, now)}` : ''}`;
     case 'waiting_release':
@@ -257,7 +251,7 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
     case 'watching':
       return `${issuesLine(w)} · until ${upcoming(w.endsAt, now)}`;
     case 'hit':
-      return hit ? `${hit.title}: ${hitCounts(hit)}` : 'Something new broke · looking into it';
+      return hit ? `${hit.title} · looking into it` : 'Something new broke · looking into it';
     case 'fixing':
       return fix ? `${FIX_STATE[fix.state].label}${fix.pr ? ` · #${fix.pr.number}` : ''}` : 'Drafting a fix';
     case 'paused_rollback':
@@ -278,7 +272,8 @@ export const watchOver = (w: Pick<Watch, 'state'>) => OVER.has(w.state);
 /** How many asks wait on the owner: one per watch held for a need, one per fix ready to merge (as Needs you counts). */
 export const watchesWaiting = (watches: Watch[]) =>
   watches.reduce(
-    (n, w) => n + (w.state === 'needs_you' && w.need ? 1 : 0) + w.hits.filter((h) => h.fix?.state === 'waiting_owner').length,
+    (n, w) =>
+      n + (w.state === 'needs_you' && w.need ? 1 : 0) + w.hits.filter((h) => h.fix?.state === 'waiting_owner').length,
     0,
   );
 
@@ -287,5 +282,7 @@ export function watchesLine(watches: Watch[]): string {
   const live = watches.filter((w) => !watchOver(w));
   if (!live.length) return watches.length ? 'None running' : 'None yet';
   const you = watchesWaiting(live);
-  return [plural(live.length, 'running', 'running'), you && `${you} need${you === 1 ? 's' : ''} you`].filter(Boolean).join(' · ');
+  return [plural(live.length, 'running', 'running'), you && `${you} need${you === 1 ? 's' : ''} you`]
+    .filter(Boolean)
+    .join(' · ');
 }

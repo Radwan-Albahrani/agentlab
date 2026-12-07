@@ -149,9 +149,16 @@ describe('routes', () => {
   });
 
   test("an agent's PR watches are its owner's: read, started and acted on as the owner on the hub", async () => {
-    const list = (await get(t, '/api/agents/admin/watches', ADMIN)).json as { watches: { id: string; link: string }[] };
+    const list = (await get(t, '/api/agents/admin/watches', ADMIN)).json as {
+      watches: { id: string; link: string; checks: { thread: string; link: string } }[];
+    };
     expect(list.watches.length).toBeGreaterThan(5);
-    expect(list.watches[0]?.link).toBe(''); // no T3 environment in a test hub: no thread link to make
+    // no T3 environment in a test hub: no link to make to its chat or its check chat
+    expect([list.watches[0]?.link, list.watches[0]?.checks.thread, list.watches[0]?.checks.link]).toEqual([
+      '',
+      'check-thread-1',
+      '',
+    ]);
     expect((await get(t, '/api/agents/admin/watches', SARA)).status).toBe(403);
     const pr = 'https://github.com/acme/shop/pull/420';
     expect(
@@ -208,7 +215,7 @@ describe('routes', () => {
       ['Merge the fix for #409?', 1],
       ['Sign in to errors again', 1],
       ['Connect logs', 1],
-      ['Allow #403’s watch to call logs/run_query?', 1],
+      ['Allow #403’s watch?', 1],
       ['Tell me how you check #402 in production', 1],
       ['#401’s watch stopped on an error', 1],
     ]);

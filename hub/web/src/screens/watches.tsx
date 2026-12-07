@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { usePost } from '../api/actions';
 import { useWatches } from '../api/queries';
-import type { Watch, WatchClaim, WatchHit, WatchMonitor } from '../api/types';
+import type { Watch, WatchClaim, WatchHit } from '../api/types';
 import { useFeedback } from '../lib/feedback';
-import { capitalize, plural, upcoming } from '../lib/format';
+import { capitalize } from '../lib/format';
 import {
+  checksLine,
   CLAIM_STATE,
   claimLine,
   FIX_STATE,
-  hitCounts,
-  monitorLine,
+  modelName,
   NEED,
   stagesOf,
   watchLine,
@@ -32,7 +32,7 @@ import {
   RowMenu,
   sayError,
   SkeletonRows,
-  Sparkline,
+  Stack,
   StageTrack,
   Status,
   TextField,
@@ -41,8 +41,9 @@ import {
 import { useAct } from './act';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
-// what it needs, each claim checked before → after, what broke and its fix, the checks for anything new), then the
-// finished ones with their verdict. Everything shown is the watch's machines and jobs as the agent serves them.
+// what it needs, each claim with its last check's verdict, what broke and its fix, its checks and the model each step
+// ran on), then the finished ones with their verdict. Everything shown is the watch's machines and jobs as the agent
+// serves them.
 
 const HOURS = [
   { value: '2', label: '2 hours' },
@@ -97,7 +98,8 @@ export function Watches({ agent }: { agent: string }) {
     return (
       <>
         <EmptyState icon={<Icon name="eye" />} title="No PR watches yet">
-          A watched PR is followed to production, then checked there: did it do what it said, and did it break anything new.
+          A watched PR is followed to production, then checked there: did it do what it said, and did it break anything
+          new.
         </EmptyState>
         {add}
         {sheets}
@@ -156,12 +158,11 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
   const broke = w.hits.filter((h) => !h.claim);
   const footer = [
     w.by && capitalize(w.by.replace(/^the owner/, 'started by you')),
+    w.models.explore ? `PR read by ${modelName(w.models.explore)}` : '',
     w.budget.wakes ? `${w.budget.wakes} of ${w.budget.maxWakes} looks` : '',
-    w.next.tick ? `next check ${upcoming(w.next.tick)}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
-  const checks = w.monitors.filter((m) => !m.claim);
   return (
     <Group header={w.repo} footer={footer || undefined}>
       <Row
@@ -187,9 +188,7 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
       {broke.map((h) => (
         <HitRows key={h.id} agent={agent} w={w} hit={h} run={run} />
       ))}
-      {checks.map((m) => (
-        <MonitorRow key={m.id} m={m} />
-      ))}
+      {w.plan.reads.length > 0 && <ChecksRow w={w} />}
     </Group>
   );
 }
@@ -201,6 +200,9 @@ function CardMenu({ w, run }: { w: Watch; run: Run }) {
       actions={[
         { label: 'Open the PR', icon: 'external', onSelect: () => window.open(w.url, '_blank', 'noopener') },
         ...(w.link ? [{ label: 'Open its chat', icon: 'chat', onSelect: () => window.open(w.link, '_self') }] : []),
+        ...(w.checks.link
+          ? [{ label: 'Open its check chat', icon: 'eye', onSelect: () => window.open(w.checks.link, '_self') }]
+          : []),
         ...(w.state === 'watching' || w.state === 'waiting_release' || w.state === 'armed'
           ? [{ label: 'Check now', icon: 'restart', onSelect: () => void run({ action: 'check' }) }]
           : []),
@@ -229,7 +231,17 @@ function CardMenu({ w, run }: { w: Watch; run: Run }) {
   );
 }
 
-function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnswer: (why: 'how' | 'change') => void; run: Run }) {
+function NeedRows({
+  agent,
+  w,
+  onAnswer,
+  run,
+}: {
+  agent: string;
+  w: Watch;
+  onAnswer: (why: 'how' | 'change') => void;
+  run: Run;
+}) {
   const need = w.need;
   if (!need) return null;
   const words = NEED[need.kind];
@@ -239,6 +251,14 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
   if (need.kind === 'confirm')
     return (
       <>
+        {w.plan.reads.length > 0 && (
+          <Row
+            icon={<GlyphTile icon="eye" tone="info" />}
+            title={`Reads ${w.plan.reads.join(', ')}`}
+            detail={<Wraps>Read-only tools only, on a quick model; any other tool is refused</Wraps>}
+            wrap
+          />
+        )}
         {w.asks.map((a) => (
           <Row
             key={`${a.server}/${a.tool}/${a.args}`}
@@ -250,7 +270,7 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
         ))}
         <Row
           icon={<GlyphTile icon="check" tone="accent" />}
-          title={w.asks.length > 1 ? 'Allow these calls' : 'Allow this call'}
+          title="Allow"
           detail="Only as shown above"
           variant="action"
           render={press(() => void run({ action: 'confirm', seen: w.seen }))}
@@ -296,21 +316,15 @@ function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnsw
   );
 }
 
-// A claim: what the PR says it does, its state and before → after, its measure's ticks, then what the model found
-// and the fix when it failed.
+// The model a step ran on, said after it: " · on Opus 4.5".
+const on = (model: string) => (model ? ` · on ${modelName(model)}` : '');
+
+// A claim: what the PR says it does, its state and the last check's verdict with why, how a check sees it, then what
+// the model found and the fix when it failed. The row opens the check's first evidence.
 function ClaimRows({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClaim; run: Run }) {
   const pill = CLAIM_STATE[c.state];
-  const line = claimLine(c);
-  const measured = w.monitors.find((m) => m.claim === c.id && m.points.length > 0);
   const hit = w.hits.find((h) => h.claim === c.id);
-  const spark = (at: 'below' | 'trailing') =>
-    measured ? (
-      <Sparkline
-        at={at}
-        points={measured.points}
-        label={`${c.text}: ${line}, over the last ${plural(measured.points.length, 'check')}`}
-      />
-    ) : undefined;
+  const proof = c.evidence[0];
   return (
     <>
       <Row
@@ -318,40 +332,82 @@ function ClaimRows({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClai
         title={capitalize(c.text)}
         wrap
         detail={
-          <>
+          <Stack gap="none">
             <Wraps>
               <Status tone={pill.tone} live={pill.live}>
                 {pill.label}
               </Status>
-              {` · ${line}`}
+              {` · ${claimLine(c)}`}
             </Wraps>
-            {spark('below')}
-          </>
+            {c.how && <Wraps>{`Checked in ${c.how}`}</Wraps>}
+          </Stack>
         }
-        trailing={spark('trailing')}
-        chevron={!!c.link}
-        render={c.link ? link(c.link) : undefined}
+        chevron={!!proof}
+        render={proof ? link(proof.url) : undefined}
       />
-      {c.report && <Row icon={<GlyphTile icon="sparkle" />} title="What I found" wrap detail={<Wraps>{c.report}</Wraps>} />}
+      {c.report && (
+        <Row
+          icon={<GlyphTile icon="sparkle" />}
+          title="What I found"
+          wrap
+          detail={<Wraps>{`${c.report}${on(w.models.look)}`}</Wraps>}
+        />
+      )}
       {hit?.fix && <FixRows agent={agent} w={w} hit={hit} run={run} />}
     </>
   );
 }
 
-// Something new that broke: what, against before the release, and its fix.
+// Something new that broke since the release: what a check saw, the model that looked into it, and its fix.
 function HitRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHit; run: Run }) {
+  const proof = hit.evidence[0];
+  const triage = hit.models.triage ? ` · looked into on ${modelName(hit.models.triage)}` : '';
   return (
     <>
       <Row
         icon={<GlyphTile icon="alert" tone={hit.severe ? 'bad' : 'warn'} />}
         title={hit.title}
         wrap
-        detail={<Wraps>{`${hit.isNew ? 'New since release' : 'Above the usual'} · ${hitCounts(hit)}`}</Wraps>}
-        chevron={!!hit.link}
-        render={hit.link ? link(hit.link) : undefined}
+        detail={
+          <Wraps>{`${hit.isNew ? 'New since release' : 'Worse since release'}${hit.why ? ` · ${hit.why}` : ''}${triage}`}</Wraps>
+        }
+        chevron={!!proof}
+        render={proof ? link(proof.url) : undefined}
       />
       {hit.fix && <FixRows agent={agent} w={w} hit={hit} run={run} />}
     </>
+  );
+}
+
+// Its scheduled checks: how many, the last and the next, any missed and why, the quick model they run on and what they
+// read; it opens the check chat.
+function ChecksRow({ w }: { w: Watch }) {
+  const c = w.checks;
+  const watchFor = w.plan.watchFor.map((f) => f.title);
+  return (
+    <Row
+      icon={<GlyphTile icon="eye" tone={c.missed ? 'warn' : undefined} />}
+      title="Checks"
+      wrap
+      detail={
+        <Stack gap="none">
+          <Wraps>
+            {checksLine(w)}
+            {c.missed > 0 && (
+              <>
+                {' · '}
+                <Status tone="warn">{`${c.missed} missed`}</Status>
+                {c.note && ` · ${c.note}`}
+              </>
+            )}
+          </Wraps>
+          <Wraps>{`Reads ${w.plan.reads.join(', ')}, read-only${on(c.model)}`}</Wraps>
+          {watchFor.length > 0 && <Wraps>{`Also watching for ${watchFor.join(', ')}`}</Wraps>}
+        </Stack>
+      }
+      chevron={!!c.link}
+      render={c.link ? link(c.link) : undefined}
+    />
   );
 }
 
@@ -388,7 +444,8 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
             <Status tone={pill.tone} live={pill.live}>
               {pill.label}
             </Status>
-            {[REVIEW[fix.review], fix.why || fix.summary].filter(Boolean).map((s) => ` · ${s}`)}
+            {[REVIEW[fix.review], (fix.why || fix.summary).replace(/\.$/, '')].filter(Boolean).map((s) => ` · ${s}`)}
+            {on(hit.models.fix)}
           </Wraps>
         }
         chevron={!!fix.pr}
@@ -415,28 +472,15 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
   );
 }
 
-function MonitorRow({ m }: { m: WatchMonitor }) {
-  const line = monitorLine(m);
-  const spark = (at: 'below' | 'trailing') =>
-    m.points.length > 0 ? (
-      <Sparkline at={at} points={m.points} label={`${m.title}: ${line}, over the last ${plural(m.points.length, 'check')}`} />
-    ) : undefined;
-  return (
-    <Row
-      title={m.title}
-      wrap
-      detail={
-        <>
-          <Wraps>{line}</Wraps>
-          {spark('below')}
-        </>
-      }
-      trailing={spark('trailing')}
-    />
-  );
-}
-
-function StartSheet({ agent, open, onOpenChange }: { agent: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+function StartSheet({
+  agent,
+  open,
+  onOpenChange,
+}: {
+  agent: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const act = useAct();
   const [pr, setPr] = useState('');
   const [hours, setHours] = useState('4');
@@ -482,7 +526,10 @@ function StartSheet({ agent, open, onOpenChange }: { agent: string; open: boolea
             />
           }
         />
-        <Row title="Check for" trailing={<ChipMenu label="Check for" value={hours} options={HOURS} onChange={setHours} />} />
+        <Row
+          title="Check for"
+          trailing={<ChipMenu label="Check for" value={hours} options={HOURS} onChange={setHours} />}
+        />
       </Group>
     </FormSheet>
   );

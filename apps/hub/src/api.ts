@@ -148,12 +148,20 @@ export const GET: readonly Route[] = [
   route('GET', `/api/agents/${AGENT}/companions`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'companions', {})),
   // the agent's background jobs (its owner's to see, retry or dismiss)
   route('GET', `/api/agents/${AGENT}/jobs`, OWN(), async (v, m) => ({ jobs: await v.hub.agents.jobs(m[0] ?? '') })),
-  // the agent's PR watches: each one's machine state, monitors and ticks, hits and fixes (its owner's only)
+  // the agent's PR watches: each one's machine state, claims and checks, hits and fixes (its owner's only), with links
+  // to its T3 chat and its check chat
   route('GET', `/api/agents/${AGENT}/watches`, OWN(), async (v, m) => {
     const id = m[0] ?? '';
     const r = await v.hub.agents.watches(id);
     const link = (thread: string) => (thread ? v.hub.t3.threadLink(id, thread) : '');
-    return { ...r, watches: r.watches.map((w) => ({ ...w, link: link(w.thread) })) };
+    return {
+      ...r,
+      watches: r.watches.map((w) => ({
+        ...w,
+        link: link(w.thread),
+        checks: { ...w.checks, link: link(w.checks.thread) },
+      })),
+    };
   }),
   route('GET', '/api/companions/([\\w-]+)', 'companion.{0}', (v, m) => companionPage(v, m[0] ?? '')),
   route('GET', '/api/companions/([\\w-]+)/secrets', COMPANION_OWN(), (v, m) => companionSecrets(v.hub, m[0] ?? '')),

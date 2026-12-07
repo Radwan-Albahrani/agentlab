@@ -538,8 +538,10 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
 // stay counts and the PR's own title: a watch's evidence is on its card.
 const WATCH_NEED: Record<NeedKind, (w: WatchView) => [title: string, detail: string]> = {
   confirm: (w) => [
-    `Allow #${w.number}’s watch to call ${w.asks.map((a) => `${a.server}/${a.tool}`).join(', ') || 'a tool'}?`,
-    `It isn’t marked read-only, so it could change data. It waits for you.`,
+    `Allow #${w.number}’s watch?`,
+    w.asks.length
+      ? `It calls ${w.asks.map((a) => `${a.server}/${a.tool}`).join(', ')}, which isn’t marked read-only. It waits for you.`
+      : `Its checks will read ${w.plan.reads.join(', ') || 'GitHub'} with read-only tools. It waits for you.`,
   ],
   signin: (w) => [
     `Sign in to ${w.need?.server || 'a connector'} again`,

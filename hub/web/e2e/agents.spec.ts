@@ -18,7 +18,9 @@ test('the agents list: each with what it is doing, opening its page @one-theme',
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('sara');
 });
 
-test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
+test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   const at = Math.trunc(Date.now() / 1000);
   const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
@@ -140,10 +142,14 @@ test('pair the T3 app: a name, then a QR code and link that expires; or why it c
   answer = { available: false, reason: 'No pair_domain on this cluster.' };
   await page.getByRole('main').getByRole('button', { name: 'Pair the T3 app' }).click();
   await (await opened(naming)).getByRole('button', { name: 'Make a code' }).click();
-  await expect(page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' })).toBeVisible();
+  await expect(
+    page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' }),
+  ).toBeVisible();
 });
 
-test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({ page }) => {
+test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   const finished: unknown[] = [];
   await page.route(/\/api\/agents\/sara\/onboarding\/finish$/, (route) => {
@@ -164,7 +170,9 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
       },
     }),
   );
-  await page.route('https://agents.example.com/**', (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
+  await page.route('https://agents.example.com/**', (route) =>
+    route.fulfill({ body: 'T3', contentType: 'text/plain' }),
+  );
   await page.goto('/agents/sara/onboarding');
   await settled(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Set up sara');
@@ -269,7 +277,9 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
     '/api/secrets',
   ])
     expect((await request.get(path, { headers: sara })).status(), path).toBe(403);
-  expect((await request.post('/api/agents/admin/pair', { headers: sara, data: { kind: 'browser' } })).status()).toBe(403);
+  expect((await request.post('/api/agents/admin/pair', { headers: sara, data: { kind: 'browser' } })).status()).toBe(
+    403,
+  );
   const context = await browser.newContext({ extraHTTPHeaders: sara });
   const page = await context.newPage();
   await page.goto('/agents');
@@ -291,7 +301,9 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
   await context.close();
 });
 
-test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({ browser }) => {
+test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({
+  browser,
+}) => {
   const context = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
   const page = await context.newPage();
   const errors = await guard(page);
@@ -321,7 +333,9 @@ const card = (page: Page, n: number) =>
     .filter({ has: page.getByText(new RegExp(`^#${n} `)) })
     .first();
 
-test('PR watches: a card per PR on its way to production, its claims, what broke and its fix', async ({ page }, info) => {
+test('PR watches: a card per PR on its way to production, its claims, what broke and its fix', async ({
+  page,
+}, info) => {
   const errors = await guard(page);
   await page.goto('/agents/admin');
   await settled(page);
@@ -340,27 +354,44 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
     /^Verdict, not yet/,
   ]);
   await expect(card(page, 396)).toContainText('changes asked · checks failing');
-  // each claim before → after; something new against before the release
+  // each claim with its last check's verdict and why, and how it's checked; something new since the release
   await expect(card(page, 400)).toContainText('Speeds up the board query');
-  await expect(card(page, 400)).toContainText('420 ms before · 315 ms so far');
+  await expect(card(page, 400)).toContainText('Working · p95 is 315 ms since release, against 420 ms the day before');
+  await expect(card(page, 400)).toContainText('Checked in logs: p95 of board_query_ms per hour');
+  await expect(card(page, 400)).toContainText('Couldn’t tell · the logs don’t say whether a load was cached');
   await expect(card(page, 400)).toContainText('No new issues so far · until');
-  await expect(card(page, 409)).toContainText('Failing · DrizzleQueryError on gift_cards.balance (12×)');
-  await expect(card(page, 412)).toContainText('New since release · 41 in 15 min · none before release');
+  await expect(card(page, 409)).toContainText('Failing · Every balance check fails with DrizzleQueryError');
+  await expect(card(page, 412)).toContainText('New since release · PaymentDeclined rose from about 2 an hour');
   await expect(card(page, 412).getByRole('list', { name: /on its way/ })).toContainText('New issues');
-  await expect(card(page, 400)).toContainText('whole service · may not be this PR');
-  await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute('href', '/agents/admin/accounts');
-  // a confirm only for a call that isn't marked read-only: the tool and its exact arguments, allowed once
-  await expect(card(page, 403)).toContainText(
-    '#403’s watch wants to call logs/run_query. It isn’t marked read-only, so it could change data. Allow it?',
+  // the model each step ran on: the PR's reading, triage and the fix, and the quick model the checks run on
+  await expect(
+    page
+      .getByRole('main')
+      .getByText(/PR read by Sonnet\s4\.5/)
+      .first(),
+  ).toBeVisible(); // a card's footer
+  await expect(card(page, 412)).toContainText('looked into on Opus 4.5');
+  await expect(card(page, 409)).toContainText('on Opus 4.5');
+  await expect(card(page, 400)).toContainText(/5 checks · last \d+ min ago · next/);
+  await expect(card(page, 400)).toContainText('Reads errors, logs, read-only · on Haiku 4.5');
+  await expect(card(page, 400)).toContainText('Also watching for New checkout errors');
+  await expect(card(page, 401)).toContainText('3 missed · it asked for a tool it may not use: Bash');
+  await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute(
+    'href',
+    '/agents/admin/accounts',
   );
-  await expect(card(page, 403).locator('code')).toContainText("checkouts | where coupon_code != '' | count");
-  await expect(card(page, 403).getByRole('button', { name: /^Allow this call/ })).toBeVisible();
+  // a confirm shows the plan: what its checks read and a release call that isn't marked read-only, with its arguments
+  await expect(card(page, 403)).toContainText(
+    '#403’s watch asks first. Its checks will read logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+  );
+  await expect(card(page, 403).locator('code')).toContainText("deploys | where env == 'production' | top 5");
+  await expect(card(page, 403).getByRole('button', { name: /^Allow/ })).toBeVisible();
   await expect(card(page, 403)).toContainText('An email’s words can’t be checked from production logs');
   await expect(card(page, 402)).toContainText('I can’t see production for acme/shop');
   const finished = group(page, 'Finished');
   await expect(finished).toContainText('Verified · acme/shop · No new issues in 4 h after release');
   await expect(finished).toContainText('Partly verified');
-  await expect(finished).toContainText('Didn’t work · acme/shop · 1 new error since release, none before');
+  await expect(finished).toContainText('Didn’t work · acme/shop · 1 new issue since release');
   if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
   // what each press sends names what the page showed (the reviewed commit, the calls' hash), which the hub signs
   const acted: unknown[] = [];
@@ -377,7 +408,7 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await undo.getByRole('button', { name: 'Undo' }).click();
   await expect(toast(page, '(test) not sent')).toBeVisible();
   await card(page, 403)
-    .getByRole('button', { name: /^Allow this call/ })
+    .getByRole('button', { name: /^Allow/ })
     .click();
   await expect.poll(() => acted.length).toBe(3);
   expect(acted).toEqual([
@@ -390,7 +421,9 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
-  await page.route(/\/api\/agents\/admin\/watches$/, (route) => route.fulfill({ json: { watches: [], connectors: [] } }));
+  await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
+    route.fulfill({ json: { watches: [], connectors: [] } }),
+  );
   await page.goto('/agents/admin#watches');
   await settled(page);
   await expect(page.getByRole('main').getByText('No PR watches yet')).toBeVisible();
