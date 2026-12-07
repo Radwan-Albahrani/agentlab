@@ -285,6 +285,10 @@ export interface Connector {
   custom: boolean;
   ready: boolean;
   flow?: ConnectorFlow;
+  /** called with a token the owner gave (their computer, say): no sign-in */
+  token?: boolean;
+  /** a token one whose address answers nothing: the computer is off or its tunnel stopped */
+  offline?: boolean;
 }
 
 export interface PoolWindow {
