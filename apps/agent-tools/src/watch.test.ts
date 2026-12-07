@@ -85,12 +85,12 @@ describe('the watch command', () => {
   });
 
   test('the list says how its checks went: how many, the model, the last and any missed', async () => {
-    const on = {
+    const on: WatchView = {
       ...view('w2', 'watching'),
       releasedAt: 1000,
       endsAt: 1000 + 4 * 3600,
       checks: { thread: 't', model: 'claude-haiku', last: 1600, count: 3, missed: 1, note: 'the turn ran out of time' },
-    } as unknown as WatchView;
+    };
     expect(await watch(['list'], fake([on]), 1900)).toBe(
       'w2  acme/api#7  watching, released 15 min ago, until 1970-01-01T04:16:40.000Z  Faster checkout\n    checks: 3 on claude-haiku, last 5 min ago, 1 missed (the turn ran out of time)',
     );
