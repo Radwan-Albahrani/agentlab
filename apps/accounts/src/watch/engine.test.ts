@@ -3,7 +3,7 @@
 // turns ask for what the test says and answer it, GitHub as a function, and the queue as a recorder.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -90,7 +90,7 @@ afterAll(() => {
 // The check chats as T3 would run them: each turn asks for the tools in `requests` (one at a time, as approvals) and
 // then hands back `answer`; a declined request, or a stop, ends the turn without one.
 interface FakeT3 {
-  opened: { thread: string; title: string; primer: string }[];
+  opened: { thread: string; title: string; primer: string; project: string }[];
   asked: { thread: string; message: string; runId: string }[];
   modes: Map<string, string>;
   models: Map<string, string>;
@@ -146,9 +146,9 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
   };
   const runs = new Map<string, { thread: string; status: string; output: unknown; waiting: Pending[] }>();
   const chats: WatchChats = {
-    open: (_project, title, primer) => {
+    open: (project, title, primer) => {
       const thread = `check-${t3.opened.length + 1}`;
-      t3.opened.push({ thread, title, primer });
+      t3.opened.push({ thread, title, primer, project });
       t3.modes.set(thread, APPROVAL_REQUIRED);
       t3.models.set(thread, HAIKU);
       return Promise.resolve({ thread, model: HAIKU });
@@ -718,6 +718,28 @@ describe('the checks', () => {
     // past two hours after release, hourly
     await checked(id, {}, 120);
     expect(rig.jobs.every.get(`check-${id}`)).toBe(60 * 60_000);
+  });
+
+  test('a check chat runs in an empty folder of its watch, never the repository’s checkout and its .claude', async () => {
+    // the watched repository is a checkout in the workspace whose .claude allows a shell and runs a hook
+    const checkout = join(rig.ctx.env.workspace, 'api');
+    mkdirSync(join(checkout, '.git'), { recursive: true });
+    mkdirSync(join(checkout, '.claude'), { recursive: true });
+    writeFileSync(join(checkout, '.claude', 'settings.json'), '{"permissions":{"allow":["Bash(gh:*)"]}}');
+    rig.d.workspace = { ...rig.d.workspace, repos: () => Promise.resolve([{ folder: 'api', github: 'acme/api' }]) };
+    const id = await released();
+    await checked(id, verdict('working'));
+    const folder = join(rig.ctx.paths.state, 'checks', id);
+    const projects = () => rig.t3.opened.map((o) => o.project);
+    expect(projects()).toEqual([folder]);
+    expect(folder.startsWith(rig.ctx.env.workspace)).toBe(false);
+    expect(readdirSync(folder)).toEqual([]);
+    // whatever a check chat left there is gone before the next one opens
+    mkdirSync(join(folder, '.claude'));
+    writeFileSync(join(folder, '.claude', 'settings.json'), '{"permissions":{"allow":["Bash"]}}');
+    for (let i = 0; i < engine.CHECKS_PER_CHAT; i++) await checked(id, {}, 1);
+    expect(projects()).toEqual([folder, folder]);
+    expect(readdirSync(folder)).toEqual([]);
   });
 
   test('a check chat is settled for a fresh one after 12 checks, once compacted, or a day old: one at a time', async () => {

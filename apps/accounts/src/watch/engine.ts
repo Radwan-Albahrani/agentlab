@@ -677,6 +677,15 @@ async function scheduleSignins(d: WatchDeps): Promise<void> {
 
 // --- the checks ------------------------------------------------------------------------------------------------------
 
+// The folder a watch's check chats run in: empty and made again for each new chat, never the repository's checkout, so
+// a watched PR's `.claude` settings, hooks or allow rules (T3 starts Claude with its project settings) can't reach it.
+export function checkFolder(d: WatchDeps, watchId: string): string {
+  const folder = join(d.ctx.paths.state, 'checks', watchId);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
 // The watch's check chat for the next check: the one it has while it is fresh (fewer than CHECKS_PER_CHAT checks, under
 // a day old, never compacted), else a new one, the old one settled; held to approval-required mode either way.
 async function checkChat(
@@ -701,7 +710,7 @@ async function checkChat(
   }
   const n = new Set(rows.map((r) => r.thread)).size + 1;
   const title = `Checks #${w.number}${n > 1 ? ` (${n})` : ''}: ${w.title}`;
-  const opened = await d.t3.open(await projectOf(d, w.repo), title, prompts.checkPrimer(w));
+  const opened = await d.t3.open(checkFolder(d, w.id), title, prompts.checkPrimer(w));
   if ('error' in opened) return opened;
   if ((await d.t3.mode(opened.thread)) !== APPROVAL_REQUIRED)
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
