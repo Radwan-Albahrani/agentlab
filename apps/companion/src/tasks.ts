@@ -1345,7 +1345,8 @@ async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boole
   }
   if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE) return true; // T3 carries on soon
   const cut = s.interrupted_at;
-  return Boolean(cut) && at - epoch(cut) < RESUME_GRACE;
+  if (!cut || (s.last_done && epoch(s.last_done) > epoch(cut))) return false; // the chat ran and ended after the cut
+  return at - epoch(cut) < RESUME_GRACE;
 }
 
 const NO_ACTION = /^\s*`?NO_ACTION:?\s*([\s\S]*?)`?\s*$/; // an errand that needs nothing from the companion

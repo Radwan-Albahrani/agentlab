@@ -1130,17 +1130,23 @@ async function handover(
     .values({ id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: d.ctx.now() })
     .onConflictDoNothing()
     .run();
+  let held = 0; // seconds a usage limit held the companion's chat: they do not count toward companionWaitS
+  let looked = d.ctx.now();
   for (;;) {
     going(d.stopped);
     const row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
     if (!row) return undefined;
     if (handoverOver(row.state)) return row;
     if (stageOfRun(d, runId) !== stage) return undefined;
-    await pausedWait(d, runId, await d.pausedUntil()); // the companion's review chat may be held by the limit too
+    const limit = await d.pausedUntil();
+    await pausedWait(d, runId, limit); // the companion's review chat may be held by the limit too
+    const at = d.ctx.now();
+    if (limit !== undefined) held += at - looked;
+    looked = at;
     const late =
       row.state === 'open'
-        ? d.ctx.now() - row.created >= d.pickupS && `the companion did not pick it up within ${minutes(d.pickupS)}`
-        : d.ctx.now() - (row.taken ?? row.created) >= d.companionWaitS && 'no answer from the companion';
+        ? at - row.created >= d.pickupS && `the companion did not pick it up within ${minutes(d.pickupS)}`
+        : at - (row.taken ?? row.created) - held >= d.companionWaitS && 'no answer from the companion';
     if (late) {
       const state = moveHandover(row.state, { type: 'refuse' });
       d.db.update(handovers).set({ state, problem: late, answered: d.ctx.now() }).where(eq(handovers.id, id)).run();
