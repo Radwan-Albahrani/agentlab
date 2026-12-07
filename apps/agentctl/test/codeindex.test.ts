@@ -164,8 +164,9 @@ describe('The update line', () => {
     spyOn(codeindex, 'survey').mockResolvedValue(places);
     const r = await update.codeIndex(cfg, steps);
     steps.done('');
-    expect(out.join('')).toContain(
-      `✗ code index           0/1 environments · 3 projects indexed\n  ! sara: no working`,
+    // the step's time ends its line
+    expect(out.join('')).toMatch(
+      /✗ code index {11}0\/1 environments · 3 projects indexed · \d+(\.\d+)?m?s\n {2}! sara: no working/,
     );
     expect(update.nextSteps(cfg, { result: 'ok', ...(r ? { code_index: r } : {}) })).toContainEqual({
       what: `code index, sara: no working codebase-memory-mcp ${PIN}`,
