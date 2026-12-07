@@ -58,13 +58,20 @@ describe('Rendering', () => {
       for (const header of render.CLIENT_HEADERS) if (header !== 'X-Agentlab-Site') expect(first[header]).toBe('');
       if (name.startsWith('pair-')) {
         expect(String(at(r, 'service')).endsWith('-t3')).toBe(true);
-        expect(mws.length).toBe(1);
+        expect(mws).toEqual([mws[0] ?? '', 'pair-https']);
         continue;
       }
       expect(at(r, 'service')).toBe('pass2');
       expect(mws.at(-1)).toBe('gate');
       expect(['agent', 'hub', 'coolify']).toContain(String(first['X-Agentlab-Site']));
     }
+  });
+
+  test('the pair host tells T3 a request came over https, so the desktop app’s DPoP proof matches (#162)', () => {
+    expect(at(middlewares, 'pair-https', 'headers', 'customRequestHeaders')).toEqual({ 'X-Forwarded-Proto': 'https' });
+    const tls = rec(at(render.edge(resolve(HTTPS, { cluster__pair_domain: '{id}-t3.example.com' })), 'http'));
+    expect(at(tls, 'routers', 'pair-sara', 'entryPoints')).toEqual(['websecure']);
+    expect(at(tls, 'routers', 'pair-sara', 'middlewares')).toEqual(['strip', 'pair-https']);
   });
 
   test("the gate's answer is passed on", () => {
