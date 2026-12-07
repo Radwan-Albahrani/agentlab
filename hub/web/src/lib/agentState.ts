@@ -1,6 +1,6 @@
 import type { AgentOnline, CaseItem, NowAgent, RunningChat, Task, Tone } from '../api/types';
 import { ITEM_PILL, resumesLabel, SIGNIN_LABEL, WAITING } from './companion';
-import { capitalize, plural, span } from './format';
+import { capitalize, named, plural, span } from './format';
 
 /** Where an agent's work stands, the one set every screen uses (Home, the agent page, a companion's Work, cards). */
 export type AgentState = 'working' | 'you' | 'someone' | 'done' | 'stuck';
@@ -47,11 +47,23 @@ export function taskStep(t: Task, now: number): string {
 /** When a task last moved: its newest ledger item, else when it started. */
 export const lastMove = (t: Task) => Math.max(t.items.at(-1)?.at ?? 0, t.startedAt);
 
-/** An agent's state from its live counts (never what its chats are about), with those counts as its step. */
+/** What a working agent is doing, by name: the newest chat and how many more. Empty without names (not your agent). */
+export function chatsLine(a: NowAgent): string {
+  if (!a.chats.length) return '';
+  const asking = a.chats.filter((c) => c.waiting).length;
+  // the count leads (it is what a narrow row would cut off), then the newest chat's name
+  const [first = ''] = a.chats.map(chatTitle);
+  return [plural(a.chats.length, 'chat'), named([first], 18), asking && `${asking} ask${asking === 1 ? 's' : ''} you`]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** An agent's state from its live counts, with those counts (each saying it counts chats) as its step. */
 export function agentState(a: NowAgent): { state: AgentState; step: string } {
   const busy = a.running + a.background;
-  if (a.waiting) return { state: 'you', step: `${plural(a.waiting, 'chat')} asking you${busy ? ` · ${busy} working` : ''}` };
-  if (busy) return { state: 'working', step: plural(busy, 'chat') };
+  if (a.waiting)
+    return { state: 'you', step: `${plural(a.waiting, 'chat')} asking you${busy ? ` · ${plural(busy, 'chat')} working` : ''}` };
+  if (busy) return { state: 'working', step: `${plural(busy, 'chat')} working` };
   const paused = a.limited ? `${plural(a.limited, 'chat')} paused for the usage limit · ${resumesLabel(a.resumesAt)}` : '';
   // a failed chat that finished a run since is no longer stuck
   if (a.failed > a.recovered) {

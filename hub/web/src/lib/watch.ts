@@ -10,7 +10,7 @@ import type {
   WatchNeed,
   WatchState,
 } from '../api/types';
-import { ago, capitalize, plural, timeOfDay, upcoming } from './format';
+import { ago, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
 // keyed by the machines' own states (the card reads them as they are and never works a state out of other fields). A
@@ -276,10 +276,11 @@ export const watchesWaiting = (watches: Watch[]) =>
     0,
   );
 
-/** The agent page's row detail: how many are live and how many wait on the owner. */
+/** The agent page's row detail: how many are live, which PRs, and how many wait on the owner. */
 export function watchesLine(watches: Watch[]): string {
   const live = watches.filter((w) => !watchOver(w));
   if (!live.length) return watches.length ? 'None running' : 'None yet';
   const you = watchesWaiting(live);
-  return [plural(live.length, 'running', 'running'), you && `${you} need${you === 1 ? 's' : ''} you`].filter(Boolean).join(' · ');
+  const count = `${live.length} running: ${named(live.map((w) => `#${w.number} ${w.title}`))}`;
+  return [count, you && `${you} need${you === 1 ? 's' : ''} you`].filter(Boolean).join(' · ');
 }

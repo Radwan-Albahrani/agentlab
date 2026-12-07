@@ -59,6 +59,13 @@ export const toneFor = (p: number) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok'
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** "Migrate billing to th… +2": the first name, cut short, and how many more (a phone's line is short). */
+export function named(names: readonly string[], max = 26): string {
+  const [first = '', ...rest] = names;
+  const cut = first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  return rest.length ? `${cut} +${rest.length}` : cut;
+}
+
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** 20261028-144742 -> 2026-10-28 14:47 */

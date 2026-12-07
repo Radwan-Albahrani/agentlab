@@ -8,6 +8,7 @@ import {
   exact,
   gb,
   gbFromMB,
+  named,
   span,
   thousands,
   timeOfDay,
@@ -96,5 +97,12 @@ describe('a time ahead', () => {
     expect(upcoming(at(1, 9), noon)).toBe(clock(at(1, 9)));
     expect(upcoming(at(3, 9), noon)).toBe(clock(at(3, 9)));
     expect(upcoming(at(10, 9), noon)).not.toContain(timeOfDay(at(10, 9)));
+  });
+
+  it('names the first of several and counts the rest', () => {
+    expect(named([])).toBe('');
+    expect(named(['Fix login'])).toBe('Fix login');
+    expect(named(['Fix login', 'b', 'c'])).toBe('Fix login +2');
+    expect(named(['Migrate billing to the new API', 'b'])).toBe('Migrate billing to the ne… +1');
   });
 });

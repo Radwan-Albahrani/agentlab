@@ -551,7 +551,7 @@ export function FailedChats({ agent }: { agent: string }) {
 /** A count for the agent's Right now group: working, needing you, done. */
 export const nowLine = (n: { running: number; background: number; waiting: number; done: number; failed: number }) =>
   [
-    `${n.running + n.background} working`,
+    `${plural(n.running + n.background, 'chat')} working`,
     n.waiting ? `${n.waiting} need you` : '',
     n.failed ? `${n.done + n.failed} done, ${n.failed} failed` : `${n.done} done in 6 h`,
   ]

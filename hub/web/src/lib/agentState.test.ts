@@ -1,5 +1,5 @@
 import type { NowAgent } from '../api/types';
-import { agentState, chatSince, chatTitle, pageOf, stateLink } from './agentState';
+import { agentState, chatsLine, chatSince, chatTitle, pageOf, stateLink } from './agentState';
 import { timeOfDay } from './format';
 
 const idle: NowAgent = {
@@ -53,6 +53,15 @@ describe('agentState', () => {
     expect(stateLink('demo', 'working')).toBe('/agents/demo#running');
     expect(stateLink('demo', 'you')).toBe('/agents/demo#running');
     expect(pageOf({ name: 'demo', mine: true }, 'working')).toBe('/agents/demo');
+  });
+
+  it('says what each count counts, and names the chats when it may', () => {
+    expect(agentState({ ...idle, running: 3 }).step).toBe('3 chats working');
+    expect(agentState({ ...idle, waiting: 1, running: 2 }).step).toBe('1 chat asking you · 2 chats working');
+    const chat = (title: string, waiting = false) => ({ thread: title, title, since: 1, waiting, background: false, link: '' });
+    const chats = [chat('Migrate billing to the new API'), chat('Fix login', true), chat('Docs')];
+    expect(chatsLine({ ...idle, running: 3, chats })).toBe('3 chats · Migrate billing t… · 1 asks you');
+    expect(chatsLine({ ...idle, running: 3 })).toBe(''); // not your agent: counts only
   });
 
   it('names a chat, and says how long it has run', () => {

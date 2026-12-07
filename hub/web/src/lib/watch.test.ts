@@ -206,7 +206,7 @@ describe('a watch in words', () => {
     const all = [watch('watching'), watch('needs_you', { need }), watch('done')];
     expect([watchesWaiting(all), watchesLine(all), watchesLine([]), watchesLine([watch('done')])]).toEqual([
       1,
-      '2 running · 1 needs you',
+      '2 running: #7 A change +1 · 1 needs you',
       'None yet',
       'None running',
     ]);
@@ -221,7 +221,7 @@ describe('a watch in words', () => {
       sha: '',
     };
     const both = watch('needs_you', { need, hits: [hit({ fix })] });
-    expect([watchesWaiting([both]), watchesLine([both])]).toEqual([2, '1 running · 2 need you']);
+    expect([watchesWaiting([both]), watchesLine([both])]).toEqual([2, '1 running: #7 A change · 2 need you']);
   });
 
   it('draws a partly verified watch in the warning colour, apart from one that didn’t work', () => {
