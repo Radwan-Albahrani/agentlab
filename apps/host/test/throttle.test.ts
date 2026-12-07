@@ -23,6 +23,7 @@ import {
   ALIVE_EVERY_S,
   DEFAULT_MB,
   IO_PRESSURE_DEFAULT,
+  MAX_WAIT_S,
   MEMORY_PRESSURE_MAX,
   PEAK_MARGIN,
 } from '../src/throttle/settings.ts';
@@ -160,6 +161,29 @@ describe('the spool', () => {
     const alive = JSON.parse(readFileSync(join(folder, 'broker.alive'), 'utf8')) as { at: number };
     expect(alive.at).toBeGreaterThan(old + ALIVE_EVERY_S);
     expect(ALIVE_EVERY_S * 2).toBeLessThan(BROKER_FRESH_S);
+  });
+
+  test('a broker.alive from the future is rewritten with now', () => {
+    const home = join(cfg.agents[0]?.path ?? '', 'home');
+    const folder = join(home, SPOOL_DIR);
+    spool.prepare(home);
+    const ahead = Date.now() / 1000 + 3600;
+    writeFileSync(join(folder, 'broker.alive'), JSON.stringify({ at: ahead }));
+    spool.prepare(home);
+    const alive = JSON.parse(readFileSync(join(folder, 'broker.alive'), 'utf8')) as { at: number };
+    expect(alive.at).toBeLessThan(ahead);
+    expect(alive.at).toBeGreaterThan(Date.now() / 1000 - ALIVE_EVERY_S);
+  });
+
+  test('the next tick puts back a settings.json the agent changed', () => {
+    const home = join(cfg.agents[0]?.path ?? '', 'home');
+    const settings = join(home, SPOOL_DIR, 'settings.json');
+    spool.prepare(home);
+    const want = readFileSync(settings, 'utf8');
+    writeFileSync(settings, JSON.stringify({ max_wait_s: 1 }));
+    spool.prepare(home);
+    expect(readFileSync(settings, 'utf8')).toBe(want);
+    expect(JSON.parse(want)).toEqual({ max_wait_s: MAX_WAIT_S });
   });
 
   test("never follows an agent's symlink", () => {

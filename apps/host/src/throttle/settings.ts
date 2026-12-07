@@ -8,7 +8,7 @@ export const ADMIT_GAP_S = 10; // PSI avg10 needs this long to show a new job's 
 export const MAX_WAIT_S = 480; // then the job runs anyway, so agents' tool calls never time out
 export const STALE_S = 45; // a job whose shim stopped reporting this long ago is gone
 export const POLL_MS = 500;
-export const ALIVE_EVERY_S = 3; // broker.alive is refreshed this often; the shim trusts it for BROKER_FRESH_S (10)
+export const ALIVE_EVERY_S = 2; // broker.alive is refreshed this often; the shim trusts it for BROKER_FRESH_S (10)
 
 export const PEAK_HISTORY = 5;
 export const PEAK_MARGIN = 1.15;
