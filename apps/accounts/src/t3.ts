@@ -17,6 +17,7 @@ import {
   TurnItem,
   readT3,
 } from '@agentlab/t3db';
+import { watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
 import { and, desc, eq, inArray, like, max, notInArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
@@ -218,6 +219,12 @@ export function appIds(ctx: Ctx): { environment: string; newest: string } {
     newest = ''; // no database yet
   }
   return { environment, newest };
+}
+
+// What one of the hub's phone-ping polls reads of T3's database, for the host agent, whose T3 data the hub may not
+// mount; a missing database fails the poll, which the hub asks again.
+export function watched(ctx: Ctx, ask: WatchAsk): Watched {
+  return readT3(ctx.paths.t3Db, (db) => watch(db, ask));
 }
 
 // T3's own MCP tools, for what `t3 thread` can't do.

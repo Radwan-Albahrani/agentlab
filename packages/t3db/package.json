@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./limits": "./src/limits.ts",
-    "./stopped": "./src/stopped.ts"
+    "./stopped": "./src/stopped.ts",
+    "./watch": "./src/watch.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.6"

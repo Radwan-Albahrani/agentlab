@@ -2,24 +2,20 @@
 // the agent is (counts only), and its failed and paused chats for its owner alone.
 import {
   epoch,
-  field,
   isActive,
-  isOpen,
   isSubagent,
   isWorker,
-  Message,
   newestOwnerChat,
   readT3,
   Request,
   Run,
   stamp,
-  textOf,
   Thread,
-  TurnItem,
   type T3,
 } from '@agentlab/t3db';
-import { and, asc, countDistinct, desc, eq, gt, gte, inArray, isNull, like, not, notInArray, sql } from 'drizzle-orm';
+import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'drizzle-orm';
 import { limited, limitStops, settled, type Limited } from '@agentlab/t3db/stopped';
+import { lastTexts, runErrors, watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
 import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
 import { dumps } from '../store/pyjson.ts';
@@ -39,6 +35,10 @@ export type AskIds = (profile: string) => (() => Promise<AppIds>) | null;
 // The runs whose restart (the resumer's nudge) the agent's owner cancelled, from its Accounts app.
 export type CancelledOf = (profile: string) => Promise<string[]>;
 
+// For an agent whose T3 files the hub may not read (the host agent): how to ask it what a ping poll reads; null for
+// the rest.
+export type WatchOf = (profile: string) => ((ask: WatchAsk) => Promise<Watched>) | null;
+
 export class T3Files {
   private readonly template: string; // tests: '<folder>/{id}/...'
   private readonly agentDir: (id: string) => string;
@@ -51,17 +51,27 @@ export class T3Files {
   private readonly cancelledOf: CancelledOf;
   private readonly cancels = new Map<string, [number, ReadonlySet<string>]>(); // agent -> (when asked, cancelled runs)
   private readonly cancelling = new Set<string>();
+  private readonly watchOf: WatchOf;
 
   constructor(
     template: string,
     agentDir: (id: string) => string,
     askIds: AskIds = () => null,
     cancelledOf: CancelledOf = () => Promise.resolve([]),
+    watchOf: WatchOf = () => null,
   ) {
     this.template = template;
     this.agentDir = agentDir;
     this.askIds = askIds;
     this.cancelledOf = cancelledOf;
+    this.watchOf = watchOf;
+  }
+
+  // What one ping poll reads of the agent's T3 database: read here, or asked of the agent.
+  async watch(profile: string, ask: WatchAsk): Promise<Watched> {
+    const asked = this.watchOf(profile);
+    if (asked) return asked(ask);
+    return this.read(profile, (db) => watch(db, ask));
   }
 
   // The agent's cancelled restarts as last asked, asked again behind the answer once NEWEST_TTL s old (the first look
@@ -453,89 +463,9 @@ export interface Live {
   resumesAt: number | null; // the soonest reset among them, when one says
 }
 
-// {run: its last assistant message}, for all of them in one query.
-export function lastTexts(db: T3, runIds: ReadonlySet<string>): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!runIds.size) return out;
-  const rows = db
-    .select({ run: Message.runId, text: textOf(Message.payload) })
-    .from(Message)
-    .where(and(inArray(Message.runId, [...runIds]), eq(Message.role, 'assistant')))
-    .orderBy(asc(Message.createdAt))
-    .all();
-  for (const r of rows) if (r.run) out.set(r.run, r.text ?? '');
-  return out;
-}
-
-// {run: its error turn item}, for all of them in one query (the last one of a run wins).
-export function runErrors(db: T3, threads: ReadonlySet<string>, runIds: ReadonlySet<string>): Map<string, Json> {
-  const out = new Map<string, Json>();
-  if (!runIds.size) return out;
-  const runOf = field(TurnItem.payload, 'runId');
-  const rows = db
-    .select({ run: runOf, payload: TurnItem.payload })
-    .from(TurnItem)
-    .where(and(inArray(TurnItem.threadId, [...threads]), eq(TurnItem.type, 'error'), inArray(runOf, [...runIds])))
-    .orderBy(asc(TurnItem.ordinal))
-    .all();
-  for (const r of rows) if (r.run) out.set(r.run, r.payload);
-  return out;
-}
-
-// {chat: its 20 newest request turn items, newest first}, for all of them in one query.
-export function requestItems(db: T3, threadIds: ReadonlySet<string>): Map<string, Json[]> {
-  const out = new Map<string, Json[]>();
-  if (!threadIds.size) return out;
-  const rows = db
-    .select({ thread: TurnItem.threadId, payload: TurnItem.payload })
-    .from(TurnItem)
-    .where(and(inArray(TurnItem.threadId, [...threadIds]), like(TurnItem.type, '%request%')))
-    .orderBy(desc(TurnItem.ordinal))
-    .all();
-  for (const r of rows) {
-    const mine = out.get(r.thread) ?? [];
-    const item = r.payload as unknown;
-    if (mine.length < 20 && item && typeof item === 'object' && !Array.isArray(item)) mine.push(item as Json);
-    out.set(r.thread, mine);
-  }
-  return out;
-}
-
 // The turn item holding a question or approval request's questions and options, from its chat's requestItems.
 export function requestItem(items: Json[], rqid: string): Json {
   return items.find((i) => i['requestId'] === rqid) ?? {};
-}
-
-// The chats among these with a run that has no end time yet.
-export function runningChats(db: T3, threadIds: ReadonlySet<string>): Set<string> {
-  if (!threadIds.size) return new Set();
-  const rows = db
-    .select({ thread: Run.threadId })
-    .from(Run)
-    .where(and(inArray(Run.threadId, [...threadIds]), isOpen()))
-    .all();
-  return new Set(rows.map((r) => r.thread));
-}
-
-export interface WorkerRun {
-  projectId: string;
-  requestedAt: string;
-  going: boolean; // no end time, and not cancelled
-}
-
-// Runs of worker chats in these projects, requested at `since` or later.
-export function workerRuns(db: T3, projectIds: ReadonlySet<string>, since: string): WorkerRun[] {
-  if (!projectIds.size) return [];
-  const going = sql<number>`${and(isOpen(), notInArray(Run.status, ['cancelled']))}`;
-  const rows = db
-    .select({ project: Thread.projectId, at: Run.requestedAt, going })
-    .from(Run)
-    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-    .where(and(isWorker(), inArray(Thread.projectId, [...projectIds]), gte(Run.requestedAt, since)))
-    .all();
-  return rows
-    .filter((r): r is { project: string; at: string; going: number } => r.project !== null && r.at !== null)
-    .map((r) => ({ projectId: r.project, requestedAt: r.at, going: Boolean(r.going) }));
 }
 
 // (headline, details) of a question: the headline stays short because iOS previews only ~250 characters.

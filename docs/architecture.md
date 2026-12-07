@@ -191,7 +191,9 @@ The trust rule holds for these too: a project or context inside a folder any con
 rendered stacks, and every container Docker knows, Coolify's included) is left out with a warning, and `doctor`
 fails on it. The hub never mounts its T3 data (its database holds pairing links and sessions): Web chat's link to
 the newest chat comes from its Accounts app (`/api/t3-app`, its T3 environment id and newest chat id), over the edge
-network path the hub already uses. It has no Docket tools: Docket reaches agents by dialling into their Accounts app
+network path the hub already uses, and so does what each phone-ping poll reads (`/api/t3-watch`: the runs and
+requests since the hub's mark, the same `watch` of `@agentlab/t3db/watch` the hub runs on the agents' databases), so
+its owner, the first admin, gets the same pings, linked to the chat in the T3 app. It has no Docket tools: Docket reaches agents by dialling into their Accounts app
 and can then start and steer chats there, a container driving a root agent, so its MCP server is left out.
 
 ## Edge: two passes
