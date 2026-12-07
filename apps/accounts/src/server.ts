@@ -25,6 +25,8 @@ import * as resumer from './resumer.ts';
 import * as signin from './signin.ts';
 import { summary } from './summary.ts';
 import { appIds } from './t3.ts';
+import { WATCH_DEFS } from './watch/jobs.ts';
+import { serveWatchOwner } from './watch/routes.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -84,10 +86,10 @@ export async function server(a: Agent): Promise<FastifyInstance> {
       if (!owners(req) && !companionOf(ctx, header(req, BRIDGE_KEY_HEADER)))
         return reply.code(403).send({ error: 'only the hub, the gate and its companions call this' });
     });
-    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue], DEFS);
+    serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
-  serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue });
+  serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue, watch: a.watch });
   await serveLink(app, ctx, a.link);
   return app;
 }
@@ -96,6 +98,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
 // records. A companion never has their key.
 function ownerRoutes(app: FastifyInstance, a: Agent): void {
   const { ctx, signIns } = a;
+  serveWatchOwner(app, a.watch);
   serve(app, accounts.page, () => page.page(ctx, signIns, a.indexQueue));
   serve(app, accounts.act, async (input) => ({ message: await page.act(ctx, signIns, input).catch(bad) }));
   serve(app, accounts.state, async (input) => {

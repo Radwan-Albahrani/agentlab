@@ -34,13 +34,14 @@ async function accounts(ctx: Ctx): Promise<void> {
   ensureKey(ctx);
   await clearIndexQueue(agent.indexQueue); // the index loop queues every build that is due again right away
   const running = workers(agent, queue);
-  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue]) {
+  for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue, agent.watchQueue, agent.lookQueue]) {
     const ids = await recoverStalled(q); // their steps follow their checkpoints: the same chats go on
     if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   const stop = async (): Promise<void> => {
     agent.stop();
     await stopWorkers(running); // a step waiting on its chat goes back in line and follows it after the restart
+    await agent.watch.mcp.close();
     process.exit(0);
   };
   process.on('SIGTERM', () => void stop());

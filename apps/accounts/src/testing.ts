@@ -69,7 +69,13 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   const program = join(home, 'codebase-memory-mcp');
   writeFileSync(program, '#!/bin/sh\necho "codebase-memory-mcp 0.12.1"\n', { mode: 0o755 });
   const base = {
-    ...agentEnv({ HOME: home, AGENT_ID: 'sara', AGENT_OWNER: 'sara@example.com', AGENT_CODEBASE_MEMORY: program }),
+    ...agentEnv({
+      HOME: home,
+      AGENT_ID: 'sara',
+      AGENT_OWNER: 'sara@example.com',
+      AGENT_CODEBASE_MEMORY: program,
+      AGENT_APPROVERS: join(home, 'approvers'), // empty: nothing is approved unless a test writes a key there
+    }),
     ...env,
   };
   const paths = { ...pathsOf(home, base.codexHome), ghWired: join(home, 'gh-post-done'), flash: join(home, 'flash') };

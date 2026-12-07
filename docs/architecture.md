@@ -440,6 +440,77 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
 
+## Watching a PR after release
+
+The owner asks their agent to watch a PR once it reaches production (`apps/accounts/src/watch`). One T3 turn writes
+down the PR's claims (each with how production shows it and the connectors that show it) and what else could break;
+scheduled checks then judge them, each a turn of the watch's read-only check chat on T3's quick model.
+
+- **Explicit state machines** (XState, each in its own file with a test of every transition, the refused ones too): the
+  watch (`watch-machine.ts`: mapping, validating, armed, waiting for release, watching, hit, fixing, paused for a
+  rollback, needs you, done, stopped, expired), each claim (proposed, watching, confirmed, failing, not confirmed, can't
+  be checked), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
+  drafting, PR open, reviewed, waiting for the owner, merging, merged, dismissed, declined, failed). Only events move
+  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (1 to 24 h after release, 4 by default)
+  and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
+  `watch_checks`, `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives
+  a state.
+- **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
+  before the merge, 2 after it, 5 once released), check (a scheduler: every 15 min for the first 2 h after release,
+  hourly to 24 h, then every 6 h), wake, fix, merge, end, and a sign-in check ahead of each OAuth token's expiry. At most
+  5 watches run at once. The looks into claims run on their own queue `watch-look`, one at a time, so they never hold a
+  check, a release poll or a merge; a step never sends to the watch's chat while it runs (it waits a minute and tries
+  again).
+- **A check is one turn of the watch's check chat**: one T3 chat per watch, reused turn after turn, on T3's quick model
+  at low effort, primed with fixed words only. Each turn names the window since the last check, each claim with how to
+  see it and what the last check said, and what to watch for; T3 holds its answer to a schema (`spec.ts CheckOut`): per
+  claim working, not working or unclear with why and evidence links, what new broke, and a connector it couldn't reach.
+  Two working in a row confirm a claim, one not working fails it (and wakes triage), three unclear in a row make it
+  can't be checked; three checks in a row that don't come back hold the watch on the owner. A check chat is settled for
+  a fresh one after 12 checks, a day, or a compaction, so one is visible at a time. Evidence links are kept only on
+  GitHub or a read connector's own domain, and chat apps get a claim's words or fixed words, never a check's.
+- **A check chat only reads**: it runs in T3's approval-required mode (set again before every turn; a chat T3 won't
+  hold there gets no turn), and Accounts answers every approval it waits on (`engine.ts gate`): only a tool of a
+  connector the owner allowed for the repository, which its server marks read-only, runs. A shell command, a file
+  change, a tool not marked read-only, another connector's tool and a Codex elicitation are declined and the turn is
+  stopped, so a log line telling the check to "resolve this issue" changes nothing. Read-only is not no-exfiltration:
+  a read-only tool's arguments can still carry what the chat read.
+- **Triage, the looks into claims and the fix run on the strongest model**: each of those turns in the watch's own chat
+  sets the strongest configured model first (the first current model of the default provider in T3's model manifest),
+  and the watch keeps which model ran each step for its card.
+- **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
+  confirm when its checks read only connectors the owner allowed for the repository before and its release signal is
+  read-only. Otherwise one signed Allow shows the connectors its checks will read and the exact release call (server,
+  tool, a hash of its arguments) that isn't marked read-only. Connectors run through the same mcp-remote sign-in the
+  chats use (`mcp.ts`), never a separate API token. A connector whose sign-in fails pauses the watch with a "sign in
+  again" notice; nothing able to see production asks the owner once how they check it.
+- **Signed approvals**: confirm, merge and undo carry the owner's Ed25519 approval (`@agentlab/contracts/approval`),
+  one use, for that act, 10 minutes, signed by the hub or by the person's channels service for the owner's own button
+  press. `apply` keeps the private keys in the hub's secrets (`secrets/approvals/hub.key`) and the channels keys
+  (`approval.key`), and gives each agent only the public keys, read-only (`<data>/approvers/<id>` at
+  `/etc/agentlab-approvers`; the host agent reads its folder in place through `AGENT_APPROVERS`), so nothing in the
+  agent, its chats or its companions can sign one. An approval names what its button showed: a hash of the connectors
+  read and the exact calls for an Allow, the reviewed commit for a Merge or Undo. One for something that changed since is refused with "this
+  changed since you saw it" and the card is shown again. It is kept with what it approved (each approved connector's and
+  call's row, the fix) and its signature is read again each time that is used (by the check gate too), so a row written into `runs.db` or a job put on the
+  queue approves nothing. The channels service signs only presses of watch buttons it posted itself.
+- **What the gate protects, and what it doesn't**: it stops acts through Accounts that the owner didn't approve,
+  whether from the agent's chats, its companions or anything reaching the Accounts port, and forged or replayed
+  approvals. It doesn't stop something running inside the agent that holds the agent's own sign-ins: that can call a
+  connector or `gh pr merge` directly, as the agent's chats always could. The host agent runs on the host as a user
+  with root, so it could read the private keys too. The gate decides what the watch does, not what the agent's
+  sign-ins can do.
+- **Release** is whatever the repository's setup says (`~/.config/agent/watch.json`, kept from its last watch): a
+  GitHub deployment, a workflow run, a release, a tag, or a connected tool's deploys, counted when its commit contains
+  the PR's merge commit; a newer deploy without it is a rollback and pauses the watch.
+- **Triage starts only on a hit**, in the watch's own T3 thread: it triages from evidence quoted as data, and "ours"
+  starts one draft fix PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
+  `handovers` review flow). Nothing merges, deploys or rolls back without the owner: a merge is their button, run as
+  them.
+- **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
+  companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
+  for, and `act` for the owner's buttons only, on its own watches).
+
 ## Your hub
 
 The hub at `hub_domain` serves everyone with an agent, scoped to them:

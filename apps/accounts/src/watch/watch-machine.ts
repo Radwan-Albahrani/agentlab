@@ -1,0 +1,374 @@
+// A PR watch as a machine: one pull request's way to production, then its validation there. Pure: the watch jobs do the
+// side effects (the exploration chat, the release poll, the checks, the wakes) and send it what happened; a move it does
+// not allow throws. Its snapshot is kept on the watch's row in runs.db, and the hub card and the chat notices read its
+// state, never a field.
+//
+//   mapping (the exploration writes the PR's claims and what to watch for) -> validating (code checks a check can follow
+//   them) -> armed (PR open) -> waiting_release (merged) -> watching (in production, checks running) -> hit (a claim
+//   not working or something new broke: a wake triages it) -> fixing (the fix PR) -> watching ... -> done when the
+//   window is over. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
+//   error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
+//   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
+//   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
+import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/contracts/watch';
+import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
+
+export { MAX_HOURS, NEEDS, WATCH_STATES, type NeedKind, type WatchState } from '@agentlab/contracts/watch';
+
+export interface Need {
+  kind: NeedKind;
+  server: string; // the connector, for signin and connect
+  detail: string;
+}
+
+const RESUMABLE = ['mapping', 'validating', 'armed', 'watching', 'hit', 'fixing', 'paused_rollback'] as const;
+type Resumable = (typeof RESUMABLE)[number];
+
+export const LIMITS = { wakes: 3, fixes: 1, repairs: 1 };
+export const FIX_WAIT_S = 24 * 3600; // a fix still not merged or declined this long after the window: the watch ends
+
+export interface WatchContext {
+  hours: number; // the window after release
+  need: Need | null;
+  resumeTo: Resumable | ''; // where needs_you goes back to
+  merged: boolean;
+  mergeSha: string;
+  releasedAt: number; // epoch s, 0 before release
+  endsAt: number; // epoch s, 0 before release
+  wakes: number;
+  fixes: number;
+  repairs: number;
+  reported: number; // hits past the wake cap: reported with no model
+  windowOver: boolean; // the window ended while a wake or fix ran
+  rollbackAt: number; // production runs a deploy without the PR since then; 0 when it runs the PR
+  why: string; // why it stopped, expired or is done
+}
+
+export type WatchEvent =
+  | { type: 'mapped' } // the exploration handed over its claims and what to watch for
+  | { type: 'repair' } // a check couldn't follow some of it: the same chat fixes them, once
+  | { type: 'validated'; confirm: boolean } // a check can follow something; confirm: it reads what wasn't allowed before
+  | { type: 'confirmed' } // the owner approved the watch's plan
+  | { type: 'no_signal'; detail: string } // nothing connected can see production for this repo
+  | { type: 'answered' } // the owner said how they check production, or what to change: mapped again
+  | { type: 'signin_lost'; server: string; detail: string }
+  | { type: 'not_connected'; server: string; detail: string }
+  | { type: 'signed_in' } // the connector is back
+  | { type: 'failed'; detail: string } // a bug or a job out of tries
+  | { type: 'retry' }
+  | { type: 'merged'; sha: string }
+  | { type: 'released'; at: number }
+  | { type: 'closed' } // closed without merging
+  | { type: 'aged' } // never released in 7 days
+  | { type: 'hit' }
+  | { type: 'triaged'; verdict: 'ours' | 'not_ours' | 'noise' }
+  | { type: 'fix_over' }
+  | { type: 'rolled_back'; at: number }
+  | { type: 'redeployed' }
+  | { type: 'window_over'; at: number }
+  | { type: 'extend'; endsAt: number }
+  | { type: 'stop'; by: string };
+
+const AGED = {
+  target: 'expired',
+  guard: 'notReleased',
+  actions: { type: 'why', params: { why: 'not released within 7 days' } },
+} as const;
+const CLOSED = {
+  guard: 'notMerged',
+  target: 'expired',
+  actions: { type: 'why', params: { why: 'closed without merging' } },
+} as const;
+const DONE = {
+  guard: 'windowEnded',
+  target: 'done',
+  actions: { type: 'why', params: { why: 'window over' } },
+} as const;
+
+// Before release the PR's merge and release are only noted: the claims aren't checked yet.
+const beforeRelease = {
+  merged: { actions: 'merged' },
+  released: { actions: 'released' },
+  closed: CLOSED,
+  aged: AGED,
+} as const;
+
+const needIs = (kind: NeedKind[]) => ({ type: 'needIs' as const, params: { kind } });
+const resumeIs = (to: Resumable) => ({ type: 'resumeIs' as const, params: { to } });
+
+// The owner stops any watch that is not over.
+const STOP = { stop: { target: 'stopped', actions: 'stoppedBy' } } as const;
+
+const needOf = (kind: NeedKind, server: string, detail: string): Need => ({
+  kind,
+  server,
+  detail: detail.slice(0, 500),
+});
+
+export const watchMachine = setup({
+  types: { context: {} as WatchContext, events: {} as WatchEvent, input: {} as { hours: number } },
+  guards: {
+    confirmFirst: ({ event }) => event.type === 'validated' && event.confirm,
+    released: ({ context }) => context.releasedAt > 0,
+    notReleased: ({ context }) => context.releasedAt === 0,
+    merged: ({ context }) => context.merged,
+    notMerged: ({ context }) => !context.merged,
+    repairsLeft: ({ context }) => context.repairs < LIMITS.repairs,
+    wakesLeft: ({ context }) => context.wakes < LIMITS.wakes,
+    fixesLeft: ({ context, event }) =>
+      event.type === 'triaged' && event.verdict === 'ours' && context.fixes < LIMITS.fixes,
+    windowEnded: ({ context, event }) =>
+      event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt,
+    fixWaitOver: ({ context, event }) =>
+      event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt + FIX_WAIT_S,
+    windowWasOver: ({ context }) => context.windowOver,
+    rolledBack: ({ context }) => context.rollbackAt > 0,
+    inWindow: ({ context, event }) =>
+      event.type === 'extend' &&
+      context.releasedAt > 0 &&
+      event.endsAt > context.endsAt &&
+      event.endsAt <= context.releasedAt + MAX_HOURS * 3600,
+    needIs: ({ context }, params: { kind: NeedKind[] }) =>
+      context.need !== null && params.kind.includes(context.need.kind),
+    resumeIs: ({ context }, params: { to: Resumable }) => context.resumeTo === params.to,
+  },
+  actions: {
+    merged: assign(({ event }) => (event.type === 'merged' ? { merged: true, mergeSha: event.sha } : {})),
+    released: assign(({ context, event }) =>
+      event.type === 'released' ? { releasedAt: event.at, endsAt: event.at + context.hours * 3600 } : {},
+    ),
+    repaired: assign({ repairs: ({ context }) => context.repairs + 1 }),
+    woke: assign({ wakes: ({ context }) => context.wakes + 1 }),
+    reported: assign({ reported: ({ context }) => context.reported + 1 }),
+    fixed: assign({ fixes: ({ context }) => context.fixes + 1 }),
+    extend: assign(({ event }) => (event.type === 'extend' ? { endsAt: event.endsAt, windowOver: false } : {})),
+    windowOver: assign({ windowOver: true }),
+    rolledBack: assign(({ event }) => (event.type === 'rolled_back' ? { rollbackAt: event.at } : {})),
+    redeployed: assign({ rollbackAt: 0 }),
+    clearNeed: assign({ need: null, resumeTo: '' as const }),
+    need: assign(({ event }) => {
+      if (event.type === 'no_signal') return { need: needOf('no_signal', '', event.detail) };
+      if (event.type === 'signin_lost') return { need: needOf('signin', event.server, event.detail) };
+      if (event.type === 'not_connected') return { need: needOf('connect', event.server, event.detail) };
+      if (event.type === 'failed') return { need: needOf('error', '', event.detail) };
+      if (event.type === 'validated') return { need: needOf('confirm', '', '') };
+      return {};
+    }),
+    resumeTo: assign((_, params: { to: Resumable }) => ({ resumeTo: params.to })),
+    why: assign((_, params: { why: string }) => ({ why: params.why })),
+    stoppedBy: assign(({ event }) => (event.type === 'stop' ? { why: `stopped by ${event.by}` } : {})),
+  },
+}).createMachine({
+  id: 'watch',
+  initial: 'mapping',
+  context: ({ input }) => ({
+    hours: input.hours,
+    need: null,
+    resumeTo: '',
+    merged: false,
+    mergeSha: '',
+    releasedAt: 0,
+    endsAt: 0,
+    wakes: 0,
+    fixes: 0,
+    repairs: 0,
+    reported: 0,
+    windowOver: false,
+    rollbackAt: 0,
+    why: '',
+  }),
+  states: {
+    mapping: {
+      on: {
+        mapped: { target: 'validating' },
+        no_signal: { target: 'needs_you', actions: ['need', { type: 'resumeTo', params: { to: 'mapping' } }] },
+        ...holds('mapping'),
+        ...beforeRelease,
+      },
+    },
+    validating: {
+      on: {
+        repair: { guard: 'repairsLeft', target: 'mapping', actions: 'repaired' },
+        validated: [
+          {
+            guard: 'confirmFirst',
+            target: 'needs_you',
+            actions: ['need', { type: 'resumeTo', params: { to: 'armed' } }],
+          },
+          ...route(),
+        ],
+        no_signal: { target: 'needs_you', actions: ['need', { type: 'resumeTo', params: { to: 'mapping' } }] },
+        ...holds('validating'),
+        ...beforeRelease,
+      },
+    },
+    armed: {
+      on: {
+        merged: { target: 'waiting_release', actions: 'merged' },
+        released: { target: 'watching', actions: 'released' }, // merged and released between two polls
+        closed: CLOSED,
+        aged: AGED,
+        ...holds('armed'),
+      },
+    },
+    waiting_release: {
+      on: {
+        released: { target: 'watching', actions: 'released' },
+        aged: AGED,
+        ...holds('armed'),
+      },
+    },
+    watching: {
+      always: [
+        { guard: 'windowWasOver', target: 'done', actions: { type: 'why', params: { why: 'window over' } } },
+        { guard: 'rolledBack', target: 'paused_rollback' },
+      ],
+      on: {
+        hit: [{ guard: 'wakesLeft', target: 'hit', actions: 'woke' }, { actions: 'reported' }],
+        rolled_back: { guard: 'released', target: 'paused_rollback', actions: 'rolledBack' },
+        window_over: DONE,
+        extend: { guard: 'inWindow', actions: 'extend' },
+        ...holds('watching'),
+      },
+    },
+    hit: {
+      on: {
+        triaged: [{ guard: 'fixesLeft', target: 'fixing', actions: 'fixed' }, { target: 'watching' }],
+        hit: { actions: 'reported' }, // another signature while this one is triaged: counted, no second wake
+        window_over: { guard: 'windowEnded', actions: 'windowOver' },
+        extend: { guard: 'inWindow', actions: 'extend' },
+        rolled_back: { actions: 'rolledBack' }, // its checks pause; it goes to paused_rollback once triaged
+        redeployed: { actions: 'redeployed' },
+        ...holds('hit'),
+      },
+    },
+    fixing: {
+      on: {
+        fix_over: { target: 'watching' },
+        hit: { actions: 'reported' },
+        window_over: [
+          {
+            guard: 'fixWaitOver',
+            target: 'done',
+            actions: { type: 'why', params: { why: 'the fix waited a day after the window' } },
+          },
+          { guard: 'windowEnded', actions: 'windowOver' },
+        ],
+        extend: { guard: 'inWindow', actions: 'extend' },
+        rolled_back: { actions: 'rolledBack' },
+        redeployed: { actions: 'redeployed' },
+        ...holds('fixing'),
+      },
+    },
+    paused_rollback: {
+      on: {
+        redeployed: { target: 'watching', actions: 'redeployed' },
+        window_over: DONE,
+        extend: { guard: 'inWindow', actions: 'extend' },
+        ...holds('paused_rollback'),
+      },
+    },
+    needs_you: {
+      on: {
+        // approved: its plan is looked over again (nothing ran before), then it goes as far along as the PR is
+        confirmed: { guard: needIs(['confirm']), target: 'validating', actions: 'clearNeed' },
+        answered: { guard: needIs(['no_signal', 'confirm']), target: 'mapping', actions: 'clearNeed' },
+        signed_in: resume(['signin', 'connect', 'no_signal']),
+        retry: resume(['error']),
+        // a triage or fix that was running when it was held ends meanwhile: it goes back to where that one leads
+        triaged: [
+          {
+            guard: and([resumeIs('hit'), 'fixesLeft']),
+            actions: ['fixed', { type: 'resumeTo', params: { to: 'fixing' } }],
+          },
+          { guard: resumeIs('hit'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
+        ],
+        fix_over: { guard: resumeIs('fixing'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
+        // what happens meanwhile is kept for when it goes on
+        merged: { actions: 'merged' },
+        released: { actions: 'released' },
+        rolled_back: { guard: 'released', actions: 'rolledBack' },
+        redeployed: { actions: 'redeployed' },
+        extend: { guard: 'inWindow', actions: 'extend' },
+        closed: CLOSED,
+        aged: AGED,
+        window_over: DONE,
+        // a confirm the owner hasn't answered stays the need: nothing new runs before they approve it
+        signin_lost: { guard: not(needIs(['confirm'])), actions: 'need' },
+        not_connected: { guard: not(needIs(['confirm'])), actions: 'need' },
+        failed: { guard: not(needIs(['confirm'])), actions: 'need' },
+        ...STOP,
+      },
+    },
+    done: { type: 'final' },
+    stopped: { type: 'final' },
+    expired: { type: 'final' },
+  },
+});
+
+// What holds any running state on the owner; it goes back to `from` once resolved.
+function holds(from: Resumable) {
+  const to = { type: 'resumeTo', params: { to: from } } as const;
+  return {
+    signin_lost: { target: 'needs_you', actions: ['need', to] },
+    not_connected: { target: 'needs_you', actions: ['need', to] },
+    failed: { target: 'needs_you', actions: ['need', to] },
+    ...STOP,
+  } as const;
+}
+
+// After validation, or back to armed: as far along as the PR already is.
+function route() {
+  return [
+    { guard: 'released', target: 'watching' },
+    { guard: 'merged', target: 'waiting_release' },
+    { target: 'armed' },
+  ] as const;
+}
+
+// Back where the watch was when its need came up (nothing could see production: explored again), as far along as the PR is now.
+function resume(kinds: NeedKind[]) {
+  const need = needIs(kinds);
+  const to = (where: Resumable) => ({ type: 'resumeIs', params: { to: where } }) as const;
+  const back = (where: Resumable) => ({ guard: and([need, to(where)]), target: where, actions: 'clearNeed' }) as const;
+  return [
+    { guard: and([need, needIs(['no_signal'])]), target: 'mapping', actions: 'clearNeed' },
+    back('mapping'),
+    back('validating'),
+    { guard: and([need, to('armed'), 'released']), target: 'watching', actions: 'clearNeed' },
+    { guard: and([need, to('armed'), 'merged']), target: 'waiting_release', actions: 'clearNeed' },
+    back('armed'),
+    back('watching'),
+    back('hit'),
+    back('fixing'),
+    back('paused_rollback'),
+  ] as const;
+}
+
+export type WatchSnapshot = SnapshotFrom<typeof watchMachine>;
+
+export function freshWatch(hours: number): WatchSnapshot {
+  return initialTransition(watchMachine, { hours })[0];
+}
+
+export function restoreWatch(state: WatchState, context: WatchContext): WatchSnapshot {
+  return watchMachine.resolveState({ value: state, context });
+}
+
+export function watchState(snapshot: WatchSnapshot): WatchState {
+  return snapshot.value;
+}
+
+export function canMove(snapshot: WatchSnapshot, event: WatchEvent): boolean {
+  return snapshot.can(event);
+}
+
+// The next snapshot; an event its state does not take is a bug, so it throws.
+export function moveWatch(snapshot: WatchSnapshot, event: WatchEvent): WatchSnapshot {
+  if (!snapshot.can(event)) throw new Error(`a watch ${watchState(snapshot)} cannot take ${event.type}`);
+  return transition(watchMachine, snapshot, event)[0];
+}
+
+export function watchOver(state: WatchState): boolean {
+  return state === 'done' || state === 'stopped' || state === 'expired';
+}

@@ -21,6 +21,9 @@ export interface AgentEnv {
   codebaseMemory: string; // the code index's binary: the image's, or the one agentctl installs for the host agent
   // its indexes and settings: in the agent's home, or a folder root owns for the host agent (agentctl's CBM_CACHE_DIR)
   codeIndexCache: string;
+  // The public keys whose signatures approve a watch's call, merge or undo (hub.pub, chat.pub), mounted read-only
+  // from the host: nothing in the agent's container can write them or holds their private keys.
+  approvers: string;
 }
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
@@ -40,6 +43,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     workspace: env['AGENT_WORKSPACE'] || '/workspace',
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',
+    approvers: env['AGENT_APPROVERS'] || '/etc/agentlab-approvers',
     codebaseMemory: env['AGENT_CODEBASE_MEMORY'] || '/usr/local/bin/codebase-memory-mcp',
     codeIndexCache: env['CBM_CACHE_DIR'] || join(home, '.cache', 'codebase-memory-mcp'),
   };

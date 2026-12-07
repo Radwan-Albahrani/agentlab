@@ -141,7 +141,7 @@ export async function tokenWorks(ctx: Ctx, url: string, header: string): Promise
 }
 
 // mcp-remote keeps a server's sign-in as ~/.mcp-auth/mcp-remote-<version>/<md5 of its url>_*.
-function tokenFiles(ctx: Ctx, url: string): string[] {
+export function tokenFiles(ctx: Ctx, url: string): string[] {
   const key = createHash('md5').update(url).digest('hex');
   const glob = new Bun.Glob(`mcp-remote-*/${key}_*`);
   try {

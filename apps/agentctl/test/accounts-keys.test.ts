@@ -2,8 +2,11 @@
 // companion's own bridge key, which says which companion calls.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { sign, verify } from 'node:crypto';
 import * as apply from '../src/apply.ts';
-import type { Cluster } from '../src/config.ts';
+import * as channels from '../src/channels.ts';
+import { HOST_AGENT_ID, type Cluster } from '../src/config.ts';
+import * as hostagent from '../src/hostagent.ts';
 import * as render from '../src/render.ts';
 import * as template from '../src/template.ts';
 import { Plan } from '../src/util.ts';
@@ -88,6 +91,56 @@ describe("a companion's bridge key", () => {
     await apply.staleBridgeKeys({ ...cfg, companions: cfg.companions.slice(0, 1) }, new Plan(false));
     expect(existsSync(theirs('leafy'))).toBe(true);
     expect(existsSync(theirs('sage'))).toBe(false);
+  });
+});
+
+describe("the owner's approval keys", () => {
+  const agentDoc = (id: string) => {
+    const a = cfg.agents.find((x) => x.id === id);
+    if (!a) throw new Error(id);
+    return (render.agent(cfg, a) as { services: { agent: { volumes: string[] } } }).services.agent;
+  };
+
+  test('private keys with the hub and the channels service alone; each agent gets only the public keys, read-only', async () => {
+    await channels.files(cfg, new Plan(false));
+    await apply.approvalKeys(cfg, new Plan(false));
+    const hubKey = `${tmp}/${render.HUB_APPROVAL_KEY}`;
+    expect(channels.people(cfg)).toHaveLength(1); // sara's, for her companions
+    const chatKey = channels.approvalKey(cfg, channels.people(cfg)[0] ?? '');
+    const st = (p: string) => statSync(p);
+    expect([st(hubKey).uid, st(hubKey).mode & 0o777]).toEqual([0, 0o600]);
+    expect([st(chatKey).uid, st(chatKey).mode & 0o777]).toEqual([channels.CHANNELS_UID, 0o600]);
+    const pubs = `${tmp}/${render.APPROVERS_DIR}`;
+    expect(readdirSync(`${pubs}/sara`).sort()).toEqual(['chat.pub', 'hub.pub']);
+    expect(readdirSync(`${pubs}/omar`)).toEqual(['hub.pub']); // no channels service: only the hub approves
+    // each public key checks what its private key signs
+    for (const [key, pub] of [
+      [hubKey, `${pubs}/sara/hub.pub`],
+      [chatKey, `${pubs}/sara/chat.pub`],
+    ] as const) {
+      const sig = sign(null, Buffer.from('watch_merge'), readFileSync(key, 'utf8'));
+      expect(verify(null, Buffer.from('watch_merge'), readFileSync(pub, 'utf8'), sig)).toBe(true);
+      expect(readFileSync(pub, 'utf8')).not.toContain('PRIVATE');
+    }
+    expect(agentDoc('sara').volumes).toContain(`${pubs}/sara:${render.APPROVERS_MOUNT}:ro`);
+    expect(agentDoc('sara').volumes.some((v) => v.includes('secrets'))).toBe(false);
+    const hub = (render.core(cfg) as { services: Record<string, { environment: Record<string, string> }> }).services[
+      'hub'
+    ];
+    expect(hub?.environment['HUB_APPROVAL_KEY']).toBe(`/${render.HUB_APPROVAL_KEY}`);
+    const before = readFileSync(hubKey, 'utf8');
+    await apply.approvalKeys(cfg, new Plan(false));
+    expect(readFileSync(hubKey, 'utf8')).toBe(before); // kept
+  });
+
+  test('the host agent gets its public keys and reads them in place; an agent that is gone keeps none', async () => {
+    const withHost = { ...cfg, host_agent: { ...cfg.host_agent, enabled: true } };
+    await apply.approvalKeys(withHost, new Plan(false));
+    const pubs = `${tmp}/${render.APPROVERS_DIR}`;
+    expect(readdirSync(`${pubs}/${HOST_AGENT_ID}`)).toContain('hub.pub');
+    expect(hostagent.environment(withHost)['AGENT_APPROVERS']).toBe(`${pubs}/${HOST_AGENT_ID}`);
+    await apply.approvalKeys({ ...cfg, agents: cfg.agents.filter((a) => a.id !== 'omar') }, new Plan(false));
+    expect(readdirSync(pubs).sort()).toEqual(['sara']); // omar's and the host agent's went
   });
 });
 

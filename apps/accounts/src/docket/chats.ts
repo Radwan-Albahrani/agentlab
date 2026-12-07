@@ -9,7 +9,7 @@ export interface Chats {
     project: string,
     title: string,
     message: string,
-    fast?: boolean,
+    fast?: boolean | 'standard',
   ): Promise<{ thread: string } | { error: string }>;
   send(thread: string, message: string): Promise<boolean>;
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet

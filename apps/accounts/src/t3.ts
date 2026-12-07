@@ -1,12 +1,23 @@
 // The agent's T3: its CLI for starting chats and sending to them, its WebSocket RPC (with a short-lived token) for
 // what the CLI can't do (answer a question, stop, change a chat's model, archive), its own MCP tools for reading a
 // chat's questions, and its database read-only for whether a chat still runs.
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { epoch, Message, newestOwnerChat, parentOf, Run, SETTLED, Thread, readT3 } from '@agentlab/t3db';
-import { and, desc, eq, inArray, max, notInArray } from 'drizzle-orm';
+import {
+  epoch,
+  Message,
+  newestOwnerChat,
+  parentOf,
+  Request,
+  Run,
+  SETTLED,
+  Thread,
+  TurnItem,
+  readT3,
+} from '@agentlab/t3db';
+import { and, desc, eq, inArray, like, max, notInArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
@@ -102,15 +113,15 @@ export function standardArgs(ctx: Ctx): string[] {
   return standard ? ['--provider', str(standard['instanceId']), '--model', SONNET] : [];
 }
 
-// A new chat (fast: on T3's quick model): its thread id, or why not.
+// A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude): its thread id, or why not.
 export async function startChat(
   ctx: Ctx,
   project: string,
   title: string,
   message: string,
-  fast = false,
+  fast: boolean | 'standard' = false,
 ): Promise<{ thread: string } | { error: string }> {
-  const model = fast ? fastArgs(ctx) : [];
+  const model = fast === 'standard' ? standardArgs(ctx) : fast ? fastArgs(ctx) : [];
   const r = await thread(ctx, ['start', '--json', '--title', title.slice(0, 120), ...model, project, '-'], message);
   const tid = str(r.out['threadId']);
   if (r.ok && tid) return { thread: tid };
@@ -380,6 +391,164 @@ export async function configure(ctx: Ctx, threadId: string, modelSelection: Json
 // A finished chat, out of the way in T3's thread list.
 export async function archive(ctx: Ctx, threadId: string): Promise<void> {
   await orchestrate(ctx, 'companion archive', { type: 'thread.archive', threadId });
+}
+
+// --- a watch's check chats -------------------------------------------------------------------------------------------
+// Each runs in T3's approval-required mode: Claude in its default permission mode, Codex untrusted in a read-only
+// sandbox, so every tool that isn't plainly read-only waits on an answer, which the watch gives (watch/engine.ts gate).
+
+export const APPROVAL_REQUIRED = 'approval-required';
+
+// A new check chat on T3's quick model at low effort (the default model when there is none): its first turn is
+// `primer` (only the watch's own words, no data), waited for, then the chat is held to approval-required mode.
+export async function startCheckChat(
+  ctx: Ctx,
+  project: string,
+  title: string,
+  primer: string,
+): Promise<{ thread: string; model: string } | { error: string }> {
+  const model = str((fastModel(ctx) ?? defaultSelection(ctx))?.['model']);
+  const args = ['start', '--json', '--title', title.slice(0, 120), ...fastArgs(ctx), '--wait', project, '-'];
+  const r = await thread(ctx, args, primer);
+  const tid = str(r.out['threadId']);
+  if (!tid) return { error: (str(r.out['error']) || r.stderr || 'T3 did not start it').slice(0, 300) };
+  await holdApproval(ctx, tid);
+  return { thread: tid, model };
+}
+
+export async function holdApproval(ctx: Ctx, threadId: string): Promise<void> {
+  await orchestrate(ctx, 'watch check mode', {
+    type: 'thread.runtime-mode.set',
+    threadId,
+    runtimeMode: APPROVAL_REQUIRED,
+  });
+}
+
+// The chat's runtime mode as T3 keeps it ('' when T3 shows no such chat).
+export function runtimeModeOf(ctx: Ctx, threadId: string): string {
+  const row = readT3(ctx.paths.t3Db, (db) =>
+    db.select({ mode: Thread.runtimeMode }).from(Thread).where(eq(Thread.threadId, threadId)).get(),
+  );
+  return row?.mode ?? '';
+}
+
+// One check turn: the message with T3 holding its answer to `schema`; the run it started, or why not.
+export async function askCheck(
+  ctx: Ctx,
+  threadId: string,
+  message: string,
+  schema: Json,
+): Promise<{ runId: string } | { error: string }> {
+  const file = join(ctx.paths.state, 'check-schema.json');
+  mkdirSync(ctx.paths.state, { recursive: true, mode: 0o700 });
+  writeFileSync(file, JSON.stringify(schema), { mode: 0o600 });
+  const r = await thread(ctx, ['send', '--json', '--output-schema', file, threadId, '-'], message);
+  const runId = str(r.out['runId']);
+  if (r.ok && runId) return { runId };
+  return { error: (str(r.out['error']) || str(r.out['raw']) || r.stderr || 'T3 did not take it').slice(0, 300) };
+}
+
+export function runStatus(ctx: Ctx, runId: string): string {
+  const row = readT3(ctx.paths.t3Db, (db) =>
+    db.select({ status: Run.status }).from(Run).where(eq(Run.runId, runId)).get(),
+  );
+  return row?.status ?? '';
+}
+
+export interface Pending {
+  requestId: string;
+  kind: string; // command | file-read | file-change | mcp-elicitation | permission
+  tool: string; // the tool it is for ("mcp__sentry__search_issues", "Bash"), '' when T3 doesn't show it
+}
+
+// The approvals the chat waits on, each with the tool it is for (Claude's request id carries its tool call's id).
+export function pendingRequests(ctx: Ctx, threadId: string): Pending[] {
+  return readT3(ctx.paths.t3Db, (db) => {
+    const asks = db
+      .select({ id: Request.runtimeRequestId, kind: Request.kind })
+      .from(Request)
+      .where(and(eq(Request.threadId, threadId), eq(Request.status, 'pending')))
+      .all();
+    return asks.map((a) => {
+      const call = /native-request:([\w-]+?):/.exec(a.id)?.[1] ?? '';
+      const item = call
+        ? db
+            .select({ payload: TurnItem.payload })
+            .from(TurnItem)
+            .where(and(eq(TurnItem.threadId, threadId), like(TurnItem.turnItemId, `%:native-item:${call}`)))
+            .get()
+        : undefined;
+      return { requestId: a.id, kind: a.kind ?? '', tool: str(item?.payload['toolName']) };
+    });
+  });
+}
+
+export async function respond(
+  ctx: Ctx,
+  threadId: string,
+  requestId: string,
+  decision: 'accept' | 'decline',
+): Promise<void> {
+  await orchestrate(ctx, 'watch check gate', { type: 'runtime-request.respond', threadId, requestId, decision });
+}
+
+// The answer the run handed back through T3's submit tool (already held to the schema by T3); undefined when none.
+export function submitted(ctx: Ctx, runId: string): unknown {
+  const items = readT3(ctx.paths.t3Db, (db) =>
+    db
+      .select({ payload: TurnItem.payload })
+      .from(TurnItem)
+      .where(and(eq(TurnItem.runId, runId), eq(TurnItem.type, 'dynamic_tool'), eq(TurnItem.status, 'completed')))
+      .orderBy(desc(TurnItem.ordinal))
+      .all(),
+  );
+  const item = items.find((i) => str(i.payload['toolName']).endsWith('t3_submit_output'));
+  const input = isRecord(item?.payload['input']) ? item.payload['input'] : {};
+  try {
+    return typeof input['json'] === 'string' ? (JSON.parse(input['json']) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Whether T3 compacted the chat's context (it grew past what the model holds).
+export function compacted(ctx: Ctx, threadId: string): boolean {
+  const row = readT3(ctx.paths.t3Db, (db) =>
+    db
+      .select({ id: TurnItem.turnItemId })
+      .from(TurnItem)
+      .where(and(eq(TurnItem.threadId, threadId), eq(TurnItem.type, 'compaction')))
+      .limit(1)
+      .get(),
+  );
+  return row !== undefined;
+}
+
+// A chat out of the owner's way in T3: settled, still there to read.
+export async function settle(ctx: Ctx, threadId: string): Promise<void> {
+  await orchestrate(ctx, 'watch check settle', { type: 'thread.settle', threadId });
+}
+
+// The strongest model on the default model's provider: the first of its current models in T3's model manifest (it
+// lists them strongest first), else the default model itself.
+export function strongestModel(ctx: Ctx): Json | undefined {
+  const def = defaultSelection(ctx);
+  const instance = str(def?.['instanceId']);
+  if (!instance) return def;
+  const manifest = readJsonLoose(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'));
+  const current = isRecord(manifest) && isRecord(manifest['manifest']) ? manifest['manifest']['currentModels'] : {};
+  const list = isRecord(current) ? current[driverOf(ctx, instance)] : undefined;
+  const top = Array.isArray(list) ? str(list[0]) : '';
+  return top ? { instanceId: instance, model: top } : def;
+}
+
+// The model the chat's turns run on now, as T3 keeps it ('' when T3 shows none).
+export function chatModel(ctx: Ctx, threadId: string): string {
+  const row = readT3(ctx.paths.t3Db, (db) =>
+    db.select({ payload: Thread.payload }).from(Thread).where(eq(Thread.threadId, threadId)).get(),
+  );
+  const selection = row?.payload['modelSelection'];
+  return isRecord(selection) ? str(selection['model']) : '';
 }
 
 // What `agent-t3 <args>` prints, parsed; undefined when it fails or prints no JSON (callers check the shape).

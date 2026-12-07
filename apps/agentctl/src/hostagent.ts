@@ -153,6 +153,11 @@ export function oldCodeIndex(cfg: Cluster): string[] {
   return [`${folder(cfg)}/bin/repowise`, `${folder(cfg)}/repowise`];
 }
 
+// The public keys its Accounts app checks the owner's approvals with (an agent's read-only mount, apply.approvalKeys).
+export function approversDir(cfg: Cluster): string {
+  return `${cfg.data}/${render.APPROVERS_DIR}/${HOST_AGENT_ID}`;
+}
+
 // What the image's processes read from the agent container's environment (render.agent), for the host.
 export function environment(cfg: Cluster): Record<string, string> {
   const ha = cfg.host_agent;
@@ -173,6 +178,7 @@ export function environment(cfg: Cluster): Record<string, string> {
     AGENTLAB_QUEUE: queueSocket(cfg),
     AGENT_CODEBASE_MEMORY: codeIndexLink(cfg),
     CBM_CACHE_DIR: host.codeIndexCache,
+    AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
     TZ: cfg.timezone,
   };

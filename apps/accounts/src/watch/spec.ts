@@ -1,0 +1,170 @@
+// What a watch runs on, as Zod: the exploration's hand-over (watch.json): the PR's claims, each with how production
+// shows it and the connectors a check reads for it, what else could break, and how the repository's production deploys
+// show; a check's structured answer; and the agent's memory of what the owner approved before (the connectors a
+// repository's checks read, a release tool's exact call), so a later watch asks only about something new.
+import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS } from '@agentlab/contracts/watch';
+import { z } from 'zod';
+
+export const MAX_CLAIMS = 6;
+export const MAX_WATCH_FOR = 6;
+export const MAX_READS = 4; // connectors one claim's check reads
+
+// Where a value is in a parsed answer: keys and list indexes, e.g. ["deployments", 0, "sha"].
+export const Path = z
+  .array(z.union([z.string().min(1), z.number().int().min(0)]))
+  .min(1)
+  .max(8);
+export type Path = z.output<typeof Path>;
+
+const Id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+const Reads = z.array(z.string().min(1).max(40)).max(MAX_READS).default([]);
+
+// What the PR says it does, from its title, description, linked issue and diff, as an outcome production can show, and
+// how a check sees it there.
+export const Claim = z.object({
+  id: Id,
+  kind: z.enum(CLAIM_KINDS),
+  text: z.string().min(1).max(200), // "speeds up the board query", "adds the gift-card balance check"
+  how: z.string().max(800).default(''), // the dataset, query, dashboard or issue search that shows it, and what working is
+  reads: Reads, // the connectors that check reads (read-only)
+  cannot_observe: z.string().max(300).default(''), // nothing connected can show it: why, plainly
+});
+export type Claim = z.output<typeof Claim>;
+
+// Something else this PR could break, which each check looks for: a new error on a path the diff touched.
+export const WatchFor = z.object({
+  title: z.string().min(1).max(120), // "new errors in checkout"
+  how: z.string().min(1).max(800),
+  reads: Reads,
+});
+export type WatchFor = z.output<typeof WatchFor>;
+
+// How production deploys of a repository show: through the agent's GitHub sign-in, or a connected tool that lists them.
+export const ReleaseSignal = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('github-deployment'), environment: z.string().min(1).default('production') }),
+  z.object({ kind: z.literal('workflow'), workflow: z.string().min(1), branch: z.string().min(1).default('main') }),
+  z.object({ kind: z.literal('github-release') }),
+  z.object({ kind: z.literal('tag'), prefix: z.string().default('') }),
+  z.object({
+    kind: z.literal('mcp'),
+    server: z.string().min(1),
+    tool: z.string().min(1),
+    args: z.record(z.string(), z.unknown()).default({}),
+    rows: Path, // the list of deploys, newest first
+    sha: Path, // in each: the commit it deployed
+    at: Path, // in each: when it finished (ISO or epoch)
+  }),
+]);
+export type ReleaseSignal = z.output<typeof ReleaseSignal>;
+
+// How a watch knows its PR is live: the signal that worked last for this repository (a cache: it approves nothing; a
+// tool it calls is trusted as any other, store.ts approvedTool).
+export const RepoConfig = z.object({
+  release: ReleaseSignal,
+  hours: z.number().min(1).max(MAX_HOURS).default(4),
+  learned: z.string().max(4000).default(''),
+});
+export type RepoConfig = z.output<typeof RepoConfig>;
+
+// watch.json, the exploration chat's hand-over.
+export const Handover = z.object({
+  claims: z.array(Claim).max(MAX_CLAIMS).default([]),
+  watch_for: z.array(WatchFor).max(MAX_WATCH_FOR).default([]),
+  no_signal: z.array(z.string().max(300)).max(20).default([]), // parts of the diff with no log or error signal
+  learned: z.string().max(4000).default(''),
+  release: ReleaseSignal.optional(), // how production deploys show, for a repository with no approved signal yet
+  cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
+});
+export type Handover = z.output<typeof Handover>;
+
+// What a watch's checks read and look for, kept on the watch from its hand-over.
+export interface Plan {
+  reads: string[]; // every connector its checks read, sorted
+  watchFor: WatchFor[];
+}
+
+// One check's answer (T3 hands it back as the turn's output, validated against this schema): each claim judged, what
+// new broke, and a connector it couldn't reach.
+export const CheckOut = z.object({
+  claims: z
+    .array(
+      z.object({
+        id: z.string().max(40),
+        verdict: z.enum(CHECK_VERDICTS),
+        why: z.string().max(500),
+        evidence: z.array(Evidence).max(5).default([]),
+      }),
+    )
+    .max(MAX_CLAIMS),
+  broke: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(120),
+        why: z.string().max(500),
+        evidence: z.array(Evidence).max(5).default([]),
+        severe: z.boolean().default(false), // many users hit it now: told at once
+      }),
+    )
+    .max(5)
+    .default([]),
+  blocked: z
+    .array(z.object({ server: z.string().max(40), reason: z.enum(['not_connected', 'signin']) }))
+    .max(MAX_READS * MAX_CLAIMS)
+    .default([]),
+});
+export type CheckOut = z.output<typeof CheckOut>;
+
+// investigate.json: why a claim was not confirmed, and a follow-up when there's a clear one.
+export const Investigation = z.object({
+  summary: z.string().min(1).max(2000),
+  follow_up: z.string().max(500).default(''),
+});
+
+// triage.json, a wake's hand-over.
+export const Triage = z.object({
+  verdict: z.enum(['ours', 'not_ours', 'noise']),
+  summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+});
+export type Triage = z.output<typeof Triage>;
+
+// fix.json, the fix's hand-over: the draft PR it opened.
+export const FixHandover = z.object({
+  pr: z.object({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/), number: z.number().int().positive(), url: z.string() }),
+});
+
+// A call the release signal makes that the owner approves: a tool not marked read-only, with its exact arguments.
+export interface Ask {
+  server: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+// The same JSON whatever order its keys came in.
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return v === undefined ? 'null' : JSON.stringify(v);
+}
+
+// An approval's key: the repository, the tool and its exact arguments, so approving one call approves no other.
+export function askKey(repo: string, a: Ask): string {
+  const hash = new Bun.CryptoHasher('sha256').update(canonical(a.args)).digest('hex').slice(0, 16);
+  return `${repo} ${a.server}/${a.tool} ${hash}`;
+}
+
+// What an Allow was shown: a hash of the repository, the connectors its checks read and every exact call it asks for,
+// whatever their order.
+export function planSeen(repo: string, reads: string[], asks: Ask[]): string {
+  const calls = asks.map((a) => canonical({ server: a.server, tool: a.tool, args: a.args })).sort();
+  const what = canonical({ repo, reads: [...reads].sort(), calls });
+  return new Bun.CryptoHasher('sha256').update(what).digest('hex').slice(0, 32);
+}
+
+// The check's answer as T3 asks the chat for it (--output-schema).
+export function checkSchema(): Record<string, unknown> {
+  return z.toJSONSchema(CheckOut, { io: 'input' }) as Record<string, unknown>;
+}

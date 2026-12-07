@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./approval": "./src/approval.ts",
     "./bridge": "./src/bridge.ts",
     "./channels": "./src/channels.ts",
     "./docket": "./src/docket.ts",
@@ -17,7 +18,8 @@
     "./hub-companion": "./src/hub-companion.ts",
     "./accounts": "./src/accounts.ts",
     "./mcp": "./src/mcp.ts",
-    "./docket-steer": "./src/docket-steer.ts"
+    "./docket-steer": "./src/docket-steer.ts",
+    "./watch": "./src/watch.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",

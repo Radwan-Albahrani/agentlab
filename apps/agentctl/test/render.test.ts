@@ -263,6 +263,7 @@ google_client_secret_file = "/s/secret"
     ]);
     expect(Object.keys(rec(at(core, 'hub', 'environment'))).sort()).toEqual([
       'AGENTLAB_QUEUE',
+      'HUB_APPROVAL_KEY',
       'HUB_CONFIG',
       'HUB_DOCKET_URL',
       'TZ',

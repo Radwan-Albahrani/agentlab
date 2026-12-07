@@ -29,7 +29,7 @@ import {
 const DDL = `
 create table projection_projects (project_id text primary key, title text, workspace_root text, deleted_at text);
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
-  created_at text, updated_at text, deleted_at text, payload_json text not null);
+  runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
   requested_at text, completed_at text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
@@ -37,7 +37,7 @@ create table orchestration_v2_projection_messages (message_id text primary key, 
 create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key, thread_id text not null,
   kind text, status text, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
-  ordinal integer, type text, status text, payload_json text not null);
+  run_id text, ordinal integer, type text, status text, payload_json text not null);
 `;
 
 let dir = '';
@@ -48,7 +48,9 @@ beforeAll(() => {
   path = join(dir, 'statev2.sqlite');
   const db = new Database(path);
   db.run(DDL);
-  const thread = db.prepare('insert into orchestration_v2_projection_threads values (?, ?, ?, ?, ?, ?, ?)');
+  const thread = db.prepare(
+    'insert into orchestration_v2_projection_threads (thread_id, project_id, title, created_at, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?, ?)',
+  );
   thread.run('lead', 'p', 'Lead', '2026-11-04T10:00:00.000Z', null, null, JSON.stringify({ createdBy: 'user' }));
   thread.run(
     'w1',
