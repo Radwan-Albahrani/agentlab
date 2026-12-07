@@ -364,7 +364,7 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await page.goto('/agents/admin');
   await settled(page);
   const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
-  await expect(row).toContainText('13 running · 6 need you');
+  await expect(row).toContainText(/13 running: #412 .+ \+12 · 6 need you/);
   await row.click();
   await expect(page).toHaveURL(/\/agents\/admin#watches$/);
   await settled(page);
