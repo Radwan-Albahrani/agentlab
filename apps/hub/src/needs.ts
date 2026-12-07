@@ -1,5 +1,6 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { adapter, type ClusterJson } from '@agentlab/cluster';
+import { RESUME_WORDS } from '@agentlab/contracts/docket';
 import type { Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
 import type { NeedKind, WatchView } from '@agentlab/contracts/watch';
@@ -26,6 +27,18 @@ const WAITING_LABEL: Record<string, string> = {
   answer: 'Answer a question',
 };
 const WAITING_ICON: Record<string, string> = { approval: 'alert', send: 'send', login: 'key', answer: 'chat' };
+// a resumable run's Needs-you row: when it ended ("ENG-12 stopped after its plan was approved"), and what Resume does
+const RESUMED: Record<keyof typeof RESUME_WORDS, { when: string; why: string }> = {
+  plan: { when: 'with its plan made', why: 'Its chat still holds the plan: Resume goes back to it for your OK' },
+  approved: {
+    when: 'after its plan was approved',
+    why: 'Its chat still holds the approved plan: Resume goes back to work',
+  },
+  review: {
+    when: 'with its PR in review',
+    why: 'Its PR is open and its chat holds the plan: Resume has it reviewed again',
+  },
+};
 const DECIDED_HERE = new Set(['approval', 'send', 'login']); // the companion page's Approvals take these
 
 export interface ShownDecision extends DecisionRow {
@@ -461,8 +474,8 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
     yield item('overview.needs', 'bad', 'alert', title, why, [open], { count: n, to: open.href });
   }
   for (const r of d.resumes) {
-    const what = r.kind === 'approved' ? 'after its plan was approved' : 'with its plan made';
-    const why = 'Its chat still holds the plan: Resume goes back to it, Dismiss leaves it as it is.';
+    const what = RESUMED[r.kind].when;
+    const why = `${RESUMED[r.kind].why}, Dismiss leaves it as it is.`;
     const body = { issue: r.issue };
     yield item(
       'overview.needs',
@@ -471,7 +484,7 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
       `${r.issue} ${r.stage} ${what}`,
       why,
       [
-        { ...post('Resume', '/api/docket/resume', 'refresh'), body, primary: true },
+        { ...post(`Resume · ${RESUME_WORDS[r.kind]}`, '/api/docket/resume', 'refresh'), body, primary: true },
         { ...post('Dismiss', '/api/docket/dismiss-resume', 'close'), body },
       ],
       { count: 1, to: `/docket/${r.issue}` },

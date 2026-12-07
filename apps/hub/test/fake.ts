@@ -266,7 +266,7 @@ export class Upstream {
       unreadAt: number | null;
       failed: number;
       stuck?: number;
-      resumes?: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' }[];
+      resumes?: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' | 'review' }[];
     }
   > = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];

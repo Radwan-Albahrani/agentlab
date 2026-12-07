@@ -294,9 +294,9 @@ describe('a chat that goes quiet', () => {
   test.each(CHAT_STAGES)('in %s leaves the run stuck there, asking its owner, until a nudge', (stage) => {
     const events = to[stage as keyof typeof to];
     expect(stuckOf(run(events))).toBe(false);
-    const stuck = run([...events, { type: 'stalled' }]);
+    const stuck = run([...events, { type: 'stalled', why: 'quiet' }]);
     expect([stageOf(stuck), stuckOf(stuck), askOf(stuck), haltOf(stuck)]).toEqual([stage, true, 'stalled', null]);
-    expect(stuck.can({ type: 'stalled' })).toBe(false);
+    expect(stuck.can({ type: 'stalled', why: 'quiet' })).toBe(false);
     const nudged = move(stuck, { type: 'nudged' });
     expect([stageOf(nudged), stuckOf(nudged), askOf(nudged)]).toEqual([stage, false, null]);
     expect(nudged.can({ type: 'nudged' })).toBe(false);
@@ -304,22 +304,22 @@ describe('a chat that goes quiet', () => {
 
   test('only a chat stage goes quiet; a stuck run stops, fails, or moves on on a fact its chat hands over', () => {
     for (const events of [[], [{ type: 'begin' }, { type: 'planned', risky: true }]] as PipelineEvent[][]) {
-      expect(run(events).can({ type: 'stalled' })).toBe(false); // queued, plan_ok: nothing to watch
+      expect(run(events).can({ type: 'stalled', why: 'quiet' })).toBe(false); // queued, plan_ok: nothing to watch
     }
-    const stuck = run([...to.working, { type: 'stalled' }]);
+    const stuck = run([...to.working, { type: 'stalled', why: 'quiet' }]);
     expect(stageOf(move(stuck, { type: 'stop' }))).toBe('stopping');
     expect(stageOf(move(stuck, { type: 'fail' }))).toBe('failed');
     const opened = move(stuck, { type: 'pr_opened' });
     expect([stageOf(opened), stuckOf(opened)]).toEqual(['pr_open', false]);
     const blocked = move(stuck, { type: 'question' });
     expect([stageOf(blocked), askOf(blocked)]).toEqual(['blocked', 'question']);
-    const fixed = move(run([...to.fixing, { type: 'stalled' }]), { type: 'fixed' });
+    const fixed = move(run([...to.fixing, { type: 'stalled', why: 'quiet' }]), { type: 'fixed' });
     expect([stageOf(fixed), stuckOf(fixed)]).toEqual(['reviewing', false]); // the next chat stage starts active
     expect(() => move(run(to.planning), { type: 'nudged' })).toThrow('cannot take nudged');
   });
 
   test('a stuck run is saved and comes back stuck; a halt stuck is not a quiet chat', () => {
-    const saved = save(run([...to.reviewing, { type: 'stalled' }]));
+    const saved = save(run([...to.reviewing, { type: 'stalled', why: 'quiet' }]));
     expect(saved).toMatchObject({ stage: 'reviewing', stuck: true });
     expect(saved.halt).toBeUndefined();
     const back = restore(saved);

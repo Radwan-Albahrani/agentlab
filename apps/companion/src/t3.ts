@@ -211,7 +211,9 @@ export async function triage(
   }
 }
 
-export async function handovers(): Promise<{ id: string; kind: 'review'; repo: string; number: number }[]> {
+export async function handovers(): Promise<
+  { id: string; kind: 'review'; repo: string; number: number; state: 'open' | 'taken' | 'withdrawn' }[]
+> {
   return (await api().handovers({})).items;
 }
 

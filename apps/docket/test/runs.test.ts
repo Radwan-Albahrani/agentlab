@@ -48,7 +48,7 @@ function runId(w: ReturnType<typeof world>, issue: string): string {
 
 async function say(w: ReturnType<typeof world>, issue: string, stage: Stage, extra = {}) {
   w.tick();
-  await report(w.ctx, 'omar', { runId: runId(w, issue), stage, at: w.clock.now, detail: '', ...extra });
+  await report(w.ctx, 'omar', { runId: runId(w, issue), stage, atMs: w.clock.now, detail: '', ...extra });
 }
 
 describe('starting a run', () => {
@@ -329,7 +329,10 @@ describe('a run’s reports', () => {
     const { w, role, board } = await setup();
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     await refused(say(w, issue.id, 'merged'), 'can’t go from queued to merged');
-    await refused(report(w.ctx, 'sara', { runId: runId(w, issue.id), stage: 'planning', at: 0, detail: '' }), 'No run');
+    await refused(
+      report(w.ctx, 'sara', { runId: runId(w, issue.id), stage: 'planning', atMs: 0, detail: '' }),
+      'No run',
+    );
   });
 
   test('an undo after the window is too late; a merge no is sent; a question needs words', async () => {
@@ -468,7 +471,7 @@ describe('stopping a run', () => {
       return link.report({
         runId: runId(w, issue.id),
         stage,
-        at: w.clock.now / 1000,
+        atMs: w.clock.now,
         detail: '',
         halt: { state, why: '' },
       });
@@ -508,7 +511,7 @@ describe('stopping a run', () => {
       ['requesting', 'confirming', 'T3 took the stop for the chat'],
     ]);
     // a report that comes late leaves the newer halt; a halt that can't follow is refused
-    await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopping', at: late, ...halt('requesting') });
+    await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopping', atMs: late, ...halt('requesting') });
     expect(shown().halt?.state).toBe('stuck');
     await refused(say(w, issue.id, 'stopped', halt('halted')), 'can’t go from stuck to halted');
     expect(card(w.ctx, get(w.ctx, issue.id), board, SARA).waitsOn).toBe('stuck');
@@ -544,7 +547,7 @@ describe('stopping a run', () => {
     const input = {
       runId: runId(w, issue.id),
       stage: 'failed',
-      at: w.clock.now + 1,
+      atMs: w.clock.now + 1,
       halt: { state: 'halting', why: '' },
     };
     await report(w.ctx, 'omar', toDocket.report.input.parse(input));

@@ -24,12 +24,14 @@ export const Thread = sqliteTable('orchestration_v2_projection_threads', {
 });
 
 // One run of a chat: status running | completed | interrupted | cancelled ...; completed_at null while open.
+// payload: userMessageId (the message that asked it), restartContinuationOfRunId (T3 continued a run its restart cut).
 export const Run = sqliteTable('orchestration_v2_projection_runs', {
   runId: text('run_id').primaryKey(),
   threadId: text('thread_id').notNull(),
   status: text('status'),
   requestedAt: text('requested_at'),
   completedAt: text('completed_at'),
+  payload: text('payload_json', { mode: 'json' }).$type<Payload>(),
 });
 
 // A message in a chat; payload.text is what was said.

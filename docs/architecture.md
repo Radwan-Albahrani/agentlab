@@ -47,7 +47,7 @@ them runs (see [packages/README.md](../packages/README.md)); each app is its own
 never crosses an isolation boundary: each one is reached only over a unix socket in its stack's own folder.
 
 Every stack serves the same job controls (contracts' `jobs`, `packages/queue` control.ts): cancel (a waiting or
-delayed job is removed, a running one aborted through its handler's signal: a review, turn, Docket step or mention
+delayed job is removed, a running one aborted through its handler's signal: a review, turn, Docket tick or mention
 stops its T3 chat, a host chore its process, an agentctl run its unit), pause and resume (a job, a queue, a
 schedule), run now, retry and dismiss, alone or in bulk. A cancel is recorded (`x:cancelled`, 7 days) so nothing adds
 the job again: not the Accounts resumer's scan, not a schedule. Every action is recorded on the job and its queue
@@ -574,7 +574,17 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   A run sticks to its T3 chat: every message to it is retried on that chat (a held send waits for its owner, never
   starts another chat), and a new run of the same issue goes back to the chat that holds its plan. A failed or stopped
   run whose agent still has that chat is a Needs-you item for its owner with Resume (a new run that goes back to it, or
-  fails if there is none) and Dismiss.
+  fails if there is none) and Dismiss; Resume names where it goes: back to the plan, back to work, or review again (the
+  work was handed over whole and its PR is open).
+  The agent drives its runs with a reconciler (`apps/accounts/src/docket/core`): a `docket-tick` job per run reads T3's
+  database, the chat's hand-over files, the companion's hand-over and the PR, moves the run's state machine
+  (`packages/docket`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
+  carry out per lane (T3, GitHub, the Docket link), each effect idempotent by its key, so a restart of T3, the agent or
+  Docket at any moment repeats nothing and loses nothing. Its reports to Docket carry `seq` (a report Docket has seen,
+  sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
+  link contract). A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later part (`split`,
+  made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
+  Stop it, and stopping a run withdraws its companion review.
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.

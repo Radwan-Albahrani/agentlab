@@ -13,6 +13,7 @@ import * as machine from './machine.ts';
 import * as reviews from './reviews.ts';
 import { reviewOf } from './state.ts';
 import * as t3 from './t3.ts';
+import * as tasks from './tasks.ts';
 
 export const FOLLOW_EVERY = 15; // seconds between looks at a handed-over review that is still going
 
@@ -38,11 +39,21 @@ export function jobIdOf(id: string): string {
   return `handover-${id}`.replace(/[^\w.-]/g, '-');
 }
 
-// The poll scheduler's run: one job per hand-over the agent has waiting (queueing one again is a no-op).
+// The poll scheduler's run: one job per hand-over the agent has waiting (queueing one again is a no-op); one the run
+// withdrew (its owner stopped the run) has its review stopped, settled as stopped, never failed.
 export async function tick(): Promise<void> {
-  for (const item of await t3.handovers()) {
-    await jobs.enqueue(handoverJob, item, { jobId: jobIdOf(item.id) });
+  for (const { state, ...item } of await t3.handovers()) {
+    if (state === 'withdrawn') await withdrawn(item);
+    else await jobs.enqueue(handoverJob, item, { jobId: jobIdOf(item.id) });
   }
+}
+
+// The review of a hand-over the run withdrew: stopped while it runs (its follow job then sees it stopped and ends).
+export async function withdrawn(item: Handover): Promise<void> {
+  const [, task] = reviews.latest(`${item.repo}#${item.number}`);
+  if (!task || !machine.running(task)) return;
+  const why = await tasks.stopByOwner(task);
+  if (why) log.warn('docket review not stopped:', item.id, why);
 }
 
 // Ask for the review; -> when it was asked (the review to wait for starts then or later), or the problem.

@@ -238,6 +238,7 @@ export const issues = sqliteTable(
     assignee: text({ mode: 'json' }).$type<Actor>(),
     creator: text({ mode: 'json' }).$type<Actor>().notNull(),
     run: text().notNull().default(''), // its current pipeline run
+    part: text().notNull().default(''), // the later part of a run's plan it holds ("<run>-part-<n>", '' : none)
     start: text({ mode: 'json' }).$type<PendingStart>(), // a run not started yet: why it waits
     approved: text({ mode: 'json' }).$type<Approved>(),
     archived: integer({ mode: 'boolean' }).notNull().default(false),
@@ -408,6 +409,7 @@ export const runs = sqliteTable(
     mergeAt: integer().notNull().default(0), // a merge's yes: when its Undo ends (0 : none pending)
     resumable: text().$type<Resumable>().notNull().default(''), // a failed or stopped run: what its agent can go back to
     dismissed: integer({ mode: 'boolean' }).notNull().default(false), // its owner left it: Needs you stops listing it
+    seq: integer().notNull().default(0), // the newest report taken from the agent's outbox: an older one is ignored
     by: text().notNull(), // who started it
     started: integer().notNull(),
     updated: integer().notNull(),

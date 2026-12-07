@@ -183,13 +183,13 @@ async function idOf(as: string, board: string, what: 'statuses' | 'projects', na
 
 const day = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10);
 const agentAdmin = { kind: 'agent', agent: 'admin' } as const;
-type Step = Omit<Parameters<typeof report>[2], 'runId' | 'at'>;
+type Step = Omit<Parameters<typeof report>[2], 'runId' | 'atMs'>;
 
 // Starts an issue's run on agent admin and moves it through `steps` as the agent would report them.
 async function run(id: string, steps: Step[]): Promise<void> {
   await act(ADMIN, 'start', { issue: id });
   const runId = ctx.db.select({ run: issues.run }).from(issues).where(eq(issues.id, id)).get()?.run ?? '';
-  for (const step of steps) await report(ctx, 'admin', { ...step, runId, at: Date.now() });
+  for (const step of steps) await report(ctx, 'admin', { ...step, runId, atMs: Date.now() });
 }
 
 async function seed(jobs: Jobs): Promise<void> {
@@ -462,7 +462,7 @@ app.post('/test/old-closed', async (req) => {
 app.post('/test/report', async (req) => {
   const b = req.body as Step & { issue: string };
   const runId = findIssue(ctx, b.issue)?.run ?? '';
-  await report(ctx, 'admin', { ...b, runId, at: Date.now() });
+  await report(ctx, 'admin', { ...b, runId, atMs: Date.now() });
   return { ok: true };
 });
 
@@ -481,7 +481,7 @@ app.post('/test/queue', async (req) => {
     runId,
     stage: 'queued',
     detail: 'attempt 1',
-    at: Date.now(),
+    atMs: Date.now(),
     ...(b.wait ? { wait: b.wait } : {}),
   });
   ctx.db

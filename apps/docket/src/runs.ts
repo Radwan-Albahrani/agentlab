@@ -6,6 +6,7 @@ import {
   actorKey,
   canHalt,
   canMove,
+  RESUME_WORDS,
   ROLE_OF_STAGE,
   RUNNING,
   stuckQueued,
@@ -278,6 +279,7 @@ export async function startRun(
     mergeAt: 0,
     resumable: '',
     dismissed: false,
+    seq: 0,
     by,
     started: now,
     updated: now,
@@ -553,19 +555,29 @@ function haltAfter(run: RunRow, input: Report): RunHalt | null {
     throw new DocketError('A run is stopped only once its chats were seen settled.', 409);
   }
   if (!input.halt) return kept;
-  if (kept && kept.at > input.at) return kept;
+  if (kept && kept.at > input.atMs) return kept;
   if (!canHalt(kept?.state ?? null, input.halt.state)) {
     throw new DocketError(`A run's chats can’t go from ${kept?.state ?? 'none'} to ${input.halt.state}.`, 409);
   }
-  return { state: input.halt.state, why: input.halt.why, at: input.at };
+  return { state: input.halt.state, why: input.halt.why, at: input.atMs };
 }
 
 // A report from the agent that runs it: the stage moves (only along the stages), and the issue follows.
 export async function report(ctx: Ctx, agent: string, input: Report): Promise<void> {
   const run = ctx.db.select().from(runs).where(eq(runs.id, input.runId)).get();
   if (!run || run.agent !== agent) throw new DocketError(`No run ${input.runId} of ${agent}.`, 404);
-  // its stop still going, said before the report that saw it settled (reports are jobs: they may come out of order)
-  if (run.stage === 'stopped' && input.stage === 'stopping') return;
+  // the agent's outbox numbers its reports: one it sent again, or one a newer report overtook, changes nothing
+  if (input.seq !== undefined && input.seq <= run.seq) return;
+  const seq = input.seq ?? run.seq;
+  // its stop still going, said before the report that saw it settled (reports are jobs: they may come out of order);
+  // and a running stage said before the agent saw the stop Docket made here
+  const late =
+    (run.stage === 'stopped' && input.stage === 'stopping') ||
+    (run.stage === 'stopping' && RUNNING.includes(input.stage));
+  if (late) {
+    ctx.db.update(runs).set({ seq }).where(eq(runs.id, run.id)).run();
+    return;
+  }
   if (input.stage !== run.stage && !canMove(run.stage, input.stage)) {
     throw new DocketError(`A run can’t go from ${run.stage} to ${input.stage}.`, 409);
   }
@@ -591,6 +603,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
       ...(input.resumable !== undefined ? { resumable: input.resumable } : {}),
       wait,
       ...(input.stage === 'merge_ok' ? {} : { mergeAt: 0 }),
+      seq,
       updated: ctx.now(),
     })
     .where(eq(runs.id, run.id))
@@ -643,12 +656,13 @@ export function resumeOf(run: RunRow | undefined): Resumable {
 // begins as if there were none.
 export async function resume(ctx: Ctx, who: PersonWho, issue: IssueRow, board: BoardRow): Promise<string> {
   const run = runOf(ctx, issue);
-  if (!run || !resumeOf(run)) throw new DocketError('Nothing to resume here: Start it instead.');
+  const to = resumeOf(run);
+  if (!run || !to) throw new DocketError('Nothing to resume here: Start it instead.');
   mustOwn(ctx, who, run.agent);
   if (!board.pipeline.on) throw new DocketError('The pipeline is off on this board.');
   await startRun(ctx, issue, board, `person:${who.email}`, true);
   approve(ctx, issue, who.email);
-  return 'Resumed: it goes back to its chat and its plan.';
+  return `Resumed: ${RESUME_WORDS[to]}, in the chat that holds its plan.`;
 }
 
 // The agent owner leaves a failed or stopped run as it is: Needs you stops listing it, and Resume goes.
@@ -663,7 +677,7 @@ export function dismissResume(ctx: Ctx, who: PersonWho, issue: IssueRow): string
 
 // The issues of these agents whose run can be resumed, for their owner's Needs you.
 export function resumesOf(ctx: Ctx, agents: string[]) {
-  const out: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' }[] = [];
+  const out: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: Exclude<Resumable, ''> }[] = [];
   const over = ctx.db
     .select()
     .from(runs)

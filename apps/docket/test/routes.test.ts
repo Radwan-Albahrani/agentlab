@@ -195,7 +195,7 @@ describe('scope', () => {
       status: ready,
     });
     const runId = runOf(w.ctx, issue)?.id ?? '';
-    await report(w.ctx, 'omar', { runId, stage: 'failed', at: w.clock.now, detail: 'broke', resumable: 'approved' });
+    await report(w.ctx, 'omar', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke', resumable: 'approved' });
     const a = app(w);
     const resumes = [{ issue: 'ENG-1', board: 'ENG', stage: 'failed', kind: 'approved' }];
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ resumes });

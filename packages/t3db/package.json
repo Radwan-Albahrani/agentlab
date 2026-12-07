@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./limits": "./src/limits.ts",
     "./stopped": "./src/stopped.ts",
+    "./turns": "./src/turns.ts",
     "./watch": "./src/watch.ts"
   },
   "dependencies": {

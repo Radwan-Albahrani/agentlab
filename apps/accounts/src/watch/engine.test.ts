@@ -260,6 +260,12 @@ function setup(): Rig {
       return Promise.resolve();
     },
     activity: () => Promise.resolve(0),
+    // what Docket runs use of T3, not a watch
+    startKeyed: () => Promise.reject(new Error('a watch never starts a keyed chat')),
+    dispatch: () => Promise.reject(new Error('a watch never dispatches')),
+    landed: () => Promise.resolve(new Set<string>()),
+    turn: () => Promise.reject(new Error('a watch never reads a turn')),
+    restarted: () => 0,
   };
   const gh: Record<string, string> = {};
   const stopping = new AbortController();

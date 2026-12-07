@@ -9,6 +9,7 @@ import { DocketError, type Ctx } from '../ctx.ts';
 import type { Mcp } from '../mcp/server.ts';
 import { mentionReport } from '../mentions.ts';
 import { report } from '../runs.ts';
+import { split } from '../split.ts';
 
 async function refusing<T>(fn: () => Promise<T> | T): Promise<T> {
   try {
@@ -45,8 +46,13 @@ export function handlersFor(ctx: Ctx, mcp: Mcp, agent: string): Handlers<typeof 
     report: (input) =>
       refusing(async () => {
         owner();
-        await report(ctx, agent, { ...input, at: input.at * 1000 });
+        await report(ctx, agent, input);
         return { ok: true as const };
+      }),
+    split: (input) =>
+      refusing(async () => {
+        owner();
+        return split(ctx, agent, input);
       }),
     mention: (input) =>
       refusing(async () => {
