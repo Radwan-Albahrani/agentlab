@@ -6,6 +6,7 @@ import { redJobs, type Failure, type Flake, type Verdict } from './machine.ts';
 
 export function attribute(first: Failure, rerun: Failure, control: Failure): Verdict {
   const upgrade: string[] = [];
+  const unchecked: string[] = []; // red twice, with no run on the base to compare (it could not be installed)
   const flakes: Flake[] = [];
   const baseRed: string[] = [];
   const ok = (run: Failure, job: string): boolean | undefined => run.jobs.find((j) => j.name === job)?.ok;
@@ -17,10 +18,20 @@ export function attribute(first: Failure, rerun: Failure, control: Failure): Ver
       flakes.push({ job, kind: 'flaky', log: first.log });
     } else {
       upgrade.push(job);
+      if (ok(control, job) === undefined) unchecked.push(job);
     }
   }
+  const passed = upgrade.filter((j) => !unchecked.includes(j));
   const log = upgrade.length
-    ? [`${upgrade.join(', ')} failed with the upgrade twice and passed without it.`, rerun.log || first.log].join('\n')
+    ? [
+        ...(passed.length ? [`${passed.join(', ')} failed with the upgrade twice and passed without it.`] : []),
+        ...(unchecked.length
+          ? [
+              `${unchecked.join(', ')} failed with the upgrade twice; without it they could not be run (${control.log}).`,
+            ]
+          : []),
+        rerun.log || first.log,
+      ].join('\n')
     : '';
   return { upgrade, log, flakes, baseRed };
 }

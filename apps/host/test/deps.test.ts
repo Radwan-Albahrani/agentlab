@@ -303,10 +303,12 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
   expect(argv.slice(-4)).toEqual(['/usr/bin/env', '/run/deps-bun/bun', 'run', 'typecheck']);
   expect(argv).not.toContain('--quiet'); // systemd says how a unit that printed nothing ended
   // the install needs the network: a scope of its own, capped the same way
+  expect(argv[1]).toBe('--unit=agentlab-deps-check'); // one at a time, and stopped when a new run starts
   expect(capped(['bun', 'install'])).toEqual([
     'systemd-run',
     '--quiet',
     '--scope',
+    '--unit=agentlab-deps-install',
     '--collect',
     '--slice=agentlab.slice',
     ...['MemoryHigh=2560M', 'MemoryMax=3G', 'MemorySwapMax=0', 'CPUWeight=20', 'RuntimeMaxSec=1800'].flatMap((p) => [
@@ -459,7 +461,7 @@ function machine(b: Behavior = {}): Fake['answer'] {
       return { code: 0, out: `a dependency change\n  tests=${b.tests ?? 'apps/host'}\n` };
     if (cmd.at(-1) === '--frozen-lockfile') mkdirSync(join(String(opts.cwd), 'node_modules'), { recursive: true });
     if (cmd.at(-4) !== 'test') return { code: 0, out: '' };
-    const folder = cmd.at(-1) ?? '';
+    const folder = (cmd.at(-1) ?? '').replace(/^\.\//, '');
     const tree = String(opts.cwd ?? '');
     const v = versionsOf(tree);
     const pins = new Set([...pinned(tree), ...Object.entries(v.images)].map(([n, x]) => `${n}@${x}`));
@@ -473,11 +475,17 @@ function machine(b: Behavior = {}): Fake['answer'] {
   };
 }
 
+// What a run ran besides stopping a killed run's checks, which every run does first.
+const checksOf = (fake: Fake): Fake['calls'] => fake.calls.filter((c) => c.cmd[0] !== 'systemctl');
+
 // Each test run: its folder and whether it ran on the copy under check or on the base alone.
 const testRuns = (fake: Fake): string[] =>
   fake.calls
     .filter((c) => c.cmd.at(-4) === 'test')
-    .map((c) => `${c.cmd.at(-1) ?? ''} on ${String(c.opts.cwd ?? '').endsWith('/base') ? 'base' : 'set'}`);
+    .map(
+      (c) =>
+        `${(c.cmd.at(-1) ?? '').replace(/^\.\//, '')} on ${String(c.opts.cwd ?? '').endsWith('/base') ? 'base' : 'set'}`,
+    );
 
 const heldIn = (env: DepsEnv): Record<string, Held> =>
   JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
@@ -520,14 +528,20 @@ describe('the upgrade, checked on this machine', () => {
     ]);
     expect([report.held, report.flakes, report.deferred]).toEqual([[], [], []]);
     const ran = fake.calls.map((c) => c.cmd.join(' '));
+    // first, what a killed run's checks left running is stopped
+    expect(ran[0]).toBe('systemctl stop agentlab-deps-check.service agentlab-deps-install.scope');
     // the tests it affects come from the copy's own selector, reading it against the base
     expect(ran.some((c) => c.endsWith(`--deps-dirs ${baseTree(env)} ${join(env.dir, 'scratch')}`))).toBe(true);
     expect(ran.some((c) => c.startsWith('systemd-run --quiet --scope') && c.endsWith('bun install'))).toBe(true);
-    expect(ran.some((c) => c.startsWith('systemd-run --wait') && c.endsWith('run typecheck'))).toBe(true);
+    expect(
+      ran.some((c) => c.startsWith('systemd-run --unit=agentlab-deps-check --wait') && c.endsWith('run typecheck')),
+    ).toBe(true);
     // each folder's tests in a capped sandbox of its own, never a whole suite, never git or gh
     const tests = ran.filter((c) => c.includes(' test '));
     expect(tests).toHaveLength(1);
-    expect(tests[0]).toMatch(/^systemd-run --wait .*RuntimeMaxSec=900.* test --timeout 30000 apps\/host$/);
+    expect(tests[0]).toMatch(
+      /^systemd-run --unit=agentlab-deps-check --wait .*RuntimeMaxSec=900.* test --timeout 30000 \.\/apps\/host$/,
+    );
     expect(ran.filter((c) => /^(git|gh) /.test(c))).toEqual([]);
     const overlay = join(env.dir, 'overlay');
     expect(JSON.parse(readFileSync(join(overlay, 'overlay.json'), 'utf8'))).toMatchObject({
@@ -708,7 +722,7 @@ describe('the upgrade, checked on this machine', () => {
     const report = await reportOf(fake.host, env);
     expect(report.held).toEqual([{ kind: 'bun', name: 'bun', from: '1.4.5', to: '1.4.6', check: 'download' }]);
     expect(heldIn(env)['bun:bun']?.log).toContain('no Bun release key');
-    expect(fake.calls).toEqual([]);
+    expect(checksOf(fake)).toEqual([]);
   });
 
   test('only pins moved and no tests they reach: nothing to install or typecheck', async () => {
@@ -720,7 +734,7 @@ describe('the upgrade, checked on this machine', () => {
     );
     const env = envOf(fake, { tests: '' }, src);
     expect((await reportOf(fake.host, env)).upgraded.map((c) => c.name)).toEqual(['filebrowser']);
-    expect(fake.calls.map((c) => c.cmd.at(-3))).toEqual(['--deps-dirs']);
+    expect(checksOf(fake).map((c) => c.cmd.at(-3))).toEqual(['--deps-dirs']);
     expect(readFileSync(join(env.dir, 'overlay', 'bun.lock'), 'utf8')).toBe('{}\n');
   });
 
@@ -811,7 +825,7 @@ describe('the upgrade, checked on this machine', () => {
     });
     expect(fake.host.store.events(['deps'])[0]?.title).toBe('Dependencies up to date');
     expect(existsSync(join(env.dir, 'overlay'))).toBe(false);
-    expect(fake.calls).toEqual([]);
+    expect(checksOf(fake)).toEqual([]);
   });
 
   test('the title says what happened: taken, held, left for later and flakes to fix', () => {

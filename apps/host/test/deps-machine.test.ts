@@ -160,7 +160,14 @@ describe('attribution', () => {
   });
 
   test('a rerun or control that never ran the test cannot clear the upgrade', () => {
-    expect(attribute(first, decided(false), decided(null)).upgrade).toEqual(['tests (apps/hub)']);
+    const noBase = { log: 'the base could not be installed: offline', jobs: [] };
+    const held = attribute(first, decided(false), noBase);
+    expect(held.upgrade).toEqual(['tests (apps/hub)']);
+    // it says the base never ran, never that the test passed without the upgrade
+    expect(held.log).toStartWith(
+      'tests (apps/hub) failed with the upgrade twice; without it they could not be run (the base could not be installed: offline).',
+    );
+    expect(held.log).not.toContain('passed without it');
     expect(attribute(first, decided(null), decided(true)).upgrade).toEqual(['tests (apps/hub)']);
   });
 });

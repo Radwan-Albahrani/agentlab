@@ -240,11 +240,16 @@ export const SANDBOX_LIMITS = ['Slice=agentlab.slice', ...LIMITS, 'RuntimeMaxSec
 export const INSTALL_S = 1800;
 
 // The install, which needs the network: capped as a scope of its own in the agents' pool.
+// The units a run's checks run in, named so only one of each runs and a new run stops what a killed one left running.
+export const INSTALL_UNIT = 'agentlab-deps-install';
+export const CHECK_UNIT = 'agentlab-deps-check';
+
 export function capped(argv: readonly string[], seconds = INSTALL_S): string[] {
   return [
     'systemd-run',
     '--quiet',
     '--scope',
+    `--unit=${INSTALL_UNIT}`,
     '--collect',
     '--slice=agentlab.slice',
     ...[...LIMITS, `RuntimeMaxSec=${seconds}`].flatMap((p) => ['-p', p]),
@@ -267,6 +272,7 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
     : [];
   return [
     'systemd-run',
+    `--unit=${CHECK_UNIT}`,
     '--wait',
     '--pipe',
     '--collect',
@@ -354,7 +360,8 @@ async function runTests(
   const jobs: Failure['jobs'] = [];
   const logs: string[] = [];
   for (const folder of folders) {
-    const ran = await host.run(sandboxed(tree, bun, '.', ['test', '--timeout', '30000', folder], valkey), {
+    // `./`: Bun reads a bare name as a filter, so `scripts` would also run another app's tests
+    const ran = await host.run(sandboxed(tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey), {
       cwd: tree,
       timeoutMs: 960_000,
     });
@@ -671,6 +678,8 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
   const release = lock(env);
   if (!release) return { joined: 'another process moving the run now' };
   try {
+    // a cancelled or killed job's checks outlive it (only `systemd-run --wait` dies): stop them before this one starts
+    await host.run(['systemctl', 'stop', `${CHECK_UNIT}.service`, `${INSTALL_UNIT}.scope`]);
     const saved = savedRun(host, env);
     if (!saved) for (const d of LEFTOVERS) rmSync(join(env.dir, d), { recursive: true, force: true });
     return await advance(host, env, saved ?? begin(now()));
@@ -736,6 +745,8 @@ async function advance(host: Host, env: DepsEnv, from: RunSnapshot): Promise<Adv
         break;
       }
       case 'accepting': {
+        // the base went missing (a cleanup) after a crash here: built again from the release
+        if (!existsSync(baseTree(env))) await buildBase(host, env);
         accept(env, join(env.dir, 'passing'));
         step(`Taken, for the next update to roll out: ${named(c.passed)}`);
         send({ type: 'accepted' });
