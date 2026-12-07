@@ -99,7 +99,7 @@ export { PinnedComposer } from './PinnedComposer';
 export { FullSheet, FullSheetDock, ScrollRow } from 'liquid-glass-ui-sdk';
 export { ChipRow, ComposeFoot, FormatBar, SendButton } from './Compose';
 export { AgentPanel, IssueHead, IssueLayout, IssueSection, IssueTitle, RailGroup, RailRow } from './IssuePage';
-export { ThreadFoot, ThreadReaction } from './Thread';
+export { ThreadFold, ThreadFoot, ThreadReaction } from './Thread';
 export { ContextActions } from './RowMenu';
 export { revealRow } from 'liquid-glass-ui-sdk';
 export { ColorPicker, RingMark } from './Swatches';
