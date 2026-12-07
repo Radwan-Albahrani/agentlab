@@ -272,8 +272,7 @@ export const watchOver = (w: Pick<Watch, 'state'>) => OVER.has(w.state);
 /** How many asks wait on the owner: one per watch held for a need, one per fix ready to merge (as Needs you counts). */
 export const watchesWaiting = (watches: Watch[]) =>
   watches.reduce(
-    (n, w) =>
-      n + (w.state === 'needs_you' && w.need ? 1 : 0) + w.hits.filter((h) => h.fix?.state === 'waiting_owner').length,
+    (n, w) => n + (w.state === 'needs_you' && w.need ? 1 : 0) + w.hits.filter((h) => h.fix?.state === 'waiting_owner').length,
     0,
   );
 
@@ -282,7 +281,5 @@ export function watchesLine(watches: Watch[]): string {
   const live = watches.filter((w) => !watchOver(w));
   if (!live.length) return watches.length ? 'None running' : 'None yet';
   const you = watchesWaiting(live);
-  return [plural(live.length, 'running', 'running'), you && `${you} need${you === 1 ? 's' : ''} you`]
-    .filter(Boolean)
-    .join(' · ');
+  return [plural(live.length, 'running', 'running'), you && `${you} need${you === 1 ? 's' : ''} you`].filter(Boolean).join(' · ');
 }

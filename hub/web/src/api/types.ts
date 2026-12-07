@@ -166,8 +166,7 @@ export interface AgentCard {
 }
 
 export type PairLink =
-  | { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string }
-  | { available: false; reason: string };
+  { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string } | { available: false; reason: string };
 
 // A chat a usage limit stopped and the "continue" its agent's resumer sends it (image/accounts/resumer.py)
 export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up' | 'cancelled';
@@ -604,10 +603,7 @@ export interface Match {
 
 /** What a rule does (policy.Action). */
 export type RuleAction =
-  | { do: 'notify'; to: string }
-  | { do: 'instructions'; text: string }
-  | { do: 'approval' }
-  | { do: 'post'; channel: string };
+  { do: 'notify'; to: string } | { do: 'instructions'; text: string } | { do: 'approval' } | { do: 'post'; channel: string };
 
 export interface Rule {
   id: string;
@@ -848,8 +844,7 @@ export interface Storage {
   scan?: DiskScan;
 }
 
-export type CleanupKind =
-  'container' | 'network' | 'volume' | 'process' | 'zombie' | 'worktree' | 'docker' | 'files' | 'temp';
+export type CleanupKind = 'container' | 'network' | 'volume' | 'process' | 'zombie' | 'worktree' | 'docker' | 'files' | 'temp';
 
 /** One thing a cleanup found (packages/contracts host.ts CleanupItem): cleaned (in a preview: would be), left, or failed. */
 export interface CleanupItem {

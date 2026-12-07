@@ -148,9 +148,7 @@ describe('a watch in words', () => {
     expect(issuesLine(watch('done'))).toBe('No new issues in 4 h after release');
     expect(issuesLine(watch('done', { hits: [hit({ claim: 'c' })] }))).toBe('No new issues in 4 h after release');
     const partly = watch('done', { verdict: 'partly', claims: [claim({ state: 'not_confirmed' })] });
-    expect(watchLine(partly, NOW)).toBe(
-      'Speeds up the board query: not confirmed · No new issues in 4 h after release',
-    );
+    expect(watchLine(partly, NOW)).toBe('Speeds up the board query: not confirmed · No new issues in 4 h after release');
     expect([watchPill(watch('done', { verdict: 'partly' })).label, watchPill(watch('done')).label]).toEqual([
       'Partly verified',
       'Done',
@@ -174,10 +172,7 @@ describe('a watch in words', () => {
     const live = stagesOf(watch('hit', { pr, releasedAt: NOW - 3600, hits: [hit({})] }), NOW);
     expect(live.map((s) => s.state)).toEqual(['done', 'done', 'done', 'now', 'bad']);
     expect(live[4]?.label).toBe('New issues');
-    const done = stagesOf(
-      watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict: 'verified' }),
-      NOW,
-    );
+    const done = stagesOf(watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict: 'verified' }), NOW);
     expect(done.map((s) => [s.label, s.state])).toEqual([
       ['Open', 'done'],
       ['Merged', 'done'],
@@ -191,15 +186,19 @@ describe('a watch in words', () => {
     expect(checksLine(watch('armed'), NOW)).toBe('Every 15 minutes once it’s in production, then hourly');
     expect(checksLine(watch('watching', { releasedAt: NOW - 60 }), NOW)).toBe('The first check runs shortly');
     const checks = { thread: 't', link: '', model: 'claude-haiku-4-5', last: NOW - 120, count: 5, missed: 1, note: '' };
-    expect(
-      checksLine(watch('watching', { releasedAt: NOW - 3600, checks, next: { check: null, release: null } }), NOW),
-    ).toBe('5 checks · last 2 min ago');
+    expect(checksLine(watch('watching', { releasedAt: NOW - 3600, checks, next: { check: null, release: null } }), NOW)).toBe(
+      '5 checks · last 2 min ago',
+    );
   });
 
   it('names each model as people say it, on one line', () => {
-    expect(
-      ['claude-opus-4-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-4', 'gpt-5-codex', ''].map(modelName),
-    ).toEqual([`Opus${NBSP}4.5`, `Haiku${NBSP}4.5`, `Sonnet${NBSP}4`, 'gpt-5-codex', '']);
+    expect(['claude-opus-4-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-4', 'gpt-5-codex', ''].map(modelName)).toEqual([
+      `Opus${NBSP}4.5`,
+      `Haiku${NBSP}4.5`,
+      `Sonnet${NBSP}4`,
+      'gpt-5-codex',
+      '',
+    ]);
   });
 
   it('says who waits', () => {

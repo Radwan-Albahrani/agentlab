@@ -98,8 +98,7 @@ export function Watches({ agent }: { agent: string }) {
     return (
       <>
         <EmptyState icon={<Icon name="eye" />} title="No PR watches yet">
-          A watched PR is followed to production, then checked there: did it do what it said, and did it break anything
-          new.
+          A watched PR is followed to production, then checked there: did it do what it said, and did it break anything new.
         </EmptyState>
         {add}
         {sheets}
@@ -231,17 +230,7 @@ function CardMenu({ w, run }: { w: Watch; run: Run }) {
   );
 }
 
-function NeedRows({
-  agent,
-  w,
-  onAnswer,
-  run,
-}: {
-  agent: string;
-  w: Watch;
-  onAnswer: (why: 'how' | 'change') => void;
-  run: Run;
-}) {
+function NeedRows({ agent, w, onAnswer, run }: { agent: string; w: Watch; onAnswer: (why: 'how' | 'change') => void; run: Run }) {
   const need = w.need;
   if (!need) return null;
   const words = NEED[need.kind];
@@ -472,15 +461,7 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
   );
 }
 
-function StartSheet({
-  agent,
-  open,
-  onOpenChange,
-}: {
-  agent: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
+function StartSheet({ agent, open, onOpenChange }: { agent: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const act = useAct();
   const [pr, setPr] = useState('');
   const [hours, setHours] = useState('4');
@@ -526,10 +507,7 @@ function StartSheet({
             />
           }
         />
-        <Row
-          title="Check for"
-          trailing={<ChipMenu label="Check for" value={hours} options={HOURS} onChange={setHours} />}
-        />
+        <Row title="Check for" trailing={<ChipMenu label="Check for" value={hours} options={HOURS} onChange={setHours} />} />
       </Group>
     </FormSheet>
   );

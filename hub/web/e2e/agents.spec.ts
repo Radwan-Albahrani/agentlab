@@ -18,9 +18,7 @@ test('the agents list: each with what it is doing, opening its page @one-theme',
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('sara');
 });
 
-test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({
-  page,
-}) => {
+test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const at = Math.trunc(Date.now() / 1000);
   const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
@@ -142,14 +140,10 @@ test('pair the T3 app: a name, then a QR code and link that expires; or why it c
   answer = { available: false, reason: 'No pair_domain on this cluster.' };
   await page.getByRole('main').getByRole('button', { name: 'Pair the T3 app' }).click();
   await (await opened(naming)).getByRole('button', { name: 'Make a code' }).click();
-  await expect(
-    page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' }),
-  ).toBeVisible();
+  await expect(page.locator('[data-slot="toast"]').filter({ hasText: 'No pair_domain on this cluster.' })).toBeVisible();
 });
 
-test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({
-  page,
-}) => {
+test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const finished: unknown[] = [];
   await page.route(/\/api\/agents\/sara\/onboarding\/finish$/, (route) => {
@@ -170,9 +164,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
       },
     }),
   );
-  await page.route('https://agents.example.com/**', (route) =>
-    route.fulfill({ body: 'T3', contentType: 'text/plain' }),
-  );
+  await page.route('https://agents.example.com/**', (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
   await page.goto('/agents/sara/onboarding');
   await settled(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Set up sara');
@@ -277,9 +269,7 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
     '/api/secrets',
   ])
     expect((await request.get(path, { headers: sara })).status(), path).toBe(403);
-  expect((await request.post('/api/agents/admin/pair', { headers: sara, data: { kind: 'browser' } })).status()).toBe(
-    403,
-  );
+  expect((await request.post('/api/agents/admin/pair', { headers: sara, data: { kind: 'browser' } })).status()).toBe(403);
   const context = await browser.newContext({ extraHTTPHeaders: sara });
   const page = await context.newPage();
   await page.goto('/agents');
@@ -301,9 +291,7 @@ test('a person sees only their own agents and companions @one-theme', async ({ b
   await context.close();
 });
 
-test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({
-  browser,
-}) => {
+test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({ browser }) => {
   const context = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
   const page = await context.newPage();
   const errors = await guard(page);
@@ -333,9 +321,7 @@ const card = (page: Page, n: number) =>
     .filter({ has: page.getByText(new RegExp(`^#${n} `)) })
     .first();
 
-test('PR watches: a card per PR on its way to production, its claims, what broke and its fix', async ({
-  page,
-}, info) => {
+test('PR watches: a card per PR on its way to production, its claims, what broke and its fix', async ({ page }, info) => {
   const errors = await guard(page);
   await page.goto('/agents/admin');
   await settled(page);
@@ -376,10 +362,7 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await expect(card(page, 400)).toContainText('Reads errors, logs, read-only · on Haiku 4.5');
   await expect(card(page, 400)).toContainText('Also watching for New checkout errors');
   await expect(card(page, 401)).toContainText('3 missed · it asked for a tool it may not use: Bash');
-  await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute(
-    'href',
-    '/agents/admin/accounts',
-  );
+  await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute('href', '/agents/admin/accounts');
   // a confirm shows the plan: what its checks read and a release call that isn't marked read-only, with its arguments
   await expect(card(page, 403)).toContainText(
     '#403’s watch asks first. Its checks will read logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
@@ -421,9 +404,7 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
-  await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
-    route.fulfill({ json: { watches: [], connectors: [] } }),
-  );
+  await page.route(/\/api\/agents\/admin\/watches$/, (route) => route.fulfill({ json: { watches: [], connectors: [] } }));
   await page.goto('/agents/admin#watches');
   await settled(page);
   await expect(page.getByRole('main').getByText('No PR watches yet')).toBeVisible();
