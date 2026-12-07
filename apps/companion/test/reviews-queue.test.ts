@@ -111,6 +111,21 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(reviewing()).toHaveLength(3);
   });
 
+  test('a queued review nobody asked for in chat is dropped before it starts, and its slot goes to none', async () => {
+    setSettings({ review_slots: '1' });
+    await reviews.useSlots();
+    for (const n of [5922, 5923]) expect(await reviews.request(REPO, n)).toBe('');
+    await until('the first started', () => told.length === 1);
+    expect(entry(5923)?.state).toBe('queued');
+    expect(await reviews.unqueue(`${REPO}#5923`, 'Withdrawn: the Docket run no longer wants it')).toBe(true);
+    expect(entry(5923)?.state).toBe('stopped');
+    expect(reviews.queued(`${REPO}#5923`)).toBe(false);
+    await endReview(5922);
+    await Bun.sleep(500);
+    expect(told).toHaveLength(1); // the dropped one never opened a chat
+    expect(await reviews.unqueue(`${REPO}#5922`, 'no')).toBe(false); // not queued
+  });
+
   test('a batch ends after its reviews: its job runs once they did', async () => {
     for (const n of [5922, 5923]) expect(await reviews.request(REPO, n)).toBe('');
     await until('both started', () => reviewing().length === 2);

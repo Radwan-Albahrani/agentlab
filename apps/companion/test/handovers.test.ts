@@ -18,6 +18,7 @@ let asked: [string, number][];
 let back: Back[];
 let waiting: Item[];
 let taken: string[];
+let gone: string[]; // hand-overs the run withdrew before the companion took them
 
 afterEach(() => {
   mock.restore();
@@ -29,13 +30,14 @@ beforeEach(async () => {
   back = [];
   waiting = [];
   taken = [];
+  gone = [];
   spyOn(reviews, 'request').mockImplementation((repo, number) => {
     asked.push([repo, number]);
     return Promise.resolve('');
   });
   spyOn(t3, 'takeHandover').mockImplementation((id) => {
     taken.push(id);
-    return Promise.resolve();
+    return Promise.resolve(!gone.includes(id));
   });
   spyOn(reviews, 'queued').mockReturnValue(false);
   spyOn(t3, 'handovers').mockImplementation(() => Promise.resolve(waiting));
@@ -90,6 +92,7 @@ test('a handed pr is reviewed and its verdict handed back', async () => {
       verdict: 'changes',
       summary: 'One bug',
       url: 'https://github.com/acme/app/pull/12#review',
+      head: 'abc',
     },
   ]);
   await handovers.tick(); // the same hand-over again: its job already ran
@@ -176,4 +179,51 @@ test('a review its owner stopped is withdrawn, not refused: the run waits on the
   spyOn(machine, 'outcome').mockReturnValue('stopped');
   expect(await handovers.follow(item('card-4'), '2020-01-01T00:00:00.000Z')).toBe(true);
   expect(back.at(-1)).toEqual({ id: 'card-4', state: 'withdrawn', problem: 'the owner stopped the review' });
+});
+
+test('a hand-over the run withdrew before the companion took it is never reviewed', async () => {
+  latestIs(reviewTask('2020-01-01T00:00:00.000Z'));
+  gone = ['card-7'];
+  waiting = [item('card-7')];
+  await handovers.tick();
+  expect(taken).toEqual(['card-7']);
+  expect(asked).toEqual([]);
+  expect(back).toEqual([]);
+});
+
+test('a withdrawn hand-over whose review still waits to start has it dropped, never started', async () => {
+  latestIs(reviewTask('2020-01-01T00:00:00.000Z'));
+  const dropped: string[] = [];
+  spyOn(reviews, 'unqueue').mockImplementation((pr) => {
+    dropped.push(pr);
+    return Promise.resolve(true);
+  });
+  const stop = spyOn(tasks, 'stopByOwner');
+  waiting = [{ ...item('card-8'), state: 'withdrawn' }];
+  await handovers.tick();
+  expect(dropped).toEqual(['acme/app#12']);
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test('a hand-over of a head already reviewed and published hands that verdict back; a new head is reviewed', async () => {
+  latestIs(reviewTask('2020-01-01T00:00:00.000Z')); // published at abc, approving
+  const head = spyOn(reviews, 'headOf').mockResolvedValue('abc');
+  waiting = [item('card-9')];
+  await handovers.tick();
+  expect(asked).toEqual([]);
+  expect(back).toEqual([
+    {
+      id: 'card-9',
+      state: 'done',
+      verdict: 'approve',
+      summary: 'One bug',
+      url: 'https://github.com/acme/app/pull/12#review',
+      head: 'abc',
+    },
+  ]);
+
+  head.mockResolvedValue('def'); // pushed since
+  waiting = [item('card-10')];
+  await handovers.tick();
+  expect(asked).toEqual([['acme/app', 12]]);
 });

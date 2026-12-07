@@ -12,7 +12,7 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/docket';
-import { and, eq, or } from 'drizzle-orm';
+import { and, desc, eq, notLike, or } from 'drizzle-orm';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardFor, findBoard, ownerOf, roleOn, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
@@ -43,7 +43,7 @@ import {
 import { actorName, log } from '../history.ts';
 import { applyEdit, applyMove, createIssue, subscribe } from '../issues.ts';
 import { person } from '../people.ts';
-import { archived, assigned, isRunning, runOf, unblocked } from '../runs.ts';
+import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../runs.ts';
 import { authorKey, insertComment, tellFollowers, type CommentRow } from '../thread.ts';
 import {
   linearTrouble,
@@ -484,7 +484,12 @@ async function take(
   pulled = false,
 ): Promise<boolean> {
   const local = linkedIssue(ctx, board.id, remote.id);
-  if (pulled && local?.linearSeen && Date.parse(remote.updatedAt) <= Date.parse(local.linearSeen)) return false;
+  if (local?.linearSeen) {
+    const theirs = Date.parse(remote.updatedAt);
+    const seen = Date.parse(local.linearSeen);
+    // a re-sync's batch was read a while ago: a version older than one already seen is stale, never taken
+    if (pulled ? theirs <= seen : theirs < seen) return false;
+  }
   const scale: readonly number[] = ESTIMATES[board.estimates];
   const fields = {
     title: remote.title || '(untitled)',
@@ -536,8 +541,7 @@ async function take(
           'Linear and Docket both changed it; Linear’s change is newer and was kept',
         );
       issue = await applyEdit(ctx, who, issue, board, fields, 'linear', true);
-      if (issue.status !== status && status)
-        issue = await applyMove(ctx, who, issue, board, status, undefined, 'linear', true);
+      if (issue.status !== status && status) issue = await takeMove(ctx, board, issue, remote, me, status);
     }
     // an archive in Linear holds whichever side's fields won
     if (remote.archived && !issue.archived) {
@@ -576,6 +580,44 @@ async function take(
   }
   if (board.linear.comments) await takeComments(ctx, board, issue, remote, me);
   return true;
+}
+
+// Linear's state becomes the issue's status only when it changed after Docket's own last move: a pull or re-sync that
+// read Linear before Docket's move reached it brings back the old state, and taking it would undo the move (and stop
+// its run). Docket's own push still on its way echoes as the key's user, so that is never taken over it either. A
+// state no person set (an integration, an automation) never moves an issue a run works on: Docket's status goes back.
+async function takeMove(
+  ctx: Ctx,
+  board: BoardRow,
+  issue: IssueRow,
+  remote: LinearIssue,
+  me: LinearPerson,
+  status: string,
+): Promise<IssueRow> {
+  const change = remote.stateChange;
+  if (Date.parse(change?.at ?? remote.updatedAt) <= ourLastMove(ctx, issue.id)) return issue;
+  if (issue.linearSync.state === 'pending' && change?.person?.id === me.id) return issue;
+  const email = change?.person ? memberOf(ctx, board, me, change.person.id, change.person.email) : undefined;
+  if (!change?.person && isRunning(runOf(ctx, issue))) {
+    const theirs = statusById(ctx, board.id, status)?.name ?? 'another status';
+    const ours = statusById(ctx, board.id, issue.status)?.name ?? '';
+    log(ctx, issue.id, 'conflict', 'linear', theirs, ours, 'Linear moved it on its own while its run works; it stays');
+    await pushLinear(ctx, board, issue);
+    return { ...issue, linearSync: { state: 'pending', note: '' } };
+  }
+  const who: PersonWho = { kind: 'person', email: email ?? board.owner, admin: false };
+  return applyMove(ctx, who, issue, board, status, undefined, 'linear', true);
+}
+
+// When Docket itself last moved the issue (a person, an agent or its run), not counting moves taken from Linear.
+function ourLastMove(ctx: Ctx, issue: string): number {
+  const row = ctx.db
+    .select({ at: history.at })
+    .from(history)
+    .where(and(eq(history.issue, issue), eq(history.kind, 'moved'), notLike(history.by, 'linear%')))
+    .orderBy(desc(history.at))
+    .get();
+  return row?.at ?? 0;
 }
 
 // The assignee follows Linear's: a member (the key's user is its owner), else Linear's own person, shown read-only.

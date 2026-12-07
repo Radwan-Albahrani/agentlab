@@ -6,7 +6,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/contracts/fastify';
 import { companionOf, releaseWorktrees, serveBridge } from './bridge.ts';
 import * as companions from './companions.ts';
-import { bridgedThreads, handovers, openRuns } from './db/index.ts';
+import { eq } from 'drizzle-orm';
+import { bridgedThreads, handovers, openRuns, runs } from './db/index.ts';
 import { Grants } from './docket/grants.ts';
 import * as t3 from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from './testing.ts';
@@ -465,9 +466,51 @@ describe('the bridge', () => {
     });
     expect((await post('/api/handovers/done', { id: 'h1', state: 'refused', problem: 'no App' })).status).toBe(200);
     expect(db.select().from(handovers).get()).toMatchObject({ state: 'refused', problem: 'no App' });
-    // a refused one is never taken again
-    expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
+    // a refused one is never taken again, and the companion is told so: it does not review it
+    const again = await post('/api/handovers/take', { id: 'h1' });
+    expect(again.body).toEqual({ ok: true, taken: false });
     expect(db.select().from(handovers).get()?.state).toBe('refused');
+  });
+
+  test('a hand-over the run withdrew before the companion took it is not taken; its answer keeps the head reviewed', async () => {
+    const ctx = testCtx();
+    const { db, post } = await bridged(ctx);
+    db.insert(handovers)
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'withdrawn', created: 1 })
+      .run();
+    expect((await post('/api/handovers/take', { id: 'h1' })).body).toEqual({ ok: true, taken: false });
+    expect(db.select().from(handovers).get()).toMatchObject({ state: 'withdrawn', taker: null });
+    expect((await post('/api/handovers/take', { id: 'gone' })).body).toEqual({ ok: true, taken: false });
+
+    db.insert(handovers)
+      .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'open', created: 1 })
+      .run();
+    expect((await post('/api/handovers/take', { id: 'h2' })).body).toEqual({ ok: true, taken: true });
+    const done = { id: 'h2', state: 'done', verdict: 'approve', summary: 'fine', url: 'u', head: 'abc123' };
+    expect((await post('/api/handovers/done', done)).status).toBe(200);
+    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({ head: 'abc123' });
+  });
+
+  test('a hand-over left open or taken by a run that is over is withdrawn when the companion looks', async () => {
+    const ctx = testCtx();
+    const { app, db } = await bridged(ctx);
+    const run = (runId: string, stage: string) =>
+      db.insert(runs).values({ runId, dispatch: {}, saved: {}, facts: {}, stage, updated: 1 }).run();
+    run('over', 'stopped');
+    run('going', 'reviewing');
+    db.insert(handovers)
+      .values([
+        { id: 'h1', runId: 'over', kind: 'review', repo: 'o/r', number: 4, state: 'taken', taker: 'leafy', created: 1 },
+        { id: 'h2', runId: 'going', kind: 'review', repo: 'o/r', number: 5, state: 'open', created: 1 },
+      ])
+      .run();
+    const listed = (await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY })).json<{
+      items: { id: string; state: string }[];
+    }>().items;
+    expect(listed.map((h) => [h.id, h.state])).toEqual([
+      ['h1', 'withdrawn'],
+      ['h2', 'open'],
+    ]);
   });
 
   test('bug 6: a hand-over the run withdrew is listed as withdrawn to the companion that took it, for an hour', async () => {

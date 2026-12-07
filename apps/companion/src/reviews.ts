@@ -566,6 +566,33 @@ export function queued(prId: string): boolean {
   return queuedEntry(prId) !== null;
 }
 
+// A queued review no colleague asked for (a Docket hand-over's) that is no longer wanted: its job goes before it opens a
+// chat, and the review ends stopped. False when there is none, or someone asked for it in chat.
+export async function unqueue(prId: string, why: string): Promise<boolean> {
+  const e = queuedEntry(prId);
+  if (!e || askers(e).length) return false;
+  if (onQueue() && e.job) {
+    const job = await reviewsQueue().getJob(e.job);
+    if (job && (await job.isActive())) return false; // it is starting: stopped once it runs
+    await job?.remove();
+  }
+  await finish(e, 'stopped', why);
+  save();
+  return true;
+}
+
+// The PR's head commit now, as the App sees it; '' when it cannot tell.
+export async function headOf(repo: string, number: number): Promise<string> {
+  const a = app();
+  if (!a) return '';
+  try {
+    return (await pulls.facts(a, repo, number)).head;
+  } catch (error) {
+    if (error instanceof GitHubError) return '';
+    throw error;
+  }
+}
+
 // The colleagues following this review.
 function askers(e: ReviewEntry): Asker[] {
   return e.for ?? [];

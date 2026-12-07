@@ -769,10 +769,16 @@ describe('a run that can be resumed', () => {
 
   test('Resume starts a new run that is told to go back; the old run is no longer listed', async () => {
     const { w, board, issue } = await ended();
+    const old = runId(w, issue.id);
     await refused(resume(w.ctx, person(SARA), get(w.ctx, issue.id), board), 'Only omar@');
     expect(await resume(w.ctx, person(OMAR), get(w.ctx, issue.id), board)).toContain('Resumed');
     const call = w.jobs.calls('startRun').at(-1);
-    expect(call?.call === 'startRun' && call.input).toMatchObject({ resume: true });
+    // the issue's own id and its earlier runs: the chat to go back to is found even if Linear renamed the issue
+    expect(call?.call === 'startRun' && call.input).toMatchObject({
+      resume: true,
+      issue: { id: issue.id },
+      earlier: [old],
+    });
     expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', attempt: 2, resumable: '' });
     expect(resumesOf(w.ctx, ['omar'])).toEqual([]);
   });

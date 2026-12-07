@@ -36,7 +36,7 @@ import { identifier, tellClosed } from './inbox.ts';
 import { prOf } from './linear/api.ts';
 import { syncPeople } from './people.ts';
 import { positionBefore } from './positions.ts';
-import { archived, assigned, closed, isRunning, moved, runOf, stopRun, textOf, unblocked } from './runs.ts';
+import { archived, assigned, closed, isRunning, moved, pushLinear, runOf, stopRun, textOf, unblocked } from './runs.ts';
 
 export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
 
@@ -216,16 +216,6 @@ export function subscribe(ctx: Ctx, issue: string, email: string, on = true, for
 function follower(ctx: Ctx, assignee: Assignee | null): string | undefined {
   if (!assignee) return undefined;
   return assignee.kind === 'person' ? assignee.email : ownerOf(ctx, assignee.agent);
-}
-
-async function pushLinear(ctx: Ctx, board: BoardRow, issue: IssueRow): Promise<void> {
-  if (!board.linear.on || !board.linear.team) return;
-  ctx.db
-    .update(issues)
-    .set({ linearSync: { state: 'pending', note: '' } })
-    .where(eq(issues.id, issue.id))
-    .run();
-  await ctx.jobs.linearPush(board.id, issue.id);
 }
 
 function canCreate(ctx: Ctx, who: Who, board: BoardRow): void {

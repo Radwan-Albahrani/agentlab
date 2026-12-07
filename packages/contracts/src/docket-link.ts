@@ -14,7 +14,8 @@ const Id = z.string().min(1).max(100);
 const JsonRpc = z.record(z.string(), z.unknown()); // one MCP message, passed through as is
 
 export const IssueBrief = z.object({
-  identifier: z.string(), // ENG-12
+  id: Id.optional(), // Docket's own id, which never changes (absent in runs started before it was sent)
+  identifier: z.string(), // ENG-12: changes when the issue moves board or Linear renames it
   title: z.string(),
   body: z.string(),
   url: z.string(), // the issue on the hub
@@ -145,6 +146,8 @@ export const toAgent = {
       // the owner's Resume: go back to the issue's chat and plan, and fail if there is none (a Start goes back to one
       // when it finds one, else plans in a new chat)
       resume: z.boolean().default(false),
+      // the issue's earlier runs: the chat to go back to is one of theirs, whatever the issue was called then
+      earlier: z.array(Id).max(200).default([]),
     }),
     output: Done,
   }),

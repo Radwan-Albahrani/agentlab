@@ -84,6 +84,7 @@ export const handovers = sqliteTable('handovers', {
   verdict: text('verdict').notNull().default(''),
   summary: text('summary').notNull().default(''),
   url: text('url').notNull().default(''),
+  head: text('head').notNull().default(''), // the commit its review was published at ('' : unknown)
   problem: text('problem').notNull().default(''),
   created: real('created').notNull(),
   taken: real('taken'),

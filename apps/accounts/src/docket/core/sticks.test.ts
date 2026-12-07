@@ -258,6 +258,36 @@ describe('a run sticks to its chat', () => {
     expect(none.t3.chats).toEqual([]);
   });
 
+  test('a Resume finds the chat of a run started under the issue’s old identifier, and keeps its branch', async () => {
+    const w = await world();
+    const first = dispatch({}, { plans: 'always' });
+    await approved(w, { ...first, issue: { ...first.issue, id: 'issue-1' } });
+    const branch = w.facts('run1')?.branch;
+    expect(branch).toBe('docket/age-1-fix-login');
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('1 minute');
+    // Linear renamed AGE-1 to AGE-77 meanwhile; Docket names the issue's earlier runs
+    const renamed = { ...first.issue, id: 'issue-1', identifier: 'AGE-77', url: 'https://hub.example/docket/AGE-77' };
+    await w.do('start', startRun(dispatch({ runId: 'run2', resume: true, issue: renamed, earlier: ['run1'] })));
+    await w.look();
+    expect(w.facts('run2')).toMatchObject({ thread: 't1', approved: true, branch });
+    expect(w.stage('run2')).toBe('working');
+    expect(w.t3.chats).toHaveLength(1);
+    expect(w.t3.messages.at(-1)?.text).toContain(`branch ${branch}`);
+
+    // another issue that once had the same identifier is not this one's
+    const other = await world();
+    await approved(other, { ...first, issue: { ...first.issue, id: 'issue-2' } });
+    await other.do('stop', stopRun('run1', 'owner'));
+    await other.later('1 minute');
+    await other.do(
+      'start',
+      startRun(dispatch({ runId: 'run2', resume: true, issue: { ...first.issue, id: 'issue-3' } })),
+    );
+    await other.look();
+    expect(other.stage('run2')).toBe('failed');
+  });
+
   test('a chat T3 will not start yet (it is restarting) is tried again; one it never starts holds the run, never fails it', async () => {
     const w = await world();
     w.t3.refusals = ['No running T3 Code server', 'No running T3 Code server'];

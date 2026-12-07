@@ -205,7 +205,7 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
     const seen = new Set<string>();
     for (const r of rows) {
       const dispatch = r.dispatch as Dispatch;
-      const key = `${dispatch.issue.board.id}/${dispatch.issue.identifier}`;
+      const key = dispatch.issue.id ?? `${dispatch.issue.board.id}/${dispatch.issue.identifier}`;
       if (seen.has(key)) continue;
       seen.add(key);
       if (r.stage !== 'failed' && r.stage !== 'stopped') continue;

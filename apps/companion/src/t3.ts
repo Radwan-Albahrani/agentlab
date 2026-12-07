@@ -228,9 +228,10 @@ export async function handovers(): Promise<
   return (await api().handovers({})).items;
 }
 
-// The companion started on a hand-over: the agent waits for its answer instead of reviewing the PR itself.
-export async function takeHandover(id: string): Promise<void> {
-  await api().take({ id });
+// The companion started on a hand-over: the agent waits for its answer instead of reviewing the PR itself. False when
+// the run no longer wants it (withdrawn, or answered already).
+export async function takeHandover(id: string): Promise<boolean> {
+  return (await api().take({ id })).taken;
 }
 
 export async function handBack(input: Parameters<Client<typeof bridge>['handBack']>[0]): Promise<void> {

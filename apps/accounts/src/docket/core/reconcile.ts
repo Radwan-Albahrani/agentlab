@@ -142,7 +142,8 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
           Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
           Object.assign(f, { thread: back.thread, planThread: back.thread, approved: back.approved, turns: {} });
-          if (to === 'review') Object.assign(f, { pr: facts.pr, handed: 'complete', branch: facts.branch });
+          f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
+          if (to === 'review') Object.assign(f, { pr: facts.pr, handed: 'complete' });
         },
         'queued',
       );

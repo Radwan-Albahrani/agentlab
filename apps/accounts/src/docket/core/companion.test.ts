@@ -2,8 +2,8 @@
 // chat on the review ladder; and the merge, always the owner's.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { companion, handed, toReview } from './flows.ts';
-import { decide, stopRun } from './owner.ts';
-import { loudLog, quietLog, World } from './testing.ts';
+import { decide, startRun, stopRun } from './owner.ts';
+import { dispatch, loudLog, quietLog, World } from './testing.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);
@@ -126,6 +126,49 @@ describe('with a companion', () => {
     await w.look();
     expect(handed(w)).toMatchObject([{ state: 'withdrawn', problem: 'the run no longer wants it' }]);
     expect(w.stage()).toBe('stopped');
+  });
+
+  test('a PR whose head is unchanged since the companion reviewed it keeps that verdict: it is not handed over again', async () => {
+    const w = await world();
+    await toReview(w);
+    const url = 'https://github.com/acme/app/pull/12#pullrequestreview-7';
+    companion(
+      w,
+      'run1-a1-r0-review',
+      { type: 'answer' },
+      { verdict: 'approve', summary: 'good', url, head: 'c0ffee1' },
+    );
+    await w.look();
+    expect(w.stage()).toBe('merge_ok');
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('1 minute');
+    // Resume goes back to review: the PR is as it was, so the review it had holds
+    await w.do('start', startRun(dispatch({ runId: 'run2', resume: true })));
+    await w.look();
+    await w.look();
+    expect(handed(w).find((h) => h.runId === 'run2')).toMatchObject({
+      state: 'done',
+      verdict: 'approve',
+      head: 'c0ffee1',
+    });
+    expect(w.stage('run2')).toBe('merge_ok');
+    expect(w.link.got.some((r) => r.detail.includes('Unchanged since its review at c0ffee1'))).toBe(true);
+    expect(w.t3.chats).toHaveLength(1); // nor a review chat of its own
+
+    // a push since: reviewed again
+    const again = await world();
+    await toReview(again);
+    companion(
+      again,
+      'run1-a1-r0-review',
+      { type: 'answer' },
+      { verdict: 'changes', summary: 'a bug', head: 'c0ffee1' },
+    );
+    await again.look();
+    again.github.pr.headRefOid = 'beef002';
+    again.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
+    await again.look();
+    expect(handed(again).find((h) => h.id === 'run1-a1-r1-review')?.state).toBe('open');
   });
 
   test("the merge is the owner's, through the agent's own sign-in, never the companion's GitHub App", async () => {

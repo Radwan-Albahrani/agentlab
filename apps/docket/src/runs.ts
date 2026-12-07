@@ -71,6 +71,7 @@ export function runsOf(ctx: Ctx, list: IssueRow[]): Map<string, RunRow> {
 
 export function brief(ctx: Ctx, issue: IssueRow, board: BoardRow): Brief {
   return {
+    id: issue.id,
     identifier: identifier(board, issue),
     title: issue.title,
     body: issue.body,
@@ -107,6 +108,18 @@ async function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, 
     .run();
   log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
   await tellClosed(ctx, fresh(ctx, issue.id), board, from, to, by);
+  await pushLinear(ctx, board, issue); // else Linear keeps the old state, and its next pull moves the card back
+}
+
+// A synced board's issue changed here: it goes to Linear as its own job.
+export async function pushLinear(ctx: Ctx, board: BoardRow, issue: IssueRow): Promise<void> {
+  if (!board.linear.on || !board.linear.team) return;
+  ctx.db
+    .update(issues)
+    .set({ linearSync: { state: 'pending', note: '' } })
+    .where(eq(issues.id, issue.id))
+    .run();
+  await ctx.jobs.linearPush(board.id, issue.id);
 }
 
 function repoOf(ctx: Ctx, issue: IssueRow, board: BoardRow): string {
@@ -318,6 +331,16 @@ async function callStart(
         rounds: board.pipeline.rounds,
       },
       resume,
+      earlier: ctx.db
+        .select({ id: runs.id })
+        .from(runs)
+        .where(eq(runs.issue, issue.id))
+        .orderBy(desc(runs.started))
+        .limit(201)
+        .all()
+        .map((r) => r.id)
+        .filter((id) => id !== run.id)
+        .slice(0, 200),
     },
   });
 }

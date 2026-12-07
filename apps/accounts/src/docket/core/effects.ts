@@ -5,7 +5,7 @@
 // saved in the row so it outlives a restart), never in a loop here; a message or chat start T3 keeps refusing holds
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
 import { mkdirSync, rmSync } from 'node:fs';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
 import {
   CHAT_STAGES,
@@ -256,14 +256,39 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
       prompt += `\n\nThis is attempt ${attempt}: the last one stopped at "${run.facts.note || 'a stop'}".`;
     const title = `${run.dispatch.issue.identifier} ${run.dispatch.issue.title}`;
     const project = `${d.ctx.env.workspace}/${run.facts.project}`;
-    const thread = yield* t3.startKeyed(row.key, row.at, project, title, prompt, false, {
-      branch: branchOf(run.dispatch),
-    });
+    const branch = branchOf(run.dispatch);
+    const thread = yield* t3.startKeyed(row.key, row.at, project, title, prompt, false, { branch });
     yield* set({ chat: { thread, purpose: 'work' } });
     yield* patch(runId, (f) => {
       f.thread = thread;
+      f.branch = branch; // kept: a later rename or retitle of the issue must not move its work to another branch
     }).pipe(Effect.ignore);
     return DONE;
+  });
+}
+
+// The companion's finished review of the PR at the head it has now (by this run or an earlier one of the issue): a
+// review of an unchanged PR says nothing new, so its verdict is kept instead of handing the PR over again.
+function keptReview(facts: Loaded['facts']) {
+  return Effect.gen(function* keptReview() {
+    const d = yield* Deps;
+    const pr = facts.pr;
+    const at = yield* prState(facts).pipe(Effect.orElseSucceed(() => undefined));
+    if (!pr || !at?.head) return undefined;
+    return d.db
+      .select()
+      .from(handovers)
+      .where(
+        and(
+          eq(handovers.repo, pr.repo),
+          eq(handovers.number, pr.number),
+          eq(handovers.head, at.head),
+          eq(handovers.state, 'done'),
+          inArray(handovers.verdict, ['approve', 'changes']),
+        ),
+      )
+      .orderBy(desc(handovers.answered))
+      .get();
   });
 }
 
@@ -282,11 +307,24 @@ function startReview(
     const pr = run.facts.pr;
     if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
       const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
+      const kept = yield* keptReview(run.facts);
+      const answer = kept && {
+        state: 'done' as const,
+        verdict: kept.verdict,
+        summary: kept.summary,
+        url: kept.url,
+        head: kept.head,
+        taker: kept.taker,
+        taken: now,
+        answered: now,
+      };
       d.db
         .insert(handovers)
-        .values({ id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: now })
+        .values({ id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: now, ...answer })
         .onConflictDoNothing()
         .run();
+      if (kept)
+        yield* note(runId, { detail: `Unchanged since its review at ${kept.head.slice(0, 12)}: that verdict holds` });
       yield* patch(runId, (f) => {
         f.reviewBy = 'companion';
       }).pipe(Effect.ignore);
@@ -327,7 +365,10 @@ function startReview(
       reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }),
       plan?.reviewer ?? false,
       // a checkout of the PR's branch to run its tests in, on a branch of its own
-      { branch: `${branchOf(run.dispatch)}-review-${Math.trunc(row.at)}`, base: branchOf(run.dispatch) },
+      {
+        branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.at)}`,
+        base: run.facts.branch || branchOf(run.dispatch),
+      },
     );
     yield* set({ chat: { thread, purpose: 'review' } });
     yield* patch(runId, (f) => {

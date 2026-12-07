@@ -90,6 +90,13 @@ export interface LinearIssue {
   relations: LinearRelation[]; // both ways
   subscribers: string[]; // emails, lowercased
   history: LinearHistoryRow[];
+  stateChange: LinearStateChange | null; // the last change of its state that Linear's history still lists
+}
+
+// When Linear's state last changed and who changed it: a person only when no integration or automation did it.
+export interface LinearStateChange {
+  at: string;
+  person: { id: string; email: string } | null;
 }
 
 // What Docket sends of an issue; an assignee, parent or project left out stays as Linear has it.
@@ -147,7 +154,8 @@ const ISSUE = `id identifier url title description priority estimate dueDate upd
   subscribers(first: 25) { nodes { email } }
   comments(first: 100) { nodes { id body createdAt parent { id } user { name email } reactions { emoji user { name email } }
     resolvedAt resolvingUser { name email } } }
-  history(first: 50) { nodes { id createdAt actor { name } fromState { name } toState { name } fromAssignee { name }
+  history(first: 50) { nodes { id createdAt actor { id name email } botActor { name } fromState { name }
+    toState { name } fromAssignee { name }
     toAssignee { name } addedLabels { name } removedLabels { name } relationChanges { identifier type }
     attachment { title url } fromTitle toTitle fromPriority toPriority fromEstimate toEstimate fromDueDate toDueDate
     fromCycle { number } toCycle { number } fromProject { name } toProject { name } fromParent { identifier }
@@ -172,7 +180,8 @@ interface Named {
 interface RawHistory {
   id: string;
   createdAt: string;
-  actor: Named | null;
+  actor: { id: string; name: string; email: string } | null;
+  botActor: Named | null; // an integration (GitHub, Slack) or automation acting, even when `actor` names a person
   fromState: Named | null;
   toState: Named | null;
   fromAssignee: Named | null;
@@ -359,7 +368,18 @@ function issueOf(raw: RawIssue): LinearIssue {
     history: raw.history.nodes.flatMap((h) =>
       [...historyOf(h)].map((row, n) => ({ ...row, id: `${h.id}#${n}`, at: h.createdAt, by: h.actor?.name ?? '' })),
     ),
+    stateChange: stateChangeOf(raw.history.nodes, raw.state.name),
   };
+}
+
+// The latest entry that set the state it has now; none when the history Linear sent does not reach it.
+function stateChangeOf(nodes: RawHistory[], state: string): LinearStateChange | null {
+  const last = nodes
+    .filter((h) => h.toState)
+    .reduce<RawHistory | null>((a, h) => (!a || Date.parse(h.createdAt) > Date.parse(a.createdAt) ? h : a), null);
+  if (last?.toState?.name !== state) return null;
+  const person = last.actor && !last.botActor ? { id: last.actor.id, email: last.actor.email.toLowerCase() } : null;
+  return { at: last.createdAt, person };
 }
 
 // What went wrong with Linear, in words a person can act on; never the request, so never the key.

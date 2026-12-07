@@ -10,7 +10,7 @@ export function prState(facts: Facts): Effect.Effect<PrState | undefined, GitHub
   return Effect.gen(function* prState() {
     if (!facts.pr) return undefined;
     const github = yield* GitHub;
-    const fields = 'state,statusCheckRollup,files,isDraft';
+    const fields = 'state,statusCheckRollup,files,isDraft,headRefOid';
     const r = yield* github.gh(['pr', 'view', String(facts.pr.number), '-R', facts.pr.repo, '--json', fields]);
     if (r.code) return undefined;
     return parsed(r.out);
@@ -35,5 +35,5 @@ function parsed(out: string): PrState | undefined {
     else ci = 'passing';
   }
   const files = Array.isArray(data['files']) ? data['files'].filter(isRecord).map((f) => str(f['path'])) : [];
-  return { state: str(data['state']), ci, files, draft: data['isDraft'] === true };
+  return { state: str(data['state']), ci, files, draft: data['isDraft'] === true, head: str(data['headRefOid']) };
 }

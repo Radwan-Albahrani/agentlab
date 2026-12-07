@@ -575,7 +575,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   starts another chat), and a new run of the same issue goes back to the chat that holds its plan. A failed or stopped
   run whose agent still has that chat is a Needs-you item for its owner with Resume (a new run that goes back to it, or
   fails if there is none) and Dismiss; Resume names where it goes: back to the plan, back to work, or review again (the
-  work was handed over whole and its PR is open).
+  work was handed over whole and its PR is open). Docket names an issue's earlier runs in each start, so the chat (and
+  its branch) is found even after Linear renamed the issue or it moved board. On a board synced with Linear, a run's
+  own moves go to Linear too, and Linear's state is taken only when it changed after Docket's last move: a pull or
+  re-sync that read Linear before Docket's move reached it never undoes it, and a state no person set (an integration,
+  an automation) never moves an issue a run works on. Only a person's move in Linear stops a run.
   The agent drives its runs with a reconciler (`apps/accounts/src/docket/core`): a `docket-tick` job per run reads T3's
   database, the chat's hand-over files, the companion's hand-over and the PR, moves the run's state machine
   (`packages/docket`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
@@ -584,7 +588,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
   link contract). A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later part (`split`,
   made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
-  Stop it, and stopping a run withdraws its companion review.
+  Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
+  dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
+  nor the companion reviews an unchanged head again (the owner asking for a review still gets one).
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.
