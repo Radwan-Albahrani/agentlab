@@ -201,7 +201,19 @@ export const CLI: Command = {
     },
     cloudflare: {
       help: 'Cloudflare tunnel, DNS and Access',
-      sub: { setup: { help: 'create or update the tunnel, DNS records and the Access application', opts: [dryRun] } },
+      sub: {
+        setup: {
+          help: 'create or update the tunnel, DNS records and the Access application',
+          opts: [
+            dryRun,
+            {
+              flag: '--readd-idp',
+              kind: 'flag',
+              help: 'tunnel_idp: add back login provider hosts someone removed from a device profile',
+            },
+          ],
+        },
+      },
     },
     backup: {
       help: 'backups of T3 chats, companion databases, queues and the config',
@@ -574,7 +586,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   if (cmd === 'agent' && action === 'adopt') return agents.adopt(cfg, need(args, 'id'));
   if (cmd === 'agent') return { agents: agents.listing(cfg) };
   if (cmd === 'cloudflare') {
-    await cloudflare.setup(cfg, new Plan(dry), path);
+    await cloudflare.setup(cfg, new Plan(dry), path, undefined, args.flag('readd_idp'));
     return {};
   }
   if (cmd === 'backup') {

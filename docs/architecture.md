@@ -93,6 +93,15 @@ it do that without Gateway TLS decryption. agentlab's own public DNS records and
 `require_warp = true` adds a `device_posture` require rule (the account's Gateway posture check) to the people policy
 there.
 
+Re-authentication through the client (private or `require_warp`): setup adds only the team domain
+(`<team>.cloudflareaccess.com`, or the organization's `auth_domain`) to every Include-mode device profile's split
+tunnel, described `agentlab: client re-authentication`, and never changes how the company's other sign-ins are routed.
+`[auth.cloudflare] tunnel_idp = true` adds the login provider's host too (e.g. `accounts.google.com`), which sends every
+sign-in with that provider on enrolled devices through WARP; setup records the hosts it added in
+`<data>/state/cloudflare-idp.json` and never adds back one a person removed (`agentctl cloudflare setup --readd-idp`
+does). With `tunnel_idp` off, setup removes the IdP entries it added itself and keeps everyone else's; `doctor` warns
+about a general sign-in host (Google, Microsoft, GitHub, Okta) left in an Include list.
+
 **Private over HTTPS** (`[auth.cloudflare] https = true`, written by setup for new installs). Gateway TLS decryption
 stays off, so no Cloudflare root certificate goes on devices; Access still allows or refuses each connection to the
 private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypted request. Instead:
