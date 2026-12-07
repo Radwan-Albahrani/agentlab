@@ -341,17 +341,35 @@ export const Issue = z.object({
 });
 export type Issue = z.infer<typeof Issue>;
 
+// Who a notice or an ask comes from: a person, an agent (`companion` its companion's name when in that role), or Docket
+export const NoticeActor = z.object({
+  kind: z.enum(['person', 'agent', 'docket']),
+  name: z.string(),
+  agent: z.string(), // the agent's id ('' : not an agent)
+  companion: z.string(), // its companion's name ('' : none)
+});
+export type NoticeActor = z.infer<typeof NoticeActor>;
+
 export const Notice = z.object({
   id: z.number().int(),
   issue: z.string(), // identifier
   board: z.string(),
+  title: z.string(), // the issue's title, or the board's name for an invitation
   kind: z.enum(['mention', 'reply', 'assigned', 'ask', 'invite', 'status']),
   by: z.string(),
-  comment: z.string(),
+  actor: NoticeActor,
+  comment: z.string(), // the comment's id ('' : none)
+  excerpt: z.string(), // the comment's first words ('' : none)
   canceled: z.boolean(), // a status notice: canceled, else done
   at: z.number(),
   read: z.boolean(),
 });
+
+export const NOTICES_SHOWN_DAYS = 14; // how far back Needs you lists notices
+export const NOTICES_SHOWN = 50; // and how many at most
+
+// An issue a Needs-you row is about: its identifier, its board's key and its title
+const NeedIssue = z.object({ issue: z.string(), board: z.string(), title: z.string() });
 
 // --- what people do ----------------------------------------------------------------------------------------------
 
@@ -422,25 +440,48 @@ export const docket = {
     input: z.object({}),
     output: z.object({ unread: z.number().int(), items: z.array(Notice) }),
   }),
-  // Home's Needs-you rows: numbers and the newest time only
+  // Home's Needs-you rows, one per thing: what waits on the viewer, and their newest notices
   needs: call({
     method: 'GET',
     path: '/api/docket/needs',
     input: z.object({}),
     output: z.object({
-      waiting: z.number().int(),
+      // their agents' issues waiting on their OK: a run's ask (a plan, a merge, a question...) or a start
+      asks: z
+        .array(
+          NeedIssue.extend({
+            kind: Ask,
+            text: z.string(),
+            by: NoticeActor, // the agent, in its companion's role when it works the issue as one
+            pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
+            at: z.number(), // ms
+          }),
+        )
+        .default([]),
       unread: z.number().int(),
-      unreadAt: z.number().nullable(),
-      failed: z.number().int(),
-      stuck: z.number().int().default(0), // their agents' runs queued with nothing holding them (QUEUED_STUCK_MS)
+      notices: z.array(Notice).default([]), // the newest NOTICES_SHOWN of NOTICES_SHOWN_DAYS, read or not, but asks
+      // their agents' Docket calls that ran out of tries
+      failed: z
+        .array(
+          NeedIssue.extend({
+            job: z.string(),
+            what: z.string(),
+            reason: z.string(),
+            agent: z.string(),
+            at: z.number(),
+          }),
+        )
+        .default([]),
+      // their agents' runs queued with nothing holding them (QUEUED_STUCK_MS)
+      stuck: z.array(NeedIssue.extend({ agent: z.string(), at: z.number() })).default([]),
       // their agents' issues whose run failed or stopped with a chat to go back to, until they Resume or dismiss it
       resumes: z
         .array(
-          z.object({
-            issue: z.string(), // the identifier (ENG-12)
-            board: z.string(), // its key
+          NeedIssue.extend({
             stage: z.enum(['failed', 'stopped']),
             kind: z.enum(['plan', 'approved', 'review']),
+            agent: z.string(),
+            at: z.number(),
           }),
         )
         .default([]),
@@ -618,6 +659,9 @@ export const docket = {
   undo: act('undo', z.object({ issue: Ref })),
 
   readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),
+  // one notice read or unread again, or taken out of the inbox
+  markNotice: act('mark-notice', z.object({ notice: z.number().int(), read: z.boolean() })),
+  dismissNotice: act('dismiss-notice', z.object({ notice: z.number().int() })),
   retryJob: act('retry-job', z.object({ issue: Ref, job: Id })),
 } as const;
 

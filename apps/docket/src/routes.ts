@@ -27,7 +27,7 @@ import { comment, deleteComment, editComment, react, resolveThread, shareComment
 import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
 import { deleteBoard } from './delete.ts';
 import { attachment, fileHeaders, linearFile, upload, type FileStore, type Served } from './files.ts';
-import { inbox, needs, readInbox } from './inbox.ts';
+import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
 import {
   addLink,
@@ -481,6 +481,22 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
       if (!i.issue || issue) readInbox(ctx, who.email, issue?.id);
       return { message: '', issue: null };
+    }),
+  );
+  serve(app, docket.markNotice, async (i, req) =>
+    guarded(() => {
+      if (!markNotice(ctx, viewerOf(ctx, deps, req).email, i.notice, i.read)) {
+        throw new DocketError('No such notice in your inbox.', 404);
+      }
+      return { message: i.read ? 'Marked read' : 'Marked unread', issue: null };
+    }),
+  );
+  serve(app, docket.dismissNotice, async (i, req) =>
+    guarded(() => {
+      if (!dismissNotice(ctx, viewerOf(ctx, deps, req).email, i.notice)) {
+        throw new DocketError('No such notice in your inbox.', 404);
+      }
+      return { message: 'Dismissed', issue: null };
     }),
   );
   serve(app, docket.retryJob, async (i, req) =>

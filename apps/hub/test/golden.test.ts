@@ -33,6 +33,10 @@ export const EXPECTED: [RegExp, string][] = [
   [/\.review\.plan: .* != "<missing>"/, "a review's sized plan (models and lanes), which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
   [
+    /\.overview\.needs\[\d+\]\.(key|badge|actor|ref|dismiss|notice): .* != "<missing>"/,
+    "a Needs-you row's who, what and where, as Linear's inbox shows them, which the Python hub didn't send",
+  ],
+  [
     /: "\/api\/agents\/[\w-]+\/t3" != "https:\/\/agents\.example\.com\/_agentlab\/view\//,
     "your own agent's chat opens through the hub's sign-in redirect, which pairs the browser on the way",
   ],

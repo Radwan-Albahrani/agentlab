@@ -1,21 +1,14 @@
 // The Docket service (contracts' `docket`, http://docket:8080 on network agentlab-docket). People reach it only
 // through the hub, which forwards /api/docket/* as it came with the edge's identity headers and the gate's proof: the
 // service finds the viewer itself, so a hub bug can't widen anyone's view.
-import { client, type Client } from '@agentlab/contracts';
-import { docket, type RESUME_WORDS } from '@agentlab/contracts/docket';
+import { client, type Client, type Output } from '@agentlab/contracts';
+import { docket } from '@agentlab/contracts/docket';
 
 export const IDENTITY = ['x-agentlab-user', 'x-agentlab-admin', 'x-agentlab-agent', 'x-agentlab-proof'] as const;
 export const FORWARD_TIMEOUT_MS = 60_000;
 
-export interface DocketNeeds {
-  waiting: number; // issues whose run waits on the viewer's OK (a plan, a merge, a start, a question)
-  unread: number; // mentions, replies, assignments and invitations they haven't read
-  unreadAt: number | null;
-  failed: number; // the viewer's agents' Docket jobs that ran out of tries
-  stuck: number; // their agents' runs queued with nothing holding them
-  resumes: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: keyof typeof RESUME_WORDS }[]; // runs to resume
-  version: string; // changes whenever anything in Docket does
-}
+// What waits on the viewer in Docket and their newest notices, one per thing, as Docket made them
+export type DocketNeeds = Output<typeof docket.needs>;
 
 export const NEEDS_FRESH = 1_000; // ms: one look serves a pass's menu, Home and live check
 

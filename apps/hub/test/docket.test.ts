@@ -137,68 +137,160 @@ describe('forwarding', () => {
 });
 
 describe("Home's Docket rows", () => {
-  test("issues waiting on their owner are in the owner's needs-you alone", async () => {
-    t.up.docketNeeds['sara@example.com'] = { waiting: 3, unread: 2, unreadAt: 1, failed: 0 };
-    const rows = async (email: string): Promise<Json[]> =>
-      ((await overview(viewAs(t, email))) as { needs: Json[] }).needs.filter((n) =>
-        String(n['title']).includes('Docket'),
-      );
-    const hers = new Map((await rows('sara@example.com')).map((n) => [n['title'], n]));
-    expect(new Set(hers.keys())).toEqual(new Set(['3 Docket issues wait on you', '2 new on Docket for you']));
-    expect(hers.get('3 Docket issues wait on you')?.['count']).toBe(3); // counted
-    expect(hers.get('2 new on Docket for you')?.['to']).toBe('/docket?inbox=1'); // shown, not counted
-    expect(await rows('admin@example.com')).toEqual([]);
+  const ask = (kind: 'plan' | 'merge' | 'question', issue: string, companion = '') => ({
+    issue,
+    board: 'ENG',
+    title: `Title of ${issue}`,
+    kind,
+    text: kind === 'question' ? 'Which region first?' : '',
+    by: { kind: 'agent' as const, name: companion || 'sara', agent: 'sara', companion },
+    pr: kind === 'merge' ? { repo: 'example/app', number: 42, url: 'https://github.com/example/app/pull/42' } : null,
+    at: 1_700_000_000_000,
+  });
+  const notice = (id: number, kind: 'mention' | 'reply' | 'assigned' | 'status', read = false) => ({
+    id,
+    issue: 'ENG-9',
+    board: 'ENG',
+    title: 'Sign in with a passkey',
+    kind,
+    by: 'Yosef',
+    actor: { kind: 'person' as const, name: 'Yosef', agent: '', companion: '' },
+    comment: kind === 'status' || kind === 'assigned' ? '' : `c${id}`,
+    excerpt: kind === 'status' || kind === 'assigned' ? '' : 'Can you check Safari on iOS?',
+    canceled: false,
+    at: 1_700_000_000_000,
+    read,
+  });
+  const needsOf = async (email: string): Promise<Json[]> =>
+    ((await overview(viewAs(t, email))) as { needs: Json[] }).needs.filter((n) =>
+      String(n['key']).startsWith('docket:'),
+    );
+
+  test("each issue waiting on its owner is its own row in the owner's needs-you alone, saying what it asks", async () => {
+    const asks = [ask('plan', 'ENG-1'), ask('merge', 'ENG-2', 'Leafy'), ask('question', 'ENG-3')];
+    t.up.docketNeeds['sara@example.com'] = { asks };
+    const hers = await needsOf('sara@example.com');
+    expect(hers.map((n) => [n['ref'], n['title'], n['badge'], n['detail'], n['count'], n['to']])).toEqual([
+      ['ENG-1', 'Title of ENG-1', 'plan', 'sara’s plan is ready to approve', 1, '/docket/ENG-1#ask'],
+      ['ENG-2', 'Title of ENG-2', 'merge', 'Leafy asks: merge example/app#42?', 1, '/docket/ENG-2#ask'],
+      ['ENG-3', 'Title of ENG-3', 'question', 'sara asks: Which region first?', 1, '/docket/ENG-3#ask'],
+    ]);
+    expect(hers[1]?.['actor']).toEqual({ kind: 'companion', name: 'Leafy', avatar: '', agent: 'sara', app: '' });
+    expect(hers[0]?.['actor']).toMatchObject({ kind: 'agent', agent: 'sara' });
+    expect(await needsOf('admin@example.com')).toEqual([]);
     const sara = proved('sara@example.com');
     const attention = ((await get(t, '/api/nav', sara)).json as { attention: number }).attention;
     await Bun.sleep(NEEDS_FRESH); // the hub's last look at Docket has gone stale
-    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 2, unreadAt: 1, failed: 0 };
+    t.up.docketNeeds['sara@example.com'] = { asks: [] };
     expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(attention - 3);
   });
 
-  test("a run stuck in the queue is in its owner's needs-you, counted, with a way to it", async () => {
-    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, stuck: 1 };
-    const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
-    const row = needs.find((n) => n['title'] === '1 Docket run hasn’t started');
-    expect(row).toMatchObject({ tone: 'bad', count: 1, to: '/docket' });
-    expect(String(row?.['detail'])).toContain('try again');
+  test('each notice is its own row, worth a look: who, what they wrote, the comment to open, read or not', async () => {
+    const notices = [notice(4, 'mention'), notice(3, 'reply', true), notice(2, 'assigned'), notice(1, 'status')];
+    t.up.docketNeeds['sara@example.com'] = { notices, unread: 3 };
+    const rows = await needsOf('sara@example.com');
+    expect(rows.map((n) => [n['badge'], n['detail'], n['to'], n['count'], n['notice']])).toEqual([
+      [
+        'mention',
+        'Yosef mentioned you: Can you check Safari on iOS?',
+        '/docket/ENG-9#comment-c4',
+        0,
+        { id: 4, read: false },
+      ],
+      [
+        'comment',
+        'Yosef commented: Can you check Safari on iOS?',
+        '/docket/ENG-9#comment-c3',
+        0,
+        { id: 3, read: true },
+      ],
+      ['assigned', 'Assigned to you by Yosef', '/docket/ENG-9', 0, { id: 2, read: false }],
+      ['done', 'Yosef marked it done', '/docket/ENG-9', 0, { id: 1, read: false }],
+    ]);
+    expect(rows[0]).toMatchObject({
+      ref: 'ENG-9',
+      title: 'Sign in with a passkey',
+      actor: { kind: 'person', name: 'Yosef' },
+      dismiss: { url: '/api/docket/dismiss-notice', body: { notice: 4 } },
+    });
+    await Bun.sleep(NEEDS_FRESH);
+    t.up.docketNeeds['sara@example.com'] = {};
+  });
+
+  test("a run stuck in the queue, or a failed call, is in its owner's needs-you with a way to it", async () => {
+    const stuck = [{ issue: 'ENG-4', board: 'ENG', title: 'Stuck one', agent: 'sara', at: 1_700_000_000_000 }];
+    const failed = [
+      {
+        issue: 'ENG-5',
+        board: 'ENG',
+        title: 'Failed one',
+        job: 'call-1',
+        what: 'Start sara’s work',
+        reason: 'unreachable',
+        agent: 'sara',
+        at: 1,
+      },
+    ];
+    t.up.docketNeeds['sara@example.com'] = { stuck, failed };
+    const [s, f] = await needsOf('sara@example.com');
+    expect(s).toMatchObject({ tone: 'bad', count: 1, ref: 'ENG-4', badge: 'failed', to: '/docket/ENG-4' });
+    expect(String(s?.['detail'])).toContain('try again');
+    expect(f).toMatchObject({ tone: 'bad', count: 0, ref: 'ENG-5', detail: 'Start sara’s work failed: unreachable' });
+    expect(((f?.['actions'] ?? []) as Json[]).map((a) => [a['label'], a['url'], a['body']])).toEqual([
+      ['Retry', '/api/docket/retry-job', { issue: 'ENG-5', job: 'call-1' }],
+    ]);
+    await Bun.sleep(NEEDS_FRESH);
+    t.up.docketNeeds['sara@example.com'] = {};
   });
 
   test("a run its agent can resume is in its owner's needs-you, counted, with Resume and Dismiss on its issue", async () => {
-    const resumes = [{ issue: 'ENG-6250', board: 'ENG', stage: 'stopped' as const, kind: 'approved' as const }];
-    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, resumes };
+    const resumes = [
+      {
+        issue: 'ENG-6250',
+        board: 'ENG',
+        title: 'Webhooks',
+        stage: 'stopped' as const,
+        kind: 'approved' as const,
+        agent: 'sara',
+        at: 1,
+      },
+      {
+        issue: 'ENG-7',
+        board: 'ENG',
+        title: 'Limits',
+        stage: 'failed' as const,
+        kind: 'review' as const,
+        agent: 'sara',
+        at: 2,
+      },
+    ];
+    t.up.docketNeeds['sara@example.com'] = { resumes };
     const sara = proved('sara@example.com');
     const before = ((await get(t, '/api/nav', sara)).json as { attention: number }).attention;
-    const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
-    const row = needs.find((n) => n['title'] === 'ENG-6250 stopped after its plan was approved');
-    expect(row).toMatchObject({ tone: 'warn', count: 1, to: '/docket/ENG-6250' });
-    expect(((row?.['actions'] ?? []) as Json[]).map((a) => [a['label'], a['url'], a['body']])).toEqual([
+    const [back, review] = await needsOf('sara@example.com');
+    expect(back).toMatchObject({
+      tone: 'warn',
+      count: 1,
+      ref: 'ENG-6250',
+      title: 'Webhooks',
+      detail: 'sara’s run stopped after its plan was approved',
+      to: '/docket/ENG-6250',
+      dismiss: { label: 'Dismiss', url: '/api/docket/dismiss-resume', body: { issue: 'ENG-6250' } },
+    });
+    expect(((back?.['actions'] ?? []) as Json[]).map((a) => [a['label'], a['url'], a['body']])).toEqual([
       ['Resume · back to work', '/api/docket/resume', { issue: 'ENG-6250' }],
-      ['Dismiss', '/api/docket/dismiss-resume', { issue: 'ENG-6250' }],
     ]);
-    expect(String(row?.['detail'])).toContain('Resume goes back to work');
-    expect(String(row?.['detail'])).toContain('approved plan');
+    expect(review).toMatchObject({ badge: 'review', detail: 'sara’s run failed with its PR in review' });
+    expect(((review?.['actions'] ?? []) as Json[]).map((a) => a['label'])).toEqual(['Resume · review again']);
     await Bun.sleep(NEEDS_FRESH);
-    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, resumes: [] };
-    expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(before - 1);
-  });
-
-  test('a run whose PR was in review resumes to review it again, and its row says so', async () => {
-    const resumes = [{ issue: 'ENG-7', board: 'ENG', stage: 'failed' as const, kind: 'review' as const }];
-    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, resumes };
-    const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
-    const row = needs.find((n) => n['title'] === 'ENG-7 failed with its PR in review');
-    expect(String(row?.['detail'])).toBe(
-      'Its PR is open and its chat holds the plan: Resume has it reviewed again, Dismiss leaves it as it is.',
-    );
-    expect(((row?.['actions'] ?? []) as Json[]).map((a) => a['label'])).toEqual(['Resume · review again', 'Dismiss']);
-    await Bun.sleep(NEEDS_FRESH);
-    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, resumes: [] };
+    t.up.docketNeeds['sara@example.com'] = { resumes: [] };
+    expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(before - 2);
   });
 
   test('Home goes on when Docket does not answer', async () => {
+    t.up.docketNeeds['sara@example.com'] = { asks: [ask('plan', 'ENG-1')] };
     t.up.down.add('docket');
-    const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
-    expect(needs.filter((n) => String(n['title']).includes('Docket'))).toEqual([]);
+    expect(await needsOf('sara@example.com')).toEqual([]);
   });
 });
 

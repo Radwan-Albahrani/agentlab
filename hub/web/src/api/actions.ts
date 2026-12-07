@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '../lib/decision';
 import { api, post } from './client';
 import type { Companion, Decision } from '@agentlab/contracts/hub-companions';
+import type { Overview } from '@agentlab/contracts/hub';
 
 // What the hub's pages change, optimistically: the page shows the change at once and the hub is told after.
 
@@ -210,6 +211,35 @@ export function useLater() {
     async (key: string, until: number) => {
       await post('/api/inbox/snooze', { key, until });
       await qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+    [qc],
+  );
+}
+
+/** A Docket notice on Needs you read, unread again or dismissed: shown at once, put back when Docket refuses. */
+export function useNotice() {
+  const qc = useQueryClient();
+  return useCallback(
+    async (id: number, change: { read: boolean } | 'dismiss') => {
+      const before = qc.getQueryData<Overview>(['overview']);
+      await qc.cancelQueries({ queryKey: ['overview'] });
+      qc.setQueryData<Overview>(['overview'], (o) => {
+        if (!o?.needs) return o;
+        const needs =
+          change === 'dismiss'
+            ? o.needs.filter((n) => n.notice?.id !== id)
+            : o.needs.map((n) => (n.notice?.id === id ? { ...n, notice: { id, read: change.read } } : n));
+        return { ...o, needs };
+      });
+      try {
+        await (change === 'dismiss'
+          ? post('/api/docket/dismiss-notice', { notice: id })
+          : post('/api/docket/mark-notice', { notice: id, read: change.read }));
+      } catch (e) {
+        qc.setQueryData(['overview'], before);
+        throw e;
+      }
+      void qc.invalidateQueries({ queryKey: ['docket', 'inbox'] });
     },
     [qc],
   );

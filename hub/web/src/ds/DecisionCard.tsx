@@ -126,6 +126,8 @@ export interface DecisionCardProps {
   keys?: boolean;
   /** A ••• at the head for what else can be done with it: put it off for later. */
   more?: ReactNode;
+  /** Its place on the page, for a link to open at it (#ask). */
+  anchor?: string;
 }
 
 export function DecisionCard(p: DecisionCardProps) {
@@ -135,7 +137,7 @@ export function DecisionCard(p: DecisionCardProps) {
   const long = p.out.length > 280 || p.out.split('\n').length > 6;
   const busy = p.state === 'sending' || p.state === 'submitting';
   return (
-    <section aria-label={`${p.title}, ${p.who}`} {...stylex.props(styles.card)}>
+    <section id={p.anchor} aria-label={`${p.title}, ${p.who}`} {...stylex.props(styles.card)}>
       <div {...stylex.props(styles.head)}>
         {p.mark}
         <div {...stylex.props(styles.who)}>

@@ -21,7 +21,7 @@ export interface Jobs {
   find(id: string): Promise<JobInfo | undefined>;
   retry(id: string): Promise<boolean>; // false: it is not a failed job
   dismiss(id: string): Promise<boolean>;
-  failedFor(agents: string[]): Promise<number>; // failed calls to these agents
+  failedFor(agents: string[]): Promise<JobInfo[]>; // failed calls to these agents
   // every job in line or running for the board or its issues, cancelled as `by` (the queue's cancel); how many
   cancelFor(board: string, issues: string[], by: string): Promise<number>;
 }

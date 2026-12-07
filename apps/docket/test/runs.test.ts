@@ -95,11 +95,13 @@ describe('starting a run', () => {
     expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[OMAR, 'ask']]);
     expect(card(w.ctx, get(w.ctx, a.id), board, OMAR)).toMatchObject({ waitsOn: 'you', ask: { kind: 'start' } });
     expect(card(w.ctx, get(w.ctx, a.id), board, SARA).waitsOn).toBe('someone');
-    expect((await needs(w.ctx, OMAR)).waiting).toBe(1);
+    expect((await needs(w.ctx, OMAR)).asks).toMatchObject([
+      { issue: 'ENG-1', title: 'A', kind: 'start', text: 'Sara readied it.', by: { kind: 'agent', agent: 'omar' } },
+    ]);
     await refused(decide(w.ctx, person(SARA), get(w.ctx, a.id), board, true, ''), 'Only omar@');
     expect(await decide(w.ctx, person(OMAR), get(w.ctx, a.id), board, true, '')).toBe('Started: it plans first.');
     expect(w.jobs.calls('startRun')).toHaveLength(1);
-    expect((await needs(w.ctx, OMAR)).waiting).toBe(0);
+    expect((await needs(w.ctx, OMAR)).asks).toEqual([]);
 
     const b = await createIssue(w.ctx, person(SARA), board, { title: 'B', assignee: OMARS, status: role('ready') });
     expect(await decide(w.ctx, person(OMAR), get(w.ctx, b.id), board, false, '')).toBe('Moved to Backlog.');
@@ -238,13 +240,13 @@ describe('a queued run says why it waits', () => {
     await say(w, issue.id, 'queued', { detail: 'attempt 1' });
     w.tick(QUEUED_STUCK_MS - 1000);
     expect(shown().waitsOn).toBe('');
-    expect((await needs(w.ctx, OMAR)).stuck).toBe(0);
+    expect((await needs(w.ctx, OMAR)).stuck).toEqual([]);
     const before = (await needs(w.ctx, OMAR)).version;
     w.tick(1000);
     expect(shown().waitsOn).toBe('stuck');
     const now = await needs(w.ctx, OMAR);
-    expect([now.stuck, now.version === before]).toEqual([1, false]); // the hub's pages refetch on its version
-    expect((await needs(w.ctx, SARA)).stuck).toBe(0); // not her agent's
+    expect([now.stuck.map((s) => [s.issue, s.agent]), now.version === before]).toEqual([[['ENG-1', 'omar']], false]); // the hub's pages refetch on its version
+    expect((await needs(w.ctx, SARA)).stuck).toEqual([]); // not her agent's
     await refused(start(w.ctx, person(SARA), get(w.ctx, issue.id), board), 'Only omar@');
     expect(await start(w.ctx, person(OMAR), get(w.ctx, issue.id), board)).toBe(
       'Tried again: its agent looks at it now.',
@@ -783,7 +785,17 @@ describe('a run that can be resumed', () => {
   test('a failed or stopped run with a chat to go back to is Resume, in its owner’s Needs you alone', async () => {
     const { w, board, issue } = await ended();
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({ stage: 'failed', resume: 'approved' });
-    expect(resumesOf(w.ctx, ['omar'])).toEqual([{ issue: 'ENG-1', board: 'ENG', stage: 'failed', kind: 'approved' }]);
+    expect(resumesOf(w.ctx, ['omar'])).toEqual([
+      {
+        issue: 'ENG-1',
+        board: 'ENG',
+        title: issue.title,
+        stage: 'failed',
+        kind: 'approved',
+        agent: 'omar',
+        at: w.clock.now,
+      },
+    ]);
     expect(resumesOf(w.ctx, ['someone-else'])).toEqual([]);
     const { w: w2, issue: issue2 } = await ended('plan');
     await say(w2, issue2.id, 'queued'); // the owner tried again

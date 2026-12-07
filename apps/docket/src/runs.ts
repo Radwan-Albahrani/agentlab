@@ -700,7 +700,15 @@ export function dismissResume(ctx: Ctx, who: PersonWho, issue: IssueRow): string
 
 // The issues of these agents whose run can be resumed, for their owner's Needs you.
 export function resumesOf(ctx: Ctx, agents: string[]) {
-  const out: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: Exclude<Resumable, ''> }[] = [];
+  const out: {
+    issue: string;
+    board: string;
+    title: string;
+    stage: 'failed' | 'stopped';
+    kind: Exclude<Resumable, ''>;
+    agent: string;
+    at: number;
+  }[] = [];
   const over = ctx.db
     .select()
     .from(runs)
@@ -712,8 +720,11 @@ export function resumesOf(ctx: Ctx, agents: string[]) {
     const issue = ctx.db.select().from(issues).where(eq(issues.id, run.issue)).get();
     if (!kind || !issue || issue.run !== run.id || issue.archived || closed(ctx, issue)) continue;
     const board = ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
-    if (board)
-      out.push({ issue: identifier(board, issue), board: board.key, stage: run.stage as 'failed' | 'stopped', kind });
+    if (board) {
+      const stage = run.stage as 'failed' | 'stopped';
+      const about = { issue: identifier(board, issue), board: board.key, title: issue.title };
+      out.push({ ...about, stage, kind, agent: run.agent, at: run.updated });
+    }
   }
   return out;
 }
