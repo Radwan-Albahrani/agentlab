@@ -28,6 +28,12 @@ export const T3Errors = defineErrorCatalog('t3', {
     why: 'T3 took the stop, but its database still shows the chat or a chat it started running',
     fix: 'Stop it again, or stop it in T3 itself.',
   },
+  NO_DEVICE: {
+    message: 'No such device',
+    status: 404,
+    why: 'T3 has no device paired by a pairing link under that id (other sessions are never revoked here)',
+    fix: 'Reload the devices list: it may be revoked already.',
+  },
 });
 
 type Entry = Exclude<keyof typeof T3Errors, '_prefix' | '_codes'>;
@@ -68,11 +74,18 @@ export class NotSettled extends Data.TaggedError('NotSettled')<Said> {
   }
 }
 
-export type T3Error = T3Unreachable | T3Refused | ChatGone | NotSettled;
+export class NoDevice extends Data.TaggedError('NoDevice')<Said> {
+  static of(why: string) {
+    return new NoDevice({ why, message: why, cause: explained('NO_DEVICE', why) });
+  }
+}
+
+export type T3Error = T3Unreachable | T3Refused | ChatGone | NotSettled | NoDevice;
 
 // A failed call's words: a socket that dropped, a server that is down or a timeout is T3 unreachable; anything else
 // is T3's refusal.
-const UNREACHABLE = /ECONNREFUSED|ECONNRESET|EPIPE|socket|closed|timed? ?out|not running|unavailable|fetch failed/i;
+const UNREACHABLE =
+  /ECONNREFUSED|ConnectionRefused|ECONNRESET|EPIPE|socket|closed|timed? ?out|not running|unavailable|fetch failed|Unable to connect/i;
 
 export function failure(label: string, error: unknown): T3Unreachable | T3Refused {
   const why = `${label}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);

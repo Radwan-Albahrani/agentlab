@@ -4,7 +4,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./auth": "./src/auth.ts",
     "./ended": "./src/ended.ts",
+    "./host": "./src/host.ts",
     "./testing": "./src/testing.ts"
   },
   "dependencies": {
@@ -13,6 +15,7 @@
     "@agentlab/t3db": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "effect": "4.1.7",
-    "evlog": "2.38.0"
+    "evlog": "2.38.0",
+    "zod": "4.6.7"
   }
 }

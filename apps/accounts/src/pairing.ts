@@ -1,13 +1,13 @@
-// T3 pairing links and paired devices; a link must name a host the pairing device can reach.
+// T3 pairing links and paired devices, through @agentlab/t3/auth; a link must name a host the pairing device can reach.
+import * as auth from '@agentlab/t3/auth';
+import { Effect } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/contracts/accounts';
 import type { Ctx } from './ctx.ts';
-import { isRecord, str } from './files.ts';
 import { published } from './public-url.ts';
-import { shQuote } from './shell.ts';
+import { t3, t3Cli } from './t3.ts';
 
 const TTL = { browser: '5m', app: '10m' } as const;
-const DEVICE_SUBJECT = 'one-time-token'; // sessions from redeemed pairing links
 export const NO_DEVICE = 'No such device.';
 
 type Paired = z.infer<typeof accounts.pair.output>;
@@ -50,71 +50,26 @@ export async function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host
     base = `https://${found.host}`;
   }
   const name = label.replace(/[^\w .@-]/g, '').slice(0, 40) || kind;
-  const r = await ctx.sh.run(
-    `t3 auth pairing create --json --ttl ${TTL[kind]} --label ${shQuote(name)} --base-url ${shQuote(base)}`,
-    30_000,
+  const ask = { ttl: TTL[kind], label: name, baseUrl: base };
+  return t3(
+    auth.pair(t3Cli(ctx), ask).pipe(
+      Effect.map((made): Paired => ({ available: true, kind, ...made })),
+      Effect.catch((e) => Effect.succeed<Paired>({ available: false, reason: e.why })),
+    ),
   );
-  let made: Record<string, unknown> = {};
-  if (r.code === 0 && r.out.includes('{')) {
-    try {
-      const parsed: unknown = JSON.parse(r.out.slice(r.out.indexOf('{')));
-      if (isRecord(parsed)) made = parsed;
-    } catch {
-      made = {};
-    }
-  }
-  const token = str(made['token']) || str(made['credential']);
-  if (!token) return { available: false, reason: `T3 could not make a pairing link: ${r.out.slice(-200)}` };
-  return {
-    available: true,
-    kind,
-    url: str(made['pairUrl']) || str(made['url']) || `${base}/pair#token=${token}`,
-    token,
-    expires: str(made['expiresAt']),
-    id: str(made['id']),
-  };
 }
 
-async function sessions(ctx: Ctx): Promise<unknown[]> {
-  const r = await ctx.sh.run('t3 auth session list --json', 20_000);
-  if (r.code !== 0) return [];
-  try {
-    const parsed: unknown = JSON.parse(r.out);
-    return Array.isArray(parsed) ? (parsed as unknown[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-// The T3 apps hold a bearer token; a browser holds T3's session cookie.
-function appOf(method: string, deviceType: string): z.infer<typeof Device>['app'] {
-  if (!method || method === 'browser-session-cookie') return '';
-  return deviceType === 'desktop' ? 'desktop' : deviceType === 'mobile' || deviceType === 'tablet' ? 'phone' : '';
-}
-
-export async function devices(ctx: Ctx): Promise<z.infer<typeof Device>[]> {
-  const out: z.infer<typeof Device>[] = [];
-  for (const s of await sessions(ctx)) {
-    if (!isRecord(s) || s['subject'] !== DEVICE_SUBJECT) continue;
-    const client = isRecord(s['client']) ? s['client'] : {};
-    out.push({
-      id: str(s['sessionId']),
-      label: str(client['label']),
-      ip: str(client['ipAddress']),
-      userAgent: str(client['userAgent']),
-      created: str(s['issuedAt']) || str(s['createdAt']),
-      lastSeen: str(s['lastConnectedAt']) || str(s['lastSeenAt']),
-      expires: str(s['expiresAt']),
-      connected: Boolean(s['connected']),
-      app: appOf(str(s['method']), str(client['deviceType'])),
-    });
-  }
-  return out.sort((a, b) => b.created.localeCompare(a.created));
+// [] when T3 can't say (its wide event has why).
+export function devices(ctx: Ctx): Promise<z.infer<typeof Device>[]> {
+  return t3(auth.devices(t3Cli(ctx)).pipe(Effect.catch(() => Effect.succeed([]))));
 }
 
 // '' or why not; only paired devices, never other T3 sessions.
-export async function revoke(ctx: Ctx, sessionId: string): Promise<string> {
-  if (!(await devices(ctx)).some((d) => d.id === sessionId)) return NO_DEVICE;
-  const r = await ctx.sh.run(`t3 auth session revoke ${shQuote(sessionId)}`, 20_000);
-  return r.code === 0 ? '' : `T3 refused: ${r.out.slice(-200)}`;
+export function revoke(ctx: Ctx, sessionId: string): Promise<string> {
+  return t3(
+    auth.revoke(t3Cli(ctx), sessionId).pipe(
+      Effect.as(''),
+      Effect.catch((e) => Effect.succeed(e._tag === 'NoDevice' ? NO_DEVICE : e.why)),
+    ),
+  );
 }
