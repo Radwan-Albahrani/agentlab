@@ -593,16 +593,18 @@ export function files(cfg: Cluster, a: AgentCfg): Doc {
   return svc;
 }
 
-// config.yaml for every agent's File Browser.
+// config.yaml for every agent's File Browser. The home is browsable but never indexed: it holds the agent's nested
+// Docker data and package caches, and re-indexing them kept the shared disk busy for every agent on the host.
 export function filesConfig(): string {
   const rules = ['node_modules', '.git', '.next', 'dist', '.turbo'].map((n) => ({ folderName: n }));
+  const homeRules = [{ folderPath: '/', viewable: true }, ...rules];
   return dump(
     {
       http: { port: 80, baseURL: FILES_BASE, trustProxyHeaders: true },
       server: {
         sources: [
           { path: '/workspace', name: 'workspace', config: { defaultEnabled: true, rules } },
-          { path: '/home-agent', name: 'home', config: { rules } },
+          { path: '/home-agent', name: 'home', config: { rules: homeRules } },
         ],
       },
       auth: { methods: { noauth: true, password: { enabled: false } } },

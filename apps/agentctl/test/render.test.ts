@@ -148,6 +148,10 @@ describe('Rendering', () => {
     for (const line of ['baseURL: /_agentlab/files', 'noauth: true', 'showHidden: true', 'folderName: node_modules']) {
       expect(conf).toContain(line);
     }
+    // the home is browsable but not indexed; the workspace still is
+    const [workspace, home] = conf.split('name: home');
+    expect(home).toContain('- folderPath: /\n            viewable: true');
+    expect(workspace).not.toContain('folderPath');
   });
 
   test('unconfined and android', () => {

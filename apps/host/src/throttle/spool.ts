@@ -4,9 +4,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ClusterJson } from '@agentlab/cluster';
 import { SafeFolder } from '@agentlab/files/safe';
-import { SPOOL_DIR, SpoolDone, SpoolJob, SpoolRun, spoolFiles } from '@agentlab/requests/spool';
+import { BrokerAlive, SPOOL_DIR, SpoolDone, SpoolJob, SpoolRun, spoolFiles } from '@agentlab/requests/spool';
 import type { ThrottleJob } from './scheduler.ts';
-import { MAX_WAIT_S } from './settings.ts';
+import { ALIVE_EVERY_S, MAX_WAIT_S } from './settings.ts';
 
 // {agent id: home}, from cluster.json as it is now (new agents join without a restart).
 export function homes(cfg: Pick<ClusterJson, 'agents'>): Map<string, string> {
@@ -21,10 +21,20 @@ export function folder(home: string): SafeFolder {
   return new SafeFolder(home, SPOOL_DIR, { create: true });
 }
 
+// Every write here is fsynced and the broker ticks twice a second for every agent, so a file is rewritten only when
+// what it says changes; broker.alive only once it is ALIVE_EVERY_S old, well inside the shim's BROKER_FRESH_S.
+function writeIfChanged(f: SafeFolder, name: string, value: unknown): void {
+  const text = JSON.stringify(value);
+  if (f.read(name) !== text) f.writeJson(name, value);
+}
+
 export function prepare(home: string): void {
   using f = folder(home);
-  f.writeJson(spoolFiles.settings, { max_wait_s: MAX_WAIT_S });
-  f.writeJson(spoolFiles.alive, { at: Date.now() / 1000 });
+  writeIfChanged(f, spoolFiles.settings, { max_wait_s: MAX_WAIT_S });
+  const now = Date.now() / 1000;
+  const alive = BrokerAlive.safeParse(f.readJson(spoolFiles.alive));
+  if (!alive.success || now - alive.data.at >= ALIVE_EVERY_S || alive.data.at > now)
+    f.writeJson(spoolFiles.alive, { at: now });
 }
 
 // The agent's jobs; one counts as running once admitted, or started on its own after the max wait.
@@ -84,7 +94,7 @@ export function forget(home: string, job: ThrottleJob): void {
 export function publishStatus(home: string, agentJobs: readonly ThrottleJob[]): void {
   const ordered = [...agentJobs].sort((a, b) => a.created - b.created);
   using f = folder(home);
-  f.writeJson(spoolFiles.status, {
+  writeIfChanged(f, spoolFiles.status, {
     running: ordered.filter((j) => j.admitted).map((j) => j.label),
     waiting: ordered.filter((j) => !j.admitted).map((j) => j.label),
   });
