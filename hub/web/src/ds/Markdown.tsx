@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { colors, font, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
+import { colors, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { createContext, Fragment, useContext, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
@@ -72,6 +72,11 @@ const styles = stylex.create({
     backgroundColor: colors.idleSoft,
     objectFit: 'contain',
   },
+  // a comment's size: smaller text, tight paragraphs and lists, headings that barely rise over the words
+  compactRoot: { gap: space.sm, fontSize: { default: 15, [media.desktop]: 14 }, lineHeight: 1.4 },
+  listTight: { paddingInlineStart: space.xxl, gap: 2 },
+  headingTight: { fontSize: '1.07em', fontWeight: 650, marginBlockStart: space.xs },
+  preTight: { padding: space.md, fontSize: 12.5, lineHeight: 1.4 },
   // Slack's text keeps its line breaks and spaces as typed
   slack: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.45 },
   quoteLine: { display: 'block' },
@@ -82,6 +87,24 @@ const styles = stylex.create({
 // the text as shown and what ticks a box in it; null: the boxes only show
 const TaskToggle = createContext<{ source: string; toggle: (n: number) => unknown } | null>(null);
 const TaskIndex = createContext(-1);
+// true inside a comment's compact text
+const Compact = createContext(false);
+
+function Heading({ children }: { children?: ReactNode }) {
+  const tight = useContext(Compact);
+  return <p {...stylex.props(styles.heading, tight && styles.headingTight)}>{children}</p>;
+}
+
+function Pre({ children }: { children?: ReactNode }) {
+  const tight = useContext(Compact);
+  return <pre {...stylex.props(styles.pre, tight && styles.preTight)}>{children}</pre>;
+}
+
+function List({ ordered, className, children }: { ordered?: boolean; className?: string; children?: ReactNode }) {
+  const tight = useContext(Compact);
+  const props = stylex.props(styles.list, tight && styles.listTight, className?.includes('contains-task-list') && styles.tasks);
+  return ordered ? <ol {...props}>{children}</ol> : <ul {...props}>{children}</ul>;
+}
 
 function TaskItem({ offset, children }: { offset: number; children: ReactNode }) {
   const tasks = useContext(TaskToggle);
@@ -119,11 +142,9 @@ const components: Components = {
   strong: ({ children }) => <strong {...stylex.props(styles.strong)}>{children}</strong>,
   code: ({ children, className }) =>
     className ? <code>{children}</code> : <code {...stylex.props(styles.code)}>{children}</code>,
-  pre: ({ children }) => <pre {...stylex.props(styles.pre)}>{children}</pre>,
+  pre: ({ children }) => <Pre>{children}</Pre>,
   blockquote: ({ children }) => <blockquote {...stylex.props(styles.quote)}>{children}</blockquote>,
-  ul: ({ children, className }) => (
-    <ul {...stylex.props(styles.list, className?.includes('contains-task-list') && styles.tasks)}>{children}</ul>
-  ),
+  ul: ({ children, className }) => <List className={className}>{children}</List>,
   li: ({ children, className, node }) =>
     className?.includes('task-list-item') ? (
       <TaskItem offset={node?.position?.start.offset ?? 0}>{children}</TaskItem>
@@ -131,10 +152,11 @@ const components: Components = {
       <li>{children}</li>
     ),
   input: ({ checked, type: kind }) => (kind === 'checkbox' ? <TaskBox checked={!!checked} /> : null),
-  ol: ({ children }) => <ol {...stylex.props(styles.list)}>{children}</ol>,
-  h1: ({ children }) => <p {...stylex.props(styles.heading)}>{children}</p>,
-  h2: ({ children }) => <p {...stylex.props(styles.heading)}>{children}</p>,
-  h3: ({ children }) => <p {...stylex.props(styles.heading)}>{children}</p>,
+  ol: ({ children }) => <List ordered>{children}</List>,
+  h1: ({ children }) => <Heading>{children}</Heading>,
+  h2: ({ children }) => <Heading>{children}</Heading>,
+  h3: ({ children }) => <Heading>{children}</Heading>,
+  h4: ({ children }) => <Heading>{children}</Heading>,
   table: ({ children }) => (
     <div {...stylex.props(styles.tableWrap)}>
       <table {...stylex.props(styles.table)}>{children}</table>
@@ -167,10 +189,13 @@ export function Markdown({
   inline,
   onToggleTask,
   board,
+  compact,
 }: {
   text: string;
   slack?: boolean;
   inline?: boolean;
+  /** A comment's size: smaller text, tighter spacing. */
+  compact?: boolean;
   onToggleTask?: (n: number) => unknown;
   board?: string;
 }) {
@@ -186,7 +211,12 @@ export function Markdown({
       </ReactMarkdown>
     </TaskToggle.Provider>
   );
-  return inline ? <span>{body}</span> : <div {...stylex.props(styles.root)}>{body}</div>;
+  if (inline) return <span>{body}</span>;
+  return (
+    <Compact.Provider value={!!compact}>
+      <div {...stylex.props(styles.root, compact && styles.compactRoot)}>{body}</div>
+    </Compact.Provider>
+  );
 }
 
 // Slack's markup (mrkdwn), as Slack draws it: *bold*, _italic_, ~strike~, `code`, ```blocks```, > quotes and
