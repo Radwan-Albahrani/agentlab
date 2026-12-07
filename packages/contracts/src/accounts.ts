@@ -209,6 +209,13 @@ export const Companions = z.object({
   own: z.array(Tool), // the Docket tools of the agent's own chats
 });
 
+// What the hub's GET /api/agents/:agent/companions answers: the agent's reply with each companion's bot's chat apps
+// added (the hub knows them from the cluster; [] when it has no bot).
+export const AgentCompanions = Companions.extend({
+  companions: z.array(Companion.extend({ apps: z.array(z.string()) })),
+});
+export type AgentCompanions = z.infer<typeof AgentCompanions>;
+
 const Message = z.object({ message: z.string() }); // '' when it simply worked
 
 const WatchMark = z.object({ runs: z.string(), requests: z.string() });

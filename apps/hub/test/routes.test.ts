@@ -51,6 +51,14 @@ describe('routes', () => {
     expect(String(page['browserUrl'])).toStartWith('https://agents.example.com/_agentlab/view/admin');
   });
 
+  test("an agent's companions each carry their bot's chat apps, and none without a bot", async () => {
+    const r = (await get(t, '/api/agents/admin/companions', ADMIN)).json as { companions: Json[] };
+    expect(r.companions.map((c) => [c['handle'], c['apps']])).toEqual([
+      ['scout', ['slack']],
+      ['reviewer', []],
+    ]);
+  });
+
   test("an agent's scheduled nudges, and nudge now", async () => {
     const listed = ((await get(t, '/api/agents/admin/nudges', ADMIN)).json as { nudges: Json[] }).nudges;
     const nudges = new Map(listed.map((n) => [n['run'], n]));

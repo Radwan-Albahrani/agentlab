@@ -61,6 +61,7 @@ export { UsageBars, type UsageWindow } from './UsageBars';
 export { AgentHues, AgentMark, AppTile, BrandTile, GlyphTile, PersonMark } from './marks';
 export { SaveBar } from './SaveBar';
 export { Screen, StatusPart, type BarConfig } from './Screen';
+export { ScreenBoundary } from './ScreenBoundary';
 export { check, choose, link, page, press } from './targets';
 export { AskProvider, useAsk, type Question } from './ask';
 export { Console, CopyBlock, OutputSheet } from './Console';

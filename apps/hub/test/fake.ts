@@ -518,9 +518,25 @@ export class Upstream {
       if (input.action === 'nope') throw refuse(400, 'Unknown action.');
       return Promise.resolve({ message: '' });
     });
-    serve(app, accounts.companions, () =>
-      Promise.resolve({ companions: [], connectors: [{ name: 'Linear', what: 'Issues' }], own: [] }),
-    );
+    serve(app, accounts.companions, () => {
+      const kept = {
+        role: '',
+        prompt: '',
+        model: 'default' as const,
+        tools: [],
+        connectors: [],
+        color: '#0a84ff',
+        created: 1,
+      };
+      return Promise.resolve({
+        companions: [
+          { ...kept, id: 'c1', name: 'Scout', handle: 'scout', container: 'scout' },
+          { ...kept, id: 'c2', name: 'Reviewer', handle: 'reviewer', container: '' },
+        ],
+        connectors: [{ name: 'Linear', what: 'Issues' }],
+        own: [],
+      });
+    });
     serve(app, accounts.saveCompanion, (input) => {
       did('/api/companions/save', input);
       return Promise.resolve({

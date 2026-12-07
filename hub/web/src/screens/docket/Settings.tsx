@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { useDocketAct, useDocketArchived, useDocketBoard, type DocketAct } from '../../api/docket';
 import type { DocketBoard, DocketBoardRole, DocketLabel, DocketPipeline, DocketProject } from '../../api/types';
 import { BOARD_KEY, resyncLine, ROLE_HELP, ROLE_LABEL } from '../../lib/docket';
@@ -48,6 +48,7 @@ import {
   RowMenu,
   SaveBar,
   Screen,
+  ScreenBoundary,
   SegmentedControl,
   SegmentedControlItem,
   SettingRow,
@@ -93,6 +94,16 @@ const isPage = (p: string | undefined): p is Page => !!p && p in TITLE;
 
 /** /docket/ENG/settings, /docket/ENG/settings/statuses, /docket/ENG/settings/companions/<agent>/<id or new>. */
 export default function BoardSettings() {
+  const { key = '' } = useParams();
+  const { pathname } = useLocation();
+  return (
+    <ScreenBoundary key={pathname} title="Settings" back={{ label: key.toUpperCase(), to: `/docket/${key.toUpperCase()}` }}>
+      <BoardSettingsPage />
+    </ScreenBoundary>
+  );
+}
+
+function BoardSettingsPage() {
   const { key = '', page: at, '*': rest = '' } = useParams();
   const boardKey = key.toUpperCase();
   const query = useDocketBoard(boardKey);
