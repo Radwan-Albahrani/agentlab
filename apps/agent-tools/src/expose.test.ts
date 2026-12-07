@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXPOSE_DIR } from '@agentlab/requests/expose';
+import { REQUESTS_DIR } from '@agentlab/requests';
 import { run, type Deps } from './expose.ts';
 
 let home: string;
@@ -17,7 +17,7 @@ function deps(): Deps {
     waitS: 1,
     sleep: async () => {
       await Promise.resolve();
-      const dir = join(home, EXPOSE_DIR);
+      const dir = join(home, REQUESTS_DIR);
       for (const f of readdirSync(dir)) {
         const request = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Record<string, unknown>;
         if (!reply) continue;
@@ -25,7 +25,8 @@ function deps(): Deps {
         const answer = {
           id: request['id'],
           action: request['action'],
-          name: request['name'],
+          companion: request['name'],
+          channel: '',
           at: 1,
           ...reply(request),
         };
@@ -45,16 +46,34 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test('expose writes a request for the port and prints the URL the host answers with', async () => {
+const URL = 'https://t3-me.example.com/api/hooks/';
+
+test('expose writes a request on the intake; it waits for the owner and says where to approve it', async () => {
   let seen: Record<string, unknown> = {};
+  const waiting = "waiting for sara@example.com's approval in the hub: https://hub.example.com/agents/me#public";
   reply = (r) => {
     seen = r;
-    return { ok: true, message: 'port 3773 is public', url: 'https://t3-me.example.com/api/hooks/' };
+    return { ok: true, message: waiting, data: { name: 't3', url: URL, status: 'pending', live: false } };
   };
   expect(await run(deps(), ['expose', '3773', 't3'])).toBe(0);
   expect(seen).toMatchObject({ action: 'expose', name: 't3', port: 3773 });
   expect(seen['agent']).toBeUndefined(); // the host knows the agent by the disk the file is on
-  expect(said[0]).toBe('https://t3-me.example.com/api/hooks/');
+  expect(said).toEqual([waiting]); // no URL printed as if it were public
+});
+
+test('an approved route prints its URL when live, and why when it is not live yet', async () => {
+  reply = () => ({
+    ok: true,
+    message: `port 3773 is public at ${URL}`,
+    data: { name: 't3', url: URL, status: 'approved', live: true },
+  });
+  expect(await run(deps(), ['expose', '3773', 't3'])).toBe(0);
+  expect(said).toEqual([URL, `port 3773 is public at ${URL}`]);
+  said = [];
+  const notYet = 'saved, not live yet: the public tunnel is not set up yet (agentctl apply)';
+  reply = () => ({ ok: true, message: notYet, data: { name: 't3', url: URL, status: 'approved', live: false } });
+  expect(await run(deps(), ['expose', '3773', 't3'])).toBe(0);
+  expect(said).toEqual([notYet]);
 });
 
 test('the name defaults to the port; --path is passed along; a refusal exits 1 with why', async () => {
@@ -84,12 +103,20 @@ test('exposed lists the routes the host keeps in ~/.agentlab/exposed.json', asyn
     join(home, '.agentlab', 'exposed.json'),
     JSON.stringify({
       enabled: true,
-      routes: [{ name: 't3', port: 3773, url: 'https://t3-me.example.com/api/hooks/' }],
+      routes: [
+        { name: 't3', port: 3773, url: URL, status: 'approved', live: true, why: '' },
+        { name: 'app', port: 8080, url: 'https://app-me.example.com', status: 'pending', live: false, why: '' },
+        { name: 'api', port: 3000, url: 'https://api-me.example.com', status: 'approved', live: false, why: 'no DNS' },
+      ],
     }),
   );
   said = [];
   expect(await run(deps(), ['exposed'])).toBe(0);
-  expect(said).toEqual(['t3\tport 3773\thttps://t3-me.example.com/api/hooks/']);
+  expect(said).toEqual([
+    `t3\tport 3773\t${URL}\tlive`,
+    'app\tport 8080\thttps://app-me.example.com\twaiting for approval',
+    'api\tport 3000\thttps://api-me.example.com\tnot live yet: no DNS',
+  ]);
 });
 
 test('bad usage prints the usage and exits 2', async () => {

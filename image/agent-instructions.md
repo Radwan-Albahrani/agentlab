@@ -48,8 +48,9 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 <!-- /companions -->
 
 ### Public URLs (when the cluster has them on)
-- `agentlab expose <port> [name] [--path /prefix]` publishes a port of this agent on the internet and prints its URL
-  (e.g. for a webhook); `agentlab unexpose <name>` takes it off; `agentlab exposed` lists them.
+- `agentlab expose <port> [name] [--path /prefix]` asks to publish a port of this agent on the internet (e.g. for a
+  webhook). Your owner approves it on the hub first; the command says so and where. `agentlab unexpose <name>` takes
+  it off; `agentlab exposed` lists them and whether each is live.
 - Anyone can open an exposed URL, with no sign-in: expose only what is meant to be public, and ask your owner first.
 - The service must listen on `0.0.0.0`. T3's port (3773) is public only under `/api/hooks/`.
 

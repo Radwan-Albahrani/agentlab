@@ -155,17 +155,29 @@ Certificate). Shared logic (pattern, checks, Traefik routes) is `@agentlab/clust
   name (comment `agentlab-<cluster>-public`; stale ones removed; a record of someone else's stops it). Its token goes
   to `<data>/secrets/cloudflare-public-tunnel.token` and a copy for the `cloudflared-public` container (core stack,
   edge network). A refusal is a warning, never a stopped apply. Adding a route makes no Cloudflare call.
-- **Requests.** Like companions' (above): `~/.agentlab/expose/<id>.json` on the agent's own disk
-  (`@agentlab/requests/expose`), taken within a second by the watcher (`apps/host/src/watch/expose.ts`) through
-  `SafeFolder`. The agent is the one whose disk the file is on; a request names no agent, so an agent adds and removes
-  only its own routes. Checked there: the name (1-24, DNS-safe), port 1-65535 and never the agent's own services
+- **Requests.** Companions' intake (above): `expose` and `unexpose` are requests in `~/.agentlab/requests/<id>.json`
+  (`@agentlab/requests`), each a `request` job on `host-requests` done by `apps/host/src/watch/expose.ts`. The agent is
+  the one whose disk the file is on; a request names no agent, so an agent adds and removes only its own routes.
+  Checked there: the name (1-24, DNS-safe), port 1-65535 and never the agent's own services
   (Accounts 8790, browser 6080/5900, terminal 7681, account pool 3456, code mode 8792, Chrome 9222), T3's port 3773
   only under `/api/hooks/`, an optional path prefix, a hostname no other agent holds and none of the cluster's own, at
-  most 20 per agent. Answer: `~/.agentlab/results/<id>.json` with the URL.
-- **Live without an apply.** Routes live in `<data>/state/public-routes.json` (survive restarts); the watcher writes
-  `<data>/rendered/edge/public.yml` (the edge's file provider picks it up at once), `<data>/rendered/public-routes.json`
-  (the hub's agent page lists them) and each agent's `~/.agentlab/exposed.json` (`agentlab exposed`). `apply` renders
-  the same two files from the state, byte for byte.
+  most 20 per agent. Answer: `~/.agentlab/results/<id>.json` with the URL and where the route stands.
+- **The owner approves.** An expose is saved `pending` and never served: anything in the agent (a prompt-injected chat
+  too) can ask. Its owner (or an admin) approves or declines it on the hub: the agent's page, and a counted row in the
+  owner's Needs you. Approve signs the route as the page showed it (agent, name, port, path, the request's time, who)
+  with the hub's approval key (`@agentlab/contracts/approval`, `@agentlab/cluster` `exposeButton`); the host checks it
+  with `<data>/approvers/<agent>/hub.pub`, refuses one that is stale (10 min), used before
+  (`<data>/state/public-approvals.json`) or for anything else, and only then marks the route `approved`. No agent can
+  read the hub's key, so none can approve its own route. The same name on another port or path is a new request.
+  Owners' channels services are not taken for this yet: the hub only. Remove (hub, or `agentctl public rm`) and
+  `unexpose` need no approval.
+- **Live only when ready.** An approved route answers "saved, not live yet: why" until `agentctl apply` wrote
+  `<data>/state/public-ready.json` for this hostname pattern (tunnel, DNS and token in place).
+- **Live without an apply.** Routes live in `<data>/state/public-routes.json` (survive restarts; a removed agent's
+  are dropped for good, so a new agent with its id inherits none); each change and the watcher's 30 s check write
+  `<data>/rendered/edge/public.yml` (approved routes only; the edge's file provider picks it up at once),
+  `<data>/rendered/public-routes.json` (the hub's agent page) and each agent's `~/.agentlab/exposed.json`
+  (`agentlab exposed`). With `[public]` off the watcher writes none of these and removes them.
 - **Nothing else is public.** The edge listens on `:8091` (entrypoint `public`, container only) only with `[public]`;
   only these routers use it, every other router names its entrypoints, so T3, the terminal, files, accounts, the
   browser and the hub stay behind the gate. Public routers send straight to `agent-<id>:<port>` with the gate's

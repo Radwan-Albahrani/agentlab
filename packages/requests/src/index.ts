@@ -67,7 +67,31 @@ export const ChannelRequest = z.discriminatedUnion('action', [
 ]);
 export type ChannelRequest = z.infer<typeof ChannelRequest>;
 
-export const Request = z.discriminatedUnion('action', [CompanionRequest, ChannelRequest]);
+// What an agent asks about its own public URLs ([public], `agentlab expose`): the route is always the asking agent's
+// (the disk the file is on); `name` and the rest are checked in full by the host (@agentlab/cluster's checkExpose). An
+// expose waits for its owner's approval on the hub; an unexpose needs none.
+const publicBase = z.object({
+  id: z.string().regex(REQUEST_ID),
+  name: z.string().min(1).max(64),
+  at: z.number(),
+});
+
+export const PublicRequest = z.discriminatedUnion('action', [
+  publicBase.extend({ action: z.literal('expose'), port: z.number().int(), path: z.string().max(100).optional() }),
+  publicBase.extend({ action: z.literal('unexpose') }),
+]);
+export type PublicRequest = z.infer<typeof PublicRequest>;
+
+// The `data` of an answer to a public request: the route's URL and where it stands.
+export const PublicAnswer = z.object({
+  name: z.string(),
+  url: z.string().optional(),
+  status: z.enum(['pending', 'approved', 'removed']),
+  live: z.boolean(), // served now: approved, and the public side is ready
+});
+export type PublicAnswer = z.infer<typeof PublicAnswer>;
+
+export const Request = z.discriminatedUnion('action', [CompanionRequest, ChannelRequest, PublicRequest]);
 export type Request = z.infer<typeof Request>;
 export type Action = Request['action'];
 
@@ -75,8 +99,14 @@ export function isChannelRequest(r: Request): r is ChannelRequest {
   return 'channel' in r;
 }
 
-// What a request is about, as results and the hub's feed name it: its companion, or its channel.
+export function isPublicRequest(r: Request): r is PublicRequest {
+  return r.action === 'expose' || r.action === 'unexpose';
+}
+
+// What a request is about, as results and the hub's feed name it: its companion, its channel, or its public route
+// (as `companion`: results keep one subject field for both).
 export function subjectOf(r: Request): { companion: string; channel: string } {
+  if (isPublicRequest(r)) return { companion: r.name, channel: '' };
   return isChannelRequest(r) ? { companion: '', channel: r.channel } : { companion: r.companion, channel: '' };
 }
 

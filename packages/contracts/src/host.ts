@@ -251,6 +251,23 @@ export type CleanupRun = z.infer<typeof CleanupRun>;
 export const CleanupLog = z.object({ runs: z.array(CleanupRun), preview: CleanupRun.nullable() });
 export type CleanupLog = z.infer<typeof CleanupLog>;
 
+// An agent's public route as the host shows it: pending until its owner approves it; live once approved and the public
+// side is ready, else why not.
+export const PublicRouteView = z.object({
+  agent: z.string(),
+  name: z.string(),
+  port: z.number(),
+  path: z.string(),
+  url: z.string(),
+  at: z.number(),
+  status: z.enum(['pending', 'approved']),
+  approvedAt: z.number().optional(),
+  approvedBy: z.string().optional(),
+  live: z.boolean().default(false), // agentctl's render writes the view without these; the watcher adds them
+  why: z.string().default(''),
+});
+export type PublicRouteView = z.infer<typeof PublicRouteView>;
+
 export const host = {
   // the watcher's last look; a hub that can't call this shows "the host watcher is not running"
   health: call({
@@ -338,4 +355,25 @@ export const host = {
   cleanup: call({ method: 'GET', path: '/api/host/cleanup', input: z.object({}), output: CleanupLog }),
   // what a cleanup would do now, as a job of its own that changes nothing
   cleanupPreview: call({ method: 'POST', path: '/api/host/cleanup/preview', input: z.object({}), output: JobRef }),
+  // agents' public routes ([public]), each with where it stands
+  publicRoutes: call({
+    method: 'GET',
+    path: '/api/host/public',
+    input: z.object({}),
+    output: z.object({ routes: z.array(PublicRouteView) }),
+  }),
+  // the owner's Approve of a pending route: the hub's signed approval of it (@agentlab/cluster exposeButton)
+  publicApprove: call({
+    method: 'POST',
+    path: '/api/host/public/approve',
+    input: z.object({ approval: z.string().min(1).max(4000) }),
+    output: z.object({ ok: z.boolean(), message: z.string() }),
+  }),
+  // a route taken off by its owner or an admin (the hub's Remove or Decline, agentctl public rm)
+  publicRemove: call({
+    method: 'POST',
+    path: '/api/host/public/remove',
+    input: z.object({ agent: z.string().regex(ID), name: z.string().min(1).max(64), by: z.string().max(200) }),
+    output: z.object({ ok: z.boolean(), message: z.string() }),
+  }),
 } as const;
