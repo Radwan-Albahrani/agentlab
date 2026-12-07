@@ -10,7 +10,8 @@ import { newRequestId, PublicAnswer, RESULTS_DIR, Result, writeRequest, type Pub
 
 export const USAGE = `agentlab: this agent's public URLs (when the cluster has them on).
   agentlab expose <port> [name] [--path /prefix]
-                          publish a port of this agent on https://<name>…, printed when it is live. The service must
+                          ask to publish a port of this agent on https://<name>…: it waits for your owner's
+                          approval in the hub, then the URL is printed by agentlab exposed. The service must
                           listen on 0.0.0.0 (not 127.0.0.1). name defaults to the port; T3's port (3773) is public
                           only under /api/hooks/ (its webhooks). --path limits the route to one path prefix
                           (whole segments: /hook serves /hook and /hook/x, not /hook-admin).
