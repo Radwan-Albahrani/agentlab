@@ -1,4 +1,5 @@
 import { seenBuild } from '../lib/newVersion';
+import type { T3Agent } from '../lib/t3';
 import type * as T from './types';
 
 export class ApiError extends Error {
@@ -107,6 +108,7 @@ export const api = {
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
   devices: (name: string) => get<{ devices: T.Device[] }>(`/api/agents/${name}/devices`),
+  t3Apps: () => get<{ agents: T3Agent[] }>('/api/t3-apps'),
   nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
   failedChats: (name: string) => get<{ chats: T.FailedChat[] }>(`/api/agents/${name}/failed`),
   watches: (name: string) => get<T.WatchesPage>(`/api/agents/${name}/watches`),

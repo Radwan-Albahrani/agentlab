@@ -4,6 +4,7 @@ import { buildGate, LOCAL, noneAllowed, type Gate } from './app.ts';
 import { GateConfig } from './cluster.ts';
 import { Provider, SignIn } from './oidc.ts';
 import { askDone, Onboarding } from './onboarding.ts';
+import { askPair } from './t3.ts';
 import { AccessKeys } from './tokens.ts';
 
 export const DEFAULT_CONFIG = '/etc/agentlab/cluster.json';
@@ -31,7 +32,8 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     log.warn('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran');
   }
   const onboarding = new Onboarding(log, askDone(env['GATE_ACCOUNTS_KEYS'] ?? ''));
-  return { config, keys: new AccessKeys(log), onboarding, signin, log };
+  const t3 = { mint: askPair(env['GATE_ACCOUNTS_KEYS'] ?? ''), io: {} };
+  return { config, keys: new AccessKeys(log), onboarding, t3, signin, log };
 }
 
 export async function main(): Promise<number> {

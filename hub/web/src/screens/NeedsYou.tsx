@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useLater } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
+import { isT3Link } from '../lib/t3';
 import type { NeedItem } from '../api/types';
 import { Decide } from './decide';
 import { ago, plural, timeOfDay } from '../lib/format';
@@ -45,8 +47,9 @@ import { useLive } from './live';
 
 const toneIcon = (n: NeedItem) => (n.tone === 'bad' ? 'bad' : n.tone === 'warn' ? 'warn' : 'info');
 
-/** Where a row without a decision opens: its page here, else a link out. */
-const opens = (to: string) => {
+/** Where a row without a decision opens: a T3 chat in the app or on the web signed in, its page here, else a link out. */
+const opens = (to: string, openT3: (href: string) => () => void) => {
+  if (isT3Link(to)) return press(openT3(to));
   const here = inHub(to);
   return here ? page(here) : link(to);
 };
@@ -148,6 +151,7 @@ function LaterRow({ row, until }: { row: InboxRow; until: number }) {
  * hover) and a screen reader. */
 function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number; selected?: boolean; onSelect?: () => void }) {
   const putOff = usePutOff();
+  const openT3 = useOpenT3();
   const { need, d } = row;
   const [hour, , morning] = laterChoices(now);
   return (
@@ -164,7 +168,7 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
       wrap
       chevron={!d}
       aria-current={selected ? 'true' : undefined}
-      render={d && onSelect ? press(onSelect) : need.to ? opens(need.to) : undefined}
+      render={d && onSelect ? press(onSelect) : need.to ? opens(need.to, openT3) : undefined}
       swipe={
         hour && morning
           ? {
@@ -196,6 +200,7 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
 export default function NeedsYou() {
   const overview = useOverview();
   const nav = useNav().data;
+  const openT3 = useOpenT3();
   const { decisions } = useShell();
   const { live } = useLive();
   const wide = useWide();
@@ -370,7 +375,7 @@ export default function NeedsYou() {
               detail={n.detail ? <Wraps>{n.detail}</Wraps> : undefined}
               wrap // title and detail in full, even at 320: what to do is often at the end
               chevron={!!n.to}
-              render={n.to ? opens(n.to) : undefined}
+              render={n.to ? opens(n.to, openT3) : undefined}
             />
           ))}
         </Group>

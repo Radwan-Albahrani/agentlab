@@ -325,6 +325,20 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
      why.
    - `tailscale`: the tailnet URL itself (identity comes with the connection).
      Paired devices are listed and revocable (`t3 auth session`).
+5. **Every "Open T3" lands signed in.** A chat button on the hub first tries the T3 app (`t3code://threads/<env>/<id>`)
+   when an app of this device's kind (phone or desktop: T3 apps hold bearer sessions, `GET /api/t3-apps`) is paired
+   with that agent and this browser hasn't seen it fail; if the page is still visible and focused 1.6 s later, it goes
+   to the web instead and remembers that for a week. The web way is `GET /api/agents/<id>/t3?to=<path>`, a redirect.
+   T3 keeps a browser's session in an HttpOnly cookie on its own host and answers `/api/auth/session` for it, so only
+   whoever serves a page on that host can tell whether this browser is signed in and set a new cookie: the hub when T3
+   is published on a port of the hub's own host (cookies ignore ports), else the gate at `/_agentlab/t3/<id>?next=`
+   on the cluster domain (the view switch plus the sign-in). Either one passes the browser's `t3_session_*` cookies
+   to T3; when T3 doesn't take them, it mints a one-time browser credential through the agent's Accounts app (`t3 auth
+pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`, as the browser's user agent and
+   address) and hands the browser T3's Set-Cookie with the redirect, so the credential never reaches the browser, a
+   URL or a log. Only the agent's owner is paired; an admin opening someone else's agent and the host agent (whose T3
+   takes no container's calls) are sent there plainly, and so is anyone when T3 doesn't answer. The hub route refuses a
+   `Sec-Fetch-Site: cross-site` request.
 
 ## Companions the agent can change
 

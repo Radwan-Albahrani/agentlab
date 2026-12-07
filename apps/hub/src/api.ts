@@ -10,6 +10,7 @@ import { cancelledRuns } from './notify/t3.ts';
 import { mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
+import { t3Apps } from './t3open.ts';
 import { accountsPage, activity, agent, agents, nav, now, overview, search } from './screens/home.ts';
 import {
   companionCases,
@@ -120,6 +121,7 @@ export const GET: readonly Route[] = [
     devices: v.hub.webpush.subscriptions(v.ctx.viewer.email).length,
   })),
   route('GET', '/api/search', null, (v, _m, q) => search(v, str(q['q']))),
+  route('GET', '/api/t3-apps', null, (v) => t3Apps(v)),
   route('GET', '/api/agents', 'page.agents', (v) => agents(v)),
   route('GET', `/api/agents/${AGENT}`, 'profile.{0}', (v, m) => agent(v, m[0] ?? '')),
   route('GET', `/api/agents/${AGENT}/accounts`, OWN(), async (v, m) =>

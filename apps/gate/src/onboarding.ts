@@ -10,17 +10,14 @@ export const TIMEOUT_MS = 2_000;
 
 export type AskDone = (agentId: string, upstream: string) => Promise<boolean>;
 
-// Asks with the agent's Accounts key from `keys` (agentctl's <data>/secrets/accounts: <id>.key).
+// How to call an agent's Accounts app, with its key from `keys` (agentctl's <data>/secrets/accounts: <id>.key).
+export function accountsAt(keys: string, agentId: string, upstream: string) {
+  const key = /^[\w-]+$/.test(agentId) ? readFileSync(join(keys, `${agentId}.key`), 'utf8').trim() : '';
+  return { base: `${upstream.replace(/\/+$/, '')}:${PORT}`, timeoutMs: TIMEOUT_MS, headers: { [KEY_HEADER]: key } };
+}
+
 export function askDone(keys: string): AskDone {
-  return async (agentId, upstream) => {
-    const key = /^[\w-]+$/.test(agentId) ? readFileSync(join(keys, `${agentId}.key`), 'utf8').trim() : '';
-    const answer = await invoke(
-      accounts.onboarding,
-      {},
-      { base: `${upstream.replace(/\/+$/, '')}:${PORT}`, timeoutMs: TIMEOUT_MS, headers: { [KEY_HEADER]: key } },
-    );
-    return answer.done;
-  };
+  return async (agentId, upstream) => (await invoke(accounts.onboarding, {}, accountsAt(keys, agentId, upstream))).done;
 }
 
 export class Onboarding {
