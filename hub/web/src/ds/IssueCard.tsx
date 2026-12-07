@@ -342,7 +342,7 @@ export function Waits({ card }: { card: Pick<DocketCard, 'waitsOn' | 'stage'> })
 export function RunLine({ card }: { card: DocketCard }) {
   // a queued run that waits on something says what, in place of how long it has been queued
   const waits = (now: number) => (card.stage === 'queued' && card.waitsOn !== 'stuck' ? waitLine(card, now) : '');
-  const since = (now: number) => (isRunning(card) ? ago(sec(card.updated), now) : '');
+  const since = (now: number) => (isRunning(card) ? ago(sec(card.ran ?? card.updated), now) : '');
   const now = useNowFor((n) => waits(n) || since(n));
   if (!card.stage) return null;
   const tone = stageTone(card);
