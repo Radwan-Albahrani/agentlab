@@ -24,7 +24,7 @@ test('system: the host agent on top, up or down, and outside the agents’ count
   const main = page.getByRole('main');
   const host = main.getByRole('region', { name: 'Host agent' });
   await expect(host).toContainText('Offline');
-  await expect(host.getByRole('link', { name: 'Chat' })).toHaveCount(0); // nothing to chat with while it's down
+  await expect(host.getByRole('button', { name: 'Chat' })).toHaveCount(0); // nothing to chat with while it's down
   await expect(main.getByText('Host agent offline')).toBeVisible();
   await expect(main.getByRole('link', { name: /^Agents online 3 of 3/ })).toBeVisible();
   if (shots) await page.screenshot({ path: shotName(info, '/system_host'), fullPage: true });

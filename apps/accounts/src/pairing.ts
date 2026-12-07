@@ -86,6 +86,12 @@ async function sessions(ctx: Ctx): Promise<unknown[]> {
   }
 }
 
+// The T3 apps hold a bearer token; a browser holds T3's session cookie.
+function appOf(method: string, deviceType: string): z.infer<typeof Device>['app'] {
+  if (!method || method === 'browser-session-cookie') return '';
+  return deviceType === 'desktop' ? 'desktop' : deviceType === 'mobile' || deviceType === 'tablet' ? 'phone' : '';
+}
+
 export async function devices(ctx: Ctx): Promise<z.infer<typeof Device>[]> {
   const out: z.infer<typeof Device>[] = [];
   for (const s of await sessions(ctx)) {
@@ -100,6 +106,7 @@ export async function devices(ctx: Ctx): Promise<z.infer<typeof Device>[]> {
       lastSeen: str(s['lastConnectedAt']) || str(s['lastSeenAt']),
       expires: str(s['expiresAt']),
       connected: Boolean(s['connected']),
+      app: appOf(str(s['method']), str(client['deviceType'])),
     });
   }
   return out.sort((a, b) => b.created.localeCompare(a.created));

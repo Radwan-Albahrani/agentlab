@@ -4,7 +4,6 @@ import { colors, duration, font, media, radius, space, type } from 'liquid-glass
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { AgentMark } from './marks';
-import { link } from './targets';
 
 // The host agent above the people's agents: root on the machine, so it is a card of its own, never one of their rows.
 
@@ -58,13 +57,14 @@ export function HostCard({
   detail,
   status,
   to,
-  chat,
+  onChat,
 }: {
   title: string;
   detail: string;
   status?: ReactNode;
   to: string;
-  chat?: string;
+  /** Opens its chat; no Chat button without it. */
+  onChat?: () => void;
 }) {
   return (
     <section aria-label={title} {...stylex.props(styles.card)}>
@@ -77,9 +77,9 @@ export function HostCard({
         </span>
         <Icon name="forward" {...stylex.props(styles.chevron)} />
       </Link>
-      {chat && (
+      {onChat && (
         <span {...stylex.props(styles.action)}>
-          <Button variant="filled" render={link(chat)}>
+          <Button variant="filled" onClick={onChat}>
             <Icon name="chat" />
             Chat
           </Button>

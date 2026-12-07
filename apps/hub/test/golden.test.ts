@@ -27,6 +27,10 @@ export const EXPECTED: [RegExp, string][] = [
   [/^\.sara@example\.com\.nav\.system: /, "everyone's Jobs page, which the Python hub didn't have"],
   [/\.companion\.[a-z]+\.listensOn: .* != "<missing>"/, "a companion's channels, which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
+  [
+    /: "\/api\/agents\/[\w-]+\/t3" != "https:\/\/agents\.example\.com\/_agentlab\/view\//,
+    "your own agent's chat opens through the hub's sign-in redirect, which pairs the browser on the way",
+  ],
 ];
 
 function relative(value: unknown, at = ''): unknown {

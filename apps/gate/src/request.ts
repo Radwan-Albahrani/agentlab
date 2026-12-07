@@ -23,6 +23,8 @@ export const Headers = z.object({
   'cf-access-authenticated-user-email': Header,
   'tailscale-user-login': Header,
   'remote-email': Header,
+  'user-agent': Header,
+  'x-forwarded-for': Header,
 });
 export type Headers = z.infer<typeof Headers>;
 

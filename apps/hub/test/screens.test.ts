@@ -481,7 +481,8 @@ describe('agents', () => {
   test('links go through the view switch', async () => {
     const cards = ((await agents(local())) as { agents: { links: Record<string, string | null> }[] }).agents;
     const card = cards[0]?.links ?? {};
-    expect(card['chat']).toBe('https://agents.example.com/_agentlab/view/admin?next=/');
+    // your own agent's chat, before any chat: its T3 signed in (t3open.ts), which goes through the gate here
+    expect(card['chat']).toBe('/api/agents/admin/t3');
     expect(card['files']).toBe('https://agents.example.com/_agentlab/view/admin?next=/_agentlab/files/');
     expect(card['browser']).toContain('/_agentlab/view/admin?next=/_agentlab/accounts/browser');
     expect(cards[1]?.links['browser']).toBeNull();

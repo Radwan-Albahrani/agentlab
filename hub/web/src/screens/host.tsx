@@ -1,3 +1,4 @@
+import { useOpenT3 } from '../api/t3';
 import type { AgentCard, NowAgent } from '../api/types';
 import { AGENT_STATES, agentState, ONLINE, pageOf } from '../lib/agentState';
 import { HOST_AGENT, HOST_AGENT_LINE } from '../lib/hostAgent';
@@ -8,6 +9,8 @@ export function HostAgentCard({ a, now }: { a: AgentCard; now?: NowAgent }) {
   const online = ONLINE[a.state ?? (a.online ? 'online' : 'offline')];
   const work = now && a.online ? agentState(now) : null;
   const shown = work && work.state !== 'done' ? AGENT_STATES[work.state] : null;
+  const openT3 = useOpenT3();
+  const chat = a.links?.chat;
   return (
     <HostCard
       title={HOST_AGENT}
@@ -22,7 +25,7 @@ export function HostAgentCard({ a, now }: { a: AgentCard; now?: NowAgent }) {
         )
       }
       to={pageOf(a, work?.state)}
-      chat={a.online ? a.links?.chat : undefined}
+      onChat={a.online && chat ? openT3(chat) : undefined}
     />
   );
 }

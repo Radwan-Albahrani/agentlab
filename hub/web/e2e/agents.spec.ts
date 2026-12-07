@@ -62,7 +62,7 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   const paused = group(page, 'Paused · 2');
   await expect(paused).toContainText('Scout continues it');
   await expect(paused).toContainText('Nobody continues it: continue it yourself');
-  await expect(paused.getByRole('link', { name: 'Open' })).toHaveAttribute('href', 't3code://threads/e/t2');
+  await expect(paused.getByRole('button', { name: 'Open' })).toBeVisible(); // in the app, or on the web signed in
   await expect(page.getByText('Nothing paused now')).toHaveCount(0);
 });
 
@@ -74,7 +74,11 @@ test('an agent page opens its chat, terminal, files and browser through the hub,
   await settled(page);
   const open = page.getByRole('main').getByRole('navigation', { name: 'Open' });
   const via = (next: string) => new RegExp(`/_agentlab/view/admin\\?next=${next.replace(/[/?]/g, String.raw`\$&`)}$`);
-  await expect(open.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', via('/'));
+  // the chat through the hub's redirect, which signs this browser in to T3 on the way (in a new tab)
+  await page.context().route(/\/api\/agents\/admin\/t3$/, (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
+  const tab = page.waitForEvent('popup');
+  await open.getByRole('button', { name: 'Chat' }).click();
+  await expect(await tab).toHaveURL(/\/api\/agents\/admin\/t3$/);
   await expect(open.getByRole('link', { name: 'Terminal' })).toHaveAttribute('href', via('/_agentlab/terminal/'));
   await expect(open.getByRole('link', { name: 'Files' })).toHaveAttribute('href', via('/_agentlab/files/'));
   // the live browser view, while a browser is open
@@ -150,21 +154,8 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
     finished.push(route.request().method());
     return route.fulfill({ json: { ok: true, message: '(test) finished' } });
   });
-  await page.route(/\/api\/agents\/sara\/pair$/, (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        message: {
-          available: true,
-          kind: 'browser',
-          url: 'https://agents.example.com/pair#token=t',
-          expires: '',
-          id: 'p',
-        },
-      },
-    }),
-  );
-  await page.route('https://agents.example.com/**', (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
+  // the hub's redirect, which pairs this browser on the way (its own tests: apps/hub/test/t3open.test.ts)
+  await page.route(/\/api\/agents\/sara\/t3$/, (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
   await page.goto('/agents/sara/onboarding');
   await settled(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Set up sara');
@@ -182,7 +173,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await page.reload();
   await settled(page);
   await page.getByRole('button', { name: 'Open T3' }).click();
-  await expect(page).toHaveURL('https://agents.example.com/pair#token=t');
+  await expect(page).toHaveURL(/\/api\/agents\/sara\/t3$/);
 });
 
 test('the host agent: a card of its own above the people’s agents, never counted among them (intercepted) @one-theme', async ({
@@ -196,7 +187,10 @@ test('the host agent: a card of its own above the people’s agents, never count
   const host = main.getByRole('region', { name: 'Host agent' });
   await expect(host).toContainText('Root on this machine · manages agentlab');
   await expect(host.locator('[data-mark="host"]')).toBeVisible();
-  await expect(host.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
+  await page.context().route(chat, (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
+  const tab = page.waitForEvent('popup');
+  await host.getByRole('button', { name: 'Chat' }).click();
+  await expect(await tab).toHaveURL(chat);
   // the people's agents below it, counted without it
   await expect(main.getByText('3 of 3 agents online')).toBeVisible();
   await expect(group(page, 'Yours').getByRole('link', { name: /^admin/ })).toBeVisible();
@@ -218,8 +212,12 @@ test('the host agent’s page: chat and pair, admins only, none of a container a
   await expect(main.getByText('Admins only · on this machine')).toBeVisible();
   await expect(main.locator('header [data-mark="host"]')).toBeVisible();
   const open = main.getByRole('navigation', { name: 'Open' });
-  await expect(open.getByRole('link')).toHaveText(['Chat', 'Pair']);
-  await expect(open.getByRole('link', { name: 'Chat' })).toHaveAttribute('href', chat);
+  await expect(open.getByRole('button')).toHaveText(['Chat']);
+  await expect(open.getByRole('link')).toHaveText(['Pair']);
+  await page.context().route(chat, (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
+  const tab = page.waitForEvent('popup');
+  await open.getByRole('button', { name: 'Chat' }).click();
+  await expect(await tab).toHaveURL(chat);
   const settings = group(page, 'Settings');
   await expect(settings.getByRole('link')).toHaveText([
     /^Sign-ins/,

@@ -195,11 +195,17 @@ describe('how screens read', () => {
 
   test("every route but the shell's needs a display key", () => {
     const open = [...GET, ...POST].filter((r) => r.keys.length === 0).map((r) => r.pattern.source);
-    // search is the shell's too: it reads only what each companion's own scope shows; chat-apps is the registry's facts
-    const shell = ['^/api/nav$', '^/api/overview$', '^/api/now$', '^/api/search$', '^/api/chat-apps$'].map(
-      (p) => new RegExp(p).source,
-    );
-    expect(new Set(open)).toEqual(new Set(shell));
+    // search is the shell's too: it reads only what each companion's own scope shows; chat-apps is the registry's facts;
+    // t3-apps lists only the viewer's own agents
+    const shell = [
+      '^/api/nav$',
+      '^/api/overview$',
+      '^/api/now$',
+      '^/api/search$',
+      '^/api/chat-apps$',
+      '^/api/t3-apps$',
+    ];
+    expect(new Set(open)).toEqual(new Set(shell.map((p) => new RegExp(p).source)));
   });
 
   test('only the scope, the routes and the display settings decide what is shown', () => {

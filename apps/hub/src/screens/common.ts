@@ -29,9 +29,15 @@ export function shownCompanions(v: View, profile?: string): Companion[] {
     .map(([n]) => v.hub.companions.companion(n));
 }
 
-// Chat opens the T3 app (your newest chat) for your own agent; the web page otherwise or before any chat.
+// Chat opens your newest chat (the T3 app's link, which the web app opens in the app or on the web) for your own
+// agent, or its T3 on the web signed in before any chat; the web page for an agent you only see.
 export function chatLink(v: View, p: string): string {
-  return (mine(v.ctx, p) && v.hub.t3.newestChatLink(p)) || links(v.ctx.cluster, p, v.ctx.host).chat;
+  const plain = links(v.ctx.cluster, p, v.ctx.host).chat;
+  if (!mine(v.ctx, p)) return plain;
+  // the host agent's T3 pairs only devices from its own host, so its page opens as it is
+  return (
+    v.hub.t3.newestChatLink(p) || (isHostAgent(v.ctx.cluster, p) ? plain : `/api/agents/${encodeURIComponent(p)}/t3`)
+  );
 }
 
 // The viewer's own agents' T3 chats asking them something (counts only).

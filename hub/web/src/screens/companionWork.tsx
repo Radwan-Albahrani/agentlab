@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useCompanionTasks } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
 import type { Channel, Companion, Event, Poll, Task, TaskKindFilter, TaskOutcome } from '../api/types';
 import { lastMove, taskStep } from '../lib/agentState';
 import {
@@ -57,10 +58,10 @@ import { EventGroup } from './events';
 const KIND_ICON: Record<string, string> = { errand: 'send', task: 'chat', review: 'branch' };
 
 /** A task's ways out: its chat in the app, and its T3 chat. */
-function taskActions(t: Task, app: string) {
+function taskActions(t: Task, app: string, openT3: (href: string) => () => void) {
   return [
     ...(t.slack ? [{ label: `Open in ${app}`, icon: 'chat', onSelect: () => window.open(t.slack, '_blank', 'noopener') }] : []),
-    ...(t.t3 ? [{ label: 'Open in T3', icon: 'terminal', onSelect: () => window.open(t.t3, '_blank', 'noopener') }] : []),
+    ...(t.t3 ? [{ label: 'Open in T3', icon: 'terminal', onSelect: openT3(t.t3) }] : []),
     // what its outcome links to (a posted review), here since a row's line can't hold a link
     ...linksIn(tidy(t.outcome)).map(([text, url]) => ({
       label: `Open ${text}`,
@@ -74,6 +75,7 @@ function taskActions(t: Task, app: string) {
 export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
   const now = useNow(1000);
   const app = chatApp(d.app).name;
+  const openT3 = useOpenT3();
   // pinned over History: those waiting on you too, each opening its own case
   const working = d.tasks.filter((t) => t.status === 'working' || t.status === 'paused' || (!!pinned && t.status === 'waiting'));
   if (pinned && !working.length) return null;
@@ -103,7 +105,9 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
                   {TASK_PILL[t.status]?.[0] ?? t.status}
                 </Status>
               ) : (
-                taskActions(t, app).length > 0 && <RowMenu label={`${t.title}: open`} actions={taskActions(t, app)} />
+                taskActions(t, app, openT3).length > 0 && (
+                  <RowMenu label={`${t.title}: open`} actions={taskActions(t, app, openT3)} />
+                )
               )
             }
             chevron={pinned}
@@ -316,6 +320,7 @@ const PAGE = 12;
 export function TaskHistory({ d }: { d: Companion }) {
   const now = useNow(60_000);
   const app = chatApp(d.app).name;
+  const openT3 = useOpenT3();
   const [kind, setKind] = useState<TaskKindFilter>('all');
   const [outcome, setOutcome] = useState<TaskOutcome>('any');
   const [who, setWho] = useState('*');
@@ -377,7 +382,9 @@ export function TaskHistory({ d }: { d: Companion }) {
                     <Status tone={tone} live={t.status === 'working'}>
                       {label}
                     </Status>
-                    {taskActions(t, app).length > 0 && <RowMenu label={`${t.title}: open`} actions={taskActions(t, app)} />}
+                    {taskActions(t, app, openT3).length > 0 && (
+                      <RowMenu label={`${t.title}: open`} actions={taskActions(t, app, openT3)} />
+                    )}
                   </Inline>
                 }
               />

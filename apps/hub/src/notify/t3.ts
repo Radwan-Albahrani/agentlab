@@ -104,7 +104,8 @@ export class T3Files {
     return kept?.[1];
   }
 
-  private environment(profile: string): string {
+  // The agent's T3 environment id, which its chat links name ('' until known).
+  environment(profile: string): string {
     const ask = this.askIds(profile);
     if (ask) return this.remoteIds(profile, ask)?.environment ?? '';
     try {

@@ -220,6 +220,7 @@ export interface Device {
   lastSeen: string;
   expires: string;
   connected: boolean;
+  app: '' | 'phone' | 'desktop'; // the T3 app it is; '' for a browser
 }
 
 export interface Onboarding {

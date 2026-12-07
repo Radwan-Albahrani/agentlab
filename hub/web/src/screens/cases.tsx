@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useCompanionCases, useCompanionTask } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
 import type { Case, CaseItem, Companion, ConversationLine, Faces, ItemState, Task } from '../api/types';
 import {
   audienceLabel,
@@ -441,6 +442,7 @@ function CopyState({ t, app }: { t: Task; app: string }) {
 export function CaseView({ d, id }: { d: Companion; id: string }) {
   const query = useCompanionTask(d.name, id);
   const act = useAct();
+  const openT3 = useOpenT3();
   const back = { label: 'Cases', to: `/companions/${d.name}/cases` };
   const t = query.data;
   if (query.isError)
@@ -481,7 +483,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
       {(out || t.t3) && (
         <Group>
           {out && <Row icon={<GlyphTile icon="chat" />} title={`Open in ${app.name}`} chevron render={link(out)} />}
-          {t.t3 && <Row icon={<GlyphTile icon="terminal" />} title="Open in T3" chevron render={link(t.t3)} />}
+          {t.t3 && <Row icon={<GlyphTile icon="terminal" />} title="Open in T3" chevron render={press(openT3(t.t3))} />}
         </Group>
       )}
       {waiting.length > 0 && (

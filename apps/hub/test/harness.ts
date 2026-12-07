@@ -92,6 +92,7 @@ export function testEnv(root: string, more: Record<string, string> = {}): Env {
   return readEnv({
     HUB_CONFIG: join(root, 'cluster.json'),
     HUB_AGENT_URL: AGENT_URL,
+    HUB_T3_URL: 'http://t3/{id}',
     HUB_DOCKET_URL: DOCKET_URL,
     HUB_COMPANION_URL: COMPANION_URL,
     HUB_HOST_SOCKET: join(root, 'host.sock'),
