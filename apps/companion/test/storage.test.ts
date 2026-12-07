@@ -87,6 +87,24 @@ test('a card reflects the phase and what the task waits for', () => {
   expect([card.status, card.phase]).toEqual(['failed', 'failed']);
 });
 
+test('with no chat app attached the hub still gets the beat and the cards, with no link and no error', async () => {
+  const t = state.newTask('C1', '6.1', 'T6', 'Review this', 'f6', '6.1', null, ROUTE);
+  machine.beginTurn(t, 'owner', 'thread');
+  t.review = { asked_by: ['octocat'] };
+  const plugged = chat.KEYS.map((k) => [k, chat.transportOf(k)] as const);
+  for (const [k] of plugged) chat.unuse(k);
+  try {
+    expect(chat.attached('C1')).toBe(false);
+    await publish.now(); // threw "slack is not connected to this companion" on every beat
+    expect(publish.channels(Date.now() / 1000)).toEqual([]);
+    const card = publish.card('C1:6.1', t);
+    expect([card.slack, card.requester]).toEqual(['', 'octocat']);
+    expect(COMP.db.select().from(taskTable).where(eq(taskTable.id, 'C1:6.1')).get()?.title).toBe('Review this');
+  } finally {
+    for (const [k, transport] of plugged) if (transport) chat.use(k, transport);
+  }
+});
+
 test('the ledger is published for the hub', async () => {
   const t = state.newTask('C1', '5.1', 'T5', 'x', 'f5', '5.1', null, ROUTE);
   machine.beginTurn(t, 'owner', 'thread');
