@@ -564,7 +564,8 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - Home leads with what needs you, then recent activity and the agents at work (read from each agent's T3 database;
   subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback.
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
-  never the message itself.
+  never the message itself. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
+  Bark iPhone, once per ask, as every other thing waiting on them does.
 - **Docket** is its own service (`apps/docket`, stack `agentlab-docket`): team boards their members share and each
   person's private boards. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it

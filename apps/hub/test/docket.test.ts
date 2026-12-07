@@ -204,6 +204,35 @@ describe("Docket's notices", () => {
     });
   });
 
+  test('an ask (a run waiting on its owner) also pings their iPhone once, with no text of the issue', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey' });
+    const ask = { person: 'sara@example.com', kind: 'ask', issue: 'ENG-12', board: 'eng', unread: 1 };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
+    expect(t.background.pings).toHaveLength(1);
+    expect(t.background.pings[0]).toMatchObject({
+      person: 'sara@example.com',
+      title: '✋ Docket · ENG-12',
+      body: 'Your agent asks you about an issue',
+      level: 'timeSensitive',
+    });
+    const mention = { ...ask, kind: 'mention' };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: mention });
+    expect(t.background.pings).toHaveLength(1); // only what waits on them pings the phone
+  });
+
+  test('an ask pings nobody whose phone is muted, unlinked or needs registering again', async () => {
+    const ask = { person: 'sara@example.com', kind: 'ask', issue: 'ENG-12', board: 'eng', unread: 1 };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask }); // unlinked
+    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey', muted: true });
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
+    t.hub.phones.update('sara@example.com', {
+      muted: false,
+      reregister: { at: 1, reason: 'device token invalid' },
+    });
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
+    expect(t.background.pings).toEqual([]);
+  });
+
   test("only Docket's own address is heard: an agent on the same network pushes to nobody", async () => {
     t.hub.webpush.subscribe('sara@example.com', subscription());
     const notice = { person: 'sara@example.com', kind: 'mention', issue: 'ENG-12', board: 'eng', unread: 1 };

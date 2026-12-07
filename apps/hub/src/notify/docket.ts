@@ -1,8 +1,10 @@
 // The Docket service's notices for a person (contracts' docket-notify): one web push to each of their devices, naming
-// the issue but never its text; Home's Needs-you row comes from Docket itself (counts only).
+// the issue but never its text; Home's Needs-you row comes from Docket itself (counts only). An ask (a run waiting on
+// them) is also a Bark push to their iPhone, as every other thing waiting on them is.
 import type { Input } from '@agentlab/contracts';
 import type { notify } from '@agentlab/contracts/docket-notify';
 import type { Hub } from '../hub.ts';
+import { ping } from './bark.ts';
 
 type Notice = Input<typeof notify>;
 
@@ -27,4 +29,14 @@ export async function notifyDocket(h: Hub, n: Notice): Promise<void> {
   for (const sub of h.webpush.subscriptions(person)) {
     await h.background.webPush({ person, endpoint: sub.endpoint, case: message.tag, message });
   }
+  if (n.kind === 'ask') await pingAsk(h, person, message.title, message.body);
+}
+
+// No phone linked, muted, or one Bark has no push token for: nothing to send.
+async function pingAsk(h: Hub, person: string, title: string, body: string): Promise<void> {
+  const s = h.phones.load(person);
+  if (s.muted || !s.device_key || s.reregister) return;
+  await h.background.bark(
+    ping({ person, title: `✋ ${title}`, body, level: 'timeSensitive', group: 'docket', kind: 'ask' }),
+  );
 }
