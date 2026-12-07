@@ -59,6 +59,7 @@ const FIRST_PULL_DAYS = 90;
 const OVERLAP_MS = 2 * 60_000;
 const FRESH_MS = 15 * 60_000; // a Linear comment older than this is history: nobody is told of it
 export const REPAIR_VERSION = 3; // a board whose last full re-sync is older gets one when the service starts
+const SENDING = 'sending'; // the note of a push in flight (an issue pending with it has nothing newer waiting)
 
 export interface LinearDeps {
   secrets: string; // the service's secrets folder: linear/<board>.key
@@ -998,6 +999,12 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
   const issue = ctx.db.select().from(issues).where(eq(issues.id, issueId)).get();
   if (!issue || !board.linear.on || !board.linear.team) return;
   const api = apiFor(deps, board);
+  // an edit during the push sets the note back to '', so this push cannot mark that edit as sent
+  ctx.db
+    .update(issues)
+    .set({ linearSync: { state: 'pending', note: SENDING } })
+    .where(eq(issues.id, issue.id))
+    .run();
   try {
     const { states, labels } = await api.states(board.linear.team);
     const labelIds = new Map(labels.map((l) => [l.name.toLowerCase(), l.id]));
@@ -1011,6 +1018,8 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
       ? await api.updateIssue(issue.linearId, { ...input, teamId: board.linear.team })
       : await api.createIssue(board.linear.team, input);
     if (!issue.linearId) log(ctx, issue.id, 'synced', 'linear', '', remote.identifier, 'made in Linear');
+    const now = ctx.db.select({ sync: issues.linearSync }).from(issues).where(eq(issues.id, issue.id)).get();
+    const edited = now?.sync.note !== SENDING;
     ctx.db
       .update(issues)
       .set({
@@ -1018,7 +1027,7 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
         linearKey: remote.identifier,
         linearUrl: remote.url,
         linearSeen: remote.updatedAt,
-        linearSync: { state: 'ok', note: '' },
+        ...(edited ? {} : { linearSync: { state: 'ok' as const, note: '' } }),
       })
       .where(eq(issues.id, issue.id))
       .run();

@@ -254,7 +254,10 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
       handle(mergeOk, async (data) => w.mergeOk(data.runId, data.by)),
       handle(notify, async (data) => w.notify(data)),
       handle(linearSync, async (data) => w.linearSync(data.board)),
-      handle(linearPush, async (data) => w.linearPush(data.board, data.issue)),
+      handle(linearPush, async (data, job) => {
+        await job.removeDeduplicationKey(); // an edit made during this push queues the next one
+        await w.linearPush(data.board, data.issue);
+      }),
       handle(linearImport, async (data, job) =>
         w.linearImport(data.board, job.attemptsMade + 1 >= (job.opts.attempts ?? 1), (done, total) =>
           job.updateProgress({ done, total }),
