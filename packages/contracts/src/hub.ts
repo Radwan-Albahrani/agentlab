@@ -3,11 +3,12 @@
 // A POST from the web app answers with a toast (`message`) or a refusal (`error`, HTTP 400/403/404). What the screens'
 // GETs answer is here and in hub-agents.ts, hub-companions.ts and hub-system.ts; the web app reads its types from them.
 import { z } from 'zod';
-import { Decision } from './hub-companions.ts';
-import { Action, ActivityFilter, AgentOnline, ChatAppId, Convert, Event, Pool, Seconds, Stack } from './hub-parts.ts';
+import { ActivityFilter, AgentOnline, ChatAppId, Convert, Event, Pool, Seconds, Stack } from './hub-parts.ts';
+import { NeedItem } from './inbox.ts';
 import { call } from './rpc.ts';
 
 export { NOTICE_KINDS, notify } from './docket-notify.ts';
+export { NeedItem } from './inbox.ts'; // the web app's screens read Needs you's rows here with the pages
 
 export const Toast = z.object({ message: z.string() });
 export type Toast = z.infer<typeof Toast>;
@@ -72,22 +73,6 @@ export const Nav = z.object({
   display: z.boolean(),
 });
 export type Nav = z.infer<typeof Nav>;
-
-// A row of Needs you: count is how many things waiting on the viewer it stands for (0: worth a look, waits on no one).
-export const NeedItem = z.object({
-  tone: z.enum(['bad', 'warn', 'info']),
-  icon: z.string(),
-  title: z.string(),
-  detail: z.string(),
-  since: Seconds.nullable().optional(),
-  actions: z.array(Action),
-  count: z.number(),
-  to: z.string().nullable().optional(), // where its row opens: a hub path, or a link out (http)
-  who: z.string().optional(), // the person it keeps waiting ('' when only the viewer)
-  companion: z.object({ name: z.string(), display: z.string(), app: ChatAppId }).nullable().optional(),
-  decisions: z.array(Decision).optional(), // the decisions it stands for, the viewer's only: each its own inbox row
-});
-export type NeedItem = z.infer<typeof NeedItem>;
 
 // A companion's PR reviews at a glance: counts by outcome, and the batch under way.
 export const ReviewSummary = z.object({

@@ -27,6 +27,10 @@ const env = testEnv(root, {
   ...(process.env['HUB_DOCKET_URL'] ? { HUB_DOCKET_URL: process.env['HUB_DOCKET_URL'] } : {}),
 });
 const up = new Upstream();
+// the host's watcher keeps looking, so a long run never finds it down (ALIVE_WITHIN)
+setInterval(() => {
+  up.usage.at = Date.now() / 1000;
+}, 30_000);
 // HUB_DOCKET_URL: a real Docket (apps/docket/test/instance.ts) in place of the fake one
 const docket = process.env['HUB_DOCKET_URL'];
 const fetcher = ((input: string | URL | Request, init?: RequestInit) => {

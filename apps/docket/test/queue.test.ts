@@ -174,8 +174,8 @@ describe.skipIf(!socket)('on a real queue', () => {
     );
     expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: 'sara turned it down: No run r2.' });
     expect(gaveUp).toEqual([['r2', 'sara turned it down: No run r2.']]); // its last try: the issue shows it
-    expect(await jobs.failedFor(['sara'])).toBe(1);
-    expect(await jobs.failedFor(['omar'])).toBe(0);
+    expect((await jobs.failedFor(['sara'])).map((j) => [j.view.id, j.issue])).toEqual([['stop-r2', 'issue-r2']]);
+    expect(await jobs.failedFor(['omar'])).toEqual([]);
     expect((await jobs.list('failed')).map((j) => [j.view.id, j.agent, j.issue])).toEqual([
       ['stop-r2', 'sara', 'issue-r2'],
     ]);

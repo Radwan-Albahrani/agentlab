@@ -176,12 +176,22 @@ describe('scope', () => {
     const shown = (await get(a, '/api/docket/issue?ref=ENG-1', as(SARA))).body['comments'] as { resolved: number }[];
     expect(shown[0]?.resolved).toBeGreaterThan(0);
     expect((await get(a, '/api/docket/inbox', as(OMAR))).body['unread']).toBe(2); // the invite and the mention
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2, waiting: 0, failed: 0 });
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2, asks: [], failed: [] });
+    // one notice read and dismissed, by its person alone
+    const [mention] = (await get(a, '/api/docket/needs', as(OMAR))).body['notices'] as { id: number; kind: string }[];
+    expect(mention?.kind).toBe('mention');
+    expect((await post(a, '/api/docket/mark-notice', as(SARA), { notice: mention?.id, read: true })).status).toBe(404);
+    expect((await post(a, '/api/docket/mark-notice', as(OMAR), { notice: mention?.id, read: true })).status).toBe(200);
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 1 });
+    expect((await post(a, '/api/docket/mark-notice', as(OMAR), { notice: mention?.id, read: false })).status).toBe(200);
     // an issue that is gone (a page open from before it was deleted) reads nothing
     await post(a, '/api/docket/read-inbox', as(OMAR), { issue: 'gone0000000000' });
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2 });
     await post(a, '/api/docket/read-inbox', as(OMAR), {});
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 0 });
+    expect((await post(a, '/api/docket/dismiss-notice', as(OMAR), { notice: mention?.id })).status).toBe(200);
+    const left = (await get(a, '/api/docket/needs', as(OMAR))).body['notices'] as { kind: string }[];
+    expect(left.map((n) => n.kind)).toEqual(['invite']);
   });
 
   test('a failed run its agent can resume is in its owner’s needs alone; Resume and Dismiss are the owner’s', async () => {
@@ -197,7 +207,7 @@ describe('scope', () => {
     const runId = runOf(w.ctx, issue)?.id ?? '';
     await report(w.ctx, 'omar', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke', resumable: 'approved' });
     const a = app(w);
-    const resumes = [{ issue: 'ENG-1', board: 'ENG', stage: 'failed', kind: 'approved' }];
+    const resumes = [{ issue: 'ENG-1', board: 'ENG', title: 'R', stage: 'failed', kind: 'approved', agent: 'omar' }];
     expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ resumes });
     expect((await get(a, '/api/docket/needs', as(SARA))).body).toMatchObject({ resumes: [] });
     expect(await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).toMatchObject({

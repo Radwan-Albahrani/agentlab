@@ -178,7 +178,8 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     },
     failedFor: async (agents) => {
       const failed = await list(['failed']);
-      return failed.filter((j) => j.name === dispatch.name && agents.includes(about(j).agent ?? '')).length;
+      const theirs = failed.filter((j) => j.name === dispatch.name && agents.includes(about(j).agent ?? ''));
+      return Promise.all(theirs.map((j) => infoOf(queue, j)));
     },
     cancelFor: async (board, issues, by) => {
       const of = new Set(issues);

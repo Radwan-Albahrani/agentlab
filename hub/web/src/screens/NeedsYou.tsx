@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useLater, usePost } from '../api/actions';
+import { useLater, useNotice, usePost } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import { isT3Link } from '../lib/t3';
-import type { NeedItem } from '@agentlab/contracts/hub';
+import type { NeedActor, NeedPost } from '@agentlab/contracts/inbox';
 import { Decide } from './decide';
-import { ago, plural, timeOfDay } from '../lib/format';
+import { agoShort, plural, timeOfDay } from '../lib/format';
 import { askedBy, inbox, laterChoices, rowKey, samePerson, worthALook, type InboxRow } from '../lib/inbox';
 import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
@@ -19,12 +19,12 @@ import {
   GlyphTile,
   Group,
   Icon,
+  InboxItem,
   Inline,
   Kbd,
   link,
   LiveCard,
   page,
-  PersonMark,
   press,
   RowMenu,
   Row,
@@ -39,13 +39,12 @@ import {
   Wraps,
   say,
   sayError,
+  type SwipeAction,
 } from '../ds';
 import { answered } from '../lib/decision';
 import { useShell } from '../shell/context';
 import { inHub } from '../shell/places';
 import { useLive } from './live';
-
-const toneIcon = (n: NeedItem) => (n.tone === 'bad' ? 'bad' : n.tone === 'warn' ? 'warn' : 'info');
 
 /** Where a row without a decision opens: a T3 chat in the app or on the web signed in, its page here, else a link out. */
 const opens = (to: string, openT3: (href: string) => () => void) => {
@@ -147,17 +146,53 @@ function LaterRow({ row, until }: { row: InboxRow; until: number }) {
   );
 }
 
-/** A counted item: a chat asking, a channel down. Put off by a swipe, or its Later buttons for a key, a mouse (on
- * hover) and a screen reader. */
-function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number; selected?: boolean; onSelect?: () => void }) {
+/** A decision's face: whom it is for or from, else its companion. */
+const decisionActor = (row: InboxRow): NeedActor | null =>
+  row.d?.who ? { kind: 'person', name: row.d.who, avatar: row.d.avatar ?? '', agent: '', app: '' } : row.need.actor;
+
+/** One thing, one row, as Linear's inbox: who with what happened on their corner, the issue's title over one line
+ * saying exactly what, the time and an unread dot. Opening a notice reads it; a swipe (on a desktop, a hover) marks it
+ * read or unread, dismisses what can be dismissed, and puts off what waits on you (`later`). */
+function NeedRow({
+  row,
+  now,
+  later,
+  selected,
+  onSelect,
+}: {
+  row: InboxRow;
+  now: number;
+  later?: boolean;
+  selected?: boolean;
+  onSelect?: () => void;
+}) {
   const putOff = usePutOff();
   const openT3 = useOpenT3();
   const post = usePost();
+  const mark = useNotice();
   const { need, d } = row;
+  const n = need.notice;
   const [hour, , morning] = laterChoices(now);
-  // a Docket run's own buttons (Resume, Dismiss) sit on its row
-  const buttons = need.actions.filter((a) => a.type === 'post' && a.url?.startsWith('/api/docket/'));
-  const text = d ? [need.companion?.display, askedBy(d), ago(d.at)].filter(Boolean).join(' · ') : need.detail;
+  // a Docket item's own buttons (Resume, Retry) sit on its row, with Dismiss where it can be dismissed
+  const buttons = need.actions.filter((a): a is NeedPost => a.type === 'post' && !!a.url?.startsWith('/api/docket/'));
+  const read = (yes: boolean) => {
+    if (n) mark(n.id, { read: yes }).catch((e: unknown) => sayError(e));
+  };
+  const dismiss = () => {
+    const what = need.dismiss;
+    if (!what) return;
+    if (n)
+      mark(n.id, 'dismiss').then(
+        () => say('Dismissed'),
+        (e: unknown) => sayError(e),
+      );
+    else
+      post(what.url, what.body).then(
+        (said) => say(said || 'Dismissed'),
+        (e: unknown) => sayError(e),
+      );
+  };
+  const text = d ? [need.companion?.display, askedBy(d)].filter(Boolean).join(' · ') : need.detail;
   // its buttons sit under its words, so the row itself opens nothing: Open is one of them
   const detail =
     buttons.length > 0 ? (
@@ -170,7 +205,7 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
               variant={a.primary ? 'gray' : 'plain'}
               size="sm"
               onClick={() => {
-                post(a.url ?? '', a.body).then(
+                post(a.url, a.body).then(
                   (said) => say(said || `${a.label}: done`),
                   (e: unknown) => sayError(e),
                 );
@@ -179,6 +214,11 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
               {a.label}
             </Button>
           ))}
+          {need.dismiss && (
+            <Button variant="plain" size="sm" onClick={dismiss}>
+              {need.dismiss.label}
+            </Button>
+          )}
           {need.to && (
             <Button variant="plain" size="sm" render={opens(need.to, openT3)}>
               Open
@@ -189,45 +229,85 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
     ) : (
       text
     );
+  const leading: SwipeAction[] = n
+    ? [
+        {
+          label: n.read ? 'Unread' : 'Read',
+          icon: <Icon name={n.read ? 'bell' : 'check'} />,
+          tone: 'accent',
+          onAction: () => {
+            read(!n.read);
+          },
+        },
+      ]
+    : [];
+  const trailing: SwipeAction[] = [
+    // a row with buttons has its Dismiss among them
+    ...(need.dismiss && buttons.length === 0
+      ? [{ label: 'Dismiss', icon: <Icon name="close" />, tone: 'bad' as const, onAction: dismiss }]
+      : []),
+    ...(later && hour && morning
+      ? [
+          {
+            label: 'Later',
+            icon: <Icon name="clock" />,
+            tone: 'warn' as const,
+            onAction: () => {
+              putOff(row, hour.until, hour.label);
+            },
+          },
+          {
+            label: 'Tomorrow',
+            icon: <Icon name="sun" />,
+            tone: 'info' as const,
+            onAction: () => {
+              putOff(row, morning.until, morning.label);
+            },
+          },
+        ]
+      : []),
+  ];
   return (
-    <Row
-      icon={
-        d ? (
-          <PersonMark name={d.who || need.companion?.display || '?'} src={d.avatar || undefined} />
-        ) : (
-          <GlyphTile icon={need.icon || 'bell'} tone={toneIcon(need)} />
-        )
-      }
+    <InboxItem
+      actor={d ? decisionActor(row) : need.actor}
+      badge={need.badge}
+      icon={need.icon || 'bell'}
+      tone={need.tone}
+      idRef={d ? undefined : need.ref}
       title={d ? d.title : need.title}
       detail={detail}
-      wrap
-      chevron={!d && buttons.length === 0}
+      time={agoShort(d ? d.at : need.since, now)}
+      unread={n ? !n.read : undefined}
+      // a row of ours (a disk, a sign-in) says what to do, often at the end: all of it, even at 320
+      wrap={!d && !need.ref}
       aria-current={selected ? 'true' : undefined}
       render={buttons.length > 0 ? undefined : d && onSelect ? press(onSelect) : need.to ? opens(need.to, openT3) : undefined}
-      swipe={
-        hour && morning
-          ? {
-              trailing: [
-                {
-                  label: 'Later',
-                  icon: <Icon name="clock" />,
-                  tone: 'warn',
-                  onAction: () => {
-                    putOff(row, hour.until, hour.label);
-                  },
-                },
-                {
-                  label: 'Tomorrow',
-                  icon: <Icon name="sun" />,
-                  tone: 'info',
-                  onAction: () => {
-                    putOff(row, morning.until, morning.label);
-                  },
-                },
-              ],
+      onClick={
+        n && !n.read && buttons.length === 0
+          ? () => {
+              read(true);
             }
           : undefined
       }
+      swipe={leading.length || trailing.length ? { leading, trailing } : undefined}
+    />
+  );
+}
+
+/** Every notice read at once, on Docket. */
+function MarkAllRead() {
+  const post = usePost();
+  return (
+    <Row
+      variant="action"
+      icon={<Icon name="check" />}
+      title="Mark all read"
+      render={press(() => {
+        post('/api/docket/read-inbox', {}).then(
+          () => say('Marked all read'),
+          (e: unknown) => sayError(e),
+        );
+      })}
     />
   );
 }
@@ -326,7 +406,7 @@ export default function NeedsYou() {
         <SkeletonRows count={5} />
       ) : waiting === 0 ? (
         <EmptyState icon={<Icon name="check" />} tone="ok" title="You're all caught up">
-          New asks from your companions show up here.
+          What your agents and companions ask of you shows up here.
         </EmptyState>
       ) : (
         <>
@@ -344,6 +424,7 @@ export default function NeedsYou() {
                           key={rowKey(r)}
                           row={r}
                           now={now}
+                          later
                           selected={r === current}
                           onSelect={() => {
                             setPicked(rowKey(r));
@@ -381,11 +462,11 @@ export default function NeedsYou() {
               </Stack>
             ))}
           {others.length > 0 && (
-            <Stack gap="section" label="Also waiting">
-              <SectionHeader title="Also waiting" count={others.length} />
+            <Stack gap="section" label={asks.length ? 'Also waiting' : 'Waiting on you'}>
+              <SectionHeader title={asks.length ? 'Also waiting' : 'Waiting on you'} count={others.length} />
               <Group>
                 {others.map((r) => (
-                  <NeedRow key={rowKey(r)} row={r} now={now} />
+                  <NeedRow key={rowKey(r)} row={r} now={now} later />
                 ))}
               </Group>
             </Stack>
@@ -404,16 +485,9 @@ export default function NeedsYou() {
       {look.length > 0 && (
         <Group header="Worth a look">
           {look.map((n) => (
-            <Row
-              key={n.title}
-              icon={<GlyphTile icon={n.icon || 'info'} tone={toneIcon(n)} />}
-              title={n.title}
-              detail={n.detail ? <Wraps>{n.detail}</Wraps> : undefined}
-              wrap // title and detail in full, even at 320: what to do is often at the end
-              chevron={!!n.to}
-              render={n.to ? opens(n.to, openT3) : undefined}
-            />
+            <NeedRow key={n.key} row={{ need: n }} now={now} />
           ))}
+          {look.some((n) => n.notice && !n.notice.read) && <MarkAllRead />}
         </Group>
       )}
     </Screen>

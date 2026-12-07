@@ -1,43 +1,76 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ApiProvider } from '../api/provider';
 import type { Decisions } from '../api/actions';
-import type { NeedItem, Overview } from '@agentlab/contracts/hub';
+import type { NeedItem, NeedPost } from '@agentlab/contracts/inbox';
+import type { Overview } from '@agentlab/contracts/hub';
 import { AskProvider } from '../ds';
 import { ShellContext } from '../shell/context';
 import NeedsYou from './NeedsYou';
 
 const need = (over: Partial<NeedItem>): NeedItem => ({
+  key: over.title ?? '',
   tone: 'warn',
   icon: 'alert',
+  badge: '',
+  actor: null,
+  ref: '',
   title: '',
   detail: '',
+  since: null,
   actions: [],
+  dismiss: null,
+  notice: null,
   count: 1,
+  to: null,
+  who: '',
+  companion: null,
   ...over,
 });
 
-const docketWaiting = need({
-  title: '2 Docket issues wait on you',
-  detail: 'A plan, a merge, an issue to start or a question from your agent.',
-  count: 2,
-  to: '/docket',
+const postOf = (label: string, url: string, body: Record<string, unknown>, primary = false): NeedPost => ({
+  type: 'post',
+  label,
+  url,
+  icon: null,
+  body,
+  confirm: null,
+  primary,
+});
+
+const plan = need({
+  key: 'docket:ask:ENG-12',
+  badge: 'plan',
+  actor: { kind: 'agent', name: 'netzero', avatar: '', agent: 'netzero', app: '' },
+  ref: 'ENG-12',
+  title: 'Retry failed webhook deliveries',
+  detail: 'netzero’s plan is ready to approve',
+  to: '/docket/ENG-12#ask',
 });
 
 const stopped = need({
-  title: 'ENG-6250 stopped after its plan was approved',
-  detail: 'Its chat still holds the approved plan: Resume goes back to work, Dismiss leaves it as it is.',
-  actions: [
-    {
-      type: 'post',
-      label: 'Resume · back to work',
-      url: '/api/docket/resume',
-      body: { issue: 'ENG-6250' },
-      primary: true,
-    },
-    { type: 'post', label: 'Dismiss', url: '/api/docket/dismiss-resume', body: { issue: 'ENG-6250' } },
-  ],
+  key: 'docket:resume:ENG-6250',
+  badge: 'plan',
+  ref: 'ENG-6250',
+  title: 'Rate-limit the public API',
+  detail: 'netzero’s run stopped after its plan was approved',
+  actions: [postOf('Resume · back to work', '/api/docket/resume', { issue: 'ENG-6250' }, true)],
+  dismiss: postOf('Dismiss', '/api/docket/dismiss-resume', { issue: 'ENG-6250' }),
   to: '/docket/ENG-6250',
+});
+
+const mention = need({
+  key: 'docket:notice:7',
+  tone: 'info',
+  badge: 'mention',
+  actor: { kind: 'person', name: 'Yosef', avatar: '', agent: '', app: '' },
+  ref: 'ENG-9',
+  title: 'Sign in with a passkey',
+  detail: 'Yosef mentioned you: can you check Safari on iOS?',
+  notice: { id: 7, read: false },
+  dismiss: postOf('Dismiss', '/api/docket/dismiss-notice', { notice: 7 }),
+  count: 0,
+  to: '/docket/ENG-9#comment-c7',
 });
 
 const decisions = { stateOf: () => 'idle' } as unknown as Decisions;
@@ -85,25 +118,21 @@ afterEach(() => {
 
 describe('Needs you', () => {
   it('says all caught up only when nothing waits', async () => {
-    show([]);
+    show([mention]);
     await expect(screen.findByText('All caught up')).resolves.toBeTruthy();
   });
 
-  it('never says all caught up while a Docket plan or question waits on its owner', async () => {
-    show([docketWaiting]);
-    await expect(screen.findByText('2 Docket issues wait on you')).resolves.toBeTruthy();
+  it('a Docket plan is its own row: the issue, who asks what, and it opens at the ask', async () => {
+    show([plan]);
+    const row = await screen.findByRole('link', { name: /Retry failed webhook deliveries/ });
+    expect(row.getAttribute('href')).toBe('/docket/ENG-12#ask');
+    expect(within(row).getByText('ENG-12')).toBeTruthy();
+    expect(within(row).getByText('netzero’s plan is ready to approve')).toBeTruthy();
+    expect(within(row).getByText('Plan to approve')).toBeTruthy();
     expect(screen.queryByText('All caught up')).toBeNull();
-    expect(screen.queryByText("You're all caught up")).toBeNull();
   });
 
-  it('never says all caught up while a failed or stopped run can be resumed', async () => {
-    show([stopped]);
-    await expect(screen.findByText('ENG-6250 stopped after its plan was approved')).resolves.toBeTruthy();
-    expect(screen.queryByText('All caught up')).toBeNull();
-    expect(screen.queryByText("You're all caught up")).toBeNull();
-  });
-
-  it('a stopped run is one line with Resume and Dismiss, which act on its issue', async () => {
+  it('a stopped run is one row with Resume and Dismiss, which act on its issue', async () => {
     show([stopped]);
     fireEvent.click(await screen.findByRole('button', { name: 'Resume · back to work' }));
     await waitFor(() => {
@@ -112,6 +141,26 @@ describe('Needs you', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => {
       expect(posted.at(-1)).toEqual({ path: '/api/docket/dismiss-resume', body: { issue: 'ENG-6250' } });
+    });
+  });
+
+  it('a mention is worth a look, unread until opened, and opening it reads it', async () => {
+    show([mention]);
+    const row = await screen.findByRole('link', { name: /Sign in with a passkey/ });
+    expect(row.getAttribute('href')).toBe('/docket/ENG-9#comment-c7');
+    expect(within(row).getByText('Mentioned you, unread')).toBeTruthy();
+    expect(within(row).getByText('Yosef mentioned you: can you check Safari on iOS?')).toBeTruthy();
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(posted).toEqual([{ path: '/api/docket/mark-notice', body: { notice: 7, read: true } }]);
+    });
+  });
+
+  it('every notice is read at once', async () => {
+    show([mention]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => {
+      expect(posted).toEqual([{ path: '/api/docket/read-inbox', body: {} }]);
     });
   });
 });

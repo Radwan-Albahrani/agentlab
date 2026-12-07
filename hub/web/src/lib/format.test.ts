@@ -1,5 +1,6 @@
 import {
   ago,
+  agoShort,
   clock,
   containerLabel,
   dateLabel,
@@ -19,6 +20,15 @@ import {
 
 describe('format', () => {
   const now = 1_800_000_000;
+
+  it("says an inbox row's time as Linear's: now, minutes, hours, days, then the date", () => {
+    expect([10, 300, 7200, 3 * 86_400].map((d) => agoShort(now - d, now))).toEqual(['now', '5m', '2h', '3d']);
+    expect(agoShort(null, now)).toBe('');
+    const old = new Date((now - 30 * 86_400) * 1000);
+    expect(agoShort(now - 30 * 86_400, now)).toBe(
+      new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(old),
+    );
+  });
 
   it('says how long ago, briefly, then the clock and the date', () => {
     expect(ago(now - 10, now)).toBe('just now');

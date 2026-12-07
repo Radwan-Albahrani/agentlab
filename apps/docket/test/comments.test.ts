@@ -6,7 +6,7 @@ import { setGrant, setMember, statusesOf } from '../src/boards.ts';
 import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
 import { DocketError } from '../src/ctx.ts';
-import { inbox, needs, readInbox } from '../src/inbox.ts';
+import { dismissNotice, excerptOf, inbox, markNotice, needs, readInbox } from '../src/inbox.ts';
 import { createIssue, moveIssue } from '../src/issues.ts';
 import { mentionReport, mentionsOf } from '../src/mentions.ts';
 import { retrying, unreached } from '../src/unreached.ts';
@@ -142,9 +142,39 @@ describe('mentions of people', () => {
     ]);
     expect(readInbox(w.ctx, SARA, issue.id)).toBe(1);
     expect(inbox(w.ctx, SARA).unread).toBe(1);
-    expect(await needs(w.ctx, SARA)).toMatchObject({ unread: 1, waiting: 0, failed: 0 });
+    expect(await needs(w.ctx, SARA)).toMatchObject({ unread: 1, asks: [], failed: [] });
     expect(readInbox(w.ctx, SARA)).toBe(1);
-    expect(await needs(w.ctx, SARA)).toMatchObject({ unread: 0, unreadAt: null });
+    expect(await needs(w.ctx, SARA)).toMatchObject({ unread: 0 });
+  });
+
+  test('Needs you gets each notice whole: the issue, who and what they wrote; one is read, unread or dismissed', async () => {
+    const { w, issue } = await setup();
+    const said = '## Look\n\n@sara can you check **Safari** on [iOS](https://example.com)?\n\n```\ncode\n```';
+    await comment(w.ctx, person(OMAR), issue.id, said);
+    const [n] = (await needs(w.ctx, SARA)).notices;
+    expect(n).toMatchObject({
+      issue: 'ENG-1',
+      title: issue.title,
+      kind: 'mention',
+      actor: { kind: 'person', name: 'Omar', agent: '', companion: '' },
+      excerpt: 'Look @sara can you check Safari on iOS?',
+      read: false,
+    });
+    expect(n?.comment).not.toBe('');
+    const id = n?.id ?? 0;
+    expect(markNotice(w.ctx, SARA, id, true)).toBe(true);
+    expect((await needs(w.ctx, SARA)).notices[0]?.read).toBe(true);
+    expect(markNotice(w.ctx, SARA, id, false)).toBe(true);
+    expect((await needs(w.ctx, SARA)).unread).toBe(1);
+    expect(markNotice(w.ctx, OMAR, id, true)).toBe(false); // not his
+    expect(dismissNotice(w.ctx, OMAR, id)).toBe(false);
+    expect(dismissNotice(w.ctx, SARA, id)).toBe(true);
+    expect((await needs(w.ctx, SARA)).notices).toEqual([]);
+  });
+
+  test('a long comment is cut to its first words', () => {
+    expect(excerptOf('word '.repeat(80))).toHaveLength(160);
+    expect(excerptOf('word '.repeat(80)).endsWith('…')).toBe(true);
   });
 
   test('followers hear when an issue is done or canceled, never the one who moved it', async () => {

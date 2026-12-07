@@ -59,6 +59,7 @@ export { LiveCard, LivePin } from './LiveCard';
 export { HostCard } from './HostCard';
 export { UsageBars, type UsageWindow } from './UsageBars';
 export { AgentHues, AgentMark, AppTile, BrandTile, GlyphTile, PersonMark } from './marks';
+export { InboxItem } from './InboxItem';
 export { SaveBar } from './SaveBar';
 export { Screen, StatusPart, type BarConfig } from './Screen';
 export { ScreenBoundary } from './ScreenBoundary';

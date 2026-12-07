@@ -146,8 +146,8 @@ export class RecordedJobs implements Jobs {
     if (at >= 0) this.failed.splice(at, 1);
     return Promise.resolve(at >= 0);
   }
-  failedFor(agents: string[]): Promise<number> {
-    return Promise.resolve(this.failed.filter((j) => agents.includes(j.agent)).length);
+  failedFor(agents: string[]): Promise<JobInfo[]> {
+    return Promise.resolve(this.failed.filter((j) => agents.includes(j.agent)));
   }
   cancelFor(board: string, issues: string[], by: string): Promise<number> {
     this.cancelled.push({ board, issues: [...issues].sort(), by });

@@ -12,6 +12,7 @@
     "./docket-link": "./src/docket-link.ts",
     "./docket-notify": "./src/docket-notify.ts",
     "./ids": "./src/ids.ts",
+    "./inbox": "./src/inbox.ts",
     "./jobs": "./src/jobs.ts",
     "./link": "./src/link.ts",
     "./fastify": "./src/fastify.ts",

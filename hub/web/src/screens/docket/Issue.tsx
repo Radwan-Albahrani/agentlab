@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import {
   useDocketAct,
@@ -226,6 +226,13 @@ function Body({
   useEffect(() => {
     if (unread) void act('read-inbox', { issue: card.id }, { quiet: true });
   }, [unread, card.id, act]);
+  // a link to a comment or to the ask (Needs you's rows) opens at it once the comments are in
+  const { hash } = useLocation();
+  const loaded = !!whole;
+  useEffect(() => {
+    if (!hash || !loaded) return;
+    document.querySelector(`#${CSS.escape(decodeURIComponent(hash.slice(1)))}`)?.scrollIntoView({ block: 'center' });
+  }, [hash, loaded]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || dialogOpen() || !canEdit) return;
@@ -717,6 +724,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       title={words.title}
       out={a.text}
       asks={a.kind === 'question'}
+      anchor="ask"
       yes={words.yes}
       no={words.no}
       canChange={a.kind === 'plan'}
@@ -1596,6 +1604,7 @@ function OneComment({
   return (
     <ThreadRow
       card
+      anchor={`comment-${c.id}`}
       nested={nested}
       gutter={face(d, c)}
       head={
