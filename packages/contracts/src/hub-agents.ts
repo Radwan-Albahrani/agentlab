@@ -63,6 +63,22 @@ export type AgentCard = z.infer<typeof AgentCard>;
 export const Agents = z.object({ agents: z.array(AgentCard), memory: Memory.optional() });
 export type Agents = z.infer<typeof Agents>;
 
+// One of an agent's public URLs (`agentlab expose`): pending until its owner (or an admin) approves it; live once
+// approved and the cluster's public side is set up, else why not.
+export const PublicUrl = z.object({
+  name: z.string(),
+  port: z.number(),
+  path: z.string(), // '' for every path
+  url: z.string(),
+  at: z.number(), // epoch ms it was asked for: an Approve names it
+  status: z.enum(['pending', 'approved']),
+  approvedAt: z.number().optional(), // epoch ms
+  approvedBy: z.string().optional(),
+  live: z.boolean(),
+  why: z.string(), // why it isn't served ('' when it is)
+});
+export type PublicUrl = z.infer<typeof PublicUrl>;
+
 export const AgentPage = z.object({
   agent: AgentCard,
   up: z.boolean(),
@@ -83,6 +99,7 @@ export const AgentPage = z.object({
   convert: Convert.nullable().optional(), // its disk's conversion to btrfs, while one is under way
   owner: z.string(),
   mine: z.boolean(), // false when an admin views someone else's
+  public: z.array(PublicUrl).optional(), // its public URLs ([public])
 });
 export type AgentPage = z.infer<typeof AgentPage>;
 

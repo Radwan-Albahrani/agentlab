@@ -69,6 +69,7 @@ export function clusterOf(
     android: { enabled: false, system_image: '' },
     backups: { enabled: false, keep_days: 7, time: '03:00' },
     alerts: { watchdog_log: '' },
+    public: { enabled: false, zone: '', hostname: '' },
     companions: [],
     companion_policy: { self_service: true, max_per_agent: 3 },
     channels: [],

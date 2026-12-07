@@ -143,6 +143,55 @@ When the hub and every agent's T3 are published, agentlab doesn't use `tailscale
 never touches Tailscale's settings; links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
 
+**Public URLs** (`[public]`, opt-in, any `auth.mode`). An agent publishes one of its ports on the internet with
+`agentlab expose <port> [name] [--path /prefix]` (image command, `apps/agent-tools/src/expose.ts`), for webhooks or
+demos. The hostname is `[public] hostname` with `{name}` and `{agent}` filled in: flat (`{name}-{agent}.example-pub.com`,
+one `*.example-pub.com` wildcard, free Universal SSL; route names then take no dash, so no two agents' names can meet)
+or nested (`{name}.{agent}.pub.example-pub.com`, a `*.<agent>.pub.example-pub.com` per agent, which needs an Advanced
+Certificate per agent and puts every agent id in the public Certificate Transparency logs; prefer flat). The zone must
+be a separate one: config refuses a pattern whose wildcard parent or zone equals, is above or is below any of
+`domain`, `hub_domain`, `pair_domain`, `coolify_domain`, the tinyauth domain or Bark's name (cookie scope; `scopeProblems`).
+The public routers strip the gate's `X-Agentlab-*`, `Cookie`, tinyauth's `Remote-*`, `Cf-Access-*` and `Tailscale-User-*`
+headers (`STRIPPED`), and a `--path` prefix matches whole segments (`/hook` and `/hook/x`, never `/hook-admin`). Shared logic (pattern, checks, Traefik routes) is `@agentlab/cluster`'s `public.ts`.
+- **Set up once, token on the host.** `agentctl apply` (`cloudflare.syncPublic`) keeps a tunnel of its own,
+  `agentlab-<cluster>-public` (never the cluster's tunnel, whose ingress a private setup sets to 404 only): its
+  ingress sends each wildcard name to `http://edge:8091` and anything else to 404; one proxied wildcard CNAME per
+  name (comment `agentlab-<cluster>-public`; stale ones removed; a record of someone else's stops it). Its token goes
+  to `<data>/secrets/cloudflare-public-tunnel.token` and a copy for the `cloudflared-public` container (core stack,
+  edge network). A refusal is a warning, never a stopped apply. Adding a route makes no Cloudflare call.
+- **Requests.** Companions' intake (above): `expose` and `unexpose` are requests in `~/.agentlab/requests/<id>.json`
+  (`@agentlab/requests`), each a `request` job on `host-requests` done by `apps/host/src/watch/expose.ts`. The agent is
+  the one whose disk the file is on; a request names no agent, so an agent adds and removes only its own routes.
+  Checked there: the name (1-24, DNS-safe), port 1-65535 and never the agent's own services
+  (Accounts 8790, browser 6080/5900, terminal 7681, account pool 3456, code mode 8792, Chrome 9222), T3's port 3773
+  only under `/api/hooks/`, an optional path prefix, a hostname no other agent holds and none of the cluster's own, at
+  most 20 per agent. Answer: `~/.agentlab/results/<id>.json` with the URL and where the route stands.
+- **The owner approves.** An expose is saved `pending` and never served: anything in the agent (a prompt-injected chat
+  too) can ask. Its owner (or an admin) approves or declines it on the hub: the agent's page, and a counted row in the
+  owner's Needs you. Approve signs the route as the page showed it (agent, name, port, path, the request's time, who)
+  with the hub's approval key (`@agentlab/contracts/approval`, `@agentlab/cluster` `exposeButton`); the host checks it
+  with `<data>/approvers/<agent>/hub.pub`, refuses one that is stale (10 min), used before
+  (`<data>/state/public-approvals.json`) or for anything else, and only then marks the route `approved`. No agent can
+  read the hub's key, so none can approve its own route. The same name on another port or path is a new request.
+  Owners' channels services are not taken for this yet: the hub only. Remove (hub, or `agentctl public rm`) and
+  `unexpose` need no approval.
+- **Live without an apply.** Routes live in `<data>/state/public-routes.json` (survive restarts; a removed agent's
+  are dropped for good, so a new agent with its id inherits none); each change and the watcher's 30 s check write
+  `<data>/rendered/edge/public.yml` (approved routes only; the edge's file provider picks it up at once),
+  `<data>/rendered/public-routes.json` (the hub's agent page) and each agent's `~/.agentlab/exposed.json`
+  (`agentlab exposed`). With `[public]` off the watcher writes none of these and removes them.
+- **Lifecycle.** `agentctl apply` writes `<data>/state/public-ready.json` (`PUBLIC_READY`, read with `publicReadyFor`)
+  with ok=true only after the tunnel, the DNS and the token file all worked, else ok=false and why (including a network
+  error or 5xx, which is a warning, never a failed apply); the host answers "saved, not live yet: <why>" from it. Exact
+  A/AAAA/CNAME records matching the pattern (an old DockFlare record) beat the wildcard: apply warns and names them.
+  With `[public]` off or removed, apply deletes the wildcard records it made (by its comment), then the tunnel (its
+  connections cleaned first), then the token files and the marker, and the rendered `edge/public.yml` and
+  `public-routes.json`; it never touches records or tunnels it didn't make, and a second apply asks Cloudflare nothing.
+- **Nothing else is public.** The edge listens on `:8091` (entrypoint `public`, container only) only with `[public]`;
+  only these routers use it, every other router names its entrypoints, so T3, the terminal, files, accounts, the
+  browser and the hub stay behind the gate. Public routers send straight to `agent-<id>:<port>` with the gate's
+  `X-Agentlab-*` headers removed and no sign-in.
+
 ## Host agent
 
 `[host_agent] enabled = true` (opt-in; auth.mode `tailscale` or `none`) adds one more agent for the admins that

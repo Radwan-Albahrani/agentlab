@@ -765,6 +765,18 @@ export class Upstream {
       asked(host.cleanupPreview.path, input);
       return Promise.resolve(ref());
     });
+    serve(app, host.publicRoutes, () => Promise.resolve({ routes: [] }));
+    serve(app, host.publicApprove, (input) => {
+      asked(host.publicApprove.path, input);
+      return Promise.resolve({ ok: true, message: 'port 8080 is public at https://app-sara.example.com' });
+    });
+    serve(app, host.publicRemove, (input) => {
+      asked(host.publicRemove.path, input);
+      return Promise.resolve({
+        ok: input.name !== 'gone',
+        message: `${input.name} of ${input.agent} is no longer public`,
+      });
+    });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.hostJobs }));
     this.jobControls(app, 'host', () => this.hostJobs);
     for (const c of [jobs.retry, jobs.dismiss]) {

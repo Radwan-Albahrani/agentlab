@@ -8,6 +8,7 @@ import type { Host } from '../context.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '../settings.ts';
 import * as alerts from './alerts.ts';
 import { intake } from './agent-requests.ts';
+import { syncPublic } from './expose.ts';
 import { networkFixes, snapshot } from './inventory.ts';
 import * as secrets from './secrets.ts';
 import * as storage from './storage.ts';
@@ -17,7 +18,7 @@ type State = storage.StorageState & secrets.SecretsState;
 const LOG_KEPT_S = 7 * 86400; // a finished job's log, once its job is gone from the queue
 
 // One failing check never stops the others; its failure is on the hub's feed.
-export async function guarded(host: Host, name: string, step: () => Promise<void>): Promise<void> {
+export async function guarded(host: Host, name: string, step: () => Promise<void> | void): Promise<void> {
   try {
     await step();
   } catch (error) {
@@ -52,6 +53,10 @@ export async function checkOnce(host: Host, queues: readonly Queue[]): Promise<v
   await guarded(host, 'containers', async () => {
     const { items } = await snapshot(host);
     for (const fix of await networkFixes(host, items)) await host.enqueue.joinNetworks(fix);
+  });
+  // agents' public routes published again: a removed agent's dropped, a changed pattern or readiness shown
+  await guarded(host, 'public routes', () => {
+    syncPublic(host);
   });
   host.store.dump('state.json', state);
   host.store.trimEvents();

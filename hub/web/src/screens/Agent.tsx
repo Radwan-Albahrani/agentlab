@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { useRestart } from '../api/actions';
 import { useAgent, useDevices, useJobs, useNowBoard, useWatches } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import type { RunningChat } from '@agentlab/contracts/hub';
-import type { AgentCard, AgentPage } from '@agentlab/contracts/hub-agents';
+import type { AgentCard, AgentPage, PublicUrl } from '@agentlab/contracts/hub-agents';
 import { AGENT_STATES, agentState, chatSince, chatTitle, ONLINE, stateLink } from '../lib/agentState';
 import { useNow } from '../lib/useNow';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
@@ -28,6 +28,7 @@ import {
   press,
   QuickActions,
   Row,
+  RowMenu,
   Screen,
   SkeletonRows,
   Status,
@@ -35,7 +36,9 @@ import {
   say,
   sayError,
   useAsk,
+  Wraps,
 } from '../ds';
+import { useAct } from './act';
 import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
 import { ContainerRow, stackTitle } from './containers';
 import { Conversion } from './Storage';
@@ -264,6 +267,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
             />
           )}
           <Companions name={name} d={d} />
+          <PublicUrls name={name} d={d} />
           <Settings name={name} d={d} own={own} />
           {!d.mine && a.accounts && a.accounts.length > 0 && (
             <Group header="Accounts" footer="Whether it can work, never its sign-ins themselves.">
@@ -419,6 +423,93 @@ function Companions({ name, d }: { name: string; d: AgentPage }) {
           render={press(openT3(d.agent.links.chat))}
         />
       )}
+    </Group>
+  );
+}
+
+/** Where a public URL stands, as its row's pill says it. */
+export function publicPill(r: PublicUrl): { label: string; tone: 'ok' | 'warn' | 'idle'; icon: string } {
+  if (r.status === 'pending') return { label: 'Waiting for you', tone: 'warn', icon: 'alert' };
+  if (r.live) return { label: 'Live', tone: 'ok', icon: 'link' };
+  return { label: 'Not live yet', tone: 'idle', icon: 'clock' };
+}
+
+/** What this agent has put on the internet (`agentlab expose`), or asks to: anyone can open these, no sign-in. A new
+ * one waits for its owner (or an admin) here: Approve serves exactly the port and path shown, Decline keeps it private. */
+function PublicUrls({ name, d }: { name: string; d: AgentPage }) {
+  const act = useAct();
+  if (!d.public?.length) return null;
+  const base = `/api/agents/${name}/public`;
+  return (
+    <Group
+      header="Public URLs"
+      footer="Open to anyone, no sign-in. The agent asks with agentlab expose; nothing is public until you approve it."
+    >
+      {d.public.map((r) => {
+        const pill = publicPill(r);
+        const where = `port ${r.port}${r.path ? ` · ${r.path} only` : ''}`;
+        const why = r.status === 'approved' && !r.live && r.why ? ` · ${r.why}` : '';
+        const remove = () =>
+          void act(
+            `${base}/remove`,
+            { name: r.name },
+            {
+              confirm: {
+                title: `Take ${r.name} off the internet?`,
+                text: `${r.url} stops answering. The agent can ask again.`,
+                confirm: 'Remove',
+                danger: true,
+              },
+            },
+          );
+        return (
+          <Fragment key={r.name}>
+            <Row
+              icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
+              title={r.name}
+              wrap
+              detail={
+                <Wraps>
+                  <Status tone={pill.tone} toned={r.status === 'pending'}>
+                    {pill.label}
+                  </Status>
+                  {` · ${where} · ${r.url}${why}`}
+                </Wraps>
+              }
+              accessory={
+                <RowMenu
+                  label={`${r.name}: actions`}
+                  actions={[
+                    ...(r.live
+                      ? [{ label: 'Open', icon: 'external', onSelect: () => window.open(r.url, '_blank', 'noopener') }]
+                      : []),
+                    ...(r.status === 'approved' ? [{ label: 'Remove', icon: 'close', danger: true, onSelect: remove }] : []),
+                  ]}
+                />
+              }
+              aria-label={`${name}'s public URL ${r.name}`}
+            />
+            {r.status === 'pending' && (
+              <>
+                <Row
+                  icon={<GlyphTile icon="check" tone="accent" />}
+                  title="Approve"
+                  detail={`Only ${where}, as shown`}
+                  variant="action"
+                  render={press(() => void act(`${base}/approve`, { name: r.name, port: r.port, path: r.path, at: r.at }))}
+                />
+                <Row
+                  icon={<GlyphTile icon="close" />}
+                  title="Decline"
+                  detail="It stays private"
+                  variant="action"
+                  render={press(() => void act(`${base}/decline`, { name: r.name }))}
+                />
+              </>
+            )}
+          </Fragment>
+        );
+      })}
     </Group>
   );
 }

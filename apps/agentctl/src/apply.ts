@@ -1,7 +1,7 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { companionThreads } from '@agentlab/companion-store';
 import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
-import { AGENT_HOME, within } from '@agentlab/cluster';
+import { AGENT_HOME, PUBLIC_READY, readPublicReady, within, type PublicReady } from '@agentlab/cluster';
 import { SafeFolder } from '@agentlab/files/safe';
 import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
@@ -47,6 +47,7 @@ import * as template from './template.ts';
 import {
   AGENT_UID,
   chown,
+  Failed,
   exists,
   isDir,
   isObject,
@@ -60,6 +61,7 @@ import {
   warn,
   writeAtomic,
   writeIfChanged,
+  writeJson,
 } from './util.ts';
 import * as wslhost from './wslhost.ts';
 
@@ -474,9 +476,14 @@ export async function coreFiles(cfg: Cluster, plan: Plan): Promise<void> {
 }
 
 // Copy of the root-only tunnel token readable by cloudflared's uid.
-export async function tunnelTokenCopy(cfg: Cluster, plan: Plan): Promise<void> {
-  const src = `${cfg.data}/secrets/cloudflare-tunnel.token`;
-  const folder = `${cfg.data}/${render.TUNNEL_TOKEN_DIR}`;
+export async function tunnelTokenCopy(
+  cfg: Cluster,
+  plan: Plan,
+  from = 'secrets/cloudflare-tunnel.token',
+  dir = render.TUNNEL_TOKEN_DIR,
+): Promise<void> {
+  const src = `${cfg.data}/${from}`;
+  const folder = `${cfg.data}/${dir}`;
   const dst = `${folder}/token`;
   const tokenText = readText(src);
   if (tokenText === undefined) return;
@@ -486,7 +493,8 @@ export async function tunnelTokenCopy(cfg: Cluster, plan: Plan): Promise<void> {
   } catch {
     // not there yet
   }
-  await plan.do('give the tunnel container its copy of the tunnel token', null, () => {
+  const which = dir === render.TUNNEL_TOKEN_DIR ? 'the tunnel container' : (dir.split('/').at(-1) ?? dir);
+  await plan.do(`give ${which} its copy of the tunnel token`, null, () => {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeIfChanged(dst, value, 0o400);
     for (const [path, mode] of [
@@ -497,6 +505,66 @@ export async function tunnelTokenCopy(cfg: Cluster, plan: Plan): Promise<void> {
       chmodSync(path, mode);
     }
   });
+}
+
+// [public]: its tunnel, ingress and DNS (once; a Cloudflare refusal or a network error is a warning, never a stopped
+// apply), then the token copy cloudflared-public reads. Before the core deploys, so the container starts with its
+// token. The ready marker says whether it all worked (the host tells agents "not live yet: <why>" otherwise).
+export async function publicTunnel(cfg: Cluster, plan: Plan): Promise<void> {
+  if (!cfg.public.enabled) return publicOff(cfg, plan);
+  let outcome: cloudflare.PublicOutcome;
+  try {
+    outcome = await cloudflare.syncPublic(cfg, plan);
+    if (outcome.ok) await tunnelTokenCopy(cfg, plan, cloudflare.PUBLIC_TOKEN, render.PUBLIC_TOKEN_DIR);
+  } catch (error) {
+    if (!(error instanceof Failed)) {
+      await writeReady(cfg, plan, { ok: false, why: `agentctl apply stopped: ${String(error)}` });
+      throw error;
+    }
+    const retry =
+      error instanceof cloudflare.NetworkError || (error instanceof cloudflare.ApiError && error.status >= 500);
+    warn(
+      `public URLs not set up: ${error.message}${retry ? ' (Cloudflare was unreachable or failing: the next apply tries again)' : ''}`,
+    );
+    outcome = { ok: false, why: error.message };
+  }
+  await writeReady(cfg, plan, outcome);
+}
+
+const readyPath = (cfg: Cluster): string => join(cfg.data, 'state', PUBLIC_READY);
+
+// The marker `agentctl apply` leaves under <data>/state; rewritten only when its answer changes (not `at`).
+async function writeReady(cfg: Cluster, plan: Plan, outcome: cloudflare.PublicOutcome): Promise<void> {
+  const now = readPublicReady(join(cfg.data, 'state'));
+  if (now && now.ok === outcome.ok && now.why === outcome.why && now.hostname === cfg.public.hostname) return;
+  const ready: PublicReady = { ...outcome, at: Date.now(), hostname: cfg.public.hostname };
+  await plan.do(outcome.ok ? 'mark public URLs live' : `mark public URLs not live (${outcome.why})`, null, () => {
+    mkdirSync(join(cfg.data, 'state'), { recursive: true });
+    writeJson(readyPath(cfg), ready, 2);
+  });
+}
+
+// [public] off (or removed): its wildcard DNS and tunnel in Cloudflare go (only what agentlab made), then the token
+// files and the ready marker. Nothing is asked of Cloudflare unless apply left traces of it here, so a cluster that
+// never used [public] makes no call; when Cloudflare can't be reached the traces stay, and the next apply retries.
+export async function publicOff(cfg: Cluster, plan: Plan): Promise<void> {
+  const token = join(cfg.data, cloudflare.PUBLIC_TOKEN);
+  const copy = join(cfg.data, render.PUBLIC_TOKEN_DIR);
+  const traces = [token, copy, readyPath(cfg)].filter((p) => exists(p));
+  if (!traces.length) return;
+  try {
+    if (!(await cloudflare.dropPublic(cfg, plan))) return;
+  } catch (error) {
+    if (!(error instanceof Failed)) throw error;
+    warn(`public tunnel not removed (the next apply tries again): ${error.message}`);
+    return;
+  }
+  for (const path of traces) {
+    await plan.do(`remove ${path}`, null, () => {
+      if (path === copy) chmodSync(copy, 0o700); // its folder is read-only (0500)
+      rmSync(path, { recursive: true, force: true });
+    });
+  }
 }
 
 export function upstreamRef(): string {
@@ -747,6 +815,7 @@ export async function apply(
   }
   for (const a of cfg.agents) await agentFiles(cfg, a, plan);
   await coreFiles(cfg, plan);
+  if (only === null) await publicTunnel(cfg, plan);
   await queueFolders(cfg, plan);
   await docketFiles(cfg, plan);
   await accountsKeys(cfg, plan);

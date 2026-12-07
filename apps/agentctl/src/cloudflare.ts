@@ -1,4 +1,5 @@
 // Cloudflare tunnel, DNS and Access setup for network = "private" (default, WARP client only) or "public".
+import { AGENT_SLOT, NAME_SLOT, PUBLIC_EDGE, wildcards } from '@agentlab/cluster';
 import { chmodSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { connect as tcpConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
@@ -46,6 +47,9 @@ export class ApiError extends Failed {
   }
 }
 
+// No answer at all from Cloudflare (the connection failed or timed out): worth trying again, not a setup mistake.
+export class NetworkError extends ApiError {}
+
 export const EDGE = 'http://127.0.0.1:8088';
 
 function obj(v: unknown): Json {
@@ -81,15 +85,23 @@ export class Api {
     this.fetcher = fetcher ?? ((url, init) => fetch(url, init));
   }
 
-  // Cloudflare's `result`: an object, a list of them, a string (tunnel token) or null.
-  async call(method: Method, path: string, body?: unknown): Promise<unknown> {
-    const r = await this.fetcher(API + path, {
-      method,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(60_000),
-    });
-    const text = await r.text();
+  // Cloudflare's whole reply (`result`, `result_info`, ...).
+  private async request(method: Method, path: string, body?: unknown): Promise<Json> {
+    let r: Response;
+    let text: string;
+    try {
+      r = await this.fetcher(API + path, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(60_000),
+      });
+      text = await r.text();
+    } catch (error) {
+      throw new NetworkError(
+        `Cloudflare ${method} ${path}: no answer (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
     if (!r.ok) {
       let errors: unknown = r.statusText;
       try {
@@ -102,11 +114,30 @@ export class Api {
     const reply = obj(JSON.parse(text || '{}'));
     if ('success' in reply && !reply['success'])
       throw new ApiError(`Cloudflare ${method} ${path}: ${pyRepr(reply['errors'])}`);
-    return reply['result'] ?? null;
+    return reply;
+  }
+
+  // Cloudflare's `result`: an object, a list of them, a string (tunnel token) or null.
+  async call(method: Method, path: string, body?: unknown): Promise<unknown> {
+    return (await this.request(method, path, body))['result'] ?? null;
   }
 
   async list(method: Method, path: string): Promise<Json[]> {
     return objs(await this.call(method, path));
+  }
+
+  // Every result of a GET list, page by page (`result_info.total_pages`), not just the first page.
+  async listAll(path: string, size = 500): Promise<Json[]> {
+    const out: Json[] = [];
+    const joint = path.includes('?') ? '&' : '?';
+    for (let page = 1; page <= 10_000; page++) {
+      const reply = await this.request('GET', `${path}${joint}per_page=${size}&page=${page}`);
+      const got = objs(reply['result']);
+      out.push(...got);
+      const pages = obj(reply['result_info'])['total_pages'];
+      if (!got.length || typeof pages !== 'number' || page >= pages) break;
+    }
+    return out;
   }
 
   async object(method: Method, path: string, body?: unknown): Promise<Json> {
@@ -1996,4 +2027,170 @@ async function zoneRecords(api: Api, zoneName: string): Promise<unknown> {
 export async function identityProviders(cfg: Cluster, fetcher?: Fetch): Promise<Json[]> {
   const api = await apiFor(cfg, fetcher);
   return api.list('GET', `/accounts/${cfg.cloudflare.account_id}/access/identity_providers`);
+}
+
+// [public]: agents' public URLs through a tunnel of their own (never the cluster's: a private setup sets that one's
+// ingress to 404 only), whatever auth.mode is. Set up once on apply: the tunnel, its ingress (each wildcard name to the
+// edge's `public` entrypoint, nothing else), a proxied wildcard CNAME per name, its token for cloudflared-public.
+// Routes themselves need no Cloudflare call (the host's watcher writes them to the edge), so no token leaves the host.
+export function publicTunnelName(cfg: Cluster): string {
+  return `agentlab-${cfg.name}-public`;
+}
+
+export const PUBLIC_TOKEN = 'secrets/cloudflare-public-tunnel.token'; // under <data>, root only
+
+// Whether the public URLs are live after a sync: ok, or why not (what the host tells an agent that asks).
+export interface PublicOutcome {
+  ok: boolean;
+  why: string;
+}
+
+// The DNS records of `zone` that are the public tunnel's: agentlab's own (by its comment) CNAMEs to a tunnel.
+function ours(r: Json, name: string): boolean {
+  return r['comment'] === name && r['type'] === 'CNAME' && s(r['content']).endsWith('.cfargotunnel.com');
+}
+
+// A name the [public] pattern makes: `{name}` and `{agent}` stand for one or more of a DNS label's characters.
+function patternMatcher(pattern: string): RegExp {
+  const label = '[a-z0-9-]+';
+  return new RegExp(`^${esc(pattern).replace(esc(NAME_SLOT), label).replace(esc(AGENT_SLOT), label)}$`);
+}
+
+function esc(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export async function syncPublic(cfg: Cluster, plan: Plan, fetcher?: Fetch): Promise<PublicOutcome> {
+  const pub = cfg.public;
+  if (!pub.enabled) return { ok: false, why: 'public URLs are off on this cluster ([public])' };
+  if (!configured(cfg)) {
+    const why =
+      'there is no Cloudflare API token: save one with "Cloudflare Tunnel → Edit" and "Zone · DNS → Edit" ' +
+      '(agentctl secret set cloudflare-api), then run agentctl apply';
+    warn(`[public] is on but ${why}`);
+    return { ok: false, why };
+  }
+  const api = new Api(readFileSync(cfg.cloudflare.api_token_file, 'utf8').trim(), fetcher);
+  const zones = await api.list('GET', `/zones?name=${pub.zone}`);
+  const zone = zones[0];
+  if (!zone) throw new Failed(`[public] zone ${pub.zone} not found for this API token: give it DNS access to the zone`);
+  cfg.cloudflare.account_id ||= s(obj(zone['account'])['id']);
+  const st = new Setup(cfg, api, plan);
+  const name = publicTunnelName(cfg);
+  const account = cfg.cloudflare.account_id;
+  const found = await api.list('GET', `/accounts/${account}/cfd_tunnel?name=${name}&is_deleted=false`);
+  let tunnel = found[0] ? s(found[0]['id']) : '';
+  if (!tunnel) {
+    const made = await st.write(`create tunnel ${name}`, 'POST', `/accounts/${account}/cfd_tunnel`, {
+      name,
+      config_src: 'cloudflare',
+    });
+    tunnel = isObject(made) ? s(made['id']) : '<new tunnel id>';
+  }
+  const hosts = wildcards(cfg);
+  const want: Json[] = [...hosts.map((h) => ({ hostname: h, service: PUBLIC_EDGE })), { service: 'http_status:404' }];
+  const path = `/accounts/${account}/cfd_tunnel/${tunnel}/configurations`;
+  const current = tunnel.startsWith('<') ? {} : await api.object('GET', path);
+  const have = objs(obj(current['config'])['ingress']).map((r) =>
+    Object.fromEntries(['hostname', 'service'].filter((k) => r[k]).map((k) => [k, r[k]])),
+  );
+  if (!same(have, want)) {
+    await st.write(`set tunnel ${name} to send ${hosts.join(', ')} to the edge's public entrypoint`, 'PUT', path, {
+      config: { ingress: want },
+    });
+  }
+  const zoneId = s(zone['id']);
+  const target = `${tunnel}.cfargotunnel.com`;
+  const records = await api.listAll(`/zones/${zoneId}/dns_records`); // every page
+  for (const host of hosts) {
+    const there = records.filter((r) => r['name'] === host);
+    if (there.some((r) => r['type'] === 'CNAME' && r['content'] === target && r['proxied'])) continue;
+    const body = { type: 'CNAME', name: host, content: target, proxied: true, comment: name };
+    const first = there[0];
+    if (first && (there.length > 1 || first['type'] !== 'CNAME' || first['comment'] !== name)) {
+      throw new Failed(
+        `the zone already has a ${host} record agentlab didn't create: remove it or change [public] hostname`,
+      );
+    }
+    if (first)
+      await st.write(`point ${host} at ${name}`, 'PUT', `/zones/${zoneId}/dns_records/${s(first['id'])}`, body);
+    else await st.write(`add DNS ${host} -> ${name}`, 'POST', `/zones/${zoneId}/dns_records`, body);
+  }
+  // a wildcard of an earlier pattern (or a removed agent) goes
+  for (const r of records) {
+    if (ours(r, name) && !hosts.includes(s(r['name']))) {
+      await st.write(`remove the DNS record ${s(r['name'])}`, 'DELETE', `/zones/${zoneId}/dns_records/${s(r['id'])}`);
+    }
+  }
+  // an exact record (say an old DockFlare one) beats the wildcard: that name never reaches this tunnel
+  const matches = patternMatcher(pub.hostname);
+  const exact = records.filter(
+    (r) =>
+      ['A', 'AAAA', 'CNAME'].includes(s(r['type'])) &&
+      !s(r['name']).startsWith('*') &&
+      matches.test(s(r['name'])) &&
+      r['comment'] !== name,
+  );
+  if (exact.length) {
+    warn(
+      `an exact DNS record beats the wildcard, so these names do not reach the public tunnel: ` +
+        `${exact.map((r) => `${s(r['name'])} (${s(r['type'])} ${s(r['content'])})`).join(', ')}. ` +
+        'Moving from DockFlare? Remove its per-agent stack and these records, then run agentlab expose again.',
+    );
+  }
+  const tokenPath = `${cfg.data}/${PUBLIC_TOKEN}`;
+  if (tunnel.startsWith('<')) {
+    await plan.do(`save the public tunnel token to ${tokenPath}`);
+  } else {
+    const token = s(await api.call('GET', `/accounts/${account}/cfd_tunnel/${tunnel}/token`));
+    if (plan.dry) {
+      if (!isFile(tokenPath)) await plan.do(`save the public tunnel token to ${tokenPath}`);
+    } else if (writeIfChanged(tokenPath, token, 0o600)) {
+      await plan.do(`saved the public tunnel token to ${tokenPath} (cloudflared-public reads its copy)`);
+    }
+  }
+  say(`  Public URLs: ${hosts.join(', ') || 'no agents yet'} -> tunnel ${name} (only routes agents expose)`);
+  return { ok: true, why: '' };
+}
+
+// [public] turned off (or removed): the wildcard DNS records agentlab made for the public tunnel go, then the tunnel
+// (its connections cleaned up first, or Cloudflare refuses). Only what agentlab made: records by its comment and a
+// tunnel CNAME, the tunnel by its name. Safe to run again: what is gone isn't asked for twice. The cluster's own
+// tunnel is never touched. false when it could not (no token), so the caller keeps its local traces to retry.
+export async function dropPublic(cfg: Cluster, plan: Plan, fetcher?: Fetch): Promise<boolean> {
+  if (!configured(cfg)) {
+    warn(
+      '[public] is off, but the public tunnel and its DNS records are still in Cloudflare and there is no API token ' +
+        'to remove them with: save one (agentctl secret set cloudflare-api), then run agentctl apply',
+    );
+    return false;
+  }
+  const api = new Api(readFileSync(cfg.cloudflare.api_token_file, 'utf8').trim(), fetcher);
+  const name = publicTunnelName(cfg);
+  const named = cfg.public.zone !== '';
+  const zones = named ? await api.list('GET', `/zones?name=${cfg.public.zone}`) : await api.listAll('/zones');
+  cfg.cloudflare.account_id ||= s(obj(zones[0]?.['account'])['id']);
+  const st = new Setup(cfg, api, plan);
+  const account = cfg.cloudflare.account_id;
+  for (const zone of zones) {
+    const zoneId = s(zone['id']);
+    let records: Json[];
+    try {
+      records = await api.listAll(`/zones/${zoneId}/dns_records`);
+    } catch (error) {
+      if (!named && error instanceof ApiError && error.status === 403) continue; // a zone this token has no DNS in
+      throw error;
+    }
+    for (const r of records.filter((x) => ours(x, name))) {
+      await st.write(`remove the DNS record ${s(r['name'])}`, 'DELETE', `/zones/${zoneId}/dns_records/${s(r['id'])}`);
+    }
+  }
+  const found = account ? await api.list('GET', `/accounts/${account}/cfd_tunnel?name=${name}&is_deleted=false`) : [];
+  const tunnel = found[0] ? s(found[0]['id']) : '';
+  if (tunnel) {
+    const base = `/accounts/${account}/cfd_tunnel/${tunnel}`;
+    await st.write(`clean up the connections of tunnel ${name}`, 'DELETE', `${base}/connections`);
+    await st.write(`delete tunnel ${name}`, 'DELETE', base);
+  }
+  return true;
 }

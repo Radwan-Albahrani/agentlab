@@ -1,8 +1,19 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
-import { hubAddress } from '@agentlab/cluster';
+import {
+  hubAddress,
+  parseState,
+  PUBLIC_EDGE_FILE,
+  PUBLIC_EDGE_PORT,
+  PUBLIC_ENTRYPOINT,
+  PUBLIC_STATE,
+  PUBLIC_VIEW,
+  publicEdgeText,
+  publicView,
+  type PublicRoute,
+} from '@agentlab/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/contracts/accounts';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   agentIp,
@@ -36,6 +47,7 @@ export const EDGE_SUBNET = '10.207.0.0/24';
 // Fixed, below the network's .128/25 pool for everything else, so the tunnel container can name it in extra_hosts.
 export const EDGE_IP = '10.207.0.2';
 export const TUNNEL_TOKEN_DIR = 'secrets/cloudflared';
+export const PUBLIC_TOKEN_DIR = 'secrets/cloudflared-public'; // [public]'s own tunnel
 export const CLOUDFLARED_UID = 65532; // the image's nonroot user
 export const GATE_SECRETS_DIR = 'secrets/gate';
 export const GATE_SECRETS = '/run/agentlab-gate';
@@ -195,6 +207,8 @@ export function edgeService(cfg: Cluster): Doc {
     '--global.sendanonymoususage=false',
     '--log.level=WARN',
   ];
+  // [public]: agents' public routes arrive here from their own tunnel; no host port, no other router listens on it
+  if (cfg.public.enabled) command.push(`--entrypoints.${PUBLIC_ENTRYPOINT}.address=:${PUBLIC_EDGE_PORT}`);
   const ports = [`127.0.0.1:${INGRESS_PORT}:${ingress}`];
   const volumes = [`${data}/rendered/edge:/etc/traefik/dynamic:ro`];
   if (auth.ingress === 'tailscale') {
@@ -250,7 +264,7 @@ export function edgeService(cfg: Cluster): Doc {
 }
 
 // The tunnel container for private names; its token comes from a file, never the compose text.
-export function cloudflaredService(cfg: Cluster): Doc {
+export function cloudflaredService(cfg: Cluster, tokens = TUNNEL_TOKEN_DIR): Doc {
   return {
     image: pins.image(cfg, 'cloudflared'),
     restart: 'unless-stopped',
@@ -264,7 +278,7 @@ export function cloudflaredService(cfg: Cluster): Doc {
       '--token-file',
       '/etc/cloudflared/token',
     ],
-    volumes: [`${cfg.data}/${TUNNEL_TOKEN_DIR}:/etc/cloudflared:ro`],
+    volumes: [`${cfg.data}/${tokens}:/etc/cloudflared:ro`],
     extra_hosts: privateNames(cfg).map((h) => `${h}:${EDGE_IP}`),
     networks: { [EDGE_NETWORK]: { aliases: ['cloudflared'] } },
     healthcheck: {
@@ -276,6 +290,23 @@ export function cloudflaredService(cfg: Cluster): Doc {
     },
     mem_limit: '128m',
   };
+}
+
+// [public]'s tunnel: its own token, every request to the edge's `public` entrypoint (any auth mode).
+export function publicCloudflaredService(cfg: Cluster): Doc {
+  const svc = cloudflaredService(cfg, PUBLIC_TOKEN_DIR);
+  delete svc['extra_hosts'];
+  svc['networks'] = { [EDGE_NETWORK]: { aliases: ['cloudflared-public'] } };
+  return svc;
+}
+
+// [public]'s routes as agents asked for them (<data>/state); none when the file is missing or broken.
+export function publicRoutes(cfg: Cluster): PublicRoute[] {
+  try {
+    return parseState(readFileSync(join(cfg.data, 'state', PUBLIC_STATE), 'utf8'));
+  } catch {
+    return [];
+  }
 }
 
 // Everyone allowed to sign in by name: agent owners and admins.
@@ -420,6 +451,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
   }
   if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg);
   if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg);
+  if (cfg.public.enabled) services['cloudflared-public'] = publicCloudflaredService(cfg);
   const networks = [EDGE_NETWORK, DOCKET_NETWORK, ...(cfg.hub.publish ? [HUB_PUBLISHED_NETWORK] : [])];
   return { services, networks: external(...networks) };
 }
@@ -902,12 +934,17 @@ export function firewall(cfg: Cluster): string {
   );
 }
 
-export function allFiles(cfg: Cluster): Map<string, string> {
+export function allFiles(cfg: Cluster, routes: PublicRoute[] = publicRoutes(cfg)): Map<string, string> {
   const out = new Map<string, string>([
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
     ['firewall/agentlab.nft', firewall(cfg)],
   ]);
+  if (cfg.public.enabled) {
+    // the host's watcher writes these two the same way as agents add routes (apps/host watch/expose.ts)
+    out.set(PUBLIC_EDGE_FILE, publicEdgeText(cfg, routes));
+    out.set(PUBLIC_VIEW, `${JSON.stringify(publicView(cfg, routes), null, 2)}\n`);
+  }
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(
       `compose/${stack}/docker-compose.yml`,
@@ -926,6 +963,17 @@ export async function writeRendered(cfg: Cluster, plan: Plan): Promise<string[]>
     if (!differs(path, text)) continue;
     changed.push(rel);
     await plan.do(`write rendered/${rel}`, null, () => writeIfChanged(path, text));
+  }
+  if (!cfg.public.enabled) {
+    // [public] off: copies from when it was on go (the edge then serves no public route, the hub lists none)
+    for (const rel of [PUBLIC_EDGE_FILE, PUBLIC_VIEW]) {
+      const path = join(cfg.data, 'rendered', rel);
+      if (!existsSync(path)) continue;
+      changed.push(rel);
+      await plan.do(`remove rendered/${rel} ([public] is off)`, null, () => {
+        rmSync(path, { force: true });
+      });
+    }
   }
   return changed;
 }

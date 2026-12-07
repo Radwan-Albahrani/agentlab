@@ -1,6 +1,10 @@
 // The shell's screens: the menu, Home, the live board, the activity feed, search, the agents and an agent's page.
 // Hidden or out-of-scope things are left out here, never sent to the browser.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PUBLIC_VIEW } from '@agentlab/cluster';
+import { PublicRouteView } from '@agentlab/contracts/host';
 import {
   ACCOUNTS,
   agents as agentsOf,
@@ -103,7 +107,7 @@ export async function nav(v: View): Promise<Json> {
     if (color) colors[p] = color;
   }
   return {
-    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks),
+    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks, publicRoutes(v.hub.env.rendered)),
     agents,
     colors,
     allAgents: shown(v.ctx, 'page.agents'),
@@ -173,7 +177,18 @@ export async function overview(v: View): Promise<Json> {
     const who = person(v.ctx);
     const phone = who ? v.hub.phones.reregister(who) : null;
     const chats = askingChats(v);
-    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches });
+    const exposed = publicRoutes(v.hub.env.rendered);
+    out['needs'] = needs(v.ctx, {
+      summaries: sums,
+      comps,
+      chats,
+      snapshot,
+      docket,
+      failed,
+      phone,
+      watches,
+      publicRoutes: exposed,
+    });
     out['snoozed'] = v.hub.inbox.snoozed(v.ctx.viewer.email); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);
@@ -430,7 +445,31 @@ export async function agent(v: View, prof: string): Promise<Json> {
   out['convert'] = host ? null : (converts(v, snapshot.usage, prof)[0] ?? null);
   out['owner'] = agentsOf(v.ctx.cluster).get(prof)?.owner ?? '';
   out['mine'] = mine(v.ctx, prof); // as the routes' own.{0} gate decides it
+  out['public'] = v.ctx.cluster.public.enabled && !host ? publicRoutesOf(v.hub.env.rendered, prof) : [];
   return out;
+}
+
+// Every agent's public routes ([public]) as the host's watcher last wrote them, each with where it stands; [] when off
+// or unreadable.
+export function publicRoutes(rendered: string): PublicRouteView[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(readFileSync(join(rendered, PUBLIC_VIEW), 'utf8')) as unknown;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((r: unknown) => {
+    const got = PublicRouteView.safeParse(r);
+    return got.success ? [got.data] : [];
+  });
+}
+
+// The agent's own public routes, for its page.
+export function publicRoutesOf(rendered: string, prof: string): Omit<PublicRouteView, 'agent'>[] {
+  return publicRoutes(rendered)
+    .filter((r) => r.agent === prof)
+    .map(({ agent: _agent, ...r }) => r);
 }
 
 // The agent's own Accounts page minus hidden items, plus its browser link.

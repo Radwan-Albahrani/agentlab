@@ -42,6 +42,7 @@ export class FakeCloudflare {
   refuseAppFlag = false; // the per-app client sign-in flag is refused with 12130
   ownGroups: string[] | null = null; // the token's permission group names, when it may read itself
   calls: [string, string][] = [];
+  cleaned: string[] = []; // tunnels whose connections were cleaned up (a tunnel is deleted only after)
   ipRoutes: Json[] = []; // private IP routes on tunnels (teamnet)
   // device profiles: the default one in Exclude mode, as a new account has it
   profile: Json = { default: true, exclude: [{ address: '10.0.0.0/8' }] };
@@ -50,18 +51,41 @@ export class FakeCloudflare {
   lists: Record<string, string[]> = {}; // Gateway list id -> items
   groups: Record<string, Json> = {}; // Access group id -> group
 
+  pageCap = Infinity; // most results of a list per page, whatever per_page asks (DNS records and zones)
+  failStatus: number | null = null; // every call is answered with this HTTP status (a 5xx outage)
+  failFetch: ((method: string, path: string) => Error | null) | null = null; // a network failure, thrown by fetch
+
   readonly fetch = (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const full = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : undefined;
+    const failure = this.failFetch?.(method, full.slice(API.length));
+    if (failure) return Promise.reject(failure);
+    if (this.failStatus) return Promise.resolve(new Response('bad gateway', { status: this.failStatus }));
     try {
       const result = this.call(method, full.slice(API.length), body);
-      return Promise.resolve(Response.json({ success: true, result: result ?? null }));
+      return Promise.resolve(Response.json(this.paged(method, full.slice(API.length), result)));
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       return Promise.resolve(Response.json({ success: false, errors: error.errors }, { status: error.status }));
     }
   };
+
+  // The reply: a list asked for by pages (per_page and page in its query) gets its slice and Cloudflare's result_info.
+  private paged(method: string, fullPath: string, result: unknown): Json {
+    const whole: Json = { success: true, result: result ?? null };
+    const [path = '', query = ''] = fullPath.split('?');
+    const params = new URLSearchParams(query);
+    if (method !== 'GET' || !Array.isArray(result) || !params.has('per_page')) return whole;
+    if (!path.endsWith('/dns_records') && path !== '/zones') return whole;
+    const size = Math.min(Number(params.get('per_page')), this.pageCap);
+    const page = Number(params.get('page') ?? 1);
+    return {
+      success: true,
+      result: result.slice((page - 1) * size, page * size),
+      result_info: { page, per_page: size, total_count: result.length, total_pages: Math.ceil(result.length / size) },
+    };
+  }
 
   call(method: string, fullPath: string, body?: Json): unknown {
     this.calls.push([method, fullPath]);
@@ -114,6 +138,17 @@ export class FakeCloudflare {
       this.tunnels.push({ id: `t${this.tunnels.length + 1}`, name: b['name'] });
       return this.tunnels.at(-1);
     }
+    if (path.endsWith('/connections') && method === 'DELETE') {
+      this.cleaned.push(path.split('/').at(-2) ?? '');
+      return {};
+    }
+    if (path.includes('/cfd_tunnel/') && method === 'DELETE') {
+      const tid = lastPart(path);
+      if (!this.cleaned.includes(tid)) throw new Refused(400, [{ message: 'tunnel has active connections' }]);
+      this.tunnels = this.tunnels.filter((t) => t['id'] !== tid);
+      delete this.configs[tid];
+      return {};
+    }
     if (path.endsWith('/configurations')) {
       const tid = path.split('/').at(-2) ?? '';
       if (method === 'PUT') this.configs[tid] = b;
@@ -127,6 +162,10 @@ export class FakeCloudflare {
     if (path.endsWith('/dns_records') && method === 'POST') {
       this.dns.push({ ...b, id: `d${this.dns.length}` });
       return this.dns.at(-1);
+    }
+    if (path.includes('/dns_records/') && method === 'PUT') {
+      this.dns = this.dns.map((r) => (r['id'] === lastPart(path) ? { ...b, id: r['id'] } : r));
+      return {};
     }
     if (path.includes('/dns_records/') && method === 'DELETE') {
       this.dns = this.dns.filter((r) => r['id'] !== lastPart(path));

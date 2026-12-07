@@ -47,6 +47,13 @@ Your owner's companions ({{COMPANIONS}}) are bots that run next to you; their co
 and yours to change. Use the `companion` skill for how (test, commit, restart, logs, what lives in the hub).
 <!-- /companions -->
 
+### Public URLs (when the cluster has them on)
+- `agentlab expose <port> [name] [--path /prefix]` asks to publish a port of this agent on the internet (e.g. for a
+  webhook). Your owner approves it on the hub first; the command says so and where. `agentlab unexpose <name>` takes
+  it off; `agentlab exposed` lists them and whether each is live.
+- Anyone can open an exposed URL, with no sign-in: expose only what is meant to be public, and ask your owner first.
+- The service must listen on `0.0.0.0`. T3's port (3773) is public only under `/api/hooks/`.
+
 ### Installing tools
 - No sudo. Use `brew install <tool>` (Homebrew; packages persist), `bun add -g` (or `npm i -g`), `pip install --user`,
   or a tool's own user-level installer (e.g. `curl -fsSL https://bun.sh/install | bash`).
