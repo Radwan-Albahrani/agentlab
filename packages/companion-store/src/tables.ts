@@ -407,13 +407,17 @@ export interface RunPos {
   done: boolean;
 }
 
-// How a review was sized: its size, the lead's model and how many finding lanes ran (0: one pass, no children).
+// How a review was sized: its size, who sized it, the lead's model, how often Opus advised it and how many finding lanes
+// ran (0: one pass, no children).
 export interface ShownPlan {
   complexity: string;
   risk: boolean;
+  guard: boolean;
+  sized: string; // haiku, sonnet, or unsure when neither could
   reviewer: string;
+  advised?: number;
   lanes: number;
-  models: string; // "Sonnet/low review · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
+  models: string; // "lead low · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
 }
 
 // A PR's latest review on the hub's list; queued/reviewing come from its review job.

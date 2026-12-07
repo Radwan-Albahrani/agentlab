@@ -114,8 +114,15 @@ function claudeEnv(ctx: Ctx): Record<string, string | undefined> {
   return env;
 }
 
-// One quick read-only model call on T3's default provider.
-export async function triage(ctx: Ctx, prompt: string): Promise<{ ok: boolean; text: string }> {
+// One read-only model call on T3's default provider: the quick model, or Sonnet (standard) or Opus (deep) at an effort.
+const TRIAGE_MODEL = { quick: 'haiku', standard: 'sonnet', deep: 'opus' } as const;
+
+export async function triage(
+  ctx: Ctx,
+  prompt: string,
+  tier: keyof typeof TRIAGE_MODEL = 'quick',
+  effort?: 'low' | 'medium',
+): Promise<{ ok: boolean; text: string }> {
   const model = str(t3.defaultSelection(ctx)?.['model']);
   if (model.startsWith('claude')) {
     // no MCP servers, settings, tools or saved session: about 2 s instead of 4-7
@@ -123,7 +130,8 @@ export async function triage(ctx: Ctx, prompt: string): Promise<{ ok: boolean; t
       'claude',
       '-p',
       '--model',
-      'haiku',
+      TRIAGE_MODEL[tier],
+      ...(effort ? ['--effort', effort] : []),
       '--max-turns',
       '1',
       '--strict-mcp-config',
@@ -147,7 +155,7 @@ export async function triage(ctx: Ctx, prompt: string): Promise<{ ok: boolean; t
       '-s',
       'read-only',
       '-c',
-      'model_reasoning_effort="low"',
+      `model_reasoning_effort="${effort ?? 'low'}"`,
       '-o',
       out,
       '-',
@@ -241,7 +249,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       return { ok: true as const };
     });
     serve(scope, bridge.triage, async (input) => {
-      const r = await triage(ctx, input.message);
+      const r = await triage(ctx, input.message, input.model, input.effort);
       if (!r.ok) throw refuse(502, r.text || 'no answer');
       return { text: r.text };
     });

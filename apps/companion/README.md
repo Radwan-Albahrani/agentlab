@@ -70,20 +70,27 @@ What it does:
   screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
   hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
   one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
-  first** ("Size reviews first", on by default, Claude agents only): the quick model (Haiku) reads only the PR's facts
-  and answers its size (trivial, small, medium, large), a risk flag, whether it is runnable and removes behaviour, and
-  whether it is sure; the changed files can only raise that, and an unsure answer counts as risky. From it come the
-  lead's model and effort, the finding lanes (none for a trivial PR, which the lead reviews in one pass; no QA for
-  docs-only; the traced lane only from medium up or when risky) and a model and effort per child
-  (`reviewer/triage.ts`; the model ids are `COMPANION_MODEL_QUICK`, `_STANDARD` and `_DEEP`). Reviews used to run on
-  Opus at its default (medium) effort, and that is the ceiling: no pick goes above medium. Low: trivial and small
-  diffs, docs and tests. Sonnet: the lead, the lanes and the verify unless the PR is risky; Haiku: the context and the
-  rules lane (the context of a large PR: Sonnet). Opus at medium: the lead of a large or risky PR, the correctness
-  lanes and the verify of a risky one (the traced lane of a large one). A lead or lane on a smaller model that cannot
-  judge a candidate sends that one to an Opus verify child instead of redoing the review; high effort exists only as
-  the second step of that, for a confirmed serious finding medium could not settle. A sizing that fails or is
-  unreadable falls back to every lane on the default model. The plan is kept on the review (the hub shows "small ·
-  Sonnet · 3 lanes") and the GitHub review ends with a "Models" line. Reviews asked
+  first** (Claude agents only, no setting): a ladder, so a cheap model decides whenever it can. Haiku (low effort)
+  reads only the PR's facts and answers its size (trivial, small, medium, large), a risk flag, a guard flag (security
+  or auth, secrets, data loss or migrations, concurrency in shared state), whether it is runnable and removes
+  behaviour, and whether it is sure; the changed files can only raise that. When Haiku is sure, that is the plan. When
+  it is unsure, fails, is too slow or answers garbage, Sonnet (medium) reads the diff (capped at 60 000 characters,
+  90 s) and sizes it again, and says whether it can lead the review or the PR needs Opus. When Sonnet fails (or the
+  diff is over the cap, which skips it) Opus (medium, 100 s) sizes it the same way, and when Opus fails too Opus
+  (medium) leads the review with every lane. No review runs un-sized; only an agent that is not on Claude gets the
+  plain brief on its default model. From the sizing come the lead's model and effort, the finding lanes (none for a
+  trivial PR, which the lead reviews in one pass; no QA for docs-only; the traced lane only from medium up or when
+  risky) and a model and effort per child (`reviewer/triage.ts`; the model ids are `COMPANION_MODEL_QUICK`,
+  `_STANDARD` and `_DEEP`). Effort ceilings: Haiku low, Sonnet medium (low for trivial and small diffs, docs and
+  tests), Opus medium; high exists only as the second step of an advisor consult, for a confirmed serious finding
+  medium could not settle. Sonnet leads, runs the lanes and the verify, and Haiku the context and the rules lane (the
+  context of a large PR: Sonnet). Opus is an advisor: when the lead or a lane meets a candidate it cannot judge, or one
+  hard call, the lead asks one fresh Opus (medium) child one narrow question with just the hunks it turns on, through
+  `delegate_task` with the exact model and options its brief names. The guard keeps quality where an advisor would only
+  see what the lead noticed: a PR the path rules or either model's call mark as guarded gets Opus (medium) on the
+  correctness lanes and the verify directly, still led by Sonnet (a trivial one is reviewed by Opus in one pass), and a
+  PR Sonnet says it cannot lead runs on Opus. The plan is kept on the review (the hub shows "Sonnet sized it · Sonnet
+  lead · Opus advised 2×") and the GitHub review ends with a "Models" line. Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:

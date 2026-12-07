@@ -177,29 +177,42 @@ function planNote(plan: Plan, models: Models): string {
     ...(plan.context ? [`- the context child: ${onModel(models, plan.context)}`] : []),
     ...plan.lanes.map((l) => `- lane ${l.id}: ${onModel(models, l)}`),
     ...(plan.verify ? [`- the verify children: ${onModel(models, plan.verify)}`] : []),
-    `- an escalated candidate's verify child (step 5): ${onModel(models, plan.escalate)}`,
+    `- the advisor (step 5), one narrow question per child: ${onModel(models, plan.advisor)}`,
   ];
   const size = `${plan.complexity}${plan.risk ? ' and risky' : ''}`;
-  const which = `This chat runs on ${name(plan.reviewer.model)}: a quick triage read the PR's facts and sized it ${size}.`;
+  const sizer = {
+    haiku: `a quick triage read the PR's facts and sized it ${size}`,
+    sonnet: `Sonnet read its diff and sized it ${size}`,
+    opus: `Opus read its diff and sized it ${size}`,
+    none: 'no model could size it, so every lane runs',
+  }[plan.sized];
+  const which = `This chat runs on ${name(plan.reviewer.model)}: ${sizer}.`;
+  const guard = plan.guard
+    ? ' It touches security, secrets, data loss or shared-state concurrency: its correctness lanes and verify run on Opus\ndirectly, since an advisor only sees what the lead noticed.'
+    : '';
   if (!plan.lanes.length) {
-    return `${which} It is small enough to review yourself in this chat, in one pass, without child threads, except the\nescalation child of step 5.\n\n`;
+    return `${which}${guard} It is small enough to review yourself in this chat, in one pass, without child threads, except the\nadvisor of step 5.\n\n`;
   }
   return (
-    `${which} Start each child thread with delegate_task and exactly these settings (a model T3 refuses: run that\n` +
+    `${which}${guard} Start each child thread with delegate_task and exactly these settings (a model T3 refuses: run that\n` +
     `child on the default model instead); a child never picks a bigger model or more effort itself:\n${rows.join('\n')}\n\n`
   );
 }
 
-const ESCALATE = (
+const ADVISE = (
   plan: Plan,
   models: Models,
-): string => `Escalate, never redo. When you or a lane on a smaller model meet a candidate they cannot judge with confidence (a
-possible security issue, a subtle race or ordering bug, a big blast radius, data that may be lost), the one candidate goes
-to one fresh verify child thread on ${onModel(models, plan.escalate)}, with the disproving brief above; its verdict stands.
-Do not redo the review or a lane on a bigger model. Lanes mark such a candidate "unsure" in their report. Everything else
-is verified on its planned model. Only when that child confirms a serious finding (a security hole, data loss, a large
-blast radius) and still cannot settle it, run that one verify again on ${onModel(models, DEEPEN)}; more effort is never
-for anything else. Count the candidates you escalated and write the number as "escalated" in review.json.`;
+): string => `Advise, never hand over. Opus is the advisor: it never leads, runs a lane or reads the whole PR, because it costs the
+most and sees only what it is shown. When you or a lane meet a candidate you cannot judge with confidence (a possible
+security issue, a subtle race or ordering bug, a big blast radius, data that may be lost), or you face one hard call,
+start one fresh child thread with delegate_task on ${onModel(models, plan.advisor)}. Ask one narrow question: that one
+candidate or call, with only the hunks and file:line it turns on, the disproving brief above, and what you need back
+(confirmed, refuted or still unsure, with the evidence); never the diff, the review so far or another candidate. Its
+verdict stands for that question. Do not redo the review or a lane on a bigger model. Lanes mark such a candidate
+"unsure" in their report. Everything else is verified on its planned model. Only when the advisor confirms a serious
+finding (a security hole, data loss, a large blast radius) and still cannot settle it, ask that one question again on
+${onModel(models, DEEPEN)}; more effort is never for anything else. Count the questions you asked and write the number
+as "advised" in review.json.`;
 
 const CONTEXT = (box: string): string => `## 3. Context beyond the diff
 More context is not better: every line a lane reads competes with the code for its attention. So one T3 child thread
@@ -243,7 +256,7 @@ ${candidate}
 Disprove each candidate yourself; it survives only if it fails to:
 ${VERIFY_RULES}
 
-${ESCALATE(plan, models)}
+${ADVISE(plan, models)}
 
 ${REST}`;
   }
@@ -266,7 +279,7 @@ ${only}${plan ? lanes.map((id) => LANE[id]).join('\n') : LANES}
 ${candidate}${qa}
 
 ## 5. Verify
-${VERIFY}${plan ? `\n\n${ESCALATE(plan, models)}` : ''}
+${VERIFY}${plan ? `\n\n${ADVISE(plan, models)}` : ''}
 
 ${REST}`;
 }
@@ -306,8 +319,8 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
     plan && !plan.lanes.length
       ? 'Do the work yourself in this chat, verify what you find, then hand the result'
       : 'Do the work through T3 child threads, verify what they find, then hand the result';
-  const escalated = plan
-    ? '\nAdd "escalated": <the number of candidates you sent to the Opus verify child, 0 for none> to review.json.'
+  const advised = plan
+    ? '\nAdd "advised": <the number of questions you put to the Opus advisor, 0 for none> to review.json.'
     : '';
   return `Review and QA pull request ${repo}#${n}: "${f.title}" by ${f.author}, for ${owner}. ${f.url}
 Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again}
@@ -398,7 +411,7 @@ Then write ${box}/review.json LAST:
    development build of this branch would let the next review run them.'>"}
 Blocking findings first, one per underlying problem. When nothing clears the bar, write it all the same with an
 empty list: a clean review is handed over like any other, and the companion records it as approved. For example:
-{"head": "${f.head}", "findings": [], "qa": {"verdict": "pass", "report": "qa.md", "images": []}, "threads": []}${escalated}
+{"head": "${f.head}", "findings": [], "qa": {"verdict": "pass", "report": "qa.md", "images": []}, "threads": []}${advised}
 
 Then settle this chat so it leaves the owner's active list: call t3_thread_organize with action "settle" and no
 threadId (it applies when your turn ends). Settle only once review.json is written; a chat that asks a question or

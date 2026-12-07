@@ -1,5 +1,5 @@
 import type { Pull } from '../api/types';
-import { arrange, grouped, matches, outdated, planLine } from './pulls';
+import { arrange, grouped, matches, outdated, planLine, sizeLine } from './pulls';
 
 const pull = (over: Partial<Pull>): Pull => ({
   id: 'example/app#1',
@@ -56,11 +56,36 @@ describe('pull requests', () => {
     expect(outdated(pull({ review: { ...review, head: 'aaa' } }))).toBe(false);
   });
 
-  it('says how a review was sized', () => {
-    const plan = { complexity: 'small', risk: false, reviewer: 'sonnet', lanes: 2, models: '' } as const;
-    expect(planLine(plan)).toBe('small · Sonnet · 2 lanes');
-    expect(planLine({ ...plan, lanes: 1 })).toBe('small · Sonnet · 1 lane');
-    expect(planLine({ ...plan, complexity: 'trivial', lanes: 0 })).toBe('trivial · Sonnet · one pass');
-    expect(planLine({ ...plan, complexity: 'large', risk: true, reviewer: 'opus' })).toBe('large · risky · Opus · 2 lanes');
+  it('says which rungs of the ladder a review climbed', () => {
+    const plan = {
+      complexity: 'small',
+      risk: false,
+      guard: false,
+      sized: 'haiku',
+      reviewer: 'sonnet',
+      lanes: 2,
+      models: '',
+    } as const;
+    expect(planLine(plan)).toBe('Haiku sized it · Sonnet lead');
+    expect(planLine({ ...plan, sized: 'sonnet', advised: 2 })).toBe('Sonnet sized it · Sonnet lead · Opus advised 2×');
+    expect(planLine({ ...plan, sized: 'opus', reviewer: 'opus' })).toBe('Opus sized it · Opus lead');
+    expect(planLine({ ...plan, sized: 'none', reviewer: 'opus' })).toBe('Sizing failed · Opus lead');
+  });
+
+  it('says what a review was sized as', () => {
+    const plan = {
+      complexity: 'small',
+      risk: false,
+      guard: false,
+      sized: 'haiku',
+      reviewer: 'sonnet',
+      lanes: 2,
+      models: '',
+    } as const;
+    expect(sizeLine(plan)).toBe('small · 2 lanes');
+    expect(sizeLine({ ...plan, lanes: 1 })).toBe('small · 1 lane');
+    expect(sizeLine({ ...plan, complexity: 'trivial', lanes: 0 })).toBe('trivial · one pass');
+    expect(sizeLine({ ...plan, complexity: 'large', risk: true })).toBe('large · risky · 2 lanes');
+    expect(sizeLine({ ...plan, complexity: 'large', risk: true, guard: true })).toBe('large · guarded · 2 lanes');
   });
 });

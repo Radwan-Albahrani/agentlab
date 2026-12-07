@@ -2,7 +2,7 @@
 // from its database (read-only, @agentlab/t3db).
 import { existsSync } from 'node:fs';
 import { CallError, client, type Client } from '@agentlab/contracts';
-import { bridge, health, KEY_HEADER } from '@agentlab/contracts/bridge';
+import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/contracts/bridge';
 import {
   Message,
   Request,
@@ -195,10 +195,16 @@ export async function escalate(thread: string): Promise<Reply> {
   return done(() => api().escalate({ thread }));
 }
 
-// One quick model call on the agent's own provider; '' when it failed.
-export async function triage(prompt: string): Promise<{ ok: boolean; text: string; error: string }> {
+// One model call on the agent's own provider: the quick model, or Sonnet (`standard`) or Opus (`deep`) with a larger
+// prompt; '' when it failed.
+export async function triage(
+  prompt: string,
+  model: 'quick' | 'standard' | 'deep' = 'quick',
+  effort?: 'low' | 'medium',
+): Promise<{ ok: boolean; text: string; error: string }> {
   try {
-    const { text } = await api().triage({ message: prompt.slice(0, 20_000) });
+    const message = prompt.slice(0, model === 'quick' ? 20_000 : MAX_TRIAGE);
+    const { text } = await api().triage({ message, model, ...(effort ? { effort } : {}) });
     return { ok: true, text, error: '' };
   } catch (error) {
     return { ok: false, text: '', error: why(error) };

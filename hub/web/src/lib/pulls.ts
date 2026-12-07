@@ -60,8 +60,14 @@ export function grouped(items: Pull[], me: string): { mine: Pull[]; others: Pull
 /** The review is of an older commit than the PR's head. */
 export const outdated = (p: Pull) => !!p.review?.head && p.review.head !== p.head && p.review.status === 'done';
 
-/** How a review was sized, on its card: "small · Sonnet · 2 lanes". */
+/** The ladder a review climbed: "Sonnet sized it · Sonnet lead · Opus advised 2×". */
 export function planLine(plan: ReviewPlan): string {
+  const sized = plan.sized === 'none' ? 'Sizing failed' : `${capitalize(plan.sized)} sized it`;
+  return [sized, `${capitalize(plan.reviewer)} lead`, ...(plan.advised ? [`Opus advised ${plan.advised}×`] : [])].join(' · ');
+}
+
+/** What it was sized as, under the ladder: "small · guarded · 2 lanes". */
+export function sizeLine(plan: ReviewPlan): string {
   const lanes = plan.lanes ? plural(plan.lanes, 'lane') : 'one pass';
-  return [plan.complexity, ...(plan.risk ? ['risky'] : []), capitalize(plan.reviewer), lanes].join(' · ');
+  return [plan.complexity, ...(plan.guard ? ['guarded'] : plan.risk ? ['risky'] : []), lanes].join(' · ');
 }

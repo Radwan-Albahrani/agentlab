@@ -744,16 +744,19 @@ export interface PullReview {
   resumes_at?: number | null; // epoch, while paused
   signin?: boolean; // paused until the agent's sign-in works again, not for a usage limit
   detail?: ReviewDetail; // only once the review is done
-  plan?: ReviewPlan; // how the review was sized; none when it ran every lane on the default model
+  plan?: ReviewPlan; // how the review was sized; none for a review of an agent that is not on Claude
 }
 
 /** How a review was sized: lanes 0 is one pass without child threads. */
 export interface ReviewPlan {
   complexity: 'trivial' | 'small' | 'medium' | 'large';
   risk: boolean;
+  guard: boolean; // security, secrets, data loss or shared-state concurrency: Opus runs the correctness lanes
+  sized: 'haiku' | 'sonnet' | 'opus' | 'none'; // none: no model could size it, Opus leads every lane
   reviewer: 'sonnet' | 'opus';
+  advised?: number; // questions the lead put to the Opus advisor
   lanes: number;
-  models: string; // "Sonnet/low review · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
+  models: string; // "lead low · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
 }
 
 /** A finished review in brief; GitHub keeps the full text. */
