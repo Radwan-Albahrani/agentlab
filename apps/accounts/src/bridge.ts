@@ -24,7 +24,8 @@ import { isRecord, readJsonLoose, str } from './files.ts';
 import { release } from './queue.ts';
 import { cancelledIn } from './resumer.ts';
 import { loginChangedAt } from './signin.ts';
-import * as t3 from './t3.ts';
+import { T3Refused, T3Unreachable } from '@agentlab/t3';
+import { t3, t3Of } from './t3.ts';
 import type { WatchDeps } from './watch/engine.ts';
 import { serveWatchBridge } from './watch/routes.ts';
 
@@ -83,23 +84,21 @@ export function start(b: BridgeDeps, companion: string, input: StartInput): Prom
 }
 
 async function startNew(b: BridgeDeps, companion: string, request: string, input: StartInput): Promise<string> {
-  const title = input.title ? ['--title', input.title.slice(0, 120)] : [];
-  const model = input.tier === 'standard' ? t3.standardArgs(b.ctx, input.effort) : t3.defaultArgs(b.ctx, input.effort);
-  const args = ['start', '--json', ...title, ...model, input.project, '-'];
   const p = companions.ofContainer(b.ctx, companion);
   const role = p?.prompt ? `You work as ${p.name}. The owner describes your role:\n${p.prompt}\n\n` : '';
-  const started = await b.grants.granting(async () => {
-    const r = await t3.thread(b.ctx, args, role + input.message);
-    const thread = str(r.out['threadId']);
-    if (thread) {
-      b.db.insert(bridgedThreads).values({ thread, companion, at: b.ctx.now() }).onConflictDoNothing().run();
-    }
-    if (thread && p) b.grants.grant(thread, p.id, b.ctx.now());
-    return { r, thread };
+  const thread = await b.grants.granting(async () => {
+    const got = await t3(
+      t3Of(b.ctx).start({
+        project: input.project,
+        title: input.title ?? '',
+        prompt: role + input.message,
+        model: { kind: input.tier === 'standard' ? 'standard' : 'default', effort: input.effort },
+      }),
+    ).catch((error: unknown) => t3Failed(error, 'T3 did not start the chat'));
+    b.db.insert(bridgedThreads).values({ thread: got, companion, at: b.ctx.now() }).onConflictDoNothing().run();
+    if (p) b.grants.grant(got, p.id, b.ctx.now());
+    return got;
   });
-  const { r, thread } = started;
-  if (r.timedOut) throw refuse(504, 't3 timed out');
-  if (!r.ok || !thread) throw refuse(502, `T3 did not start the chat: ${(r.stderr || str(r.out['raw'])).slice(-300)}`);
   b.db.insert(starts).values({ requestId: request, thread, at: b.ctx.now() }).onConflictDoNothing().run();
   b.db
     .delete(starts)
@@ -126,7 +125,7 @@ export async function triage(
   tier: keyof typeof TRIAGE_MODEL = 'quick',
   effort?: 'low' | 'medium',
 ): Promise<{ ok: boolean; text: string }> {
-  const model = str(t3.defaultSelection(ctx)?.['model']);
+  const model = str(t3Of(ctx).selection.default()?.['model']);
   if (model.startsWith('claude')) {
     // no MCP servers, settings, tools or saved session: about 2 s instead of 4-7
     const argv = [
@@ -171,26 +170,9 @@ export async function triage(
   }
 }
 
-// {worktree: finished at | null while a chat on it runs} for the chat and its workers; undefined if T3 can't say.
-async function worktreesOf(ctx: Ctx, thread: string): Promise<Record<string, unknown> | undefined> {
-  const got = await t3.agentT3(ctx, 'worktrees-of', thread);
-  return isRecord(got) ? got : undefined;
-}
-
 // The release job: the worktrees of a finished review's chat and its workers, dropped keeping nothing.
-export async function releaseWorktrees(ctx: Ctx, thread: string): Promise<string> {
-  const trees = await worktreesOf(ctx, thread);
-  if (!trees) throw new Error('T3 could not say which worktrees the chat has');
-  const there = Object.keys(trees).filter((w) => existsSync(w));
-  if (!there.length) return 'no worktrees left';
-  const r = await ctx.sh.exec(['agent-worktree-remove'], {
-    input: there.map((w) => `${w}\n`).join(''),
-    env: { ...process.env, DISCARD: '1', DRY: '' },
-    timeoutMs: 1_800_000,
-  });
-  const summary = r.stdout.trim().split('\n').at(-1) || r.stderr.trim().slice(-300);
-  ctx.log.info(`release ${thread}: ${summary}`);
-  return summary;
+export function releaseWorktrees(ctx: Ctx, thread: string): Promise<string> {
+  return t3(t3Of(ctx).release(thread));
 }
 
 export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
@@ -213,25 +195,25 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     });
     serve(scope, bridge.send, async (input, req) => {
       mine(req, input.thread);
-      const r = await t3.thread(ctx, ['send', '--json', input.thread, '-'], input.message);
-      if (r.timedOut) throw refuse(504, 't3 timed out');
-      if (!r.ok) throw refuse(502, `T3 refused it: ${(r.stderr || str(r.out['raw'])).slice(-300)}`);
-      return { ok: true as const, delivery: str(r.out['delivery']) };
+      const { delivery } = await t3(t3Of(ctx).message(input.thread, input.message)).catch((error: unknown) =>
+        t3Failed(error, 'T3 refused it'),
+      );
+      return { ok: true as const, delivery };
     });
     serve(scope, bridge.respond, async (input, req) => {
       mine(req, input.thread);
-      if (!(await t3.answer(ctx, input.thread, input.message).catch(t3Failed)))
+      if (!(await t3(t3Of(ctx).answer(input.thread, input.message)).catch((e: unknown) => t3Failed(e))))
         throw refuse(409, 'no pending question');
       return { ok: true as const };
     });
     serve(scope, bridge.stop, async (input, req) => {
       mine(req, input.thread);
-      await t3.interrupt(ctx, input.thread).catch(t3Failed);
+      await t3(t3Of(ctx).interrupt(input.thread)).catch((e: unknown) => t3Failed(e));
       return { ok: true as const };
     });
     serve(scope, bridge.archive, async (input, req) => {
       mine(req, input.thread);
-      await t3.archive(ctx, input.thread).catch(t3Failed);
+      await t3(t3Of(ctx).archive(input.thread)).catch((e: unknown) => t3Failed(e));
       return { ok: true as const };
     });
     serve(scope, bridge.release, async (input, req) => {
@@ -246,9 +228,10 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     });
     serve(scope, bridge.escalate, async (input, req) => {
       mine(req, input.thread);
-      const selection = t3.defaultSelection(ctx);
+      const client = t3Of(ctx);
+      const selection = client.selection.default();
       if (!selection) throw refuse(409, 'no default model');
-      await t3.configure(ctx, input.thread, selection).catch(t3Failed);
+      await t3(client.configure(input.thread, selection)).catch((e: unknown) => t3Failed(e));
       return { ok: true as const };
     });
     serve(scope, bridge.triage, async (input) => {
@@ -339,6 +322,9 @@ function withdrawOrphans(db: RunsDb, now: number): void {
   }
 }
 
-function t3Failed(error: unknown): never {
-  throw refuse(502, `T3: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400));
+// A T3 call that failed, as the companion hears it: a timeout is 504, anything else 502 with T3's reason.
+function t3Failed(error: unknown, what = 'T3'): never {
+  const why = error instanceof T3Unreachable || error instanceof T3Refused ? error.why : String(error);
+  if (why.endsWith('t3 timed out')) throw refuse(504, 't3 timed out');
+  throw refuse(502, `${what}: ${why}`.slice(0, 400));
 }

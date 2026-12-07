@@ -21,6 +21,7 @@
         "@agentlab/queue": "workspace:*",
         "@agentlab/requests": "workspace:*",
         "@agentlab/review": "workspace:*",
+        "@agentlab/t3": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "@fastify/websocket": "11.3.7",
         "@modelcontextprotocol/sdk": "1.32.2",
@@ -97,12 +98,14 @@
         "@agentlab/log": "workspace:*",
         "@agentlab/queue": "workspace:*",
         "@agentlab/review": "workspace:*",
+        "@agentlab/t3": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "@slack/bolt": "5.1.0",
         "@slack/web-api": "8.5.0",
         "bullmq": "6.7.10",
         "discord.js": "14.28.1",
         "drizzle-orm": "1.0.0-rc.6",
+        "effect": "4.1.7",
         "fastify": "5.12.8",
         "xstate": "5.33.4",
         "zod": "4.6.7",
@@ -269,6 +272,17 @@
         "@agentlab/cluster": "workspace:*",
       },
     },
+    "packages/t3": {
+      "name": "@agentlab/t3",
+      "dependencies": {
+        "@agentlab/contracts": "workspace:*",
+        "@agentlab/review": "workspace:*",
+        "@agentlab/t3db": "workspace:*",
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "effect": "4.1.7",
+        "evlog": "2.38.0",
+      },
+    },
     "packages/t3db": {
       "name": "@agentlab/t3db",
       "dependencies": {
@@ -318,6 +332,8 @@
     "@agentlab/review": ["@agentlab/review@workspace:packages/review"],
 
     "@agentlab/scope": ["@agentlab/scope@workspace:packages/scope"],
+
+    "@agentlab/t3": ["@agentlab/t3@workspace:packages/t3"],
 
     "@agentlab/t3db": ["@agentlab/t3db@workspace:packages/t3db"],
 

@@ -1,25 +1,17 @@
-// A chat's turn as T3's database shows it, and how its newest run ended: the one reading of "is it running, did it
-// finish, did a T3 restart cut it, or did its owner stop it" that Docket's runs and the companion's tasks both follow.
-// An owner's stop is final: nothing that reads `owner_stopped` may continue the chat by itself.
+// A chat's turn as T3's database shows it: its runs going, its newest run and what it said, the chats it started.
+// How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
 import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
 import { epoch, field, parentOf, SETTLED, stamp, typedInT3, type T3 } from './index.ts';
 import { limitStops } from './stopped.ts';
 import { Message, Run, Thread } from './schema.ts';
 
-// A run cut by a T3 restart ends this close to the server's start (T3 marks the runs it lost at shutdown or start).
-export const RESTART_CUT_S = 120;
-
-// running: the chat or a chat it started has a run going; none: it never ran. The rest say how its newest run ended.
-// owner_stopped: cancelled or interrupted by someone (the owner in T3, or agentlab's own stop) outside a restart.
-export const TURN_ENDS = ['finished', 'failed', 'limit', 'restart_cut', 'owner_stopped'] as const;
-export type TurnEnd = (typeof TURN_ENDS)[number];
-export type TurnState = 'running' | 'none' | TurnEnd;
-
-export interface Turn {
-  state: TurnState;
+export interface TurnRead {
+  ran: boolean; // the chat has a run at all
   run: string; // the newest run ('' : none)
   status: string; // its T3 status
+  requested: number; // when it was asked for (epoch s, 0: none)
   ended: number; // when it ended (epoch s, 0: not yet)
+  limit: boolean; // a usage limit stopped it (read from its words or error)
   continuation: boolean; // it is T3's own continuation of a run its restart cut
   byOwner: boolean; // it was asked by a message the owner typed in T3
   going: { thread: string; status: string }[]; // runs going in the chat and the chats it started
@@ -27,37 +19,8 @@ export interface Turn {
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
 }
 
-export interface NewestRun {
-  status: string;
-  requested: number;
-  ended: number;
-}
-
-// How a settled newest run ended. restart: when the running T3 server started (epoch s, 0: unknown); limit: a usage
-// limit stopped it (read from its words or error). A cut needs the run to have been live when T3 went down: asked
-// before the start and ended within RESTART_CUT_S of it. Anything else cancelled or interrupted is someone's stop.
-export function endedHow(run: NewestRun, restart: number, limit = false): TurnEnd {
-  if (run.status === 'completed') return limit ? 'limit' : 'finished';
-  if (run.status === 'failed') return limit ? 'limit' : 'failed';
-  const cut = restart > 0 && run.requested < restart && Math.abs(run.ended - restart) <= RESTART_CUT_S && run.ended > 0;
-  if (run.status === 'cancelled' || run.status === 'interrupted') return cut ? 'restart_cut' : 'owner_stopped';
-  return 'failed'; // rolled_back and any settled status T3 adds later
-}
-
-// Who ended a settled turn, judged at `now` (epoch s): a stop that ended after T3's start and under RESTART_CUT_S ago is
-// unsure, since a restart T3 has not written its new start for yet looks the same, and waits for T3 to come back.
-export function endedBy(
-  turn: Pick<Turn, 'state' | 'ended'>,
-  restart: number,
-  now: number,
-): 'finished' | 'restart' | 'owner' | 'unsure' {
-  if (turn.state === 'restart_cut') return 'restart';
-  if (turn.state !== 'owner_stopped') return 'finished';
-  return restart > 0 && turn.ended > restart && now - turn.ended < RESTART_CUT_S ? 'unsure' : 'owner';
-}
-
-// The chat's turn now. restart: when the running T3 server started (epoch s, 0: unknown).
-export function readTurn(db: T3, thread: string, restart: number): Turn {
+// The chat's turn now.
+export function readTurn(db: T3, thread: string): TurnRead {
   const chat = db
     .select({
       deleted: Thread.deletedAt,
@@ -102,24 +65,25 @@ export function readTurn(db: T3, thread: string, restart: number): Turn {
         .where(and(eq(Message.messageId, newest.message), typedInT3()))
         .get() !== undefined
     : false;
-  const gone: Turn['gone'] = chat?.deleted || chat?.gone ? 'deleted' : chat?.archived ? 'archived' : '';
-  const base = {
+  const gone: TurnRead['gone'] = chat?.deleted || chat?.gone ? 'deleted' : chat?.archived ? 'archived' : '';
+  const status = newest?.status ?? '';
+  // a usage limit is read only off a settled newest run that finished or failed
+  const settled = newest && !going.length && (status === 'completed' || status === 'failed');
+  const ended = newest && { run: newest.run, thread, status: newest.status, done: newest.ended };
+  const limit = settled && ended ? (limitStops(db, [ended]).get(newest.run)?.[0] ?? false) : false;
+  return {
+    ran: newest !== undefined,
     run: newest?.run ?? '',
-    status: newest?.status ?? '',
+    status,
+    requested: epoch(newest?.requested),
     ended: epoch(newest?.ended),
+    limit,
     continuation: Boolean(newest?.continuation),
     byOwner,
     going,
     activity: activityOf(db, threads),
     gone,
   };
-  if (going.length) return { state: 'running', ...base };
-  if (!newest) return { state: 'none', ...base };
-  const run = { status: newest.status ?? '', requested: epoch(newest.requested), ended: epoch(newest.ended) };
-  const ended = { run: newest.run, thread, status: newest.status, done: newest.ended };
-  const limit =
-    run.status === 'completed' || run.status === 'failed' ? limitStops(db, [ended]).get(newest.run)?.[0] : false;
-  return { state: endedHow(run, restart, limit ?? false), ...base };
 }
 
 function activityOf(db: T3, threads: string[]): number {
@@ -175,24 +139,4 @@ export function startedWith(db: T3, title: string, since: number, key: string): 
     .orderBy(Message.createdAt)
     .all();
   return first.find((m) => (m.text ?? '').includes(key))?.thread ?? '';
-}
-
-// `message.dispatch` for T3's orchestration socket: a message into a chat under ids derived from `key`, so T3's
-// command receipts take it once however often it is sent, and `landed` sees it by its message id.
-export function dispatchOf(thread: string, key: string, text: string): Record<string, unknown> {
-  return {
-    type: 'message.dispatch',
-    commandId: `agentlab:${key}`,
-    messageId: messageIdOf(key),
-    threadId: thread,
-    text,
-    attachments: [],
-    createdBy: 'agent',
-    creationSource: 'mcp',
-    dispatchMode: { type: 'queue_after_active' },
-  };
-}
-
-export function messageIdOf(key: string): string {
-  return `message:agentlab:${key}`;
 }

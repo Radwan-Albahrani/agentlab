@@ -28,7 +28,7 @@ import {
   type Stage,
 } from '@agentlab/docket';
 import { ladderLine } from '@agentlab/review/triage';
-import { endedBy } from '@agentlab/t3db/turns';
+import { endedBy } from '@agentlab/t3';
 import { handovers, runs } from '../../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../../files.ts';
 import { seen } from '../chats.ts';

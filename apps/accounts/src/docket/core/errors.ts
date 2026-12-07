@@ -1,27 +1,13 @@
 // Every failure the Docket core names, as a tagged error (what the code branches on, with catchTag) carrying an evlog
-// structured error (what the log says: why it happened and how to fix it). One catalog, one class per failure.
+// structured error (what the log says: why it happened and how to fix it). One catalog, one class per failure; T3's
+// failures are @agentlab/t3's.
+import { ChatGone, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { Data } from 'effect';
 import { defineErrorCatalog, type EvlogError } from 'evlog';
 
+export { ChatGone, T3Refused, T3Unreachable };
+
 export const DocketErrors = defineErrorCatalog('docket', {
-  T3_UNREACHABLE: {
-    message: 'T3 could not be reached',
-    status: 503,
-    why: "T3's server did not answer, mostly because it is restarting",
-    fix: 'Nothing to do: the effect is tried again under the same key. If it lasts, check that T3 runs in the agent.',
-  },
-  T3_REFUSED: {
-    message: 'T3 refused the request',
-    status: 502,
-    why: 'T3 answered but did not take it (a bad thread, a mode it will not switch to, a disabled provider)',
-    fix: 'Read the reason on the card, fix it in T3, then Nudge the card: it sends again under the same key.',
-  },
-  CHAT_GONE: {
-    message: "The run's chat is gone from T3",
-    status: 410,
-    why: 'The chat was archived or deleted in T3',
-    fix: 'Stop the run, then Resume or Start it again from the card.',
-  },
   OWNER_STOPPED: {
     message: 'The owner stopped the chat in T3',
     status: 409,
@@ -70,24 +56,6 @@ type Entry = Exclude<keyof typeof DocketErrors, '_prefix' | '_codes'>;
 
 function explained(entry: Entry, why: string): EvlogError {
   return DocketErrors[entry]({ why: `${DocketErrors[entry].why}: ${why}` });
-}
-
-export class T3Unreachable extends Data.TaggedError('T3Unreachable')<{ why: string; cause: EvlogError }> {
-  static of(why: string) {
-    return new T3Unreachable({ why, cause: explained('T3_UNREACHABLE', why) });
-  }
-}
-
-export class T3Refused extends Data.TaggedError('T3Refused')<{ why: string; cause: EvlogError }> {
-  static of(why: string) {
-    return new T3Refused({ why, cause: explained('T3_REFUSED', why) });
-  }
-}
-
-export class ChatGone extends Data.TaggedError('ChatGone')<{ why: string; cause: EvlogError }> {
-  static of(why: string) {
-    return new ChatGone({ why, cause: explained('CHAT_GONE', why) });
-  }
 }
 
 export class OwnerStopped extends Data.TaggedError('OwnerStopped')<{ why: string; cause: EvlogError }> {

@@ -1,12 +1,12 @@
-// A chat's turn as T3's database shows it: how its newest run ended (a restart's cut, or someone's stop, which is
-// final), which run is the newest, and the message ids that landed.
+// A chat's turn as T3's database shows it: which run is the newest and when it was asked and ended, and the message
+// ids that landed.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readT3, stamp } from './index.ts';
-import { endedBy, endedHow, landed, readTurn, RESTART_CUT_S } from './turns.ts';
+import { landed, readTurn } from './turns.ts';
 
 const DDL = `
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
@@ -53,66 +53,29 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe('how a run ended', () => {
-  const run = (status: string, requested: number, ended: number) => ({ status, requested, ended });
-
-  test('cancelled or interrupted around a restart, having been asked before it, is a cut', () => {
-    expect(endedHow(run('interrupted', START - 600, START - 5), START)).toBe('restart_cut');
-    expect(endedHow(run('cancelled', START - 600, START + RESTART_CUT_S), START)).toBe('restart_cut');
-  });
-
-  test('anything else cancelled or interrupted is someone’s stop: past the window, asked after the start, or no start known', () => {
-    expect(endedHow(run('interrupted', START - 600, START + RESTART_CUT_S + 1), START)).toBe('owner_stopped');
-    expect(endedHow(run('interrupted', START - 600, START - RESTART_CUT_S - 1), START)).toBe('owner_stopped');
-    expect(endedHow(run('interrupted', START + 1, START + 30), START)).toBe('owner_stopped');
-    expect(endedHow(run('interrupted', START - 600, START - 5), 0)).toBe('owner_stopped');
-  });
-
-  test('completed is finished, failed is failed, unless a usage limit stopped it', () => {
-    expect(endedHow(run('completed', 1, 2), START)).toBe('finished');
-    expect(endedHow(run('failed', 1, 2), START)).toBe('failed');
-    expect(endedHow(run('completed', 1, 2), START, true)).toBe('limit');
-    expect(endedHow(run('rolled_back', 1, 2), START)).toBe('failed');
-  });
-});
-
-describe('who ended a turn', () => {
-  const stop = (ended: number) => ({ state: 'owner_stopped' as const, ended });
-
-  test('a stop after T3’s start and under RESTART_CUT_S ago is unsure; later, or with no start known, the owner', () => {
-    expect(endedBy(stop(START + 10), START, START + 11)).toBe('unsure');
-    expect(endedBy(stop(START + 10), START, START + 10 + RESTART_CUT_S)).toBe('owner');
-    expect(endedBy(stop(START + 10), 0, START + 11)).toBe('owner');
-    expect(endedBy(stop(START - 10), START, START + 1)).toBe('owner');
-  });
-
-  test('a restart’s cut is the restart; a turn that settled any other way finished', () => {
-    expect(endedBy({ state: 'restart_cut', ended: START + 5 }, START, START + 6)).toBe('restart');
-    expect(endedBy({ state: 'finished', ended: START + 5 }, START, START + 6)).toBe('finished');
-    expect(endedBy({ state: 'limit', ended: START + 5 }, START, START + 6)).toBe('finished');
-  });
-});
-
 describe('a chat’s turn', () => {
-  const turn = (thread: string) => readT3(path, (db) => readTurn(db, thread, START));
+  const turn = (thread: string) => readT3(path, (db) => readTurn(db, thread));
 
-  test('cut by the restart, or stopped by its owner later', () => {
-    expect(turn('cut')).toMatchObject({ state: 'restart_cut', run: 'c1' });
-    expect(turn('stopped')).toMatchObject({ state: 'owner_stopped', run: 's1' });
+  test('its newest run, with when it was asked for and when it ended', () => {
+    expect(turn('cut')).toMatchObject({
+      ran: true,
+      run: 'c1',
+      status: 'interrupted',
+      requested: START - 600,
+      ended: START - 5,
+      limit: false,
+    });
+    expect(turn('stopped')).toMatchObject({ run: 's1', status: 'interrupted', requested: START + 600 });
   });
 
   test('the newest run is the one that ended last: a queued message cancelled early never hides a cut', () => {
-    expect(turn('queued-cancel')).toMatchObject({ state: 'restart_cut', run: 'q1' });
+    expect(turn('queued-cancel')).toMatchObject({ run: 'q1', status: 'interrupted' });
   });
 
-  test('a run going is running; the owner typing it in T3 says so; an archived chat is gone', () => {
-    expect(turn('going')).toMatchObject({
-      state: 'running',
-      run: 'g2',
-      going: [{ thread: 'going', status: 'running' }],
-    });
-    expect(turn('typed')).toMatchObject({ state: 'finished', byOwner: true, activity: START + 30 });
-    expect(turn('archived')).toMatchObject({ state: 'none', gone: 'archived' });
+  test('a run going shows going; the owner typing it in T3 says so; an archived chat is gone', () => {
+    expect(turn('going')).toMatchObject({ run: 'g2', going: [{ thread: 'going', status: 'running' }] });
+    expect(turn('typed')).toMatchObject({ status: 'completed', byOwner: true, activity: START + 30 });
+    expect(turn('archived')).toMatchObject({ ran: false, run: '', gone: 'archived' });
   });
 
   test('a message sent with an id of ours shows once it landed', () => {

@@ -1,28 +1,32 @@
 // The agent's T3: actions through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt), progress read
-// from its database (read-only, @agentlab/t3db).
-import { existsSync, readFileSync } from 'node:fs';
+// from its database (read-only, @agentlab/t3db's queries through @agentlab/t3).
+import { existsSync } from 'node:fs';
 import { CallError, client, type Client } from '@agentlab/contracts';
 import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/contracts/bridge';
+import { readNow, reads, serverStarted as startedAt, type Where } from '@agentlab/t3';
+import { epoch, type T3 } from '@agentlab/t3db';
 import {
-  Message,
-  Request,
-  Run,
-  TurnItem,
-  answeredByMessage,
-  epoch,
-  isOpen,
-  readT3,
-  textOf,
-  type T3,
-} from '@agentlab/t3db';
-import { settled } from '@agentlab/t3db/stopped';
-import { and, asc, desc, eq, gt, inArray, not, sql } from 'drizzle-orm';
+  batchKey,
+  firstAsk,
+  lastAnswer as lastAnswerIn,
+  lastEnded,
+  openChatsIn,
+  openRunSince as openRunSinceIn,
+  runAfter as runAfterIn,
+  runErrorIn,
+  said,
+  snapshotIn,
+  stepsOf,
+  waitingQuestion as waitingQuestionIn,
+  type Batch,
+  type Snapshot,
+} from '@agentlab/t3db/snapshot';
+import { Effect } from 'effect';
 import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
-import { batchKey, openChatsIn, runErrorIn, snapshotIn, type Batch, type Snapshot } from './t3reads.ts';
 import type { Ask } from './t3worker.ts';
 import { say } from '@agentlab/chat-adapters/when';
 
-export { subagentBusy, type Snapshot } from './t3reads.ts';
+export { subagentBusy, type Snapshot } from '@agentlab/t3db/snapshot';
 
 // refused: the agent says the chat isn't this companion's (403), so trying again never helps
 export type Reply = { ok: true; delivery?: string } | { ok: false; error: string; refused?: boolean };
@@ -75,19 +79,18 @@ export function dbPath(): string {
   return `${T3_DIR}/statev2.sqlite`;
 }
 
-// When the running T3 server started, from its runtime file (epoch s, 0 when it says none).
-export function serverStarted(): number {
-  try {
-    const runtime: unknown = JSON.parse(readFileSync(`${T3_DIR}/server-runtime.json`, 'utf8'));
-    const at = typeof runtime === 'object' && runtime ? (runtime as Record<string, unknown>)['startedAt'] : null;
-    return epoch(at);
-  } catch {
-    return 0;
-  }
+function where(): Where {
+  return { userdata: T3_DIR, db: dbPath() };
 }
 
-function read<R>(fn: (db: T3) => R): R {
-  return readT3(dbPath(), fn);
+// When the running T3 server started, from its runtime file (epoch s, 0 when it says none).
+export function serverStarted(): number {
+  return startedAt(T3_DIR);
+}
+
+// One of @agentlab/t3db's queries on T3's database now; T3Unreachable thrown when it can't be read.
+export function read<R>(what: string, fn: (db: T3) => R): R {
+  return readNow(where(), what, fn);
 }
 
 const UP_FOR = 2_000; // ms one health check answers for
@@ -130,16 +133,7 @@ export async function pauseClosed(tid: string): Promise<string> {
   let run: string;
   let why: string;
   try {
-    [run, why] = read((db): [string, string] => {
-      const last = db
-        .select({ run: Run.runId })
-        .from(Run)
-        .where(and(eq(Run.threadId, tid), not(isOpen())))
-        .orderBy(desc(Run.completedAt))
-        .limit(1)
-        .get();
-      return last ? [last.run, settled(db, [last.run])[last.run] ?? ''] : ['', ''];
-    });
+    [run, why] = read('its last run', (db) => lastEnded(db, tid));
   } catch {
     return '';
   }
@@ -297,53 +291,10 @@ export function forgetBatch(): void {
 }
 
 export function snapshot(tid: string, sinceIso: string): Snapshot {
-  return batch?.snapshots[batchKey(tid, sinceIso)] ?? read((db) => snapshotIn(db, tid, sinceIso, Date.now() / 1000));
-}
-
-const STEP_TEXT: Readonly<Record<string, string>> = {
-  reasoning: 'text',
-  assistant_message: 'text',
-  command_execution: 'input',
-  dynamic_tool: 'title',
-};
-
-// Each chat's latest steps, oldest first: what it thought, said and ran, one short line each.
-function stepsOf(db: T3, tids: string[], limit: number): Map<string, string[]> {
-  const out = new Map<string, string[]>(tids.map((t) => [t, []]));
-  if (!tids.length) return out;
-  const ranked = db
-    .select({
-      thread: TurnItem.threadId,
-      type: TurnItem.type,
-      status: TurnItem.status,
-      payload: TurnItem.payload,
-      rn: sql<number>`row_number() over (partition by ${TurnItem.threadId} order by ${TurnItem.ordinal} desc)`.as('rn'),
-    })
-    .from(TurnItem)
-    .where(and(inArray(TurnItem.threadId, tids), inArray(TurnItem.type, Object.keys(STEP_TEXT))))
-    .as('ranked');
-  const rows = db
-    .select()
-    .from(ranked)
-    .where(sql`${ranked.rn} <= ${limit}`)
-    .orderBy(asc(ranked.thread), desc(ranked.rn))
-    .all();
-  for (const r of rows) {
-    const type = r.type ?? '';
-    const key = STEP_TEXT[type] ?? 'text';
-    const value = r.payload[key];
-    const text = (
-      typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value)
-    )
-      .replaceAll('\n', ' ')
-      .trim();
-    if (text) {
-      out
-        .get(r.thread)
-        ?.push(`${type.replaceAll('_', ' ')}${r.status === 'failed' ? ' (failed)' : ''}: ${text.slice(0, 200)}`);
-    }
-  }
-  return out;
+  return (
+    batch?.snapshots[batchKey(tid, sinceIso)] ??
+    read('its chat', (db) => snapshotIn(db, tid, sinceIso, Date.now() / 1000))
+  );
 }
 
 // An ISO time from T3 (UTC) as local time, e.g. 1:34 PM.
@@ -355,15 +306,8 @@ function local(iso: string | null | undefined): string {
   }
 }
 
-function said(db: T3, tid: string, role: string, limit: number): [string, string][] {
-  const rows = db
-    .select({ at: Message.createdAt, text: textOf(Message.payload) })
-    .from(Message)
-    .where(and(eq(Message.threadId, tid), eq(Message.role, role), eq(Message.streaming, 0)))
-    .orderBy(desc(Message.createdAt))
-    .limit(limit)
-    .all();
-  return rows.toReversed().map((r) => [local(r.at), (r.text ?? '').split(/\s+/).filter(Boolean).join(' ')]);
+function saidAt(db: T3, tid: string, role: string, limit: number): [string, string][] {
+  return said(db, tid, role, limit).map(([at, text]) => [local(at), text]);
 }
 
 // A compact record of a chat for a side answer: what was asked, its progress messages, its latest steps, workers, PRs
@@ -377,25 +321,19 @@ export function digest(tid: string): string {
       ? `Running: yes, since ${local(run)}`
       : `Running: no; last run ${snap.last_status || 'none'} at ${local(snap.last_done)}`,
   ];
-  read((db) => {
-    const first = db
-      .select({ text: textOf(Message.payload) })
-      .from(Message)
-      .where(and(eq(Message.threadId, tid), eq(Message.role, 'user')))
-      .orderBy(asc(Message.createdAt))
-      .limit(1)
-      .get()?.text;
+  read('its record', (db) => {
+    const first = firstAsk(db, tid);
     if (first)
       lines.push(`The request: ${(first.split('---')[0] ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 700)}`);
     lines.push(
       'Messages to it since (oldest first):',
-      ...said(db, tid, 'user', 6)
+      ...saidAt(db, tid, 'user', 6)
         .slice(1)
         .map(([at, t]) => `- [${at}] ${t.slice(0, 300)}`),
     );
     lines.push(
       'Its progress messages (oldest first):',
-      ...said(db, tid, 'assistant', 12).map(([at, t]) => `- [${at}] ${t.slice(0, 300)}`),
+      ...saidAt(db, tid, 'assistant', 12).map(([at, t]) => `- [${at}] ${t.slice(0, 300)}`),
     );
     lines.push('Its latest steps (oldest first):', ...(stepsOf(db, [tid], 6).get(tid) ?? []).map((x) => `- ${x}`));
     const workerSteps = stepsOf(
@@ -426,7 +364,7 @@ let openChats: [number, Set<string>] = [-OPEN_FOR, new Set()];
 // The chats with an open run, and their parents: one query a second, not a scan per task.
 function runningChats(): Set<string> {
   if (performance.now() - openChats[0] < OPEN_FOR) return openChats[1];
-  openChats = [performance.now(), new Set(read(openChatsIn))];
+  openChats = [performance.now(), new Set(read('the running chats', openChatsIn))];
   return openChats[1];
 }
 
@@ -441,80 +379,39 @@ export function forgetOpenRuns(): void {
 
 export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
 
-// After a stop: whether T3's database shows the chat and its child chats with no open run within waitS (read each
-// second, never assumed from the stop's answer).
+// After a stop: whether T3's database shows the chat and the chats it started settled within waitS (@agentlab/t3's
+// settle read, each second, never assumed from the stop's answer).
 export async function settles(tid: string, waitS = SETTLE_WAIT_S): Promise<boolean> {
-  const until = performance.now() + waitS * 1000;
-  for (;;) {
-    forgetOpenRuns();
-    if (!hasOpenRun(tid)) return true;
-    if (performance.now() >= until) return false;
-    await Bun.sleep(1000);
-  }
+  forgetOpenRuns();
+  return Effect.runPromise(
+    reads(where())
+      .settled(tid, waitS)
+      .pipe(
+        Effect.as(true),
+        Effect.catch(() => Effect.succeed(false)),
+      ),
+  );
 }
 
 // A run of the chat was asked for after `iso`.
 export function runAfter(tid: string, iso: string): boolean {
-  return read((db) =>
-    Boolean(
-      db
-        .select({ id: Run.runId })
-        .from(Run)
-        .where(and(eq(Run.threadId, tid), gt(Run.requestedAt, iso)))
-        .limit(1)
-        .get(),
-    ),
-  );
+  return read('its runs', (db) => runAfterIn(db, tid, iso));
 }
 
 export function openRunSince(tid: string): string | null {
-  return read(
-    (db) =>
-      db
-        .select({ at: Run.requestedAt })
-        .from(Run)
-        .where(and(eq(Run.threadId, tid), isOpen()))
-        .orderBy(asc(Run.requestedAt))
-        .limit(1)
-        .get()?.at ?? null,
-  );
+  return read('its open run', (db) => openRunSinceIn(db, tid));
 }
 
 export function lastAnswer(tid: string): string {
-  return read(
-    (db) =>
-      db
-        .select({ text: textOf(Message.payload) })
-        .from(Message)
-        .where(and(eq(Message.threadId, tid), eq(Message.role, 'assistant'), eq(Message.streaming, 0)))
-        .orderBy(desc(Message.createdAt))
-        .limit(1)
-        .get()?.text ?? '',
-  );
+  return read('its last answer', (db) => lastAnswerIn(db, tid));
 }
 
 // An open question box; a question answered by message just takes the next message.
 export function waitingQuestion(tid: string): boolean {
-  return read((db) =>
-    Boolean(
-      db
-        .select({ id: Request.runtimeRequestId })
-        .from(Request)
-        .where(
-          and(
-            eq(Request.threadId, tid),
-            eq(Request.kind, 'user_input'),
-            eq(Request.status, 'pending'),
-            not(answeredByMessage()),
-          ),
-        )
-        .limit(1)
-        .get(),
-    ),
-  );
+  return read('its question', (db) => waitingQuestionIn(db, tid));
 }
 
 // The chat's latest `error` turn item, as T3 wrote it (JSON), or ''.
 export function runError(tid: string): string {
-  return batch?.errors[tid] ?? read((db) => runErrorIn(db, tid));
+  return batch?.errors[tid] ?? read('its error', (db) => runErrorIn(db, tid));
 }

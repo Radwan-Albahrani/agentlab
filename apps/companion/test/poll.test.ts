@@ -2,12 +2,12 @@
 import { fresh, ROUTE } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
+import * as t3reads from '@agentlab/t3db/snapshot';
 import * as machine from '../src/machine.ts';
 import * as main from '../src/main.ts';
 import * as reviews from '../src/reviews.ts';
 import type { Task } from '../src/shapes.ts';
 import { newTask, state } from '../src/state.ts';
-import * as t3reads from '../src/t3reads.ts';
 import * as tasks from '../src/tasks.ts';
 import { noT3Rows, t3Rows } from './helpers-tasks.ts';
 

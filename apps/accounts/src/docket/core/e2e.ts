@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'bun:test';
-import { realChats } from '../chats.ts';
+import { t3Of } from '../../t3.ts';
 import { folder } from '../pipeline.ts';
 import { decide, startRun } from './owner.ts';
 import { liveT3 } from './services.ts';
@@ -23,7 +23,7 @@ export async function closeAll(): Promise<void> {
 export async function world(): Promise<{ w: World; sim: T3Sim }> {
   const w = await World.open();
   const sim = new T3Sim(w);
-  w.useT3(liveT3(realChats(w.ctx)));
+  w.useT3(liveT3(t3Of(w.ctx)));
   w.ioMs = 1;
   opened.push({ w, sim });
   return { w, sim };

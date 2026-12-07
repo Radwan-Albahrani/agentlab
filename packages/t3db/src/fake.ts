@@ -39,10 +39,12 @@ export class FakeT3Db {
     this.db.close();
   }
 
-  startThread(thread: string, project: string, title: string, at: string): void {
+  // parent: the chat that started it (a worker's lead)
+  startThread(thread: string, project: string, title: string, at: string, parent = ''): void {
+    const payload = parent ? { createdBy: 'agent', lineage: { parentThreadId: parent } } : { createdBy: 'agent' };
     this.db.run(
       'insert into orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, payload_json) values (?, ?, ?, ?, ?, ?, ?)',
-      [thread, project, title, 'full-access', at, at, JSON.stringify({ createdBy: 'agent' })],
+      [thread, project, title, 'full-access', at, at, JSON.stringify(payload)],
     );
   }
 

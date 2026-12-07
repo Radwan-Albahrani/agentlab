@@ -39,8 +39,35 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern: /creationSource|relationshipToParent/,
-    allowed: ['packages/t3db/**'],
+    allowed: ['packages/t3db/**', 'packages/t3/src/cli.ts'], // and the source a message @agentlab/t3 sends names
     why: "which chat is a worker or a subagent: @agentlab/t3db's isWorker, isSubagent",
+  },
+  {
+    pattern: /orchestration\.dispatchCommand|['"]thread['"],\s*['"](start|send)['"]|['"]auth['"],\s*['"]session['"]/,
+    // beside it: agentctl asking an agent's T3 to merge its template, from the host through docker exec
+    allowed: ['packages/t3/**', 'apps/agentctl/src/template.ts', '**/*.test.ts'],
+    why: "T3's CLI and RPC are called by @agentlab/t3 alone (typed errors, one wide event per action)",
+  },
+  {
+    pattern: /server-runtime\.json/,
+    allowed: ['packages/t3/**', 'apps/accounts/src/docket/core/t3-sim.ts', '**/*.test.ts'],
+    why: 'when T3 restarted is read by @agentlab/t3 (serverStarted, its restart rule) alone',
+  },
+  {
+    pattern:
+      /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3db['"]/,
+    // beside them: the hub's pings (many agents' databases, no T3 client), the agent-t3 helper @agentlab/t3 calls,
+    // the host agent's setup, and tests
+    allowed: [
+      'packages/t3db/**',
+      'packages/t3/**',
+      'apps/hub/src/notify/**',
+      'apps/hub/src/db/testing.ts',
+      'apps/hub/test/**',
+      'apps/agent-tools/src/**',
+      'apps/agentctl/src/hostagent.ts',
+    ],
+    why: "T3's database is queried by @agentlab/t3db's reads, run through @agentlab/t3",
   },
   {
     pattern: /from ['"]bun:sqlite['"]/,

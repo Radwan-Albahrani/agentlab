@@ -2,32 +2,44 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/contracts/accounts';
+import type { Tree } from '@agentlab/t3';
+import type { WatchAsk } from '@agentlab/t3db/watch';
+import { Effect } from 'effect';
 import { writeMessages, writeModes, writeProjects, writeRuns, writeThreads, writeTurns } from './db/t3-fixture.ts';
-import {
-  appIds,
-  chatActivity,
-  chatRuns,
-  compacted,
-  dispatchCommand,
-  holdApproval,
-  interrupt,
-  pendingRequests,
-  respond,
-  runtimeModeOf,
-  sendChat,
-  settle,
-  startChat,
-  strongestModel,
-  submitted,
-  t3Socket,
-  watched,
-} from './t3.ts';
-import { fakeT3Mcp, t3Sessions, testCtx } from './testing.ts';
+import { t3, t3Of } from './t3.ts';
+import { fakeT3Mcp, t3Sessions, testCtx, type TestCtx } from './testing.ts';
+
+// The agent's T3 as the Accounts app reaches it, through @agentlab/t3's client on its paths and shell.
+const appIds = (ctx: TestCtx) => t3(t3Of(ctx).appIds);
+const watched = (ctx: TestCtx, ask: WatchAsk) => t3(t3Of(ctx).watched(ask));
+const chatRuns = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).runs(thread));
+const chatActivity = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).activity(thread));
+const interrupt = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).interrupt(thread));
+const pendingRequests = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).pending(thread));
+const submitted = (ctx: TestCtx, run: string) => t3(t3Of(ctx).submitted(run));
+const compacted = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).compacted(thread));
+const runtimeModeOf = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).mode(thread));
+const strongestModel = (ctx: TestCtx) => t3Of(ctx).selection.strongest();
+const holdApproval = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).setMode(thread, 'approval-required'));
+const respond = (ctx: TestCtx, thread: string, id: string, decision: 'accept' | 'decline') =>
+  t3(t3Of(ctx).respond(thread, id, decision));
+const settle = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).settle(thread));
+const startChat = (ctx: TestCtx, project: string, title: string, prompt: string, tree?: Tree) =>
+  t3(t3Of(ctx).start({ project, title, prompt, ...(tree ? { tree } : {}) })).then((thread) => ({ thread }));
+const sendChat = (ctx: TestCtx, thread: string, message: string) =>
+  t3(
+    t3Of(ctx)
+      .message(thread, message)
+      .pipe(
+        Effect.as({ ok: true as const }),
+        Effect.catch((e) => Effect.succeed({ ok: false as const, why: e.why })),
+      ),
+  );
 
 describe("the T3 app's ids", () => {
-  test("none before T3 has run, then its environment and the owner's newest chat", () => {
+  test("none before T3 has run, then its environment and the owner's newest chat", async () => {
     const ctx = testCtx();
-    expect(appIds(ctx)).toEqual({ environment: '', newest: '' });
+    expect(await appIds(ctx)).toEqual({ environment: '', newest: '' });
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeFileSync(join(ctx.paths.t3Home, 'userdata', 'environment-id'), 'env-1\n');
     writeThreads(ctx.paths.t3Db, [
@@ -35,14 +47,14 @@ describe("the T3 app's ids", () => {
       { id: 'worker', updated: '2026-12-02T10:00:00.000Z', deleted: null, createdBy: 'mcp' },
       { id: 'gone', updated: '2026-12-03T10:00:00.000Z', deleted: '2026-12-03', createdBy: 'user' },
     ]);
-    expect(appIds(ctx)).toEqual({ environment: 'env-1', newest: 'mine' });
+    expect(await appIds(ctx)).toEqual({ environment: 'env-1', newest: 'mine' });
   });
 });
 
 describe("the hub's ping polls of the host agent", () => {
-  test("none before T3 has run; then where T3 is now, then the runs since, in the contract's shape", () => {
+  test("none before T3 has run; then where T3 is now, then the runs since, in the contract's shape", async () => {
     const ctx = testCtx();
-    expect(() => watched(ctx, { mark: null, jobs: [] })).toThrow();
+    expect(watched(ctx, { mark: null, jobs: [] })).rejects.toThrow();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeThreads(ctx.paths.t3Db, [
       { id: 'mine', updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'user' },
@@ -54,19 +66,19 @@ describe("the hub's ping polls of the host agent", () => {
     writeRuns(ctx.paths.t3Db, [
       { id: 'r1', thread: 'mine', status: 'completed', requested: '2026-12-01T10:00:00.000Z', completed: at },
     ]);
-    const start = watched(ctx, { mark: null, jobs: [] });
+    const start = await watched(ctx, { mark: null, jobs: [] });
     expect(start.start).toEqual({ runs: at, requests: '' });
     writeRuns(ctx.paths.t3Db, [
       { id: 'r2', thread: 'mine', status: 'failed', requested: at, completed: '2026-12-01T12:00:00.000Z' },
     ]);
-    const next = watched(ctx, { mark: start.start, jobs: [] });
+    const next = await watched(ctx, { mark: start.start, jobs: [] });
     expect(accounts.t3Watch.output.parse(next)).toEqual(next);
     expect(next.runs.map((r) => [r.rid, r.status, r.worker])).toEqual([['r2', 'failed', false]]);
   });
 });
 
 describe("a chat's runs as T3's database shows them", () => {
-  test("its runs and its workers' still going, with their status, and its own newest run's status", () => {
+  test("its runs and its workers' still going, with their status, and its own newest run's status", async () => {
     const ctx = testCtx();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeThreads(ctx.paths.t3Db, [
@@ -81,7 +93,7 @@ describe("a chat's runs as T3's database shows them", () => {
       { id: 'r4', thread: 'other', status: 'running', requested: at, completed: null },
     ];
     writeRuns(ctx.paths.t3Db, runs('running'), [['kid', 'lead']]);
-    expect(chatRuns(ctx, 'lead')).toEqual({
+    expect(await chatRuns(ctx, 'lead')).toEqual({
       going: [
         { thread: 'lead', status: 'running' },
         { thread: 'kid', status: 'running' },
@@ -91,16 +103,16 @@ describe("a chat's runs as T3's database shows them", () => {
       restarted: 0,
     });
     writeRuns(ctx.paths.t3Db, runs('interrupted'));
-    expect(chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted', ended: 0, restarted: 0 });
-    expect(chatRuns(ctx, 'none')).toEqual({ going: [], last: '', ended: 0, restarted: 0 });
+    expect(await chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted', ended: 0, restarted: 0 });
+    expect(await chatRuns(ctx, 'none')).toEqual({ going: [], last: '', ended: 0, restarted: 0 });
     writeFileSync(
       join(ctx.paths.t3Home, 'userdata', 'server-runtime.json'),
       '{"startedAt":"2026-12-01T11:00:07.000Z"}',
     );
-    expect(chatRuns(ctx, 'none').restarted).toBe(Date.parse(at) / 1000 + 7);
+    expect((await chatRuns(ctx, 'none')).restarted).toBe(Date.parse(at) / 1000 + 7);
   });
 
-  test('the run that ended last is its last, not the one asked last: a queued message cancelled early changes nothing', () => {
+  test('the run that ended last is its last, not the one asked last: a queued message cancelled early changes nothing', async () => {
     const ctx = testCtx();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeThreads(ctx.paths.t3Db, [
@@ -129,12 +141,12 @@ describe("a chat's runs as T3's database shows them", () => {
       completed: '2026-12-03T17:57:26.000Z',
     };
     writeRuns(ctx.paths.t3Db, [r14, r15]);
-    expect(chatRuns(ctx, 'lead')).toMatchObject({ last: 'cancelled', ended: secs(r14.completed) });
+    expect(await chatRuns(ctx, 'lead')).toMatchObject({ last: 'cancelled', ended: secs(r14.completed) });
     writeRuns(ctx.paths.t3Db, [r14, r15, r16]);
-    expect(chatRuns(ctx, 'lead')).toMatchObject({ last: 'completed', ended: secs(r16.completed) });
+    expect(await chatRuns(ctx, 'lead')).toMatchObject({ last: 'completed', ended: secs(r16.completed) });
   });
 
-  test("its last activity: its own or a worker's change, run or message, whichever is newest", () => {
+  test("its last activity: its own or a worker's change, run or message, whichever is newest", async () => {
     const ctx = testCtx();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     const s = (iso: string) => Date.parse(iso) / 1000;
@@ -143,18 +155,18 @@ describe("a chat's runs as T3's database shows them", () => {
     ]);
     writeRuns(ctx.paths.t3Db, []);
     writeMessages(ctx.paths.t3Db, []);
-    expect(chatActivity(ctx, 'none')).toBe(0);
-    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T10:00:00.000Z'));
+    expect(await chatActivity(ctx, 'none')).toBe(0);
+    expect(await chatActivity(ctx, 'lead')).toBe(s('2026-12-01T10:00:00.000Z'));
     const run = { id: 'r1', thread: 'kid', status: 'running', requested: '2026-12-01T11:00:00.000Z', completed: null };
     writeRuns(ctx.paths.t3Db, [run], [['kid', 'lead']]);
-    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T11:00:00.000Z'));
+    expect(await chatActivity(ctx, 'lead')).toBe(s('2026-12-01T11:00:00.000Z'));
     writeMessages(ctx.paths.t3Db, [
       ['kid', '2026-12-01T11:30:00.000Z'],
       ['other', '2026-12-01T13:00:00.000Z'],
     ]);
-    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T11:30:00.000Z'));
+    expect(await chatActivity(ctx, 'lead')).toBe(s('2026-12-01T11:30:00.000Z'));
     writeRuns(ctx.paths.t3Db, [{ ...run, status: 'completed', completed: '2026-12-01T12:00:00.000Z' }]);
-    expect(chatActivity(ctx, 'lead')).toBe(s('2026-12-01T12:00:00.000Z'));
+    expect(await chatActivity(ctx, 'lead')).toBe(s('2026-12-01T12:00:00.000Z'));
   });
 });
 
@@ -184,19 +196,20 @@ describe("changes to a chat over T3's WebSocket RPC", () => {
     const t3 = fakeT3Mcp({ 'thread.stop': () => new Error('Run r1 is not interruptible.') });
     const ctx = testCtx();
     ctx.env.t3Mcp = t3.url;
-    const url = t3Socket(ctx);
     try {
       t3Sessions(ctx.sh);
-      expect(await failure(interrupt(ctx, 'mcp:t1'))).toBe('Run r1 is not interruptible.');
-      expect(url).toStartWith('ws://127.0.0.1:');
-      expect(url).toEndWith('/ws?orchestrationProtocol=2');
-      const refused = failure(dispatchCommand(url, 'wrong', { type: 'thread.archive', threadId: 't1' }));
-      expect(await refused).toStartWith('T3 closed the connection');
+      expect(await failure(interrupt(ctx, 'mcp:t1'))).toBe('stop a chat: Run r1 is not interruptible.');
+      ctx.sh.answer = (argv) =>
+        argv[1] === 'auth' && argv[3] === 'issue'
+          ? { code: 0, stdout: JSON.stringify({ token: 'wrong', sessionId: 's1' }), stderr: '' }
+          : undefined;
+      expect(await failure(interrupt(ctx, 'mcp:t1'))).toStartWith('stop a chat: T3 closed the connection');
     } finally {
       t3.stop();
     }
     // its port, closed now (a fixed port like 9 may hang instead of refusing, as on WSL)
-    expect(await failure(dispatchCommand(url, 't0k', {}, 2000))).toStartWith('T3 closed the connection');
+    t3Sessions(ctx.sh);
+    expect(await failure(interrupt(ctx, 'mcp:t1'))).toStartWith('stop a chat: T3 closed the connection');
   });
 });
 
@@ -216,7 +229,7 @@ describe("a watch's check chats as T3 shows them", () => {
     return ctx;
   };
 
-  test('the approvals it waits on, each with the tool it is for; answered ones and other chats’ are not', () => {
+  test('the approvals it waits on, each with the tool it is for; answered ones and other chats’ are not', async () => {
     const ctx = chats();
     const claude = (call: string) => `approval:check:native-request:${call}:1`;
     writeTurns(
@@ -246,13 +259,13 @@ describe("a watch's check chats as T3 shows them", () => {
         },
       ],
     );
-    expect(pendingRequests(ctx, 'check')).toEqual([
+    expect(await pendingRequests(ctx, 'check')).toEqual([
       { requestId: claude('toolu_1'), kind: 'command', tool: 'mcp__logs__resolve_issue' },
       { requestId: 'codex:elicit:7', kind: 'mcp-elicitation', tool: '' }, // no tool shown: the gate refuses it
     ]);
   });
 
-  test('a check’s answer is what its run handed T3’s submit tool; none when it handed nothing or not JSON', () => {
+  test('a check’s answer is what its run handed T3’s submit tool; none when it handed nothing or not JSON', async () => {
     const ctx = chats();
     const submit = (id: string, run: string, json: string) => ({
       id,
@@ -279,25 +292,22 @@ describe("a watch's check chats as T3 shows them", () => {
         { id: 'd', thread: 'other', run: 'run-4', type: 'compaction', status: 'completed', payload: {} },
       ],
     );
-    expect([submitted(ctx, 'run-1'), submitted(ctx, 'run-2'), submitted(ctx, 'run-3')]).toEqual([
+    expect(await Promise.all([submitted(ctx, 'run-1'), submitted(ctx, 'run-2'), submitted(ctx, 'run-3')])).toEqual([
       { claims: [] },
       undefined,
       undefined,
     ]);
-    expect([compacted(ctx, 'check'), compacted(ctx, 'other')]).toEqual([false, true]);
+    expect(await Promise.all([compacted(ctx, 'check'), compacted(ctx, 'other')])).toEqual([false, true]);
   });
 
-  test('its runtime mode as T3 keeps it', () => {
+  test('its runtime mode as T3 keeps it', async () => {
     const ctx = chats();
     writeModes(ctx.paths.t3Db, [
       ['check', 'approval-required'],
       ['other', 'full-access'],
     ]);
-    expect([runtimeModeOf(ctx, 'check'), runtimeModeOf(ctx, 'other'), runtimeModeOf(ctx, 'gone')]).toEqual([
-      'approval-required',
-      'full-access',
-      '',
-    ]);
+    const modes = [runtimeModeOf(ctx, 'check'), runtimeModeOf(ctx, 'other'), runtimeModeOf(ctx, 'gone')];
+    expect(await Promise.all(modes)).toEqual(['approval-required', 'full-access', '']);
   });
 
   test('the strongest model: the first current model of the default provider in T3’s manifest, else the default', () => {
@@ -349,7 +359,7 @@ describe('a new chat in a worktree', () => {
 
   test("starts from the project's default branch when none is named", async () => {
     const ctx = starting({ code: 0, stdout: 'origin/main\n' });
-    expect(await startChat(ctx, '/w/app', 'AGE-1', 'go', false, { branch: 'docket/age-1' })).toEqual({ thread: 't1' });
+    expect(await startChat(ctx, '/w/app', 'AGE-1', 'go', { branch: 'docket/age-1' })).toEqual({ thread: 't1' });
     const args = startArgs(ctx);
     expect(args.slice(args.indexOf('--worktree'), args.indexOf('--worktree') + 4)).toEqual([
       '--worktree',
@@ -361,10 +371,10 @@ describe('a new chat in a worktree', () => {
 
   test('starts from the base it is given, or HEAD when the folder names no default', async () => {
     const based = starting({ code: 1, stdout: '' });
-    await startChat(based, '/w/app', 'r', 'go', false, { branch: 'b-review', base: 'docket/age-1' });
+    await startChat(based, '/w/app', 'r', 'go', { branch: 'b-review', base: 'docket/age-1' });
     expect(startArgs(based)).toContain('docket/age-1');
     const bare = starting({ code: 1, stdout: '' });
-    await startChat(bare, '/w/app', 'r', 'go', false, { branch: 'b' });
+    await startChat(bare, '/w/app', 'r', 'go', { branch: 'b' });
     expect(startArgs(bare)).toContain('HEAD');
   });
 
@@ -394,23 +404,23 @@ describe('a message into a chat', () => {
     const error = JSON.stringify({ error: 'the chat is still settling' });
     expect(await sendChat(sending({ code: 1, stdout: error, stderr: '' }), 't1', 'go')).toEqual({
       ok: false,
-      why: 'the chat is still settling',
+      why: 'send a message: the chat is still settling',
     });
     expect(await sendChat(sending({ code: 1, stdout: 'not json', stderr: '' }), 't1', 'go')).toEqual({
       ok: false,
-      why: 'not json',
+      why: 'send a message: not json',
     });
     expect(await sendChat(sending({ code: 1, stdout: '', stderr: 'No running T3 Code server' }), 't1', 'go')).toEqual({
       ok: false,
-      why: 'No running T3 Code server',
+      why: 'send a message: No running T3 Code server',
     });
     expect(await sendChat(sending({ code: 124, stdout: '', stderr: '' }), 't1', 'go')).toEqual({
       ok: false,
-      why: 't3 timed out',
+      why: 'send a message: t3 timed out',
     });
     expect(await sendChat(sending({ code: 1, stdout: '', stderr: '' }), 't1', 'go')).toEqual({
       ok: false,
-      why: 'T3 did not take it',
+      why: 'send a message: T3 did not take it',
     });
   });
 });

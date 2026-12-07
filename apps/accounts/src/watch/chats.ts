@@ -1,11 +1,13 @@
 // What a watch asks of T3 beyond Docket's chats (docket/chats.ts): its read-only check chats (each turn's answer held
 // to a schema, the approvals it waits on, its runtime mode), and the models its own chat's turns run on. Tests replace
 // it.
+import { APPROVAL_REQUIRED, type Pending } from '@agentlab/t3';
+import { Effect } from 'effect';
 import type { Ctx } from '../ctx.ts';
-import * as t3 from '../t3.ts';
+import { t3, t3Of } from '../t3.ts';
 
-export type Pending = t3.Pending;
-export const APPROVAL_REQUIRED = t3.APPROVAL_REQUIRED;
+export type { Pending };
+export { APPROVAL_REQUIRED };
 
 export interface WatchChats {
   // a new check chat on the quick model, primed and held to approval-required mode; its model
@@ -25,21 +27,35 @@ export interface WatchChats {
 
 export function realWatchChats(ctx: Ctx): WatchChats {
   return {
-    open: (project, title, primer) => t3.startCheckChat(ctx, project, title, primer),
-    mode: (thread) => Promise.resolve(t3.runtimeModeOf(ctx, thread)),
-    hold: (thread) => t3.holdApproval(ctx, thread),
-    ask: (thread, message, schema) => t3.askCheck(ctx, thread, message, schema),
-    status: (runId) => Promise.resolve(t3.runStatus(ctx, runId)),
-    pending: (thread) => Promise.resolve(t3.pendingRequests(ctx, thread)),
-    respond: (thread, requestId, decision) => t3.respond(ctx, thread, requestId, decision),
-    output: (runId) => Promise.resolve(t3.submitted(ctx, runId)),
-    compacted: (thread) => Promise.resolve(t3.compacted(ctx, thread)),
-    settle: (thread) => t3.settle(ctx, thread),
+    open: (project, title, primer) =>
+      t3(
+        t3Of(ctx)
+          .startCheck(project, title, primer)
+          .pipe(Effect.catch((e) => Effect.succeed({ error: e.why }))),
+      ),
+    mode: (thread) => t3(t3Of(ctx).mode(thread)),
+    hold: (thread) => t3(t3Of(ctx).setMode(thread, APPROVAL_REQUIRED)),
+    ask: (thread, message, schema) =>
+      t3(
+        t3Of(ctx)
+          .ask(thread, message, schema)
+          .pipe(
+            Effect.map((runId) => ({ runId })),
+            Effect.catch((e) => Effect.succeed({ error: e.why })),
+          ),
+      ),
+    status: (runId) => t3(t3Of(ctx).runStatus(runId)),
+    pending: (thread) => t3(t3Of(ctx).pending(thread)),
+    respond: (thread, requestId, decision) => t3(t3Of(ctx).respond(thread, requestId, decision)),
+    output: (runId) => t3(t3Of(ctx).submitted(runId)),
+    compacted: (thread) => t3(t3Of(ctx).compacted(thread)),
+    settle: (thread) => t3(t3Of(ctx).settle(thread)),
     strongest: async (thread) => {
-      const selection = t3.strongestModel(ctx);
+      const client = t3Of(ctx);
+      const selection = client.selection.strongest();
       if (!selection) throw new Error('T3 has no default model');
-      await t3.configure(ctx, thread, selection);
+      await t3(client.configure(thread, selection));
     },
-    model: (thread) => Promise.resolve(t3.chatModel(ctx, thread)),
+    model: (thread) => t3(t3Of(ctx).model(thread)),
   };
 }

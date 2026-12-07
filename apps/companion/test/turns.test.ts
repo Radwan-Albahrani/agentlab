@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { epoch, stamp } from '@agentlab/t3db';
-import { RESTART_CUT_S } from '@agentlab/t3db/turns';
+import { RESTART_CUT_S } from '@agentlab/t3/ended';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import * as asks from '../src/asks.ts';
 import { AGENT_DOWN_LIMIT, COMP, RESUME_GRACE } from '../src/config.ts';

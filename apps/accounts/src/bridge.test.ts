@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -9,7 +9,6 @@ import * as companions from './companions.ts';
 import { eq } from 'drizzle-orm';
 import { bridgedThreads, handovers, openRuns, runs } from './db/index.ts';
 import { Grants } from './docket/grants.ts';
-import * as t3 from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from './testing.ts';
 
 const stops: (() => void)[] = [];
@@ -65,20 +64,6 @@ const HAIKU = { instanceId: 'claudeAgent', model: 'haiku' };
 const SONNET = 'claude-sonnet-5-5';
 
 describe('the bridge', () => {
-  test('runs the t3 of the running server', () => {
-    const ctx = testCtx();
-    const home = ctx.paths.t3Home;
-    expect(t3.binary(home)).toBe('t3');
-    mkdirSync(join(home, 'userdata'), { recursive: true });
-    writeFileSync(join(home, 'userdata', 'server-runtime.json'), JSON.stringify({ serverVersion: '0.1.9' }));
-    expect(t3.binary(home)).toBe('t3'); // that version's binary is gone
-    const old = join(home, 'runtime', 'versions', '0.1.9');
-    mkdirSync(old, { recursive: true });
-    writeFileSync(join(old, 't3'), '#!/bin/sh\n');
-    chmodSync(join(old, 't3'), 0o755);
-    expect(t3.binary(home)).toBe(join(old, 't3'));
-  });
-
   test("a companion's own key says which it is: none is off, an empty one opens nothing", () => {
     const ctx = testCtx();
     expect(companionOf(ctx, 'anything')).toBe('');
@@ -253,8 +238,6 @@ describe('the bridge', () => {
     expect(starts().at(-1)).toEqual(['start', '--json', '/p', '-']);
     expect(ctx.sh.execs.find((e) => e.argv[1] === 'thread')?.opts.cwd).toBe(ctx.env.workspace);
     expect((await post('/api/t3/start', { requestId: 'j3', message: 'hi', tier: 'fast' })).status).toBe(400);
-    // Docket's fast chats still run on T3's quick model at low effort
-    expect(t3.fastArgs(ctx)).toEqual(['--provider', 'claudeAgent', '--model', 'haiku', '--option', 'effort=low']);
   });
 
   test("a start can name the chat's reasoning effort, by its driver's option; xhigh is refused", async () => {
@@ -291,34 +274,6 @@ describe('the bridge', () => {
       '-',
     ]);
     expect((await post('/api/t3/start', { requestId: 'e3', message: 'hi', effort: 'xhigh' })).status).toBe(400);
-    const instances = { work: { driver: 'codex' } };
-    t3Settings(ctx, { defaultModelSelection: { instanceId: 'work', model: 'gpt' }, providerInstances: instances });
-    expect(t3.defaultArgs(ctx, 'low')).toEqual([
-      '--provider',
-      'work',
-      '--model',
-      'gpt',
-      '--option',
-      'reasoningEffort=low',
-    ]);
-    expect(t3.defaultArgs(ctx)).toEqual([]);
-  });
-
-  test('Sonnet only on a Claude default that is not Sonnet already; else the default model', () => {
-    const ctx = testCtx();
-    const instances = {
-      claudeAgent: { driver: 'claudeAgent' },
-      work: { driver: 'codex' },
-      mine: { driver: 'claudeAgent' },
-    };
-    t3Settings(ctx, { defaultModelSelection: { instanceId: 'mine', model: 'opus' }, providerInstances: instances });
-    expect(t3.standardModel(ctx)).toEqual({ instanceId: 'mine', model: SONNET });
-    t3Settings(ctx, { defaultModelSelection: { instanceId: 'work', model: 'gpt' }, providerInstances: instances });
-    expect(t3.standardArgs(ctx)).toEqual([]);
-    t3Settings(ctx, { defaultModelSelection: { instanceId: 'claudeAgent', model: SONNET } });
-    expect(t3.standardArgs(ctx)).toEqual([]);
-    t3Settings(ctx, {});
-    expect(t3.standardArgs(ctx)).toEqual([]);
   });
 
   test('a start retried with its request id gets the chat the first one opened', async () => {
@@ -369,11 +324,9 @@ describe('the bridge', () => {
     expect([refused.status, String(refused.body['error']).endsWith('db locked')]).toEqual([502, true]);
   });
 
-  test('no fast model on another provider, and escalate sets the default', async () => {
+  test('escalate sets the default', async () => {
     const ctx = testCtx();
     t3Settings(ctx, { defaultModelSelection: OPUS, textGenerationModelSelection: { instanceId: 'codex' } });
-    expect(t3.fastModel(ctx)).toBeUndefined();
-    expect(t3.fastArgs(ctx)).toEqual([]);
     const mcp = fakeT3Mcp({});
     stops.push(mcp.stop);
     const { post, own } = await bridged(ctx, mcp);
