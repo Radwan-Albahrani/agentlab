@@ -79,7 +79,6 @@ export function clusterOf(
       agent_tools_hours: 6,
       wait_hours: 2,
       on_busy: 'defer',
-      deps_git_home: '',
     },
   };
 }

@@ -134,9 +134,6 @@ branch = "main"
 agent_tools_hours = 6 # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
 wait_hours = 4 # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
 on_busy = "defer" # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
-deps_git_home = "" # a home whose git config signs commits and whose gh is signed in (repo, workflow):
-# the daily dependency job pushes each upgrade there as a deps/* branch and takes it
-# only when CI passes; "" = it can't push, so it takes no upgrades
 
 [cloudflare] # only the API token is needed (agentctl secret set cloudflare-api); its five
 # permissions are listed in skills/agentlab/references/access.md

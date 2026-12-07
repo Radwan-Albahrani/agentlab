@@ -1,16 +1,16 @@
 // The daily `deps-upgrade` job: our dependencies, Bun and the third-party pins in versions.json (the stacks' images,
-// the agent image's base and tools) moved to their newest versions past the grace period. Every run starts from
-// origin/main as it is now plus the accepted overlay (the base), so a fix on main counts at once, never from the
-// deployed release. Only a quick check runs here (install and typecheck, capped); the set is then pushed as a deps/*
-// branch on the base and CI decides, running only the jobs the change can affect (scripts/ci/affected.ts). A red run
-// is attributed before anything is held (machine.ts, attribute.ts): a failure that is not the upgrade's is a flake,
-// recorded and shown once, and the upgrade is taken. What passes is kept as the accepted overlay the next `agentctl
-// update` builds a release from. A held upgrade (held.json, with the check or CI job that failed, its run and its
-// lines) is tried again once main moves on or a newer version appears. The run is a machine saved in run.json; a job
-// started while a run is in flight joins it instead of starting another.
+// the agent image's base and tools) moved to their newest versions past the grace period, on every machine that runs
+// agentlab (the repo itself is kept current by Dependabot). Every run starts from the deployed release plus the
+// accepted overlay (the base) and checks a set here, capped: install, typecheck, then the tests the change can affect
+// (scripts/ci/affected.ts), one app or package at a time, never a whole suite in one process. A red test is attributed
+// before anything is held (machine.ts, attribute.ts): a failure that is not the upgrade's is a flake, recorded and
+// shown once, and the upgrade is taken. What passes is kept as the accepted overlay the next `agentctl update` builds
+// a release from (and rolls back when a service breaks). A held upgrade (held.json, with the check that failed and its
+// lines) is tried again once the release moves on or a newer version appears. The run is a machine saved in run.json;
+// a job started while another process moves the run joins it instead of starting another.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import { firstError } from '@agentlab/releases';
@@ -18,39 +18,35 @@ import { CHECKS, liveHolds, manifests, pinned, readManifest, type DepsHold as He
 import type { Host } from '../context.ts';
 import type { Ran } from '../run.ts';
 import { attribute } from './attribute.ts';
-import { problems, type Ci, type CiStatus } from './ci.ts';
+import { problems, whyFailed } from './logs.ts';
 import {
   begin,
   FINAL,
   MAX_ALONE,
-  move,
   redJobs,
+  move,
   restore,
   RUN_MAX_MS,
   save,
   stateOf,
-  WAITING,
+  type Failure,
   type Flake,
   type RunEvent,
   type RunSnapshot,
   type SavedRun,
+  type Verdict,
 } from './machine.ts';
 import { buildCandidate, bunCandidate, imageCandidate, npmCandidate, type Sources } from './sources.ts';
 
 export interface DepsEnv {
-  release: string; // the current release folder: the launcher's overlay.ts and Bun's release key come from it
+  release: string; // the deployed release (agentctl's `current` link): the run's base, its overlay.ts, Bun's release key
   dir: string; // <data>/state/deps: overlay, held.json, status.json, run.json, the base, scratch, candidate Buns
   sources: Sources;
   bun: string; // the Bun running now
-  ci: Ci | string; // how sets are pushed and decided, or why they can't be (no sign-in to push with)
-  job?: string; // the job driving the run now: a job started while another's run is in flight joins it
+  valkey: string; // a valkey-server for the tests that run on a real Valkey (missing: those tests skip)
   now?: () => number; // epoch ms
   step?: (text: string) => void; // what it is doing now, for the job's log
 }
-
-export const CI_POLL_MS = 2 * 60_000;
-export const CI_TIMEOUT_MS = 2 * 3600_000; // a CI run that hasn't finished by then: its set waits for the next run
-export const LEASE_GRACE_MS = 3600_000; // a job waiting on CI owns the run until its wait ends, plus this
 
 const named = (set: readonly Candidate[]): string => set.map((c) => `${c.name} ${c.to}`).join(', ');
 
@@ -61,7 +57,7 @@ export interface Candidate {
   to: string;
 }
 
-type Outcome = { ok: true } | { ok: false; check: string; log: string };
+type Outcome = { ok: true; verdict: Verdict } | { ok: false; check: string; log: string };
 
 const key = (c: Candidate): string => `${c.kind}:${c.name}`;
 const tail = (text: string): string => text.trim().split('\n').slice(-80).join('\n');
@@ -83,21 +79,27 @@ export function bunVersionOf(root: string): string {
   return readFileSync(join(root, '.bun-version'), 'utf8').trim();
 }
 
-// Where the run's base is checked out: main with the accepted overlay applied.
+// Where the run's base is: the deployed release's tree with the accepted overlay applied.
 export const baseTree = (env: DepsEnv): string => join(env.dir, 'base');
 
-// Every upgrade there is past the base, minus the ones held at that very version on this very commit of main.
+// The commit a release was built from: its folder is named for it (agentctl's <commit>-<overlay>[-partial]).
+export function releaseCommit(release: string): string {
+  const name = basename(realpathSync(release));
+  return /^[0-9a-f]{40}(?=-|$)/.exec(name)?.[0] ?? name;
+}
+
+// Every upgrade there is past the base, minus the ones held at that very version on this very release.
 export async function candidates(
   host: Host,
   env: DepsEnv,
   held: Record<string, Held>,
-  main: string,
+  release: string,
 ): Promise<Candidate[]> {
   const root = baseTree(env);
   const out: Candidate[] = [];
   const offer = (c: Candidate): void => {
     const h = held[key(c)];
-    if (h?.version !== c.to || h.main !== main) out.push(c);
+    if (h?.version !== c.to || h.release !== release) out.push(c);
   };
   for (const [name, from] of pinned(root)) {
     try {
@@ -224,23 +226,30 @@ export async function fetchBun(host: Host, env: DepsEnv, version: string): Promi
   return binary;
 }
 
-// Where the sandbox sees the scratch copy and the Bun it runs: bound there, as the dynamic user can't pass through the
-// root-only state folder they live in.
+// Where the sandbox sees the scratch copy, the Bun it runs and the Valkey its queue tests start: bound there, as the
+// dynamic user can't pass through the root-only state folder they live in.
 export const SANDBOX_SCRATCH = '/run/deps-check';
 export const SANDBOX_BUN = '/run/deps-bun';
+export const SANDBOX_VALKEY = '/run/deps-valkey';
+export const SANDBOX_QUEUE = '/tmp/deps-queue.sock'; // in the unit's own /tmp
 
 // A check is a guest on the host: in the agents' pool, capped, never swapping it out, and stopped when it runs long
-// (an uncapped `bun test` once took 28 GB and froze it; the suites run on CI now).
+// (an uncapped `bun test` once took 28 GB and froze it; tests run one app or package at a time).
 export const LIMITS = ['MemoryHigh=2560M', 'MemoryMax=3G', 'MemorySwapMax=0', 'CPUWeight=20'];
 export const SANDBOX_LIMITS = ['Slice=agentlab.slice', ...LIMITS, 'RuntimeMaxSec=900'];
 export const INSTALL_S = 1800;
 
 // The install, which needs the network: capped as a scope of its own in the agents' pool.
+// The units a run's checks run in, named so only one of each runs and a new run stops what a killed one left running.
+export const INSTALL_UNIT = 'agentlab-deps-install';
+export const CHECK_UNIT = 'agentlab-deps-check';
+
 export function capped(argv: readonly string[], seconds = INSTALL_S): string[] {
   return [
     'systemd-run',
     '--quiet',
     '--scope',
+    `--unit=${INSTALL_UNIT}`,
     '--collect',
     '--slice=agentlab.slice',
     ...[...LIMITS, `RuntimeMaxSec=${seconds}`].flatMap((p) => ['-p', p]),
@@ -248,11 +257,22 @@ export function capped(argv: readonly string[], seconds = INSTALL_S): string[] {
   ];
 }
 
+// A Valkey of the unit's own on a socket in its /tmp, started before Bun; it stops with the unit.
+const START_QUEUE =
+  `${SANDBOX_VALKEY}/valkey-server --port 0 --unixsocket ${SANDBOX_QUEUE} --save '' --appendonly no --dir /tmp ` +
+  `--pidfile /tmp/deps-valkey.pid --daemonize yes >/dev/null && ` +
+  `for _ in $(seq 50); do [ -S ${SANDBOX_QUEUE} ] && break; sleep 0.1; done; exec "$0" "$@"`;
+
 // A check in a sandbox: no network, no write outside the scratch copy, a user of its own, a memory cap. `bun` (on
-// PATH too, for the scripts that call it) and `cwd` (relative to the scratch copy) as the sandbox sees them.
-export function sandboxed(scratch: string, bun: string, cwd: string, args: readonly string[]): string[] {
+// PATH too, for the scripts that call it) and `cwd` (relative to the scratch copy) as the sandbox sees them; with
+// `valkey` (a valkey-server), a Valkey of its own for the tests that need one.
+export function sandboxed(scratch: string, bun: string, cwd: string, args: readonly string[], valkey = ''): string[] {
+  const queue = valkey
+    ? ['-p', `BindReadOnlyPaths=${dirname(valkey)}:${SANDBOX_VALKEY}`, '-E', `AGENTLAB_TEST_QUEUE=${SANDBOX_QUEUE}`]
+    : [];
   return [
     'systemd-run',
+    `--unit=${CHECK_UNIT}`,
     '--wait',
     '--pipe',
     '--collect',
@@ -273,6 +293,7 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
     `BindPaths=${scratch}:${SANDBOX_SCRATCH}`,
     '-p',
     `BindReadOnlyPaths=${dirname(bun)}:${SANDBOX_BUN}`,
+    ...queue,
     '-p',
     `WorkingDirectory=${join(SANDBOX_SCRATCH, cwd)}`,
     '-E',
@@ -281,14 +302,15 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
     `PATH=${SANDBOX_BUN}:/usr/local/bin:/usr/bin:/bin`,
     // systemd-run looks the program up outside the sandbox, where the bound path isn't
     '/usr/bin/env',
+    ...(valkey ? ['sh', '-c', START_QUEUE] : []),
     join(SANDBOX_BUN, basename(bun)),
     ...args,
   ];
 }
 
-// What is checked here before CI: the workspace's packages and Bun (they need an install and a typecheck). Every
-// candidate goes to CI, whose image builds check the pins; the registry has the tag (sources.ts), and after the
-// deploy agentctl's rollout and update roll a bad pin back and hold it.
+// What needs an install and a typecheck: the workspace's packages and Bun. The image and build pins are checked by
+// the tests that read them (the stacks' renders) and, after the deploy, by agentctl's rollout and update, which roll a
+// bad pin back and hold it.
 export const checked = (c: Candidate): boolean => c.kind === 'npm' || c.kind === 'bun';
 
 // What a failed command said, or that it said nothing.
@@ -296,9 +318,115 @@ export function why(ran: Ran): string {
   return tail(ran.out) || `exited with code ${ran.code} and printed nothing`;
 }
 
-// The scratch copy with `set` applied and, when the workspace's packages or Bun moved, the quick check: installed
-// (with network, capped) and typechecked in the sandbox. The first failure says which and how it ended.
-export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[]): Promise<Outcome> {
+const hasTests = (root: string, dir: string): boolean =>
+  existsSync(join(root, dir)) &&
+  readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).some(
+    (f) => f.endsWith('.test.ts') && !f.split('/').includes('node_modules'),
+  );
+
+// Every app and package with tests, and the scripts': each one test run, as scripts/check.sh runs them.
+export function testFolders(root: string): string[] {
+  const members = manifests(root)
+    .slice(1)
+    .map((rel) => dirname(rel));
+  return [...members, 'scripts'].filter((d) => hasTests(root, d));
+}
+
+// The folders whose tests the set can affect: the copy's own scripts/ci/affected.ts, reading its dependency files
+// against the base's; every folder with tests when it can't say.
+export async function affectedTests(host: Host, env: DepsEnv, scratch: string): Promise<string[]> {
+  const script = join(scratch, 'scripts', 'ci', 'affected.ts');
+  const ran = await host.run([env.bun, script, '--deps-dirs', baseTree(env), scratch], { cwd: scratch });
+  const picked = /^\s*tests=(.*)$/m.exec(ran.out)?.[1]?.trim();
+  if (ran.code !== 0 || picked === undefined) {
+    host.log.warn(`deps: the tests the change affects could not be read, so all run: ${why(ran)}`);
+    return testFolders(scratch);
+  }
+  if (picked === 'all') return testFolders(scratch);
+  return picked.split(' ').filter((d) => d && hasTests(scratch, d));
+}
+
+const testName = (folder: string): string => `tests (${folder})`;
+
+// Each folder's tests in a sandboxed unit of its own, one after another: which passed, and why the red ones failed.
+async function runTests(
+  host: Host,
+  env: DepsEnv,
+  tree: string,
+  bun: string,
+  folders: readonly string[],
+): Promise<Failure> {
+  const valkey = env.valkey && existsSync(env.valkey) ? env.valkey : '';
+  const jobs: Failure['jobs'] = [];
+  const logs: string[] = [];
+  for (const folder of folders) {
+    // `./`: Bun reads a bare name as a filter, so `scripts` would also run another app's tests
+    const ran = await host.run(sandboxed(tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey), {
+      cwd: tree,
+      timeoutMs: 960_000,
+    });
+    jobs.push({ name: testName(folder), ok: ran.code === 0 });
+    if (ran.code !== 0) logs.push(`${testName(folder)}:\n${whyFailed(ran.out) || why(ran)}`);
+  }
+  return { log: logs.join('\n\n'), jobs };
+}
+
+// The base installed once a run, for the tests run on it alone; undefined when it is, else why it can't be.
+async function installBase(host: Host, env: DepsEnv): Promise<string | undefined> {
+  const base = baseTree(env);
+  if (existsSync(join(base, 'node_modules'))) return undefined;
+  const ran = await host.run(capped([env.bun, 'install', '--frozen-lockfile']), {
+    cwd: base,
+    timeoutMs: (INSTALL_S + 60) * 1000,
+  });
+  if (ran.code !== 0) {
+    rmSync(join(base, 'node_modules'), { recursive: true, force: true });
+    return why(ran);
+  }
+  await host.run(['chmod', '-R', 'a+rwX', base]);
+  return undefined;
+}
+
+// The tests the set can affect; a red one already red on the base this run is the base's at once, any other is run
+// again on the set and on the base alone (attribute.ts) before it can hold the set back.
+async function testSet(
+  host: Host,
+  env: DepsEnv,
+  scratch: string,
+  bun: string,
+  folders: readonly string[],
+  baseRed: readonly string[],
+): Promise<Verdict> {
+  const step = env.step ?? ((): void => undefined);
+  if (folders.length) step(`Running the tests it can affect, one at a time: ${folders.join(', ')}`);
+  const first = await runTests(host, env, scratch, bun, folders);
+  const red = redJobs(first.jobs);
+  const known: Flake[] = red.filter((j) => baseRed.includes(j)).map((job) => ({ job, kind: 'base', log: '' }));
+  const again = folders.filter((f) => red.includes(testName(f)) && !baseRed.includes(testName(f)));
+  if (!again.length) return { upgrade: [], log: '', flakes: known, baseRed: [] };
+  step(`${again.map(testName).join(', ')} failed: running again with and without the upgrade`);
+  const rerun = await runTests(host, env, scratch, bun, again);
+  const notInstalled = await installBase(host, env);
+  const control: Failure = notInstalled
+    ? { log: `the base could not be installed: ${notInstalled}`, jobs: [] }
+    : await runTests(host, env, baseTree(env), env.bun, again);
+  const verdict = attribute(
+    { ...first, jobs: first.jobs.filter((j) => again.map(testName).includes(j.name)) },
+    rerun,
+    control,
+  );
+  return { ...verdict, flakes: [...known, ...verdict.flakes] };
+}
+
+// The scratch copy with `set` applied, checked: installed (with network, capped) and typechecked in the sandbox when
+// the workspace's packages or Bun moved, then the tests it can affect. A failed check says which and how it ended; the
+// tests end in a verdict on whose failure each red one is.
+export async function tryOut(
+  host: Host,
+  env: DepsEnv,
+  set: readonly Candidate[],
+  baseRed: readonly string[] = [],
+): Promise<Outcome> {
   const bunUp = set.find((c) => c.kind === 'bun');
   let bun = env.bun;
   if (bunUp) {
@@ -309,25 +437,29 @@ export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[]
     }
   }
   const scratch = prepare(env, set);
-  if (!set.some(checked)) return { ok: true };
+  const folders = await affectedTests(host, env, scratch);
+  if (!set.some(checked) && !folders.length)
+    return { ok: true, verdict: { upgrade: [], log: '', flakes: [], baseRed: [] } };
   const install = await host.run(capped([bun, 'install']), { cwd: scratch, timeoutMs: (INSTALL_S + 60) * 1000 });
   if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
   await host.run(['chmod', '-R', 'a+rwX', scratch]); // the sandbox's user is none of ours
-  const typed = await host.run(sandboxed(scratch, bun, '.', ['run', 'typecheck']), {
-    cwd: scratch,
-    timeoutMs: 960_000,
-  });
-  if (typed.code !== 0) {
-    const found = problems(typed.out);
-    const said = found.length
-      ? `${found.length} code change${found.length === 1 ? '' : 's'} needed:\n${found.slice(0, 20).join('\n')}\n\n`
-      : '';
-    return { ok: false, check: 'typecheck', log: `${said}${why(typed)}` };
+  if (set.some(checked)) {
+    const typed = await host.run(sandboxed(scratch, bun, '.', ['run', 'typecheck']), {
+      cwd: scratch,
+      timeoutMs: 960_000,
+    });
+    if (typed.code !== 0) {
+      const found = problems(typed.out);
+      const said = found.length
+        ? `${found.length} code change${found.length === 1 ? '' : 's'} needed:\n${found.slice(0, 20).join('\n')}\n\n`
+        : '';
+      return { ok: false, check: 'typecheck', log: `${said}${why(typed)}` };
+    }
   }
-  return { ok: true };
+  return { ok: true, verdict: await testSet(host, env, scratch, bun, folders, baseRed) };
 }
 
-// A tree's dependency files, relative to its root: what a deps branch commits and the overlay holds.
+// A tree's dependency files, relative to its root: what the overlay holds.
 export function depFiles(root: string): string[] {
   return [
     ...manifests(root),
@@ -345,7 +477,7 @@ export function copyDepFiles(from: string, to: string): void {
   }
 }
 
-// Main's own dependency files, kept in BASE by the launcher's overlay.ts when it applied the overlay to the base.
+// The release commit's own dependency files, kept in BASE by the launcher's overlay.ts when it applied the overlay.
 export const BASE = '.deps-base';
 // This install's own pins in env.dir, which the launcher's overlay.ts keeps and applies to every release and base.
 export const PINS = 'pins.json';
@@ -355,8 +487,8 @@ export function commitFiles(env: DepsEnv): string {
   return existsSync(kept) ? kept : baseTree(env);
 }
 
-// The dependency files CI passed become the accepted overlay (the one before it kept for a rollback). It lists all
-// they differ from main's own by, so upgrades accepted before (carried in the base) stay in it.
+// The dependency files that passed become the accepted overlay (the one before it kept for a rollback). It lists all
+// they differ from the commit's own by, so upgrades accepted before (carried in the base) stay in it.
 export function accept(env: DepsEnv, passing: string): void {
   const next = join(env.dir, 'overlay.new');
   copyDepFiles(passing, next);
@@ -367,8 +499,8 @@ export function accept(env: DepsEnv, passing: string): void {
   const was = versionsOf(base);
   const installed = versionsOf(baseTree(env)); // this install's pins the run started from (agentctl's overlay.ts)
   const now = versionsOf(passing);
-  // what differs from main, and what the run moved: an upgrade that lands on main's version must still reach the
-  // install, whose own pins (state/deps/pins.json) win over main's
+  // what differs from the commit, and what the run moved: an upgrade that lands on the commit's version must still
+  // reach the install, whose own pins (state/deps/pins.json) win over the commit's
   const moved = (kind: 'images' | 'builds'): Record<string, string> =>
     Object.fromEntries(
       Object.entries(now[kind]).filter(([name, v]) => was[kind][name] !== v || installed[kind][name] !== v),
@@ -376,7 +508,7 @@ export function accept(env: DepsEnv, passing: string): void {
   const pinnedBefore = pinned(base);
   const bun = bunVersionOf(passing);
   const bunMoved = bun !== bunVersionOf(base) || bun !== bunVersionOf(baseTree(env));
-  // what agentctl needs to build a release from it: the versions, and main's lock they were tried against
+  // what agentctl needs to build a release from it: the versions, and the commit's lock they were tried against
   writeJsonAtomic(join(next, 'overlay.json'), {
     at: Date.now(),
     baseLock,
@@ -409,35 +541,20 @@ export interface Report {
   upgraded: Candidate[];
   held: (Candidate & { check: string })[];
   deferred: Candidate[]; // past the cap on tries alone or the run's time: tried at the next run
-  flakes: Flake[]; // CI failures that were not an upgrade's: bugs to fix
+  flakes: Flake[]; // test failures that were not an upgrade's: bugs to fix
 }
 
-// Where a call left the run: waiting (for CI, or to push again) until `until`, ended with its report, or joined to
-// the run another job drives.
-export type Advanced = { wait: { until: number; why: string } } | { report: Report } | { joined: string };
+// Where a call left the run: ended with its report, or joined to the run another process moves.
+export type Advanced = { report: Report } | { joined: string };
 
 const RUN = 'run.json';
-const LEASE = 'lease.json';
 const LOCK = 'run.lock';
-// the base, the copy under check, what was pushed, what CI passed last, the base's files for a control, the overlay's
-const WORK = ['base', 'scratch', 'tried', 'passing', 'control', 'based'] as const;
+// the base, the copy under check, what passed last
+const WORK = ['base', 'scratch', 'passing'] as const;
+// what the job left when CI decided (its git, branches' files and lease): gone once a run here starts
+const LEFTOVERS = ['git', 'tried', 'control', 'based', 'lease.json'];
 
-export function branchName(at: number, set: readonly Candidate[]): string {
-  const hash = createHash('sha256').update(named(set)).digest('hex').slice(0, 8);
-  return `deps/${new Date(at).toISOString().slice(0, 10)}-${hash}`;
-}
-
-async function dropBranch(host: Host, env: DepsEnv, branch: string): Promise<void> {
-  if (!branch || typeof env.ci === 'string') return;
-  try {
-    await env.ci.remove(branch);
-  } catch (error) {
-    host.log.warn(`deps: could not delete the branch ${branch}: ${(error as Error).message}`);
-  }
-}
-
-// The run saved in run.json, when there is one to carry on (a deploy or restart meanwhile changes nothing: it is
-// pinned to the main it started from); one that can't be read starts over.
+// The run saved in run.json, when there is one to carry on; one that can't be read starts over.
 function savedRun(host: Host, env: DepsEnv): RunSnapshot | undefined {
   let saved: SavedRun;
   try {
@@ -478,19 +595,6 @@ function lock(env: DepsEnv): (() => void) | undefined {
   return undefined;
 }
 
-interface Lease {
-  job: string;
-  until: number; // epoch ms
-}
-
-function readLease(env: DepsEnv): Lease | undefined {
-  try {
-    return JSON.parse(readFileSync(join(env.dir, LEASE), 'utf8')) as Lease;
-  } catch {
-    return undefined;
-  }
-}
-
 // A run that ended: its holds into held.json, what it took cleared from it, status.json (the hub's one card for the
 // run) and one event written.
 function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Report {
@@ -504,8 +608,7 @@ function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Re
       log: h.log,
       at,
       checks: CHECKS,
-      main: c.main,
-      ...(h.url ? { url: h.url } : {}),
+      release: c.release,
     };
   }
   const report: Report = {
@@ -519,18 +622,17 @@ function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Re
   writeJsonAtomic(join(env.dir, 'status.json'), {
     at,
     state,
-    main: c.main,
+    release: c.release,
     upgraded: report.upgraded,
-    held: c.held.map((h) => ({ ...h.candidate, check: h.check, why: firstError(h.check, h.log), url: h.url })),
+    held: c.held.map((h) => ({ ...h.candidate, check: h.check, why: firstError(h.check, h.log) })),
     deferred: report.deferred,
-    flakes: report.flakes.map((f) => ({ job: f.job, url: f.url, kind: f.kind })),
+    flakes: report.flakes.map((f) => ({ job: f.job, kind: f.kind })),
     notes: c.notes,
     heldTotal: Object.keys(held).length,
     ...(c.error ? { error: c.error } : {}),
   });
   for (const d of WORK) rmSync(join(env.dir, d), { recursive: true, force: true });
   rmSync(join(env.dir, RUN), { force: true });
-  rmSync(join(env.dir, LEASE), { force: true });
   if (state !== 'done') {
     host.store.event('deps', 'Dependency run failed', c.error, false);
     return report;
@@ -539,70 +641,48 @@ function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Re
   return report;
 }
 
-// The base for main: its tree checked out with this install's pins and the accepted overlay applied by the release's
-// own overlay.ts (the launcher's, so a run tries exactly what a release would build), main's own files kept in BASE.
-async function buildBase(host: Host, env: DepsEnv, ci: Ci, main: string): Promise<void> {
-  const tree = baseTree(env);
+// The release's own tree as its commit has it: its files without the installed packages, the commit's dependency
+// files put back from BASE (the release was built with the overlay applied).
+function checkoutRelease(release: string, tree: string): void {
+  const from = realpathSync(release);
   rmSync(tree, { recursive: true, force: true });
-  mkdirSync(tree, { recursive: true });
-  await ci.checkout(main, tree);
+  cpSync(from, tree, {
+    recursive: true,
+    filter: (src) => {
+      const rel = relative(from, src);
+      return rel !== BASE && rel !== '.built' && !rel.split('/').includes('node_modules');
+    },
+  });
+  if (existsSync(join(from, BASE))) cpSync(join(from, BASE), tree, { recursive: true });
+}
+
+// The base: the deployed release's tree with this install's pins and the accepted overlay applied by the release's
+// own overlay.ts (the launcher's, so a run tries exactly what a release would build), the commit's own files kept in
+// BASE.
+async function buildBase(host: Host, env: DepsEnv): Promise<void> {
+  const tree = baseTree(env);
+  checkoutRelease(env.release, tree);
   const overlay = join(env.dir, 'overlay');
   if (!existsSync(join(overlay, 'overlay.json')) && !existsSync(join(env.dir, PINS))) return;
   const script = join(env.release, 'apps', 'agentctl', 'src', 'overlay.ts');
   const ran = await host.run([env.bun, script, tree, overlay]);
-  if (ran.code !== 0) throw new Error(`the accepted upgrades could not be applied to main: ${why(ran)}`);
+  if (ran.code !== 0) throw new Error(`the accepted upgrades could not be applied to the release: ${why(ran)}`);
   for (const l of ran.out.split('\n').filter((x) => x.includes('deps:'))) host.log.info(l.trim());
 }
 
-// The base as a commit: main itself when the overlay changes none of its dependency files, else one signed commit on
-// main with them. Every branch of the run sits on it, so a candidate's own commit holds only its change.
-async function baseCommit(env: DepsEnv, ci: Ci, main: string): Promise<string> {
-  const tree = baseTree(env);
-  const own = join(tree, BASE);
-  if (!existsSync(own)) return main;
-  const same = (rel: string): boolean =>
-    existsSync(join(own, rel)) && readFileSync(join(own, rel)).equals(readFileSync(join(tree, rel)));
-  if (depFiles(tree).every(same)) return main;
-  copyDepFiles(tree, join(env.dir, 'based'));
-  return ci.commit(join(env.dir, 'based'), main, 'build(deps): the accepted upgrades, on main');
-}
-
-// Commits `files` on the base and pushes them as `branch`.
-async function pushFiles(
-  ci: Ci,
-  base: string,
-  files: string,
-  branch: string,
-  message: string,
-): Promise<{ ok: true; sha: string } | { ok: false; reason: string }> {
-  let sha: string;
-  try {
-    sha = await ci.commit(files, base, message);
-  } catch (error) {
-    return { ok: false, reason: (error as Error).message };
-  }
-  const pushed = await ci.push(sha, branch);
-  return pushed.ok ? { ok: true, sha } : pushed;
-}
-
-const jobTrailers = (jobs: readonly string[]): string => jobs.map((j) => `CI-Job: ${j}`).join('\n');
-
-// Moves the run on from where run.json left it, until it waits or ends: main and the base, found, checked here,
-// pushed, decided by CI, attributed, bisected, taken. A job calls it again when its wait is over; a job started while
-// another one's run is in flight joins it. A run that could not push throws.
+// Moves the run on from where run.json left it until it ends: the release and its base, found, checked here,
+// attributed, bisected, taken. A job started while another process moves the run joins it.
 export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
   mkdirSync(env.dir, { recursive: true });
   const now = env.now ?? Date.now;
   const release = lock(env);
   if (!release) return { joined: 'another process moving the run now' };
   try {
+    // a cancelled or killed job's checks outlive it (only `systemd-run --wait` dies): stop them before this one starts
+    await host.run(['systemctl', 'stop', `${CHECK_UNIT}.service`, `${INSTALL_UNIT}.scope`]);
     const saved = savedRun(host, env);
-    const lease = readLease(env);
-    const me = env.job ?? '';
-    if (saved && lease && lease.job !== me && lease.until > now()) return { joined: lease.job || 'a run by hand' };
-    const got = await advance(host, env, saved ?? begin(now()));
-    if ('wait' in got) writeJsonAtomic(join(env.dir, LEASE), { job: me, until: got.wait.until + LEASE_GRACE_MS });
-    return got;
+    if (!saved) for (const d of LEFTOVERS) rmSync(join(env.dir, d), { recursive: true, force: true });
+    return await advance(host, env, saved ?? begin(now()));
   } finally {
     release();
   }
@@ -616,174 +696,58 @@ async function advance(host: Host, env: DepsEnv, from: RunSnapshot): Promise<Adv
     snapshot = move(snapshot, event);
     writeJsonAtomic(join(env.dir, RUN), save(snapshot));
   };
-  const work = (d: (typeof WORK)[number]): string => join(env.dir, d);
-  const ci = (): Ci => {
-    if (typeof env.ci === 'string') throw new Error(env.ci);
-    return env.ci;
-  };
-  // the base tree went missing (a cleanup): checked out again for the same main, the overlay is unchanged mid-run
-  const ensureBase = async (): Promise<void> => {
-    if (!existsSync(baseTree(env))) await buildBase(host, env, ci(), snapshot.context.main);
-  };
   for (;;) {
     const c = snapshot.context;
-    const state = stateOf(snapshot);
-    if (WAITING.includes(state) && now() - c.startedAt >= RUN_MAX_MS) {
-      for (const b of [c.branch, c.rerun?.branch ?? '', c.control?.branch ?? '']) await dropBranch(host, env, b);
-      send({ type: 'deadline', reason: `the run reached its ${RUN_MAX_MS / 3600_000} h` });
-      continue;
-    }
-    switch (state) {
+    switch (stateOf(snapshot)) {
       case 'finding': {
-        if (typeof env.ci === 'string') {
-          send({ type: 'unreachable', reason: env.ci });
-          break;
-        }
-        step('Fetching main and applying the accepted upgrades to it');
-        let main: string;
-        let base: string;
+        step('Copying the deployed release and applying the accepted upgrades to it');
+        let release: string;
         try {
-          main = await env.ci.main();
-          await buildBase(host, env, env.ci, main);
-          base = await baseCommit(env, env.ci, main);
+          release = releaseCommit(env.release);
+          await buildBase(host, env);
         } catch (error) {
           send({ type: 'unreachable', reason: (error as Error).message });
           break;
         }
-        step(`Looking for newer versions (at least 7 days old) on main ${main.slice(0, 7)}`);
-        const all = await candidates(host, env, readHeld(env), main);
+        step(`Looking for newer versions (at least 7 days old) on release ${release.slice(0, 7)}`);
+        const all = await candidates(host, env, readHeld(env), release);
         step(all.length ? `Found ${all.length}: ${named(all)}` : 'Nothing newer to try');
-        send({ type: 'found', main, base, candidates: all });
+        send({ type: 'found', release, candidates: all });
         break;
       }
       case 'checking': {
+        if (now() - c.startedAt >= RUN_MAX_MS) {
+          send({ type: 'deadline', reason: `the run reached its ${RUN_MAX_MS / 3600_000} h` });
+          break;
+        }
         step(
           c.phase === 'together'
-            ? `Checking ${named(c.trying)} together: install and typecheck here, then CI`
+            ? `Checking ${named(c.trying)} together on this machine: install, typecheck and the tests it affects`
             : `Trying ${named(c.alone ? [c.alone] : [])} alone (${c.tries} of at most ${MAX_ALONE})`,
         );
-        await ensureBase();
-        const outcome = await tryOut(host, env, c.trying);
-        if (outcome.ok) {
-          copyDepFiles(work('scratch'), work('tried'));
-          send({ type: 'local_ok' });
-        } else {
-          step(`It failed the ${outcome.check} check here`);
-          send({ type: 'local_failed', check: outcome.check, log: outcome.log });
-        }
-        break;
-      }
-      case 'pushing': {
-        const at = now();
-        const branch = branchName(at, c.trying);
-        step(`Pushing ${branch} for CI`);
-        const pushed = await pushFiles(ci(), c.base, work('tried'), branch, `build(deps): ${named(c.trying)}`);
-        send(
-          pushed.ok
-            ? { type: 'pushed', branch, sha: pushed.sha, at }
-            : { type: 'push_failed', reason: pushed.reason, retryable: true, at },
-        );
-        break;
-      }
-      case 'attributing': {
-        const at = now();
-        const red = redJobs(c.failure?.jobs ?? []);
-        const suspects = c.phase === 'alone' && c.alone ? [c.alone] : c.trying;
-        step(`CI failed ${red.join(', ')}: running it again with and without ${named(suspects)}, on the same main`);
-        await ensureBase();
-        copyDepFiles(baseTree(env), work('control'));
-        const trailers = jobTrailers(red);
-        // the control sits on the rerun, its diff the upgrade undone: CI selects from that diff what the candidate ran
-        const rerun = await pushFiles(
-          ci(),
-          c.base,
-          work('tried'),
-          `${c.branch}-rerun`,
-          `build(deps): ${named(c.trying)}, its red jobs again\n\n${trailers}`,
-        );
-        const control = rerun.ok
-          ? await pushFiles(
-              ci(),
-              rerun.sha,
-              work('control'),
-              `${c.branch}-control`,
-              `build(deps): the base without ${named(suspects)}\n\n${trailers}`,
-            )
-          : rerun;
-        send(
-          rerun.ok && control.ok
-            ? {
-                type: 'reruns_pushed',
-                rerun: { branch: `${c.branch}-rerun`, sha: rerun.sha },
-                control: { branch: `${c.branch}-control`, sha: control.sha },
-                at,
-              }
-            : { type: 'push_failed', reason: control.ok ? '' : control.reason, retryable: true, at },
-        );
-        break;
-      }
-      case 'push_failed':
-      case 'rerun_push_failed': {
-        if (now() < c.retryAt) return { wait: { until: c.retryAt, why: 'pushing the deps branch again' } };
-        send({ type: 'retry_push' });
-        break;
-      }
-      case 'awaiting_ci': {
-        const got = await statusOf(host, env, c.sha, c.branch);
-        if (got.state === 'pending') {
-          if (now() - c.pushedAt < CI_TIMEOUT_MS) {
-            step(`Waiting for CI on ${c.branch}${got.url ? `: ${got.url}` : ''}`);
-            return { wait: { until: now() + CI_POLL_MS, why: `CI on ${c.branch}` } };
-          }
-          await dropBranch(host, env, c.branch);
-          const reason = `CI on ${c.branch} did not finish within ${CI_TIMEOUT_MS / 3600_000} h${got.url ? `: ${got.url}` : ''}`;
-          send({ type: 'ci_timeout', reason });
+        // the base went missing (a cleanup): built again from the release
+        if (!existsSync(baseTree(env))) await buildBase(host, env);
+        const outcome = await tryOut(host, env, c.trying, c.baseRed);
+        if (!outcome.ok) {
+          step(`It failed the ${outcome.check} check`);
+          send({ type: 'check_failed', check: outcome.check, log: outcome.log });
           break;
         }
-        step(`CI ${got.state}: ${got.url}`);
-        await dropBranch(host, env, c.branch);
-        if (got.state === 'passed') {
-          copyDepFiles(work('tried'), work('passing'));
-          send({ type: 'ci_passed', url: got.url });
-          break;
+        const { verdict } = outcome;
+        if (verdict.upgrade.length)
+          step(`${verdict.upgrade.join(', ')} failed with the upgrade twice and passed without it`);
+        else if (verdict.flakes.length) {
+          const said = verdict.flakes.map((f) => `${f.job} (${f.kind === 'base' ? 'red without it too' : 'flaky'})`);
+          step(`Not the upgrade's: ${said.join(', ')}`);
         }
-        send({ type: 'ci_failed', failure: { url: got.url, log: got.log, jobs: got.jobs } });
-        // red only where the base was already red this run: the set passed
-        if (stateOf(snapshot) !== 'attributing') copyDepFiles(work('tried'), work('passing'));
-        break;
-      }
-      case 'awaiting_reruns': {
-        const rerun = await statusOf(host, env, c.rerun?.sha ?? '', c.rerun?.branch ?? '');
-        const control = await statusOf(host, env, c.control?.sha ?? '', c.control?.branch ?? '');
-        const branches = [c.rerun?.branch ?? '', c.control?.branch ?? ''];
-        if (rerun.state === 'pending' || control.state === 'pending') {
-          if (now() - c.pushedAt < CI_TIMEOUT_MS) {
-            step(`Waiting for the reruns on ${branches.join(' and ')}`);
-            return { wait: { until: now() + CI_POLL_MS, why: `CI on ${branches.join(' and ')}` } };
-          }
-          for (const b of branches) await dropBranch(host, env, b);
-          send({ type: 'ci_timeout', reason: `the reruns did not finish within ${CI_TIMEOUT_MS / 3600_000} h` });
-          break;
-        }
-        for (const b of branches) await dropBranch(host, env, b);
-        const decided = (s: Exclude<CiStatus, { state: 'pending' }>) => ({
-          url: s.url,
-          log: s.state === 'failed' ? s.log : '',
-          jobs: s.jobs,
-        });
-        if (!c.failure) throw new Error('reruns with no CI failure to judge');
-        const verdict = attribute(c.failure, decided(rerun), decided(control));
-        step(
-          verdict.upgrade.length
-            ? `${verdict.upgrade.join(', ')} failed with the upgrade twice and passed without it`
-            : `Not the upgrade's: ${verdict.flakes.map((f) => `${f.job} (${f.kind === 'main' ? 'red on main too' : 'flaky'})`).join(', ')}`,
-        );
-        if (!verdict.upgrade.length) copyDepFiles(work('tried'), work('passing'));
-        send({ type: 'judged', verdict });
+        if (!verdict.upgrade.length) copyDepFiles(join(env.dir, 'scratch'), join(env.dir, 'passing'));
+        send({ type: 'checked', verdict });
         break;
       }
       case 'accepting': {
-        accept(env, work('passing'));
+        // the base went missing (a cleanup) after a crash here: built again from the release
+        if (!existsSync(baseTree(env))) await buildBase(host, env);
+        accept(env, join(env.dir, 'passing'));
         step(`Taken, for the next update to roll out: ${named(c.passed)}`);
         send({ type: 'accepted' });
         break;
@@ -796,17 +760,6 @@ async function advance(host: Host, env: DepsEnv, from: RunSnapshot): Promise<Adv
       case 'bisecting':
         throw new Error('a dependency run rests in bisecting'); // it always moves on at once
     }
-  }
-}
-
-// CI's word on a commit; a look that fails (GitHub down) counts as still running.
-async function statusOf(host: Host, env: DepsEnv, sha: string, branch: string): Promise<CiStatus> {
-  if (typeof env.ci === 'string') return { state: 'pending', url: '' };
-  try {
-    return await env.ci.status(sha);
-  } catch (error) {
-    host.log.warn(`deps: CI on ${branch}: ${(error as Error).message}`);
-    return { state: 'pending', url: '' };
   }
 }
 
@@ -827,11 +780,11 @@ export function depsDetail(report: Report, notes: readonly string[] = []): strin
   const words = named(report.upgraded);
   const holds = report.held.map((h) => `${h.name} ${h.to} (${h.check})`).join(', ');
   const flakes = report.flakes
-    .map((f) => `${f.job} ${f.kind === 'main' ? 'fails on main too' : 'is flaky'}: ${f.url}`)
+    .map((f) => `${f.job} ${f.kind === 'base' ? 'fails here without the upgrade too' : 'is flaky'}`)
     .join(', ');
   const later = named(report.deferred);
   return [
-    words,
+    words && `${words}, tested on this machine`,
     holds && `held back: ${holds}`,
     flakes && `not the upgrades': ${flakes}`,
     later && `next run: ${later}${notes.length ? ` (${notes.join('; ')})` : ''}`,

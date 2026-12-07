@@ -354,7 +354,8 @@ function shortVersion(version: string): string {
 const sentence = (text: string | undefined): string => (text ? ` ${text.replace(/\.?$/, '.')}` : '');
 
 // Updates held back on the cluster. Each rolled back after breaking a service is its own card (warn). The dependency
-// job's holds and the CI failures its last run found were not an upgrade's (flaky, or red on main too: bugs to fix)
+// job's holds and the test failures its last run on this machine found were not an upgrade's (flaky, or red without
+// the upgrade too: bugs to fix)
 // share one calm card (info), replaced by the next run's; a lone hold says its first error and opens with its log on
 // Jobs. They wait on no one.
 function* heldUpdates(snapshot: Snapshot): Generator<Need> {
@@ -371,7 +372,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
   const flakes = snapshot.depsRun?.flakes ?? [];
   if (!held.length && !flakes.length) return;
   const retryAt = held.find((h) => h.retryAt)?.retryAt;
-  const retry = `Tried again at the next dependency run${retryAt ? ` (${retryWords(retryAt)})` : ''} once main moves on or a newer version is out.`;
+  const retry = `Tried again at the next dependency run${retryAt ? ` (${retryWords(retryAt)})` : ''} once agentlab is updated or a newer version is out.`;
   const [lone] = held;
   if (lone && held.length === 1 && !flakes.length) {
     yield item(
@@ -394,12 +395,15 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
   ].filter(Boolean);
   const holds = held.map((h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}`);
   const bugs = flakes.map(
-    (f) => `${f.job} ${f.kind === 'main' ? 'fails on main too' : 'failed once and passed when run again'}: ${f.url}`,
+    (f) =>
+      `${f.job} ${f.kind === 'base' ? 'fails on this machine without the upgrade too' : 'failed once and passed when run again'}`,
   );
   const why = [
     ...holds,
     held.length ? retry : '',
-    bugs.length ? `Not the upgrades' fault, so they were taken; fix these: ${bugs.join('; ')}.` : '',
+    bugs.length
+      ? `Tested on this machine. Not the upgrades' fault, so they were taken; fix these: ${bugs.join('; ')}.`
+      : '',
   ];
   const since = Math.max(snapshot.depsRun?.at ?? 0, ...held.map((h) => h.at)) / 1000;
   yield item('page.manage', 'info', 'refresh', `Dependencies: ${parts.join(', ')}`, why.filter(Boolean).join(' '), [], {
