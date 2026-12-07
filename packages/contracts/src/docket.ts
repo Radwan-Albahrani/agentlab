@@ -538,7 +538,6 @@ export const docket = {
       board: BoardRef,
       title: z.string().max(300),
       status: Id.optional(),
-      linear: z.boolean().default(false), // also make it in Linear
     }),
   ),
   editIssue: act('edit-issue', IssueFields.partial().extend({ issue: Ref })),

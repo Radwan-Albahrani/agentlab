@@ -14,6 +14,7 @@ import { addLink, createIssue, editIssue, findIssue, get, moveIssue, relate } fr
 import { INSTRUCTIONS, Mcp } from '../src/mcp/server.ts';
 import { DEFS, catalogue } from '../src/mcp/tools.ts';
 import { runOf } from '../src/runs.ts';
+import { connected, boardOf } from './linear-fake.ts';
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from './helpers.ts';
 
 type Message = Record<string, unknown>;
@@ -756,6 +757,47 @@ describe('writes', () => {
     const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Unit tests' });
     expect(kid).toMatchObject({ identifier: 'ENG-2', parent: 'ENG-1' });
     expect(await chat.ok('get_branch_name', { issue: 'ENG-1' })).toEqual({ branch: 'omar/eng-1-write-tests' });
+  });
+
+  test('an issue it makes with no assignee is its owner’s; a named assignee, or none, wins', async () => {
+    const { w, chat } = await setup();
+    const mine = await chat.ok('create_issue', { title: 'Follow up' });
+    expect(mine['assignee']).toMatchObject({ kind: 'person' });
+    expect(get(w.ctx, idOf(w, 'ENG-1')).assignee).toEqual({ kind: 'person', email: OMAR });
+    const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Part' });
+    expect(kid['identifier']).toBe('ENG-2');
+    expect(get(w.ctx, idOf(w, 'ENG-2')).assignee).toEqual({ kind: 'person', email: OMAR });
+    await chat.ok('create_issue', { title: 'For Sara', assignee: SARA.split('@')[0] });
+    expect(get(w.ctx, idOf(w, 'ENG-3')).assignee).toEqual({ kind: 'person', email: SARA });
+    await chat.ok('create_issue', { title: 'For me', assignee: 'me' });
+    expect(get(w.ctx, idOf(w, 'ENG-4')).assignee).toEqual({ kind: 'agent', agent: 'omar' });
+    await chat.ok('create_issue', { title: 'For no one', assignee: 'none' });
+    expect(get(w.ctx, idOf(w, 'ENG-5')).assignee).toBeNull();
+  });
+
+  test('on a Linear board it is made in Linear, as a person’s is, and not on one without', async () => {
+    const plain = await setup();
+    const docketOnly = await plain.chat.ok('create_issue', { title: 'Docket only' });
+    expect(docketOnly['in_linear']).toMatch(/not synced/);
+    expect(get(plain.w.ctx, idOf(plain.w, 'ENG-1')).linearSync.state).toBe('');
+    expect(plain.w.jobs.pushed).toEqual([]);
+
+    const { w, board } = await connected();
+    setCompanions(w.ctx, 'omar', EVERYTHING, []);
+    setGrant(w.ctx, person(OMAR), board, 'omar', 'work');
+    const chat = new Chat(new Mcp(w.ctx), agentWho('omar', OMAR), 't-linear');
+    await chat.open();
+    const made = await chat.ok('create_issue', { title: 'Follow up' });
+    expect(made['in_linear']).toMatch(/made in Linear too/);
+    const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Part' });
+    expect(kid['in_linear']).toMatch(/made in Linear too/);
+    const theirs = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Sara’s' });
+    for (const ref of ['ENG-1', 'ENG-2', 'ENG-3']) {
+      const id = idOf(w, ref);
+      expect(get(w.ctx, id).linearSync.state).toBe('pending');
+      expect(w.jobs.pushed).toContainEqual({ board, issue: id });
+    }
+    expect(theirs.linearSync.state).toBe('pending');
   });
 
   describe('on a board only an assigned issue gives it', () => {

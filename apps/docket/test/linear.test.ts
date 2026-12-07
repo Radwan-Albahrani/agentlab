@@ -19,6 +19,7 @@ import {
   linearStateOf,
   pull,
   push,
+  repair,
   runImport,
   setKey,
   setSettings,
@@ -200,12 +201,11 @@ describe('pulling', () => {
 });
 
 describe('pushing', () => {
-  test('an issue made with “also in Linear” is made there; edits and people’s comments follow', async () => {
+  test('every issue of a synced board is made there; edits and people’s comments follow', async () => {
     const { w, deps, linear, board } = await connected();
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), {
       title: 'Ours',
       labels: ['bug'],
-      linear: true,
     });
     expect(w.jobs.pushed).toEqual([{ board, issue: made.id }]);
     expect(get(w.ctx, made.id).linearSync.state).toBe('pending');
@@ -218,15 +218,31 @@ describe('pushing', () => {
     await push(w.ctx, deps, board, made.id);
     expect(linear.issues.get(remote?.id ?? '')).toMatchObject({ title: 'Ours, renamed' });
     expect(linear.issues.get(remote?.id ?? '')?.comments.map((c) => c.body)).toEqual(['**Omar:** A person’s note']);
-    const plain = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Docket only' });
-    await push(w.ctx, deps, board, plain.id);
-    expect([...linear.issues.values()].some((i) => i.title === 'Docket only')).toBe(false);
+    const second = await createIssue(w.ctx, person(OMAR), boardOf(w, board), { title: 'A member’s' });
+    await push(w.ctx, deps, board, second.id);
+    expect([...linear.issues.values()].some((i) => i.title === 'A member’s')).toBe(true);
+  });
+
+  test('the re-sync makes in Linear the issues of a synced board that it lacks, and not an archived one', async () => {
+    const { w, deps, board } = await connected();
+    const left = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Left behind' });
+    const old = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Archived' });
+    w.ctx.db
+      .update(issues)
+      .set({ linearSync: { state: '', note: '' } })
+      .where(eq(issues.id, left.id))
+      .run();
+    w.ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, old.id)).run();
+    w.jobs.pushed.length = 0;
+    await repair(w.ctx, deps, board);
+    expect(w.jobs.pushed).toEqual([{ board, issue: left.id }]);
+    expect(get(w.ctx, left.id).linearSync.state).toBe('pending');
   });
 
   test('an edited or deleted comment follows to Linear; an agent’s goes only when its owner shares it', async () => {
     const { w, deps, linear, board } = await connected();
     setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
-    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours', linear: true });
+    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
     const remote = () => [...linear.issues.values()].at(-1)?.comments.map((c) => c.body);
     const note = await comment(w.ctx, person(OMAR), made.id, 'First words');
@@ -249,7 +265,7 @@ describe('pushing', () => {
   test('a thread resolved or opened again here follows to Linear, once', async () => {
     const { w, deps, linear, board } = await connected();
     setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
-    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours', linear: true });
+    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
     const note = await comment(w.ctx, person(OMAR), made.id, 'Settle this');
     await push(w.ctx, deps, board, made.id);
@@ -363,7 +379,7 @@ describe('pushing', () => {
 
   test('a failed push marks the issue, and the job fails with Linear’s reason', async () => {
     const { w, deps, linear, board } = await connected();
-    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours', linear: true });
+    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     linear.createIssue = () => Promise.reject(new Error('Team archived'));
     await refused(push(w.ctx, deps, board, made.id), 'Team archived');
     expect(get(w.ctx, made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });

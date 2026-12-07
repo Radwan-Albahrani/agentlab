@@ -248,7 +248,6 @@ export const issues = sqliteTable(
     linearKey: text().notNull().default(''),
     linearUrl: text().notNull().default(''),
     linearSeen: text().notNull().default(''), // Linear's updatedAt when last pulled or pushed
-    linearWanted: integer({ mode: 'boolean' }).notNull().default(false), // made with "also in Linear"
     linearSync: text({ mode: 'json' }).$type<LinearSync>().notNull(),
     linearAssignee: text({ mode: 'json' }).$type<LinearPerson>(), // Linear's assignee when they are not on the board
     linearParent: text({ mode: 'json' }).$type<LinearRef>(), // a parent in Linear that is not on the board

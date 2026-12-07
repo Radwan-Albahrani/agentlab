@@ -58,7 +58,7 @@ import {
 const FIRST_PULL_DAYS = 90;
 const OVERLAP_MS = 2 * 60_000;
 const FRESH_MS = 15 * 60_000; // a Linear comment older than this is history: nobody is told of it
-export const REPAIR_VERSION = 2; // a board whose last full re-sync is older gets one when the service starts
+export const REPAIR_VERSION = 3; // a board whose last full re-sync is older gets one when the service starts
 
 export interface LinearDeps {
   secrets: string; // the service's secrets folder: linear/<board>.key
@@ -361,6 +361,20 @@ export async function repair(
     .all()
     .map((i) => i.linearId)
     .filter(Boolean);
+  // a synced board has every issue in Linear: the ones it lacks (made before this was so, or never pushed) go now
+  const missing = ctx.db
+    .select({ id: issues.id })
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false), eq(issues.linearId, '')))
+    .all();
+  for (const { id } of missing) {
+    ctx.db
+      .update(issues)
+      .set({ linearSync: { state: 'pending', note: '' } })
+      .where(eq(issues.id, id))
+      .run();
+    await ctx.jobs.linearPush(board.id, id);
+  }
   const total = ids.length;
   const state = { state: 'running' as const, done: 0, total, changed: 0, at: ctx.now(), note: '' };
   setRepair(ctx, board.id, state);
@@ -936,11 +950,11 @@ async function pushComments(ctx: Ctx, api: LinearApi, issue: string, remote: str
   }
 }
 
-// One push: the issue as it is now (made in Linear when it asked to be), then the comments Linear lacks.
+// One push: the issue as it is now (made in Linear if it is not there yet), then the comments Linear lacks.
 export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId: string): Promise<void> {
   const board = fresh(ctx, boardId);
   const issue = ctx.db.select().from(issues).where(eq(issues.id, issueId)).get();
-  if (!issue || !board.linear.on || !board.linear.team || (!issue.linearId && !issue.linearWanted)) return;
+  if (!issue || !board.linear.on || !board.linear.team) return;
   const api = apiFor(deps, board);
   try {
     const { states, labels } = await api.states(board.linear.team);
