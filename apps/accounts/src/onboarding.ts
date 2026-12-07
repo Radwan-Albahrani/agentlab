@@ -16,7 +16,7 @@ export async function state(ctx: Ctx, signIns: SignIns): Promise<z.infer<typeof 
     { id: 'codex', done: codex, optional: false },
     {
       id: 'connectors',
-      done: Object.keys(connectors.load(ctx)).some((k) => connectors.signedIn(ctx, k)),
+      done: Object.keys(connectors.load(ctx)).some((k) => connectors.connected(ctx, k)),
       optional: true,
     },
     { id: 'github', done: (await signIns.status('github')).signedIn, optional: true },
