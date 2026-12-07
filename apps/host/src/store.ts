@@ -1,8 +1,8 @@
 // The watcher's folder (<data>/hub/watch): JSON snapshots and the activity log, served to the hub by the host API.
 // Times in these files are seconds since the epoch, as they always were.
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '@agentlab/files';
+import { appendLine, trimLines, writeFileAtomic } from '@agentlab/files';
 import { Event } from '@agentlab/contracts/host';
 import { EVENTS_KEPT } from './settings.ts';
 
@@ -36,7 +36,7 @@ export class Store {
   // One line of the activity log, the host's only writer of it.
   event(kind: string, title: string, detail = '', ok = true): void {
     mkdirSync(this.dir, { recursive: true });
-    appendFileSync(this.path('events.jsonl'), `${JSON.stringify({ at: now(), kind, title, detail, ok })}\n`);
+    appendLine(this.path('events.jsonl'), JSON.stringify({ at: now(), kind, title, detail, ok }));
   }
 
   // The last `limit` events that parse, newest first, of the kinds given (any when none).
@@ -64,13 +64,6 @@ export class Store {
   }
 
   trimEvents(): void {
-    let lines: string[];
-    try {
-      lines = readFileSync(this.path('events.jsonl'), 'utf8').split('\n').filter(Boolean);
-    } catch {
-      return;
-    }
-    if (lines.length > EVENTS_KEPT * 1.2)
-      writeFileSync(this.path('events.jsonl'), `${lines.slice(-EVENTS_KEPT).join('\n')}\n`);
+    trimLines(this.path('events.jsonl'), EVENTS_KEPT, EVENTS_KEPT * 1.2);
   }
 }
