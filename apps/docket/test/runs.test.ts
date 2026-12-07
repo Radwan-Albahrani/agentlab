@@ -200,6 +200,22 @@ describe('a queued run says why it waits', () => {
     expect(shown().wait).toBeNull();
   });
 
+  test('a running run held by the usage limit shows it beside its detail, and the limit lifting clears it', async () => {
+    const { w, issue, shown } = await queued();
+    await say(w, issue.id, 'planning');
+    await say(w, issue.id, 'working', { detail: 'round 1 fixed' });
+    const usage = { why: 'usage' as const, until: w.clock.now + 3_600_000, ahead: 0 };
+    await say(w, issue.id, 'working', { detail: '', wait: usage });
+    expect(shown()).toMatchObject({ stage: 'working', wait: usage, note: 'round 1 fixed' });
+    await say(w, issue.id, 'working', { detail: 'still going' }); // another report in the stage leaves the wait
+    expect(shown().wait).toEqual(usage);
+    await say(w, issue.id, 'working', { detail: '', wait: null });
+    expect(shown()).toMatchObject({ stage: 'working', wait: null, note: 'still going' });
+    await say(w, issue.id, 'working', { detail: '', wait: usage });
+    await say(w, issue.id, 'pr_open'); // the stage moving on drops it too
+    expect(shown().wait).toBeNull();
+  });
+
   test('a free slot on its agent, with how many are ahead', async () => {
     const { w, issue, shown } = await queued();
     await say(w, issue.id, 'queued', { detail: 'attempt 1', wait: { why: 'slot', until: 0, ahead: 2 } });

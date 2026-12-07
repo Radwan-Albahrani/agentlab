@@ -1210,6 +1210,31 @@ describe('with a companion', () => {
     expect(w.stage()).toBe('merge_ok');
   });
 
+  test('a review chat held by the usage limit tells Docket until when, and the report clears when it lifts', async () => {
+    const w = world();
+    w.bot = true;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    const reset = Math.floor(w.ctx.now()) + 3600;
+    w.paused = reset;
+    const told = () => w.reports.filter((r) => r.stage === 'reviewing' && r.report.wait !== undefined);
+    await until(told, (rows) => rows.length === 1);
+    await Bun.sleep(30); // it looks again each pollMs: the same reset is told once
+    expect(told()).toEqual([
+      { runId: 'run1', stage: 'reviewing', report: { wait: { why: 'usage', until: reset * 1000, ahead: 0 } } },
+    ]);
+    w.paused = undefined;
+    await until(told, (rows) => rows.length === 2);
+    expect(told().at(-1)?.report.wait).toBeNull();
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve', summary: 'good' }).run();
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
   test("one that can't review leaves it to the agent's own review chat", async () => {
     const w = world();
     w.bot = true;

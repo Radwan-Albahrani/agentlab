@@ -146,8 +146,8 @@ export function card(
   const wait =
     issue.start?.state === 'wip'
       ? { why: 'slot' as const, until: 0, ahead: slotsAhead(ctx, issue) }
-      : run?.stage === 'queued'
-        ? run.wait
+      : run && RUNNING.includes(run.stage)
+        ? run.wait // a queued run's wait, or the usage limit holding a running run's chat
         : null;
   return {
     id: issue.id,

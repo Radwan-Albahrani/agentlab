@@ -574,17 +574,22 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
   const over = !RUNNING.includes(input.stage);
   const ask = over ? null : input.ask ? { kind: input.ask.kind, text: input.ask.text, at: ctx.now() } : null;
   const halt = haltAfter(run, input);
+  // on a running stage, a report that only sets or clears the wait leaves the rest (its detail, its ask) as it is
+  const waitOnly = input.wait !== undefined && input.stage === run.stage && input.stage !== 'queued' && !over;
+  // a running stage keeps the wait its chat's usage limit set until it is cleared or the stage moves on
+  const keeps = input.stage !== 'queued' && input.stage === run.stage && !over;
+  const wait = keeps && input.wait === undefined ? run.wait : (input.wait ?? null);
   ctx.db
     .update(runs)
     .set({
       stage: input.stage,
-      detail: input.detail,
+      detail: waitOnly ? run.detail : input.detail,
       ...(input.pr ? { pr: input.pr } : {}),
       ...(input.picked !== undefined ? { picked: input.picked } : {}),
-      ask,
-      halt,
+      ask: waitOnly ? run.ask : ask,
+      halt: waitOnly ? run.halt : halt,
       ...(input.resumable !== undefined ? { resumable: input.resumable } : {}),
-      wait: input.stage === 'queued' ? (input.wait ?? null) : null,
+      wait,
       ...(input.stage === 'merge_ok' ? {} : { mergeAt: 0 }),
       updated: ctx.now(),
     })
