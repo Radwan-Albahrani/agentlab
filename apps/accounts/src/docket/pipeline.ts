@@ -67,6 +67,7 @@ export const SEND_WAITS_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; /
 export const HOLD_RETRY_MS = 10 * 60_000; // a run holding a message T3 would not take tries it again this often
 export const RESTART_CUT_S = 120; // a turn cancelled this close to T3's start was cut off by the restart
 export const CONTINUES = 5; // how often a step tells a restart-cut chat to carry on
+const HELD_BY_OWNER = 'the owner stopped the chat'; // the note of a run held on an owner's stop
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
 // A message a run owes its chat, kept until T3 has it (a step or a restart may stop in between).
@@ -690,12 +691,30 @@ export function endedBy(runs: ChatRuns): 'finished' | 'restart' | 'owner' {
 }
 
 // The owner stopped the chat in T3: the run waits, stuck, asking to be nudged or stopped (never overriding the stop).
-async function heldByOwner(d: PipelineDeps, runId: string): Promise<void> {
-  if (!load(d, runId)?.snapshot.can({ type: 'stalled' })) return;
+// A step then looks again every holdRetryMs (see followed).
+async function heldByOwner(d: PipelineDeps, step: Step): Promise<void> {
+  if (!load(d, step.runId)?.snapshot.can({ type: 'stalled' })) return;
   const text = 'You stopped the chat in T3, so Docket left it alone. Nudge it to carry on, or stop the run.';
-  await advance(d, runId, { type: 'stalled' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
-    f.note = 'the owner stopped the chat';
+  await advance(d, step.runId, { type: 'stalled' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
+    f.note = HELD_BY_OWNER;
   });
+  await enqueue(d, step.runId, step.step, { held: true }, d.holdRetryMs);
+}
+
+// A look at a chat its owner stopped: once the chat runs again (they wrote in it, or anyone sent it a turn) the run
+// follows it as if nudged, sending nothing. false: the chat is still stopped (looks again later), or the run was
+// nudged, stopped or moved on meanwhile.
+async function followed(d: PipelineDeps, step: Step, thread: string): Promise<boolean> {
+  const run = load(d, step.runId);
+  if (!run || run.facts.note !== HELD_BY_OWNER || !stuckOf(run.snapshot)) return false;
+  if (!(await d.chats.running(thread))) {
+    await enqueue(d, step.runId, step.step, { held: true }, d.holdRetryMs);
+    return false;
+  }
+  await advance(d, step.runId, { type: 'nudged' }, { detail: 'the chat runs again' }, (f) => {
+    f.note = '';
+  });
+  return true;
 }
 
 // The chat ended: its file, after one reminder when it is missing; undefined when it still isn't there (the run
@@ -713,13 +732,14 @@ async function awaitFile(
 ): Promise<Record<string, unknown> | undefined> {
   let reminded = step.reminded;
   let continued = step.continued;
+  if (step.held && !(await followed(d, step, thread))) return undefined;
   for (;;) {
     if (!(await chatEnded(d, step.runId, thread, stage))) return undefined;
     const got = handed(d, step.runId, name);
     if (ok(got)) return got;
     const how = endedBy(await d.chats.runs(thread));
     if (how === 'owner') {
-      await heldByOwner(d, step.runId);
+      await heldByOwner(d, step);
       return undefined;
     }
     if (how === 'restart') {

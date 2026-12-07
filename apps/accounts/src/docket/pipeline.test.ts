@@ -421,8 +421,43 @@ describe('the card pipeline', () => {
     expect(w.lastAsk()?.kind).toBe('stalled');
     expect(w.lastAsk()?.text).toContain('You stopped the chat in T3');
     expect(w.facts()?.note).toBe('the owner stopped the chat');
+    expect(w.queue.map((q) => [q.data.step, q.data.held])).toEqual([['plan', true]]); // it looks again later
     await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
-    expect(w.queue.map((q) => q.data.step)).toEqual(['plan']);
+    expect(w.queue.map((q) => [q.data.step, q.data.held])).toEqual([
+      ['plan', true],
+      ['plan', false],
+    ]);
+    await w.next(); // the later look gives the Nudge's one "continue" and leaves the run to the Nudge's step
+    expect(w.sent.map(([, m]) => m.startsWith('Continue'))).toEqual([true]);
+    expect(w.queue.map((q) => q.data.held)).toEqual([false]);
+  });
+
+  test('a held chat that runs again is followed as if nudged, sending nothing', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const first = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.cut('t1', 'owner');
+    await first;
+    await w.next(); // still stopped: looks again later
+    expect(w.queue.map((q) => q.data.held)).toEqual([true]);
+    expect(w.lastAsk()?.kind).toBe('stalled');
+    w.live.add('t1'); // the owner wrote in the chat in T3
+    const again = w.next();
+    await until(
+      () => w.reports.at(-1)?.report.detail ?? '',
+      (detail) => detail === 'the chat runs again',
+    );
+    expect(w.reports.at(-1)?.report.ask).toBeUndefined();
+    expect(w.facts()?.note).toBe('');
+    expect(w.sent).toEqual([]);
+    w.end('t1', 'card.json', PLAN);
+    await again;
+    expect(w.stage()).toBe('working');
+    expect(w.sent).toEqual([]);
   });
 
   test('a chat cut off by restarts more than CONTINUES times fails the run', async () => {
