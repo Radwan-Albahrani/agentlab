@@ -310,6 +310,27 @@ export async function facts(app: GitHub, repo: string, number: number): Promise<
   };
 }
 
+// The PR's diff as text for a model to read; null when it is longer than `cap` characters (reading stops there).
+export async function diffText(app: GitHub, f: Target, cap: number): Promise<string | null> {
+  const parts: string[] = [];
+  let size = 0;
+  for (let page = 1; ; page++) {
+    const got = await app.call<{ filename: string; patch?: string }[]>(
+      'GET',
+      `/repos/${f.repo}/pulls/${f.number}/files?per_page=100&page=${page}`,
+      undefined,
+      { installation: f.installation },
+    );
+    for (const x of got) {
+      const part = `--- ${x.filename}\n${x.patch ?? '(no text diff)'}\n`;
+      size += part.length;
+      if (size > cap) return null;
+      parts.push(part);
+    }
+    if (got.length < 100) return parts.join('\n');
+  }
+}
+
 // {path: diff} of just the commented files (where comments can sit, and the hub's excerpts); a page at a time,
 // stopping once all are found, and the rest of the diff isn't kept.
 export async function patches(app: GitHub, f: Target, paths: ReadonlySet<string>): Promise<Record<string, string>> {

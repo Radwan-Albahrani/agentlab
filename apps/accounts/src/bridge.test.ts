@@ -401,7 +401,23 @@ describe('the bridge', () => {
     const call = ctx.sh.execs.at(-1);
     expect(call?.argv.slice(0, 4)).toEqual(['claude', '-p', '--model', 'haiku']);
     expect([call?.opts.input, call?.opts.cwd]).toEqual(['is this urgent?', '/tmp']);
-    expect((await post('/api/t3/triage', { message: 'x'.repeat(20_001) })).status).toBe(400);
+    expect(call?.argv).not.toContain('--effort');
+    expect((await post('/api/t3/triage', { message: 'x'.repeat(80_001) })).status).toBe(400);
+  });
+
+  test('triage can run on Sonnet at an effort, for the sizing ladder', async () => {
+    const ctx = testCtx();
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-4' } });
+    ctx.sh.answer = (argv) => (argv[0] === 'claude' ? { code: 0, stdout: '{}', stderr: '' } : undefined);
+    const { post } = await bridged(ctx);
+    expect(await post('/api/t3/triage', { message: 'size this', model: 'standard', effort: 'medium' })).toEqual({
+      status: 200,
+      body: { text: '{}' },
+    });
+    expect(ctx.sh.execs.at(-1)?.argv.slice(0, 6)).toEqual(['claude', '-p', '--model', 'sonnet', '--effort', 'medium']);
+    await post('/api/t3/triage', { message: 'size this', model: 'deep', effort: 'medium' });
+    expect(ctx.sh.execs.at(-1)?.argv.slice(0, 6)).toEqual(['claude', '-p', '--model', 'opus', '--effort', 'medium']);
+    expect((await post('/api/t3/triage', { message: 'x', effort: 'high' })).status).toBe(400);
   });
 
   test('a hand-over is offered once and answered once', async () => {

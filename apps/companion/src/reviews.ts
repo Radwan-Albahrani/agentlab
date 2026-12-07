@@ -217,13 +217,16 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
       };
       if (r.counts) review.counts = r.counts;
       if (r.plan) {
-        const { complexity, risk, reviewer } = r.plan;
+        const { complexity, risk, guard, sized, reviewer, advised } = r.plan;
         review.plan = {
           complexity,
           risk,
+          guard,
+          sized,
           reviewer: reviewer.model,
+          ...(advised ? { advised } : {}),
           lanes: r.plan.lanes.length,
-          models: triage.modelsLine(r.plan),
+          models: triage.detailLine(r.plan),
         };
       }
       const pause = c.status === 'paused' ? machine.paused(t) : null;
@@ -1622,23 +1625,45 @@ async function wrapUp(b: ReviewBatch): Promise<void> {
   await chat.post(b.channel ?? '', b.thread ?? null, `All ${prs.length} reviews done`, { md });
 }
 
-export const TRIAGE_WAIT = 45; // seconds the quick model gets to size a PR; no usable answer by then: no plan
+// Seconds each rung of the sizing ladder gets (Haiku reads the facts, Sonnet and Opus the diff); no usable answer by
+// then: the next rung.
+export const TRIAGE_WAIT = { haiku: 45, sonnet: 90, opus: 100 } as const;
 
-// The models and lanes the quick model's sizing picks for the PR. Null (every lane, the agent's default model) when
-// sizing is off, the agent's models are not Claude's, or the sizing failed or came back unreadable.
-export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
-  if (!config.reviewTriage() || !config.claudeAgent()) return null;
+// Each rung's tier on the bridge, and the effort it runs at (Haiku: the quick model's own low).
+const RUNGS = {
+  haiku: ['quick', undefined],
+  sonnet: ['standard', 'medium'],
+  opus: ['deep', 'medium'],
+} as const;
+
+async function askRung(prompt: string, rung: triage.Model): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const slow = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
       resolve(null);
-    }, TRIAGE_WAIT * 1000);
+    }, TRIAGE_WAIT[rung] * 1000);
   });
-  const sized = await Promise.race([t3.triage(triage.prompt(f)), slow]);
+  const [tier, effort] = RUNGS[rung];
+  const got = await Promise.race([t3.triage(prompt, tier, effort), slow]);
   clearTimeout(timer);
-  const plan = sized?.ok ? triage.planFrom(f, sized.text) : null;
-  if (plan) log.info('review sized', `${f.repo}#${f.number}`, triage.modelsLine(plan));
-  else log.info('review sizing gave no plan, every lane on the default model:', `${f.repo}#${f.number}`);
+  return got?.ok ? got.text : null;
+}
+
+// The models and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan). Null (the
+// plain brief on the agent's default model) only when the agent's models are not Claude's, which the tiers are.
+export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
+  if (!config.claudeAgent()) return null;
+  const a = app();
+  const diff = async (): Promise<string | null> => {
+    if (!a) return null;
+    try {
+      return await pulls.diffText(a, f, triage.MAX_DIFF);
+    } catch {
+      return null; // the diff could not be read: Sonnet is skipped, and Opus sizes it from the facts
+    }
+  };
+  const plan = await triage.ladder(f, askRung, diff);
+  log.info('review sized', `${f.repo}#${f.number}`, triage.modelsLine(plan));
   return plan;
 }
 
@@ -1785,8 +1810,8 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const limitation = str(data['limitation'] ?? '')
     .trim()
     .slice(0, 500);
-  const escalated = Math.trunc(Number(data['escalated']));
-  if (r.plan && escalated > 0) r.plan = { ...r.plan, escalated };
+  const advised = Math.trunc(Number(data['advised']));
+  if (r.plan && advised > 0) r.plan = { ...r.plan, advised };
   const extra = report.closing(findings, limitation, qa['verdict'], qaUrl, r.plan ? triage.modelsLine(r.plan) : '');
   let url = '';
   let files: report.FilePatch[] = []; // the commented files' diffs only: where comments can sit, and the excerpts

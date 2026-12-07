@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
 export const KEY_HEADER = 'x-agent-key';
-export const MAX_TRIAGE = 20_000; // characters of a triage prompt
+export const MAX_TRIAGE = 80_000; // characters of a triage prompt (the quick model gets 20 000, Sonnet a diff too)
 
 // The reasoning efforts a chat or child can be asked to run at, and the name of that option in each driver's settings.
 export const EFFORTS = ['low', 'medium', 'high'] as const;
@@ -65,7 +65,11 @@ export const bridge = {
   triage: call({
     method: 'POST',
     path: '/api/t3/triage',
-    input: z.object({ message: z.string().max(MAX_TRIAGE) }),
+    input: z.object({
+      message: z.string().max(MAX_TRIAGE),
+      model: z.enum(['quick', 'standard', 'deep']).default('quick'), // standard: Sonnet, deep: Opus (on a Claude agent)
+      effort: z.enum(['low', 'medium']).optional(), // the model's own default when left out
+    }),
     output: z.object({ text: z.string() }),
   }),
   // when the agent's model login was last written (a sign-in or a token refresh), epoch seconds; 0 when it has none.

@@ -424,9 +424,11 @@ function companionDb(path: string): void {
     plan: {
       complexity: 'small',
       risk: false,
+      guard: false,
+      sized: 'haiku',
       reviewer: 'sonnet',
       lanes: 3,
-      models: 'Sonnet/low review · Haiku/low context · lanes Sonnet/low a d, Haiku/low c · Sonnet/low verify',
+      models: 'lead low · Haiku/low context · lanes Sonnet/low a d, Haiku/low c · Sonnet/low verify',
     },
   };
   const pull = {
@@ -457,10 +459,13 @@ function companionDb(path: string): void {
     plan: {
       complexity: 'medium',
       risk: true,
-      reviewer: 'opus',
+      guard: true,
+      sized: 'sonnet',
+      reviewer: 'sonnet',
+      advised: 2,
       lanes: 4,
       models:
-        'Opus/medium review · Haiku/low context · lanes Opus/medium a b, Haiku/low c, Sonnet/medium d · Opus/medium verify · 1 escalated to Opus/medium',
+        'lead medium · Haiku/low context · lanes Opus/medium a b, Haiku/low c, Sonnet/medium d · Opus/medium verify',
     },
     detail: {
       findings: [

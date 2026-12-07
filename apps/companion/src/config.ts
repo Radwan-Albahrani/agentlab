@@ -168,14 +168,6 @@ export const SCHEMA: Field[] = [
     group: 'reviews',
   },
   {
-    key: 'review_triage',
-    label: 'Size reviews first',
-    type: 'bool',
-    default: true,
-    help: 'A quick model sizes each pull request, so small ones get a cheaper model and fewer lanes.',
-    group: 'reviews',
-  },
-  {
     key: 'github_user',
     label: 'Your GitHub username',
     type: 'text',
@@ -435,11 +427,7 @@ export function reviewSlots(): number {
   return Number.isNaN(n) ? 4 : Math.max(1, n);
 }
 
-// Sizing a review first (hub setting): the models its chat and children run on, by tier. The quick one also sizes it.
-export function reviewTriage(): boolean {
-  return COMP.setting('review_triage') === true;
-}
-
+// The models a review's chat and children run on, by tier. The quick one also sizes it.
 export const REVIEW_MODELS = {
   haiku: env['COMPANION_MODEL_QUICK'] || 'claude-haiku-5-5',
   sonnet: env['COMPANION_MODEL_STANDARD'] || 'claude-sonnet-5-5',

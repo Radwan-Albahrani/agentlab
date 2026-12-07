@@ -4,7 +4,7 @@ import { useCompanionPoll, usePullsRefresh } from '../api/queries';
 import type { Companion, Pull, PullReview, ReviewDetail } from '../api/types';
 import { resumesLabel, SIGNIN_LABEL } from '../lib/companion';
 import { ago, capitalize, plural, thousands } from '../lib/format';
-import { arrange, FILTERS, grouped, outdated, planLine, SORTS, type PullFilter, type PullSort } from '../lib/pulls';
+import { arrange, FILTERS, grouped, outdated, planLine, SORTS, sizeLine, type PullFilter, type PullSort } from '../lib/pulls';
 import {
   BarButton,
   ChipMenu,
@@ -306,7 +306,7 @@ function ReviewSheet({ p, onClose }: { p: Pull | null; onClose: () => void }) {
                 title={planLine(p.review.plan)}
                 detail={
                   <Text variant="footnote" tone="muted">
-                    {p.review.plan.models}
+                    {sizeLine(p.review.plan)} · {p.review.plan.models}
                   </Text>
                 }
                 wrap
