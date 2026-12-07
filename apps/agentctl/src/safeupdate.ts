@@ -1,5 +1,5 @@
 // Safe updates: an update never deploys while heavy work runs (builds, the dependency upgrade, a disk
-// conversion, a storage scan, or the host short of memory), and a release that comes up unhealthy is rolled back to the
+// conversion, or the host short of memory), and a release that comes up unhealthy is rolled back to the
 // last one that came up healthy. Its lifecycle is the machine below; update.json keeps its state and steps.
 import { readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { writeFileAtomic } from '@agentlab/files';
@@ -98,9 +98,11 @@ export const PRESSURE_SOME = 20; // % of the last 10 s some task waited for memo
 export const AVAILABLE_MIN = 10; // % of memory available
 export const HEAVY_WAIT_S = 2 * 3600; // a scheduled update waits this long for heavy work, then tries the next run
 export const HEAVY_EVERY_S = 300;
-// agentlab's transient units: host jobs (agentctl runs, the deps upgrade), disk conversions, the storage scan, and
-// systemd-run's own names (the dependency checks' sandboxes)
-const HEAVY_UNIT = /^(agentlab-job-|agentlab-convert-|agentlab-watch-scan|run-u?\d*)/;
+// agentlab's transient units: host jobs (agentctl runs, the deps upgrade), disk conversions, and systemd-run's own
+// names (the dependency checks' sandboxes)
+const HEAVY_UNIT = /^(agentlab-job-|agentlab-convert-|run-u?\d*)/;
+// The storage scan is read-only and the watcher starts it again when its breakdown is stale: it never holds an update.
+export const SCAN_UNIT = 'agentlab-watch-scan';
 
 function text(path: string): string {
   try {
@@ -154,6 +156,13 @@ export function heavyWork(): string[] {
   return out;
 }
 
+// A running storage scan is stopped as the deploy starts; its next run is the watcher's.
+export function stopScan(): void {
+  if (!probe.poolUnits().includes(`${SCAN_UNIT}.service`)) return;
+  run(['systemctl', 'stop', SCAN_UNIT], { check: false });
+  say('  stopped the storage scan; it runs again on its schedule');
+}
+
 export interface GuardOptions {
   scheduled: boolean;
   force: boolean;
@@ -167,7 +176,10 @@ export async function guard(p: Progress, opts: GuardOptions): Promise<UpdateStat
   const now = opts.now ?? clock.now;
   let heavy = heavyWork();
   if (opts.force && heavy.length) say(`  --force: deploying although ${heavy.join('; ')}`);
-  if (opts.force || !heavy.length) return p.send({ type: 'clear' }, opts.force ? 'forced' : '');
+  if (opts.force || !heavy.length) {
+    stopScan();
+    return p.send({ type: 'clear' }, opts.force ? 'forced' : '');
+  }
   const why = heavy.join('; ');
   if (!opts.scheduled) return p.send({ type: 'refuse' }, why);
   p.send({ type: 'heavy' }, why);
@@ -177,7 +189,10 @@ export async function guard(p: Progress, opts: GuardOptions): Promise<UpdateStat
     if (now() >= deadline) return p.send({ type: 'gaveUp' }, heavy.join('; '));
     await sleep(HEAVY_EVERY_S);
     heavy = heavyWork();
-    if (!heavy.length) return p.send({ type: 'clear' }, 'the heavy work ended');
+    if (!heavy.length) {
+      stopScan();
+      return p.send({ type: 'clear' }, 'the heavy work ended');
+    }
   }
 }
 
