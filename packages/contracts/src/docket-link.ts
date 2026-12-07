@@ -63,7 +63,9 @@ export const toDocket = {
       picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
       // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
       halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),
-      wait: RunWait.optional(), // why a queued run has not started yet (none: nothing holds it)
+      // why a queued run has not started yet (none: nothing holds it); on a running stage, a usage limit holding its
+      // chat (null: it lifted; none: left as it was), told on its own so the stage's detail stays
+      wait: RunWait.nullable().optional(),
       // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
       resumable: Resumable.optional(),
     }),

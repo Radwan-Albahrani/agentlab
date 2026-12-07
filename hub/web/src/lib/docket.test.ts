@@ -47,7 +47,7 @@ import {
   stepFocus,
   stepOf,
 } from './docket';
-import { clock } from './format';
+import { clock, upcoming } from './format';
 
 const ME = { email: 'casey@example.com', agents: ['admin'] };
 const casey = { kind: 'person' as const, email: ME.email };
@@ -480,10 +480,23 @@ describe('a queued run, in words', () => {
     expect(runNote(queued, NOW)).toBe('Queued · waiting for netzero to start it');
   });
 
-  it('holds a waiting run still, a stuck one in red, and never one past queued', () => {
+  it('holds a waiting run still, a stuck one in red, and a running one only for a usage limit', () => {
     expect(runHeld({ ...queued, wait: { why: 'slot', until: 0, ahead: 0 } })).toBe('paused');
     expect(runHeld({ ...queued, waitsOn: 'stuck' })).toBe('stuck');
     expect(runHeld(queued)).toBeUndefined();
     expect(runHeld({ ...queued, stage: 'planning', wait: { why: 'slot', until: 0, ahead: 0 } })).toBeUndefined();
+    expect(runHeld({ ...queued, stage: 'reviewing', wait: { why: 'usage', until: 0, ahead: 0 } })).toBe('paused');
+  });
+
+  it('says a running run’s chat is paused on the usage limit, with when it carries on, in the viewer’s time', () => {
+    const reviewing = { ...queued, stage: 'reviewing' as const, note: 'round 1 fixed' };
+    const at = (s: number) => ({ ...reviewing, wait: { why: 'usage' as const, until: s * 1000, ahead: 0 } });
+    const later = NOW + 9 * 3600;
+    expect(runNote(at(later), NOW)).toBe(`Paused: usage limit, carries on at ${upcoming(later, NOW)}`);
+    expect(runNote({ ...reviewing, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe(
+      'Paused: usage limit, carries on when it resets',
+    );
+    expect(runNote(at(NOW - 60), NOW)).toBe('Paused: usage limit reset, carrying on');
+    expect(runNote(reviewing, NOW)).toBe('round 1 fixed'); // the limit lifted: its own note again
   });
 });
