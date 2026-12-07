@@ -171,13 +171,18 @@ Certificate). Shared logic (pattern, checks, Traefik routes) is `@agentlab/clust
   read the hub's key, so none can approve its own route. The same name on another port or path is a new request.
   Owners' channels services are not taken for this yet: the hub only. Remove (hub, or `agentctl public rm`) and
   `unexpose` need no approval.
-- **Live only when ready.** An approved route answers "saved, not live yet: why" until `agentctl apply` wrote
-  `<data>/state/public-ready.json` for this hostname pattern (tunnel, DNS and token in place).
 - **Live without an apply.** Routes live in `<data>/state/public-routes.json` (survive restarts; a removed agent's
   are dropped for good, so a new agent with its id inherits none); each change and the watcher's 30 s check write
   `<data>/rendered/edge/public.yml` (approved routes only; the edge's file provider picks it up at once),
   `<data>/rendered/public-routes.json` (the hub's agent page) and each agent's `~/.agentlab/exposed.json`
   (`agentlab exposed`). With `[public]` off the watcher writes none of these and removes them.
+- **Lifecycle.** `agentctl apply` writes `<data>/state/public-ready.json` (`PUBLIC_READY`, read with `publicReadyFor`)
+  with ok=true only after the tunnel, the DNS and the token file all worked, else ok=false and why (including a network
+  error or 5xx, which is a warning, never a failed apply); the host answers "saved, not live yet: <why>" from it. Exact
+  A/AAAA/CNAME records matching the pattern (an old DockFlare record) beat the wildcard: apply warns and names them.
+  With `[public]` off or removed, apply deletes the wildcard records it made (by its comment), then the tunnel (its
+  connections cleaned first), then the token files and the marker, and the rendered `edge/public.yml` and
+  `public-routes.json`; it never touches records or tunnels it didn't make, and a second apply asks Cloudflare nothing.
 - **Nothing else is public.** The edge listens on `:8091` (entrypoint `public`, container only) only with `[public]`;
   only these routers use it, every other router names its entrypoints, so T3, the terminal, files, accounts, the
   browser and the hub stay behind the gate. Public routers send straight to `agent-<id>:<port>` with the gate's
