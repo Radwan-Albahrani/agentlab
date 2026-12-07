@@ -850,8 +850,10 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
       <RunSteps names={STEPS} at={stepOf(card)} tone={tone} />
       <Stack gap="tight">
         <Inline gap="sm" wrap>
-          {/* a chat being stopped, or that would not stop, says so in its run line, not again here */}
-          {!card.ask && card.halt?.state !== 'stuck' && !isHalting(card) && card.waitsOn && <Waits card={card} />}
+          {/* a chat being stopped, that would not stop, or a failed run, says so in its run line, not again here */}
+          {!card.ask && card.stage !== 'failed' && card.halt?.state !== 'stuck' && !isHalting(card) && card.waitsOn && (
+            <Waits card={card} />
+          )}
           {card.stage ? (
             <RunLine card={card} />
           ) : (
