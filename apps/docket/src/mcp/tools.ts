@@ -227,14 +227,25 @@ async function newIssue(ctx: Ctx, who: AgentWho, args: Args, parent: IssueRow | 
     : roleStatus(ctx, board.id, 'backlog');
   if (!status) throw new DocketError(`No status ${str(args, 'status')}: list_statuses lists them.`);
   const fields = fieldsOf(ctx, who, board, { ...args, parent: undefined }, null);
+  // unless it names someone (or 'none'), the issue is for the agent's owner, if they can be assigned on this board
+  const owner = ownerOf(ctx, who.agent);
+  if (fields.assignee === undefined && owner && roleOn(ctx, board, owner)) {
+    fields.assignee = { kind: 'person', email: owner };
+  }
+  // on a board synced with Linear it is made there too, as the web app's new-issue sheet does by default
+  const linear = board.linear.on && Boolean(board.linear.team);
   const made = await createIssue(ctx, who, board, {
     ...(parent ? { project: parent.project } : {}),
     ...fields,
     ...(parent ? { parent: parent.id } : {}),
     title: str(args, 'title'),
     status: status.id,
+    linear,
   });
-  return brief(ctx, who, made);
+  const where = linear
+    ? 'It is made in Linear too, and gets its Linear key there.'
+    : 'Docket only: this board is not synced.';
+  return { ...brief(ctx, who, made), in_linear: where };
 }
 
 const DAY = 86_400_000;
@@ -581,7 +592,8 @@ export const DEFS: Record<string, Def> = {
   },
   create_issue: {
     title: 'Create an issue',
-    description: 'A new issue on one of your boards, in Backlog unless a status is given; under a parent if one is.',
+    description:
+      'A new issue on one of your boards, in Backlog unless a status is given; under a parent if one is. Unless you name an assignee (or "none"), it is assigned to your owner. On a board synced with Linear it is made in Linear too. The result says who it is assigned to and whether it goes to Linear.',
     needs: ['create_issue'],
     input: z.object({
       board: z.string().optional().describe('A board key; needed when you work on more than one'),
@@ -597,7 +609,8 @@ export const DEFS: Record<string, Def> = {
   },
   create_sub_issue: {
     title: 'Create a sub-issue',
-    description: 'A new issue under another, on its board, its project kept.',
+    description:
+      'A new issue under another, on its board, its project kept. Assigned to your owner unless you name an assignee (or "none"); made in Linear too on a synced board. The result says who it is assigned to and whether it goes to Linear.',
     needs: ['create_sub_issue'],
     input: z.object({ parent: ISSUE, status: z.string().optional(), ...FIELDS, title: z.string() }),
     run: async (ctx, who, args) => newIssue(ctx, who, args, issueOf(ctx, who, args, 'parent', 'work').issue),
