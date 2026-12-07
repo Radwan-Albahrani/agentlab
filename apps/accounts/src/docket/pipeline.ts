@@ -694,10 +694,13 @@ async function startChat(
 }
 
 // How the chat's newest run ended: cut off by a T3 restart (cancelled or interrupted within RESTART_CUT_S of the
-// server's start), stopped by its owner (any other cancel), or finished its turn.
-export function endedBy(runs: ChatRuns): 'finished' | 'restart' | 'owner' {
+// server's start), stopped by its owner (any other cancel), or finished its turn. A cut after the running server's
+// start and under RESTART_CUT_S ago is unsure: a restart may be under way, with its new start not yet written.
+export function endedBy(runs: ChatRuns, now: number): 'finished' | 'restart' | 'owner' | 'unsure' {
   if (runs.last !== 'cancelled' && runs.last !== 'interrupted') return 'finished';
-  return runs.restarted > 0 && Math.abs(runs.ended - runs.restarted) <= RESTART_CUT_S ? 'restart' : 'owner';
+  if (runs.restarted <= 0) return 'owner';
+  if (Math.abs(runs.ended - runs.restarted) <= RESTART_CUT_S) return 'restart';
+  return runs.ended > runs.restarted && now - runs.ended < RESTART_CUT_S ? 'unsure' : 'owner';
 }
 
 // The owner stopped the chat in T3: the run waits, stuck, asking to be nudged or stopped (never overriding the stop).
@@ -768,7 +771,11 @@ async function awaitFile(
     const got = handed(d, step.runId, name);
     if (ok(got)) return got;
     const runs = await d.chats.runs(thread);
-    const how = endedBy(runs);
+    const how = endedBy(runs, d.ctx.now());
+    if (how === 'unsure') {
+      await pause(d.stopped, d.pollMs); // a restart may be under way: look again until T3's start moves past the cut
+      continue;
+    }
     if (how === 'owner') {
       await heldByOwner(d, step);
       return undefined;
