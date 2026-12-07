@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_cli.py: Rendering, Yaml, TomlEdits, and Migration's rendering cases (bark, hub mounts).
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
 import * as cloudflare from '../src/cloudflare.ts';
 import * as config from '../src/config.ts';
@@ -13,7 +13,7 @@ import * as util from '../src/util.ts';
 import { OUT, Plan } from '../src/util.ts';
 import * as wslhost from '../src/wslhost.ts';
 import * as yaml from '../src/yaml.ts';
-import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve } from './helpers.ts';
+import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve, tempDir } from './helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
@@ -154,6 +154,35 @@ describe('Rendering', () => {
     const conf = render.filesConfig();
     for (const line of ['baseURL: /_agentlab/files', 'noauth: true', 'showHidden: true', 'folderName: node_modules']) {
       expect(conf).toContain(line);
+    }
+    // the home is browsable but not indexed; the workspace still is
+    const [workspace, home] = conf.split('name: home');
+    expect(home).toContain('- folderPath: /\n            viewable: true');
+    expect(workspace).not.toContain('folderPath');
+  });
+
+  test("the file manager's config hash redeploys it only when the config changes", () => {
+    const hash = render.filesConfigHash(render.filesConfig());
+    const env = rec(at(agentDoc(cfg, 0), 'services', 'files', 'environment'));
+    expect(env['AGENTLAB_CONFIG_HASH']).toBe(hash);
+    expect(render.filesConfigHash(`${render.filesConfig()}# changed\n`)).not.toBe(hash);
+
+    const [d, done] = tempDir();
+    try {
+      const c = resolve(BASE, { cluster__data: d });
+      const stack = 'agentlab-agent-sara';
+      const text = render.allFiles(c).get(`compose/${stack}/docker-compose.yml`) ?? '';
+      expect(text).toContain(`AGENTLAB_CONFIG_HASH: "${hash}"`);
+      mkdirSync(deploy.stackFolder(c, stack), { recursive: true });
+      // deployed with an older config: the new hash changes the stack
+      deploy.markDeployed(c, stack, text.replace(hash, render.filesConfigHash('old config')));
+      expect(deploy.changedSinceDeploy(c, stack, text)).toBe(true);
+      // deployed with this config: rendering again leaves it alone
+      deploy.markDeployed(c, stack, text);
+      expect(render.allFiles(c).get(`compose/${stack}/docker-compose.yml`)).toBe(text);
+      expect(deploy.changedSinceDeploy(c, stack, text)).toBe(false);
+    } finally {
+      done();
     }
   });
 

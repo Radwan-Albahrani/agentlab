@@ -6,21 +6,24 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SPOOL_DIR } from '@agentlab/requests/spool';
+import { BROKER_FRESH_S, SPOOL_DIR } from '@agentlab/requests/spool';
 import { logger } from '@agentlab/log';
 import { Broker, type Facts } from '../src/throttle/broker.ts';
 import { Peaks } from '../src/throttle/peaks.ts';
 import { toAdmit, type MemoryUse, type ThrottleJob } from '../src/throttle/scheduler.ts';
 import {
   ADMIT_GAP_S,
+  ALIVE_EVERY_S,
   DEFAULT_MB,
   IO_PRESSURE_DEFAULT,
+  MAX_WAIT_S,
   MEMORY_PRESSURE_MAX,
   PEAK_MARGIN,
 } from '../src/throttle/settings.ts';
@@ -140,6 +143,47 @@ describe('the spool', () => {
     writeFileSync(join(folder, 'j1.done'), JSON.stringify({ signature: 's', peak_mb: 900 }));
     expect(spool.finished(home)).toEqual([['s', 900]]);
     expect(existsSync(join(folder, 'j1.done'))).toBe(false);
+  });
+
+  test('a tick rewrites nothing that has not changed, and refreshes broker.alive before the shim stops trusting it', () => {
+    const home = join(cfg.agents[0]?.path ?? '', 'home');
+    const folder = join(home, SPOOL_DIR);
+    spool.prepare(home);
+    spool.publishStatus(home, []);
+    const inode = (name: string) => statSync(join(folder, name)).ino;
+    const before = ['settings.json', 'broker.alive', 'status.json'].map(inode);
+    spool.prepare(home);
+    spool.publishStatus(home, []);
+    expect(['settings.json', 'broker.alive', 'status.json'].map(inode)).toEqual(before);
+    const old = Date.now() / 1000 - ALIVE_EVERY_S - 1;
+    writeFileSync(join(folder, 'broker.alive'), JSON.stringify({ at: old }));
+    spool.prepare(home);
+    const alive = JSON.parse(readFileSync(join(folder, 'broker.alive'), 'utf8')) as { at: number };
+    expect(alive.at).toBeGreaterThan(old + ALIVE_EVERY_S);
+    expect(ALIVE_EVERY_S * 2).toBeLessThan(BROKER_FRESH_S);
+  });
+
+  test('a broker.alive from the future is rewritten with now', () => {
+    const home = join(cfg.agents[0]?.path ?? '', 'home');
+    const folder = join(home, SPOOL_DIR);
+    spool.prepare(home);
+    const ahead = Date.now() / 1000 + 3600;
+    writeFileSync(join(folder, 'broker.alive'), JSON.stringify({ at: ahead }));
+    spool.prepare(home);
+    const alive = JSON.parse(readFileSync(join(folder, 'broker.alive'), 'utf8')) as { at: number };
+    expect(alive.at).toBeLessThan(ahead);
+    expect(alive.at).toBeGreaterThan(Date.now() / 1000 - ALIVE_EVERY_S);
+  });
+
+  test('the next tick puts back a settings.json the agent changed', () => {
+    const home = join(cfg.agents[0]?.path ?? '', 'home');
+    const settings = join(home, SPOOL_DIR, 'settings.json');
+    spool.prepare(home);
+    const want = readFileSync(settings, 'utf8');
+    writeFileSync(settings, JSON.stringify({ max_wait_s: 1 }));
+    spool.prepare(home);
+    expect(readFileSync(settings, 'utf8')).toBe(want);
+    expect(JSON.parse(want)).toEqual({ max_wait_s: MAX_WAIT_S });
   });
 
   test("never follows an agent's symlink", () => {

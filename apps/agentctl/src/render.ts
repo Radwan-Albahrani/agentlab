@@ -581,7 +581,11 @@ export function files(cfg: Cluster, a: AgentCfg): Doc {
     image: pins.image(cfg, 'filebrowser'),
     restart: 'unless-stopped',
     user: '1000:1000',
-    environment: { FILEBROWSER_CONFIG: '/home/filebrowser/data/config.yaml', TZ: cfg.timezone },
+    environment: {
+      FILEBROWSER_CONFIG: '/home/filebrowser/data/config.yaml',
+      TZ: cfg.timezone,
+      AGENTLAB_CONFIG_HASH: filesConfigHash(filesConfig()),
+    },
     volumes: [
       `${a.path}/workspace:/workspace`,
       `${a.path}/home:/home-agent:ro`,
@@ -594,16 +598,23 @@ export function files(cfg: Cluster, a: AgentCfg): Doc {
   return svc;
 }
 
-// config.yaml for every agent's File Browser.
+// File Browser reads config.yaml only at start, so its hash goes on the service: a changed config redeploys it.
+export function filesConfigHash(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+// config.yaml for every agent's File Browser. The home is browsable but never indexed: it holds the agent's nested
+// Docker data and package caches, and re-indexing them kept the shared disk busy for every agent on the host.
 export function filesConfig(): string {
   const rules = ['node_modules', '.git', '.next', 'dist', '.turbo'].map((n) => ({ folderName: n }));
+  const homeRules = [{ folderPath: '/', viewable: true }, ...rules];
   return dump(
     {
       http: { port: 80, baseURL: FILES_BASE, trustProxyHeaders: true },
       server: {
         sources: [
           { path: '/workspace', name: 'workspace', config: { defaultEnabled: true, rules } },
-          { path: '/home-agent', name: 'home', config: { rules } },
+          { path: '/home-agent', name: 'home', config: { rules: homeRules } },
         ],
       },
       auth: { methods: { noauth: true, password: { enabled: false } } },
