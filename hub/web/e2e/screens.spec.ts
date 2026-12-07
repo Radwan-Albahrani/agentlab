@@ -59,10 +59,13 @@ test('older addresses land on the page each became @one-theme', async ({ page })
   }
 });
 
+// The k-th of n parts of the screens (every n-th one): a walk over all of them would be one shard's longest test.
+const part = (k: number, n: number) => SCREENS.filter((_, i) => i % n === k);
+
 // A control pushed past the edge of its card (clipped) or the screen can't be tapped; only deliberate scrollers may.
-async function clippedControls(page: Page, also?: (path: string) => Promise<void>) {
+async function clippedControls(page: Page, screens: string[], also?: (path: string) => Promise<void>) {
   const found: string[] = [];
-  for (const path of SCREENS) {
+  for (const path of screens) {
     await page.goto(path);
     await settled(page);
     await also?.(path);
@@ -98,36 +101,37 @@ async function clippedControls(page: Page, also?: (path: string) => Promise<void
 test('every button and link sits fully inside the screen and its card', async ({ page }) => {
   test.slow(); // every screen, on a loaded machine
   await guard(page);
-  expect(await clippedControls(page)).toEqual([]);
+  expect(await clippedControls(page, SCREENS)).toEqual([]);
 });
 
 // 320: the width WCAG's reflow (1.4.10) is defined at; a phone layout never scrolls sideways
 const SIDEWAYS = new Set([320, 390]);
 for (const width of [320, 360, 390, 768])
-  test(`phone and tablet at ${width}: every button and link sits fully inside the screen and its card${
-    SIDEWAYS.has(width) ? ', and nothing scrolls sideways' : ''
-  } @phone`, async ({ page }, info) => {
-    test.slow(); // every screen, on a loaded machine
-    await guard(page);
-    await page.setViewportSize({ width, height: 844 });
-    const wide: string[] = [];
-    const clipped = await clippedControls(page, async (path) => {
-      if (!SIDEWAYS.has(width)) return;
-      const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      if (by > 0) wide.push(`${path} at ${width}px: ${by}px too wide`);
-      if (shots && width === 390) await page.screenshot({ path: shotName(info, path), fullPage: true });
+  for (const k of [0, 1])
+    test(`phone and tablet at ${width} (${k + 1} of 2): every button and link sits fully inside the screen and its card${
+      SIDEWAYS.has(width) ? ', and nothing scrolls sideways' : ''
+    } @phone`, async ({ page }, info) => {
+      test.slow(); // every screen of the part, on a loaded machine
+      await guard(page);
+      await page.setViewportSize({ width, height: 844 });
+      const wide: string[] = [];
+      const clipped = await clippedControls(page, part(k, 2), async (path) => {
+        if (!SIDEWAYS.has(width)) return;
+        const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        if (by > 0) wide.push(`${path} at ${width}px: ${by}px too wide`);
+        if (shots && width === 390) await page.screenshot({ path: shotName(info, path), fullPage: true });
+      });
+      expect(clipped, `${width}px`).toEqual([]);
+      expect(wide).toEqual([]);
     });
-    expect(clipped, `${width}px`).toEqual([]);
-    expect(wide).toEqual([]);
-  });
 
-// every other screen in each, run side by side: an axe pass per screen is the longest part
-for (const half of [0, 1])
-  test(`the screens (${half + 1} of 2) have no serious or critical accessibility problems @phone`, async ({ page }) => {
+// a quarter of the screens in each, run side by side: an axe pass per screen is the longest part
+for (const k of [0, 1, 2, 3])
+  test(`the screens (${k + 1} of 4) have no serious or critical accessibility problems @phone`, async ({ page }) => {
     test.setTimeout(240_000); // an axe pass per screen, on a loaded machine
     await guard(page);
     const found: string[] = [];
-    for (const path of SCREENS.filter((_, i) => i % 2 === half)) {
+    for (const path of part(k, 4)) {
       await page.goto(path);
       await settled(page);
       // sheets and rows fade in: a half-faded one would fail contrast; looping marks (live dots) never end
