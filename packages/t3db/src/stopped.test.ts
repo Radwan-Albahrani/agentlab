@@ -9,7 +9,7 @@ import { settled, SETTLED_BY } from './stopped.ts';
 
 const DDL = `
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
-  created_at text, updated_at text, deleted_at text, payload_json text not null);
+  runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
   requested_at text, completed_at text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
@@ -25,7 +25,9 @@ beforeAll(() => {
   path = join(dir, 'statev2.sqlite');
   const db = new Database(path);
   db.run(DDL);
-  const chat = db.prepare('insert into orchestration_v2_projection_threads values (?, ?, ?, ?, ?, ?, ?)');
+  const chat = db.prepare(
+    'insert into orchestration_v2_projection_threads (thread_id, project_id, title, created_at, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?, ?)',
+  );
   const run = db.prepare('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
   const said = db.prepare('insert into orchestration_v2_projection_messages values (?, ?, ?, ?, ?, ?, ?)');
   // each chat's stopped run is `s-<chat>`, ended at STOP
