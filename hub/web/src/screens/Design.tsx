@@ -67,6 +67,19 @@ const decision = (state: DecisionCardProps['state']): DecisionCardProps => ({
   onRetry: () => undefined,
 });
 
+// a question the agent puts to you: answered in the card
+const asked = (state: DecisionCardProps['state']): DecisionCardProps => ({
+  ...decision(state),
+  who: 'Scout · ENG-12',
+  title: 'A question for you',
+  out: 'Should I (a) let the runs finish and then open the draft PR, or (b) stop now and hand back without a PR?',
+  asks: true,
+  yes: 'Send',
+  no: 'Skip',
+  canChange: false,
+  error: state === 'failed' ? "It didn't go through. Nothing was sent." : undefined,
+});
+
 /** The living gallery: every token and part, in its states, from the same code the screens use. */
 export default function Design() {
   const { openPalette } = useShell();
@@ -240,6 +253,8 @@ export default function Design() {
         <DecisionCard {...decision('sending')} />
         <DecisionCard {...decision('changing')} />
         <DecisionCard {...decision('failed')} />
+        <DecisionCard {...asked('waiting')} />
+        <DecisionCard {...asked('failed')} />
         <LiveCard
           mark={<AgentMark name="sara" />}
           title="ENG-12 Fix the login redirect"

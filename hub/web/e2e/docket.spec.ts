@@ -869,3 +869,48 @@ test('a phone’s To do: what is yours first, a tap opens an issue @phone', asyn
   await card(page, 'Rate-limit the public API').click();
   await expect(page).toHaveURL(/\/docket\/ENG-5$/);
 });
+
+for (const phone of [false, true]) {
+  test(`a question is answered in its card: the field is right there, Send sends the text, Skip declines, ${phone ? 'on a phone at 390 and 320 @phone @keyboard' : 'at 1440'}`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+    const said = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/report`, {
+      data: {
+        issue: 'ENG-5',
+        stage: 'reviewing',
+        detail: 'Review passed',
+        ask: {
+          kind: 'question',
+          text: 'There is no PR to report yet. Should I (a) let the runs finish and then open the draft PR (recommended), or (b) stop now and hand back without a PR? Opening a placeholder draft PR now would mean an empty or fake commit, so I will not do that.',
+        },
+      },
+    });
+    expect(said.ok()).toBe(true);
+    for (const width of phone ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      await open(page, undefined, '/docket/ENG-5');
+      const asked = page.getByRole('main').getByRole('region', { name: /^A question for you/ });
+      await expect(asked.getByText('Asks', { exact: true })).toBeVisible();
+      await expect(asked.getByText('Goes out')).toHaveCount(0);
+      await expect(asked.getByRole('button', { name: 'Change…' })).toHaveCount(0);
+      const send = asked.getByRole('button', { name: 'Send' });
+      await expect(send).toBeDisabled();
+      if (shots) await page.screenshot({ path: `${shots}/question-${width}-${theme}.png`, fullPage: true });
+      const field = asked.getByRole('textbox', { name: 'Your answer' });
+      if (phone) await field.tap();
+      await field.fill('(a), and post the numbers when the runs are done.');
+      await expect(send).toBeEnabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (shots) await page.screenshot({ path: `${shots}/question-typed-${width}-${theme}.png` });
+    }
+    await page
+      .getByRole('main')
+      .getByRole('region', { name: /^A question for you/ })
+      .getByRole('button', { name: 'Send' })
+      .click();
+    await expect(page.getByRole('main').getByRole('region', { name: /^A question for you/ })).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+}

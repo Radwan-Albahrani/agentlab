@@ -85,6 +85,15 @@ const styles = stylex.create({
     fontSize: { default: '17px', [media.desktop]: type.body },
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
   },
+  // an answer: a few lines tall, growing as it is typed
+  answer: {
+    paddingBlock: space.md,
+    resize: 'none',
+    lineHeight: 1.4,
+    fieldSizing: 'content',
+    minHeight: '4.6em',
+    maxHeight: '40vh',
+  },
 });
 
 export interface DecisionCardProps {
@@ -96,8 +105,10 @@ export interface DecisionCardProps {
   why?: string;
   when?: string;
   title: string;
-  /** The exact text that goes out. */
+  /** The text: what goes out, or with `asks` what is asked. */
   out: string;
+  /** `out` is a question put to you: it is labelled "Asks" and the answer is typed right in the card (onSubmitChange). */
+  asks?: boolean;
   /** It goes out to Slack, written in Slack's markup: drawn as Slack draws it. Else it is Markdown. */
   slack?: boolean;
   yes: string;
@@ -139,7 +150,7 @@ export function DecisionCard(p: DecisionCardProps) {
       <h3 {...stylex.props(styles.title)}>{p.title}</h3>
       {p.out && (
         <>
-          <span {...stylex.props(styles.outLabel)}>Goes out</span>
+          <span {...stylex.props(styles.outLabel)}>{p.asks ? 'Asks' : 'Goes out'}</span>
           <blockquote {...stylex.props(styles.out, open && styles.outOpen)}>
             {p.slack ? <SlackText text={p.out} /> : <Markdown text={p.out} />}
             {long && !open && <span aria-hidden {...stylex.props(styles.fade)} />}
@@ -158,7 +169,54 @@ export function DecisionCard(p: DecisionCardProps) {
         </>
       )}
       {p.state === 'failed' && p.error && <p {...stylex.props(styles.error)}>{p.error}</p>}
-      {p.state === 'changing' || p.state === 'submitting' ? (
+      {p.asks ? (
+        <form
+          {...stylex.props(styles.change)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (text.trim() && !busy && p.state !== 'failed') p.onSubmitChange(text.trim());
+          }}
+        >
+          <label htmlFor={field} {...stylex.props(styles.outLabel)}>
+            Your answer
+          </label>
+          <textarea
+            id={field}
+            enterKeyHint="send"
+            maxLength={2000}
+            placeholder="Type your answer"
+            value={text}
+            readOnly={busy}
+            onChange={(e) => {
+              setText(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+            }}
+            {...stylex.props(styles.field, styles.answer)}
+          />
+          <div {...stylex.props(styles.actions)}>
+            {p.state === 'failed' ? (
+              <Button variant="filled" onClick={p.onRetry}>
+                Try again
+              </Button>
+            ) : (
+              <Button type="submit" variant="filled" loading={busy} disabled={!text.trim()}>
+                <Icon name="send" />
+                {p.yes || 'Send'}
+              </Button>
+            )}
+            {p.state !== 'failed' && (
+              <>
+                <span aria-hidden {...stylex.props(styles.push)} />
+                <Button variant="destructive" disabled={busy} onClick={p.onDecline}>
+                  {p.no || 'Skip'}
+                </Button>
+              </>
+            )}
+          </div>
+        </form>
+      ) : p.state === 'changing' || p.state === 'submitting' ? (
         <form
           {...stylex.props(styles.change)}
           onSubmit={(e) => {
