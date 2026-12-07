@@ -6,7 +6,11 @@
 import { hubAddress } from '@agentlab/cluster';
 import { replaceLink } from '@agentlab/files';
 import { serverArgs } from '@agentlab/queue';
+import { asHostAgent, type Cli } from '@agentlab/t3';
+import * as auth from '@agentlab/t3/auth';
+import { addProject } from '@agentlab/t3/host';
 import { Project, readT3 } from '@agentlab/t3db';
+import { Effect } from 'effect';
 import {
   chmodSync,
   lstatSync,
@@ -26,6 +30,7 @@ import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
 import { buildArgs, builds, codeIndexVersion, names } from './pins.ts';
 import * as render from './render.ts';
+import { exec as t3Exec } from './t3.ts';
 import {
   differs,
   exists,
@@ -43,7 +48,6 @@ import {
   REPO,
   run,
   say,
-  str,
   warn,
   writeAtomic,
 } from './util.ts';
@@ -400,14 +404,9 @@ export const host = {
     });
     return code ? [] : out.split('\n').filter((l) => l.startsWith('/'));
   },
-  // `t3 project add` as the host agent (T3 takes it whether or not its server runs)
-  addProject: (cfg: Cluster, p: HostAgentProject): void => {
-    const ha = cfg.host_agent;
-    run([`${ha.home}/${TOOLS['t3']}`, 'project', 'add', p.path, '--title', p.name], {
-      env: { ...process.env, HOME: ha.home, PATH: path(cfg) },
-      cwd: ha.home,
-    });
-  },
+  // a T3 project of the host agent's own, as it
+  addProject: (cfg: Cluster, p: HostAgentProject): Promise<void> =>
+    Effect.runPromise(Effect.mapError(addProject(t3Cli(cfg), p.name, p.path), (e) => new Failed(e.why))),
 };
 
 function realpath(p: string): string {
@@ -640,9 +639,7 @@ async function projects(cfg: Cluster, plan: Plan, last: Applied): Promise<string
       warn(`the host agent's project ${p.name}: ${p.path} is not a folder, so T3 doesn't get it yet`);
       continue;
     }
-    await plan.do(`add the project ${p.name} (${p.path}) to the host agent's T3`, null, () => {
-      host.addProject(cfg, p);
-    });
+    await plan.do(`add the project ${p.name} (${p.path}) to the host agent's T3`, null, () => host.addProject(cfg, p));
     added.push(p.path);
   }
   return added;
@@ -914,40 +911,21 @@ function installTools(cfg: Cluster): void {
   if (rc) warn(`the host agent's tools are not all installed (exit ${rc}): see ${home}/logs, then apply again`);
 }
 
-export const pairing = {
-  // `t3 auth pairing create` run as the host agent: [exit code, stdout, stderr]
-  create: (cfg: Cluster, label: string): [number, string, string] => {
-    const ha = cfg.host_agent;
-    const p = Bun.spawnSync(
-      ['t3', 'auth', 'pairing', 'create', '--json', '--ttl', PAIR_TTL, '--label', label, '--base-url', url(cfg)],
-      { env: { ...process.env, HOME: ha.home, PATH: path(cfg) }, cwd: ha.workspace, stdout: 'pipe', stderr: 'pipe' },
-    );
-    return [p.exitCode, p.stdout.toString(), p.stderr.toString()];
-  },
-};
+// The host agent's T3 CLI, run as it (its HOME and PATH, from its workspace).
+export function t3Cli(cfg: Cluster): Cli {
+  return asHostAgent(cfg.host_agent.home, cfg.host_agent.workspace, path(cfg), t3Exec);
+}
 
 // A one-time T3 pairing link from the host's shell (the hub's Pair button does the same for admins).
-export function pair(cfg: Cluster, label: string): { url: string; expires: string } {
+export async function pair(cfg: Cluster, label: string): Promise<{ url: string; expires: string }> {
   needRoot('agentctl host-agent pair');
   if (!cfg.host_agent.enabled) {
     throw new Failed('the host agent is off: set [host_agent] enabled = true, then agentctl apply');
   }
-  const [code, out, err] = pairing.create(cfg, label || 'host agent');
-  let made: Record<string, unknown> = {};
-  if (code === 0 && out.includes('{')) {
-    try {
-      const got: unknown = JSON.parse(out.slice(out.indexOf('{')));
-      if (isObject(got)) made = got;
-    } catch {
-      made = {};
-    }
-  }
-  const text = (k: string): string => (typeof made[k] === 'string' ? made[k] : '');
-  const token = text('token') || text('credential');
-  if (!token) throw new Failed(`T3 could not make a pairing link: ${(out + err).slice(-200)}`);
-  const link = text('pairUrl') || text('url') || `${url(cfg)}/pair#token=${token}`;
-  say(`Open this on the device to pair (one use, ${PAIR_TTL}): ${link}`);
-  return { url: link, expires: str(made['expiresAt']) };
+  const ask = { ttl: PAIR_TTL, label: label || 'host agent', baseUrl: url(cfg) };
+  const made = await Effect.runPromise(Effect.mapError(auth.pair(t3Cli(cfg), ask), (e) => new Failed(e.why)));
+  say(`Open this on the device to pair (one use, ${PAIR_TTL}): ${made.url}`);
+  return { url: made.url, expires: made.expires };
 }
 
 export function collect(cfg: Cluster): HostAgentStatus {

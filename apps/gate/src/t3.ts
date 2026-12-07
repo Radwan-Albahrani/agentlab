@@ -3,8 +3,9 @@
 // a one-time credential from the agent's Accounts app before sending it on to the chat.
 import { invoke } from '@agentlab/contracts';
 import { accounts } from '@agentlab/contracts/accounts';
-import { signIn, T3_PORT, type Browser, type Io } from '@agentlab/contracts/t3-web';
 import type { Logger } from '@agentlab/log';
+import { signIn, T3_PORT, type Browser, type Io } from '@agentlab/t3/auth';
+import { Effect } from 'effect';
 import { accountsAt } from './onboarding.ts';
 
 export type Mint = (agentId: string, upstream: string) => Promise<string>;
@@ -29,8 +30,9 @@ export function askPair(keys: string): Mint {
 // T3's Set-Cookie for a browser paired now, [] when it is signed in already or T3 can't be asked (it then shows its
 // own pairing page).
 export async function signInT3(t3: T3Web, log: Logger, agentId: string, upstream: string, browser: Browser) {
+  const base = `${upstream.replace(/\/+$/, '')}:${T3_PORT}`;
   try {
-    return await signIn(`${upstream.replace(/\/+$/, '')}:${T3_PORT}`, browser, () => t3.mint(agentId, upstream), t3.io);
+    return await Effect.runPromise(signIn(base, browser, () => t3.mint(agentId, upstream), t3.io));
   } catch (error) {
     log.warn(`opened ${agentId}'s T3 without signing in: ${error instanceof Error ? error.message : ''}`);
     return [];

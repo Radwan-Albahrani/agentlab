@@ -4,6 +4,9 @@
 // The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
 // makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
 import { SafeFolder } from '@agentlab/files/safe';
+import { inContainer } from '@agentlab/t3';
+import { addProject, startChat } from '@agentlab/t3/host';
+import { Effect } from 'effect';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +15,7 @@ import { withAgentFolder } from './agentfolder.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
 import * as deploy from './deploy.ts';
 import * as render from './render.ts';
+import { exec as t3Exec } from './t3.ts';
 import {
   AGENT_UID,
   clock,
@@ -673,14 +677,14 @@ export function portAsk(name: string, files: string, changes: string): string {
 
 // Start a chat in the companion's agent asking it to merge (or, with `changes`, to port its Python changes to the
 // TypeScript template); true once started.
-export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, changes = ''): boolean {
+export async function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, changes = ''): Promise<boolean> {
   const agent = render.agentOf(cfg, comp);
   const first = deploy.containers(cfg, `agentlab-agent-${agent.id}`, 'agent')[0];
   if (!first) return false;
   const where = `/workspace/companions/${comp.name}`;
-  const t3 = ['docker', 'exec', '-i', '-u', 'agent', '-w', where, first, 't3'];
+  const t3 = inContainer(first, where, t3Exec);
   // a chat starts in a T3 project, and /workspace itself is none: the checkout is one (already added is fine)
-  run([...t3, 'project', 'add', '--title', `${comp.name} companion`, where], { check: false, timeout: 60 });
+  await Effect.runPromise(Effect.ignore(addProject(t3, `${comp.name} companion`, where)));
   // a project added here has no default model of its own, and T3 then refuses the chat: always name one it has
   const model = chooseModel(t3Json(first, 'settings.json'), t3Json(first, 'model-manifest.json'));
   if (!model) {
@@ -690,31 +694,26 @@ export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, change
     );
     return false;
   }
-  const pick = ['--provider', model[0], '--model', model[1]];
-  const [rc, out] = run(
-    [
-      ...t3,
-      'thread',
-      'start',
-      '--json',
-      ...pick,
-      '--title',
-      changes ? `Port ${comp.name}'s changes to TypeScript` : `Merge the ${comp.name} template update`,
-      where,
-      '-',
-    ],
-    {
-      input: changes ? portAsk(comp.name, files, changes) : mergeAsk(comp.name, files),
-      check: false,
-      timeout: 120,
-    },
+  const started = startChat(t3, {
+    project: where,
+    title: changes ? `Port ${comp.name}'s changes to TypeScript` : `Merge the ${comp.name} template update`,
+    provider: model[0],
+    model: model[1],
+    prompt: changes ? portAsk(comp.name, files, changes) : mergeAsk(comp.name, files),
+  });
+  return Effect.runPromise(
+    started.pipe(
+      Effect.as(true),
+      Effect.catch((e) =>
+        Effect.sync(() => {
+          warn(
+            `${comp.name}: could not ask the ${agent.id} agent to merge the template (on ${model.join(' ')}): ${e.why}`,
+          );
+          return false;
+        }),
+      ),
+    ),
   );
-  if (rc) {
-    warn(
-      `${comp.name}: could not ask the ${agent.id} agent to merge the template (on ${model.join(' ')}): ${out.slice(-200)}`,
-    );
-  }
-  return rc === 0;
 }
 
 // A file of the agent's T3 (~/.t3/userdata), read as the agent inside its container; {} when it is missing or garbage.
@@ -803,13 +802,15 @@ export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string
       // once per template version: the agent owns the checkout, so it does the merge
       const prior = before[comp.name];
       let asked = isObject(prior) && typeof prior['asked_agent'] === 'string' ? prior['asked_agent'] : undefined;
-      if (asked !== r.template_to && host.askAgent(cfg, comp, r.files || 'see git status')) asked = r.template_to;
+      if (asked !== r.template_to && (await host.askAgent(cfg, comp, r.files || 'see git status')))
+        asked = r.template_to;
       if (asked === r.template_to) {
         r.asked_agent = asked;
         r.detail += `; its agent was asked to merge it (${render.agentOf(cfg, comp).id})`;
       }
     }
-    if (r.result === 'merged' && r.python_changes && r.files && host.askAgent(cfg, comp, r.files, r.python_changes)) {
+    const port = r.result === 'merged' ? r.python_changes : undefined;
+    if (port && r.files && (await host.askAgent(cfg, comp, r.files, port))) {
       r.asked_agent = r.template_to;
       r.detail += `; its agent was asked to port them (${render.agentOf(cfg, comp).id})`;
     }

@@ -10,9 +10,11 @@
     "@agentlab/log": "workspace:*",
     "@agentlab/queue": "workspace:*",
     "@agentlab/scope": "workspace:*",
+    "@agentlab/t3": "workspace:*",
     "@agentlab/t3db": "workspace:*",
     "bullmq": "6.7.10",
     "drizzle-orm": "1.0.0-rc.6",
+    "effect": "4.1.7",
     "fastify": "5.12.8",
     "fastify-type-provider-zod": "7.0.0",
     "zod": "4.6.7"

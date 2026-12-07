@@ -43,10 +43,16 @@ const ONLY_IN: OnlyIn[] = [
     why: "which chat is a worker or a subagent: @agentlab/t3db's isWorker, isSubagent",
   },
   {
-    pattern: /orchestration\.dispatchCommand|['"]thread['"],\s*['"](start|send)['"]|['"]auth['"],\s*['"]session['"]/,
-    // beside it: agentctl asking an agent's T3 to merge its template, from the host through docker exec
-    allowed: ['packages/t3/**', 'apps/agentctl/src/template.ts', '**/*.test.ts'],
+    pattern:
+      /orchestration\.dispatchCommand|['"]thread['"],\s*['"](start|send)['"]|['"]project['"],\s*['"]add['"]|['"]auth['"],\s*['"](session|pairing)['"]|['"]t3 (auth|thread|project)\b/,
+    allowed: ['packages/t3/**', '**/*.test.ts'],
     why: "T3's CLI and RPC are called by @agentlab/t3 alone (typed errors, one wide event per action)",
+  },
+  {
+    // T3's browser sign-in: its session cookie, its session check and its one-time credential's redemption
+    pattern: /t3_session_|\/api\/auth\/(session|browser-session)/,
+    allowed: ['packages/t3/**', '**/*.test.ts', 'apps/gate/src/testing.ts', 'apps/hub/test/**'],
+    why: 'pairing and sign-in to T3 go through @agentlab/t3/auth alone (typed errors, one wide event per call)',
   },
   {
     pattern: /server-runtime\.json/,

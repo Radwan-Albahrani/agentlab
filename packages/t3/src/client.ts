@@ -22,12 +22,12 @@ import {
 import { landed, readTurn, startedWith } from '@agentlab/t3db/turns';
 import { watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
 import type { Pick } from '@agentlab/review/triage';
-import { Context, Duration, Effect, Layer, Option } from 'effect';
-import { EvlogLogger, withLogger } from 'evlog/effect';
+import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';
-import { failure, NotSettled, T3Refused, T3Unreachable, type T3Error } from './errors.ts';
+import { failure, NotSettled, T3Refused, T3Unreachable } from './errors.ts';
 import { claudeDefault, defaultSelection, modelArgs, modelId, strongestModel, type Model } from './models.ts';
+import { op } from './op.ts';
 import { environmentId, isRecord, serverStarted, str, type Json } from './runtime.ts';
 
 export type { Pending, Turn, Watched, WatchAsk, Model, Pick };
@@ -134,35 +134,6 @@ export interface T3Client extends T3Reads {
 
 export class T3 extends Context.Service<T3, T3Client>()('agentlab/T3') {}
 
-interface Fields {
-  chat?: string;
-  run?: string;
-  project?: string;
-  keys?: number;
-}
-
-// One operation as its own wide event. Reads emit only when they fail: a poll reads every few seconds.
-function op<A, E extends T3Error>(
-  action: string,
-  fields: Fields,
-  work: Effect.Effect<A, E>,
-  emit: 'always' | 'onError' = 'always',
-): Effect.Effect<A, E> {
-  const told = (outcome: string, error?: E) =>
-    Effect.flatMap(Effect.serviceOption(EvlogLogger), (log) =>
-      Effect.sync(() => {
-        if (Option.isNone(log)) return;
-        log.value.set({ t3: { outcome } });
-        if (error) log.value.error(error.cause, { t3: { tag: error._tag, why: error.why } });
-      }),
-    );
-  return work.pipe(
-    Effect.tap(() => told('ok')),
-    Effect.tapError((e) => told(e._tag, e)),
-    withLogger(`t3.${action}`, { fields: { t3: { action, ...fields } }, emit }),
-  );
-}
-
 function reading<A>(where: Where, what: string, query: (db: Db) => A): Effect.Effect<A, T3Unreachable> {
   return Effect.try({
     try: () => readT3(where.db, query),
@@ -268,7 +239,7 @@ export function client(c: Config): T3Client {
     Effect.tryPromise({ try: work, catch: (e) => failure(label, e) });
   const threaded = (label: string, args: string[], text: string, fallback: string) =>
     Effect.flatMap(
-      call(label, () => cli.thread(c, args, text)),
+      call(label, () => cli.thread(cli.inAgent(c), args, text)),
       (t) => (t.ok ? Effect.succeed(t) : Effect.fail(failure(label, cli.threadFailure(t, fallback)))),
     );
   const command = (label: string, cmd: Json) => call(label, () => cli.orchestrate(c, label, cmd));
@@ -286,16 +257,13 @@ export function client(c: Config): T3Client {
       const tree = s.tree
         ? ['--worktree', s.tree.base || (yield* defaultBase(s.project)), '--branch', s.tree.branch]
         : [];
-      const args = [
-        'start',
-        '--json',
-        ...(s.title ? ['--title', s.title.slice(0, 120)] : []),
-        ...(s.model ? modelArgs(c.userdata, s.model) : []),
-        ...tree,
-        ...(s.wait ? ['--wait'] : []),
-        s.project,
-        '-',
-      ];
+      const args = cli.startArgs({
+        project: s.project,
+        title: s.title,
+        ...(s.model ? { model: modelArgs(c.userdata, s.model) } : {}),
+        tree,
+        ...(s.wait ? { wait: true } : {}),
+      });
       const t = yield* threaded('start a chat', args, prompt, 'T3 did not start it');
       const thread = str(t.out['threadId']);
       if (!thread) return yield* Effect.fail(T3Refused.of('start a chat: T3 did not start it'));
