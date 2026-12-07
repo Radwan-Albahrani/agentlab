@@ -431,6 +431,21 @@ export class World {
   asks: string[] = []; // the review ladder's rungs asked, in order
   paused: number | undefined; // a usage limit holds the agent until then (epoch s)
   ioMs = 0; // real time a unit gets for each second of the clock: real IO (the e2e's socket) needs some
+  io = 0; // calls out on real time (the e2e's live T3) not answered yet
+
+  // `call` counted as out on real time until it ends, however it ends (a timeout interrupts it).
+  real<A, E, R>(call: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.suspend(() => {
+      this.io += 1;
+      return call.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            this.io -= 1;
+          }),
+        ),
+      );
+    });
+  }
   private readonly closeDb: () => void;
   private readonly scope: Scope.Closeable;
 
@@ -526,6 +541,7 @@ export class World {
     });
     for (let spins = 0; spins < 600; spins += 1) {
       await Bun.sleep(this.ioMs);
+      while (this.io > 0) await Bun.sleep(1); // the clock stands still while real IO is out, so no timeout fires early
       if (finished()) break;
       await this.pass('1 second');
     }

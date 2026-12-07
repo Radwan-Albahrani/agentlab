@@ -3,6 +3,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'bun:test';
+import type { T3Client } from '@agentlab/t3';
+import { Effect } from 'effect';
 import { t3Of } from '../../t3.ts';
 import { folder } from '../pipeline.ts';
 import { decide, startRun } from './owner.ts';
@@ -20,13 +22,29 @@ export async function closeAll(): Promise<void> {
   }
 }
 
-export async function world(): Promise<{ w: World; sim: T3Sim }> {
+export async function world(lagMs = 0): Promise<{ w: World; sim: T3Sim }> {
   const w = await World.open();
   const sim = new T3Sim(w);
-  w.useT3(liveT3(t3Of(w.ctx)));
+  w.useT3(liveT3(counted(w, t3Of(w.ctx), lagMs)));
   w.ioMs = 1;
   opened.push({ w, sim });
   return { w, sim };
+}
+
+// The calls the core makes, each counted as real IO while it is out (World.real): the world's clock waits for them.
+// `lagMs` is real time each takes on top, as on a busy host.
+function counted(w: World, c: T3Client, lagMs: number): T3Client {
+  const out = <A, E>(call: Effect.Effect<A, E>) =>
+    w.real(lagMs ? Effect.promise(() => Bun.sleep(lagMs)).pipe(Effect.andThen(call)) : call);
+  return {
+    ...c,
+    start: (s) => out(c.start(s)),
+    message: (thread, text, key) => out(c.message(thread, text, key)),
+    landed: (keys) => out(c.landed(keys)),
+    turn: (thread) => out(c.turn(thread)),
+    runs: (thread) => out(c.runs(thread)),
+    interrupt: (thread) => out(c.interrupt(thread)),
+  };
 }
 
 // The chat hands `name` over and its turn ends.
@@ -86,11 +104,11 @@ export const WAITS = ['planning', 'plan_ok', 'working', 'reviewing', 'fixing', '
 
 // Runs the whole way, T3 restarting before step `at`: down for a while between two calls, or cutting the next call
 // (it lands, T3 goes down before it answers). The stage after each step.
-export async function whole(restart?: {
-  at: number;
-  how: 'between' | 'during';
-}): Promise<{ w: World; sim: T3Sim; stages: string[] }> {
-  const { w, sim } = await world();
+export async function whole(
+  restart?: { at: number; how: 'between' | 'during' },
+  lagMs = 0,
+): Promise<{ w: World; sim: T3Sim; stages: string[] }> {
+  const { w, sim } = await world(lagMs);
   const stages: string[] = [];
   for (const [i, step] of STEPS.entries()) {
     if (restart?.at === i && restart.how === 'between') await sim.restart(90);
