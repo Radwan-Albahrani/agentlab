@@ -22,6 +22,7 @@
   "include": [
     "packages/*/src",
     "packages/*/test",
+    "packages/kernel/*/src",
     "apps/*/src",
     "apps/*/test",
     "apps/*/launcher",

@@ -2,6 +2,7 @@
 // image builds with the repo root as its context, on the Bun the release names (.bun-version). Each built image is
 // labelled with what it was built from (a hash of its input files and build arguments), so an update builds only the
 // images its change reaches, and deploys only those.
+import { workspaceMembers, type Member } from './workspace.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -119,22 +120,9 @@ const ALSO: Record<ImageName, string[]> = {
 // Every workspace install reads these and each member's package.json.
 const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 
-// Each workspace member's folder (apps/x, packages/x) by package name, with the @agentlab members it depends on.
-function members(repo: string): Map<string, { dir: string; deps: string[] }> {
-  const out = new Map<string, { dir: string; deps: string[] }>();
-  for (const top of ['apps', 'packages']) {
-    if (!isDir(join(repo, top))) continue;
-    for (const entry of readdirSync(join(repo, top)).sort()) {
-      const text = readText(join(repo, top, entry, 'package.json'));
-      if (text === undefined) continue;
-      const pkg = JSON.parse(text) as { name: string; dependencies?: object; devDependencies?: object };
-      const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((d) =>
-        d.startsWith('@agentlab/'),
-      );
-      out.set(pkg.name, { dir: `${top}/${entry}`, deps });
-    }
-  }
-  return out;
+// Each workspace member by package name.
+function members(repo: string): Map<string, Member> {
+  return new Map(workspaceMembers(repo).map((m) => [m.name, m]));
 }
 
 // The member folders an image's code is made of: those it runs and every one they depend on, transitively (imports

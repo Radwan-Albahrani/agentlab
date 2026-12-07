@@ -6,7 +6,6 @@ import { createECDH } from 'node:crypto';
 import { b64 } from '../src/notify/webpush.ts';
 import { overview } from '../src/screens/home.ts';
 import { buildInternal, buildServer } from '../src/server.ts';
-import { NEEDS_FRESH } from '../src/upstream/docket.ts';
 import { DOCKET_PUBLISHED_HOST } from './fake.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
@@ -180,7 +179,6 @@ describe("Home's Docket rows", () => {
     expect(await needsOf('admin@example.com')).toEqual([]);
     const sara = proved('sara@example.com');
     const attention = ((await get(t, '/api/nav', sara)).json as { attention: number }).attention;
-    await Bun.sleep(NEEDS_FRESH); // the hub's last look at Docket has gone stale
     t.up.docketNeeds['sara@example.com'] = { asks: [] };
     expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(attention - 3);
   });
@@ -213,7 +211,6 @@ describe("Home's Docket rows", () => {
       actor: { kind: 'person', name: 'Yosef' },
       dismiss: { url: '/api/docket/dismiss-notice', body: { notice: 4 } },
     });
-    await Bun.sleep(NEEDS_FRESH);
     t.up.docketNeeds['sara@example.com'] = {};
   });
 
@@ -239,7 +236,29 @@ describe("Home's Docket rows", () => {
     expect(((f?.['actions'] ?? []) as Json[]).map((a) => [a['label'], a['url'], a['body']])).toEqual([
       ['Retry', '/api/docket/retry-job', { issue: 'ENG-5', job: 'call-1' }],
     ]);
-    await Bun.sleep(NEEDS_FRESH);
+    t.up.docketNeeds['sara@example.com'] = {};
+  });
+
+  test("while Docket's changes feed is open its rows are kept, until it says something changed", async () => {
+    t.up.docketNeeds['sara@example.com'] = {
+      asks: [ask('plan', 'ENG-1'), ask('merge', 'ENG-2'), ask('plan', 'ENG-3')],
+    };
+    const sara = proved('sara@example.com');
+    const attention = async () => ((await get(t, '/api/nav', sara)).json as { attention: number }).attention;
+    t.hub.docket.changed(true);
+    const before = await attention();
+    const looks = t.up.docketNeedsAsked;
+    t.up.docketNeeds['sara@example.com'] = { asks: [] };
+    expect([await attention(), t.up.docketNeedsAsked]).toEqual([before, looks]); // kept: Docket isn't asked
+    t.hub.docket.changed(true); // the feed told a change
+    expect(await attention()).toBe(before - 3);
+    const asked = t.up.docketNeedsAsked;
+    const perLook = asked - looks; // the menu's one look, after the change
+    expect(perLook).toBeGreaterThan(0);
+    t.hub.docket.changed(false); // the feed is down: every look asks
+    await attention();
+    await attention();
+    expect(t.up.docketNeedsAsked).toBe(asked + 2 * perLook);
     t.up.docketNeeds['sara@example.com'] = {};
   });
 
@@ -282,7 +301,6 @@ describe("Home's Docket rows", () => {
     ]);
     expect(review).toMatchObject({ badge: 'review', detail: 'sara’s run failed with its PR in review' });
     expect(((review?.['actions'] ?? []) as Json[]).map((a) => a['label'])).toEqual(['Resume · review again']);
-    await Bun.sleep(NEEDS_FRESH);
     t.up.docketNeeds['sara@example.com'] = { resumes: [] };
     expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(before - 2);
   });

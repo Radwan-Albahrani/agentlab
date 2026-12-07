@@ -7,6 +7,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@agentlab/changes": "workspace:*",
     "@agentlab/cluster": "workspace:*",
     "@agentlab/contracts": "workspace:*",
     "@agentlab/docket": "workspace:*",
@@ -18,6 +19,8 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "bullmq": "6.7.10",
     "drizzle-orm": "1.0.0-rc.6",
+    "effect": "4.1.7",
+    "evlog": "2.38.0",
     "fastify": "5.12.8",
     "xstate": "5.33.4",
     "zod": "4.6.7"

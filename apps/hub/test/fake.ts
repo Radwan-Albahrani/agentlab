@@ -261,6 +261,7 @@ export class Upstream {
   // Docket
   docketNeeds: Record<string, Partial<Output<typeof docket.needs>>> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
+  docketNeedsAsked = 0; // Home's counts, asked
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
@@ -807,6 +808,7 @@ export class Upstream {
     useContracts(app);
     serve(app, docket.needs, (_input, req) => {
       const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
+      this.docketNeedsAsked++;
       return Promise.resolve({
         asks: [],
         unread: 0,
@@ -814,7 +816,6 @@ export class Upstream {
         failed: [],
         stuck: [],
         resumes: [],
-        version: '',
         ...this.docketNeeds[who],
       });
     });

@@ -2,6 +2,8 @@
 // lives in one place only. Usage: bun scripts/boundaries.ts [root]
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+// by path: the members are read the way CI's selection reads them, before anything is installed
+import { workspaceMembers } from '../apps/agentctl/src/workspace.ts';
 
 interface Member {
   name: string; // @agentlab/<x>
@@ -77,7 +79,8 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern: /from ['"]bun:sqlite['"]/,
-    allowed: ['packages/t3db/**', 'packages/companion-store/**', 'apps/*/src/db/**'],
+    // beside them: @agentlab/changes, which writes a service's changes table through the connection it is given
+    allowed: ['packages/t3db/**', 'packages/companion-store/**', 'packages/kernel/changes/**', 'apps/*/src/db/**'],
     why: 'a database is opened by the package or db module that owns its schema',
   },
 ];
@@ -85,28 +88,13 @@ const ONLY_IN: OnlyIn[] = [
 // A job's data is kept in its queue's append-only file: no secret value may be part of it.
 const JOB_SECRET = /\b(value|token|password|secret)\s*:\s*z\./;
 
-function readJsonFile(path: string): Record<string, unknown> {
-  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-}
-
 function members(root: string): Member[] {
-  const out: Member[] = [];
-  for (const kind of ['package', 'app'] as const) {
-    const top = kind === 'package' ? 'packages' : 'apps';
-    if (!existsSync(join(root, top))) continue;
-    for (const entry of readdirSync(join(root, top)).sort()) {
-      const manifest = join(root, top, entry, 'package.json');
-      if (!existsSync(manifest)) continue;
-      const pkg = readJsonFile(manifest);
-      const listed = {
-        ...(pkg['dependencies'] as object | undefined),
-        ...(pkg['devDependencies'] as object | undefined),
-      };
-      const deps = new Set(Object.keys(listed).filter((d) => d.startsWith('@agentlab/')));
-      out.push({ name: String(pkg['name']), dir: `${top}/${entry}`, kind, deps });
-    }
-  }
-  return out;
+  return workspaceMembers(root).map((m) => ({
+    name: m.name,
+    dir: m.dir,
+    kind: m.dir.startsWith('apps/') ? 'app' : 'package',
+    deps: new Set(m.deps),
+  }));
 }
 
 function sources(root: string, dir: string): string[] {

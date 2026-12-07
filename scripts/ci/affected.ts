@@ -15,35 +15,15 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// by path: this runs before anything is installed
+import { workspaceMembers, type Member } from '../../apps/agentctl/src/workspace.ts';
+
+export type { Member };
 
 const ROOT = join(import.meta.dir, '..', '..');
 const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion', 'apps/channels'] as const;
 
-export interface Member {
-  name: string;
-  dir: string;
-  deps: string[];
-}
-
-function members(root = ROOT): Member[] {
-  const out: Member[] = [];
-  for (const top of ['packages', 'apps']) {
-    for (const entry of readdirSync(join(root, top)).sort()) {
-      const manifest = join(root, top, entry, 'package.json');
-      if (!existsSync(manifest)) continue;
-      const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
-        name: string;
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-      };
-      const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((d) =>
-        d.startsWith('@agentlab/'),
-      );
-      out.push({ name: pkg.name, dir: `${top}/${entry}`, deps });
-    }
-  }
-  return out;
-}
+const members = (root = ROOT): Member[] => workspaceMembers(root);
 
 // The members a change in `changed` reaches: those members and every member that depends on one, transitively.
 export function reached(all: Member[], changed: Set<string>): Set<string> {
@@ -84,7 +64,8 @@ const GLOBAL = [
 export function select(files: string[], all: Member[]): Selection {
   if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
   const dirs = new Set(all.map((m) => m.dir));
-  const memberOf = (f: string) => f.split('/').slice(0, 2).join('/');
+  // the member folder holding `f` (packages/kernel/changes holds packages/kernel/changes/src/table.ts), else ''
+  const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
   const webApp = (f: string) => f.startsWith('hub/web/') && !f.startsWith('hub/web/e2e/');
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
   const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webApp(f) && !f.startsWith('hub/web/e2e/'));

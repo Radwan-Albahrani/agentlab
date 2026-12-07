@@ -701,6 +701,7 @@ function heldJobs(jobs: Jobs): { jobs: Jobs; send: () => Promise<void> } {
       linearSchedule: (board, on) => later(() => jobs.linearSchedule(board, on)),
       linearImport: (board, person) => jobs.linearImport(board, person),
       linearRepair: (board) => jobs.linearRepair(board),
+      runStuck: (runId, atMs) => later(() => jobs.runStuck(runId, atMs)),
       ofIssue: (issue) => jobs.ofIssue(issue),
       list: (state) => jobs.list(state),
       find: (id) => jobs.find(id),

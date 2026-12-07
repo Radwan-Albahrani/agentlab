@@ -26,6 +26,7 @@ import {
 import { buildServer } from '../src/server.ts';
 import type { AppLink } from '../src/store/companions.ts';
 import { buildId } from '../src/hub.ts';
+import { screensOf } from '../src/upstream/changes.ts';
 import { GB, OMAR } from './fixtures.ts';
 import { get, post, proved, testHub, viewAs, type TestHub } from './harness.ts';
 
@@ -108,6 +109,34 @@ describe('home', () => {
     expect(r.headers['content-type']).toBe('text/event-stream');
     const first = `data: ${JSON.stringify({ changed: [], build: t.hub.build })}\n\n`;
     expect(r.body).toStartWith(`retry: 3000\n\n${first}: quiet\n\n`);
+  });
+
+  test("Docket's changes reach each tab as they come, a person's inbox only theirs", async () => {
+    const app = buildServer(t.hub, { eventsEvery: 10_000, eventsFor: 300 });
+    const tab = (who: Record<string, string>) =>
+      app.inject({ method: 'GET', url: '/api/events', headers: { host: 'hub.example.com', ...who } });
+    const streams = Promise.all([tab(SARA), tab(ADMIN)]);
+    await Bun.sleep(100);
+    t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i1' });
+    t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i2' });
+    t.hub.changes.tell({ upstream: 'docket', topic: 'inbox', id: 'Sara@example.com' });
+    await Bun.sleep(50);
+    t.hub.changes.tell({ upstream: 'docket', topic: '', id: '' }); // a reset: anything of Docket
+    const [sara, admin] = (await streams).map((r) =>
+      r.body
+        .split('\n\n')
+        .filter((l) => l.startsWith('data: '))
+        .map((l) => (JSON.parse(l.slice(6)) as { changed: string[] }).changed)
+        .filter((c) => c.length),
+    );
+    expect(sara).toEqual([['docket:issue', 'docket:inbox'], ['docket']]);
+    expect(admin).toEqual([['docket:issue'], ['docket']]);
+  });
+
+  test('what a feed tells names screens, and an inbox is its person’s alone', () => {
+    expect(screensOf({ upstream: 'docket', topic: 'run', id: 'r1' }, 'sara@example.com')).toEqual(['docket:run']);
+    expect(screensOf({ upstream: 'docket', topic: 'inbox', id: 'omar@example.com' }, 'sara@example.com')).toEqual([]);
+    expect(screensOf({ upstream: 'docket', topic: '', id: '' }, 'sara@example.com')).toEqual(['docket']);
   });
 
   test("the build comes from the app's index and goes out on every reply", async () => {

@@ -1,8 +1,11 @@
-// The Docket service: its database, its queue and worker, its links to the agents, and its HTTP app for the hub.
+// The Docket service: its database and changes feed, its queue and worker, its links to the agents, and its HTTP app
+// for the hub.
+import { ChangesFeed } from '@agentlab/changes';
 import { ClusterFile } from '@agentlab/cluster';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
-import { logger } from '@agentlab/log';
-import { keyBytes } from '@agentlab/scope';
+import { initWideEvents, logger } from '@agentlab/log';
+import { fromHost, keyBytes } from '@agentlab/scope';
+import { Effect, Fiber, ManagedRuntime } from 'effect';
 import { readFileSync } from 'node:fs';
 import { buildApp, workers } from './app.ts';
 import type { Ctx } from './ctx.ts';
@@ -14,6 +17,7 @@ import { Links } from './link/dialer.ts';
 import { sdkLinear } from './linear/api.ts';
 import { linearBoards, unrepaired } from './linear/sync.ts';
 import { Mcp } from './mcp/server.ts';
+import { followRuns, scheduleQueued } from './stuck.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
 
@@ -32,7 +36,11 @@ async function main(): Promise<void> {
   const cluster = new ClusterFile(env.cluster, (why) => {
     log.error(why);
   });
+  initWideEvents('docket');
   const db = openDb(env.db);
+  // the changes feed lives as long as the service: closed by `stop`
+  const runtime = ManagedRuntime.make(ChangesFeed.layer(db.$client));
+  const feed = await runtime.runPromise(Effect.service(ChangesFeed));
   const conn = connection();
   const queue = docketQueue(conn);
   const ctx: Ctx = { db, now: Date.now, cluster: () => cluster.get(), jobs: bullJobs(queue), log };
@@ -55,8 +63,14 @@ async function main(): Promise<void> {
   const watch = setInterval(() => {
     links.sync(ctx.cluster());
   }, CLUSTER_CHECK_MS);
+  const runsFollowed = runtime.runFork(followRuns(ctx));
+  await Effect.runPromise(scheduleQueued(ctx));
   const files = new FileStore(env.files);
-  const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false), linear, files }, links);
+  const hubHost = new URL(env.hub).hostname;
+  const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false), linear, files }, links, {
+    api: feed,
+    allowed: (req) => fromHost(req.socket.remoteAddress, hubHost),
+  });
   await app.listen({ host: '0.0.0.0', port: env.port });
   log.info(`listening on ${env.port}`);
   // bound to its own address on the hub's network alone: no agent's network or companion reaches it
@@ -71,6 +85,8 @@ async function main(): Promise<void> {
     log.error('DOCKET_PUBLISHED_OWNER is set without DOCKET_PUBLISHED_ADDRESS: not listening for it');
   const stop = async (): Promise<void> => {
     clearInterval(watch);
+    await Effect.runPromise(Fiber.interrupt(runsFollowed));
+    await runtime.dispose();
     links.stop();
     await published?.close();
     await app.close();

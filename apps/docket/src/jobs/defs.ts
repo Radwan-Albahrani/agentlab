@@ -130,4 +130,25 @@ export const linearResync = defineJob({
   options: { attempts: 1, removeOnComplete: { count: 20 } },
 });
 
-export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush, linearImport, linearRepair, linearResync];
+// A queued run turns stuck with time alone, so no row changes then: at that time, this job tells the changes feed when
+// it did (Home counts it, its card says so).
+export const RunStuckData = z.object({ runId: z.string() });
+export const runStuck = defineJob({
+  queue: QUEUE,
+  name: 'run-stuck',
+  schema: RunStuckData,
+  title: () => 'Show a queued run that has not started',
+  options: { attempts: 1, removeOnComplete: { count: 20 } },
+});
+
+export const DEFS = [
+  dispatch,
+  mergeOk,
+  notify,
+  linearSync,
+  linearPush,
+  linearImport,
+  linearRepair,
+  linearResync,
+  runStuck,
+];

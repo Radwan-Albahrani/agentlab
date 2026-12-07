@@ -327,7 +327,9 @@ function fingerprint(value: unknown, replacer?: (k: string, x: unknown) => unkno
 
 // A fingerprint of each live screen the viewer may have open (/api/events tells the page which changed, so it
 // refetches only those): the menu, the live board, Home (with the activity, the agents' states and cards), and each of
-// their companions' pages (its tasks, decisions and events; not its heartbeat's clock).
+// their companions' pages (its tasks, decisions and events; not its heartbeat's clock). Docket's pages are told by
+// its changes feed instead (upstream/changes.ts); its counts on the menu and Home are kept until that feed says they
+// changed.
 export async function changes(v: View): Promise<Record<string, string>> {
   const snapshot = await v.hub.host.snapshot();
   const home = await overview(v);
@@ -336,7 +338,6 @@ export async function changes(v: View): Promise<Record<string, string>> {
     nav: fingerprint(await nav(v)),
     now: fingerprint(now(v)['agents']),
     overview: fingerprint({ ...home, stacks: seen }, calm),
-    docket: (await docketNeeds(v))?.version ?? '', // any change: the open board, its boards and the inbox
   };
   for (const c of shownCompanions(v)) {
     const own = mineCompanion(v.ctx, c.name);

@@ -117,6 +117,7 @@
     "apps/docket": {
       "name": "@agentlab/docket-service",
       "dependencies": {
+        "@agentlab/changes": "workspace:*",
         "@agentlab/cluster": "workspace:*",
         "@agentlab/contracts": "workspace:*",
         "@agentlab/docket": "workspace:*",
@@ -128,6 +129,8 @@
         "@modelcontextprotocol/sdk": "1.32.2",
         "bullmq": "6.7.10",
         "drizzle-orm": "1.0.0-rc.6",
+        "effect": "4.1.7",
+        "evlog": "2.38.0",
         "fastify": "5.12.8",
         "xstate": "5.33.4",
         "zod": "4.6.7",
@@ -170,6 +173,7 @@
     "apps/hub": {
       "name": "@agentlab/hub",
       "dependencies": {
+        "@agentlab/changes": "workspace:*",
         "@agentlab/cluster": "workspace:*",
         "@agentlab/companion-store": "workspace:*",
         "@agentlab/contracts": "workspace:*",
@@ -182,6 +186,7 @@
         "bullmq": "6.7.10",
         "drizzle-orm": "1.0.0-rc.6",
         "effect": "4.1.7",
+        "evlog": "2.38.0",
         "fastify": "5.12.8",
         "fastify-type-provider-zod": "7.0.0",
         "zod": "4.6.7",
@@ -239,8 +244,21 @@
         "zod": "4.6.7",
       },
     },
+    "packages/kernel/changes": {
+      "name": "@agentlab/changes",
+      "dependencies": {
+        "@agentlab/contracts": "workspace:*",
+        "effect": "4.1.7",
+        "evlog": "2.38.0",
+        "fastify": "5.12.8",
+        "zod": "4.6.7",
+      },
+    },
     "packages/log": {
       "name": "@agentlab/log",
+      "dependencies": {
+        "evlog": "2.38.0",
+      },
     },
     "packages/queue": {
       "name": "@agentlab/queue",
@@ -305,6 +323,8 @@
     "@agentlab/agent-tools": ["@agentlab/agent-tools@workspace:apps/agent-tools"],
 
     "@agentlab/agentctl": ["@agentlab/agentctl@workspace:apps/agentctl"],
+
+    "@agentlab/changes": ["@agentlab/changes@workspace:packages/kernel/changes"],
 
     "@agentlab/channels": ["@agentlab/channels@workspace:apps/channels"],
 

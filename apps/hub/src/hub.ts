@@ -20,6 +20,7 @@ import { Secrets, type MapEntry } from './store/secrets.ts';
 import { Stacks } from './store/stacks.ts';
 import { Agents } from './upstream/agents.ts';
 import { CompanionApi } from './upstream/asks.ts';
+import { Changes } from './upstream/changes.ts';
 import { ChannelsApi } from './upstream/channels.ts';
 import { Docket } from './upstream/docket.ts';
 import { Host } from './upstream/host.ts';
@@ -33,6 +34,7 @@ export interface Hub {
   readonly fetch: typeof fetch | undefined; // tests: the fakes (an agent's T3 here; the rest have their own clients)
   readonly docket: Docket;
   readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
+  readonly changes: Changes; // what changed upstream, for every open tab
   readonly secrets: Secrets;
   readonly companions: Companions;
   readonly stacks: Stacks;
@@ -92,6 +94,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     fetch: parts.fetch,
     docket: new Docket(env.docketUrl, parts.fetch),
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
+    changes: new Changes(),
     secrets,
     companions: new Companions(env.companions, cluster, env.agents, secrets),
     stacks: new Stacks(env.rendered),

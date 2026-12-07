@@ -10,8 +10,9 @@
 // dependency files are kept in the release's BASE folder, so the next deps run accepts everything it differs from them.
 // Node modules only: it runs before the release has its packages.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { workspaceMembers } from './workspace.ts';
 
 // The commit's own dependency files in a release built with an overlay (apps/host deps' accept() reads them).
 export const BASE = '.deps-base';
@@ -90,12 +91,7 @@ export const reader =
 
 // The workspace's manifests in a tree, relative to it.
 function manifests(root: string): string[] {
-  const out = ['package.json'];
-  for (const top of ['packages', 'apps']) {
-    const names = existsSync(join(root, top)) ? readdirSync(join(root, top)).sort() : [];
-    for (const n of names) if (existsSync(join(root, top, n, 'package.json'))) out.push(`${top}/${n}/package.json`);
-  }
-  return out;
+  return ['package.json', ...workspaceMembers(root).map((m) => `${m.dir}/package.json`)];
 }
 
 // An image reference's or a build pin's version: traefik:v3.8.0 -> v3.8.0, 0.4.2@sha256:... -> 0.4.2.

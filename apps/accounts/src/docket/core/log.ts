@@ -2,14 +2,8 @@
 // fields below added with `set` as the unit learns them. Ids, keys, states and counts only: never a message's text, a
 // prompt or a chat's contents.
 import { Effect, Option } from 'effect';
-import { initLogger } from 'evlog';
 import { EvlogLogger, set as setField } from 'evlog/effect';
 import type { DocketError } from './errors.ts';
-
-// Once, at the service's start: pretty in a terminal (dev), one JSON line per event otherwise (the agent's logs).
-export function initLog(service: string): void {
-  initLogger({ env: { service }, pretty: process.stderr.isTTY });
-}
 
 export interface DocketFields {
   run: { id: string; attempt?: number };

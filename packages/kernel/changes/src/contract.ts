@@ -2,10 +2,10 @@
 // `changes` table written in the same transaction as the change, and serves it here. A reader asks for what changed
 // after the last seq it saw, or keeps the stream open, then refetches only the topics it shows. Nothing but the topic
 // and the id crosses: the reader reads the thing itself from its owner. The hub keeps one subscription per upstream and
-// tells its tabs which topics changed (HubEvent in hub.ts).
+// tells its tabs which topics changed (HubEvent in @agentlab/contracts/hub).
+import { call } from '@agentlab/contracts';
+import { Ms } from '@agentlab/contracts/ids';
 import { z } from 'zod';
-import { Ms } from './ids.ts';
-import { call } from './rpc.ts';
 
 // A service's change counter: it only grows, so the largest seq a reader has seen says how stale its view is.
 export const Seq = z.number().int().nonnegative();
@@ -27,9 +27,11 @@ export type Changes = z.infer<typeof Changes>;
 
 export const CHANGES_PATH = '/api/changes';
 // The stream: one server-sent event per ChangeEvent, named `change`, its id the seq (so a reconnect resumes with
-// Last-Event-ID).
+// Last-Event-ID, or `after`). A reader with no seq yet, or further behind than the service keeps, first gets a `reset`
+// whose id is the current seq: it refetches everything it shows and follows on from there.
 export const CHANGES_STREAM_PATH = '/api/changes/stream';
 export const CHANGE_EVENT = 'change';
+export const RESET_EVENT = 'reset';
 
 // An answer's ETag is its service's current seq: a reader asking with If-None-Match gets a 304 while nothing changed.
 export function etag(seq: Seq): string {

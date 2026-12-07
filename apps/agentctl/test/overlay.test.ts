@@ -30,7 +30,7 @@ function tree(root: string, pins: unknown, zod: string, lock: string): void {
   write(root, 'versions.json', `${JSON.stringify(pins, null, 2)}\n`);
   write(root, '.bun-version', '1.4.5\n');
   write(root, 'bun.lock', lock);
-  write(root, 'package.json', '{"name": "agentlab", "private": true}\n');
+  write(root, 'package.json', '{"name": "agentlab", "private": true, "workspaces": ["packages/*", "apps/*"]}\n');
   write(root, 'apps/host/package.json', `{"dependencies": {"zod": "${zod}"}}\n`);
 }
 

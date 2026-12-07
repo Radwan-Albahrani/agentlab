@@ -16,6 +16,7 @@ export interface Jobs {
   linearSchedule(board: string, on: boolean): Promise<void>;
   linearImport(board: string, person: string): Promise<string>; // the job's id
   linearRepair(board: string): Promise<string>; // the job's id ('' : one is already waiting)
+  runStuck(runId: string, atMs: number): Promise<void>; // a look at `atMs` whether the queued run turned stuck
   ofIssue(issue: string): Promise<JobView[]>;
   list(state?: JobState): Promise<JobInfo[]>;
   find(id: string): Promise<JobInfo | undefined>;

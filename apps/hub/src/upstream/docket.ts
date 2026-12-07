@@ -3,14 +3,13 @@
 // service finds the viewer itself, so a hub bug can't widen anyone's view.
 import { client, type Client, type Output } from '@agentlab/contracts';
 import { docket } from '@agentlab/contracts/docket';
+import type { Kept } from './changes.ts';
 
 export const IDENTITY = ['x-agentlab-user', 'x-agentlab-admin', 'x-agentlab-agent', 'x-agentlab-proof'] as const;
 export const FORWARD_TIMEOUT_MS = 60_000;
 
 // What waits on the viewer in Docket and their newest notices, one per thing, as Docket made them
 export type DocketNeeds = Output<typeof docket.needs>;
-
-export const NEEDS_FRESH = 1_000; // ms: one look serves a pass's menu, Home and live check
 
 // A file's headers Docket sets that reach the browser as they are (how it is shown, how long it is kept).
 export const FILE_HEADERS = ['content-disposition', 'content-security-policy', 'cross-origin-resource-policy'] as const;
@@ -24,10 +23,12 @@ export interface Forwarded {
   headers: Record<string, string>; // FILE_HEADERS Docket set
 }
 
-export class Docket {
+export class Docket implements Kept {
   readonly base: string;
   private readonly fetcher: typeof fetch;
-  private readonly looked = new Map<string, [number, Promise<DocketNeeds | null>]>(); // viewer -> (when asked, answer)
+  // each viewer's needs, kept while Docket's changes feed is open and has said nothing changed since
+  private readonly kept = new Map<string, Promise<DocketNeeds | null>>();
+  private live = false;
 
   constructor(base: string, fetcher: typeof fetch = fetch) {
     this.base = base;
@@ -38,16 +39,24 @@ export class Docket {
     return client(docket, { base: this.base, headers: identity, timeoutMs: 10_000, fetch: this.fetcher });
   }
 
+  changed(live: boolean): void {
+    this.live = live;
+    this.kept.clear();
+  }
+
   // Home's Docket rows for the viewer the identity headers prove; null when Docket doesn't answer (Home goes on).
   needs(identity: Record<string, string>): Promise<DocketNeeds | null> {
     const who = JSON.stringify(identity);
-    const kept = this.looked.get(who);
-    if (kept && performance.now() - kept[0] < NEEDS_FRESH) return kept[1];
+    const kept = this.kept.get(who);
+    if (kept) return kept;
     const asked = this.api(identity)
       .needs({})
       .catch(() => null);
-    this.looked.set(who, [performance.now(), asked]);
-    for (const [k, [at]] of this.looked) if (performance.now() - at >= NEEDS_FRESH) this.looked.delete(k);
+    if (!this.live) return asked;
+    this.kept.set(who, asked);
+    void asked.then((n) => {
+      if (n === null && this.kept.get(who) === asked) this.kept.delete(who); // not an answer to keep
+    });
     return asked;
   }
 

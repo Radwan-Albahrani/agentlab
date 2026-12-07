@@ -1,5 +1,6 @@
 // People's routes (contracts' `docket`), reached only through the hub: each request's viewer comes from the gate's
 // proof, checked here, never from a parameter; every call is scoped to the boards they are on.
+import { record } from '@agentlab/changes';
 import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/contracts/docket';
 import { jobs } from '@agentlab/contracts/jobs';
 import { refuse, serve } from '@agentlab/contracts/fastify';
@@ -519,6 +520,11 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     const issue = job.issue ? findIssue(ctx, job.issue) : undefined;
     return issue !== undefined && canRead(ctx, who, issue);
   };
+  // A failed job is on its issue and counted for its agent's owner, and no row says it went: the feed is told.
+  const jobChanged = (job: JobInfo): void => {
+    if (job.issue) record(ctx.db.$client, 'issue', job.issue);
+    if (job.agent) record(ctx.db.$client, 'jobs', job.agent);
+  };
   // Who sends a failed job again: a call to an agent only its owner (it may carry their decision, such as a merge's
   // yes), a notice only whom it is for, a Linear change whoever may change the issue.
   const retryFor = async (who: PersonWho, job: JobInfo): Promise<void> => {
@@ -537,6 +543,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     const call = job.view.name === 'dispatch' ? DispatchData.safeParse(job.data) : undefined;
     if (call?.success) retrying(ctx, call.data);
     if (!(await ctx.jobs.retry(job.view.id))) throw new DocketError('Only a failed job can be retried.', 409);
+    jobChanged(job);
   };
   serve(app, jobs.list, async (i, req) =>
     guarded(async () => {
@@ -563,6 +570,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
         throw new DocketError('Only whom it is for dismisses it.', 403);
       }
       if (!(await ctx.jobs.dismiss(i.id))) throw new DocketError('Only a failed job can be dismissed.', 409);
+      jobChanged(job);
       return { ok: true as const };
     }),
   );

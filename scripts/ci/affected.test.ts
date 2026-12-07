@@ -37,6 +37,12 @@ test('a member change runs the tests it reaches, without the web app or the imag
   expect(select(['apps/gate/src/main.ts'], ws).e2e).toBe(false);
 });
 
+test('a member in a nested folder (the kernel) is a member like the rest', () => {
+  const kernel = [...ws, { name: '@agentlab/changes', dir: 'packages/kernel/changes', deps: ['@agentlab/contracts'] }];
+  const hub = kernel.map((m) => (m.dir === 'apps/hub' ? { ...m, deps: [...m.deps, '@agentlab/changes'] } : m));
+  expect(select(['packages/kernel/changes/src/table.ts'], hub).tests).toBe('apps/hub packages/kernel/changes');
+});
+
 test('the lint checks the members a change reaches and scripts/, never for the web app, a test fixture or docs', () => {
   expect(select(['packages/files/src/index.ts'], ws).lint).toBe('apps/host apps/hub packages/files scripts');
   expect(select(['scripts/boundaries.ts'], ws).lint).toBe('scripts');
@@ -108,7 +114,11 @@ const VERSIONS = {
   images: { bark: 'finab/bark-server:v2.3.9', valkey: 'valkey/valkey:9.2.0-alpine' },
   builds: { node: 'node:26.13.1-bookworm' },
 };
-const ROOT_MANIFEST = { name: 'agentlab', devDependencies: { '@types/bun': '1.4.5', 'oxlint-tsgolint': '7.0.2008' } };
+const ROOT_MANIFEST = {
+  name: 'agentlab',
+  workspaces: ['packages/*', 'packages/kernel/*', 'apps/*'],
+  devDependencies: { '@types/bun': '1.4.5', 'oxlint-tsgolint': '7.0.2008' },
+};
 const BEFORE: Record<string, string> = {
   'versions.json': JSON.stringify(VERSIONS),
   'package.json': JSON.stringify(ROOT_MANIFEST),

@@ -4,9 +4,10 @@ import { UPLOAD_MAX } from '@agentlab/contracts/docket';
 import { notify as docketNotify } from '@agentlab/contracts/docket-notify';
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import type { HubEvent } from '@agentlab/contracts/hub';
-import { identify, keyBytes, type Viewer } from '@agentlab/scope';
+import { fromHost, identify, keyBytes, type Viewer } from '@agentlab/scope';
+import { Effect, Fiber, PubSub } from 'effect';
+import { set, withLogger } from 'evlog/effect';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { lookup } from 'node:dns/promises';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -20,10 +21,12 @@ import type { View } from './screens/common.ts';
 import { changes } from './screens/home.ts';
 import { Refusal } from './store/files.ts';
 import { OPEN_T3, openT3, type Opened } from './t3open.ts';
+import { screensOf, type Told } from './upstream/changes.ts';
 import { identityOf } from './upstream/docket.ts';
 import { notifyDocket } from './notify/docket.ts';
 
-export const EVENTS_EVERY = 2500; // ms between looks for changes on /api/events
+export const EVENTS_EVERY = 2500; // ms between looks for changes on /api/events (screens no changes feed tells)
+const EVENTS_GATHER_MS = 50; // the changes a feed tells within this go to a tab as one notice
 export const EVENTS_FOR = 300_000; // ms a stream lasts before the browser reconnects (and the gate checks again)
 
 const TYPES: Record<string, string> = {
@@ -306,12 +309,12 @@ function sameOrigin(req: FastifyRequest): boolean {
   }
 }
 
-// Server-sent change notices: every EVENTS_EVERY, the names of the viewer's screens that changed, so the page refetches
-// only those; a comment line keeps quiet connections open. The first notice names the app's build. It ends after
-// EVENTS_FOR and the browser reconnects, so the sign-in is checked again.
-async function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions): Promise<FastifyReply> {
+// Server-sent change notices: the names of the viewer's screens that changed, so the page refetches only those. What a
+// service's changes feed says (Docket's) is told as it comes; the screens without one yet are looked at every
+// EVENTS_EVERY, and a comment line keeps quiet connections open. The first notice names the app's build. It ends after
+// EVENTS_FOR and the browser reconnects, so the sign-in is checked again. One wide event per stream.
+function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions): FastifyReply {
   const every = opts.eventsEvery ?? EVENTS_EVERY;
-  const end = performance.now() + (opts.eventsFor ?? EVENTS_FOR);
   const raw = reply.raw;
   reply.hijack();
   raw.writeHead(200, {
@@ -320,28 +323,61 @@ async function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions)
     'X-Accel-Buffering': 'no', // a proxy passes each notice on at once
     'X-Hub-Build': h.build,
   });
-  const tab = { closed: false };
-  raw.on('close', () => {
-    tab.closed = true;
-  });
   const data = (event: HubEvent) => `data: ${JSON.stringify(event)}\n\n`;
   raw.write(`retry: 3000\n\n${data({ changed: [], build: h.build })}`);
+  let told = 0;
+  let looked = 0;
+  // a burst of changes (a bulk edit writes a row per issue) goes out as one notice
+  const fromFeeds = (sub: PubSub.Subscription<Told>) =>
+    Effect.gen(function* tell() {
+      const batch = [yield* PubSub.take(sub)];
+      yield* Effect.sleep(EVENTS_GATHER_MS);
+      batch.push(...(yield* PubSub.takeUpTo(sub, Number.MAX_SAFE_INTEGER)));
+      const changed = [...new Set(batch.flatMap((t) => screensOf(t, v.ctx.viewer.email)))];
+      if (!changed.length) return;
+      told++;
+      raw.write(data({ changed }));
+    });
   let seen: Record<string, string> | undefined;
-  while (!tab.closed && performance.now() < end) {
-    try {
+  const look = Effect.tryPromise({
+    try: async () => {
       // the cluster and display settings as they are now: someone's access can change while their tab is open
       const ctx = { ...v.ctx, cluster: h.cluster(), display: loadDisplay(h.displayFile) };
       const fresh = await changes({ ...v, ctx });
       const changed = seen ? Object.keys(fresh).filter((k) => seen?.[k] !== fresh[k]) : [];
       seen = fresh;
+      if (changed.length) looked++;
       raw.write(changed.length ? data({ changed }) : ': quiet\n\n');
-    } catch (error) {
-      h.log.warn('a look for changes failed:', error);
-      raw.write(': quiet\n\n');
-    }
-    await Bun.sleep(every);
-  }
-  raw.end();
+    },
+    catch: (error) => error,
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() => {
+        h.log.warn('a look for changes failed:', error);
+        raw.write(': quiet\n\n');
+      }),
+    ),
+  );
+  const stream = Effect.scoped(
+    Effect.gen(function* follow() {
+      const sub = yield* h.changes.subscribe;
+      yield* Effect.forkScoped(Effect.forever(fromFeeds(sub)));
+      return yield* Effect.forever(Effect.andThen(look, Effect.sleep(every)));
+    }),
+  ).pipe(
+    Effect.raceFirst(Effect.sleep(opts.eventsFor ?? EVENTS_FOR)),
+    Effect.ensuring(Effect.suspend(() => set({ events: { told, looked } }))),
+    withLogger('hub.events'),
+  );
+  const fiber = Effect.runFork(
+    Effect.ensuring(
+      stream,
+      Effect.sync(() => raw.end()),
+    ),
+  );
+  raw.on('close', () => {
+    Effect.runFork(Fiber.interrupt(fiber));
+  });
   return reply;
 }
 
@@ -365,15 +401,4 @@ export function buildInternal(h: Hub, docketHost?: string): FastifyInstance {
     return { ok: true as const };
   });
   return app;
-}
-
-// Whether a request's address is one of the host's; looked up each time, as Docket's address changes when it's recreated.
-export async function fromHost(remote: string | undefined, host: string): Promise<boolean> {
-  if (!remote) return false;
-  const address = remote.replace(/^::ffff:/, '');
-  try {
-    return (await lookup(host, { all: true })).some((a) => a.address === address);
-  } catch {
-    return false;
-  }
 }

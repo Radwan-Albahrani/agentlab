@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/docket';
 import { toDocket } from '@agentlab/contracts/docket-link';
+import { Effect } from 'effect';
 import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
 import { comment } from '../src/comments.ts';
 import { historyOf } from '../src/history.ts';
@@ -27,6 +28,7 @@ import { handlersFor } from '../src/link/handlers.ts';
 import { Mcp } from '../src/mcp/server.ts';
 import { setHandle } from '../src/people.ts';
 import { card } from '../src/shown.ts';
+import { scheduleStuck, stuckRan } from '../src/stuck.ts';
 import { retrying, unreached } from '../src/unreached.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
 
@@ -238,14 +240,23 @@ describe('a queued run says why it waits', () => {
   test('nothing named for a while is stuck, in Needs you; Start calls the agent again and the clock starts over', async () => {
     const { w, board, issue, shown } = await queued();
     await say(w, issue.id, 'queued', { detail: 'attempt 1' });
+    const id = runId(w, issue.id);
+    // the run's change has a run-stuck job for when it turns stuck, which no row would say
+    await Effect.runPromise(scheduleStuck(w.ctx, id));
+    expect(w.jobs.stuckChecks).toEqual([{ runId: id, atMs: w.clock.now + QUEUED_STUCK_MS }]);
+    const newest = () => w.ctx.db.$client.query('select topic, id from changes order by seq desc limit 1').get();
     w.tick(QUEUED_STUCK_MS - 1000);
     expect(shown().waitsOn).toBe('');
     expect((await needs(w.ctx, OMAR)).stuck).toEqual([]);
-    const before = (await needs(w.ctx, OMAR)).version;
+    const seq = () => (w.ctx.db.$client.query('select max(seq) as n from changes').get() as { n: number }).n;
+    const before = seq();
+    stuckRan(w.ctx, id); // too early: nothing changed
+    expect(seq()).toBe(before);
     w.tick(1000);
     expect(shown().waitsOn).toBe('stuck');
-    const now = await needs(w.ctx, OMAR);
-    expect([now.stuck.map((s) => [s.issue, s.agent]), now.version === before]).toEqual([[['ENG-1', 'omar']], false]); // the hub's pages refetch on its version
+    expect((await needs(w.ctx, OMAR)).stuck.map((s) => [s.issue, s.agent])).toEqual([['ENG-1', 'omar']]);
+    stuckRan(w.ctx, id);
+    expect(newest()).toEqual({ topic: 'run', id }); // the hub's pages refetch on it
     expect((await needs(w.ctx, SARA)).stuck).toEqual([]); // not her agent's
     await refused(start(w.ctx, person(SARA), get(w.ctx, issue.id), board), 'Only omar@');
     expect(await start(w.ctx, person(OMAR), get(w.ctx, issue.id), board)).toBe(

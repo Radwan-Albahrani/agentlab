@@ -1,5 +1,6 @@
 // The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket and channels MCP relay on loopback and runs the
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
+import { initWideEvents } from '@agentlab/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { agentOf, docketSweep, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
@@ -9,7 +10,6 @@ import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import { realCtx, type Ctx } from './ctx.ts';
 import { openRuns } from './db/index.ts';
-import { initLog } from './docket/core/log.ts';
 import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
 import { migrate } from './migrate.ts';
 import * as pool from './pool.ts';
@@ -27,7 +27,7 @@ async function setupTools(ctx: Ctx): Promise<void> {
 }
 
 async function accounts(ctx: Ctx): Promise<void> {
-  initLog('accounts');
+  initWideEvents('accounts');
   const { db } = openRuns(ctx.paths.runsDb);
   const queue = connection();
   const agent = agentOf(ctx, db, queue);

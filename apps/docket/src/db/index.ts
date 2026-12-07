@@ -1,10 +1,13 @@
-// Opening docket.db: Drizzle on bun:sqlite, its migrations applied at start (a copy taken first when any is pending).
+// Opening docket.db: Drizzle on bun:sqlite, its migrations applied at start (a copy taken first when any is pending),
+// and its changes feed's triggers made.
+import { unwatch, watch } from '@agentlab/changes';
 import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { WATCHES } from './feed.ts';
 
 export type Db = SQLiteBunDatabase & { $client: Database };
 
@@ -36,6 +39,8 @@ export function openDb(path: string, now = Date.now(), migrations = MIGRATIONS):
     chmodSync(copy, 0o600);
   }
   const db = drizzle({ client: sqlite });
+  unwatch(sqlite); // a migration may rebuild or alter a watched table: the feed's triggers are made again after
   migrate(db, { migrationsFolder: migrations });
+  if (migrations === MIGRATIONS) watch(sqlite, WATCHES); // an older schema (a test's) has tables it doesn't know
   return db;
 }
