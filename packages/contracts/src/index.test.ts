@@ -43,7 +43,7 @@ describe('a contract served and called', () => {
 
   test('bad input never leaves the client; a server that breaks its contract answers 500', async () => {
     const t3 = client(bridge, { base });
-    const tooLong = await t3.triage({ message: 'x'.repeat(20_001) }).catch((e: unknown) => e);
+    const tooLong = await t3.triage({ message: 'x'.repeat(80_001) }).catch((e: unknown) => e);
     expect(tooLong).toBeInstanceOf(Error);
     expect(tooLong).not.toBeInstanceOf(CallError);
     const err = await t3.triage({ message: 'x' }).catch((e: unknown) => e);
