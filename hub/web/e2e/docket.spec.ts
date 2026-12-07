@@ -668,7 +668,7 @@ test('a failed run’s issue has Resume beside Start; Resume starts its new run 
   const main = page.getByRole('main');
   await expect(main.getByRole('button', { name: 'Start now' })).toBeVisible();
   await main.getByRole('button', { name: 'Resume' }).click();
-  await expect(toast(page, 'Resumed: it goes back to its chat and its plan.')).toBeVisible();
+  await expect(toast(page, 'Resumed: back to work, in the chat that holds its plan.')).toBeVisible();
   await expect(main.getByRole('button', { name: 'Resume' })).toHaveCount(0);
   await page.goto('/');
   await expect(page.getByRole('main').getByText(RESUME_ROW)).toHaveCount(0);
