@@ -73,7 +73,7 @@ export function useStopTask(d: Companion) {
         confirm: {
           title: kind === 'review' ? 'Stop this review?' : 'Stop this task?',
           text: `${d.display} won't pick it up again until you start it.`,
-          confirm: stopLabel(kind),
+          confirm: 'Stop',
           danger: true,
           keep: 'Keep it going',
         },

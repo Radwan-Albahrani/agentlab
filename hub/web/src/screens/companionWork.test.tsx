@@ -67,7 +67,7 @@ describe('Working now: Stop', () => {
     await expect(screen.findByText('Stop this review?')).resolves.toBeTruthy();
     expect(screen.getByText("Leafy won't pick it up again until you start it.")).toBeTruthy();
     expect(posted).toEqual([]); // nothing until it is confirmed
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop review' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
     await vi.waitFor(() => {
       expect(posted).toEqual([{ url: '/api/companions/leafy/stop', body: { task: 'C1:1.1' } }]);
     });
