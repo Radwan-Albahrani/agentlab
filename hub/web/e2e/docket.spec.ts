@@ -177,10 +177,10 @@ test('comment and @mention: the teammate gets it on Docket @one-theme', async ({
   await page.getByRole('main').getByRole('button', { name: 'Comment', exact: true }).click();
   const mine = page.getByRole('main').getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'try it on an iPad' });
   await expect(mine).toBeVisible();
-  // sara: Needs you says Docket has something new for her
+  // sara: Needs you has the mention as its own row, with what was written
   const sara = await asSara(browser);
   await sara.page.goto('/');
-  await expect(sara.page.getByText(/new on Docket for you/)).toBeVisible();
+  await expect(sara.page.getByText(/mentioned you: Can you try it on an iPad, @sara \? Safari first\./)).toBeVisible();
   await sara.context.close();
   expect(errors).toEqual([]);
 });
@@ -262,7 +262,7 @@ test('a queued run says what holds it; one nothing holds is stuck, in Needs you,
   await page.reload();
   await expect(main.getByText(/^Hasn’t started · queued \d+ min ago$/)).toBeVisible();
   await page.goto('/');
-  await expect(page.getByRole('main').getByText('1 Docket run hasn’t started')).toBeVisible();
+  await expect(page.getByRole('main').getByText('admin’s run hasn’t started: open it and try again')).toBeVisible();
   await open(page, undefined, '/docket/ENG-2');
   await main.getByRole('button', { name: 'Try again' }).click();
   await expect(toast(page, 'Tried again: its agent looks at it now.')).toBeVisible();
@@ -642,8 +642,8 @@ async function failedWithPlan(page: Page, resumable: 'approved' | 'review' = 'ap
   expect(said.ok()).toBe(true);
 }
 
-const RESUME_ROW = 'ENG-5 failed after its plan was approved';
-const REVIEW_ROW = 'ENG-5 failed with its PR in review';
+const RESUME_ROW = 'admin’s run failed after its plan was approved';
+const REVIEW_ROW = 'admin’s run failed with its PR in review';
 
 test('a failed run its agent can resume is in Needs you, never all caught up, and Dismiss leaves it @one-theme', async ({
   page,
@@ -654,7 +654,12 @@ test('a failed run its agent can resume is in Needs you, never all caught up, an
   const row = page.getByRole('main').getByText(RESUME_ROW);
   await expect(row).toBeVisible();
   await expect(page.getByRole('main').getByText('All caught up')).toHaveCount(0);
-  await page.getByRole('main').getByRole('button', { name: 'Dismiss' }).click();
+  await page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ hasText: RESUME_ROW })
+    .getByRole('button', { name: 'Dismiss' })
+    .click();
   await expect(row).toHaveCount(0);
   await open(page, undefined, '/docket/ENG-5');
   await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toHaveCount(0);

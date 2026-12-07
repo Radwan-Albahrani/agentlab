@@ -1,4 +1,4 @@
-import type { NowAgent } from '../api/types';
+import type { NowAgent } from '@agentlab/contracts/hub';
 import { agentState, chatsLine, chatSince, chatTitle, pageOf, stateLink } from './agentState';
 import { timeOfDay } from './format';
 

@@ -1,4 +1,7 @@
-import type { ChannelApp, ChannelAttach, ChannelLife, ChannelsPage, Companion, MyChannel, Tone } from '../api/types';
+import type { ChannelState as ChannelLife } from '@agentlab/contracts/channels';
+import type { Companion } from '@agentlab/contracts/hub-companions';
+import type { Tone } from '@agentlab/contracts/hub-parts';
+import type { ChannelApp, ChannelAttach, ChannelsPage, MyChannel } from '@agentlab/contracts/hub-system';
 
 /** Where a channel stands, as a pill: its word and tone. */
 export const LIFE_PILL: Record<ChannelLife, [string, Exclude<Tone, ''>]> = {
@@ -63,8 +66,7 @@ export const attachLine = (a: Pick<ChannelAttach, 'default' | 'words'>) =>
 
 /** A bot account holds one companion, called by mention, DM or reply; your own account (WhatsApp) is shared, each
  * companion on it called by its trigger words. */
-export const accountOf = (app: Pick<ChannelApp, 'pairing' | 'account'> | undefined): 'bot' | 'self' =>
-  app?.account ?? (app?.pairing === 'device' ? 'self' : 'bot');
+export const accountOf = (app: Pick<ChannelApp, 'account'> | undefined): ChannelApp['account'] => app?.account ?? 'bot';
 
 /** A list row's line after the state: tokens still to set, else what the service says, else who listens there. */
 export function channelDetail(c: Pick<MyChannel, 'secrets' | 'state' | 'detail' | 'reason' | 'attach'>): string {

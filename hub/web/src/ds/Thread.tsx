@@ -183,6 +183,7 @@ export function ThreadRow({
   first = true,
   nested,
   card,
+  anchor,
   children,
 }: {
   gutter?: ReactNode;
@@ -196,11 +197,13 @@ export function ThreadRow({
   nested?: boolean;
   /** A comment: its own card, the time after the name. */
   card?: boolean;
+  /** Its place on the page, for a link to open at it (#comment-<id>). */
+  anchor?: string;
   children?: ReactNode;
 }) {
   if (card)
     return (
-      <article aria-label={label} {...stylex.props(styles.card, nested && styles.nestedCard)}>
+      <article id={anchor} aria-label={label} {...stylex.props(styles.card, nested && styles.nestedCard)}>
         <div {...stylex.props(styles.gutter, styles.cardFace)}>{gutter}</div>
         <div {...stylex.props(styles.cardHead)}>
           {head && <div {...stylex.props(styles.head)}>{head}</div>}

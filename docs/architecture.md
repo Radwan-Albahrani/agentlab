@@ -365,9 +365,9 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
 2. **The gate enforces it**: in pass 1, a request for T3 (`/` paths) on an agent whose onboarding isn't done gets a
    302 to `https://<hub_domain>/agents/<id>/onboarding` (the gate asks `http://agent-<id>:8790/api/onboarding` with the agent's Accounts key, caching `done`; admins
    viewing someone else are not redirected).
-3. **"Open T3"** at the end of onboarding mints a one-time T3 pairing link (`t3 pair --ttl 5m`) for this browser and
+3. **"Open T3"** at the end of onboarding mints a one-time T3 pairing link (`t3 auth pairing create --ttl 5m`) for this browser and
    redirects to it on the same domain, so the browser gets its T3 session without copying anything.
-4. **Pair the desktop or mobile app** (the person's hub, any time): mints a pairing link + QR code (`t3 pair`) whose host
+4. **Pair the desktop or mobile app** (the person's hub, any time): mints a pairing link + QR code (`t3 auth pairing create`) whose host
    is where the app can reach this agent's T3:
    - `cloudflare-access` / `tinyauth`: this agent's `pair_domain` (e.g. `sara-t3.example.com`). Those hosts skip the
      browser sign-in (apps can't do it) and go straight to that agent's T3 (pass 1 router → strip headers → agent
@@ -390,6 +390,10 @@ pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`,
    URL or a log. Only the agent's owner is paired; an admin opening someone else's agent and the host agent (whose T3
    takes no container's calls) are sent there plainly, and so is anyone when T3 doesn't answer. The hub route refuses a
    `Sec-Fetch-Site: cross-site` request.
+6. **One place for all of it.** Pairing links, the device list, revoking a device and the browser sign-in above (and
+   `agentctl host-agent pair`, run as the host agent) go through `@agentlab/t3/auth` alone, with typed errors and one
+   wide event per call; `scripts/boundaries.ts` refuses `t3 auth` calls, T3's session cookie and its auth endpoints
+   anywhere else.
 
 ## Companions the agent can change
 

@@ -3,8 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
 import { changing } from '../lib/channels';
 import { every } from './live';
-import type * as T from './types';
-import type { AccountsPage } from './types';
+import type { TaskQuery } from '@agentlab/contracts/hub-companions';
+import type { ActivityFilter } from '@agentlab/contracts/hub-parts';
+import type { JobsPage, Manage } from '@agentlab/contracts/hub-system';
+import type { JobState } from '@agentlab/contracts/jobs';
+import type { AccountsPage } from '@agentlab/contracts/hub-agents';
 
 /** Refetches the companion's page every second while `on`; `giveUp` runs after 30 s. */
 export function useCompanionPoll(name: string, on: boolean, giveUp: () => void) {
@@ -96,7 +99,7 @@ export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api
 /** What every agent is doing right now: cheap on the hub (local reads), so it's fresh within seconds. */
 export const useNowBoard = () => useQuery({ queryKey: ['now'], queryFn: api.now, refetchInterval: every(3000) });
 /** A page of the whole activity feed under one filter. */
-export const useActivity = (show: T.ActivityFilter, page: number) =>
+export const useActivity = (show: ActivityFilter, page: number) =>
   useQuery({
     queryKey: ['activity', show, page],
     queryFn: () => api.activity(show, page),
@@ -139,7 +142,7 @@ export const useCompanionCases = (name: string, show: string, limit: number) =>
     refetchInterval: every(5000),
     placeholderData: keepPreviousData,
   });
-export const useCompanionTasks = (name: string, f: T.TaskQuery) =>
+export const useCompanionTasks = (name: string, f: TaskQuery) =>
   useQuery({
     queryKey: ['companion-tasks', name, f],
     queryFn: () => api.companionTasks(name, f),
@@ -189,8 +192,8 @@ export const useStorage = () => useQuery({ queryKey: ['storage'], queryFn: api.s
 /** Quick while a cleanup job waits or runs, so its state drives the page; slow otherwise. */
 export const useCleanup = () =>
   useQuery({ queryKey: ['cleanup'], queryFn: api.cleanup, refetchInterval: (q) => (q.state.data?.running ? 2000 : 30_000) });
-const going = (s: T.JobState) => s === 'active' || s === 'cancelling'; // a cancelling one shows cancelled soon
-const running = (d: T.JobsPage | undefined) => !!d?.jobs.some((j) => going(j.state));
+const going = (s: JobState) => s === 'active' || s === 'cancelling'; // a cancelling one shows cancelled soon
+const running = (d: JobsPage | undefined) => !!d?.jobs.some((j) => going(j.state));
 export const useJobs = (enabled = true) =>
   useQuery({
     queryKey: ['jobs'],
@@ -205,7 +208,7 @@ export const useJob = (ref: { source: string; queue: string; id: string } | null
     enabled: ref !== null,
     refetchInterval: (q) => (q.state.data && going(q.state.data.job.state) ? 2000 : 15_000),
   });
-const working = (m: T.Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
+const working = (m: Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>
   useQuery({ queryKey: ['manage'], queryFn: api.manage, refetchInterval: (q) => (working(q.state.data) ? 1500 : 10_000) });
 export const useJobLog = (id: string | null, live: boolean) =>
@@ -224,7 +227,7 @@ export const useConfigFile = (id: string) =>
   useQuery({ queryKey: ['config', id], queryFn: () => api.config(id), refetchInterval: false });
 
 const signingIn = (p: AccountsPage) =>
-  [...p.ai, p.github, ...(p.pool?.flows ?? [])].some((f) => f.active) || p.connectors.some((c) => c.flow?.active);
+  [...p.ai, p.github, ...p.pool.flows].some((f) => f.active) || p.connectors.some((c) => c.flow?.active);
 
 export const useAccounts = (name: string) =>
   useQuery({

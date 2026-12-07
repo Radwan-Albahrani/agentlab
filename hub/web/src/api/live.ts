@@ -1,3 +1,4 @@
+import type { HubEvent } from '@agentlab/contracts/hub';
 import type { QueryClient } from '@tanstack/react-query';
 import { seenBuild } from '../lib/newVersion';
 
@@ -43,7 +44,7 @@ export function startLive(qc: QueryClient) {
       open = false; // the browser retries on its own; the queries poll meanwhile
     });
     source.addEventListener('message', (e: MessageEvent<string>) => {
-      const { changed, build } = JSON.parse(e.data) as { changed: string[]; build?: string };
+      const { changed, build } = JSON.parse(e.data) as HubEvent;
       seenBuild(build);
       for (const key of changed.flatMap(keysFor)) void qc.invalidateQueries({ queryKey: key });
     });

@@ -3,7 +3,8 @@
 // redeemed here or at the gate, so it never reaches the browser or a URL), and anyone else is sent there plainly. Only
 // whoever serves a page on T3's own host can set T3's cookie: the hub beside a published T3 port (cookies ignore
 // ports), else the gate on the cluster domain (/_agentlab/t3/<id>).
-import { signIn, T3_PORT, type Browser } from '@agentlab/contracts/t3-web';
+import { signIn, T3_PORT, type Browser } from '@agentlab/t3/auth';
+import { Effect } from 'effect';
 import { agents, isHostAgent, link } from './cluster.ts';
 import { mine } from './ctx.ts';
 import { route } from './routes.ts';
@@ -52,7 +53,8 @@ export async function openT3(v: View, agentId: string, to: string, browser: Brow
     return { location: `https://${c.domain}/_agentlab/t3/${quote(agentId)}?next=${quote(path)}`, cookies: [] };
   try {
     const io = v.hub.fetch ? { fetch: v.hub.fetch } : {};
-    return { location: plain, cookies: await signIn(t3Base(v, agentId), browser, () => mint(v, agentId), io) };
+    const signedIn = signIn(t3Base(v, agentId), browser, () => mint(v, agentId), io);
+    return { location: plain, cookies: await Effect.runPromise(signedIn) };
   } catch (error) {
     v.hub.log.warn(`opened ${agentId}'s T3 without signing in: ${error instanceof Error ? error.message : ''}`);
     return { location: plain, cookies: [] };

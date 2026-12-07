@@ -10,7 +10,13 @@ import {
   useDocketSearch,
   usePrefetchBoard,
 } from '../../api/docket';
-import type { DocketActor, DocketBoard, DocketBoards, DocketBoardSummary, DocketCard } from '../../api/types';
+import type {
+  Actor as DocketActor,
+  Board as DocketBoard,
+  Boards as DocketBoards,
+  BoardSummary as DocketBoardSummary,
+  IssueCard as DocketCard,
+} from '@agentlab/contracts/docket';
 import {
   ALL_ISSUES,
   actorKey,

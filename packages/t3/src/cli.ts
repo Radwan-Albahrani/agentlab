@@ -1,8 +1,11 @@
 // How agentlab reaches T3 in the agent: its CLI for starting chats and sending to them, its WebSocket RPC (on a
 // short-lived token) for what the CLI can't do (answer a question, stop, change a chat's model, archive), and its own
 // MCP tools for reading a chat's questions. Only this package runs them.
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Effect } from 'effect';
+import { failure, T3Unreachable } from './errors.ts';
 import { binary, isRecord, str, type Json } from './runtime.ts';
 
 export interface Exec {
@@ -28,6 +31,52 @@ export interface Reach {
   exec: Run;
 }
 
+// How T3's CLI is started and run: in the agent, in an agent's container from the host, or as the host agent.
+export interface Cli {
+  t3: string[]; // the argv that starts it
+  exec: Run;
+  cwd?: string;
+  via: 'agent' | 'container' | 'host-agent';
+}
+
+// In the agent: the running server's own t3, from its workspace.
+export function inAgent(r: Pick<Reach, 'home' | 'workspace' | 'exec'>): Cli {
+  return { t3: [binary(r.home)], exec: r.exec, cwd: r.workspace, via: 'agent' };
+}
+
+// An agent's T3 from the host: through docker exec, as the agent, in `workdir`.
+export function inContainer(container: string, workdir: string, exec: Run): Cli {
+  return { t3: ['docker', 'exec', '-i', '-u', 'agent', '-w', workdir, container, 't3'], exec, via: 'container' };
+}
+
+// The host agent's T3: run with its HOME and PATH, from its workspace.
+export function asHostAgent(home: string, workspace: string, path: string, exec: Run): Cli {
+  return {
+    t3: [binary(join(home, '.t3'))],
+    exec: (argv, opts = {}) => exec(argv, { ...opts, env: { ...process.env, HOME: home, PATH: path } }),
+    cwd: workspace,
+    via: 'host-agent',
+  };
+}
+
+// `t3 <args>` through the Cli.
+export function t3(c: Cli, args: string[], opts: Omit<ExecOptions, 'cwd'> = {}): Promise<Exec> {
+  return c.exec([...c.t3, ...args], { ...opts, ...(c.cwd ? { cwd: c.cwd } : {}) });
+}
+
+// `t3 <args>`: what it printed, or a failure in T3's own words (a timeout or a server that is down is unreachable, the
+// rest a refusal).
+export function ran(c: Cli, label: string, args: string[], timeoutMs: number) {
+  return Effect.flatMap(
+    Effect.tryPromise({ try: () => t3(c, args, { timeoutMs }), catch: (e) => failure(label, e) }),
+    (done) => {
+      if (done.code === 124) return Effect.fail(T3Unreachable.of(`${label}: t3 timed out`));
+      if (done.code !== 0) return Effect.fail(failure(label, `${done.stdout}${done.stderr}`.trim().slice(-200)));
+      return Effect.succeed(done.stdout);
+    },
+  );
+}
+
 export interface Threaded {
   ok: boolean;
   out: Json; // what `t3 thread` printed (JSON), or {raw} / {error}
@@ -35,13 +84,32 @@ export interface Threaded {
   timedOut: boolean;
 }
 
+// What `t3 thread start` takes: the chat's title (cut to 120), model and worktree arguments, and its project.
+export interface StartArgs {
+  project: string;
+  title?: string;
+  model?: string[];
+  tree?: string[];
+  wait?: boolean; // T3 answers once the first turn is over
+}
+
+// `t3 thread start` arguments, its prompt on stdin.
+export function startArgs(s: StartArgs): string[] {
+  return [
+    'start',
+    '--json',
+    ...(s.title ? ['--title', s.title.slice(0, 120)] : []),
+    ...(s.model ?? []),
+    ...(s.tree ?? []),
+    ...(s.wait ? ['--wait'] : []),
+    s.project,
+    '-',
+  ];
+}
+
 // `t3 thread <args>` with message on stdin.
-export async function thread(r: Reach, args: string[], message: string): Promise<Threaded> {
-  const done = await r.exec([binary(r.home), 'thread', ...args], {
-    input: message,
-    cwd: r.workspace,
-    timeoutMs: 90_000,
-  });
+export async function thread(c: Cli, args: string[], message: string, timeoutMs = 90_000): Promise<Threaded> {
+  const done = await t3(c, ['thread', ...args], { input: message, timeoutMs });
   let out: Json;
   try {
     const parsed: unknown = JSON.parse(done.stdout);
@@ -61,10 +129,10 @@ export function threadFailure(r: Threaded, fallback: string): string {
 // Runs work on a 5-minute T3 bearer token (reading and operating chats only), revoked straight after. T3 takes an
 // `mcp-client` token only on /mcp, and any other only off it.
 async function withToken<T>(r: Reach, label: string, subject: string, work: (token: string) => Promise<T>): Promise<T> {
-  const bin = binary(r.home);
-  const issued = await r.exec(
+  const c = inAgent(r);
+  const issued = await t3(
+    c,
     [
-      bin,
       'auth',
       'session',
       'issue',
@@ -80,7 +148,7 @@ async function withToken<T>(r: Reach, label: string, subject: string, work: (tok
       '--scope',
       'orchestration:operate',
     ],
-    { cwd: r.workspace, timeoutMs: 30_000 },
+    { timeoutMs: 30_000 },
   );
   let got: unknown;
   try {
@@ -94,7 +162,7 @@ async function withToken<T>(r: Reach, label: string, subject: string, work: (tok
   try {
     return await work(token);
   } finally {
-    if (session) await r.exec([bin, 'auth', 'session', 'revoke', session], { cwd: r.workspace, timeoutMs: 30_000 });
+    if (session) await t3(c, ['auth', 'session', 'revoke', session], { timeoutMs: 30_000 });
   }
 }
 

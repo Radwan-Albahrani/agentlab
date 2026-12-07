@@ -12,6 +12,7 @@ import {
   ROUTE_BY,
 } from '@agentlab/companion-store';
 import { person } from '@agentlab/cluster';
+import * as hc from '@agentlab/contracts/hub-companions';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,7 +39,6 @@ import { editCluster, get, proved, refusal, testHub, viewAs, type TestHub } from
 type Json = Record<string, unknown>;
 const ADMIN = proved('admin@example.com');
 const ADMIN_EMAIL = 'admin@example.com';
-const REPO = join(import.meta.dir, '..', '..', '..');
 const SETTINGS_TABLE = JSON.parse(readFileSync(join(PYTHON, 'settings_table.json'), 'utf8')) as {
   fields: { key: string }[];
   rows: { key: string; value: unknown; hub: unknown }[];
@@ -677,33 +677,24 @@ describe('cases and tasks', () => {
     expect(shown).toEqual(PAGE_SHAPE);
   });
 
-  test("the web app's unions are the contracts' literals", () => {
-    const source = readFileSync(join(REPO, 'hub', 'web', 'src', 'api', 'types.ts'), 'utf8');
-    const union = (name: string, field = ''): Set<string> => {
-      const pattern = field
-        ? new RegExp(`interface ${name} \\{[^}]*?\\n\\s*${field}: ([^;]*);`)
-        : new RegExp(`export type ${name} =([^;]*);`);
-      const found = pattern.exec(source);
-      if (!found) throw new Error(`${name} ${field} is not in types.ts`);
-      return new Set([...(found[1] ?? '').matchAll(/'([^']*)'/g)].map((m) => m[1] ?? ''));
-    };
-    const literals: [string, string, readonly string[]][] = [
-      ['Phase', '', PHASES],
-      ['ItemState', '', ITEM_STATES],
-      ['RouteBy', '', ROUTE_BY],
-      ['PullOutcome', '', OUTCOMES],
-      ['Decision', 'kind', DECISION_KINDS],
-      ['Decision', 'state', DECISION_STATES],
-      ['CaseItem', 'kind', ITEM_KINDS],
-      ['Attachment', 'state', FILE_STATES],
-      ['ChannelState', '', CHANNEL_STATES],
-      ['NoticeKind', '', policy.KINDS],
-      ['Work', '', policy.WORKS],
-      ['TaskKindFilter', '', TASK_KINDS],
-      ['TaskOutcome', '', TASK_OUTCOMES],
+  test("the web app's unions are the contracts' literals, which are the owners' lists", () => {
+    const literals: [string, readonly string[], readonly string[]][] = [
+      ['Phase', hc.Phase.options, PHASES],
+      ['ItemState', hc.ItemState.options, ITEM_STATES],
+      ['RouteBy', hc.RouteBy.options, ROUTE_BY],
+      ['PullOutcome', hc.PullOutcome.options, OUTCOMES],
+      ['Decision.kind', hc.Decision.shape.kind.options, DECISION_KINDS],
+      ['Decision.state', hc.Decision.shape.state.options, DECISION_STATES],
+      ['CaseItem.kind', hc.CaseItem.shape.kind.options, ITEM_KINDS],
+      ['Attachment.state', hc.Attachment.shape.state.options, FILE_STATES],
+      ['ChannelState', hc.ChannelState.options, CHANNEL_STATES],
+      ['NoticeKind', hc.NoticeKind.options, policy.KINDS],
+      ['Work', hc.Work.options, policy.WORKS],
+      ['TaskKindFilter', hc.TaskKindFilter.options, TASK_KINDS],
+      ['TaskOutcome', hc.TaskOutcome.options, TASK_OUTCOMES],
     ];
-    for (const [name, field, literal] of literals) {
-      expect([name, field, union(name, field)]).toEqual([name, field, new Set(literal)]);
+    for (const [name, contract, owner] of literals) {
+      expect([name, new Set(contract)]).toEqual([name, new Set(owner)]);
     }
   });
 

@@ -1,5 +1,6 @@
 // A companion's page and its tabs: its work (tasks, cases, ledgers), pull requests, polls, settings, secrets, routing.
 import { appOfId } from '@agentlab/cluster';
+import { PullOutcome } from '@agentlab/contracts/hub-companions';
 import { policy, type Heartbeat } from '@agentlab/companion-store';
 import { apps, companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
@@ -25,7 +26,7 @@ export const DAY = 86400;
 export const LEDGER_SHOWN = 40; // the newest tasks the companion page carries whole (open ones always)
 const OPEN = new Set(['working', 'waiting', 'paused']);
 const BUSY = new Set(['queued', 'working', 'waiting', 'paused']); // paused: a usage limit T3 resumes from on its own
-export const OUTCOMES = ['blocking', 'findings', 'clean', 'reviewing', 'failed', 'unreviewed', 'draft'] as const;
+export const OUTCOMES = PullOutcome.options;
 export type Outcome = (typeof OUTCOMES)[number];
 const CASE_ITEM = [
   'seq',

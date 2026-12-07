@@ -1,14 +1,15 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { adapter, type ClusterJson } from '@agentlab/cluster';
-import { RESUME_WORDS } from '@agentlab/contracts/docket';
+import { RESUME_WORDS, type NoticeActor } from '@agentlab/contracts/docket';
 import type { PublicRouteView, Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
+import type { NeedActor, NeedBadge } from '@agentlab/contracts/inbox';
 import type { NeedKind, WatchView } from '@agentlab/contracts/watch';
 import type { DecisionRow } from '@agentlab/companion-store';
 import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';
 import { healthy, stackLabel, uptime } from './domains.ts';
-import { epoch, link, now, post, type Button } from './shapes.ts';
+import { epoch, link, now, post, type Button, type PostButton } from './shapes.ts';
 import type { Reregister } from './notify/settings.ts';
 import type { Companion } from './store/companions.ts';
 import type { DocketNeeds } from './upstream/docket.ts';
@@ -27,17 +28,11 @@ const WAITING_LABEL: Record<string, string> = {
   answer: 'Answer a question',
 };
 const WAITING_ICON: Record<string, string> = { approval: 'alert', send: 'send', login: 'key', answer: 'chat' };
-// a resumable run's Needs-you row: when it ended ("ENG-12 stopped after its plan was approved"), and what Resume does
-const RESUMED: Record<keyof typeof RESUME_WORDS, { when: string; why: string }> = {
-  plan: { when: 'with its plan made', why: 'Its chat still holds the plan: Resume goes back to it for your OK' },
-  approved: {
-    when: 'after its plan was approved',
-    why: 'Its chat still holds the approved plan: Resume goes back to work',
-  },
-  review: {
-    when: 'with its PR in review',
-    why: 'Its PR is open and its chat holds the plan: Resume has it reviewed again',
-  },
+// a resumable run's Needs-you row: when it ended ("netzero's run stopped after its plan was approved")
+const RESUMED: Record<keyof typeof RESUME_WORDS, string> = {
+  plan: 'with its plan made',
+  approved: 'after its plan was approved',
+  review: 'with its PR in review',
 };
 const DECIDED_HERE = new Set(['approval', 'send', 'login']); // the companion page's Approvals take these
 
@@ -46,12 +41,18 @@ export interface ShownDecision extends DecisionRow {
 }
 
 export interface NeedItem {
+  key: string; // the same across reloads and devices: what a row put off or opened is known by
   tone: Tone;
   icon: string;
+  badge: NeedBadge;
+  actor: NeedActor | null;
+  ref: string; // the issue's or PR's identifier before the title ('' : none)
   title: string;
   detail: string;
   since: number | null;
   actions: Button[];
+  dismiss: PostButton | null;
+  notice: NeedNotice | null;
   count: number; // how many things waiting on the owner it stands for; 0 for what is worth a look but waits on no one
   to: string | null; // where its row opens
   who: string; // the person it keeps waiting ('' when only the owner)
@@ -59,15 +60,36 @@ export interface NeedItem {
   decisions?: ShownDecision[];
 }
 
+interface NeedNotice {
+  id: number;
+  read: boolean;
+}
+
 type Need = [about: string, item: NeedItem];
 
 interface ItemOptions {
+  key?: string; // '' or none: the title
+  badge?: NeedBadge;
+  actor?: NeedActor | null;
+  ref?: string;
+  dismiss?: PostButton | null;
+  notice?: NeedNotice | null;
   since?: number | null;
   count?: number;
   to?: string | null;
   who?: string;
   companion?: Companion;
 }
+
+const agentActor = (agent: string): NeedActor => ({ kind: 'agent', name: agent, avatar: '', agent, app: '' });
+
+const companionActor = (c: Companion): NeedActor => ({
+  kind: 'companion',
+  name: c.display,
+  avatar: '',
+  agent: c.profile,
+  app: c.app,
+});
 
 // `about` is the display key the item concerns: it is dropped when that key is hidden.
 function item(
@@ -83,12 +105,18 @@ function item(
   return [
     about,
     {
+      key: o.key || title,
       tone,
       icon,
+      badge: o.badge ?? '',
+      actor: o.actor === undefined ? (c ? companionActor(c) : null) : o.actor,
+      ref: o.ref ?? '',
       title,
       detail,
       since: o.since ?? null,
       actions,
+      dismiss: o.dismiss ?? null,
+      notice: o.notice ?? null,
       count: o.count ?? 0,
       to: o.to ?? null,
       who: o.who ?? '',
@@ -120,6 +148,8 @@ function* asking(chats: Asking): Generator<Need> {
     const title = `${name}: ${n} chat${n > 1 ? 's' : ''} asking you`;
     const why = 'T3 waits for your answer or approval.';
     yield item(`profile.${name}`, 'warn', 'chat', title, why, [link('Open T3', chat, 'arrow', true)], {
+      badge: 'question',
+      actor: agentActor(name),
       count: n,
       to: chat,
     });
@@ -153,6 +183,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       const where = c.state === 'offline' ? 'offline' : `disconnected from ${apps.join(' and ') || app}`;
       const restart = post('Restart', `/api/companions/${c.name}/restart`, 'power');
       yield item(about, 'bad', 'bot', `${nice} is ${where}`, 'It cannot take or finish tasks.', [restart], {
+        badge: 'failed',
         since: c.heartbeat.at ?? null,
         count: 1,
         to: c.url,
@@ -186,6 +217,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       const here = DECIDED_HERE.has(t.waiting) ? [link('Decide here', `${c.url}#work`, 'check')] : [];
       yield withDecisions(
         item(about, 'warn', WAITING_ICON[t.waiting] ?? 'alert', title, `${nice}${who}`, [...here, ...openSlack], {
+          badge: t.waiting === 'answer' ? 'question' : '',
           since: epoch(t.started),
           count: 1,
           to: `${c.url}#work`,
@@ -457,51 +489,124 @@ function* codeIndexNeeds(summaries: Map<string, Summary | null>): Generator<Need
   }
 }
 
-// Docket's rows for the viewer: issues whose run waits on their OK (counted), and what is new for them (not counted).
+// Who a Docket notice or ask is from, as a row's avatar shows them (null: Docket itself, the row leads with its glyph).
+function docketActor(a: NoticeActor): NeedActor | null {
+  if (a.kind === 'docket') return null;
+  if (a.kind === 'person') return { kind: 'person', name: a.name, avatar: '', agent: '', app: '' };
+  return a.companion
+    ? { kind: 'companion', name: a.companion, avatar: '', agent: a.agent, app: '' }
+    : agentActor(a.agent);
+}
+
+type DocketAsk = DocketNeeds['asks'][number];
+
+// What a run asks its owner, in one line: "Leafy asks: merge example/app#42?"
+const ASKED: Record<DocketAsk['kind'], [badge: NeedBadge, line: (who: string, a: DocketAsk) => string]> = {
+  plan: ['plan', (who) => `${who}’s plan is ready to approve`],
+  merge: ['merge', (who, a) => `${who} asks: merge ${a.pr ? `${a.pr.repo}#${a.pr.number}` : 'its pull request'}?`],
+  start: ['start', (who, a) => `${who} asks to start${a.text ? `: ${a.text}` : ''}`],
+  question: ['question', (who, a) => `${who} asks: ${a.text}`],
+  stop: ['question', (who, a) => `${who} asks to stop${a.text ? `: ${a.text}` : ''}`],
+  stalled: ['question', (who) => `${who}’s chat went quiet: nudge it or stop it`],
+};
+
+type DocketNotice = DocketNeeds['notices'][number];
+
+// What a notice says happened, in one line: "Sara commented: Can you check Safari?"
+function noticeLine(n: DocketNotice): [badge: NeedBadge, line: string] {
+  const said = n.excerpt ? `: ${n.excerpt}` : '';
+  switch (n.kind) {
+    case 'mention':
+      return ['mention', `${n.by} mentioned you${said}`];
+    case 'reply':
+      return ['comment', `${n.by} commented${said}`];
+    case 'assigned':
+      return ['assigned', `Assigned to you by ${n.by}`];
+    case 'invite':
+      return ['invite', `${n.by} added you to the board`];
+    case 'status':
+      return n.canceled ? ['canceled', `${n.by} canceled it`] : ['done', `${n.by} marked it done`];
+    case 'ask':
+      return ['question', `${n.by} waits on you`];
+  }
+}
+
+// Docket's rows for the viewer, one per thing: each issue waiting on their OK, each run stuck, failed or to resume
+// (counted, or failures), and each notice (worth a look), as Docket sent them.
 function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
   if (!d) return;
-  const open = link('Open Docket', '/docket', 'arrow');
-  if (d.waiting) {
-    const n = d.waiting;
-    const why = 'A plan, a merge, an issue to start or a question from your agent.';
-    const title = `${n} Docket issue${n !== 1 ? 's' : ''} wait${n !== 1 ? '' : 's'} on you`;
-    yield item('overview.needs', 'warn', 'alert', title, why, [open], { count: n, to: open.href });
-  }
-  if (d.stuck) {
-    const n = d.stuck;
-    const title = `${n} Docket run${n !== 1 ? 's' : ''} ${n !== 1 ? 'haven’t' : 'hasn’t'} started`;
-    const why = 'Queued with nothing holding it: open it and try again.';
-    yield item('overview.needs', 'bad', 'alert', title, why, [open], { count: n, to: open.href });
-  }
-  for (const r of d.resumes) {
-    const what = RESUMED[r.kind].when;
-    const why = `${RESUMED[r.kind].why}, Dismiss leaves it as it is.`;
-    const body = { issue: r.issue };
-    yield item(
-      'overview.needs',
-      'warn',
-      'alert',
-      `${r.issue} ${r.stage} ${what}`,
-      why,
-      [
-        { ...post(`Resume · ${RESUME_WORDS[r.kind]}`, '/api/docket/resume', 'refresh'), body, primary: true },
-        { ...post('Dismiss', '/api/docket/dismiss-resume', 'close'), body },
-      ],
-      { count: 1, to: `/docket/${r.issue}` },
-    );
-  }
-  if (d.unread) {
-    // someone @mentioned them, a companion answered, an issue was assigned: counts only, the text stays on Docket
-    const why = 'Someone mentioned you, assigned you an issue, or a companion answered you.';
-    yield item('overview.needs', 'info', 'chat', `${d.unread} new on Docket for you`, why, [open], {
-      since: d.unreadAt,
-      to: '/docket?inbox=1',
+  for (const a of d.asks) {
+    const [badge, line] = ASKED[a.kind];
+    yield item('overview.needs', 'warn', 'alert', a.title, line(a.by.companion || a.by.name, a), [], {
+      key: `docket:ask:${a.issue}`,
+      badge,
+      actor: docketActor(a.by),
+      ref: a.issue,
+      count: 1,
+      since: a.at / 1000,
+      to: `/docket/${a.issue}#ask`,
     });
   }
-  if (d.failed) {
-    const title = `${d.failed} Docket job${d.failed !== 1 ? 's' : ''} of your agents failed`;
-    yield item('overview.needs', 'bad', 'alert', title, 'Open Docket to see why, and retry.', [open], {
-      to: open.href,
+  for (const s of d.stuck) {
+    yield item(
+      'overview.needs',
+      'bad',
+      'alert',
+      s.title,
+      `${s.agent}’s run hasn’t started: open it and try again`,
+      [],
+      {
+        key: `docket:stuck:${s.issue}`,
+        badge: 'failed',
+        actor: agentActor(s.agent),
+        ref: s.issue,
+        count: 1,
+        since: s.at / 1000,
+        to: `/docket/${s.issue}`,
+      },
+    );
+  }
+  for (const r of d.resumes) {
+    const body = { issue: r.issue };
+    const resume = {
+      ...post(`Resume · ${RESUME_WORDS[r.kind]}`, '/api/docket/resume', 'refresh'),
+      body,
+      primary: true,
+    };
+    yield item('overview.needs', 'warn', 'alert', r.title, `${r.agent}’s run ${r.stage} ${RESUMED[r.kind]}`, [resume], {
+      key: `docket:resume:${r.issue}`,
+      badge: r.kind === 'review' ? 'review' : r.stage === 'failed' ? 'failed' : 'plan',
+      actor: agentActor(r.agent),
+      ref: r.issue,
+      dismiss: { ...post('Dismiss', '/api/docket/dismiss-resume', 'close'), body },
+      count: 1,
+      since: r.at / 1000,
+      to: `/docket/${r.issue}`,
+    });
+  }
+  for (const f of d.failed) {
+    const retry = { ...post('Retry', '/api/docket/retry-job', 'refresh'), body: { issue: f.issue, job: f.job } };
+    yield item('overview.needs', 'bad', 'alert', f.title, `${f.what} failed: ${f.reason}`, [retry], {
+      key: `docket:failed:${f.job}`,
+      badge: 'failed',
+      actor: agentActor(f.agent),
+      ref: f.issue,
+      since: f.at / 1000,
+      to: `/docket/${f.issue}`,
+    });
+  }
+  for (const n of d.notices) {
+    const [badge, line] = noticeLine(n);
+    const at = n.issue ? `/docket/${n.issue}${n.comment ? `#comment-${n.comment}` : ''}` : `/docket/${n.board}`;
+    yield item('overview.needs', 'info', 'bell', n.title, line, [], {
+      key: `docket:notice:${n.id}`,
+      badge,
+      actor: docketActor(n.actor),
+      ref: n.issue || n.board,
+      notice: { id: n.id, read: n.read },
+      dismiss: { ...post('Dismiss', '/api/docket/dismiss-notice', 'close'), body: { notice: n.id } },
+      since: n.at / 1000,
+      to: at,
     });
   }
 }
@@ -539,6 +644,8 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
         j.failedReason ?? 'It ran out of tries.',
         again(`/api/agents/${agent}/jobs`, { queue: j.queue, id: j.id }),
         {
+          badge: 'failed',
+          actor: agentActor(agent),
           since: (j.finishedAt ?? j.createdAt) / 1000,
           to: jobLink(`agent:${agent}`, j),
         },
@@ -557,6 +664,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     const buttons = again(`/api/companions/${name}/asks`, { id: j.id });
     const why = `${c?.display ?? name} could not take it: ${j.failedReason ?? 'it ran out of tries'}.`;
     yield item(`companion.${name}`, 'bad', 'alert', `${j.title} did not go through`, why, buttons, {
+      badge: 'failed',
       since: (j.finishedAt ?? j.createdAt) / 1000,
       ...(c ? { companion: c, to: c.url } : {}),
     });
@@ -566,6 +674,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     const buttons = again(`/api/companions/${name}/jobs`, { queue: j.queue, id: j.id });
     const title = `${c?.display ?? name}: ${j.title} failed`;
     yield item(`companion.${name}`, 'bad', 'alert', title, j.failedReason ?? 'It ran out of tries.', buttons, {
+      badge: 'failed',
       since: (j.finishedAt ?? j.createdAt) / 1000,
       ...(c ? { companion: c, to: c.url } : {}),
     });
@@ -599,13 +708,26 @@ function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
     for (const w of list) {
       if (w.state === 'needs_you' && w.need) {
         const [title, detail] = WATCH_NEED[w.need.kind](w);
-        yield item(`own.${agent}`, 'warn', 'eye', title, detail, [open], { count: 1, to: open.href, since: w.created });
+        yield item(`own.${agent}`, 'warn', 'eye', title, detail, [open], {
+          badge: 'question',
+          actor: agentActor(agent),
+          count: 1,
+          to: open.href,
+          since: w.created,
+        });
       }
       for (const h of w.hits) {
         if (h.fix?.state !== 'waiting_owner') continue;
-        const title = `Merge the fix for #${w.number}?`;
-        const detail = `${h.fix.pr ? `#${h.fix.pr.number}` : 'The fix'} is ready for ${w.title}.`;
-        yield item(`own.${agent}`, 'warn', 'branch', title, detail, [open], { count: 1, to: open.href, since: h.last });
+        const fix = h.fix.pr ? `${w.repo}#${h.fix.pr.number}` : 'its fix';
+        yield item(`own.${agent}`, 'warn', 'branch', w.title, `${agent} asks: merge ${fix}?`, [open], {
+          key: `watch:fix:${w.repo}#${w.number}:${h.fix.pr?.number ?? ''}`,
+          badge: 'merge',
+          actor: agentActor(agent),
+          ref: `${w.repo}#${w.number}`,
+          count: 1,
+          to: open.href,
+          since: h.last,
+        });
       }
     }
   }
@@ -630,7 +752,7 @@ function* publicNeeds(routes: readonly PublicRouteView[]): Generator<Need> {
         { ...post('Approve', `${base}/approve`, 'check'), body, primary: true },
         { ...post('Decline', `${base}/decline`, 'close'), body },
       ],
-      { count: 1, since: r.at / 1000, to: `/agents/${r.agent}#public` },
+      { actor: agentActor(r.agent), count: 1, since: r.at / 1000, to: `/agents/${r.agent}#public` },
     );
   }
 }
@@ -703,15 +825,7 @@ export function count(
   for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
   const watching = [...watchAsks].reduce((a, [agent, n]) => a + (shown(ctx, `own.${agent}`) ? n : 0), 0);
+  const docketAsks = (docket?.asks.length ?? 0) + (docket?.stuck.length ?? 0) + (docket?.resumes.length ?? 0);
   const exposing = publicRoutes.filter((r) => r.status === 'pending' && shown(ctx, `own.${r.agent}`)).length;
-  return (
-    asks +
-    downs +
-    fullDisks +
-    (docket?.waiting ?? 0) +
-    (docket?.stuck ?? 0) +
-    (docket?.resumes.length ?? 0) +
-    watching +
-    exposing
-  );
+  return asks + downs + fullDisks + docketAsks + watching + exposing;
 }

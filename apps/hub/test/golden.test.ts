@@ -1,9 +1,13 @@
 // Every list screen and the companion pages, for each kind of viewer, against what the Python hub answered over the
 // same example data (fixtures/python/golden_screens.json, taken from hub/tests): the web app reads these shapes.
+import { Nav, Overview } from '@agentlab/contracts/hub';
+import { AgentPage, Agents } from '@agentlab/contracts/hub-agents';
+import { CasePage, Companion } from '@agentlab/contracts/hub-companions';
 import { seesCompanion } from '@agentlab/scope';
 import { beforeAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { companionCases, companionPage } from '../src/screens/companion.ts';
 import { agent, agents, nav, overview } from '../src/screens/home.ts';
 import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from './fixtures.ts';
@@ -28,6 +32,10 @@ export const EXPECTED: [RegExp, string][] = [
   [/\.companion\.[a-z]+\.listensOn: .* != "<missing>"/, "a companion's channels, which the Python hub didn't have"],
   [/\.review\.plan: .* != "<missing>"/, "a review's sized plan (models and lanes), which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
+  [
+    /\.overview\.needs\[\d+\]\.(key|badge|actor|ref|dismiss|notice): .* != "<missing>"/,
+    "a Needs-you row's who, what and where, as Linear's inbox shows them, which the Python hub didn't send",
+  ],
   [
     /: "\/api\/agents\/[\w-]+\/t3" != "https:\/\/agents\.example\.com\/_agentlab\/view\//,
     "your own agent's chat opens through the hub's sign-in redirect, which pairs the browser on the way",
@@ -74,6 +82,7 @@ function* differences(now: unknown, was: unknown, at = ''): Generator<string> {
 
 let t: TestHub;
 const screens: Record<string, Record<string, unknown>> = {};
+const answers: [string, unknown][] = []; // '<viewer>.<screen>' and what it sent
 
 beforeAll(async () => {
   t = testHub();
@@ -92,9 +101,33 @@ beforeAll(async () => {
       for (const show of ['you', 'open', 'all']) views[`cases.${c}.${show}`] = () => companionCases(v, c, show, 25);
     }
     const out: Record<string, unknown> = {};
-    for (const [k, f] of Object.entries(views)) out[k] = relative(JSON.parse(JSON.stringify(await f())));
+    for (const [k, f] of Object.entries(views)) {
+      const sent = JSON.parse(JSON.stringify(await f())) as unknown;
+      answers.push([`${who || 'local'}.${k}`, sent]);
+      out[k] = relative(sent);
+    }
     screens[who || 'local'] = out;
   }
+});
+
+// Each screen as the web app reads it: its contract's schema, by the screen's name.
+const CONTRACTS: [RegExp, z.ZodType][] = [
+  [/\.nav$/, Nav],
+  [/\.overview$/, Overview],
+  [/\.agents$/, Agents],
+  [/\.agent\./, AgentPage],
+  [/\.companion\./, Companion],
+  [/\.cases\./, CasePage],
+];
+
+test("every screen answers in its contract's shapes, for each kind of viewer", () => {
+  const broken = answers.flatMap(([name, sent]) => {
+    const schema = CONTRACTS.find(([re]) => re.test(name))?.[1];
+    if (!schema) return [`${name}: no contract`];
+    const read = schema.safeParse(sent);
+    return read.success ? [] : [`${name}: ${z.prettifyError(read.error)}`];
+  });
+  expect(broken).toEqual([]);
 });
 
 test('the screens answer what the Python hub did, but for the differences listed with their reason', () => {

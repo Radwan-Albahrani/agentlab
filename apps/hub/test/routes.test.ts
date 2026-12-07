@@ -217,10 +217,15 @@ describe('routes', () => {
   test('what a watch asks of its owner is in their needs-you, counted, and nobody else’s', async () => {
     const titles = async (email: string) =>
       (
-        (await overview(viewAs(t, email))) as { needs: { title: string; count: number; to: string | null }[] }
+        (await overview(viewAs(t, email))) as {
+          needs: { title: string; detail: string; count: number; to: string | null }[];
+        }
       ).needs.filter((n) => n.to === '/agents/admin#watches');
-    expect((await titles('admin@example.com')).map((n) => [n.title, n.count])).toEqual([
-      ['Merge the fix for #409?', 1],
+    const mine = await titles('admin@example.com');
+    // a merge of a fix is the PR's own row: its title, and what the agent asks in its line
+    expect(mine[0]?.detail).toBe('admin asks: merge acme/shop#415?');
+    expect(mine.map((n) => [n.title, n.count])).toEqual([
+      ['Gift card balance check at checkout', 1],
       ['Sign in to errors again', 1],
       ['Connect logs', 1],
       ['Allow #403’s watch?', 1],

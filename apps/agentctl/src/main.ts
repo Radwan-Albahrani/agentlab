@@ -25,6 +25,7 @@ import * as setup from './setup.ts';
 import * as sizing from './sizing.ts';
 import * as status from './status.ts';
 import * as steps from './steps.ts';
+import { initT3Log } from './t3.ts';
 import * as update from './update.ts';
 import {
   clock,
@@ -633,7 +634,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   if (cmd === 'host-agent' && action === 'setup') {
     return { ...(await hostagent.setup(cfg, { dry, root: args.value('root') ?? '' })) };
   }
-  if (cmd === 'host-agent') return hostagent.pair(cfg, args.value('label') ?? 'host agent');
+  if (cmd === 'host-agent') return { ...(await hostagent.pair(cfg, args.value('label') ?? 'host agent')) };
   if (cmd === 'wsl') {
     if (!wslhost.isWsl()) throw new Failed('not a WSL host');
     if (action === 'remove') await wslhost.remove(new Plan(dry), 'agentctl wsl remove');
@@ -728,6 +729,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
 }
 
 if (import.meta.main) {
+  initT3Log();
   let interrupted = false;
   process.on('SIGINT', () => {
     if (interrupted) process.exit(130);

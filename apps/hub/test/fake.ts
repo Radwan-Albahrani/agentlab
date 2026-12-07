@@ -12,6 +12,7 @@ import {
   type Page,
   type Summary,
 } from '@agentlab/contracts/accounts';
+import type { Output } from '@agentlab/contracts';
 import { docket } from '@agentlab/contracts/docket';
 import {
   host,
@@ -258,17 +259,7 @@ export class Upstream {
   channelStatuses: Record<string, ChannelStatus[]> = {};
   channelsAsked: { person: string; path: string; body: unknown; key: string }[] = [];
   // Docket
-  docketNeeds: Record<
-    string,
-    {
-      waiting: number;
-      unread: number;
-      unreadAt: number | null;
-      failed: number;
-      stuck?: number;
-      resumes?: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' | 'review' }[];
-    }
-  > = {};
+  docketNeeds: Record<string, Partial<Output<typeof docket.needs>>> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   docketListeners: string[] = []; // which of Docket's listeners each call reached
@@ -829,11 +820,11 @@ export class Upstream {
     serve(app, docket.needs, (_input, req) => {
       const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
       return Promise.resolve({
-        waiting: 0,
+        asks: [],
         unread: 0,
-        unreadAt: null,
-        failed: 0,
-        stuck: 0,
+        notices: [],
+        failed: [],
+        stuck: [],
         resumes: [],
         version: '',
         ...this.docketNeeds[who],

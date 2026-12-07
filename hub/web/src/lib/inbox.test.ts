@@ -1,14 +1,25 @@
 import { expect, test } from 'vitest';
-import type { Decision, NeedItem } from '../api/types';
+import type { NeedItem } from '@agentlab/contracts/hub';
+import type { Decision } from '@agentlab/contracts/hub-companions';
 import { inbox, samePerson, worthALook } from './inbox';
 
 const need = (title: string, over: Partial<NeedItem> = {}): NeedItem => ({
+  key: title,
   tone: 'warn',
   icon: 'alert',
+  badge: '',
+  actor: null,
+  ref: '',
   title,
   detail: '',
+  since: null,
   actions: [],
+  dismiss: null,
+  notice: null,
   count: 1,
+  to: null,
+  who: '',
+  companion: null,
   ...over,
 });
 
@@ -59,4 +70,12 @@ test('an item stands for its decisions, and only uncounted items without one are
   const shownEarly = need('scout: 1 more', { count: 0, decisions: [decision('post', 5, 'Sara')] });
   expect(inbox([shownEarly]).map((r) => r.d?.id)).toEqual(['post']);
   expect(worthALook([shownEarly, need('not set up', { count: 0 })]).map((n) => n.title)).toEqual(['not set up']);
+});
+
+test('a failure needs you though it waits on no one; what is worth a look comes newest first', () => {
+  const failed = need('job failed', { count: 0, tone: 'bad' });
+  const old = need('mentioned', { count: 0, tone: 'info', since: 10 });
+  const fresh = need('commented', { count: 0, tone: 'info', since: 20 });
+  expect(inbox([failed, old, fresh]).map((r) => r.need.title)).toEqual(['job failed']);
+  expect(worthALook([failed, old, fresh]).map((n) => n.title)).toEqual(['commented', 'mentioned']);
 });

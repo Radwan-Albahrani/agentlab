@@ -11,6 +11,8 @@
     "@agentlab/contracts": "workspace:*",
     "@agentlab/log": "workspace:*",
     "@agentlab/scope": "workspace:*",
+    "@agentlab/t3": "workspace:*",
+    "effect": "4.1.7",
     "fastify": "5.12.8",
     "jose": "6.2.18",
     "xstate": "5.33.4",

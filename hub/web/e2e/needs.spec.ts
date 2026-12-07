@@ -55,7 +55,7 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   await page.goto('/');
   await settled(page);
   const main = page.getByRole('main');
-  await expect(main.getByText('6 things waiting')).toBeVisible();
+  await expect(main.getByText('9 things waiting')).toBeVisible();
   const working = main.getByRole('group', { name: 'Working now' });
   await expect(working.getByRole('link', { name: /^ENG-5 Rate-limit the public API/ })).toHaveAttribute('href', '/docket/ENG-5');
   await expect(working.getByRole('link', { name: /^admin\b/ })).toHaveAttribute('href', '/agents/admin');
@@ -70,10 +70,130 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   await expect(page).toHaveURL(/\/companions\/scout$/);
   await page.goBack();
   await settled(page);
-  await expect(group(page, 'Worth a look').getByRole('link', { name: /new on Docket for you/ })).toHaveAttribute(
+  // each Docket thing is its own row: the issue, who asks what, and where it is answered
+  await expect(also.getByRole('link', { name: /^ENG-4 Retry failed webhook deliveries with backoff/ })).toHaveAttribute(
     'href',
-    '/docket?inbox=1',
+    '/docket/ENG-4#ask',
   );
+  const merge = also.getByRole('link', { name: /^ENG-5 Rate-limit the public API/ });
+  await expect(merge).toContainText('admin asks: merge example/app#42?');
+  await expect(merge).toContainText('Merge to approve');
+  // a failure needs you too, with its Retry on the row
+  const failed = also.getByRole('listitem').filter({ hasText: 'Start admin’s work failed' });
+  await expect(failed.getByRole('button', { name: 'Retry' })).toBeVisible();
+  // each notice is its own row worth a look, unread, opening at its comment
+  const look = group(page, 'Worth a look');
+  const mention = look.getByRole('link', { name: /^ENG-4 Retry failed webhook deliveries/ });
+  await expect(mention).toContainText('Sara mentioned you: @admin the plan looks right to me.');
+  await expect(mention).toContainText('Mentioned you, unread');
+  await expect(mention).toHaveAttribute('href', /^\/docket\/ENG-4#comment-[0-9a-f]+$/);
+  await expect(look.getByRole('link', { name: /^DES Design/ })).toHaveAttribute('href', '/docket/DES');
+});
+
+/** Records what the page asks Docket to do with a notice, and answers as Docket does. */
+async function notices(page: Page) {
+  const asked: { path: string; body: Record<string, unknown> }[] = [];
+  await page.route(/\/api\/docket\/(mark-notice|dismiss-notice|read-inbox)$/, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    asked.push({ path, body: route.request().postDataJSON() as Record<string, unknown> });
+    return route.fulfill({ json: { message: '', issue: null } });
+  });
+  return asked;
+}
+
+test('a Docket ask opens its issue at the ask, where it is answered', async ({ page }) => {
+  await guard(page);
+  await page.goto('/');
+  await settled(page);
+  await page
+    .getByRole('main')
+    .getByRole('group', { name: 'Also waiting' })
+    .getByRole('link', { name: /^ENG-4 Retry failed webhook deliveries with backoff/ })
+    .click();
+  await expect(page).toHaveURL(/\/docket\/ENG-4#ask$/);
+  await expect(page.locator('#ask')).toBeInViewport();
+});
+
+test('opening a notice reads it; on a desktop its hover marks it read or unread and dismisses it (intercepted) @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  const asked = await notices(page);
+  await page.goto('/');
+  await settled(page);
+  const look = group(page, 'Worth a look');
+  const row = look.getByRole('listitem').filter({ hasText: 'Sara commented' });
+  await row.hover();
+  await row.getByRole('button', { name: 'Read', exact: true }).click();
+  await expect.poll(() => asked.at(-1)).toMatchObject({ path: '/api/docket/mark-notice', body: { read: true } });
+  await expect(row).not.toContainText('unread'); // at once, before Docket answers
+  await row.hover();
+  await row.getByRole('button', { name: 'Dismiss' }).click();
+  await expect.poll(() => asked.at(-1)?.path).toBe('/api/docket/dismiss-notice');
+  await expect(look.getByRole('listitem').filter({ hasText: 'Sara commented' })).toHaveCount(0);
+  await look.getByRole('button', { name: 'Mark all read' }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ path: '/api/docket/read-inbox', body: {} });
+  // the mention opens at its comment and is read on the way
+  await look.getByRole('link', { name: /^ENG-4 Retry failed webhook deliveries/ }).click();
+  await expect(page).toHaveURL(/\/docket\/ENG-4#comment-/);
+  expect(asked.findLast((a) => a.path === '/api/docket/mark-notice')?.body).toMatchObject({ read: true });
+});
+
+test('a notice swiped right by a finger is read (intercepted) @phone @one-theme', async ({ page }) => {
+  await guard(page);
+  const asked = await notices(page);
+  await page.goto('/');
+  await settled(page);
+  const row = group(page, 'Worth a look').getByRole('link', { name: /^ENG-1 Sign in with a passkey/ });
+  const box = await row.boundingBox();
+  if (!box) throw new Error('no row');
+  const at = (x: number) => ({
+    pointerType: 'touch',
+    pointerId: 7,
+    isPrimary: true,
+    clientX: x,
+    clientY: box.y + box.height / 2,
+  });
+  await row.dispatchEvent('pointerdown', at(box.x + 20));
+  for (const x of [box.x + 60, box.x + 140, box.x + box.width - 40]) await row.dispatchEvent('pointermove', at(x));
+  await row.dispatchEvent('pointerup', at(box.x + box.width - 40));
+  await expect.poll(() => asked.at(-1)).toMatchObject({ path: '/api/docket/mark-notice', body: { read: true } });
+  await expect(page).toHaveURL(/\/$/); // the drag was no tap
+});
+
+test('many things, long titles and long comments stay one row each, two lines @phone', async ({ page }) => {
+  await guard(page);
+  const long = 'I tried this on the staging box and the retries pile up when the endpoint is down for an hour. '.repeat(3);
+  await overviewWith(page, (d) => {
+    const needs = d.needs as { badge?: string; [field: string]: unknown }[];
+    const mention = needs.find((n) => n.badge === 'mention');
+    if (!mention) throw new Error('no mention');
+    for (let i = 0; i < 20; i++)
+      needs.push({
+        ...mention,
+        key: `docket:notice:${1000 + i}`,
+        notice: { id: 1000 + i, read: i % 2 === 0 },
+        title: `A very long issue title that will never fit on one phone line, number ${i}`,
+        detail: `Sara commented: ${long}`,
+      });
+  });
+  await page.goto('/');
+  await settled(page);
+  const rows = group(page, 'Worth a look').getByRole('link', { name: /A very long issue title/ });
+  await expect(rows).toHaveCount(20);
+  // one title line over one line of what happened: the row is as tall as any short one
+  const heights = await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().height)));
+  expect(new Set(heights).size).toBe(1);
+  expect(heights[0]).toBeLessThan(80);
+  // an unread title is bold, a read one is not
+  const weight = (n: number) =>
+    rows
+      .nth(n)
+      .getByText(/^A very long issue title/)
+      .evaluate((e) => getComputedStyle(e).fontWeight);
+  expect([await weight(0), await weight(1)]).toEqual(['400', '600']);
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(390); // no sideways scroll
 });
 
 test('decide on a desktop: Send holds with an Undo, and keys move, send and decline (intercepted) @one-theme', async ({

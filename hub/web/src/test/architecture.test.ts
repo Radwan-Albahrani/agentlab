@@ -43,8 +43,10 @@ describe('architecture', () => {
     expect(offenders(/stylex\.keyframes|repeating-linear-gradient|color-mix\(/, inDs)).toEqual([]);
   });
 
-  it('declares Tone once: the hub sends it (api/types)', () => {
-    expect(offenders(/\btype\s+Tone\s*=/, (path) => path === 'api/types.ts')).toEqual([]);
+  it("takes the hub's shapes from its contracts, as types only", () => {
+    // scripts/boundaries.ts also holds every name the hub's contracts export to this
+    expect(offenders(/\btype\s+Tone\s*=/)).toEqual([]);
+    expect(offenders(/^import\s+(?!type\b)[^;]*from\s+'@agentlab\/[^']+';$/m)).toEqual([]);
   });
 
   it('lets ds/ read api/ only for its types', () => {

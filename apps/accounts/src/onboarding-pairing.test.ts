@@ -29,9 +29,19 @@ describe('onboarding', () => {
 });
 
 function t3(): TestCtx {
-  const ctx = testCtx({ domain: 'agents.example.com', pairHost: '', authMode: 'cloudflare-access', published: '' });
-  return ctx;
+  return testCtx({ domain: 'agents.example.com', pairHost: '', authMode: 'cloudflare-access', published: '' });
 }
+
+// T3's CLI answering `t3 auth <what>` (e.g. 'pairing create') with what it prints.
+function answering(ctx: TestCtx, replies: Record<string, { code: number; out: string }>): void {
+  ctx.sh.answer = (argv) => {
+    const what = argv.slice(2, 4).join(' ');
+    const reply = argv[1] === 'auth' ? replies[what] : undefined;
+    return reply && { code: reply.code, stdout: reply.out, stderr: '' };
+  };
+}
+
+const ran = (ctx: TestCtx) => ctx.sh.execs.map((e) => e.argv);
 
 const made = (token = 'tok123') => ({
   code: 0,
@@ -41,21 +51,37 @@ const made = (token = 'tok123') => ({
 describe('pairing', () => {
   test('a browser link is on the cluster domain', async () => {
     const ctx = t3();
-    ctx.sh.replies.set('t3 auth pairing create', made());
+    answering(ctx, { 'pairing create': made() });
     const out = await pairing.pair(ctx, 'browser', 'my laptop');
     expect(out).toMatchObject({ available: true, url: 'https://agents.example.com/pair#token=tok123' });
-    expect(ctx.sh.ran[0]).toContain("--ttl 5m --label 'my laptop' --base-url 'https://agents.example.com'");
+    // word for word the shell line it was: t3 auth pairing create --json --ttl 5m --label 'my laptop' --base-url '...'
+    expect(ran(ctx)).toEqual([
+      [
+        't3',
+        'auth',
+        'pairing',
+        'create',
+        '--json',
+        '--ttl',
+        '5m',
+        '--label',
+        'my laptop',
+        '--base-url',
+        'https://agents.example.com',
+      ],
+    ]);
+    expect(ctx.sh.execs[0]?.opts).toMatchObject({ cwd: ctx.env.workspace, timeoutMs: 30_000 });
   });
 
   test('the app needs a pair host, except on a tailnet', async () => {
     const ctx = t3();
-    ctx.sh.replies.set('t3 auth pairing create', made());
+    answering(ctx, { 'pairing create': made() });
     expect((await pairing.pair(ctx, 'app', 'phone')).available).toBe(false);
-    expect(ctx.sh.ran).toEqual([]);
+    expect(ran(ctx)).toEqual([]);
     ctx.env.pairHost = 'sara-t3.example.com';
     const out = await pairing.pair(ctx, 'app', 'phone');
     expect(out).toMatchObject({ url: 'https://sara-t3.example.com/pair#token=tok123' });
-    expect(ctx.sh.ran[0]).toContain('--ttl 10m');
+    expect(ran(ctx)[0]?.slice(5, 9)).toEqual(['--ttl', '10m', '--label', 'phone']);
     ctx.env.pairHost = '';
     ctx.env.authMode = 'tailscale';
     expect(await pairing.pair(ctx, 'app', 'phone')).toMatchObject({ available: true });
@@ -64,14 +90,14 @@ describe('pairing', () => {
 
   test("a published T3's links use the hub page's host and the port", async () => {
     const ctx = t3();
-    ctx.sh.replies.set('t3 auth pairing create', made());
+    answering(ctx, { 'pairing create': made() });
     ctx.env.published = 't3=7101,browser=7103';
     for (const kind of ['browser', 'app'] as const) {
       expect(await pairing.pair(ctx, kind, 'phone', 'Homebox.Tailnet.ts.net')).toMatchObject({
         url: 'http://homebox.tailnet.ts.net:7101/pair#token=tok123',
       });
     }
-    expect(ctx.sh.ran.at(-1)).toContain("--base-url 'http://homebox.tailnet.ts.net:7101'");
+    expect(ran(ctx).at(-1)?.slice(-2)).toEqual(['--base-url', 'http://homebox.tailnet.ts.net:7101']);
     for (const bad of ['evil.com:80', 'evil.com/x', 'a b', "x';rm", '']) {
       expect(JSON.stringify(await pairing.pair(ctx, 'browser', '', bad))).toContain('https://agents.example.com/');
     }
@@ -81,7 +107,7 @@ describe('pairing', () => {
 
   test('on a tailnet, a link on the tailnet address or short name uses the MagicDNS name, so the app says Tailscale', async () => {
     const ctx = t3();
-    ctx.sh.replies.set('t3 auth pairing create', made());
+    answering(ctx, { 'pairing create': made() });
     Object.assign(ctx.env, { published: 't3=7101', authMode: 'tailscale', domain: 'homebox.tailnet.ts.net' });
     for (const host of ['100.100.1.2', 'homebox', 'HomeBox']) {
       expect(await pairing.pair(ctx, 'app', 'phone', host)).toMatchObject({
@@ -97,10 +123,22 @@ describe('pairing', () => {
     );
   });
 
+  test("a label is cut to plain words, and T3's own link wins", async () => {
+    const ctx = t3();
+    answering(ctx, {
+      'pairing create': { code: 0, out: `note\n${JSON.stringify({ credential: 'c1', pairUrl: 'https://t3/p#c1' })}` },
+    });
+    expect(await pairing.pair(ctx, 'browser', "<b>Sara's</b> phone; rm -rf")).toMatchObject({ url: 'https://t3/p#c1' });
+    expect(ran(ctx)[0]?.[8]).toBe('bSarasb phone rm -rf');
+  });
+
   test('T3 failing to make a link says so', async () => {
     const ctx = t3();
-    ctx.sh.replies.set('t3 auth pairing create', { code: 1, out: 'unknown' });
-    expect((await pairing.pair(ctx, 'browser', '')).available).toBe(false);
+    answering(ctx, { 'pairing create': { code: 1, out: 'unknown' } });
+    expect(await pairing.pair(ctx, 'browser', '')).toEqual({
+      available: false,
+      reason: 'T3 could not make a pairing link: unknown',
+    });
   });
 
   test('devices are paired sessions only, and revoke checks the session is one', async () => {
@@ -109,13 +147,29 @@ describe('pairing', () => {
       { sessionId: 'd1', subject: 'one-time-token', client: { label: 'phone', ipAddress: '10.0.0.5' } },
       { sessionId: 'b1', subject: 'mcp-client', client: { label: 'companion answer' } },
     ];
-    ctx.sh.replies.set('t3 auth session list', { code: 0, out: JSON.stringify(sessions) });
-    ctx.sh.replies.set('t3 auth session revoke', { code: 0, out: '' });
+    answering(ctx, {
+      'session list': { code: 0, out: JSON.stringify(sessions) },
+      'session revoke': { code: 0, out: '' },
+    });
     expect((await pairing.devices(ctx)).map((d) => d.id)).toEqual(['d1']);
     expect((await pairing.devices(ctx))[0]?.app).toBe('');
+    expect(ran(ctx)[0]).toEqual(['t3', 'auth', 'session', 'list', '--json']);
     expect(await pairing.revoke(ctx, 'b1')).toBe(pairing.NO_DEVICE);
+    expect(ran(ctx).some((a) => a.includes('revoke'))).toBe(false);
     expect(await pairing.revoke(ctx, 'd1')).toBe('');
-    expect(ctx.sh.ran.at(-1)).toBe("t3 auth session revoke 'd1'");
+    expect(ran(ctx).at(-1)).toEqual(['t3', 'auth', 'session', 'revoke', 'd1']);
+  });
+
+  test('T3 refusing a revoke says why; T3 failing to list shows no devices', async () => {
+    const ctx = t3();
+    const sessions = [{ sessionId: 'd1', subject: 'one-time-token' }];
+    answering(ctx, {
+      'session list': { code: 0, out: JSON.stringify(sessions) },
+      'session revoke': { code: 2, out: 'session is locked' },
+    });
+    expect(await pairing.revoke(ctx, 'd1')).toBe('T3 refused: session is locked');
+    answering(ctx, { 'session list': { code: 1, out: 'T3 is not running' } });
+    expect(await pairing.devices(ctx)).toEqual([]);
   });
 
   test('a device says which T3 app it is: the apps hold a bearer token, a browser a cookie', async () => {
@@ -133,7 +187,7 @@ describe('pairing', () => {
       session('3', 'browser-session-cookie', 'mobile'),
       session('4', 'dpop-access-token', 'tablet'),
     ];
-    ctx.sh.replies.set('t3 auth session list', { code: 0, out: JSON.stringify(sessions) });
+    answering(ctx, { 'session list': { code: 0, out: JSON.stringify(sessions) } });
     expect((await pairing.devices(ctx)).map((d) => [d.id, d.app])).toEqual([
       ['4', 'phone'],
       ['3', ''],

@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import type { DocketBoard } from '../api/types';
+import type { Board as DocketBoard } from '@agentlab/contracts/docket';
 import { insertMention, matchMentions, mentionables, mentionQuery, UPLOAD_ACCEPT, UPLOAD_MAX } from '../lib/docket';
 import {
   code,

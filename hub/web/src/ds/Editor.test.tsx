@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import type { DocketBoard } from '../api/types';
+import type { Board as DocketBoard } from '@agentlab/contracts/docket';
 import { Editor, type Upload } from './Editor';
 
 // The editor's files: picked, pasted or dropped, each holds its place in the text while it uploads, with its progress

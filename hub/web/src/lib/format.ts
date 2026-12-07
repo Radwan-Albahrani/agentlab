@@ -18,6 +18,17 @@ export function ago(t: number | null | undefined, now = Date.now() / 1000): stri
   return MONTH_DAY.format(at(t));
 }
 
+/** "now", "5m", "2h", "3d", then "Dec 1": an inbox row's time, as Linear's. */
+export function agoShort(t: number | null | undefined, now = Date.now() / 1000): string {
+  if (!t) return '';
+  const d = Math.max(0, now - t);
+  if (d < 60) return 'now';
+  if (d < 3600) return `${Math.floor(d / 60)}m`;
+  if (d < 86_400) return `${Math.floor(d / 3600)}h`;
+  if (d < 7 * 86_400) return `${Math.floor(d / 86_400)}d`;
+  return MONTH_DAY.format(at(t));
+}
+
 /** "Dec 1, 2026, 2:05 PM": the whole time, for a tap on a relative one. */
 export const exact = (t: number) => DATE_TIME.format(at(t));
 

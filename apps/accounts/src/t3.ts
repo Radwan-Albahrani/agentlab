@@ -1,12 +1,21 @@
 // The agent's T3 as the Accounts app reaches it: @agentlab/t3's client on the app's paths and shell, made per call so
 // a test that moves T3 (its endpoint, its shell) is followed.
 import { join } from 'node:path';
-import { client, type T3Client } from '@agentlab/t3';
+import { client, inAgent, type Cli, type T3Client } from '@agentlab/t3';
 import { Effect } from 'effect';
 import type { Ctx } from './ctx.ts';
 
 export function t3Userdata(ctx: Ctx): string {
   return join(ctx.paths.t3Home, 'userdata');
+}
+
+// T3's CLI in the agent, for @agentlab/t3/auth's pairing.
+export function t3Cli(ctx: Ctx): Cli {
+  return inAgent({
+    home: ctx.paths.t3Home,
+    workspace: ctx.env.workspace,
+    exec: (argv, opts) => ctx.sh.exec(argv, opts),
+  });
 }
 
 export function t3Of(ctx: Ctx): T3Client {

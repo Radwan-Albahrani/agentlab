@@ -77,11 +77,19 @@ async function infoOf(queue: Queue, job: Job): Promise<JobInfo> {
   };
 }
 
+// A start the agent already answered (or gave up on) must not swallow a new try of the same run: BullMQ keeps an ended job's id.
+async function dropEnded(queue: Queue, id: string): Promise<void> {
+  const job = await queue.getJob(id);
+  if (job && ((await job.isCompleted()) || (await job.isFailed()))) await job.remove();
+}
+
 export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
   const list = async (states: JobType[] = STATES): Promise<Job[]> => queue.getJobs(states, 0, LIMIT - 1);
   return {
     dispatch: async (data) => {
-      await add(queue, dispatch, data, { jobId: idOf(data, now()) });
+      const jobId = idOf(data, now());
+      if (data.call === 'startRun') await dropEnded(queue, jobId);
+      await add(queue, dispatch, data, { jobId });
     },
     notify: async (data: NotifyData) => {
       await add(queue, notify, data, { jobId: `notify-${data.notice}` });
@@ -170,7 +178,8 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     },
     failedFor: async (agents) => {
       const failed = await list(['failed']);
-      return failed.filter((j) => j.name === dispatch.name && agents.includes(about(j).agent ?? '')).length;
+      const theirs = failed.filter((j) => j.name === dispatch.name && agents.includes(about(j).agent ?? ''));
+      return Promise.all(theirs.map((j) => infoOf(queue, j)));
     },
     cancelFor: async (board, issues, by) => {
       const of = new Set(issues);
@@ -246,7 +255,10 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
       handle(mergeOk, async (data) => w.mergeOk(data.runId, data.by)),
       handle(notify, async (data) => w.notify(data)),
       handle(linearSync, async (data) => w.linearSync(data.board)),
-      handle(linearPush, async (data) => w.linearPush(data.board, data.issue)),
+      handle(linearPush, async (data, job) => {
+        await job.removeDeduplicationKey(); // an edit made during this push queues the next one
+        await w.linearPush(data.board, data.issue);
+      }),
       handle(linearImport, async (data, job) =>
         w.linearImport(data.board, job.attemptsMade + 1 >= (job.opts.attempts ?? 1), (done, total) =>
           job.updateProgress({ done, total }),

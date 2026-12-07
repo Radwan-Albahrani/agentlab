@@ -1,6 +1,7 @@
 // Files written whole or not at all: a temporary file beside the target, flushed, then renamed over it. A secret's
 // temporary file is 0600 from its creation, so its value is never readable by anyone else, even for a moment.
 import {
+  appendFileSync,
   closeSync,
   fchownSync,
   fsyncSync,
@@ -8,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeSync,
 } from 'node:fs';
@@ -36,6 +38,53 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, opts: W
     rmSync(tmp, { force: true });
     throw error;
   }
+}
+
+const LOCK_STALE_MS = 10_000;
+
+// Runs `fn` while holding `path`'s lock file, so the processes that append to or trim one log never overlap.
+function withLock<T>(path: string, fn: () => T): T {
+  const lock = `${path}.lock`;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, 'wx'));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      try {
+        // a holder that died leaves its lock behind
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true });
+      } catch {
+        continue;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+// One line added to a log; every writer of that log goes through here so a trim never drops it.
+export function appendLine(path: string, line: string): void {
+  withLock(path, () => {
+    appendFileSync(path, `${line}\n`);
+  });
+}
+
+// The log cut to its last `keep` lines once it holds more than `above`; lines appended meanwhile wait for the lock.
+export function trimLines(path: string, keep: number, above: number): void {
+  withLock(path, () => {
+    let lines: string[];
+    try {
+      lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
+    } catch {
+      return;
+    }
+    if (lines.length > above) writeFileAtomic(path, `${lines.slice(-keep).join('\n')}\n`);
+  });
 }
 
 // A symlink at `path` to `target`, swapped in whole: whoever opens `path` gets the old target or the new, never none.

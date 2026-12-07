@@ -1,13 +1,25 @@
 // A person's Docket inbox: mentions, replies on issues they follow, issues they follow done or canceled, issues
 // assigned to them or their agents, asks from their agents' runs, invitations. Each new notice is also a `notify` job
 // to the hub (counts and identifiers only).
-import { and, desc, eq, isNotNull, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, inArray, ne } from 'drizzle-orm';
+import {
+  NOTICES_SHOWN,
+  NOTICES_SHOWN_DAYS,
+  type docket,
+  type Notice,
+  type NoticeActor,
+} from '@agentlab/contracts/docket';
+import type { Output } from '@agentlab/contracts';
 import type { BoardRow, IssueRow } from './access.ts';
 import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
-import { boards, issues, notices, runs, subscribers } from './db/schema.ts';
+import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
 import { RUNNING, stuckQueued, type Actor } from '@agentlab/docket';
+
+type Needs = Output<typeof docket.needs>;
+const DAY_MS = 86_400_000;
+const EXCERPT = 160; // characters of a comment a notice carries
 
 export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
 
@@ -88,6 +100,50 @@ export async function tellClosed(
   }
 }
 
+// Who an actor key is, as a notice or an ask shows them.
+export function actorOf(ctx: Ctx, key: string): NoticeActor {
+  const name = nameOf(ctx, key);
+  if (key.startsWith('agent:')) {
+    const [agent = '', companion] = key.slice('agent:'.length).split('/');
+    return { kind: 'agent', name, agent, companion: companion ? name : '' };
+  }
+  const person = key.startsWith('person:') || key.startsWith('linear:');
+  return { kind: person ? 'person' : 'docket', name: key === 'pipeline' ? 'Docket' : name, agent: '', companion: '' };
+}
+
+// A comment's first words as plain text: Markdown marks, links and code blocks taken out, on one line.
+export function excerptOf(body: string): string {
+  const plain = body
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_~`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return plain.length > EXCERPT ? `${plain.slice(0, EXCERPT - 1).trimEnd()}…` : plain;
+}
+
+function noticeView(ctx: Ctx, n: typeof notices.$inferSelect): Notice {
+  const board = ctx.db.select().from(boards).where(eq(boards.id, n.board)).get();
+  const issue = n.issue ? ctx.db.select().from(issues).where(eq(issues.id, n.issue)).get() : undefined;
+  const said = n.comment ? ctx.db.select().from(comments).where(eq(comments.id, n.comment)).get() : undefined;
+  return {
+    id: n.id,
+    issue: board && issue ? identifier(board, issue) : '',
+    board: board?.key ?? '',
+    title: issue?.title ?? board?.name ?? '',
+    kind: n.kind,
+    by: nameOf(ctx, n.by),
+    actor: actorOf(ctx, n.by),
+    comment: said && !said.deleted ? n.comment : '',
+    excerpt: said && !said.deleted ? excerptOf(said.body) : '',
+    canceled: n.canceled,
+    at: n.at,
+    read: n.read,
+  };
+}
+
 export function inbox(ctx: Ctx, email: string, limit = 100) {
   const rows = ctx.db
     .select()
@@ -96,22 +152,23 @@ export function inbox(ctx: Ctx, email: string, limit = 100) {
     .orderBy(desc(notices.at), desc(notices.id))
     .limit(limit)
     .all();
-  const items = rows.map((n) => {
-    const board = ctx.db.select().from(boards).where(eq(boards.id, n.board)).get();
-    const issue = n.issue ? ctx.db.select().from(issues).where(eq(issues.id, n.issue)).get() : undefined;
-    return {
-      id: n.id,
-      issue: board && issue ? identifier(board, issue) : '',
-      board: board?.key ?? '',
-      kind: n.kind,
-      by: nameOf(ctx, n.by),
-      comment: n.comment,
-      canceled: n.canceled,
-      at: n.at,
-      read: n.read,
-    };
-  });
-  return { unread: unreadOf(ctx, email), items };
+  return { unread: unreadOf(ctx, email), items: rows.map((n) => noticeView(ctx, n)) };
+}
+
+// One of the person's notices read or unread again; false when it isn't theirs.
+export function markNotice(ctx: Ctx, email: string, id: number, read: boolean): boolean {
+  const where = and(eq(notices.person, email), eq(notices.id, id));
+  return ctx.db.update(notices).set({ read }).where(where).run().changes > 0;
+}
+
+// One of the person's notices taken out of their inbox; false when it isn't theirs.
+export function dismissNotice(ctx: Ctx, email: string, id: number): boolean {
+  return (
+    ctx.db
+      .delete(notices)
+      .where(and(eq(notices.person, email), eq(notices.id, id)))
+      .run().changes > 0
+  );
 }
 
 export function readInbox(ctx: Ctx, email: string, issue?: string): number {
@@ -124,48 +181,83 @@ export function readInbox(ctx: Ctx, email: string, issue?: string): number {
 }
 
 // The queued runs (of these agents; all of them when none are named) that nothing holds any more: stuck.
-function stuckRuns(ctx: Ctx, agents?: string[]): number {
+function stuckRuns(ctx: Ctx, agents?: string[]) {
   const now = ctx.now();
   return ctx.db
-    .select({ stage: runs.stage, wait: runs.wait, updated: runs.updated, agent: runs.agent })
+    .select({ issue: runs.issue, stage: runs.stage, wait: runs.wait, updated: runs.updated, agent: runs.agent })
     .from(runs)
     .where(eq(runs.stage, 'queued'))
     .all()
-    .filter((r) => (!agents || agents.includes(r.agent)) && stuckQueued(r, now)).length;
+    .filter((r) => (!agents || agents.includes(r.agent)) && stuckQueued(r, now));
 }
 
-// Home's Needs-you numbers: runs of their agents that wait on them, unread notices (and the newest), failed calls to
-// their agents, and their queued runs that are stuck.
-export async function needs(ctx: Ctx, email: string) {
-  const mine = agentsOf(ctx, email);
-  const asking = mine.length
-    ? ctx.db
-        .select({ id: runs.id, stage: runs.stage })
-        .from(runs)
-        .where(and(inArray(runs.agent, mine), isNotNull(runs.ask)))
-        .all()
-        .filter((r) => RUNNING.includes(r.stage)).length
-    : 0;
+// An issue as a Needs-you row names it: identifier, board key and title ('' when it is gone).
+function needIssue(ctx: Ctx, id: string): { issue: string; board: string; title: string } | undefined {
+  const issue = ctx.db.select().from(issues).where(eq(issues.id, id)).get();
+  const board = issue && ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
+  return issue && board ? { issue: identifier(board, issue), board: board.key, title: issue.title } : undefined;
+}
+
+// What their agents' issues ask of them: each running run's ask, and each start waiting for their OK.
+function asksOf(ctx: Ctx, mine: string[]): Needs['asks'] {
+  if (!mine.length) return [];
+  const out: Needs['asks'] = [];
+  const asking = ctx.db
+    .select()
+    .from(runs)
+    .where(and(inArray(runs.agent, mine), isNotNull(runs.ask)))
+    .all()
+    .filter((r) => RUNNING.includes(r.stage));
+  for (const r of asking) {
+    const about = needIssue(ctx, r.issue);
+    if (!about || !r.ask) continue;
+    const by = actorOf(ctx, `agent:${r.agent}${r.companion ? `/${r.companion}` : ''}`);
+    out.push({ ...about, kind: r.ask.kind, text: r.ask.text, by, pr: r.pr ?? null, at: r.ask.at });
+  }
   const starts = ctx.db
-    .select({ start: issues.start, assignee: issues.assignee })
+    .select()
     .from(issues)
     .where(and(eq(issues.archived, false), isNotNull(issues.start)))
-    .all()
-    .filter((i) => i.start?.state === 'ask' && i.assignee?.kind === 'agent' && mine.includes(i.assignee.agent)).length;
-  const waiting = asking + starts;
-  const newest = ctx.db
-    .select({ at: notices.at })
+    .all();
+  for (const i of starts) {
+    const a = i.assignee;
+    if (i.start?.state !== 'ask' || a?.kind !== 'agent' || !mine.includes(a.agent)) continue;
+    const about = needIssue(ctx, i.id);
+    if (!about) continue;
+    const by = actorOf(ctx, `agent:${a.agent}${a.companion ? `/${a.companion}` : ''}`);
+    out.push({ ...about, kind: 'start', text: i.start.why, by, pr: null, at: i.start.at });
+  }
+  return out.sort((x, y) => x.at - y.at);
+}
+
+// Home's Needs-you rows, one per thing: what their agents' issues ask of them, their newest notices (asks are rows of
+// their own), failed calls to their agents, and their queued runs that are stuck.
+export async function needs(ctx: Ctx, email: string): Promise<Omit<Needs, 'resumes'>> {
+  const mine = agentsOf(ctx, email);
+  const since = ctx.now() - NOTICES_SHOWN_DAYS * DAY_MS;
+  const shown = ctx.db
+    .select()
     .from(notices)
-    .where(and(eq(notices.person, email), eq(notices.read, false)))
-    .orderBy(desc(notices.at))
-    .limit(1)
-    .get();
+    .where(and(eq(notices.person, email), ne(notices.kind, 'ask'), gte(notices.at, since)))
+    .orderBy(desc(notices.at), desc(notices.id))
+    .limit(NOTICES_SHOWN)
+    .all();
+  const failed = mine.length ? await ctx.jobs.failedFor(mine) : [];
   return {
-    waiting,
+    asks: asksOf(ctx, mine),
     unread: unreadOf(ctx, email),
-    unreadAt: newest?.at ?? null,
-    failed: mine.length ? await ctx.jobs.failedFor(mine) : 0,
-    stuck: mine.length ? stuckRuns(ctx, mine) : 0,
+    notices: shown.map((n) => noticeView(ctx, n)),
+    failed: failed.flatMap((j) => {
+      const about = needIssue(ctx, j.issue);
+      if (!about) return [];
+      const reason = j.view.failedReason ?? 'It ran out of tries.';
+      const at = j.view.finishedAt ?? j.view.createdAt;
+      return [{ ...about, job: j.view.id, what: j.view.title, reason, agent: j.agent, at }];
+    }),
+    stuck: (mine.length ? stuckRuns(ctx, mine) : []).flatMap((r) => {
+      const about = needIssue(ctx, r.issue);
+      return about ? [{ ...about, agent: r.agent, at: r.updated }] : [];
+    }),
     version: version(ctx),
   };
 }
@@ -189,5 +281,5 @@ const SHOWN = `select
 // turns stuck with time alone.
 export function version(ctx: Ctx): string {
   const row = ctx.db.$client.query(SHOWN).get() as Record<string, string | null>;
-  return Bun.hash([...Object.values(row), stuckRuns(ctx)].join('|')).toString(36);
+  return Bun.hash([...Object.values(row), stuckRuns(ctx).length].join('|')).toString(36);
 }

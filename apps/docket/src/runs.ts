@@ -700,7 +700,15 @@ export function dismissResume(ctx: Ctx, who: PersonWho, issue: IssueRow): string
 
 // The issues of these agents whose run can be resumed, for their owner's Needs you.
 export function resumesOf(ctx: Ctx, agents: string[]) {
-  const out: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: Exclude<Resumable, ''> }[] = [];
+  const out: {
+    issue: string;
+    board: string;
+    title: string;
+    stage: 'failed' | 'stopped';
+    kind: Exclude<Resumable, ''>;
+    agent: string;
+    at: number;
+  }[] = [];
   const over = ctx.db
     .select()
     .from(runs)
@@ -712,8 +720,11 @@ export function resumesOf(ctx: Ctx, agents: string[]) {
     const issue = ctx.db.select().from(issues).where(eq(issues.id, run.issue)).get();
     if (!kind || !issue || issue.run !== run.id || issue.archived || closed(ctx, issue)) continue;
     const board = ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
-    if (board)
-      out.push({ issue: identifier(board, issue), board: board.key, stage: run.stage as 'failed' | 'stopped', kind });
+    if (board) {
+      const stage = run.stage as 'failed' | 'stopped';
+      const about = { issue: identifier(board, issue), board: board.key, title: issue.title };
+      out.push({ ...about, stage, kind, agent: run.agent, at: run.updated });
+    }
   }
   return out;
 }
@@ -792,7 +803,7 @@ export async function decide(
       return 'Left open: merge it on GitHub when you want; Docket follows.';
     }
     const at = ctx.now() + UNDO_MS;
-    ctx.db.update(runs).set({ mergeAt: at }).where(eq(runs.id, run.id)).run();
+    ctx.db.update(runs).set({ mergeAt: at, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
     await ctx.jobs.mergeOk(run.id, by, UNDO_MS);
     return `Merging in ${UNDO_MS / 1000} s.`;
   }
@@ -802,7 +813,7 @@ export async function decide(
     return 'Sent to the agent.';
   }
   if (kind === 'stop') {
-    ctx.db.update(runs).set({ ask: null }).where(eq(runs.id, run.id)).run();
+    ctx.db.update(runs).set({ ask: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
     if (yes) await stopRun(ctx, issue, by, 'taken off the agent');
     return yes ? 'Stopping its T3 chat.' : 'It finishes this run.';
   }
@@ -828,7 +839,7 @@ export async function undo(ctx: Ctx, who: PersonWho, issue: IssueRow): Promise<s
   if (run.mergeAt <= ctx.now() || !(await ctx.jobs.undoMerge(run.id))) {
     throw new DocketError('Too late to undo: it is merging.');
   }
-  ctx.db.update(runs).set({ mergeAt: 0 }).where(eq(runs.id, run.id)).run();
+  ctx.db.update(runs).set({ mergeAt: 0, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
   log(ctx, issue.id, 'decided', `person:${who.email}`, '', '', 'merge: undone');
   return 'Undone: nothing was merged.';
 }
@@ -837,7 +848,7 @@ export async function undo(ctx: Ctx, who: PersonWho, issue: IssueRow): Promise<s
 export async function mergeOkRan(ctx: Ctx, runId: string, by: string): Promise<void> {
   const run = ctx.db.select().from(runs).where(eq(runs.id, runId)).get();
   if (run?.stage !== 'merge_ok' || !run.mergeAt) return; // undone, stopped, or merged meanwhile
-  ctx.db.update(runs).set({ mergeAt: 0 }).where(eq(runs.id, run.id)).run();
+  ctx.db.update(runs).set({ mergeAt: 0, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
   await sendDecide(ctx, run, 'merge', true, by);
 }
 
@@ -879,11 +890,11 @@ export async function assigned(ctx: Ctx, before: IssueRow, after: IssueRow, boar
         text: 'It was taken off the agent while it works on it. Stop the run?',
         at: ctx.now(),
       };
-      ctx.db.update(runs).set({ ask }).where(eq(runs.id, run.id)).run();
+      ctx.db.update(runs).set({ ask, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
       if (owner) await addNotice(ctx, { person: owner, board, issue: after, kind: 'ask', by });
     }
   } else if (isRunning(run) && run.ask?.kind === 'stop') {
-    ctx.db.update(runs).set({ ask: null }).where(eq(runs.id, run.id)).run();
+    ctx.db.update(runs).set({ ask: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
   }
   if (before.start && after.assignee?.kind !== 'agent') setStart(ctx, after, null);
   const now = after.assignee;

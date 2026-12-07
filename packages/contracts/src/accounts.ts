@@ -11,7 +11,7 @@ export const PORT = 8790;
 export const KEY_HEADER = 'x-accounts-key';
 export const KEYS_DIR = 'accounts'; // under agentlab's secrets folder: <agent>.key
 
-const Flow = z.object({
+export const Flow = z.object({
   key: z.string(),
   name: z.string(),
   hint: z.string(),
@@ -26,7 +26,7 @@ const Flow = z.object({
 });
 export type Flow = z.infer<typeof Flow>;
 
-const LoginState = z.object({
+export const LoginState = z.object({
   active: z.boolean(),
   url: z.string(),
   finished: z.boolean(),
@@ -46,9 +46,14 @@ export const Connector = z.object({
   token: z.boolean().optional(), // called with a token the owner gave, so no sign-in
   offline: z.boolean().optional(), // a token one whose address answers nothing (the computer is off, the tunnel stopped)
 });
+export type Connector = z.infer<typeof Connector>;
 
-const Window = z.object({ label: z.string(), used: z.number(), resetsAt: z.number().nullable() });
+// used: 0-100; resetsAt: epoch seconds, null when unknown
+export const PoolWindow = z.object({ label: z.string(), used: z.number(), resetsAt: z.number().nullable() });
+export type PoolWindow = z.infer<typeof PoolWindow>;
 
+// current: the account new requests go to; problem: why it can't serve until signed in again ('' = fine); resting: why
+// rotation skips it for now (near its limit, rate limited)
 export const PoolAccount = z.object({
   name: z.string(),
   provider: z.enum(['claude', 'codex']),
@@ -56,15 +61,18 @@ export const PoolAccount = z.object({
   current: z.boolean(),
   problem: z.string(),
   resting: z.string(),
-  windows: z.array(Window),
+  windows: z.array(PoolWindow),
 });
+export type PoolAccount = z.infer<typeof PoolAccount>;
 
+// The agent's own account pool and its two sign-ins.
 export const Pool = z.object({
   running: z.boolean(),
   routes: z.object({ claude: z.boolean(), codex: z.boolean() }),
   accounts: z.array(PoolAccount),
   flows: z.array(Flow),
 });
+export type Pool = z.infer<typeof Pool>;
 
 export const Device = z.object({
   id: z.string(),
@@ -77,12 +85,14 @@ export const Device = z.object({
   connected: z.boolean(),
   app: z.enum(['', 'phone', 'desktop']).default(''), // the T3 app it is; '' for a browser
 });
+export type Device = z.infer<typeof Device>;
 
 export const Onboarding = z.object({
   done: z.boolean(), // the gate opens T3 only then
   ready: z.boolean(), // an AI sign-in is there: the owner may finish
   steps: z.array(z.object({ id: z.string(), done: z.boolean(), optional: z.boolean() })),
 });
+export type Onboarding = z.infer<typeof Onboarding>;
 
 const Masked = z.object({ masked: z.string(), length: z.number().int() });
 
@@ -157,6 +167,7 @@ export type Summary = z.infer<typeof Summary>;
 // chat went on some other way first, or was settled: note says how), failed (T3 refused; tried again), gave_up (out of
 // tries), cancelled (the owner said not to continue it; its run is never nudged again).
 export const NUDGE_STATES = ['scheduled', 'sent', 'failed', 'dropped', 'gave_up', 'cancelled'] as const;
+export type NudgeState = (typeof NUDGE_STATES)[number];
 export const Nudge = z.object({
   run: z.string(),
   thread: z.string(),
@@ -215,6 +226,7 @@ export const AgentCompanions = Companions.extend({
   companions: z.array(Companion.extend({ apps: z.array(z.string()) })),
 });
 export type AgentCompanions = z.infer<typeof AgentCompanions>;
+export type AgentCompanion = AgentCompanions['companions'][number];
 
 const Message = z.object({ message: z.string() }); // '' when it simply worked
 
@@ -258,6 +270,20 @@ const Watched = z.object({
   errors: z.record(z.string(), Item),
   items: z.record(z.string(), z.array(Item)),
 });
+
+// A pairing link for a browser or the T3 app, or why none can be made.
+export const PairLink = z.discriminatedUnion('available', [
+  z.object({
+    available: z.literal(true),
+    kind: z.enum(['browser', 'app']),
+    url: z.string(),
+    token: z.string(),
+    expires: z.string(),
+    id: z.string(),
+  }),
+  z.object({ available: z.literal(false), reason: z.string() }),
+]);
+export type PairLink = z.infer<typeof PairLink>;
 
 export const accounts = {
   page: call({ method: 'GET', path: '/api/page', input: z.object({}), output: Page }),
@@ -307,17 +333,7 @@ export const accounts = {
     method: 'POST',
     path: '/api/pair',
     input: z.object({ kind: z.enum(['browser', 'app']), label: z.string().default(''), host: z.string().default('') }),
-    output: z.discriminatedUnion('available', [
-      z.object({
-        available: z.literal(true),
-        kind: z.string(),
-        url: z.string(),
-        token: z.string(),
-        expires: z.string(),
-        id: z.string(),
-      }),
-      z.object({ available: z.literal(false), reason: z.string() }),
-    ]),
+    output: PairLink,
   }),
   nudges: call({
     method: 'GET',

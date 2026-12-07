@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useChannels } from '../api/queries';
-import type { ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '../api/types';
+import type { ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '@agentlab/contracts/hub-system';
 import { attachLine, canPause, canResume, lifeLine, lifePill, showsLinking } from '../lib/channels';
 import { plural } from '../lib/format';
 import {

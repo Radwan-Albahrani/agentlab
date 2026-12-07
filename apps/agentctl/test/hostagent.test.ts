@@ -247,6 +247,7 @@ describe('Setup', () => {
     ]);
     spyOn(hostagent.host, 'addProject').mockImplementation((_cfg, p) => {
       added.push(p.path);
+      return Promise.resolve();
     });
     spyOn(hostagent.host, 'installCodeIndex').mockImplementation((_cfg, dir) => {
       mkdirSync(dir, { recursive: true });
@@ -833,5 +834,49 @@ describe('Status', () => {
     } finally {
       done();
     }
+  });
+});
+
+describe('host-agent pair', () => {
+  test("the host agent's own T3 makes the link, run as it: the command agentctl ran itself before", async () => {
+    quiet();
+    const cfg = on();
+    const ran: { cmd: string[]; opts: util.RunOptions | undefined }[] = [];
+    spyOn(util, 'isRoot').mockReturnValue(true);
+    spyOn(util, 'run').mockImplementation((cmd, opts) => {
+      ran.push({ cmd, opts });
+      return [0, JSON.stringify({ id: 'p1', token: 'tok', expiresAt: 'soon' })];
+    });
+    const made = await hostagent.pair(cfg, '');
+    expect(made).toEqual({ url: `${hostagent.url(cfg)}/pair#token=tok`, expires: 'soon' });
+    expect(ran.map((r) => r.cmd)).toEqual([
+      [
+        't3',
+        'auth',
+        'pairing',
+        'create',
+        '--json',
+        '--ttl',
+        '30m',
+        '--label',
+        'host agent',
+        '--base-url',
+        hostagent.url(cfg),
+      ],
+    ]);
+    expect(ran[0]?.opts?.cwd).toBe(cfg.host_agent.workspace);
+    expect(ran[0]?.opts?.env?.['HOME']).toBe(cfg.host_agent.home);
+    expect(ran[0]?.opts?.env?.['PATH']).toBe(hostagent.path(cfg));
+  });
+
+  test("T3's refusal fails the command with what T3 said", async () => {
+    quiet();
+    spyOn(util, 'isRoot').mockReturnValue(true);
+    spyOn(util, 'run').mockReturnValue([1, 'no such option --base-url']);
+    const failed = await hostagent.pair(on(), 'phone').then(
+      () => '',
+      (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
+    );
+    expect(failed).toBe('T3 could not make a pairing link: no such option --base-url');
   });
 });

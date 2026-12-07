@@ -47,6 +47,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   const resyncs: string[] = [];
   let release = (): void => undefined;
   let repairing = Promise.resolve();
+  let pushing = Promise.resolve(); // a push runs until this settles
 
   beforeAll(() => {
     conn = { ...connection(socket), db: 9 };
@@ -59,6 +60,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     for (const seen of [reachable, refusing]) seen.clear();
     for (const list of [called, merged, pushed, gaveUp, missed, imported, resyncs]) list.length = 0;
     repairing = new Promise<void>((done) => (release = done)); // a repair runs until the test ends
+    pushing = Promise.resolve();
     await obliterateAll(queue);
     worker = startWorker(conn, world().ctx, {
       call: (d) => {
@@ -82,7 +84,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       linearSync: () => Promise.resolve(),
       linearPush: (_board, issue) => {
         pushed.push(issue);
-        return Promise.resolve();
+        return pushing;
       },
       linearImport: async (_board, last, progress) => {
         imported.push(last);
@@ -127,6 +129,42 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(missed[0]).toBe('r1'); // but its run can say it waits for its agent
   });
 
+  test('a start tried again after it went through is a new job', async () => {
+    const start: DispatchData = {
+      call: 'startRun',
+      agent: 'omar',
+      issue: 'issue-r2',
+      input: {
+        runId: 'r2',
+        issue: {
+          identifier: 'ENG-1',
+          title: 'T',
+          body: '',
+          url: '',
+          board: { id: 'b1', key: 'ENG', name: 'Eng' },
+          labels: [],
+          priority: 0,
+        },
+        hints: { comments: [], links: [] },
+        settings: { plans: 'risky', merge: 'ask', rounds: 1 },
+        resume: false,
+        earlier: [],
+      },
+    };
+    reachable.add('omar');
+    await jobs.dispatch(start);
+    await until(
+      async () => (await jobs.find('start-r2'))?.view.state,
+      (s) => s === 'completed',
+    );
+    await jobs.dispatch(start); // the owner's Try again
+    await until(
+      () => Promise.resolve(called.length),
+      (n) => n === 2,
+    );
+    expect(called.map(idOf)).toEqual(['r2', 'r2']);
+  });
+
   test('a refusal no retry changes fails at once, is counted for its agent, retried and dismissed', async () => {
     refusing.add('sara');
     await jobs.dispatch(stop('r2', 'sara'));
@@ -136,8 +174,8 @@ describe.skipIf(!socket)('on a real queue', () => {
     );
     expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: 'sara turned it down: No run r2.' });
     expect(gaveUp).toEqual([['r2', 'sara turned it down: No run r2.']]); // its last try: the issue shows it
-    expect(await jobs.failedFor(['sara'])).toBe(1);
-    expect(await jobs.failedFor(['omar'])).toBe(0);
+    expect((await jobs.failedFor(['sara'])).map((j) => [j.view.id, j.issue])).toEqual([['stop-r2', 'issue-r2']]);
+    expect(await jobs.failedFor(['omar'])).toEqual([]);
     expect((await jobs.list('failed')).map((j) => [j.view.id, j.agent, j.issue])).toEqual([
       ['stop-r2', 'sara', 'issue-r2'],
     ]);
@@ -195,6 +233,25 @@ describe.skipIf(!socket)('on a real queue', () => {
     );
     await Bun.sleep(300);
     expect(pushed.sort()).toEqual(['i1', 'i2']);
+  });
+
+  test('an edit made while its issue’s push runs queues the next push', async () => {
+    let finish = (): void => undefined;
+    pushing = new Promise<void>((done) => (finish = done));
+    await jobs.linearPush('b1', 'i1');
+    await until(
+      () => Promise.resolve(pushed),
+      (p) => p.length >= 1,
+      8000,
+    );
+    await jobs.linearPush('b1', 'i1');
+    finish();
+    await until(
+      () => Promise.resolve(pushed),
+      (p) => p.length >= 2,
+      8000,
+    );
+    expect(pushed).toEqual(['i1', 'i1']);
   });
 
   test('a board with Linear gets its schedulers, the sync and the 6-hourly re-sync, removed when it is turned off', async () => {

@@ -227,6 +227,7 @@ export const CLEANUP_KINDS = [
   'files',
   'temp',
 ] as const;
+export type CleanupKind = (typeof CLEANUP_KINDS)[number];
 export const CleanupItem = z.object({
   kind: z.enum(CLEANUP_KINDS),
   agent: z.string(), // '' = the host's own

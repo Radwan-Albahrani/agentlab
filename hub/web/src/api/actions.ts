@@ -2,13 +2,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '../lib/decision';
 import { api, post } from './client';
-import type * as T from './types';
+import type { Companion, Decision } from '@agentlab/contracts/hub-companions';
+import type { Overview } from '@agentlab/contracts/hub';
 
 // What the hub's pages change, optimistically: the page shows the change at once and the hub is told after.
 
 export interface Asked {
   companion: string;
-  d: T.Decision;
+  d: Decision;
 }
 
 export interface Decisions {
@@ -215,15 +216,44 @@ export function useLater() {
   );
 }
 
+/** A Docket notice on Needs you read, unread again or dismissed: shown at once, put back when Docket refuses. */
+export function useNotice() {
+  const qc = useQueryClient();
+  return useCallback(
+    async (id: number, change: { read: boolean } | 'dismiss') => {
+      const before = qc.getQueryData<Overview>(['overview']);
+      await qc.cancelQueries({ queryKey: ['overview'] });
+      qc.setQueryData<Overview>(['overview'], (o) => {
+        if (!o?.needs) return o;
+        const needs =
+          change === 'dismiss'
+            ? o.needs.filter((n) => n.notice?.id !== id)
+            : o.needs.map((n) => (n.notice?.id === id ? { ...n, notice: { id, read: change.read } } : n));
+        return { ...o, needs };
+      });
+      try {
+        await (change === 'dismiss'
+          ? post('/api/docket/dismiss-notice', { notice: id })
+          : post('/api/docket/mark-notice', { notice: id, read: change.read }));
+      } catch (e) {
+        qc.setQueryData(['overview'], before);
+        throw e;
+      }
+      void qc.invalidateQueries({ queryKey: ['docket', 'inbox'] });
+    },
+    [qc],
+  );
+}
+
 /** Turns one of a companion's channel features on or off (or sets its word): shown at once, put back on a refusal. */
 export function useChannelFeature(companion: string) {
   const qc = useQueryClient();
   return useCallback(
     async (app: string, key: string, value: unknown) => {
       const query = ['companion', companion];
-      const before = qc.getQueryData<T.Companion>(query);
+      const before = qc.getQueryData<Companion>(query);
       if (before)
-        qc.setQueryData<T.Companion>(query, {
+        qc.setQueryData<Companion>(query, {
           ...before,
           apps: before.apps.map((a) =>
             a.id === app ? { ...a, features: a.features.map((f) => (f.key === key ? { ...f, value } : f)) } : a,

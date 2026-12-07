@@ -43,10 +43,16 @@ const ONLY_IN: OnlyIn[] = [
     why: "which chat is a worker or a subagent: @agentlab/t3db's isWorker, isSubagent",
   },
   {
-    pattern: /orchestration\.dispatchCommand|['"]thread['"],\s*['"](start|send)['"]|['"]auth['"],\s*['"]session['"]/,
-    // beside it: agentctl asking an agent's T3 to merge its template, from the host through docker exec
-    allowed: ['packages/t3/**', 'apps/agentctl/src/template.ts', '**/*.test.ts'],
+    pattern:
+      /orchestration\.dispatchCommand|['"]thread['"],\s*['"](start|send)['"]|['"]project['"],\s*['"]add['"]|['"]auth['"],\s*['"](session|pairing)['"]|['"]t3 (auth|thread|project)\b/,
+    allowed: ['packages/t3/**', '**/*.test.ts'],
     why: "T3's CLI and RPC are called by @agentlab/t3 alone (typed errors, one wide event per action)",
+  },
+  {
+    // T3's browser sign-in: its session cookie, its session check and its one-time credential's redemption
+    pattern: /t3_session_|\/api\/auth\/(session|browser-session)/,
+    allowed: ['packages/t3/**', '**/*.test.ts', 'apps/gate/src/testing.ts', 'apps/hub/test/**'],
+    why: 'pairing and sign-in to T3 go through @agentlab/t3/auth alone (typed errors, one wide event per call)',
   },
   {
     pattern: /server-runtime\.json/,
@@ -134,6 +140,33 @@ function cycles(list: Member[]): string[] {
   return problems;
 }
 
+// The hub's web app reads the hub's answers as the contracts' types: it imports them as types only (nothing of the
+// workspace is bundled into it) and never declares one of their names again by hand.
+const WEB = 'hub/web/src';
+const HUB_CONTRACTS = /^packages\/contracts\/src\/hub(?:-[a-z]+)?\.ts$/;
+
+function webProblems(root: string, contracts: string[]): string[] {
+  if (!existsSync(join(root, WEB))) return [];
+  const names = new Set<string>();
+  for (const file of contracts) {
+    const rel = relative(root, file).split(sep).join('/');
+    if (!HUB_CONTRACTS.test(rel)) continue;
+    for (const m of readFileSync(file, 'utf8').matchAll(/^export (?:const|type) (\w+)/gm)) names.add(m[1] ?? '');
+  }
+  const problems: string[] = [];
+  for (const file of sources(root, WEB)) {
+    const rel = relative(root, file).split(sep).join('/');
+    const code = readFileSync(file, 'utf8');
+    for (const m of code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
+      problems.push(`${rel}: imports ${m[1]} as a value; the web app takes its types only`);
+    }
+    for (const m of code.matchAll(/^(?:export\s+)?(?:interface|type)\s+(\w+)\b/gm)) {
+      if (names.has(m[1] ?? '')) problems.push(`${rel}: declares ${m[1]}, which the hub's contracts own`);
+    }
+  }
+  return problems;
+}
+
 export function check(root: string): string[] {
   const list = members(root);
   const byName = new Map(list.map((m) => [m.name, m]));
@@ -172,6 +205,8 @@ export function check(root: string): string[] {
       }
     }
   }
+  const contracts = byName.get('@agentlab/contracts');
+  problems.push(...webProblems(root, contracts ? sources(root, contracts.dir) : []));
   return problems;
 }
 

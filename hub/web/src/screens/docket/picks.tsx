@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDocketAct, useDocketBoard } from '../../api/docket';
-import type { DocketActor, DocketBoard, DocketBoardSummary, DocketCard } from '../../api/types';
+import type {
+  Actor as DocketActor,
+  Board as DocketBoard,
+  BoardSummary as DocketBoardSummary,
+  IssueCard as DocketCard,
+} from '@agentlab/contracts/docket';
 import {
   actorKey,
   addDays,
@@ -405,7 +410,7 @@ export function MoveIssues({
       }
       const reply = await act('move-issues', { issues: cards.map((c) => c.id), board: to.key });
       // an issue its agent is working on stays, and Docket says why
-      const stayed = reply?.results?.filter((r) => !r.moved) ?? [];
+      const stayed = reply && 'results' in reply ? reply.results.filter((r) => !r.moved) : [];
       const firstStayed = stayed[0];
       if (firstStayed) {
         const name = cards.find((c) => c.id === firstStayed.issue)?.identifier ?? firstStayed.issue;

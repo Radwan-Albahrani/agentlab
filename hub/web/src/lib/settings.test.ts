@@ -1,4 +1,4 @@
-import type { SettingField } from '../api/types';
+import type { SettingField } from '@agentlab/contracts/hub-companions';
 import { guessSlack, summaryOf } from './settings';
 import { whoByChannel } from './who';
 

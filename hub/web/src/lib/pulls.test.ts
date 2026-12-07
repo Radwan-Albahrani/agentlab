@@ -1,4 +1,4 @@
-import type { Pull } from '../api/types';
+import type { Pull } from '@agentlab/contracts/hub-companions';
 import { arrange, grouped, matches, outdated, planLine, sizeLine } from './pulls';
 
 const pull = (over: Partial<Pull>): Pull => ({
