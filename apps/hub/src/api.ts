@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { buttonOf, signApproval } from '@agentlab/contracts/approval';
 import { ActInput } from '@agentlab/contracts/watch';
 import * as actions from './actions.ts';
-import { chatApps, companions, displayName } from './cluster.ts';
+import type { AgentCompanions } from '@agentlab/contracts/accounts';
+import { apps, chatApps, companions, displayName } from './cluster.ts';
 import { cancelledRuns } from './notify/t3.ts';
 import { mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
@@ -147,7 +148,14 @@ export const GET: readonly Route[] = [
   // the chats a usage limit paused (the card's count), each with who continues it
   route('GET', `/api/agents/${AGENT}/paused`, OWN(), (v, m) => paused(v, m[0] ?? '')),
   // the agent's companions as its owner keeps them: role, prompt, model, connectors and Docket tools
-  route('GET', `/api/agents/${AGENT}/companions`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'companions', {})),
+  route('GET', `/api/agents/${AGENT}/companions`, OWN(), async (v, m): Promise<AgentCompanions> => {
+    const r = await v.hub.agents.get(m[0] ?? '', 'companions', {});
+    const cluster = v.hub.cluster();
+    return {
+      ...r,
+      companions: r.companions.map((c) => ({ ...c, apps: c.container ? apps(cluster, c.container) : [] })),
+    };
+  }),
   // the agent's background jobs (its owner's to see, retry or dismiss)
   route('GET', `/api/agents/${AGENT}/jobs`, OWN(), async (v, m) => ({ jobs: await v.hub.agents.jobs(m[0] ?? '') })),
   // the agent's PR watches: each one's machine state, claims and checks, hits and fixes (its owner's only), with links
