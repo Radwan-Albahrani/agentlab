@@ -37,7 +37,7 @@ create table orchestration_v2_projection_messages (message_id text primary key, 
 create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key, thread_id text not null,
   kind text, status text, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
-  ordinal integer, type text, status text, payload_json text not null);
+  run_id text, ordinal integer, type text, status text, payload_json text not null);
 `;
 
 let dir = '';

@@ -5,21 +5,19 @@ import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.t
 import {
   CLAIM_STATES,
   FIX_STATES,
-  MONITOR_STATES,
   NOTICE_KINDS,
   SIGNIN_STATES,
   WATCH_STATES,
   type Called,
+  type Evidence,
   type NoticeButton,
   type WatchLog,
   type WatchView,
 } from '@agentlab/contracts/watch';
 import type { ClaimContext } from '../watch/claim-machine.ts';
 import type { FixContext } from '../watch/fix-machine.ts';
-import type { MonitorContext } from '../watch/monitor-machine.ts';
-import type { Baseline } from '../watch/rules.ts';
 import type { SigninContext } from '../watch/signin-machine.ts';
-import type { Ask, Claim, Monitor, RepoConfig } from '../watch/spec.ts';
+import type { Ask, CheckOut, Claim, Plan, RepoConfig } from '../watch/spec.ts';
 import type { WatchContext } from '../watch/watch-machine.ts';
 
 // Which companion a T3 chat speaks for (its id in companions.json): its Docket tools and role. A chat with no row is
@@ -95,25 +93,20 @@ export const watches = sqliteTable('watches', {
   state: text('state', { enum: WATCH_STATES }).notNull(),
   context: text('context', { mode: 'json' }).$type<WatchContext>().notNull(),
   thread: text('thread').notNull().default(''),
+  // the model each of its chat's steps ran on (the exploration, the looks into claims), as T3 showed it
+  models: text('models', { mode: 'json' })
+    .$type<{ explore: string; look: string }>()
+    .notNull()
+    .default({ explore: '', look: '' }),
   config: text('config', { mode: 'json' }).$type<RepoConfig | null>(),
-  asks: text('asks', { mode: 'json' }).$type<Ask[]>().notNull().default([]), // calls not read-only its plan asks for
+  plan: text('plan', { mode: 'json' }).$type<Plan>().notNull().default({ reads: [], watchFor: [] }),
+  asks: text('asks', { mode: 'json' }).$type<Ask[]>().notNull().default([]), // a release tool not read-only it asks for
   answer: text('answer').notNull().default(''), // the owner's words on how they check production
   noSignal: text('no_signal', { mode: 'json' }).$type<string[]>().notNull().default([]),
   log: text('log', { mode: 'json' }).$type<WatchLog[]>().notNull().default([]),
   summary: text('summary').notNull().default(''),
   created: real('created').notNull(),
   updated: real('updated').notNull(),
-});
-
-// One monitor of a watch: what the exploration wrote, its machine (watch/monitor-machine.ts) and its baseline.
-export const watchMonitors = sqliteTable('watch_monitors', {
-  id: text('id').primaryKey(), // <watch>/<monitor>
-  watchId: text('watch_id').notNull(),
-  spec: text('spec', { mode: 'json' }).$type<Monitor>().notNull(),
-  state: text('state', { enum: MONITOR_STATES }).notNull(),
-  context: text('context', { mode: 'json' }).$type<MonitorContext>().notNull(),
-  baseline: text('baseline', { mode: 'json' }).$type<Baseline | null>(),
-  lastTick: real('last_tick').notNull().default(0), // the end of the window the last tick read
 });
 
 // One claim of a watch's PR: what the exploration wrote down and its machine (watch/claim-machine.ts).
@@ -125,40 +118,38 @@ export const watchClaims = sqliteTable('watch_claims', {
   context: text('context', { mode: 'json' }).$type<ClaimContext>().notNull(),
 });
 
-// What one tick read of one monitor, so the hub draws its line without asking the tool again.
-export const watchPoints = sqliteTable('watch_points', {
-  id: text('id').primaryKey(), // <watch>/<monitor>/<to>
+// One scheduled check (watch/engine.ts check): the read-only chat it ran in, the window it looked at, what came back.
+export const watchChecks = sqliteTable('watch_checks', {
+  id: text('id').primaryKey(), // <watch>/<at>
   watchId: text('watch_id').notNull(),
-  monitorId: text('monitor_id').notNull(),
-  from: real('from').notNull(),
-  to: real('to').notNull(),
-  value: real('value').notNull(), // all groups together
-  usual: real('usual').notNull(),
-  samples: real('samples').notNull().default(0), // the events behind it
-  verdict: text('verdict', { enum: ['quiet', 'fired', 'missed'] }).notNull(),
-  why: text('why').notNull().default(''), // a missed tick's reason
+  thread: text('thread').notNull(), // its check chat
+  model: text('model').notNull().default(''),
+  runId: text('run_id').notNull().default(''),
+  from: real('from').notNull(), // the window it looked at
+  at: real('at').notNull(),
+  state: text('state', { enum: ['running', 'done', 'missed'] }).notNull(),
+  why: text('why').notNull().default(''), // why it missed
+  output: text('output', { mode: 'json' }).$type<CheckOut | null>(),
 });
 
-// A signature that fired (a monitor and group): it wakes the model once, later ticks add to its count; its fix machine
-// (watch/fix-machine.ts) once a wake took it.
+// A claim a check saw not working, or something new it saw break: it wakes the model once, later checks update it;
+// its fix machine (watch/fix-machine.ts) once a wake took it.
 export const watchHits = sqliteTable('watch_hits', {
-  id: text('id').primaryKey(), // <watch>/<monitor>/<group hash>
+  id: text('id').primaryKey(), // <watch>/claim/<claim> or <watch>/broke/<title hash>
   watchId: text('watch_id').notNull(),
-  monitorId: text('monitor_id').notNull(),
   claim: text('claim').notNull().default(''), // the claim whose failure it is; '' for something new that broke
   isNew: integer('is_new', { mode: 'boolean' }).notNull().default(false), // never seen before release
-  group: text('group').notNull(),
-  title: text('title').notNull(), // the group as read (the hub's), never sent to chat apps
-  value: real('value').notNull(), // the latest window's
-  usual: real('usual').notNull(),
-  minutes: real('minutes').notNull(),
-  total: real('total').notNull(), // every window's since it first fired
+  title: text('title').notNull(), // the check's words (the hub's), sent to chat apps only made plain
+  why: text('why').notNull().default(''), // what the check saw
   severe: integer('severe', { mode: 'boolean' }).notNull().default(false),
-  link: text('link').notNull().default(''),
-  evidence: text('evidence', { mode: 'json' }).$type<Record<string, unknown>[]>().notNull().default([]),
+  evidence: text('evidence', { mode: 'json' }).$type<Evidence[]>().notNull().default([]),
   first: real('first').notNull(),
   last: real('last').notNull(),
   woken: integer('woken', { mode: 'boolean' }).notNull().default(false),
+  models: text('models', { mode: 'json' })
+    .$type<{ triage: string; fix: string }>()
+    .notNull()
+    .default({ triage: '', fix: '' }),
   fixState: text('fix_state', { enum: FIX_STATES }),
   fixContext: text('fix_context', { mode: 'json' }).$type<FixContext>(),
 });
@@ -171,16 +162,15 @@ export const watchSignins = sqliteTable('watch_signins', {
   updated: real('updated').notNull(),
 });
 
-// What the owner approved on a watch's confirm, kept for the next watches: each repository's release signal and notes,
-// and each tool ("server/tool") monitors may call. Only the owner's confirm writes these (watch/store.ts remember).
+// What worked for a repository's last watch, kept for the next ones: its release signal and the exploration's notes.
 export const watchRepos = sqliteTable('watch_repos', {
   repo: text('repo').primaryKey(),
   config: text('config', { mode: 'json' }).$type<RepoConfig>().notNull(),
   by: text('by').notNull(),
   at: real('at').notNull(),
 });
-// The calls the owner approved: one tool with one argument template in one repository (spec.ts askKey). Each keeps the
-// owner's signed Allow and every call it was shown with, so a row written any other way approves nothing.
+// The release calls the owner approved: one tool with its exact arguments in one repository (spec.ts askKey). Each
+// keeps the owner's signed Allow and everything it was shown with, so a row written any other way approves nothing.
 export const watchTools = sqliteTable('watch_tools', {
   key: text('key').primaryKey(),
   repo: text('repo').notNull(),
@@ -188,7 +178,17 @@ export const watchTools = sqliteTable('watch_tools', {
   tool: text('tool').notNull(),
   args: text('args', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
   approval: text('approval').notNull(),
-  calls: text('calls', { mode: 'json' }).$type<Ask[]>().notNull(),
+  plan: text('plan', { mode: 'json' }).$type<{ reads: string[]; asks: Ask[] }>().notNull(), // what the Allow showed
+  by: text('by').notNull(),
+  at: real('at').notNull(),
+});
+// A connector the owner allowed a repository's checks to read (read-only), with the signed Allow that showed it.
+export const watchReads = sqliteTable('watch_reads', {
+  key: text('key').primaryKey(), // <repo> <server>
+  repo: text('repo').notNull(),
+  server: text('server').notNull(),
+  approval: text('approval').notNull(),
+  plan: text('plan', { mode: 'json' }).$type<{ reads: string[]; asks: Ask[] }>().notNull(),
   by: text('by').notNull(),
   at: real('at').notNull(),
 });

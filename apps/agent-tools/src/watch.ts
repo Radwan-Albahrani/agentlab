@@ -1,7 +1,7 @@
 // The `watch` command: the owner's PR watches from T3, through the Accounts app on loopback with the agent's Accounts
-// key (the same owner routes the hub uses). A watch started here posts to no chat app. A plan that only reads needs no
-// approval; a call that isn't read-only, a merge or an undo needs the owner's, signed by the hub or their chat app, so
-// never from here.
+// key (the same owner routes the hub uses). A watch started here posts to no chat app. Allowing a watch's plan (the
+// connectors its checks read, a release call that isn't read-only), a merge or an undo is the owner's, signed by the hub
+// or their chat app, so never from here.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -55,7 +55,18 @@ function line(w: WatchView, now: number): string {
   const claims = w.claims.map(
     (c) => `\n    ${c.text}: ${c.state.replace('_', ' ')}${c.detail ? ` (${c.detail})` : ''}`,
   );
-  return `${w.id}  ${w.repo}#${w.number}  ${w.state.replace('_', ' ')}${need}${when}${verdict}  ${w.title}${claims.join('')}`;
+  const c = w.checks;
+  const checks = c.count || c.missed ? `\n    ${checksLine(w, now)}` : '';
+  return `${w.id}  ${w.repo}#${w.number}  ${w.state.replace('_', ' ')}${need}${when}${verdict}  ${w.title}${claims.join('')}${checks}`;
+}
+
+// How its scheduled checks went: how many, on which model, the last one, and any missed.
+function checksLine(w: WatchView, now: number): string {
+  const c = w.checks;
+  const on = c.model ? ` on ${c.model}` : '';
+  const last = c.last ? `, last ${ago(c.last, now)}` : '';
+  const missed = c.missed ? `, ${c.missed} missed${c.note ? ` (${c.note})` : ''}` : '';
+  return `checks: ${c.count}${on}${last}${missed}`;
 }
 
 // The watch a word names: its id, its PR link or owner/repo#N (a running one first).
@@ -78,9 +89,7 @@ export async function watch(args: string[], api: WatchCalls, now = Date.now() / 
     return watches.length ? watches.map((w) => line(w, now)).join('\n') : 'No watches yet.';
   }
   if (verb === 'confirm')
-    throw new Error(
-      'a watch’s call that isn’t read-only is allowed by the owner, on the hub or with its button in chat',
-    );
+    throw new Error('a watch’s plan is allowed by the owner, on the hub or with its button in chat');
   const simple = ['stop', 'check', 'retry'] as const;
   if ((simple as readonly string[]).includes(verb) || verb === 'extend' || verb === 'answer') {
     if (!target) throw new Error(`watch ${verb} needs a watch\n${USAGE}`);

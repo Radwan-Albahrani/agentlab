@@ -5,11 +5,12 @@ import { partsOf } from '@agentlab/contracts/approval';
 import type { NoticeButton, NoticeKind } from '@agentlab/contracts/watch';
 import type { Ctx } from '../ctx.ts';
 import {
+  watchChecks,
   watchClaims,
   watches,
   watchHits,
-  watchMonitors,
   watchNotices,
+  watchReads,
   watchRepos,
   watchSignins,
   watchTools,
@@ -18,9 +19,8 @@ import {
 import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from './claim-machine.ts';
 import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from './fix-machine.ts';
-import { moveMonitor, restoreMonitor, type MonitorEvent, type MonitorState } from './monitor-machine.ts';
 import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from './signin-machine.ts';
-import { askKey, asksSeen, type Ask, type RepoConfig } from './spec.ts';
+import { askKey, planSeen, type Ask, type RepoConfig } from './spec.ts';
 import {
   moveWatch,
   restoreWatch,
@@ -31,7 +31,7 @@ import {
 } from './watch-machine.ts';
 
 export type WatchRow = typeof watches.$inferSelect;
-export type MonitorRow = typeof watchMonitors.$inferSelect;
+export type CheckRow = typeof watchChecks.$inferSelect;
 export type ClaimRow = typeof watchClaims.$inferSelect;
 export type HitRow = typeof watchHits.$inferSelect;
 
@@ -96,15 +96,13 @@ export function patchWatch(s: Store, id: string, change: Partial<WatchRow>): voi
     .run();
 }
 
-export function monitorsOf(s: Store, watchId: string): MonitorRow[] {
-  return s.db.select().from(watchMonitors).where(eq(watchMonitors.watchId, watchId)).all();
+// The watch's checks, oldest first.
+export function checksOf(s: Store, watchId: string): CheckRow[] {
+  return s.db.select().from(watchChecks).where(eq(watchChecks.watchId, watchId)).orderBy(watchChecks.at).all();
 }
 
-export function moveMonitorRow(s: Store, row: MonitorRow, event: MonitorEvent): MonitorState {
-  const next = moveMonitor(restoreMonitor(row.state, row.context), event);
-  const state = next.value;
-  s.db.update(watchMonitors).set({ state, context: next.context }).where(eq(watchMonitors.id, row.id)).run();
-  return state;
+export function patchCheck(s: Store, id: string, change: Partial<CheckRow>): void {
+  s.db.update(watchChecks).set(change).where(eq(watchChecks.id, id)).run();
 }
 
 export function claimsOf(s: Store, watchId: string): ClaimRow[] {
@@ -198,38 +196,51 @@ export function repoConfig(s: Store, repo: string): RepoConfig | undefined {
   return s.db.select().from(watchRepos).where(eq(watchRepos.repo, repo)).get()?.config;
 }
 
+interface Shown {
+  reads: string[];
+  asks: Ask[];
+}
+
+// Whether a row's signed Allow is read again as the owner's and showed this plan of this repository.
+function allowed(s: Store, repo: string, approval: string, plan: Shown): boolean {
+  const allow = signedApproval(s, approval);
+  return allow?.action === 'watch_confirm' && partsOf(allow.value).seen === planSeen(repo, plan.reads, plan.asks);
+}
+
 // Whether the owner approved this exact call (the tool with these arguments) for this repository: its row's signed
 // Allow is read again and must have shown this call, so a row written into runs.db any other way approves nothing.
 export function approvedTool(s: Store, repo: string, a: Ask): boolean {
   const key = askKey(repo, a);
   const row = s.db.select().from(watchTools).where(eq(watchTools.key, key)).get();
-  if (!row) return false;
-  const allow = signedApproval(s, row.approval);
-  return (
-    allow?.action === 'watch_confirm' &&
-    partsOf(allow.value).seen === asksSeen(repo, row.calls) &&
-    row.calls.some((c) => askKey(repo, c) === key)
-  );
+  return Boolean(row && allowed(s, repo, row.approval, row.plan) && row.plan.asks.some((c) => askKey(repo, c) === key));
 }
 
-export function approvedTools(s: Store): (Ask & { repo: string })[] {
-  return s.db
+// Whether the owner allowed this repository's checks to read this connector, read the same way.
+export function approvedRead(s: Store, repo: string, server: string): boolean {
+  const row = s.db
     .select()
-    .from(watchTools)
-    .orderBy(watchTools.key)
-    .all()
-    .map((t) => ({ repo: t.repo, server: t.server, tool: t.tool, args: t.args }));
+    .from(watchReads)
+    .where(eq(watchReads.key, `${repo} ${server}`))
+    .get();
+  return Boolean(row && allowed(s, repo, row.approval, row.plan) && row.plan.reads.includes(server));
 }
 
-// The owner approved a watch's plan on its confirm: the exact calls it asked for, each kept with their signed Allow.
-export function approve(s: Store, repo: string, asks: Ask[], by: string, approval: string): void {
-  const at = s.ctx.now();
-  for (const a of asks) {
-    const kept = { approval, calls: asks, by, at };
+// The owner approved a watch's plan on its confirm: the connectors its checks read and the exact calls it asked for,
+// each kept with their signed Allow and the whole plan it showed.
+export function approve(s: Store, repo: string, plan: Shown, by: string, approval: string): void {
+  const kept = { approval, plan, by, at: s.ctx.now() };
+  for (const a of plan.asks) {
     s.db
       .insert(watchTools)
       .values({ key: askKey(repo, a), repo, server: a.server, tool: a.tool, args: a.args, ...kept })
       .onConflictDoUpdate({ target: watchTools.key, set: kept })
+      .run();
+  }
+  for (const server of plan.reads) {
+    s.db
+      .insert(watchReads)
+      .values({ key: `${repo} ${server}`, repo, server, ...kept })
+      .onConflictDoUpdate({ target: watchReads.key, set: kept })
       .run();
   }
 }

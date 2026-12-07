@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { CheckVerdict } from '@agentlab/contracts/watch';
 import {
   CLAIM_STATES,
   claimMachine,
@@ -9,70 +10,42 @@ import {
   type ClaimEvent,
   type ClaimState,
 } from './claim-machine.ts';
-import { brokeBy, decide, measureOf, verdictOf } from './claims.ts';
-import { Claim } from './spec.ts';
+import { brokeBy, verdictOf } from './claims.ts';
+
+const checked = (verdict: CheckVerdict, why = 'payment_failed is flat', at = 1): ClaimEvent => ({
+  type: 'checked',
+  verdict,
+  why,
+  evidence: [{ label: 'q', url: 'https://logs.example.com/q/1' }],
+  at,
+});
 
 const EVENTS: ClaimEvent[] = [
-  { type: 'arm', before: 420 },
+  { type: 'arm' },
   { type: 'unobservable', why: 'it changes an email template' },
-  { type: 'read', role: 'measure', op: 'value', groups: { '': 400 }, samples: 10, minutes: 5, link: '' },
-  { type: 'confirm', detail: 'dropped' },
-  { type: 'fail', detail: 'slower' },
-  { type: 'unconfirmed', detail: 'no real change' },
-  { type: 'report', text: 'the index is not used' },
+  checked('unclear'),
+  { type: 'unconfirmed', detail: 'no check saw it working' },
+  { type: 'report', text: 'the flag is off' },
 ];
 
 const MATRIX: [ClaimState, Partial<Record<ClaimEvent['type'], ClaimState>>][] = [
   ['proposed', { arm: 'watching', unobservable: 'not_observable' }],
-  [
-    'watching',
-    {
-      read: 'watching',
-      confirm: 'confirmed',
-      fail: 'failing',
-      unconfirmed: 'not_confirmed',
-      unobservable: 'not_observable',
-    },
-  ],
-  ['confirmed', { read: 'confirmed', fail: 'failing' }],
+  ['watching', { checked: 'watching', unconfirmed: 'not_confirmed', unobservable: 'not_observable' }],
+  ['confirmed', { checked: 'confirmed' }],
   ['not_confirmed', { report: 'not_confirmed' }],
-  ['failing', { read: 'failing', report: 'failing' }],
+  ['failing', { checked: 'failing', report: 'failing' }],
   ['not_observable', {}],
 ];
 
 const at = (state: ClaimState, ctx: Partial<ClaimContext> = {}) =>
   restoreClaim(state, { ...freshClaim().context, ...ctx });
 
-// Readings fed to a watching claim, then decided.
-function fed(before: number | null, reads: Omit<Extract<ClaimEvent, { type: 'read' }>, 'type'>[]) {
-  return reads.reduce((s, r) => moveClaim(s, { type: 'read', ...r }), moveClaim(freshClaim(), { type: 'arm', before }));
-}
-
-const perf = Claim.parse({
-  id: 'board',
-  kind: 'performance',
-  text: 'speeds up the board query',
-  unit: 'ms',
-  samples: 100,
-});
-const feature = Claim.parse({ id: 'gift', kind: 'feature', text: 'adds the gift-card balance check', samples: 5 });
-const fix = Claim.parse({ id: 'hook', kind: 'fix', text: 'fixes the duplicate webhook' });
-const p95 = (value: number, samples: number) => ({
-  role: 'measure' as const,
-  op: 'value' as const,
-  groups: { '': value },
-  samples,
-  minutes: 15,
-  link: '',
-});
-const count = (role: 'measure' | 'uses' | 'errors', groups: Record<string, number>) => ({
-  role,
-  op: 'count' as const,
-  groups,
-  samples: 0,
-  minutes: 15,
-  link: 'https://logs.example.com/q/1',
-});
+// A released claim through these checks' verdicts.
+const through = (...verdicts: CheckVerdict[]) =>
+  verdicts.reduce(
+    (s, v, i) => moveClaim(s, checked(v, `check ${i + 1}`, i + 1)),
+    moveClaim(freshClaim(), { type: 'arm' }),
+  );
 
 describe('the claim machine', () => {
   test('it knows every state it keeps, and the matrix tries each', () => {
@@ -91,90 +64,37 @@ describe('the claim machine', () => {
   }
 });
 
-describe('a performance claim', () => {
-  test('confirmed when its p95 drops by its % with enough samples, after an hour of readings', () => {
-    const s = fed(420, [p95(320, 40), p95(310, 40), p95(300, 40), p95(310, 40)]);
-    expect(measureOf(perf, s.context)).toEqual({ before: 420, after: 310, unit: 'ms', samples: 160 });
-    expect(decide(perf, 'watching', s.context, false)).toEqual({ type: 'confirm', detail: 'dropped: 420 ms → 310 ms' });
-    const early = fed(420, [p95(300, 200)]); // 15 minutes in: not yet, however good
-    expect(decide(perf, 'watching', early.context, false)).toBeNull();
+describe('a claim’s checks', () => {
+  test('two checks in a row that saw it working confirm it; one between them that couldn’t tell starts over', () => {
+    expect(through('working').value).toBe('watching');
+    expect(through('working', 'working').value).toBe('confirmed');
+    expect(through('working', 'unclear', 'working').value).toBe('watching');
+    const s = through('working', 'working');
+    expect([s.context.verdict, s.context.checkedAt, s.context.detail, s.context.evidence.length]).toEqual([
+      'working',
+      2,
+      'check 2',
+      1,
+    ]);
   });
 
-  test('not confirmed at the end when nothing really changed, or with too few samples', () => {
-    const flat = fed(420, [p95(415, 40), p95(418, 40), p95(412, 40), p95(415, 40)]);
-    expect(decide(perf, 'watching', flat.context, false)).toBeNull();
-    expect(decide(perf, 'watching', flat.context, true)).toEqual({
-      type: 'unconfirmed',
-      detail: 'no real change: 420 ms → 415 ms',
-    });
-    const thin = fed(420, [p95(300, 5), p95(300, 5), p95(300, 5), p95(300, 5)]);
-    expect(decide(perf, 'watching', thin.context, true)).toEqual({
-      type: 'unconfirmed',
-      detail: 'not enough samples (20): 420 ms → 300 ms',
-    });
+  test('a check that saw it not working fails it, even once confirmed', () => {
+    expect(through('not_working').value).toBe('failing');
+    expect(through('working', 'working', 'unclear', 'not_working').value).toBe('failing');
+    expect(through('not_working', 'working').value).toBe('failing'); // a failing claim stays failing
   });
 
-  test('failing when clearly slower; with no usual from before it can only end not confirmed', () => {
-    const slow = fed(420, [p95(610, 40), p95(600, 40), p95(620, 40), p95(610, 40)]);
-    expect(decide(perf, 'watching', slow.context, false)).toEqual({ type: 'fail', detail: 'slower: 420 ms → 610 ms' });
-    const blind = fed(null, [p95(300, 400)]);
-    expect(decide(perf, 'watching', blind.context, false)).toBeNull();
-    expect(decide(perf, 'watching', blind.context, true)?.type).toBe('unconfirmed');
-  });
-});
-
-describe('a feature claim', () => {
-  test('confirmed after its uses with no errors on its path; an error later still fails it', () => {
-    const used = fed(null, [count('uses', { '': 3 }), count('uses', { '': 4 }), count('errors', {})]);
-    expect(decide(feature, 'watching', used.context, false)).toEqual({
-      type: 'confirm',
-      detail: 'used 7× in production, no errors on its path',
-    });
-    const broke = moveClaim(moveClaim(used, { type: 'confirm', detail: '' }), {
-      type: 'read',
-      ...count('errors', { 'DrizzleQueryError on gift_cards.balance': 12 }),
-    });
-    expect(decide(feature, 'confirmed', broke.context, false)).toEqual({
-      type: 'fail',
-      detail: 'DrizzleQueryError on gift_cards.balance (12×)',
-    });
+  test('three checks in a row that couldn’t tell: it can’t be checked', () => {
+    expect(through('unclear', 'unclear').value).toBe('watching');
+    expect(through('unclear', 'unclear', 'working', 'unclear').value).toBe('watching');
+    const s = through('unclear', 'unclear', 'unclear');
+    expect([s.value, s.context.detail]).toEqual(['not_observable', 'check 3']);
   });
 
-  test('not seen yet while unused; not confirmed when the window ends unused', () => {
-    const idle = fed(null, [count('uses', { '': 0 })]);
-    expect(decide(feature, 'watching', idle.context, false)).toBeNull();
-    expect(decide(feature, 'watching', idle.context, true)).toEqual({
-      type: 'unconfirmed',
-      detail: 'not seen in production yet',
-    });
-  });
-});
-
-describe('a fix claim', () => {
-  const hours = (n: number, per: number) =>
-    Array.from({ length: n * 4 }, () => count('measure', { duplicate: per / 4 }));
-
-  test('confirmed when its error falls to near zero against before, after an hour', () => {
-    const gone = fed(15, hours(1, 0));
-    expect(decide(fix, 'watching', gone.context, false)).toEqual({
-      type: 'confirm',
-      detail: 'down to near zero: 15/h → 0/h',
-    });
-  });
-
-  test('failing when still happening at the end, not confirmed when only down, or when it never happened before', () => {
-    expect(decide(fix, 'watching', fed(15, hours(4, 14)).context, true)).toEqual({
-      type: 'fail',
-      detail: 'still happening: 15/h → 14/h',
-    });
-    expect(decide(fix, 'watching', fed(15, hours(4, 4)).context, true)).toEqual({
-      type: 'unconfirmed',
-      detail: 'down, but not near zero: 15/h → 4/h',
-    });
-    expect(decide(fix, 'watching', fed(0, hours(4, 0)).context, true)).toEqual({
-      type: 'unconfirmed',
-      detail: 'it wasn’t happening before the release either',
-    });
+  test('the window ending first: not confirmed, with why; the model’s look is kept', () => {
+    const s = moveClaim(through('unclear'), { type: 'unconfirmed', detail: 'no check saw it working' });
+    expect([s.value, s.context.detail]).toEqual(['not_confirmed', 'no check saw it working']);
+    expect(moveClaim(s, { type: 'report', text: 'the flag is off' }).context.report).toBe('the flag is off');
   });
 });
 

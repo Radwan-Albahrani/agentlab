@@ -1,7 +1,8 @@
-// The agent's connectors called from code, with no model: each through the same mcp-remote and sign-in files Claude Code
-// and Codex use (code mode's spec), so mcp-remote renews an OAuth token before it expires under its own lease, shared
-// with every chat's copy. One process per connector while the watches use it, closed when idle. A sign-in mcp-remote
-// can't renew shows as it asking for a browser sign-in on stderr: that is an AuthError, never a hang.
+// The agent's connectors reached from code, with no model: their tools' marks (which a check chat may call: engine.ts
+// gate), a release signal's deploy list, and their sign-ins. Each through the same mcp-remote and sign-in files Claude
+// Code and Codex use (code mode's spec), so mcp-remote renews an OAuth token before it expires under its own lease,
+// shared with every chat's copy. One process per connector while the watches use it, closed when idle. A sign-in
+// mcp-remote can't renew shows as it asking for a browser sign-in on stderr: that is an AuthError, never a hang.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import * as connectors from '../connectors.ts';
@@ -199,43 +200,5 @@ async function within<T>(ms: number, work: Promise<T>, why: () => string): Promi
     return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
-  }
-}
-
-// Whether the tool takes these arguments: every one is a property of its input schema with a fitting type (a lone
-// numeric placeholder may stand for a number), and every required property is given. '' when it does, else why not.
-export function argsFit(tool: Tool, args: Record<string, unknown>): string {
-  const schema = tool.inputSchema ?? {};
-  const props = schema.properties ?? {};
-  for (const [key, given] of Object.entries(args)) {
-    const prop = props[key];
-    if (!prop || typeof prop !== 'object') return `${tool.name} takes no \`${key}\``;
-    const want = (prop as { type?: unknown }).type;
-    const types = Array.isArray(want) ? want.map(String) : typeof want === 'string' ? [want] : [];
-    if (types.length && !types.some((t) => fits(t, given)))
-      return `${tool.name}'s \`${key}\` takes ${types.join(' or ')}`;
-  }
-  for (const key of schema.required ?? []) if (!(key in args)) return `${tool.name} needs \`${key}\``;
-  return '';
-}
-
-function fits(type: string, v: unknown): boolean {
-  const placeholder = typeof v === 'string' && /^\{\{\w+\}\}$/.test(v);
-  switch (type) {
-    case 'string':
-      return typeof v === 'string';
-    case 'number':
-    case 'integer':
-      return typeof v === 'number' || placeholder;
-    case 'boolean':
-      return typeof v === 'boolean';
-    case 'array':
-      return Array.isArray(v);
-    case 'object':
-      return typeof v === 'object' && v !== null && !Array.isArray(v);
-    case 'null':
-      return v === null;
-    default:
-      return true;
   }
 }

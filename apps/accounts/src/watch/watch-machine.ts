@@ -1,14 +1,14 @@
 // A PR watch as a machine: one pull request's way to production, then its validation there. Pure: the watch jobs do the
-// side effects (the exploration chat, the release poll, the ticks, the wakes) and send it what happened; a move it does
+// side effects (the exploration chat, the release poll, the checks, the wakes) and send it what happened; a move it does
 // not allow throws. Its snapshot is kept on the watch's row in runs.db, and the hub card and the chat notices read its
 // state, never a field.
 //
-//   mapping (the exploration writes the PR's claims and the monitors) -> validating (code checks and dry-runs them) ->
-//   armed (PR open) -> waiting_release (merged) -> watching (in production, ticks running) -> hit (a claim failed or
-//   something new rose: a wake triages it) -> fixing (the fix PR) -> watching ... -> done when the window is over.
-//   needs_you holds it on the owner (confirm what's new, sign in, connect, no way to monitor, an error) and goes back
-//   where it was; paused_rollback while production runs a deploy without the PR (noted in hit and fixing, which pause
-//   their ticks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
+//   mapping (the exploration writes the PR's claims and what to watch for) -> validating (code checks a check can follow
+//   them) -> armed (PR open) -> waiting_release (merged) -> watching (in production, checks running) -> hit (a claim
+//   not working or something new broke: a wake triages it) -> fixing (the fix PR) -> watching ... -> done when the
+//   window is over. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
+//   error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
+//   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
 import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/contracts/watch';
 import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
@@ -45,9 +45,9 @@ export interface WatchContext {
 }
 
 export type WatchEvent =
-  | { type: 'mapped' } // the exploration handed over its claims and monitors
-  | { type: 'repair' } // some monitors failed validation: the same chat fixes them, once
-  | { type: 'validated'; confirm: boolean } // at least one monitor works; confirm: it uses something not approved before
+  | { type: 'mapped' } // the exploration handed over its claims and what to watch for
+  | { type: 'repair' } // a check couldn't follow some of it: the same chat fixes them, once
+  | { type: 'validated'; confirm: boolean } // a check can follow something; confirm: it reads what wasn't allowed before
   | { type: 'confirmed' } // the owner approved the watch's plan
   | { type: 'no_signal'; detail: string } // nothing connected can see production for this repo
   | { type: 'answered' } // the owner said how they check production, or what to change: mapped again
@@ -85,7 +85,7 @@ const DONE = {
   actions: { type: 'why', params: { why: 'window over' } },
 } as const;
 
-// Before release the PR's merge and release are only noted: the monitors aren't armed yet.
+// Before release the PR's merge and release are only noted: the claims aren't checked yet.
 const beforeRelease = {
   merged: { actions: 'merged' },
   released: { actions: 'released' },
@@ -237,7 +237,7 @@ export const watchMachine = setup({
         hit: { actions: 'reported' }, // another signature while this one is triaged: counted, no second wake
         window_over: { guard: 'windowEnded', actions: 'windowOver' },
         extend: { guard: 'inWindow', actions: 'extend' },
-        rolled_back: { actions: 'rolledBack' }, // its ticks pause; it goes to paused_rollback once triaged
+        rolled_back: { actions: 'rolledBack' }, // its checks pause; it goes to paused_rollback once triaged
         redeployed: { actions: 'redeployed' },
         ...holds('hit'),
       },
@@ -270,7 +270,7 @@ export const watchMachine = setup({
     },
     needs_you: {
       on: {
-        // approved: its monitors are tried now (nothing ran before), then it goes as far along as the PR is
+        // approved: its plan is looked over again (nothing ran before), then it goes as far along as the PR is
         confirmed: { guard: needIs(['confirm']), target: 'validating', actions: 'clearNeed' },
         answered: { guard: needIs(['no_signal', 'confirm']), target: 'mapping', actions: 'clearNeed' },
         signed_in: resume(['signin', 'connect', 'no_signal']),
@@ -326,7 +326,7 @@ function route() {
   ] as const;
 }
 
-// Back where the watch was when its need came up (no way to monitor: explored again), as far along as the PR is now.
+// Back where the watch was when its need came up (nothing could see production: explored again), as far along as the PR is now.
 function resume(kinds: NeedKind[]) {
   const need = needIs(kinds);
   const to = (where: Resumable) => ({ type: 'resumeIs', params: { to: where } }) as const;

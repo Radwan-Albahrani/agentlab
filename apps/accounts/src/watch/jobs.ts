@@ -1,5 +1,5 @@
 // The watch's jobs on the agent's own queue (`watch`, its Valkey): each step a job the hub's Jobs page shows and
-// controls, the release poll and the ticks job schedulers, the window's end a delayed job. Job ids come from the
+// controls, the release poll and the checks job schedulers, the window's end a delayed job. Job ids come from the
 // watch, so a step sent twice is one job.
 import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { DelayedError } from 'bullmq';
@@ -36,7 +36,7 @@ export const validate = defineJob({
   queue: WATCH,
   name: 'watch-validate',
   schema: Id,
-  title: (d) => `Try the monitors of ${short(d.watchId)}`,
+  title: (d) => `Look over what ${short(d.watchId)}'s checks will read`,
   options: opts,
 });
 export const release = defineJob({
@@ -46,25 +46,19 @@ export const release = defineJob({
   title: (d) => `See whether ${short(d.watchId)} is in production`,
   options: { ...opts, removeOnComplete: true, removeOnFail: { age: 86400 } },
 });
-export const baseline = defineJob({
+// one turn of the watch's read-only check chat; checkId: the check it sent, followed again after a crash
+export const check = defineJob({
   queue: WATCH,
-  name: 'watch-baseline',
-  schema: Id,
-  title: (d) => `Take the usual levels before ${short(d.watchId)}'s release`,
-  options: opts,
-});
-export const tick = defineJob({
-  queue: WATCH,
-  name: 'watch-tick',
-  schema: Id,
+  name: 'watch-check',
+  schema: Id.extend({ checkId: z.string().optional() }),
   title: (d) => `Check ${short(d.watchId)} in production`,
-  options: { ...opts, removeOnComplete: { count: 200 } },
+  options: { ...opts, attempts: 2, removeOnComplete: { count: 200 } },
 });
 export const wake = defineJob({
   queue: WATCH,
   name: 'watch-wake',
   schema: HitStep,
-  title: (d) => `Triage what fired on ${short(d.watchId)}`,
+  title: (d) => `Triage what a check found on ${short(d.watchId)}`,
   options: { ...opts, attempts: 2 },
 });
 export const fix = defineJob({
@@ -114,8 +108,7 @@ export const WATCH_DEFS: JobDef[] = [
   explore,
   validate,
   release,
-  baseline,
-  tick,
+  check,
   wake,
   fix,
   review,
@@ -191,8 +184,8 @@ const step =
     }
   };
 
-// The watch's two workers: its steps and ticks, and the looks into claims on their own lane, one at a time, so a slow
-// look never holds a tick, a release poll or a merge.
+// The watch's two workers: its steps and checks, and the looks into claims on their own lane, one at a time, so a slow
+// look never holds a check, a release poll or a merge.
 export function watchWorkers(ctx: Ctx, d: engine.WatchDeps, connection: ConnectionOptions): Worker[] {
   const look = workerOf(
     LOOK,
@@ -237,8 +230,10 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
       ),
       handle(validate, (data) => engine.validate(d, data)),
       handle(release, (data) => engine.release(d, data)),
-      handle(baseline, (data) => engine.baseline(d, data)),
-      handle(tick, (data) => engine.tick(d, data)),
+      handle(
+        check,
+        step((data, job) => engine.check(d, data, checkpointOf(job))),
+      ),
       handle(
         wake,
         step((data, job) => engine.wake(d, data, checkpointOf(job))),
@@ -253,7 +248,7 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
       handle(signin, (data) => engine.signin(d, data)),
     ],
     connection,
-    // a watch runs one chat step at a time (exploring, triaging, fixing), so ticks always have 3
+    // a watch runs one chat step at a time (exploring, triaging, fixing) besides its check, so checks always have 3
     { concurrency: engine.MAX_ACTIVE + 3 },
   );
 }

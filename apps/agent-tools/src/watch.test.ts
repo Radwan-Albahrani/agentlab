@@ -14,6 +14,7 @@ const view = (id: string, state: WatchView['state'], number = 7): WatchView =>
     endsAt: 0,
     claims: [],
     verdict: '',
+    checks: { thread: '', model: '', last: 0, count: 0, missed: 0, note: '' },
   }) as unknown as WatchView;
 
 function fake(watches: WatchView[]): WatchCalls & { acted: unknown[]; started: unknown[] } {
@@ -53,7 +54,7 @@ describe('the watch command', () => {
     ]);
   });
 
-  test('never allows a call: that is the owner’s, on the hub or with a button in chat', async () => {
+  test('never allows a plan: that is the owner’s, on the hub or with a button in chat', async () => {
     const api = fake([view('now', 'needs_you')]);
     let err = '';
     expect(
@@ -65,7 +66,7 @@ describe('the watch command', () => {
       ),
     ).toBe(1);
     expect([err, api.acted]).toEqual([
-      'watch: a watch’s call that isn’t read-only is allowed by the owner, on the hub or with its button in chat\n',
+      'watch: a watch’s plan is allowed by the owner, on the hub or with its button in chat\n',
       [],
     ]);
   });
@@ -80,6 +81,18 @@ describe('the watch command', () => {
     } as unknown as WatchView;
     expect(await watch(['list'], fake([done]))).toBe(
       'w1  acme/api#7  done, partly verified  Faster checkout\n    speeds up the board query: not confirmed (no real change: 420 ms → 415 ms)',
+    );
+  });
+
+  test('the list says how its checks went: how many, the model, the last and any missed', async () => {
+    const on: WatchView = {
+      ...view('w2', 'watching'),
+      releasedAt: 1000,
+      endsAt: 1000 + 4 * 3600,
+      checks: { thread: 't', model: 'claude-haiku', last: 1600, count: 3, missed: 1, note: 'the turn ran out of time' },
+    };
+    expect(await watch(['list'], fake([on]), 1900)).toBe(
+      'w2  acme/api#7  watching, released 15 min ago, until 1970-01-01T04:16:40.000Z  Faster checkout\n    checks: 3 on claude-haiku, last 5 min ago, 1 missed (the turn ran out of time)',
     );
   });
 
