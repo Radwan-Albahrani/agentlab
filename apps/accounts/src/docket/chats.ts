@@ -11,6 +11,7 @@ export interface Chats {
     title: string,
     message: string,
     fast?: boolean | 'standard',
+    tree?: t3.Tree, // the chat runs in a worktree T3 makes and keeps
   ): Promise<{ thread: string } | { error: string }>;
   send(thread: string, message: string): Promise<Sent>; // not ok: why T3 did not take it
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet
@@ -35,7 +36,7 @@ export function seen(name: string, thread: string, runs: ChatRuns): string {
 
 export function realChats(ctx: Ctx): Chats {
   return {
-    start: (project, title, message, fast = false) => t3.startChat(ctx, project, title, message, fast),
+    start: (project, title, message, fast, tree) => t3.startChat(ctx, project, title, message, fast ?? false, tree),
     send: (thread, message) => t3.sendChat(ctx, thread, message),
     running: (thread) => Promise.resolve(t3.chatRunning(ctx, thread)),
     runs: (thread) => Promise.resolve(t3.chatRuns(ctx, thread)),

@@ -1,6 +1,5 @@
 // The Accounts app's parts wired together: its database, its queues and workers, the Docket link and what the
 // service may ask of this agent.
-import { existsSync } from 'node:fs';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
@@ -115,15 +114,6 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     gh: async (args) => {
       const r = await ctx.sh.exec(['gh', ...args], { cwd: ctx.env.workspace, timeoutMs: 120_000 });
       return { code: r.code, out: (r.stdout || r.stderr).trim() };
-    },
-    release: async (worktree) => {
-      if (!existsSync(worktree)) return;
-      // keeping anything unsaved as refs (agent-worktree-remove without DISCARD)
-      await ctx.sh.exec(['agent-worktree-remove'], {
-        input: `${worktree}\n`,
-        env: { ...process.env, DISCARD: '', DRY: '' },
-        timeoutMs: 1_800_000,
-      });
     },
     enqueue: async (jobId, data, delayMs = 0) => {
       await add(docketQueue, pipelineStep, data, { jobId: safe(jobId), delay: delayMs });

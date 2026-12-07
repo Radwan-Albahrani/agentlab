@@ -186,7 +186,8 @@ export function fixPrompt(o: { watch: WatchRow; hit: HitRow; summary: string; ha
   const { watch, hit } = o;
   return `Your triage says ${watch.repo}#${watch.number} caused this: ${o.summary}
 Fix it now, through the normal flow:
-- Work in a new worktree of ${watch.repo} off its default branch; push a branch.
+- Do the work in a child thread T3 gives its own worktree (delegate_task with isolation "worktree"), off the default
+  branch of ${watch.repo}; it pushes a branch.
 - Open a DRAFT pull request in ${watch.repo} as the owner titled "fix(<scope>): <what> (watch on #${watch.number})", its
   body linking the evidence (${hit.evidence[0]?.url || 'what the check saw'}) and saying what broke. If a revert is safer
   than a patch, open a revert PR the same way and say why.
