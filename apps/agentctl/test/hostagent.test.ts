@@ -160,6 +160,28 @@ describe("T3's defaults", () => {
   });
 });
 
+describe('Helpers in T3 child threads', () => {
+  test("Claude Code's built-in subagents go through the image's hook, added once, keeping what is there", () => {
+    const hook = '/ha/bin/use-t3-threads';
+    const mine = { permissions: { defaultMode: 'auto' }, hooks: { Stop: [{ hooks: [] }] } };
+    const once = hostagent.claudeSettings(JSON.stringify(mine), hook) ?? '';
+    const doc = JSON.parse(once) as { permissions: unknown; hooks: { Stop: unknown; PreToolUse: unknown } };
+    expect(doc.permissions).toEqual(mine.permissions);
+    expect(doc.hooks.Stop).toEqual(mine.hooks.Stop);
+    expect(doc.hooks.PreToolUse).toEqual([
+      { matcher: '^(Agent|Task)$', hooks: [{ type: 'command', command: hook, timeout: 5 }] },
+    ]);
+    expect(hostagent.claudeSettings(once, hook)).toBeUndefined();
+    expect(hostagent.claudeSettings('not json', hook)).toBeUndefined();
+    expect(hostagent.WRAPPERS).toContain('use-t3-threads');
+    const managed = readFileSync(
+      join(import.meta.dir, '..', '..', '..', 'image', 'claude-managed-settings.json'),
+      'utf8',
+    );
+    expect(managed).toContain('^(Agent|Task)$'); // the same matcher as the agents'
+  });
+});
+
 describe('The context file', () => {
   test("Claude Code imports it, Codex's AGENTS.md names it, each once and keeping what is there", () => {
     expect(hostagent.claudeMd(undefined, '/ctx.md')).toBe('@/ctx.md\n');
@@ -691,7 +713,7 @@ describe('Apply', () => {
         mkdirSync(f, { recursive: true });
       }
       mkdirSync(hostagent.host.codeIndexCache, { mode: 0o700 });
-      symlinkSync(join(REPO, 'image', 'agent-teamclaude'), `${d}/hostagent/bin/agent-teamclaude`);
+      for (const name of hostagent.WRAPPERS) symlinkSync(join(REPO, 'image', name), `${d}/hostagent/bin/${name}`);
       const program = binOf(cfg, PIN);
       mkdirSync(dirname(program), { recursive: true });
       writeFileSync(program, '');
