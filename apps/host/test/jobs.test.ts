@@ -11,6 +11,7 @@ import { daily, plans } from '../src/jobs/schedules.ts';
 import {
   agentctlEnv,
   agentctlRun,
+  DETAIL_LINES,
   jsonReply,
   LOST_AFTER_S,
   summary,
@@ -126,6 +127,24 @@ describe("agentctl's answer", () => {
     expect(summary('step\nerror: no such agent\n', false)).toBe('no such agent');
     expect(summary('step\nneeds action: run setup\n', false)).toBe('run setup');
     expect(summary('step\nboom\n', false)).toBe('boom');
+  });
+
+  test('an error keeps the indented lines agentctl lists under it, the first few of them', () => {
+    const failed = [
+      'backup 2026-01-02: 23 databases, 9 queues, 2 failed',
+      'error: some databases could not be backed up:',
+      '  queues/channels-sara: valkey.sock: NOPERM',
+      '  queues/channels-lina: valkey.sock: NOPERM',
+      'Error: crashed', // a stack trace after it is not part of it
+      '    at main (main.ts:1:1)',
+      '',
+    ].join('\n');
+    expect(summary(failed, false)).toBe(
+      'some databases could not be backed up:\n  queues/channels-sara: valkey.sock: NOPERM\n  queues/channels-lina: valkey.sock: NOPERM',
+    );
+    const many = Array.from({ length: DETAIL_LINES + 3 }, (_, i) => `  queues/q${i}: down`);
+    const kept = summary(['error: some databases could not be backed up:', ...many].join('\n'), false).split('\n');
+    expect(kept).toEqual(['some databases could not be backed up:', ...many.slice(0, DETAIL_LINES), '  and 3 more']);
   });
 
   test('--json: its one object after whatever it printed first', () => {

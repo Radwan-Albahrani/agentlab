@@ -149,15 +149,24 @@ async function forget(job: Job): Promise<void> {
   await job.updateData(rest);
 }
 
-// The line worth showing: agentctl's error, else its last warning, else 'Done.'.
+export const DETAIL_LINES = 10; // how many of an error's indented lines a summary keeps
+
+// What's worth showing: agentctl's error with the indented lines it lists under it, else its last warning, else 'Done.'.
 export function summary(text: string, ok: boolean): string {
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  for (const line of lines.toReversed()) {
-    if (line.startsWith('error: ') || line.startsWith('needs action: ')) return line.slice(line.indexOf(': ') + 2);
+  const raw = text.split('\n');
+  for (let i = raw.length - 1; i >= 0; i--) {
+    const line = raw[i]?.trim() ?? '';
+    if (!line.startsWith('error: ') && !line.startsWith('needs action: ')) continue;
+    const details: string[] = [];
+    for (const next of raw.slice(i + 1)) {
+      if (!/^\s+\S/.test(next)) break;
+      details.push(next.trimEnd());
+    }
+    const kept = details.slice(0, DETAIL_LINES);
+    if (details.length > kept.length) kept.push(`  and ${details.length - kept.length} more`);
+    return [line.slice(line.indexOf(': ') + 2), ...kept].join('\n');
   }
+  const lines = raw.map((l) => l.trim()).filter(Boolean);
   if (ok) {
     const warned = lines.filter((l) => l.startsWith('! ')).map((l) => l.slice(2));
     return warned.at(-1) ?? 'Done.';
