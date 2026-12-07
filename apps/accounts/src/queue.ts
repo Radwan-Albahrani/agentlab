@@ -2,8 +2,7 @@
 // background, each kind a job with retries that the hub shows and can retry.
 import type { JobLink } from '@agentlab/contracts/jobs';
 import { defineJob } from '@agentlab/queue';
-import { toAgent } from '@agentlab/contracts/docket-link';
-import { Ask, Halt, RunWait, Stage } from '@agentlab/docket';
+import { toAgent, toDocket } from '@agentlab/contracts/docket-link';
 import { z } from 'zod';
 
 export const AGENT = 'agent';
@@ -129,17 +128,8 @@ export const docketReport = defineJob({
   queue: DOCKET,
   name: 'docket-report',
   schema: z.discriminatedUnion('kind', [
-    z.object({
-      kind: z.literal('stage'),
-      runId: RunId,
-      stage: Stage,
-      at: z.number(),
-      detail: z.string().default(''),
-      pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
-      ask: z.object({ kind: Ask, text: z.string() }).optional(),
-      halt: z.object({ state: Halt, why: z.string() }).optional(),
-      wait: RunWait.optional(),
-    }),
+    // the link's own report, so no field it carries (picked, resumable) is dropped on the way
+    toDocket.report.input.extend({ kind: z.literal('stage'), runId: RunId }),
     z.object({
       kind: z.literal('mention'),
       mentionId: z.string().min(1),
