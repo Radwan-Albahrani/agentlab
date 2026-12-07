@@ -6,7 +6,7 @@ const chat = (title: string): RunningChat => ({ thread: title, title, since: 0, 
 const agent = (chats: RunningChat[], running = chats.length, background = 0) =>
   ({ name: 'netzero', chats, running, background, waiting: 0 }) as unknown as NowAgent;
 
-test("a Docket run's chat is left to its issue's card, so the agent shows only what else runs", () => {
+test("bug 10: a Docket run's chat is left to its issue's card, so the agent shows only what else runs", () => {
   const run = chat('ENG-6250 Agents docs refactor');
   expect(outsideRuns(agent([run]), new Set(['ENG-6250']))).toEqual({ own: [], left: 0 });
   const other = chat('Fix the login redirect');

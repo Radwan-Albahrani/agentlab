@@ -201,6 +201,13 @@ export function haltLine(c: Pick<DocketCard, 'halt'>): string {
   return '';
 }
 
+/** Where Resume takes a failed or stopped run, as its button says (Docket's RESUME_WORDS). */
+export const RESUME_LABEL: Record<Exclude<DocketCard['resume'], ''>, string> = {
+  plan: 'Resume · back to the plan',
+  approved: 'Resume · back to work',
+  review: 'Resume · review again',
+};
+
 export const WAITS_LABEL: Record<Exclude<DocketWaits, ''>, string> = {
   you: 'Needs you',
   someone: 'Waiting on someone',

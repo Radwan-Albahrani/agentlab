@@ -633,15 +633,17 @@ test('a run whose chat went quiet asks its owner: Nudge or Stop @one-theme', asy
   expect(errors).toEqual([]);
 });
 
-// A failed run whose agent still holds its approved plan in a chat, as its pipeline reports it.
-async function failedWithPlan(page: Page) {
+// A failed run whose agent still holds its approved plan in a chat (review: its work handed over, its PR open), as its
+// pipeline reports it.
+async function failedWithPlan(page: Page, resumable: 'approved' | 'review' = 'approved') {
   const said = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/report`, {
-    data: { issue: 'ENG-5', stage: 'failed', detail: 'T3 did not take the go-ahead.', resumable: 'approved' },
+    data: { issue: 'ENG-5', stage: 'failed', detail: 'T3 did not take the go-ahead.', resumable },
   });
   expect(said.ok()).toBe(true);
 }
 
 const RESUME_ROW = 'ENG-5 failed after its plan was approved';
+const REVIEW_ROW = 'ENG-5 failed with its PR in review';
 
 test('a failed run its agent can resume is in Needs you, never all caught up, and Dismiss leaves it @one-theme', async ({
   page,
@@ -667,7 +669,7 @@ test('a failed run’s issue has Resume beside Start; Resume starts its new run 
   await open(page, undefined, '/docket/ENG-5');
   const main = page.getByRole('main');
   await expect(main.getByRole('button', { name: 'Start now' })).toBeVisible();
-  await main.getByRole('button', { name: 'Resume' }).click();
+  await main.getByRole('button', { name: 'Resume · back to work' }).click();
   await expect(toast(page, 'Resumed: back to work, in the chat that holds its plan.')).toBeVisible();
   await expect(main.getByRole('button', { name: 'Resume' })).toHaveCount(0);
   await page.goto('/');
@@ -702,6 +704,25 @@ for (const phone of [false, true]) {
       await page.goto('/');
       await expect(page.getByRole('main').getByText("You're all caught up")).toBeVisible();
       if (shots) await page.screenshot({ path: `${shots}/needs-empty-${width}-${theme}.png`, fullPage: true });
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test(`Resume of a run whose PR was in review says review again, ${phone ? 'on a phone at 390 and 320 @phone' : 'at 1440'}`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    await failedWithPlan(page, 'review');
+    const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+    for (const width of phone ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      await page.goto('/');
+      await expect(page.getByRole('main').getByText(REVIEW_ROW)).toBeVisible();
+      await expect(page.getByRole('main').getByRole('button', { name: 'Resume · review again' })).toBeVisible();
+      if (shots) await page.screenshot({ path: `${shots}/needs-resume-review-${width}-${theme}.png`, fullPage: true });
+      await open(page, undefined, '/docket/ENG-5');
+      await expect(page.getByRole('main').getByRole('button', { name: 'Resume · review again' })).toBeVisible();
+      if (shots) await page.screenshot({ path: `${shots}/issue-resume-review-${width}-${theme}.png`, fullPage: true });
     }
     expect(errors).toEqual([]);
   });

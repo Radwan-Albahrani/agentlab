@@ -10,6 +10,7 @@ import {
   bulkShown,
   haltLine,
   haltWhy,
+  RESUME_LABEL,
   runHeld,
   runLabel,
   runNote,
@@ -267,6 +268,8 @@ describe('docket', () => {
     expect(haltWhy('T3 did not answer in time')).toBe('T3 didn’t answer');
     expect(haltWhy('the stop did not reach omar: down')).toBe('The stop didn’t reach the agent');
     expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: 'settled' } }))).toBe('');
+    // Resume says where it goes: the plan, the work, or the review of a PR that was handed over whole
+    expect(Object.values(RESUME_LABEL)).toEqual(['Resume · back to the plan', 'Resume · back to work', 'Resume · review again']);
     // never Stopped or Failed before T3 was seen to stop its chats
     expect(runLabel(card({ stage: 'stopping', halt: { state: 'requesting', why: '' } }))).toBe('Stopping…');
     expect(runLabel(card({ stage: 'stopping', halt: { state: 'confirming', why: '' } }))).toBe('Stopping…');
