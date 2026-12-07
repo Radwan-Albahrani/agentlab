@@ -100,7 +100,8 @@ test('a digest tells the quick model what the chat is doing', () => {
     [T3_CHILD, 'assistant_message', { text: 'Lane done: no findings.' }, 'completed'],
   ];
   steps.forEach(([tid, type, payload, status], i) => {
-    db.run('insert into orchestration_v2_projection_turn_items values (?, ?, ?, ?, ?, ?)', [
+    const columns = 'turn_item_id, thread_id, ordinal, type, status, payload_json';
+    db.run(`insert into orchestration_v2_projection_turn_items (${columns}) values (?, ?, ?, ?, ?, ?)`, [
       `i${i + 1}`,
       tid,
       i + 1,

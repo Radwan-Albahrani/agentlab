@@ -7,7 +7,7 @@ const DDL = `
 create table if not exists projection_projects (project_id text primary key, title text, workspace_root text,
   deleted_at text);
 create table if not exists orchestration_v2_projection_threads (thread_id text primary key, project_id text,
-  title text, created_at text, updated_at text, deleted_at text, payload_json text not null);
+  title text, runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
 create table if not exists orchestration_v2_projection_runs (run_id text primary key, thread_id text not null,
   status text, requested_at text, completed_at text);
 create table if not exists orchestration_v2_projection_messages (message_id text primary key,
@@ -15,7 +15,7 @@ create table if not exists orchestration_v2_projection_messages (message_id text
 create table if not exists orchestration_v2_projection_runtime_requests (runtime_request_id text primary key,
   thread_id text not null, kind text, status text, created_at text, payload_json text not null);
 create table if not exists orchestration_v2_projection_turn_items (turn_item_id text primary key,
-  thread_id text not null, ordinal integer, type text, status text, payload_json text not null);
+  thread_id text not null, run_id text, ordinal integer, type text, status text, payload_json text not null);
 `;
 
 export interface RunRow {
@@ -53,12 +53,16 @@ export function t3Db(path: string, rows: Rows = {}): string {
     db.run(DDL);
     const run = db.prepare('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
     for (const r of rows.runs ?? []) run.run(r.run, r.thread, r.status ?? null, null, r.completedAt ?? null);
-    const thread = db.prepare('insert into orchestration_v2_projection_threads values (?, ?, ?, ?, ?, ?, ?)');
+    const thread = db.prepare(
+      'insert into orchestration_v2_projection_threads (thread_id, project_id, title, deleted_at, payload_json) values (?, ?, ?, ?, ?)',
+    );
     for (const t of rows.threads ?? []) {
-      thread.run(t.thread, 'p', t.title ?? null, null, null, t.deletedAt ?? null, JSON.stringify(t.payload ?? {}));
+      thread.run(t.thread, 'p', t.title ?? null, t.deletedAt ?? null, JSON.stringify(t.payload ?? {}));
     }
-    const item = db.prepare('insert into orchestration_v2_projection_turn_items values (?, ?, ?, ?, ?, ?)');
-    for (const i of rows.items ?? []) item.run(i.id, i.thread, i.ordinal, i.type, null, JSON.stringify(i.payload));
+    const item = db.prepare(
+      'insert into orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, payload_json) values (?, ?, ?, ?, ?)',
+    );
+    for (const i of rows.items ?? []) item.run(i.id, i.thread, i.ordinal, i.type, JSON.stringify(i.payload));
   } finally {
     db.close();
   }
