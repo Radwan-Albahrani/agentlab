@@ -7,8 +7,8 @@ export const AGENTCTL = process.env['AGENTLAB_AGENTCTL'] ?? join(RELEASE, 'cli',
 export const QUEUE_SOCKET = process.env['AGENTLAB_QUEUE'] ?? '/run/agentlab/queue.sock';
 // the release the dependency upgrade starts from (agentctl's `current` link)
 export const CURRENT_RELEASE = process.env['AGENTLAB_RELEASE'] ?? '/opt/agentlab/releases/current';
-// agentctl's checkout, whose releases/ holds the release: its origin is where the dependency job pushes for CI
-export const CHECKOUT = process.env['AGENTLAB_CHECKOUT'] ?? dirname(dirname(CURRENT_RELEASE));
+// the host's own Valkey (host/install/15-valkey.sh): the dependency job's queue tests each start one of their own
+export const HOST_VALKEY = process.env['AGENTLAB_VALKEY'] ?? '/opt/agentlab/valkey/valkey-server';
 // the registry of secret files and what to do when one changes (agentctl's, in @agentlab/cluster)
 export const SECRETS_MAP =
   process.env['AGENTLAB_SECRETS_MAP'] ?? join(RELEASE, 'packages', 'cluster', 'src', 'secrets-map.json');

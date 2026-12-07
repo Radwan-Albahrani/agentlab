@@ -71,11 +71,13 @@ describe('Dependencies', () => {
   test('the line says what the last run did and what is held back', () => {
     expect(deps.line(deps.read(cfg))).toBe('not checked yet');
     writeDeps({ at: NOW, upgraded: [] }, undefined);
-    expect(deps.line(deps.read(cfg))).toBe('up to date');
+    expect(deps.line(deps.read(cfg))).toBe('up to date (tested on this machine)');
     writeDeps({ at: NOW, upgraded: ['npm:zod', 'npm:jose', 'bun:bun'] }, undefined);
-    expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d$/);
-    writeDeps(undefined, { 'npm:zod': { version: '99.0.0', check: 'bun test', at: NOW, checks: CHECKS } });
-    expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d; held: zod@99\.0\.0 \(bun test\)$/);
+    expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d \(tested on this machine\)$/);
+    writeDeps(undefined, { 'npm:zod': { version: '99.0.0', check: 'test', at: NOW, checks: CHECKS } });
+    expect(deps.line(deps.read(cfg))).toMatch(
+      /^3 upgraded on 2026-12-0\d \(tested on this machine\); held: zod@99\.0\.0 \(test\)$/,
+    );
   });
 
   test('a hold on a version this release already has, or from older checks, is not held', () => {
@@ -83,18 +85,20 @@ describe('Dependencies', () => {
     writeDeps(
       { at: NOW, upgraded: [] },
       {
-        'npm:zod': { version: zod, check: 'ci', at: NOW, checks: CHECKS },
-        'npm:jose': { version: '99.0.0', check: 'ci', at: NOW, checks: CHECKS - 1 },
+        'npm:zod': { version: zod, check: 'test', at: NOW, checks: CHECKS },
+        'npm:jose': { version: '99.0.0', check: 'test', at: NOW, checks: CHECKS - 1 },
       },
     );
-    expect(deps.line(deps.read(cfg))).toBe('up to date');
+    expect(deps.line(deps.read(cfg))).toBe('up to date (tested on this machine)');
   });
 
   test('doctor: nothing held is ok; held a while is a note, held two weeks a warning', () => {
     writeDeps({ at: NOW, upgraded: [] }, undefined);
     let c = new Checks();
     doctor.dependencies(cfg, c, NOW);
-    expect(c.items.map((i) => [i.id, i.ok, i.message])).toEqual([['dependencies', true, 'dependencies: up to date']]);
+    expect(c.items.map((i) => [i.id, i.ok, i.message])).toEqual([
+      ['dependencies', true, 'dependencies: up to date (tested on this machine)'],
+    ]);
     writeDeps(undefined, {
       'npm:zod': { version: '99.0.0', check: 'bun test', at: NOW - 3 * DAY, checks: CHECKS },
       'valkey:valkey': {
@@ -160,7 +164,7 @@ describe('OldDocket', () => {
     spyOn(convert, 'lines').mockReturnValue(new Map());
     spyOn(queues, 'hostJobs').mockResolvedValue([job('Back up the databases', 'failed', 'disk full')]);
     const s = await status.show(cfg);
-    expect(s.dependencies?.line).toBe('up to date');
+    expect(s.dependencies?.line).toBe('up to date (tested on this machine)');
     expect(s.jobs?.map((j) => j.title)).toEqual(['Back up the databases']);
     expect(s.old_docket).toEqual([{ agent: 'sara', paths: [`${tmp}/agents/sara/home/.config/agent/docket.json`] }]);
     const said = OUT.messages.join('\n');

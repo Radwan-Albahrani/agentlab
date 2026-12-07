@@ -2,7 +2,7 @@
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { delayUntil, handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
+import { handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';
@@ -28,7 +28,8 @@ export const STEP = 'step: '; // a line a chore's process prints as it moves on:
 export const FAILED = 'failed: '; // the line a chore's process ends with when its work threw: why, in one line
 const JANITOR_MS = 3 * 3600_000;
 const CONVERT_START_MS = 60_000; // agentctl itself waits 10 s for its unit to come up
-const DEPS_MS = 3 * 3600_000; // one call moves the run until it waits for CI: a few capped installs and typechecks
+// a whole run: capped installs, typechecks and test runs, bounded by its deadline (deps/machine.ts RUN_MAX_MS, 8 h)
+const DEPS_MS = 9 * 3600_000;
 // as the Python timers' units ran them: below the agents' work
 const IDLE = ['Nice=10', 'IOSchedulingClass=idle'];
 // a stuck backup would hold agentctl's lock and stall every other change, the nightly update included
@@ -166,13 +167,10 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     handle(janitorPreviewJob, async (_data, job) =>
       inChild(host, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job),
     ),
-    // the run waits for CI as this job delayed (its slot free), then moves on from its saved state; a job started
-    // while another one's run is in flight (a deploy, the schedule, the hub) joins that run and ends at once
+    // a job started while another one's run is in flight (a deploy, the schedule, the hub) joins that run and ends
     handle(depsJob, async (_data, job) => {
-      const argv = ['deps-upgrade', ...(job.id ? ['--job', job.id] : [])];
-      const result = await inChild(host, env, argv, DEPS_MS, job);
-      const got = result as { wait?: { until?: unknown; why?: unknown }; joined?: unknown } | null;
-      if (got?.wait) await delayUntil(Number(got.wait.until), String(got.wait.why));
+      const result = await inChild(host, env, ['deps-upgrade'], DEPS_MS, job);
+      const got = result as { joined?: unknown } | null;
       if (typeof got?.joined === 'string') {
         return { ok: true, message: `Joined the dependency run in flight (${got.joined})` };
       }

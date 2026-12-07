@@ -1,6 +1,5 @@
-# Every check, side by side. A pull request runs what its diff can reach (scripts/ci/affected.ts), and so does a commit
-# on the dependency job's deps/* branches against its parent (the host takes an upgrade only when this passes; its
-# CI-Job lines narrow a rerun to the red job kinds); the merge queue and main run everything. Each check has a time
+# Every check, side by side. A pull request runs what its diff can reach (scripts/ci/affected.ts); the merge queue and
+# main run everything. Each check has a time
 # budget (scripts/ci/budget.sh) and fails past it. `ci-ok` is the one verdict: green only when every other job passed
 # or was not reached by the diff.
 # Runners: vars.RUNNER (small jobs) and vars.RUNNER_BIG (tests, browser, images) name them; GitHub's own until set.

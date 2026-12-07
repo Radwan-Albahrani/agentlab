@@ -25,7 +25,7 @@ function tree(): string {
 
 const hold = (version: string, checks = CHECKS) => ({
   version,
-  check: 'ci',
+  check: 'test',
   log: 'red',
   at: 1,
   checks,

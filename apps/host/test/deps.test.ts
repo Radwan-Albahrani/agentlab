@@ -1,14 +1,13 @@
-// The daily dependency upgrade: the 7-day grace per source, the base (main with the accepted overlay), the overlay it
-// accepts, and the run decided by CI (a fake GitHub here): attribution before any hold, the bisect that holds back only
-// what fails, a run that survives restarts and that a second trigger joins.
+// The daily dependency upgrade: the 7-day grace per source, the base (the deployed release with the accepted overlay),
+// the overlay it accepts, and the run checked on this machine (its commands answered by a fake here): the tests a
+// change affects one folder at a time, attribution before any hold, the bisect that holds back only what fails, a run
+// that a second trigger joins.
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Host } from '../src/context.ts';
-import type { Ci } from '../src/deps/ci.ts';
-import { PUSH_RETRY_MS, type JobResult, type SavedRun } from '../src/deps/machine.ts';
 import {
   buildCandidate,
   bunCandidate,
@@ -23,11 +22,10 @@ import {
   candidates,
   capped,
   copyDepFiles,
-  CI_POLL_MS,
   depsTitle,
   depsUpgrade,
-  LEASE_GRACE_MS,
   prepare,
+  releaseCommit,
   sandboxed,
   versionsOf,
   type DepsEnv,
@@ -320,16 +318,28 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
   ]);
 });
 
+test('a test run on a real Valkey gets one of its own inside its sandbox, on a socket in its own /tmp', () => {
+  const argv = sandboxed('/s', '/b/bun', '.', ['test', 'apps/host'], '/opt/agentlab/valkey/valkey-server');
+  const props = argv.flatMap((a, i) => (argv[i - 1] === '-p' ? [a] : []));
+  expect(props).toContain('BindReadOnlyPaths=/opt/agentlab/valkey:/run/deps-valkey');
+  expect(props).toContain('PrivateNetwork=yes');
+  expect(argv).toContain('AGENTLAB_TEST_QUEUE=/tmp/deps-queue.sock');
+  const program = argv.slice(argv.indexOf('/usr/bin/env'));
+  expect(program.slice(0, 3)).toEqual(['/usr/bin/env', 'sh', '-c']);
+  expect(program[3]).toStartWith('/run/deps-valkey/valkey-server --port 0 --unixsocket /tmp/deps-queue.sock');
+  expect(program.slice(-3)).toEqual(['/run/deps-bun/bun', 'test', 'apps/host']);
+  expect(sandboxed('/s', '/b/bun', '.', ['test', 'apps/host'])).not.toContain('sh');
+});
+
 test('pinned versions across the workspace, the highest where two differ; links are not ours to move', () => {
   const root = release();
   expect(Object.fromEntries(pinned(root))).toEqual({ oxlint: '1.95.0', bullmq: '6.7.10', zod: '4.6.7' });
   expect(versionsOf(root).images['valkey']).toBe('valkey/valkey:9.2.0-alpine');
 });
 
-const MAIN = 'a'.repeat(40);
 const OVERLAY_TS = join(import.meta.dir, '..', '..', 'agentctl', 'src', 'overlay.ts');
 
-// A run's base as the fake GitHub checks main out: the fixture copied into the run's base folder.
+// A run's base: the fixture copied into the run's base folder.
 function withBase(env: DepsEnv, root = release()): DepsEnv {
   cpSync(root, baseTree(env), { recursive: true });
   return env;
@@ -341,7 +351,7 @@ test('the scratch copy gets the set applied to every manifest and pin', () => {
     dir: mkdtempSync(join(tmpdir(), 'deps-')),
     sources: sources({}),
     bun: 'bun',
-    ci: 'no CI',
+    valkey: '',
   });
   const scratch = prepare(env, [
     { kind: 'npm', name: 'bullmq', from: '6.7.10', to: '6.8.0' },
@@ -364,14 +374,14 @@ test('the scratch copy gets the set applied to every manifest and pin', () => {
   expect(versionsOf(baseTree(env)).images['valkey']).toBe('valkey/valkey:9.2.0-alpine');
 });
 
-test('a second accepted run keeps what the first one took: the overlay is all the passing files differ from main by', () => {
-  // the second run's base: main's own files kept in BASE by overlay.ts, the first run's upgrades on top
+test('a second accepted run keeps what the first one took: the overlay is all the passing files differ from the commit by', () => {
+  // the second run's base: the commit's own files kept in BASE by overlay.ts, the first run's upgrades on top
   const env: DepsEnv = withBase({
     release: release(),
     dir: mkdtempSync(join(tmpdir(), 'deps-')),
     sources: sources({}),
     bun: 'bun',
-    ci: '',
+    valkey: '',
   });
   const kept = join(baseTree(env), '.deps-base');
   copyDepFiles(baseTree(env), kept);
@@ -395,7 +405,7 @@ test('a second accepted run keeps what the first one took: the overlay is all th
     images: { filebrowser: 'gtstef/filebrowser:2.1.0-stable' },
     builds: {},
   });
-  // a base with no overlay applied is main's own files
+  // a base with no overlay applied is the commit's own files
   const plain = withBase({ ...env, dir: mkdtempSync(join(tmpdir(), 'deps-')) });
   copyDepFiles(
     prepare(plain, [{ kind: 'image', name: 'valkey', from: 'a', to: 'valkey/valkey:9.2.1-alpine' }]),
@@ -410,14 +420,14 @@ test('a second accepted run keeps what the first one took: the overlay is all th
   });
 });
 
-test("an upgrade that lands on main's version still reaches an install whose own pin was older", () => {
-  // the install pins valkey 9.1.0 (state/deps/pins.json, applied to the base); main is at 9.2.0
+test("an upgrade that lands on the commit's version still reaches an install whose own pin was older", () => {
+  // the install pins valkey 9.1.0 (state/deps/pins.json, applied to the base); the commit is at 9.2.0
   const env: DepsEnv = withBase({
     release: release(),
     dir: mkdtempSync(join(tmpdir(), 'deps-')),
     sources: sources({}),
     bun: 'bun',
-    ci: '',
+    valkey: '',
   });
   const kept = join(baseTree(env), '.deps-base');
   copyDepFiles(baseTree(env), kept);
@@ -433,133 +443,54 @@ test("an upgrade that lands on main's version still reaches an install whose own
   expect(got.images).toEqual({ valkey: 'valkey/valkey:9.2.0-alpine' });
 });
 
-// A fake GitHub. main is `head`, checked out as the fixture; each commit records the pins in its files and each push
-// starts a CI run that stays pending for `pending` looks. Its jobs: tests red while the set pins any of
-// `bad`; a `mainRed` job red everywhere (on the base too); a `flaky` job red the first time it runs only. A commit
-// whose message names jobs (CI-Job lines) runs only those.
-interface Commit {
-  sha: string;
-  parent: string;
-  message: string;
-  pins: string[];
-}
-
-interface FakeCi extends Ci {
-  head: string;
-  commits: Commit[];
-  pushes: { branch: string; sha: string }[];
-  removed: string[];
-}
-
+// This machine's commands, answered: scripts/ci/affected.ts selects `tests`; a folder's tests are red while its tree
+// pins any of `bad` (apps/host's only), red everywhere for `baseRed`, red the first time only for `flaky`.
 interface Behavior {
+  tests?: string;
   bad?: Record<string, string>;
+  baseRed?: string[];
   flaky?: string[];
-  mainRed?: string[];
-  pending?: number;
-  refuse?: string;
 }
 
-const JOBS = ['types', 'tests', 'lint (workspace)', 'browser'];
-
-function fakeCi(b: Behavior = {}, tree = release()): FakeCi {
-  const left = new Map<string, number>();
-  const decided = new Map<string, Awaited<ReturnType<Ci['status']>>>();
+function machine(b: Behavior = {}): Fake['answer'] {
   const ran = new Set<string>();
-  const ci: FakeCi = {
-    head: MAIN,
-    commits: [],
-    pushes: [],
-    removed: [],
-    main: async () => {
-      await Promise.resolve();
-      return ci.head;
-    },
-    checkout: async (_sha, dir) => {
-      await Promise.resolve();
-      cpSync(tree, dir, { recursive: true });
-    },
-    commit: async (files, parent, message) => {
-      await Promise.resolve();
-      const v = versionsOf(files);
-      const pins = { ...Object.fromEntries(pinned(files)), ...v.images, ...v.builds };
-      const sha = `c${ci.commits.length + 1}`;
-      ci.commits.push({ sha, parent, message, pins: Object.entries(pins).map(([n, x]) => `${n}@${x}`) });
-      return sha;
-    },
-    push: async (sha, branch) => {
-      await Promise.resolve();
-      if (b.refuse) return { ok: false, reason: b.refuse };
-      ci.pushes.push({ branch, sha });
-      left.set(sha, b.pending ?? 0);
-      return { ok: true };
-    },
-    status: async (sha) => {
-      await Promise.resolve();
-      const known = decided.get(sha);
-      if (known) return known;
-      const looks = left.get(sha);
-      const commit = ci.commits.find((c) => c.sha === sha);
-      if (looks === undefined || !commit) throw new Error(`no run on ${sha}`);
-      const url = `https://ci.test/runs/${sha}`;
-      if (looks > 0) {
-        left.set(sha, looks - 1);
-        return { state: 'pending', url };
-      }
-      const only = [...commit.message.matchAll(/^CI-Job: (.+)$/gm)].map((m) => m[1] ?? '');
-      const broken = Object.entries(b.bad ?? {}).find(([n, v]) => commit.pins.includes(`${n}@${v}`))?.[0];
-      const jobs: JobResult[] = JOBS.map((name) => {
-        if (only.length && !only.includes(name)) return { name, ok: null, url: `${url}/job/${name}` };
-        let ok = !(b.mainRed ?? []).includes(name) && !(name === 'tests' && broken);
-        if ((b.flaky ?? []).includes(name) && !ran.has(name)) ok = false;
-        ran.add(name);
-        return { name, ok, url: `${url}/job/${name}` };
-      });
-      const red = jobs.filter((j) => j.ok === false);
-      const lines = red.map((j) =>
-        j.name === 'tests' && broken ? `(fail) ${broken} broke the queue tests` : `(fail) ${j.name} timed out`,
-      );
-      const got: Awaited<ReturnType<Ci['status']>> = red.length
-        ? {
-            state: 'failed',
-            url,
-            jobs,
-            log: [`CI run: ${url}`, `failed job: ${red.map((j) => j.name).join(', ')}`, ...lines].join('\n'),
-          }
-        : { state: 'passed', url, jobs };
-      decided.set(sha, got);
-      return got;
-    },
-    remove: async (branch) => {
-      await Promise.resolve();
-      ci.removed.push(branch);
-    },
+  return (cmd, opts) => {
+    if (cmd.includes('--deps-dirs'))
+      return { code: 0, out: `a dependency change\n  tests=${b.tests ?? 'apps/host'}\n` };
+    if (cmd.at(-1) === '--frozen-lockfile') mkdirSync(join(String(opts.cwd), 'node_modules'), { recursive: true });
+    if (cmd.at(-4) !== 'test') return { code: 0, out: '' };
+    const folder = cmd.at(-1) ?? '';
+    const tree = String(opts.cwd ?? '');
+    const v = versionsOf(tree);
+    const pins = new Set([...pinned(tree), ...Object.entries(v.images)].map(([n, x]) => `${n}@${x}`));
+    const broken = Object.entries(b.bad ?? {}).find(([n, x]) => pins.has(`${n}@${x}`))?.[0];
+    if (folder === 'apps/host' && broken)
+      return { code: 1, out: `(pass) fine\n(fail) ${broken} broke the queue tests` };
+    if (b.baseRed?.includes(folder)) return { code: 1, out: `(fail) ${folder} needs docker` };
+    const first = !ran.has(folder);
+    ran.add(folder);
+    return b.flaky?.includes(folder) && first ? { code: 1, out: '(fail) timed out' } : { code: 0, out: '' };
   };
-  return ci;
 }
 
-const TRACKED = /bullmq@6.8|zod@4.7|filebrowser@.*2.1/;
-const tracked = (ci: FakeCi, sha: string): string[] =>
-  (ci.commits.find((c) => c.sha === sha)?.pins ?? []).filter((x) => TRACKED.test(x));
-
-// The job's calls: each wait passes on a fake clock, as the delayed job comes back.
-async function untilDone(host: Host, env: DepsEnv, max = 40, start = NOW): Promise<{ report: Report; calls: number }> {
-  let at = start;
-  const timed: DepsEnv = { ...env, now: () => at };
-  for (let calls = 1; calls <= max; calls += 1) {
-    const got = await depsUpgrade(host, timed);
-    if ('joined' in got) throw new Error(`joined ${got.joined}`);
-    if ('report' in got) return { report: got.report, calls };
-    at = got.wait.until;
-  }
-  throw new Error('the run never ended');
-}
+// Each test run: its folder and whether it ran on the copy under check or on the base alone.
+const testRuns = (fake: Fake): string[] =>
+  fake.calls
+    .filter((c) => c.cmd.at(-4) === 'test')
+    .map((c) => `${c.cmd.at(-1) ?? ''} on ${String(c.opts.cwd ?? '').endsWith('/base') ? 'base' : 'set'}`);
 
 const heldIn = (env: DepsEnv): Record<string, Held> =>
   JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
 const statusIn = (env: DepsEnv): Record<string, unknown> =>
   JSON.parse(readFileSync(join(env.dir, 'status.json'), 'utf8')) as Record<string, unknown>;
 
-describe('the upgrade, decided by CI', () => {
+async function reportOf(host: Host, env: DepsEnv): Promise<Report> {
+  const got = await depsUpgrade(host, env);
+  if (!('report' in got)) throw new Error(`joined ${got.joined}`);
+  return got.report;
+}
+
+describe('the upgrade, checked on this machine', () => {
   const registry = () =>
     sources(
       {
@@ -573,39 +504,31 @@ describe('the upgrade, decided by CI', () => {
       },
       ['gtstef/filebrowser:2.1.0-stable'],
     );
-  const envOf = (fake: Fake, ci: DepsEnv['ci'], src = registry()): DepsEnv => ({
-    release: release(),
-    dir: join(fake.host.paths.state, 'deps'),
-    sources: src,
-    bun: 'bun',
-    ci,
-  });
+  const envOf = (fake: Fake, b: Behavior = {}, src = registry(), root = release()): DepsEnv => {
+    fake.answer = machine(b);
+    return { release: root, dir: join(fake.host.paths.state, 'deps'), sources: src, bun: 'bun', valkey: '' };
+  };
 
-  test('all passing together: checked here, one CI run on a branch of main, then the overlay', async () => {
+  test('all passing together: installed, typechecked and the tests it affects run here, capped, then the overlay', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ pending: 1 });
-    const env = envOf(fake, ci);
-    const { report, calls } = await untilDone(fake.host, env);
-    expect(calls).toBe(2); // CI was still running at the first look: the job waited once
+    const env = envOf(fake);
+    const report = await reportOf(fake.host, env);
     expect(report.upgraded.map((c) => `${c.name}@${c.to}`)).toEqual([
       'bullmq@6.8.0',
       'zod@4.7.0',
       'filebrowser@gtstef/filebrowser:2.1.0-stable',
     ]);
     expect([report.held, report.flakes, report.deferred]).toEqual([[], [], []]);
-    expect(ci.pushes).toHaveLength(1);
-    // no overlay yet: the base is main itself
-    expect(ci.commits.map((c) => c.parent)).toEqual([MAIN]);
-    expect(ci.pushes[0]?.branch).toMatch(/^deps\/2026-12-03-[0-9a-f]{8}$/);
-    expect(ci.commits[0]?.message).toBe(
-      'build(deps): bullmq 6.8.0, zod 4.7.0, filebrowser gtstef/filebrowser:2.1.0-stable',
-    );
-    expect(ci.removed).toEqual(ci.pushes.map((p) => p.branch));
-    // only the quick check ran here, capped: an install and a typecheck, never a suite
     const ran = fake.calls.map((c) => c.cmd.join(' '));
+    // the tests it affects come from the copy's own selector, reading it against the base
+    expect(ran.some((c) => c.endsWith(`--deps-dirs ${baseTree(env)} ${join(env.dir, 'scratch')}`))).toBe(true);
     expect(ran.some((c) => c.startsWith('systemd-run --quiet --scope') && c.endsWith('bun install'))).toBe(true);
     expect(ran.some((c) => c.startsWith('systemd-run --wait') && c.endsWith('run typecheck'))).toBe(true);
-    expect(ran.filter((c) => /check\.sh|bun test|vitest|verify/.test(c))).toEqual([]);
+    // each folder's tests in a capped sandbox of its own, never a whole suite, never git or gh
+    const tests = ran.filter((c) => c.includes(' test '));
+    expect(tests).toHaveLength(1);
+    expect(tests[0]).toMatch(/^systemd-run --wait .*RuntimeMaxSec=900.* test --timeout 30000 apps\/host$/);
+    expect(ran.filter((c) => /^(git|gh) /.test(c))).toEqual([]);
     const overlay = join(env.dir, 'overlay');
     expect(JSON.parse(readFileSync(join(overlay, 'overlay.json'), 'utf8'))).toMatchObject({
       baseLock: createHash('sha256').update('{}\n').digest('hex'),
@@ -614,52 +537,47 @@ describe('the upgrade, decided by CI', () => {
       images: { filebrowser: 'gtstef/filebrowser:2.1.0-stable' },
       builds: {},
     });
-    expect(readFileSync(join(overlay, 'apps/host/package.json'), 'utf8')).toContain('"zod": "4.7.0"');
-    for (const left of ['base', 'scratch', 'tried', 'passing', 'run.json', 'lease.json', 'run.lock']) {
+    for (const left of ['base', 'scratch', 'passing', 'run.json', 'run.lock']) {
       expect(existsSync(join(env.dir, left))).toBe(false);
     }
-    expect(statusIn(env)).toMatchObject({ state: 'done', main: MAIN, flakes: [], held: [] });
-    expect(fake.host.store.events(['deps'])).toHaveLength(1);
-    expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: '3 dependencies upgraded', ok: true });
+    expect(statusIn(env)).toMatchObject({ state: 'done', release: COMMIT, flakes: [], held: [] });
+    const events = fake.host.store.events(['deps']);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ title: '3 dependencies upgraded', ok: true });
+    expect(events[0]?.detail).toContain(', tested on this machine');
   });
 
-  test('a red job is attributed first: red on the upgrade twice and green without it holds back only that upgrade', async () => {
+  test('a cluster with no push home or host agent is no failure: the run needs nothing but this machine', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ bad: { bullmq: '6.8.0' } });
-    const env = envOf(fake, ci);
-    const { report } = await untilDone(fake.host, env);
+    expect(fake.host.cluster().updates).not.toHaveProperty('deps_git_home');
+    const report = await reportOf(fake.host, envOf(fake));
+    expect(report.upgraded).toHaveLength(3);
+    expect(fake.host.store.events(['deps'])[0]?.ok).toBe(true);
+  });
+
+  test('a red test is attributed first: red on the upgrade twice and green without it holds back only that upgrade', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake, { bad: { bullmq: '6.8.0' } });
+    const report = await reportOf(fake.host, env);
     expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
-    expect(report.held.map((c) => [c.name, c.to, c.check])).toEqual([['bullmq', '6.8.0', 'ci']]);
+    expect(report.held.map((c) => [c.name, c.to, c.check])).toEqual([['bullmq', '6.8.0', 'test']]);
     expect(report.flakes).toEqual([]);
-    // together; its red job again with the set and on the base alone; then each alone on what passed, bullmq
-    // attributed the same way; every branch on main and deleted after
-    const all = ['bullmq@6.8.0', 'zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable'];
-    expect(ci.pushes.map((p) => [p.branch.replace(/^deps\/2026-12-03-[0-9a-f]{8}/, '*'), tracked(ci, p.sha)])).toEqual([
-      ['*', all],
-      ['*-rerun', all],
-      ['*-control', []],
-      ['*', ['bullmq@6.8.0']],
-      ['*-rerun', ['bullmq@6.8.0']],
-      ['*-control', []],
-      ['*', ['zod@4.7.0']],
-      ['*', ['zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable']],
+    // together, again with the set and on the base alone; then bullmq alone the same way; then zod, zod + filebrowser
+    expect(testRuns(fake)).toEqual([
+      'apps/host on set',
+      'apps/host on set',
+      'apps/host on base',
+      'apps/host on set',
+      'apps/host on set',
+      'apps/host on base',
+      'apps/host on set',
+      'apps/host on set',
     ]);
-    expect(ci.commits[1]?.message).toEndWith('\n\nCI-Job: tests');
-    expect(ci.commits[2]?.message).toEndWith('\n\nCI-Job: tests');
-    // candidates and reruns on main; each control on its rerun, so its diff is the upgrade undone
-    for (const [i, c] of ci.commits.entries()) {
-      const control = c.message.startsWith('build(deps): the base without');
-      expect(c.parent).toBe(control ? (ci.commits[i - 1]?.sha ?? '') : MAIN);
-    }
-    expect(ci.removed.toSorted()).toEqual(ci.pushes.map((p) => p.branch).toSorted());
+    // the base is installed once, from its own lock
+    expect(fake.calls.filter((c) => c.cmd.join(' ').endsWith('install --frozen-lockfile'))).toHaveLength(1);
     const held = heldIn(env);
-    expect(held['npm:bullmq']).toMatchObject({
-      version: '6.8.0',
-      check: 'ci',
-      main: MAIN,
-      url: 'https://ci.test/runs/c5',
-    });
-    expect(held['npm:bullmq']?.log).toContain('tests failed with the upgrade twice and passed without it.');
+    expect(held['npm:bullmq']).toMatchObject({ version: '6.8.0', check: 'test', release: COMMIT });
+    expect(held['npm:bullmq']?.log).toContain('tests (apps/host) failed with the upgrade twice and passed without it.');
     expect(held['npm:bullmq']?.log).toContain('(fail) bullmq broke the queue tests');
     expect(statusIn(env)['held']).toEqual([
       {
@@ -667,258 +585,195 @@ describe('the upgrade, decided by CI', () => {
         name: 'bullmq',
         from: '6.7.10',
         to: '6.8.0',
-        check: 'ci',
-        why: 'CI failed: bullmq broke the queue tests',
-        url: 'https://ci.test/runs/c5',
+        check: 'test',
+        why: 'A test failed: bullmq broke the queue tests',
       },
     ]);
     expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: '2 upgraded, 1 held back', ok: true });
-    // the next run on the same main doesn't try it again; once main moves on (a fix may be in it), it does
+    // the next run on the same release doesn't try it again; once the release moves on (a fix may be in it), it does
     withBase(env);
-    const names = async (main: string) => (await candidates(fake.host, env, held, main)).map((c) => c.name);
-    expect(await names(MAIN)).not.toContain('bullmq');
+    const names = async (on: string) => (await candidates(fake.host, env, held, on)).map((c) => c.name);
+    expect(await names(COMMIT)).not.toContain('bullmq');
     expect(await names('b'.repeat(40))).toContain('bullmq');
   });
 
-  test('red on the base too is main’s failure, not the upgrade’s: all taken, the job recorded once as a bug to fix', async () => {
+  test('red on the base too is not the upgrade’s: all taken, the test recorded once as a bug to fix', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ mainRed: ['browser'] });
-    const env = envOf(fake, ci);
-    const { report } = await untilDone(fake.host, env);
+    const env = envOf(fake, { tests: 'apps/host scripts', baseRed: ['scripts'] });
+    const report = await reportOf(fake.host, env);
     expect(report.upgraded).toHaveLength(3);
     expect(report.held).toEqual([]);
-    expect(report.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([
-      ['browser', 'main', 'https://ci.test/runs/c3/job/browser'],
-    ]);
-    expect(ci.pushes.map((p) => p.branch.replace(/^deps\/2026-12-03-[0-9a-f]{8}/, '*'))).toEqual([
-      '*',
-      '*-rerun',
-      '*-control',
-    ]);
-    expect(heldIn(env)).toEqual({});
-    expect(statusIn(env)['flakes']).toEqual([
-      { job: 'browser', url: 'https://ci.test/runs/c3/job/browser', kind: 'main' },
-    ]);
+    expect(report.flakes.map((f) => [f.job, f.kind])).toEqual([['tests (scripts)', 'base']]);
+    expect(testRuns(fake)).toEqual(['apps/host on set', 'scripts on set', 'scripts on set', 'scripts on base']);
+    expect(statusIn(env)['flakes']).toEqual([{ job: 'tests (scripts)', kind: 'base' }]);
     // the hub's one card for the run reads it through the host API
     expect(depsRun(env.dir)).toMatchObject({
       state: 'done',
       upgraded: [{ name: 'bullmq' }, { name: 'zod' }, { name: 'filebrowser' }],
-      flakes: [{ job: 'browser', kind: 'main' }],
+      flakes: [{ job: 'tests (scripts)', kind: 'base' }],
     });
     const events = fake.host.store.events(['deps']);
-    expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ title: '3 dependencies upgraded, 1 flaky check to fix', ok: true });
-    expect(events[0]?.detail).toContain('browser fails on main too: https://ci.test/runs/c3/job/browser');
+    expect(events[0]?.detail).toContain('tests (scripts) fails here without the upgrade too');
   });
 
-  test('green when run again is a flake: the upgrade is taken and the flake recorded with its job', async () => {
+  test('a test already red on the base this run is the base’s at once, never run again on both', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ flaky: ['browser'] });
-    const env = envOf(fake, ci);
-    const { report } = await untilDone(fake.host, env);
-    expect(report.upgraded).toHaveLength(3);
-    expect(report.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([
-      ['browser', 'flaky', 'https://ci.test/runs/c1/job/browser'],
+    const env = envOf(fake, { tests: 'apps/host scripts', bad: { bullmq: '6.8.0' }, baseRed: ['scripts'] });
+    const report = await reportOf(fake.host, env);
+    expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
+    expect(report.held.map((c) => c.name)).toEqual(['bullmq']);
+    expect(report.flakes.map((f) => f.job)).toEqual(['tests (scripts)']);
+    // zod alone and zod with filebrowser: scripts red, already the base's, so each folder runs once
+    expect(testRuns(fake).slice(-4)).toEqual([
+      'apps/host on set',
+      'scripts on set',
+      'apps/host on set',
+      'scripts on set',
     ]);
+  });
+
+  test('green when run again is a flake: the upgrade is taken and the flake recorded', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake, { flaky: ['apps/host'] });
+    const report = await reportOf(fake.host, env);
+    expect(report.upgraded).toHaveLength(3);
+    expect(report.flakes.map((f) => [f.job, f.kind])).toEqual([['tests (apps/host)', 'flaky']]);
     expect(existsSync(join(env.dir, 'overlay', 'overlay.json'))).toBe(true);
   });
 
-  test('a job already red on the base this run is the base’s at once, never rerun again', async () => {
+  test('the selector can’t say: every folder with tests runs, one at a time', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ bad: { bullmq: '6.8.0' }, mainRed: ['browser'] });
-    const env = envOf(fake, ci);
-    const { report } = await untilDone(fake.host, env);
-    expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
-    expect(report.held.map((c) => c.name)).toEqual(['bullmq']);
-    expect(report.flakes.map((f) => f.job)).toEqual(['browser']);
-    // zod alone and zod with filebrowser are red only on browser, already the base's: no reruns for them
-    expect(ci.pushes.slice(6).map((p) => p.branch.endsWith('-rerun') || p.branch.endsWith('-control'))).toEqual([
-      false,
-      false,
-    ]);
-  });
-
-  test('a restart or a deploy while CI runs carries on waiting for that run: it never pushes again', async () => {
-    const fake = fakeHost();
-    const ci = fakeCi({ pending: 3 });
-    const env: DepsEnv = { ...envOf(fake, ci), job: 'j1' };
-    const first = await depsUpgrade(fake.host, { ...env, now: () => NOW });
-    expect(first).toEqual({ wait: { until: NOW + CI_POLL_MS, why: `CI on ${ci.pushes[0]?.branch ?? ''}` } });
-    const saved = JSON.parse(readFileSync(join(env.dir, 'run.json'), 'utf8')) as SavedRun;
-    expect(saved.state).toBe('awaiting_ci');
-    expect(saved.context.sha).toBe('c1');
-    // a new process on a new release (agentlab was deployed meanwhile), the same state folder: the same run
-    const again = await depsUpgrade(fake.host, { ...env, release: release(), now: () => NOW + 60_000 });
-    expect('wait' in again).toBe(true);
-    expect(ci.removed).toEqual([]);
-    const { report } = await untilDone(fake.host, env);
-    expect(report.upgraded).toHaveLength(3);
-    expect(ci.pushes).toHaveLength(1);
-  });
-
-  test('a second trigger while a run waits on CI joins it; an owner whose lease ran out is taken over', async () => {
-    const fake = fakeHost();
-    const ci = fakeCi({ pending: 3 });
-    const env: DepsEnv = { ...envOf(fake, ci), job: 'scheduled-1' };
-    const first = await depsUpgrade(fake.host, { ...env, now: () => NOW });
-    if (!('wait' in first)) throw new Error('expected a wait');
-    // the update after a deploy, the hub's run-now: the run in flight, nothing new
-    expect(await depsUpgrade(fake.host, { ...env, job: 'after-deploy', now: () => NOW + 1000 })).toEqual({
-      joined: 'scheduled-1',
-    });
-    expect(ci.pushes).toHaveLength(1);
-    // the owner never came back: once its lease ran out, the next job carries the same run on
-    const later = first.wait.until + LEASE_GRACE_MS + 1;
-    const took = await depsUpgrade(fake.host, { ...env, job: 'next-day', now: () => later });
-    expect('joined' in took).toBe(false);
-    const { report } = await untilDone(fake.host, { ...env, job: 'next-day' }, 40, later);
-    expect(report.upgraded).toHaveLength(3);
-    expect(ci.pushes).toHaveLength(1);
+    const env = envOf(fake);
+    const answer = fake.answer;
+    fake.answer = (cmd, opts) => (cmd.includes('--deps-dirs') ? { code: 1, out: 'no such option' } : answer(cmd, opts));
+    await reportOf(fake.host, env);
+    expect(testRuns(fake)).toEqual(['apps/host on set', 'scripts on set']);
   });
 
   test('one process moves the run at a time: a live one holding the lock is joined, a dead one’s lock is taken', async () => {
     const fake = fakeHost();
-    const ci = fakeCi();
-    const env = envOf(fake, ci);
+    const env = envOf(fake);
     mkdirSync(env.dir, { recursive: true });
     writeFileSync(join(env.dir, 'run.lock'), String(process.ppid));
     expect(await depsUpgrade(fake.host, env)).toEqual({ joined: 'another process moving the run now' });
-    expect(ci.pushes).toEqual([]);
+    expect(fake.calls).toEqual([]);
     writeFileSync(join(env.dir, 'run.lock'), '2147483646');
-    const { report } = await untilDone(fake.host, env);
-    expect(report.upgraded).toHaveLength(3);
+    expect((await reportOf(fake.host, env)).upgraded).toHaveLength(3);
   });
 
-  test('a check that fails here never reaches CI: held with that check and the code it points at', async () => {
+  test('a run the job left while it waited for CI on GitHub starts over here, its leftovers gone', async () => {
     const fake = fakeHost();
+    const env = envOf(fake);
+    mkdirSync(join(env.dir, 'git'), { recursive: true });
+    writeFileSync(join(env.dir, 'lease.json'), '{"job":"j1","until":1}');
+    writeFileSync(join(env.dir, 'run.json'), JSON.stringify({ state: 'awaiting_ci', context: { main: 'm1' } }));
+    expect((await reportOf(fake.host, env)).upgraded).toHaveLength(3);
+    for (const left of ['git', 'lease.json', 'run.json']) expect(existsSync(join(env.dir, left))).toBe(false);
+  });
+
+  test('a check that fails here is held with that check and the code it points at; its tests never run', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake);
+    const answer = fake.answer;
     fake.answer = (cmd, opts) => {
       const zod = pinned(String(opts.cwd ?? '')).get('zod');
       return cmd.at(-1) === 'typecheck' && zod === '4.7.0'
         ? { code: 2, out: "apps/host/src/x.ts(3,7): error TS2322: zod's types moved" }
-        : { code: 0, out: '' };
+        : answer(cmd, opts);
     };
-    const ci = fakeCi();
-    const env = envOf(fake, ci);
-    const { report } = await untilDone(fake.host, env);
+    const report = await reportOf(fake.host, env);
     expect(report.upgraded.map((c) => c.name)).toEqual(['bullmq', 'filebrowser']);
     expect(report.held.map((c) => [c.name, c.check])).toEqual([['zod', 'typecheck']]);
-    expect(ci.pushes).toHaveLength(2); // bullmq alone, then filebrowser on top: zod never left the host
+    expect(testRuns(fake)).toHaveLength(2); // bullmq alone, then filebrowser on top
     expect(heldIn(env)['npm:zod']?.log).toStartWith(
       "1 code change needed:\napps/host/src/x.ts:3 zod's types moved (TS2322)\n\n",
     );
   });
 
-  test('no sign-in to push with: the run fails saying so, holds nothing and leaves no run behind', async () => {
+  test('a release it can’t read fails the run saying so, holds nothing and leaves no run behind', async () => {
     const fake = fakeHost();
-    const env = envOf(fake, 'no home to push from: set [updates] deps_git_home');
-    expect((await rejection(untilDone(fake.host, env))).message).toBe(
-      'could not start from main: no home to push from: set [updates] deps_git_home',
-    );
+    const env = { ...envOf(fake), release: join(tmpdir(), 'no-such-release') };
+    expect((await rejection(depsUpgrade(fake.host, env))).message).toStartWith('could not start from the release: ');
     expect(statusIn(env)).toMatchObject({ state: 'failed', upgraded: [], held: [] });
     expect(heldIn(env)).toEqual({});
     expect(existsSync(join(env.dir, 'run.json'))).toBe(false);
     expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: 'Dependency run failed', ok: false });
   });
 
-  test('a push that keeps failing is tried again later, a capped number of times', async () => {
+  test("a newer Bun it can't verify is held, with why, and never installed", async () => {
     const fake = fakeHost();
-    const env = envOf(fake, fakeCi({ refuse: 'remote: Permission denied' }));
-    let at = NOW;
-    const timed: DepsEnv = { ...env, now: () => at };
-    const waits: number[] = [];
-    let error = '';
-    for (let i = 0; i < 10; i += 1) {
-      try {
-        const got = await depsUpgrade(fake.host, timed);
-        if (!('wait' in got)) break;
-        waits.push(got.wait.until - at);
-        at = got.wait.until;
-      } catch (e) {
-        error = (e as Error).message;
-        break;
-      }
-    }
-    expect(waits).toEqual([PUSH_RETRY_MS, PUSH_RETRY_MS]);
-    expect(error).toBe('could not push the branch for CI: remote: Permission denied');
-  });
-
-  test('CI that never finishes leaves the set for the next run: its branch deleted, nothing held or taken', async () => {
-    const fake = fakeHost();
-    const ci = fakeCi({ pending: 1000 });
-    const env = envOf(fake, ci);
-    const { report } = await untilDone(fake.host, env, 200);
-    expect([report.upgraded, report.held]).toEqual([[], []]);
-    expect(report.deferred.map((c) => c.name)).toEqual(['bullmq', 'zod', 'filebrowser']);
-    expect(ci.removed).toEqual(ci.pushes.map((p) => p.branch));
-    expect(heldIn(env)).toEqual({});
-    expect(existsSync(join(env.dir, 'overlay'))).toBe(false);
-    const event = fake.host.store.events(['deps'])[0];
-    expect(event).toMatchObject({ title: '3 left for the next run', ok: true });
-    expect(event?.detail).toMatch(/did not finish within 2 h: https:\/\/ci\.test\/runs\/c1\)$/);
-  });
-
-  test("a newer Bun it can't verify is held, with why, and never pushed", async () => {
-    const fake = fakeHost();
-    const ci = fakeCi();
     const src = sources({}, { 'oven-sh/bun': [{ tag_name: 'bun-v1.4.6', published_at: daysAgo(9) }] });
-    const env = envOf(fake, ci, src);
-    const { report } = await untilDone(fake.host, env);
+    const env = envOf(fake, {}, src);
+    const report = await reportOf(fake.host, env);
     expect(report.held).toEqual([{ kind: 'bun', name: 'bun', from: '1.4.5', to: '1.4.6', check: 'download' }]);
     expect(heldIn(env)['bun:bun']?.log).toContain('no Bun release key');
-    expect(ci.pushes).toEqual([]);
+    expect(fake.calls).toEqual([]);
   });
 
-  test('only pins moved: nothing to install or typecheck here, CI decides', async () => {
+  test('only pins moved and no tests they reach: nothing to install or typecheck', async () => {
     const fake = fakeHost();
-    const ci = fakeCi();
     const src = sources(
       { bullmq: { '6.7.10': daysAgo(40) }, zod: {}, oxlint: {} },
       { 'gtsteffaniak/filebrowser': FILEBROWSER },
       ['gtstef/filebrowser:2.1.0-stable'],
     );
-    const env = envOf(fake, ci, src);
-    const { report } = await untilDone(fake.host, env);
-    expect(report.upgraded.map((c) => c.name)).toEqual(['filebrowser']);
-    expect(fake.calls).toEqual([]);
-    expect(ci.pushes).toHaveLength(1);
+    const env = envOf(fake, { tests: '' }, src);
+    expect((await reportOf(fake.host, env)).upgraded.map((c) => c.name)).toEqual(['filebrowser']);
+    expect(fake.calls.map((c) => c.cmd.at(-3))).toEqual(['--deps-dirs']);
     expect(readFileSync(join(env.dir, 'overlay', 'bun.lock'), 'utf8')).toBe('{}\n');
   });
 
-  test('the accepted overlay is the next run’s base: one commit on main, every branch on it, nothing lost', async () => {
+  test('the accepted overlay is the next run’s base, applied to the release as a release build would', async () => {
     const fake = fakeHost();
-    fake.answer = (cmd) => {
-      if (!cmd[1]?.endsWith('overlay.ts')) return { code: 0, out: '' };
-      const ran = Bun.spawnSync(['bun', OVERLAY_TS, ...cmd.slice(2)]);
-      return { code: ran.exitCode, out: `${ran.stdout.toString()}${ran.stderr.toString()}` };
-    };
-    const tree = release();
-    const ci = fakeCi({}, tree);
+    const root = release();
     const pinsOnly = sources(
       { bullmq: { '6.7.10': daysAgo(40) }, zod: {}, oxlint: {} },
       { 'gtsteffaniak/filebrowser': FILEBROWSER },
       ['gtstef/filebrowser:2.1.0-stable'],
     );
-    const env = envOf(fake, ci, pinsOnly);
-    expect((await untilDone(fake.host, env)).report.upgraded.map((c) => c.name)).toEqual(['filebrowser']);
-    // the next day zod is out too, main unchanged
+    const env = envOf(fake, { tests: '' }, pinsOnly, root);
+    const answer = fake.answer;
+    fake.answer = (cmd, opts) => {
+      if (!cmd[1]?.endsWith('overlay.ts')) return answer(cmd, opts);
+      const ran = Bun.spawnSync(['bun', OVERLAY_TS, ...cmd.slice(2)]);
+      return { code: ran.exitCode, out: `${ran.stdout.toString()}${ran.stderr.toString()}` };
+    };
+    expect((await reportOf(fake.host, env)).upgraded.map((c) => c.name)).toEqual(['filebrowser']);
+    // the next day zod is out too, the release unchanged
     const next = { ...env, sources: sources({ bullmq: { '6.7.10': daysAgo(40) }, zod: { '4.7.0': daysAgo(10) } }) };
-    const { report } = await untilDone(fake.host, next);
-    expect(report.upgraded.map((c) => c.name)).toEqual(['zod']);
-    const [, base, candidate] = ci.commits;
-    expect([base?.parent, base?.message]).toEqual([MAIN, 'build(deps): the accepted upgrades, on main']);
-    expect(base?.pins).toContain('filebrowser@gtstef/filebrowser:2.1.0-stable');
-    expect(candidate?.parent).toBe(base?.sha);
+    expect((await reportOf(fake.host, next)).upgraded.map((c) => c.name)).toEqual(['zod']);
     expect(JSON.parse(readFileSync(join(env.dir, 'overlay', 'overlay.json'), 'utf8'))).toMatchObject({
       npm: { zod: '4.7.0' },
       images: { filebrowser: 'gtstef/filebrowser:2.1.0-stable' },
     });
-    expect(versionsOf(tree).images['filebrowser']).toBe('gtstef/filebrowser:2.0.2-stable'); // main never written
+    expect(versionsOf(root).images['filebrowser']).toBe('gtstef/filebrowser:2.0.2-stable'); // the release never written
   });
 
-  test('what only older checks held back is tried again; what these checks held on this main stays held', async () => {
+  test('a release built with an overlay is read as its commit has it: its dependency files from BASE', async () => {
     const fake = fakeHost();
-    const ci = fakeCi();
-    const env = envOf(fake, ci);
+    const root = release();
+    copyDepFiles(root, join(root, '.deps-base'));
+    // built with zod 4.7.0 taken before; the commit itself still pins 4.6.7
+    const host = join(root, 'apps/host/package.json');
+    writeFileSync(host, JSON.stringify({ dependencies: { bullmq: '6.7.9', zod: '4.7.0' } }));
+    mkdirSync(join(root, 'node_modules', 'zod'), { recursive: true });
+    const env = envOf(fake, { tests: '' }, sources({ zod: { '4.7.0': daysAgo(10) } }), root);
+    expect(releaseCommit(root)).toBe(COMMIT);
+    const answer = fake.answer;
+    const seen: string[] = [];
+    fake.answer = (cmd, opts) => {
+      if (cmd.includes('--deps-dirs'))
+        seen.push(...['node_modules', '.deps-base'].filter((d) => existsSync(join(baseTree(env), d))));
+      return answer(cmd, opts);
+    };
+    expect((await reportOf(fake.host, env)).upgraded.map((c) => `${c.name}@${c.to}`)).toEqual(['zod@4.7.0']);
+    expect(seen).toEqual([]);
+  });
+
+  test('what only older checks held back is tried again; what these checks held on this release stays held', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake);
     mkdirSync(env.dir, { recursive: true });
     const stale = { check: 'verify', log: '', at: 1 };
     writeFileSync(
@@ -926,55 +781,46 @@ describe('the upgrade, decided by CI', () => {
       JSON.stringify({
         'npm:zod': { ...stale, version: '4.7.0', checks: CHECKS - 1 },
         'image:filebrowser': { ...stale, version: 'gtstef/filebrowser:2.1.0-stable' },
-        'npm:bullmq': { ...stale, version: '6.8.0', log: 'broke', checks: CHECKS, main: MAIN },
+        'npm:bullmq': { ...stale, version: '6.8.0', log: 'broke', checks: CHECKS, release: COMMIT },
       }),
     );
-    const { report } = await untilDone(fake.host, env);
+    const report = await reportOf(fake.host, env);
     expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
-    expect(ci.commits[0]?.pins).toEqual([
-      'oxlint@1.95.0',
-      'bullmq@6.7.10',
-      'zod@4.7.0',
-      'filebrowser@gtstef/filebrowser:2.1.0-stable',
-      'valkey@valkey/valkey:9.2.0-alpine',
-    ]);
     expect(Object.keys(heldIn(env))).toEqual(['npm:bullmq']);
   });
 
-  test('a hold on a version main or the release already has is gone from the card at once and from held.json', async () => {
+  test('a hold on a version the release already has is gone from the card at once and from held.json', async () => {
     const fake = fakeHost();
-    const ci = fakeCi();
-    const env = envOf(fake, ci);
+    const env = envOf(fake);
     mkdirSync(env.dir, { recursive: true });
-    const by = { check: 'ci', log: 'red', at: 1, checks: CHECKS, main: MAIN };
+    const by = { check: 'test', log: 'red', at: 1, checks: CHECKS, release: COMMIT };
     writeFileSync(
       join(env.dir, 'held.json'),
       JSON.stringify({ 'npm:oxlint': { ...by, version: '1.95.0' }, 'npm:zod': { ...by, version: '4.7.0' } }),
     );
     expect(heldUpdates(env.dir, env.release).map((h) => h.name)).toEqual(['npm:zod']);
-    await untilDone(fake.host, env);
+    await reportOf(fake.host, env);
     expect(Object.keys(heldIn(env))).toEqual(['npm:zod']);
   });
 
-  test('up to date says so, and pushes nothing', async () => {
+  test('up to date says so, and runs nothing', async () => {
     const fake = fakeHost();
-    const ci = fakeCi();
-    const env = envOf(fake, ci, sources({ bullmq: { '6.7.10': daysAgo(40) }, zod: {}, oxlint: {} }));
+    const env = envOf(fake, {}, sources({ bullmq: { '6.7.10': daysAgo(40) }, zod: {}, oxlint: {} }));
     expect(await depsUpgrade(fake.host, env)).toEqual({
       report: { upgraded: [], held: [], deferred: [], flakes: [] },
     });
     expect(fake.host.store.events(['deps'])[0]?.title).toBe('Dependencies up to date');
     expect(existsSync(join(env.dir, 'overlay'))).toBe(false);
-    expect(ci.pushes).toEqual([]);
+    expect(fake.calls).toEqual([]);
   });
 
   test('the title says what happened: taken, held, left for later and flakes to fix', () => {
     const c = { kind: 'npm' as const, name: 'zod', from: '4.6.0', to: '4.7.0' };
-    const flake = { job: 'browser', url: 'u', kind: 'main' as const, log: '' };
+    const flake = { job: 'tests (scripts)', kind: 'base' as const, log: '' };
     const none = { upgraded: [], held: [], deferred: [], flakes: [] };
-    expect(depsTitle({ ...none, held: [{ ...c, check: 'ci' }] })).toBe('1 held back, none upgraded');
+    expect(depsTitle({ ...none, held: [{ ...c, check: 'test' }] })).toBe('1 held back, none upgraded');
     expect(depsTitle({ ...none, upgraded: [c] })).toBe('1 dependency upgraded');
-    expect(depsTitle({ ...none, upgraded: [c, c], held: [{ ...c, check: 'ci' }] })).toBe('2 upgraded, 1 held back');
+    expect(depsTitle({ ...none, upgraded: [c, c], held: [{ ...c, check: 'test' }] })).toBe('2 upgraded, 1 held back');
     expect(depsTitle({ ...none, upgraded: [c], flakes: [flake] })).toBe('1 dependency upgraded, 1 flaky check to fix');
     expect(depsTitle({ ...none, deferred: [c] })).toBe('1 left for the next run');
   });

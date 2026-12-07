@@ -357,9 +357,9 @@ describe('chores', () => {
 
   test("a chore that threw fails with its own reason, never Bun's crash report around it", async () => {
     const fake = fakeHost();
-    const why = 'CI on deps/2026-12-05-1a2b3c4d did not finish within 3 h';
+    const why = 'could not start from the release: ENOENT: no such file or directory';
     const stack = `      at depsUpgrade (/release/apps/host/src/deps/upgrade.ts:672:15)\n\nBun v1.4.5 (Linux x64)`;
-    fake.answer = () => ({ code: 1, out: `step: Waiting for CI\nfailed: ${why}\nError: ${why}\n${stack}` });
+    fake.answer = () => ({ code: 1, out: `step: Copying the release\nfailed: ${why}\nError: ${why}\n${stack}` });
     const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
     expect((await rejection(deps?.run({}, fakeJob('d-1'), live))).message).toBe(why);
     // a crash past main's own catch: its error line, not the banner or the stack
@@ -371,13 +371,13 @@ describe('chores', () => {
     ).toBe('RangeError: Maximum call stack size exceeded');
   });
 
-  test('a dependency job names itself to the run; one started while a run is in flight joins it and ends', async () => {
+  test('a dependency job runs the run; one started while a run is in flight joins it and ends', async () => {
     const fake = fakeHost();
     const result = { report: { upgraded: [], held: [], deferred: [], flakes: [] } };
     fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify(result)}` });
     const deps = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'deps-upgrade');
     expect(await deps?.run({}, fakeJob('d-1'), live)).toEqual(result);
-    expect(fake.calls[0]?.cmd.slice(-4)).toEqual(['main.ts', 'deps-upgrade', '--job', 'd-1']);
+    expect(fake.calls[0]?.cmd.slice(-2)).toEqual(['main.ts', 'deps-upgrade']);
     fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify({ joined: 'repeat:deps-upgrade:1' })}` });
     expect(await deps?.run({}, fakeJob('d-2'), live)).toEqual({
       ok: true,

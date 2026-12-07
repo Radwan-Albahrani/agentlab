@@ -27,7 +27,7 @@ export interface Snapshot {
   events: Event[];
   jobs: JobView[];
   held: HeldUpdate[]; // updates held back (dependency checks failed, or rolled back after breaking a service)
-  depsRun: DepsRun | null; // the dependency job's last run: what it took, and the CI failures that were not its
+  depsRun: DepsRun | null; // the dependency job's last run: what it took, and the test failures that were not its
 }
 
 const EMPTY_CONTAINERS: Containers = { at: 0, items: [], stacks: [] };

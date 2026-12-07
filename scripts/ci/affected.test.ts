@@ -1,5 +1,13 @@
-import { expect, test } from 'bun:test';
-import { reached, select, upgrade, type Reader } from './affected.ts';
+import { afterAll, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { dependencyDirs, reached, select, upgrade, type Reader } from './affected.ts';
+
+const temp: string[] = [];
+afterAll(() => {
+  for (const d of temp) rmSync(d, { recursive: true, force: true });
+});
 
 const ws = [
   { name: '@agentlab/files', dir: 'packages/files', deps: [] },
@@ -104,10 +112,10 @@ const BEFORE: Record<string, string> = {
 };
 const VALKEY = ['apps/host', 'packages/queue'];
 
-// The commit: BEFORE with `after` written over it; its diff is the files `after` changes.
-function commit(after: Record<string, string>, message = 'build(deps): something') {
+// The change: BEFORE with `after` written over it; its diff is the files `after` changes.
+function commit(after: Record<string, string>) {
   const read: Reader = (at, path) => (at === 'after' ? (after[path] ?? BEFORE[path]) : BEFORE[path]);
-  return upgrade(Object.keys(after), read, ws, VALKEY, message);
+  return upgrade(Object.keys(after), read, ws, VALKEY);
 }
 const pin = (kind: 'images' | 'builds', name: string, to: string) => ({
   'versions.json': JSON.stringify({ ...VERSIONS, [kind]: { ...VERSIONS[kind], [name]: to } }),
@@ -161,26 +169,28 @@ test('a new Bun, a lock moved with no manifest, or more than versions moved in a
   expect(commit({ '.github/workflows/ci.yml': 'x', ...pin('builds', 'node', 'n') })).toEqual(everything);
 });
 
-test('CI-Job lines narrow the commit’s selection to the job kinds they name (a red job’s rerun and control)', () => {
-  const zod = {
-    'packages/contracts/package.json': JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.7.0' } }),
+test('a change between two trees (the host’s base and a candidate) is read the same way, Valkey’s users found', () => {
+  const tree = (files: Record<string, string>): string => {
+    const root = mkdtempSync(join(tmpdir(), 'affected-'));
+    temp.push(root);
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true });
+      writeFileSync(join(root, rel), text);
+    }
+    return root;
   };
-  const message = (...kinds: string[]) =>
-    ['build(deps): zod 4.7.0, its red jobs again', '', ...kinds.map((k) => `CI-Job: ${k}`)].join('\n');
-  expect(commit(zod, message('tests', 'image (apps/gate)'))).toEqual({
-    ...none,
-    tests: 'apps/gate apps/hub packages/contracts packages/queue',
-    images: ['apps/gate'],
-  });
-  expect(commit(zod, message('browser', 'lint (workspace)'))).toEqual({
-    ...none,
-    lint: 'apps/gate apps/hub packages/contracts packages/queue scripts',
-    e2e: true,
-  });
-  // the control: the same diff undone selects the same, so the job runs on the base's tree just as on the candidate's
-  const undone: Reader = (at, path) =>
-    (at === 'before' ? (zod as Record<string, string>)[path] : undefined) ?? BEFORE[path];
-  expect(upgrade(Object.keys(zod), undone, ws, VALKEY, message('tests')).tests).toBe(
-    'apps/gate apps/hub packages/contracts packages/queue',
+  const files = {
+    ...BEFORE,
+    'packages/queue/package.json': JSON.stringify({ name: '@agentlab/queue', dependencies: { bullmq: '6.7.10' } }),
+    'packages/queue/src/index.test.ts': "process.env['AGENTLAB_TEST_QUEUE']",
+    'apps/host/package.json': JSON.stringify({ name: '@agentlab/host', dependencies: { '@agentlab/queue': '*' } }),
+  };
+  const before = tree(files);
+  expect(dependencyDirs(before, tree(files))).toEqual(none);
+  const contracts = JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.7.0' } });
+  expect(dependencyDirs(before, tree({ ...files, 'packages/contracts/package.json': contracts })).tests).toBe(
+    'packages/contracts',
   );
+  const valkey = dependencyDirs(before, tree({ ...files, ...pin('images', 'valkey', 'valkey/valkey:9.2.1-alpine') }));
+  expect(valkey.tests).toBe('apps/agentctl packages/queue');
 });

@@ -77,8 +77,10 @@ describe('Config', () => {
       host: true,
     });
     expect(config.HOST_AGENT_ADDRESS).toBe(config.gateway(render.EDGE_SUBNET));
-    expect(cfg.updates.deps_git_home).toBe('/srv/agentlab/hostagent/home'); // the dependency job pushes as it
-    expect(resolve(ONE).updates.deps_git_home).toBe('');
+    // the dependency job tests on the machine now: an older file's deps_git_home still loads, and is not read
+    const older = resolve(ONE, { updates__deps_git_home: '/srv/agentlab/hostagent/home' });
+    expect(older.updates).not.toHaveProperty('deps_git_home');
+    expect(problems(ONE, { updates__deps_git_home: '/home/owner' })).toBe('');
   });
 
   test('problems', () => {

@@ -1,7 +1,8 @@
-// What a change can reach, so its checks run only that: a pull request's diff, or a dependency commit's (deps/**, the
-// host's deps-upgrade job) against its parent; a merge group and main run everything.
-// Usage: bun scripts/ci/affected.ts [base | --deps]   (base: the PR's base branch; --deps: HEAD is a dependency commit;
-// neither means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
+// What a change can reach, so its checks run only that: a pull request's diff, or a dependency change between two
+// trees (the host's deps-upgrade job: its base and a candidate, apps/host/src/deps); a merge group and main run
+// everything.
+// Usage: bun scripts/ci/affected.ts [base | --deps-dirs <before> <after>]   (base: the PR's base branch; neither
+// means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
 //   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
 //   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
 //   web     the web app's checks (hub/web)          e2e     the browser suite        shell   shellcheck
@@ -23,11 +24,11 @@ export interface Member {
   deps: string[];
 }
 
-function members(): Member[] {
+function members(root = ROOT): Member[] {
   const out: Member[] = [];
   for (const top of ['packages', 'apps']) {
-    for (const entry of readdirSync(join(ROOT, top)).sort()) {
-      const manifest = join(ROOT, top, entry, 'package.json');
+    for (const entry of readdirSync(join(root, top)).sort()) {
+      const manifest = join(root, top, entry, 'package.json');
       if (!existsSync(manifest)) continue;
       const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
         name: string;
@@ -123,21 +124,20 @@ export function select(files: string[], all: Member[]): Selection {
   return { tests, lint, web, e2e, shell, images };
 }
 
-// --- dependency commits -------------------------------------------------------------------------------------------
-// A dependency commit moves versions in the files that select() treats as reaching anything (versions.json, the root
+// --- dependency changes -------------------------------------------------------------------------------------------
+// A dependency change moves versions in the files that select() treats as reaching anything (versions.json, the root
 // package.json, bun.lock, .bun-version); read key by key, each reaches less:
 // - a new Bun, a lock moved with no manifest, or anything but a version moved in them: everything;
 // - an image pin in versions.json: the stacks' render tests (apps/agentctl, they read every pin); Valkey's also the
 //   agent image and the tests that run on a real Valkey; a build pin: the render tests and the agent image;
 // - a root tool only the linter runs: the workspace lint; any other root package: every test and the workspace lint.
-// The rest of the commit (members' and the web app's manifests) goes through select(). `CI-Job: <kind>` lines (a red
-// job's rerun and control, apps/host/src/deps) narrow it all to the job kinds they name.
+// The rest of the change (members' and the web app's manifests) goes through select().
 
 const LINT_ONLY = new Set(['oxlint', 'oxlint-tsgolint']);
 const RENDERS = 'apps/agentctl';
 const KEYED = new Set(['versions.json', 'package.json', 'bun.lock', '.bun-version']);
 
-// A file at the commit's parent ('before') or at the commit ('after'); undefined where it does not exist.
+// A file before the change or after it; undefined where it does not exist.
 export type Reader = (at: 'before' | 'after', path: string) => string | undefined;
 
 const NOTHING: Selection = { tests: '', lint: '', web: false, e2e: false, shell: false, images: [] };
@@ -208,30 +208,16 @@ function keyed(files: string[], read: Reader, valkey: string[]): Selection {
   return out;
 }
 
-// The job kinds CI-Job lines name (apps/host/src/deps/ci.ts's jobKind), keeping only their part of the selection.
-function narrowed(s: Selection, kinds: Set<string>): Selection {
-  return {
-    tests: kinds.has('tests') ? s.tests : '',
-    lint: kinds.has('lint (workspace)') ? s.lint : '',
-    web: s.web && ['lint (web)', 'web', 'build'].some((k) => kinds.has(k)),
-    e2e: s.e2e && kinds.has('browser'),
-    shell: s.shell && kinds.has('types'),
-    images: s.images.filter((i) => kinds.has(`image (${i})`)),
-  };
-}
-
-// What a dependency commit reaches: `files` (its diff against its parent) read through `read`, `valkey` the members
-// whose tests run on a real Valkey, `message` the commit's.
-export function upgrade(files: string[], read: Reader, all: Member[], valkey: string[], message: string): Selection {
-  const picked = union(
+// What a dependency change reaches: `files` (the files it changed) read through `read`, `valkey` the members whose
+// tests run on a real Valkey.
+export function upgrade(files: string[], read: Reader, all: Member[], valkey: string[]): Selection {
+  return union(
     keyed(files, read, valkey),
     select(
       files.filter((f) => !KEYED.has(f)),
       all,
     ),
   );
-  const kinds = new Set([...message.matchAll(/^CI-Job: (.+)$/gm)].map((m) => (m[1] ?? '').trim()));
-  return kinds.size ? narrowed(picked, kinds) : picked;
 }
 
 const git = (...args: string[]): string => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
@@ -242,37 +228,40 @@ function changedFiles(base: string): string[] {
   return lines(git('diff', '--name-only', `origin/${base}...HEAD`));
 }
 
-// HEAD as a dependency commit: its diff against its parent, both sides readable, and its message.
-function dependencyCommit(): Selection {
+// The members with a test on a real Valkey: a source that reads AGENTLAB_TEST_QUEUE.
+function queueUsers(root: string): string[] {
+  return members(root)
+    .filter((m) =>
+      readdirSync(join(root, m.dir), { recursive: true, encoding: 'utf8' }).some(
+        (f) =>
+          /\.tsx?$/.test(f) &&
+          !f.split('/').includes('node_modules') &&
+          readFileSync(join(root, m.dir, f), 'utf8').includes('AGENTLAB_TEST_QUEUE'),
+      ),
+    )
+    .map((m) => m.dir);
+}
+
+// A dependency change between two trees (the host's base and a candidate): the dependency files that differ.
+export function dependencyDirs(before: string, after: string): Selection {
   const read: Reader = (at, path) => {
-    try {
-      return git('show', `${at === 'before' ? 'HEAD^' : 'HEAD'}:${path}`);
-    } catch {
-      return undefined; // not in that commit
-    }
+    const file = join(at === 'before' ? before : after, path);
+    return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
   };
-  let valkey: string[] = [];
-  try {
-    const users = lines(git('grep', '-l', 'AGENTLAB_TEST_QUEUE', '--', 'apps', 'packages'));
-    valkey = [...new Set(users.map((f) => f.split('/').slice(0, 2).join('/')))];
-  } catch {
-    // none: git grep exits 1
-  }
-  return upgrade(
-    lines(git('diff', '--name-only', 'HEAD^', 'HEAD')),
-    read,
-    members(),
-    valkey,
-    git('log', '-1', '--format=%B'),
-  );
+  const all = members(after);
+  const manifests = [...members(before), ...all].map((m) => `${m.dir}/package.json`);
+  const files = [...new Set([...KEYED, ...manifests])].filter((f) => read('before', f) !== read('after', f)).sort();
+  return upgrade(files, read, all, queueUsers(after));
 }
 
 if (import.meta.main) {
   const base = process.argv[2] ?? '';
-  const deps = base === '--deps';
+  const [before, after] = process.argv.slice(3);
+  const deps = base === '--deps-dirs';
+  if (deps && (!before || !after)) throw new Error('usage: affected.ts --deps-dirs <before> <after>');
   const files = base && !deps ? changedFiles(base) : [];
   let picked = EVERYTHING;
-  if (deps) picked = dependencyCommit();
+  if (deps) picked = dependencyDirs(before ?? '', after ?? '');
   else if (base) picked = select(files, members());
   const lines = [
     `tests=${picked.tests}`,
@@ -282,8 +271,8 @@ if (import.meta.main) {
     `shell=${picked.shell}`,
     `images=${JSON.stringify(picked.images)}`,
   ];
-  let said = 'everything (no base: not a pull request or a dependency commit)';
-  if (deps) said = 'a dependency commit, against its parent';
+  let said = 'everything (no base: not a pull request or a dependency change)';
+  if (deps) said = `a dependency change from ${before ?? ''} to ${after ?? ''}`;
   else if (base) said = `${files.length} changed file(s) against ${base}`;
   console.log(said);
   for (const l of lines) console.log(`  ${l}`);
