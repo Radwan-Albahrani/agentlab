@@ -1139,7 +1139,7 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
         { branch: `${branchOf(run.dispatch)}-review-${d.ctx.now()}`, base: branchOf(run.dispatch) },
       );
       if ('error' in started) {
-        await fail(d, step.runId, `Could not start the review:${started.error}`);
+        await fail(d, step.runId, `Could not start the review: ${started.error}`);
         return undefined;
       }
       thread = started.thread;
