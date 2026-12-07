@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./fake": "./src/fake.ts",
     "./limits": "./src/limits.ts",
     "./stopped": "./src/stopped.ts",
     "./turns": "./src/turns.ts",
