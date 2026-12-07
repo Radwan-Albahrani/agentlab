@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useActivity } from '../api/queries';
-import type { ActivityFilter } from '../api/types';
+import type { ActivityFilter } from '@agentlab/contracts/hub-parts';
 import { plural } from '../lib/format';
 import { ChipMenu, EmptyState, Group, Icon, Inline, press, Row, Screen, SkeletonRows, Status } from '../ds';
 import { EventRow } from './events';

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ApiProvider } from '../api/provider';
 import type { Decisions } from '../api/actions';
-import type { NeedItem, Overview } from '../api/types';
+import type { NeedItem, Overview } from '@agentlab/contracts/hub';
 import { AskProvider } from '../ds';
 import { ShellContext } from '../shell/context';
 import NeedsYou from './NeedsYou';

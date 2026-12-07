@@ -1,4 +1,5 @@
-import type { CaseItem, Event, Poll, Task } from '../api/types';
+import type { CaseItem, Poll, Task } from '@agentlab/contracts/hub-companions';
+import type { Event } from '@agentlab/contracts/hub-parts';
 import {
   askers,
   chatApp,

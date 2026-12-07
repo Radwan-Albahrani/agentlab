@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useCompanionPoll, usePullsRefresh } from '../api/queries';
-import type { Companion, Pull, PullReview, ReviewDetail } from '../api/types';
+import type { Companion, Pull, PullReview, ReviewDetail } from '@agentlab/contracts/hub-companions';
 import { resumesLabel, SIGNIN_LABEL } from '../lib/companion';
 import { ago, capitalize, plural, thousands } from '../lib/format';
 import { arrange, FILTERS, grouped, outdated, planLine, SORTS, sizeLine, type PullFilter, type PullSort } from '../lib/pulls';

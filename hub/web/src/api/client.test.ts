@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import { api, ApiError } from './client';
-import type { DocketBoard } from './types';
+import type { Board as DocketBoard } from '@agentlab/contracts/docket';
 
 // Docket's board is asked for again every few seconds: with the version the page has, so an unchanged board is a 304
 // and the page keeps its copy. A refusal that one tap can clear carries its offer.

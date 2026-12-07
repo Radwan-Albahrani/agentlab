@@ -1,4 +1,9 @@
-import type { DocketBoard, DocketBoardSummary, DocketCard, DocketStatus } from '../api/types';
+import type {
+  Board as DocketBoard,
+  BoardSummary as DocketBoardSummary,
+  IssueCard as DocketCard,
+  Status as DocketStatus,
+} from '@agentlab/contracts/docket';
 import {
   isDocketFile,
   shownFileUrl,

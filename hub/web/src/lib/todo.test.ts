@@ -1,4 +1,4 @@
-import type { DocketCard, DocketStatus } from '../api/types';
+import type { IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/contracts/docket';
 import { addDays, ymd } from './docket';
 import { canHandOff, dueHint, handOff, handOffAll, isTodo, todoLine, todoSection, todoSections } from './todo';
 import { timeOfDay } from './format';

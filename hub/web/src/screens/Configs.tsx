@@ -1,6 +1,6 @@
 import { useParams } from 'react-router';
 import { useConfigFile, useConfigs } from '../api/queries';
-import type { ConfigRow } from '../api/types';
+import type { ConfigRow } from '@agentlab/contracts/hub-system';
 import { ago, capitalize, plural } from '../lib/format';
 import { isCompanionStack } from '../lib/stacks';
 import {

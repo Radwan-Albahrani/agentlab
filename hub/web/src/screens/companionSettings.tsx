@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { useChannelsRefresh, useCompanionInstructions, useCompanionLogs, useCompanionSecrets } from '../api/queries';
-import type { Channel, ChatAppId, Companion, CompanionSecrets, GithubPerson, SettingField, SettingGroup } from '../api/types';
+import type {
+  Channel,
+  Companion,
+  CompanionSecret,
+  GithubPerson,
+  SettingField,
+  SettingGroup,
+} from '@agentlab/contracts/hub-companions';
+import type { ChatAppId } from '@agentlab/contracts/hub-parts';
 import { CHANNEL_STATE, CHAT_APPS, chatApp } from '../lib/companion';
 import { ago, duration, plural } from '../lib/format';
 import { overlaps, without } from '../lib/instructions';
@@ -665,15 +673,13 @@ function WhatsAppPeople({ name, field: f }: { name: string; field: SettingField 
   );
 }
 
-type Secret = CompanionSecrets['items'][number];
-
 /** What the companion connects with, one group per connection (GitHub, notes; its chat apps are its channels'); values
  * are never shown: Replace sets a new one and the companion restarts with it. */
 export function Secrets({ name, display }: { name: string; display: string }) {
   const query = useCompanionSecrets(name);
-  const [open, setOpen] = useState<Secret | null>(null);
+  const [open, setOpen] = useState<CompanionSecret | null>(null);
   if (!query.data) return <SkeletonRows count={5} />;
-  const titled: [Secret['group'], string][] = [
+  const titled: [CompanionSecret['group'], string][] = [
     ['github', 'GitHub · pull request reviews'],
     ['notes', 'Notes for the agent'],
   ];
@@ -687,7 +693,7 @@ export function Secrets({ name, display }: { name: string; display: string }) {
       </EmptyState>
     );
   // the missing ones first: they are what stops the companion; the optional unset ones after them
-  const rank = (s: Secret) => (s.set ? 2 : s.required ? 0 : 1);
+  const rank = (s: CompanionSecret) => (s.set ? 2 : s.required ? 0 : 1);
   const short = (label: string) => {
     const prefix = [`${display} · `, 'Companion · '].find((p) => label.startsWith(p));
     return (prefix ? label.slice(prefix.length) : label) || '';
@@ -746,7 +752,7 @@ function SecretSheet({
 }: {
   name: string;
   display: string;
-  s: Secret;
+  s: CompanionSecret;
   title: string;
   onClose: () => void;
 }) {

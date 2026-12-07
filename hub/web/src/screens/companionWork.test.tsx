@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ApiProvider } from '../api/provider';
-import type { Companion, Task } from '../api/types';
+import type { Companion, Task } from '@agentlab/contracts/hub-companions';
 import { AskProvider } from '../ds';
 import { Toasts } from '../ds/chrome';
 import { WorkingRows } from './companionWork';

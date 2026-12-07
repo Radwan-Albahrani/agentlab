@@ -5,12 +5,13 @@
 // means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
 //   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
 //   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
-//   web     the web app's checks (hub/web)          e2e     the browser suite        shell   shellcheck
+//   web     the web app's checks (hub/web; it reads @agentlab/contracts' types)
+//   e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
 // change in a member reaches every member that depends on it. A test that reads a file outside its own folder
-// (cluster.example.json, host/, cli/, the web app's types...) is why any change outside apps/<x>/ and packages/<x>/
-// selects every test: those reads are invisible to the graph.
+// (cluster.example.json, host/, cli/, the web app's chat-apps.json...) is why any change outside apps/<x>/ and
+// packages/<x>/ selects every test: those reads are invisible to the graph.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -97,7 +98,7 @@ export function select(files: string[], all: Member[]): Selection {
   const linted = [...reached(all, changed)];
   if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
   const lint = linted.sort().join(' ');
-  const web = files.some(webApp);
+  const web = files.some(webApp) || hit.has('packages/contracts');
   const e2e = files.some((f) => f.startsWith('hub/')) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
   const shell = files.some(
     (f) => !f.endsWith('.ts') && !f.endsWith('.tsx') && !f.endsWith('.md') && !f.endsWith('.json'),

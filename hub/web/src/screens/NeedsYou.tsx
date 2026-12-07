@@ -4,7 +4,7 @@ import { useLater, usePost } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import { isT3Link } from '../lib/t3';
-import type { NeedItem } from '../api/types';
+import type { NeedItem } from '@agentlab/contracts/hub';
 import { Decide } from './decide';
 import { ago, plural, timeOfDay } from '../lib/format';
 import { askedBy, inbox, laterChoices, rowKey, samePerson, worthALook, type InboxRow } from '../lib/inbox';

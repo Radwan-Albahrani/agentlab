@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useDocketAct, useDocketInbox } from '../../api/docket';
-import type { DocketActor, DocketBoard, DocketBoards, DocketCard, DocketNotice } from '../../api/types';
+import type {
+  Actor as DocketActor,
+  Board as DocketBoard,
+  Boards as DocketBoards,
+  IssueCard as DocketCard,
+  Notice as DocketNotice,
+} from '@agentlab/contracts/docket';
 import {
   actorKey,
   assigneeName,

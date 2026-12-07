@@ -14,6 +14,7 @@ import {
   type ChannelData,
   type DecisionRow,
 } from '@agentlab/companion-store';
+import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/contracts/hub-companions';
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync } from 'node:fs';
@@ -89,9 +90,9 @@ export const EMPTY: Board = {
 };
 
 export type CaseShow = 'you' | 'open' | 'all';
-export const TASK_KINDS = ['all', 'task', 'review', 'errand'] as const;
+export const TASK_KINDS = TaskKindFilter.options;
 export type TaskKind = (typeof TASK_KINDS)[number];
-export const TASK_OUTCOMES = ['any', 'done', 'failed', 'working'] as const;
+export const TASK_OUTCOMES = TaskOutcomes.options;
 export type TaskOutcome = (typeof TASK_OUTCOMES)[number];
 const OUTCOME: Record<Exclude<TaskOutcome, 'any'>, string[]> = {
   done: ['done'],

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ApiProvider } from '../api/provider';
-import type { Connector } from '../api/types';
+import type { Connector } from '@agentlab/contracts/accounts';
 import { AskProvider } from '../ds';
 import { copyText } from './act';
 import { ConnectComputer, startCommand, WAYS } from './connectComputer';

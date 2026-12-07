@@ -1,4 +1,4 @@
-import type { Secret } from '../api/types';
+import type { Secret } from '@agentlab/contracts/hub-system';
 import { filterSecrets, kindCounts, users, type SecretFilter } from './secretFilter';
 
 const secret = (over: Partial<Secret>): Secret => ({

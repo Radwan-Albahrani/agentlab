@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RoutingTry, Where } from '../api/types';
+import type { RoutingTry, Where } from '@agentlab/contracts/hub-companions';
 import {
   ANY,
   actionOf,

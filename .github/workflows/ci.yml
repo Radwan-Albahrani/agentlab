@@ -63,7 +63,8 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with:
-          modules: "${{ matrix.part == 'web' && 'web' || 'root' }}"
+          # the web app's types come from the workspace's contracts, read with the workspace's packages
+          modules: "${{ matrix.part == 'web' && 'root web' || 'root' }}"
           when: "${{ matrix.part == 'web' && 'web' || 'lint' }}"
           start: "${{ matrix.part == 'web' && 'hub/web/node_modules/.bin/oxlint' || 'node_modules/.bin/oxlint' }}"
       - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'

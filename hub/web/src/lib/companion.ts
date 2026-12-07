@@ -1,10 +1,8 @@
+import type { ChatAppInfo } from '@agentlab/contracts/hub';
 import type {
   CaseItem,
   ChannelState,
-  ChatAppId,
-  ChatAppInfo,
   ConversationLine,
-  Event,
   ItemState,
   Phase,
   Poll,
@@ -14,8 +12,8 @@ import type {
   TaskKindFilter,
   TaskOutcome,
   TaskPage,
-  Tone,
-} from '../api/types';
+} from '@agentlab/contracts/hub-companions';
+import type { ChatAppId, Event, Tone } from '@agentlab/contracts/hub-parts';
 import registry from '../api/chat-apps.json';
 import { clock, duration, plural, timeOfDay } from './format';
 

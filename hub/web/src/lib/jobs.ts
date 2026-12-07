@@ -1,4 +1,5 @@
-import type { HubJob, JobAction, JobView } from '../api/types';
+import type { HubJob } from '@agentlab/contracts/hub-system';
+import type { JobAction, JobView } from '@agentlab/contracts/jobs';
 import { ago, clock, plural, timeOfDay } from './format';
 
 /** A time to come (ms): the clock within the next 20 hours, else with its weekday. */
