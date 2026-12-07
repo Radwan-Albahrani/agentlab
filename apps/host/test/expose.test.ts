@@ -213,7 +213,7 @@ describe("the owner's approval", () => {
       'saved, not live yet: no DNS',
     );
     ready(true, '{name}.{agent}.pub.example.com'); // set up for another pattern
-    expect(listRoutes(fake.host)[0]?.why).toContain('set up for');
+    expect(listRoutes(fake.host)[0]?.why).toContain('hostname changed since the last agentctl apply');
     rmSync(join(fake.host.paths.state, PUBLIC_READY));
     expect(listRoutes(fake.host)[0]?.why).toContain('agentctl apply');
   });

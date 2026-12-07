@@ -137,7 +137,9 @@ describe('path prefixes', () => {
     expect(pathRule('/webhook')).toBe('(Path(`/webhook`) || PathPrefix(`/webhook/`))');
     expect(pathRule('/webhook/')).toBe('(Path(`/webhook`) || PathPrefix(`/webhook/`))');
     expect(pathRule('/')).toBe('PathPrefix(`/`)');
-    const doc = http(publicEdge(cluster(), [{ agent: 'sara', name: 'api', port: 3000, path: '/webhook', at: 1 }]));
+    const doc = http(
+      publicEdge(cluster(), [{ agent: 'sara', name: 'api', port: 3000, path: '/webhook', at: 1, status: 'approved' }]),
+    );
     const rule = String((doc['routers']?.['public-sara_api'] as { rule?: string } | undefined)?.rule);
     expect(rule).toContain('(Path(`/webhook`) || PathPrefix(`/webhook/`)) && !PathRegexp(');
     expect(rule).not.toContain('PathPrefix(`/webhook`)');

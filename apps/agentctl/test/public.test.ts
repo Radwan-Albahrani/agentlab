@@ -283,7 +283,7 @@ describe('[public] Cloudflare setup on apply', () => {
       () => null,
       (error: unknown) => error,
     );
-    expect(String(refused)).toContain("*.example.com record agentlab didn't create");
+    expect(String(refused)).toContain("*.example-pub.com record agentlab didn't create");
   });
 
   test('a dry run changes nothing; off or without a token, nothing is asked', async () => {
@@ -317,35 +317,35 @@ describe('[public] Cloudflare setup on apply', () => {
   });
 
   test('stale records are found on every page, not the first one only', async () => {
-    fake.dns = Array.from({ length: 7 }, (_, i) => stale(`s${i}`, `*.old${i}.example.com`));
-    fake.dns.push({ id: 'mine', type: 'A', name: 'keep.example.com', content: '1.2.3.4' });
+    fake.dns = Array.from({ length: 7 }, (_, i) => stale(`s${i}`, `*.old${i}.example-pub.com`));
+    fake.dns.push({ id: 'mine', type: 'A', name: 'keep.example-pub.com', content: '1.2.3.4' });
     fake.pageCap = 2;
     await cloudflare.syncPublic(cfgOf(NONE + FLAT), new Plan(false));
     const pages = fake.calls.filter(([, p]) => p.includes('/dns_records?per_page'));
     expect(pages.length).toBeGreaterThan(3); // ceil(9 / 2) pages of the stale listing
-    expect(fake.dns.map((r) => String(r['name'])).toSorted()).toEqual(['*.example.com', 'keep.example.com']);
+    expect(fake.dns.map((r) => String(r['name'])).toSorted()).toEqual(['*.example-pub.com', 'keep.example-pub.com']);
   });
 
   test('an exact record that matches the pattern is named in a warning (and left alone)', async () => {
-    fake.dns = [{ id: 'dock', type: 'CNAME', name: 't3-sara.example.com', content: 'other.cfargotunnel.com' }];
+    fake.dns = [{ id: 'dock', type: 'CNAME', name: 't3-sara.example-pub.com', content: 'other.cfargotunnel.com' }];
     await cloudflare.syncPublic(cfgOf(NONE + FLAT), new Plan(false));
     const said = OUT.warnings.join('\n');
-    expect(said).toContain('t3-sara.example.com');
+    expect(said).toContain('t3-sara.example-pub.com');
     expect(said).toContain('DockFlare');
     expect(fake.dns.some((r) => r['id'] === 'dock')).toBe(true);
     // a record that doesn't match the pattern, and agentlab's own wildcard, are not named
     quiet();
-    fake.dns = [{ id: 'www', type: 'A', name: 'www.other.example.com', content: '1.2.3.4' }];
+    fake.dns = [{ id: 'www', type: 'A', name: 'www.other.example-pub.com', content: '1.2.3.4' }];
     await cloudflare.syncPublic(cfgOf(NONE + FLAT), new Plan(false));
     expect(OUT.warnings.join('\n')).not.toContain('DockFlare');
   });
 
   test('the ready marker: ok only once everything worked; not ok with the reason', async () => {
     spyOn(util, 'chown').mockImplementation(() => undefined);
-    fake.dns = [{ id: 'x', type: 'A', name: '*.example.com', content: '1.2.3.4' }];
+    fake.dns = [{ id: 'x', type: 'A', name: '*.example-pub.com', content: '1.2.3.4' }];
     await apply.publicTunnel(cfgOf(NONE + FLAT), new Plan(false));
-    expect(state()).toMatchObject({ ok: false, hostname: '{name}-{agent}.example.com' });
-    expect(state()?.why).toContain("*.example.com record agentlab didn't create");
+    expect(state()).toMatchObject({ ok: false, hostname: '{name}-{agent}.example-pub.com' });
+    expect(state()?.why).toContain("*.example-pub.com record agentlab didn't create");
     fake.dns = [];
     await apply.publicTunnel(cfgOf(NONE + FLAT), new Plan(false));
     expect(state()).toMatchObject({ ok: true, why: '' });
@@ -391,7 +391,7 @@ describe('[public] Cloudflare setup on apply', () => {
     spyOn(util, 'chown').mockImplementation(() => undefined);
     fake.tunnels.push({ id: 'main', name: 'agentlab-test' });
     fake.dns = [
-      { id: 'theirs', type: 'CNAME', name: '*.else.example.com', content: 'o.cfargotunnel.com', comment: 'x' },
+      { id: 'theirs', type: 'CNAME', name: '*.else.example-pub.com', content: 'o.cfargotunnel.com', comment: 'x' },
     ];
     await apply.publicTunnel(cfgOf(NONE + FLAT), new Plan(false));
     expect(tunnelsLeft()).toEqual(['agentlab-test', 'agentlab-test-public']);
@@ -419,7 +419,7 @@ describe('[public] Cloudflare setup on apply', () => {
   });
 
   test('turned off with only part of it left: the rest is removed (tunnel gone already, records still there)', async () => {
-    fake.dns = [stale('a', '*.example.com', 'gone.cfargotunnel.com')];
+    fake.dns = [stale('a', '*.example-pub.com', 'gone.cfargotunnel.com')];
     mkdirSync(`${tmp}/state`);
     writeFileSync(`${tmp}/state/${PUBLIC_READY}`, '{}');
     await apply.publicTunnel(cfgOf(NONE), new Plan(false));
@@ -442,14 +442,14 @@ describe('[public] Cloudflare setup on apply', () => {
 
   test("a new pattern removes the old pattern's wildcard records only (agentlab's own)", async () => {
     fake.dns = [
-      { id: 'theirs', type: 'CNAME', name: '*.old.example.com', content: 'o.cfargotunnel.com', comment: 'x' },
+      { id: 'theirs', type: 'CNAME', name: '*.old.example-pub.com', content: 'o.cfargotunnel.com', comment: 'x' },
     ];
     await cloudflare.syncPublic(cfgOf(NONE + FLAT), new Plan(false));
     await cloudflare.syncPublic(cfgOf(NONE + NESTED), new Plan(false));
     expect(fake.dns.map((r) => String(r['name'])).toSorted()).toEqual([
-      '*.old.example.com',
-      '*.omar.pub.example.com',
-      '*.sara.pub.example.com',
+      '*.old.example-pub.com',
+      '*.omar.pub.example-pub.com',
+      '*.sara.pub.example-pub.com',
     ]);
   });
 });
