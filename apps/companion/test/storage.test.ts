@@ -54,6 +54,7 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['who', 'requests_channel'],
     ['reviews', 'review_requests'],
     ['reviews', 'review_slots'],
+    ['reviews', 'review_triage'],
     ['reviews', 'github_user'],
     ['reviews', 'github_people'],
     ['reviews', 'qa_evidence_repo'],

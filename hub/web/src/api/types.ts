@@ -733,6 +733,16 @@ export interface PullReview {
   resumes_at?: number | null; // epoch, while paused
   signin?: boolean; // paused until the agent's sign-in works again, not for a usage limit
   detail?: ReviewDetail; // only once the review is done
+  plan?: ReviewPlan; // how the review was sized; none when it ran every lane on the default model
+}
+
+/** How a review was sized: lanes 0 is one pass without child threads. */
+export interface ReviewPlan {
+  complexity: 'trivial' | 'small' | 'medium' | 'large';
+  risk: boolean;
+  reviewer: 'sonnet' | 'opus';
+  lanes: number;
+  models: string; // "Sonnet/low review · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
 }
 
 /** A finished review in brief; GitHub keeps the full text. */

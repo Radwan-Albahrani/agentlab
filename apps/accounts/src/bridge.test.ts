@@ -256,6 +256,53 @@ describe('the bridge', () => {
     expect(t3.fastArgs(ctx)).toEqual(['--provider', 'claudeAgent', '--model', 'haiku', '--option', 'effort=low']);
   });
 
+  test("a start can name the chat's reasoning effort, by its driver's option; xhigh is refused", async () => {
+    const ctx = testCtx();
+    t3Settings(ctx, { defaultModelSelection: OPUS });
+    ctx.sh.answer = (argv) =>
+      argv[1] === 'thread' ? { code: 0, stdout: '{"threadId": "t1"}', stderr: '' } : undefined;
+    const { post } = await bridged(ctx);
+    const starts = () => ctx.sh.execs.filter((e) => e.argv[1] === 'thread').map((e) => e.argv.slice(2));
+    await post('/api/t3/start', { requestId: 'e1', project: '/p', message: 'hi', tier: 'standard', effort: 'low' });
+    expect(starts().at(-1)).toEqual([
+      'start',
+      '--json',
+      '--provider',
+      'claudeAgent',
+      '--model',
+      SONNET,
+      '--option',
+      'effort=low',
+      '/p',
+      '-',
+    ]);
+    await post('/api/t3/start', { requestId: 'e2', project: '/p', message: 'hi', effort: 'medium' });
+    expect(starts().at(-1)).toEqual([
+      'start',
+      '--json',
+      '--provider',
+      'claudeAgent',
+      '--model',
+      'opus',
+      '--option',
+      'effort=medium',
+      '/p',
+      '-',
+    ]);
+    expect((await post('/api/t3/start', { requestId: 'e3', message: 'hi', effort: 'xhigh' })).status).toBe(400);
+    const instances = { work: { driver: 'codex' } };
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'work', model: 'gpt' }, providerInstances: instances });
+    expect(t3.defaultArgs(ctx, 'low')).toEqual([
+      '--provider',
+      'work',
+      '--model',
+      'gpt',
+      '--option',
+      'reasoningEffort=low',
+    ]);
+    expect(t3.defaultArgs(ctx)).toEqual([]);
+  });
+
   test('Sonnet only on a Claude default that is not Sonnet already; else the default model', () => {
     const ctx = testCtx();
     const instances = {

@@ -1,5 +1,5 @@
 import type { Pull } from '../api/types';
-import { arrange, grouped, matches, outdated } from './pulls';
+import { arrange, grouped, matches, outdated, planLine } from './pulls';
 
 const pull = (over: Partial<Pull>): Pull => ({
   id: 'example/app#1',
@@ -54,5 +54,13 @@ describe('pull requests', () => {
     const review = { status: 'done' as const, outcome: '', task: 't', head: 'old', at: '' };
     expect(outdated(pull({ review }))).toBe(true);
     expect(outdated(pull({ review: { ...review, head: 'aaa' } }))).toBe(false);
+  });
+
+  it('says how a review was sized', () => {
+    const plan = { complexity: 'small', risk: false, reviewer: 'sonnet', lanes: 2, models: '' } as const;
+    expect(planLine(plan)).toBe('small · Sonnet · 2 lanes');
+    expect(planLine({ ...plan, lanes: 1 })).toBe('small · Sonnet · 1 lane');
+    expect(planLine({ ...plan, complexity: 'trivial', lanes: 0 })).toBe('trivial · Sonnet · one pass');
+    expect(planLine({ ...plan, complexity: 'large', risk: true, reviewer: 'opus' })).toBe('large · risky · Opus · 2 lanes');
   });
 });

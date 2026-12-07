@@ -3,6 +3,7 @@
 // start instead of misbehaving later. The states inside are named by their machines: machine.ts, ledger.ts, fsm.ts.
 import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/companion-store';
 import { z } from 'zod';
+import { Plan } from './reviewer/triage.ts';
 
 export type { Json } from '@agentlab/chat-adapters';
 
@@ -239,6 +240,7 @@ export const Review = z.strictObject({
   asked_by: z.array(z.string()).optional(),
   published: z.string().optional(),
   summary: z.string().optional(),
+  plan: Plan.optional(), // the triage's choice of models and lanes; none when the review ran as it always did
   counts: Counts.optional(),
   detail: Detail.optional(),
 });

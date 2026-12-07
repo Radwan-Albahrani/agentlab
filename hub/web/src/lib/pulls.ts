@@ -1,4 +1,5 @@
-import type { Pull, PullOutcome } from '../api/types';
+import type { Pull, PullOutcome, ReviewPlan } from '../api/types';
+import { capitalize, plural } from './format';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';
 export type PullFilter = 'all' | PullOutcome;
@@ -58,3 +59,9 @@ export function grouped(items: Pull[], me: string): { mine: Pull[]; others: Pull
 
 /** The review is of an older commit than the PR's head. */
 export const outdated = (p: Pull) => !!p.review?.head && p.review.head !== p.head && p.review.status === 'done';
+
+/** How a review was sized, on its card: "small · Sonnet · 2 lanes". */
+export function planLine(plan: ReviewPlan): string {
+  const lanes = plan.lanes ? plural(plan.lanes, 'lane') : 'one pass';
+  return [plan.complexity, ...(plan.risk ? ['risky'] : []), capitalize(plan.reviewer), lanes].join(' · ');
+}

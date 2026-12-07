@@ -421,6 +421,13 @@ function companionDb(path: string): void {
     at: iso(NOW - 4000),
     counts: { findings: 2, blocking: 0, open: 0, open_blocking: 0, qa: 'pass' },
     run: { n: 1, of: 3, done: true },
+    plan: {
+      complexity: 'small',
+      risk: false,
+      reviewer: 'sonnet',
+      lanes: 3,
+      models: 'Sonnet/low review · Haiku/low context · lanes Sonnet/low a d, Haiku/low c · Sonnet/low verify',
+    },
   };
   const pull = {
     title: 'Add the export button',
@@ -447,6 +454,14 @@ function companionDb(path: string): void {
     head: 'old1234',
     at: iso(NOW - 5000),
     counts: { findings: 2, blocking: 1, open: 0, open_blocking: 0, qa: 'partial' },
+    plan: {
+      complexity: 'medium',
+      risk: true,
+      reviewer: 'opus',
+      lanes: 4,
+      models:
+        'Opus/medium review · Haiku/low context · lanes Opus/medium a b, Haiku/low c, Sonnet/medium d · Opus/medium verify · 1 escalated to Opus/medium',
+    },
     detail: {
       findings: [
         {
