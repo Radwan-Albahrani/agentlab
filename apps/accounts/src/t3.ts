@@ -199,6 +199,14 @@ export function chatRunning(ctx: Ctx, threadId: string): boolean {
 export interface ChatRuns {
   going: { thread: string; status: string }[]; // its runs, and those of chats it started, with no finished status
   last: string; // the status of its own newest run ('' : none)
+  ended: number; // when that run ended (epoch s, 0: none or not yet)
+  restarted: number; // when the running T3 server started (epoch s, 0: unknown)
+}
+
+// When the running T3 server started, from its runtime file (epoch s, 0 when it says none).
+function serverStarted(ctx: Ctx): number {
+  const runtime = readJsonLoose(join(ctx.paths.t3Home, 'userdata', 'server-runtime.json'));
+  return isRecord(runtime) ? epoch(runtime['startedAt']) : 0;
 }
 
 // What T3's database shows of the chat's runs and of the chats it started (which T3's stop stops with it).
@@ -217,13 +225,13 @@ export function chatRuns(ctx: Ctx, threadId: string): ChatRuns {
       .all()
       .map((r) => ({ thread: r.thread, status: r.status ?? '' }));
     const last = db
-      .select({ status: Run.status })
+      .select({ status: Run.status, ended: Run.completedAt })
       .from(Run)
       .where(eq(Run.threadId, threadId))
       .orderBy(desc(Run.requestedAt))
       .limit(1)
       .get();
-    return { going, last: last?.status ?? '' };
+    return { going, last: last?.status ?? '', ended: epoch(last?.ended), restarted: serverStarted(ctx) };
   });
 }
 

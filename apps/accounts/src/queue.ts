@@ -86,6 +86,7 @@ export const pipelineStep = defineJob({
     thread: z.string().default(''),
     handover: z.string().default(''),
     reminded: z.boolean().default(false),
+    continued: z.number().int().default(0), // how often a T3 restart's cut turn was told to carry on
     card: z.string().default(''), // the run's Docket card (ENG-12) and its page, for people reading the job
     cardUrl: z.string().default(''),
   }),

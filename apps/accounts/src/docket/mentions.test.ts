@@ -99,7 +99,7 @@ class World implements Chats {
   runs(thread: string) {
     const live = this.live.has(thread);
     const last = live ? 'running' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
-    return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last });
+    return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last, ended: 0, restarted: 0 });
   }
 
   stop(thread: string) {

@@ -65,6 +65,8 @@ export const CI_WAITS = 60; // minutes a merge waits for a running CI
 export const PAUSE_LOOK_MS = 5 * 60_000; // a step a usage limit holds looks again this often
 export const SEND_WAITS_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; // between a send's tries: over 5 min, past a T3 restart
 export const HOLD_RETRY_MS = 10 * 60_000; // a run holding a message T3 would not take tries it again this often
+export const RESTART_CUT_S = 120; // a turn cancelled this close to T3's start was cut off by the restart
+export const CONTINUES = 5; // how often a step tells a restart-cut chat to carry on
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
 // A message a run owes its chat, kept until T3 has it (a step or a restart may stop in between).
@@ -680,8 +682,25 @@ async function startChat(
   }
 }
 
+// How the chat's newest run ended: cut off by a T3 restart (cancelled or interrupted within RESTART_CUT_S of the
+// server's start), stopped by its owner (any other cancel), or finished its turn.
+export function endedBy(runs: ChatRuns): 'finished' | 'restart' | 'owner' {
+  if (runs.last !== 'cancelled' && runs.last !== 'interrupted') return 'finished';
+  return runs.restarted > 0 && Math.abs(runs.ended - runs.restarted) <= RESTART_CUT_S ? 'restart' : 'owner';
+}
+
+// The owner stopped the chat in T3: the run waits, stuck, asking to be nudged or stopped (never overriding the stop).
+async function heldByOwner(d: PipelineDeps, runId: string): Promise<void> {
+  if (!load(d, runId)?.snapshot.can({ type: 'stalled' })) return;
+  const text = 'You stopped the chat in T3, so Docket left it alone. Nudge it to carry on, or stop the run.';
+  await advance(d, runId, { type: 'stalled' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
+    f.note = 'the owner stopped the chat';
+  });
+}
+
 // The chat ended: its file, after one reminder when it is missing; undefined when it still isn't there (the run
-// failed then) or the run moved on.
+// failed then), the owner stopped the chat (the run is held) or the run moved on. A turn a T3 restart cut off is told
+// to carry on (up to CONTINUES times) and costs no reminder.
 async function awaitFile(
   d: PipelineDeps,
   step: Step,
@@ -693,10 +712,33 @@ async function awaitFile(
   ok: (got: Record<string, unknown>) => boolean,
 ): Promise<Record<string, unknown> | undefined> {
   let reminded = step.reminded;
+  let continued = step.continued;
   for (;;) {
     if (!(await chatEnded(d, step.runId, thread, stage))) return undefined;
     const got = handed(d, step.runId, name);
     if (ok(got)) return got;
+    const how = endedBy(await d.chats.runs(thread));
+    if (how === 'owner') {
+      await heldByOwner(d, step.runId);
+      return undefined;
+    }
+    if (how === 'restart') {
+      if (continued >= CONTINUES) {
+        await fail(d, step.runId, `T3 restarted ${CONTINUES} times in the middle of the chat's turns.`);
+        return undefined;
+      }
+      await deliver(d, step.runId, thread, stage, {
+        message:
+          `Your last turn was cut off because T3 restarted. Carry on exactly where you left off. Write ` +
+          `${folder(d, step.runId)}/${name} only once the ${what} is really done, then end your turn.`,
+        what: 'continue',
+        at: d.ctx.now(),
+        check: false,
+      });
+      continued++;
+      await checkpoint({ continued });
+      continue;
+    }
     if (reminded) {
       await fail(d, step.runId, `The chat ended twice without handing over its ${what}.`);
       return undefined;
