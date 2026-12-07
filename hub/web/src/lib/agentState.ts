@@ -81,6 +81,5 @@ export function stateLink(agent: string, state: AgentState): string | undefined 
 /** Where an agent's card goes: what its paused chats wait on, for its owner, else its page. Only paused chats: a
  * Stuck agent's card keeps going to its page, which says what failed first. */
 export function pageOf(a: { name: string; mine?: boolean }, state: AgentState | undefined): string {
-  if (a.mine && state === 'someone') return `/agents/${a.name}#restarts`;
-  return a.mine && (state === 'working' || state === 'you') ? `/agents/${a.name}#running` : `/agents/${a.name}`;
+  return a.mine && state === 'someone' ? `/agents/${a.name}#restarts` : `/agents/${a.name}`;
 }

@@ -49,11 +49,10 @@ describe('agentState', () => {
     expect(agentState({ ...idle, waiting: 1, limited: 2 }).state).toBe('you');
   });
 
-  it('a running agent of your own opens its list of running chats, from its card and from Agents', () => {
+  it('the card of a running agent opens its list of running chats', () => {
     expect(stateLink('demo', 'working')).toBe('/agents/demo#running');
     expect(stateLink('demo', 'you')).toBe('/agents/demo#running');
-    expect(pageOf({ name: 'demo', mine: true }, 'working')).toBe('/agents/demo#running');
-    expect(pageOf({ name: 'demo' }, 'working')).toBe('/agents/demo'); // someone else's: the page, never its chats
+    expect(pageOf({ name: 'demo', mine: true }, 'working')).toBe('/agents/demo');
   });
 
   it('names a chat, and says how long it has run', () => {

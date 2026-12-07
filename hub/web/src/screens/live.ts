@@ -75,7 +75,7 @@ export function useLive(): { live: Live[]; loading: boolean } {
         step: only ? chatTitle(only) : a.waiting > 0 ? agentState(a).step : `${plural(a.running + a.background, 'chat')} running`,
         waiting: a.waiting > 0,
         elapsed: only ? chatSince(only, at) : '',
-        to: `/agents/${a.name}#running`,
+        to: `/agents/${a.name}`, // its page names what runs, first under Right now
         ...(only?.link ? { open: only.link } : {}),
       };
     });
