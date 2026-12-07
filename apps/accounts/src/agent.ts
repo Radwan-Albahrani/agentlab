@@ -33,6 +33,7 @@ import {
 import * as pool from './pool.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
+import { realWatchChats } from './watch/chats.ts';
 import type * as watchEngine from './watch/engine.ts';
 import { bullJobs, LOOK, watchWorkers, WATCH } from './watch/jobs.ts';
 import { McpPool, specOf } from './watch/mcp.ts';
@@ -182,6 +183,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     ctx,
     db,
     chats,
+    t3: realWatchChats(ctx),
     mcp: new McpPool((server) => specOf(ctx, server)),
     gh: (args) => pipe.gh(args),
     jobs: bullJobs({ [WATCH]: watchQueue, [LOOK]: lookQueue }),

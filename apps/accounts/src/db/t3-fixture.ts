@@ -61,6 +61,54 @@ export function writeMessages(path: string, messages: [string, string][]): void 
   }
 }
 
+export interface FixtureRequest {
+  id: string;
+  thread: string;
+  kind: string;
+  status: string;
+}
+
+export interface FixtureItem {
+  id: string;
+  thread: string;
+  run: string;
+  type: string;
+  status: string;
+  payload: Record<string, unknown>;
+}
+
+// T3's approvals a chat waits on (or answered) and its turns' steps, as a test describes them.
+export function writeTurns(path: string, requests: FixtureRequest[], items: FixtureItem[]): void {
+  const db = new Database(path, { create: true });
+  try {
+    db.run(`create table if not exists orchestration_v2_projection_runtime_requests (runtime_request_id text primary key,
+      thread_id text not null, kind text, status text, created_at text, payload_json text not null)`);
+    db.run(`create table if not exists orchestration_v2_projection_turn_items (turn_item_id text primary key,
+      thread_id text not null, run_id text, ordinal integer, type text, status text, payload_json text not null)`);
+    const request = db.prepare(
+      "insert into orchestration_v2_projection_runtime_requests values (?, ?, ?, ?, null, '{}')",
+    );
+    for (const r of requests) request.run(r.id, r.thread, r.kind, r.status);
+    const item = db.prepare('insert into orchestration_v2_projection_turn_items values (?, ?, ?, ?, ?, ?, ?)');
+    for (const [i, t] of items.entries())
+      item.run(t.id, t.thread, t.run, i, t.type, t.status, JSON.stringify(t.payload));
+  } finally {
+    db.close();
+  }
+}
+
+// Each chat's runtime mode, on a chats table writeThreads made.
+export function writeModes(path: string, modes: [string, string][]): void {
+  const db = new Database(path);
+  try {
+    db.run('alter table orchestration_v2_projection_threads add column runtime_mode text');
+    const set = db.prepare('update orchestration_v2_projection_threads set runtime_mode = ? where thread_id = ?');
+    for (const [thread, mode] of modes) set.run(mode, thread);
+  } finally {
+    db.close();
+  }
+}
+
 export interface FixtureProject {
   id: string;
   root: string;

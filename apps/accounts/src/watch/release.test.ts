@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { argsFit, trustOf, type Mcp, type Tool } from './mcp.ts';
+import { trustOf, type Mcp, type Tool } from './mcp.ts';
 import { contains, deploys, prInfo, prRef, releaseSeen, SignalRefused, type Approved, type Gh } from './release.ts';
 import type { ReleaseSignal } from './spec.ts';
 
@@ -201,21 +201,7 @@ describe('release detection', () => {
   });
 });
 
-describe("a tool takes the monitor's arguments", () => {
-  const tool = {
-    name: 'query',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        apl: { type: 'string' },
-        startTime: { type: 'string' },
-        limit: { type: 'integer' },
-        fields: { type: 'array' },
-      },
-      required: ['apl'],
-    },
-  };
-
+describe('a tool’s trust', () => {
   test('code calls a tool marked read-only, or one the owner approved; one marked destructive never', () => {
     const t = (annotations: { readOnlyHint?: boolean; destructiveHint?: boolean } | undefined) => ({
       name: 'x',
@@ -229,12 +215,5 @@ describe("a tool takes the monitor's arguments", () => {
       trustOf(t({ destructiveHint: true }), true),
       trustOf(t({ readOnlyHint: true, destructiveHint: true }), true),
     ]).toEqual(['read_only', 'asks', 'approved', 'approved', 'refused', 'refused']);
-  });
-
-  test('known properties of fitting types, the required ones given; a lone numeric placeholder stands for a number', () => {
-    expect(argsFit(tool, { apl: 'x', startTime: '{{start}}', limit: '{{minutes}}', fields: ['a'] })).toBe('');
-    expect(argsFit(tool, { apl: 'x', query: 'y' })).toBe('query takes no `query`');
-    expect(argsFit(tool, { apl: 'x', limit: 'ten' })).toBe("query's `limit` takes integer");
-    expect(argsFit(tool, { startTime: '{{start}}' })).toBe('query needs `apl`');
   });
 });
