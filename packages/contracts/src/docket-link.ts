@@ -56,7 +56,7 @@ export const toDocket = {
     input: z.object({
       runId: Id,
       stage: Stage,
-      at: z.number(),
+      at: z.number(), // epoch SECONDS, the agent's clock; the Docket service turns it to its own ms where it takes it in
       detail: z.string().max(2000).default(''),
       pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
       ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),

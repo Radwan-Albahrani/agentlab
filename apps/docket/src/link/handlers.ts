@@ -45,7 +45,7 @@ export function handlersFor(ctx: Ctx, mcp: Mcp, agent: string): Handlers<typeof 
     report: (input) =>
       refusing(async () => {
         owner();
-        await report(ctx, agent, input);
+        await report(ctx, agent, { ...input, at: input.at * 1000 });
         return { ok: true as const };
       }),
     mention: (input) =>

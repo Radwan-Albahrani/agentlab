@@ -10,6 +10,8 @@ import { setCompanions } from '../src/companions.ts';
 import { inbox, needs } from '../src/inbox.ts';
 import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
 import { decide, mergeOkRan, report, runOf, sameWords, start, startMissed, stop, undo } from '../src/runs.ts';
+import { handlersFor } from '../src/link/handlers.ts';
+import { Mcp } from '../src/mcp/server.ts';
 import { setHandle } from '../src/people.ts';
 import { card } from '../src/shown.ts';
 import { retrying, unreached } from '../src/unreached.ts';
@@ -423,6 +425,30 @@ describe('stopping a run', () => {
     // a report of the stop still going, come late, changes nothing
     await say(w, issue.id, 'stopping', { halt: { state: 'confirming', why: '' } });
     expect([shown().stage, shown().halt?.state]).toEqual(['stopped', 'halted']);
+  });
+
+  test('a stop asked for here, then the agent’s halted report (its clock in seconds, later), ends halted', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await say(w, issue.id, 'planning');
+    w.tick();
+    await stop(w.ctx, person(OMAR), get(w.ctx, issue.id));
+    const link = handlersFor(w.ctx, new Mcp(w.ctx), 'omar');
+    const overLink = (stage: Stage, state: Halt) => {
+      w.tick();
+      return link.report({
+        runId: runId(w, issue.id),
+        stage,
+        at: w.clock.now / 1000,
+        detail: '',
+        halt: { state, why: '' },
+      });
+    };
+    await overLink('stopping', 'confirming');
+    await overLink('stopped', 'halted');
+    const run = runOf(w.ctx, get(w.ctx, issue.id));
+    expect([run?.stage, run?.halt?.state]).toEqual(['stopped', 'halted']);
+    expect(run?.halt?.at).toBe(w.clock.now);
   });
 
   test('a stopping run’s chats show requesting at once, then as the agent reports what T3 did; each change is in its history', async () => {

@@ -36,6 +36,7 @@ import { addNotice, identifier, tellClosed } from './inbox.ts';
 import { positionBefore } from './positions.ts';
 
 export type RunRow = typeof runs.$inferSelect;
+// a report as `report` takes it: its `at` already in Docket's epoch ms (the link handler converts the agent's seconds)
 type Report = z.output<(typeof toDocket)['report']['input']>;
 type Brief = z.input<(typeof toAgent)['startRun']['input']>['issue'];
 
