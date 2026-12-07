@@ -115,7 +115,7 @@ const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }>
   merge: { title: 'Ready to merge', yes: 'Merge', no: 'Not yet' },
   start: { title: 'Start it?', yes: 'Start', no: 'Not now' },
   stop: { title: 'Stop the run?', yes: 'Stop it', no: 'Keep going' },
-  question: { title: 'A question for you', yes: 'Answer', no: 'Skip' },
+  question: { title: 'A question for you', yes: 'Send', no: 'Skip' },
   stalled: { title: 'Its chat went quiet', yes: 'Nudge', no: 'Stop' },
 };
 
@@ -708,9 +708,10 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       when={ago(a.at / 1000, now)}
       title={words.title}
       out={a.text}
+      asks={a.kind === 'question'}
       yes={words.yes}
       no={words.no}
-      canChange={a.kind === 'plan' || a.kind === 'question'}
+      canChange={a.kind === 'plan'}
       state={state}
       error={error}
       onSend={() => {
