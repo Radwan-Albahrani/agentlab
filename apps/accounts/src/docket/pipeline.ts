@@ -367,7 +367,8 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch): 
   const key = dispatch.issue.identifier;
   return (
     `Go: the plan is approved. This chat already runs in its own git worktree, on the branch ${branchOf(dispatch)}: ` +
-    'work here and make no other worktree or branch. ' +
+    'do the work here and make no other worktree or branch by hand. Helpers you start through T3 (its delegate tool ' +
+    'with a worktree) get checkouts of their own from T3, so independent pieces such as experiments can run at once. ' +
     'Commit as you go, run the tests, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
     `pull request whose body says "Docket issue ${key}" (never "Fixes"). Then write ${folder(d, runId)}/card.json as ` +
     '{"pr": "owner/repo#number", "pr_url": "https://..."} and end your turn. ' +
