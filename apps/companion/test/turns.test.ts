@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { epoch, stamp } from '@agentlab/t3db';
 import { RESTART_CUT_S } from '@agentlab/t3db/turns';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { AGENT_DOWN_LIMIT, RESUME_GRACE } from '../src/config.ts';
+import * as asks from '../src/asks.ts';
+import { AGENT_DOWN_LIMIT, COMP, RESUME_GRACE } from '../src/config.ts';
 import * as errands from '../src/errands.ts';
 import * as ledger from '../src/ledger.ts';
 import * as machine from '../src/machine.ts';
 import * as mirror from '../src/mirror.ts';
 import type { Json, Task } from '../src/shapes.ts';
-import { state } from '../src/state.ts';
+import { key, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { aTask, agentSends, noT3Rows, snapshot, t3Rows } from './helpers-tasks.ts';
@@ -572,6 +573,18 @@ test("the owner's stop from the hub stops the chat and its helpers, and the turn
   machine.beginTurn(t, 'owner', 'thread');
   expect(await tasks.stopByOwner(t)).toContain('T3 refused the stop (T3 is down)');
   expect(machine.running(t)).toBe(true);
+});
+
+test("the hub's stop of a task that already ended, or that is unknown, is a quiet no-op", async () => {
+  t3Quiet();
+  const t = aTask({ running: false, outcome: 'stopped' });
+  const stop = spyOn(t3, 'stop').mockResolvedValue({ ok: true });
+  const logged = spyOn(COMP, 'event');
+  await asks.stop(key(t.channel, t.thread_ts));
+  await asks.stop('C9:no.such:review-x-1-stamp');
+  expect(stop).not.toHaveBeenCalled();
+  expect(logged.mock.calls.filter((c) => c[0] === 'failed')).toEqual([]);
+  expect(machine.outcome(t)).toBe('stopped');
 });
 
 // t3.snapshot() of a turn under way (status null) or ended, whose latest ask was typed in T3 (or not: null).

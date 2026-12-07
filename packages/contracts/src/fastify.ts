@@ -5,10 +5,20 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import type { z } from 'zod';
 import { CallError, Failure, type Call, type Output } from './rpc.ts';
 
-export function useContracts(app: FastifyInstance): void {
+// Where an unexpected error is written when the service gives no logger: one line on stderr.
+export function logUnexpected(where: string, error: unknown): void {
+  const text = error instanceof Error ? (error.stack ?? `${error.name}: ${error.message}`) : String(error);
+  process.stderr.write(`${new Date().toISOString()} contracts error ${where} ${text}\n`);
+}
+
+// `onError` gets the route and the error of every unexpected failure (the one answered as a 500) before it is answered.
+export function useContracts(
+  app: FastifyInstance,
+  onError: (where: string, error: unknown) => void = logUnexpected,
+): void {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
-  app.setErrorHandler((error: unknown, _req, reply) => {
+  app.setErrorHandler((error: unknown, req, reply) => {
     if (error instanceof CallError) {
       const offer = error.offer ? { offer: error.offer } : {};
       return reply.code(error.status || 502).send({ error: error.message, ...offer });
@@ -16,6 +26,7 @@ export function useContracts(app: FastifyInstance): void {
     const fastifyError = error as { statusCode?: number; validation?: unknown; message?: string };
     if (fastifyError.validation) return reply.code(400).send({ error: fastifyError.message ?? 'bad request' });
     const status = fastifyError.statusCode ?? 500;
+    if (status >= 500) onError(`${req.method} ${req.routeOptions.url ?? req.url}`, error);
     return reply.code(status).send({ error: status < 500 ? (fastifyError.message ?? 'refused') : 'internal error' });
   });
 }
