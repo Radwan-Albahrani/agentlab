@@ -103,6 +103,7 @@ const draftCard = (d: DocketBoard, x: Draft): DocketCard => ({
   creator: { kind: 'person', email: d.me.email },
   stage: null,
   halt: null,
+  resume: '',
   ask: null,
   pr: null,
   note: '',

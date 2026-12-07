@@ -11,6 +11,7 @@ import {
   stuckQueued,
   UNDO_MS,
   type Ask,
+  type Resumable,
   type Stage,
   type StatusRole,
 } from '@agentlab/docket';
@@ -243,8 +244,15 @@ export async function released(ctx: Ctx, blocker: string): Promise<void> {
   if (blocked.length && board) await pickUp(ctx, board);
 }
 
-// Starts the issue's run on its agent now: a run row, the issue in Working, and the call to the agent (a job).
-export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: string): Promise<RunRow> {
+// Starts the issue's run on its agent now: a run row, the issue in Working, and the call to the agent (a job). resume:
+// the agent goes back to the issue's chat and plan, and fails the run when it has none.
+export async function startRun(
+  ctx: Ctx,
+  issue: IssueRow,
+  board: BoardRow,
+  by: string,
+  resume = false,
+): Promise<RunRow> {
   if (issue.assignee?.kind !== 'agent') throw new DocketError('Assign it to an agent first.');
   if (isRunning(runOf(ctx, issue))) throw new DocketError('It is already running.');
   if (closed(ctx, issue)) throw new DocketError('It is closed: agents only start open issues.');
@@ -268,20 +276,29 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
     halt: null,
     wait: null,
     mergeAt: 0,
+    resumable: '',
+    dismissed: false,
     by,
     started: now,
     updated: now,
   };
   ctx.db.insert(runs).values(run).run();
   ctx.db.update(issues).set({ run: run.id, start: null }).where(eq(issues.id, issue.id)).run();
-  log(ctx, issue.id, 'stage', by, '', 'queued', `attempt ${attempt}`);
+  log(ctx, issue.id, 'stage', by, '', 'queued', resume ? `attempt ${attempt}, resumed` : `attempt ${attempt}`);
   await follow(ctx, issue, board, 'queued', by);
-  await callStart(ctx, issue, board, run, repo);
+  await callStart(ctx, issue, board, run, repo, resume);
   return run;
 }
 
 // The call that has the agent start (or, for a run it has queued, look again at) the issue's run.
-async function callStart(ctx: Ctx, issue: IssueRow, board: BoardRow, run: RunRow, repo: string): Promise<void> {
+async function callStart(
+  ctx: Ctx,
+  issue: IssueRow,
+  board: BoardRow,
+  run: RunRow,
+  repo: string,
+  resume = false,
+): Promise<void> {
   if (issue.assignee?.kind !== 'agent') return;
   await ctx.jobs.dispatch({
     call: 'startRun',
@@ -298,6 +315,7 @@ async function callStart(ctx: Ctx, issue: IssueRow, board: BoardRow, run: RunRow
         merge: board.pipeline.merge,
         rounds: board.pipeline.rounds,
       },
+      resume,
     },
   });
 }
@@ -565,6 +583,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
       ...(input.picked !== undefined ? { picked: input.picked } : {}),
       ask,
       halt,
+      ...(input.resumable !== undefined ? { resumable: input.resumable } : {}),
       wait: input.stage === 'queued' ? (input.wait ?? null) : null,
       ...(input.stage === 'merge_ok' ? {} : { mergeAt: 0 }),
       updated: ctx.now(),
@@ -606,6 +625,55 @@ export async function start(ctx: Ctx, who: PersonWho, issue: IssueRow, board: Bo
   await startRun(ctx, issue, board, `person:${who.email}`);
   approve(ctx, issue, who.email);
   return 'Started: it plans first.';
+}
+
+// What the issue's run can be taken back to: it failed or stopped, its agent keeps a chat holding the plan, and its
+// owner has not dismissed it ('' : nothing, or not now).
+export function resumeOf(run: RunRow | undefined): Resumable {
+  if (!run || run.dismissed || (run.stage !== 'failed' && run.stage !== 'stopped')) return '';
+  return run.resumable;
+}
+
+// The agent owner's Resume: a new run that goes back to the chat and plan the issue's last run left, where Start
+// begins as if there were none.
+export async function resume(ctx: Ctx, who: PersonWho, issue: IssueRow, board: BoardRow): Promise<string> {
+  const run = runOf(ctx, issue);
+  if (!run || !resumeOf(run)) throw new DocketError('Nothing to resume here: Start it instead.');
+  mustOwn(ctx, who, run.agent);
+  if (!board.pipeline.on) throw new DocketError('The pipeline is off on this board.');
+  await startRun(ctx, issue, board, `person:${who.email}`, true);
+  approve(ctx, issue, who.email);
+  return 'Resumed: it goes back to its chat and its plan.';
+}
+
+// The agent owner leaves a failed or stopped run as it is: Needs you stops listing it, and Resume goes.
+export function dismissResume(ctx: Ctx, who: PersonWho, issue: IssueRow): string {
+  const run = runOf(ctx, issue);
+  if (!run || !resumeOf(run)) throw new DocketError('Nothing to dismiss here.');
+  mustOwn(ctx, who, run.agent);
+  ctx.db.update(runs).set({ dismissed: true, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
+  log(ctx, issue.id, 'decided', `person:${who.email}`, '', '', 'resume: dismissed');
+  return 'Dismissed: it stays as it is.';
+}
+
+// The issues of these agents whose run can be resumed, for their owner's Needs you.
+export function resumesOf(ctx: Ctx, agents: string[]) {
+  const out: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' }[] = [];
+  const over = ctx.db
+    .select()
+    .from(runs)
+    .where(and(inArray(runs.agent, agents), inArray(runs.stage, ['failed', 'stopped'])))
+    .orderBy(desc(runs.updated))
+    .all();
+  for (const run of over) {
+    const kind = resumeOf(run);
+    const issue = ctx.db.select().from(issues).where(eq(issues.id, run.issue)).get();
+    if (!kind || !issue || issue.run !== run.id || issue.archived || closed(ctx, issue)) continue;
+    const board = ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
+    if (board)
+      out.push({ issue: identifier(board, issue), board: board.key, stage: run.stage as 'failed' | 'stopped', kind });
+  }
+  return out;
 }
 
 // The run is stopping here at once (it goes no further) and the agent is told (a job, retried while its link is down);

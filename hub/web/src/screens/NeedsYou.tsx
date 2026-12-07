@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useLater } from '../api/actions';
+import { useLater, usePost } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import { isT3Link } from '../lib/t3';
@@ -152,8 +152,43 @@ function LaterRow({ row, until }: { row: InboxRow; until: number }) {
 function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number; selected?: boolean; onSelect?: () => void }) {
   const putOff = usePutOff();
   const openT3 = useOpenT3();
+  const post = usePost();
   const { need, d } = row;
   const [hour, , morning] = laterChoices(now);
+  // a Docket run's own buttons (Resume, Dismiss) sit on its row
+  const buttons = need.actions.filter((a) => a.type === 'post' && a.url?.startsWith('/api/docket/'));
+  const text = d ? [need.companion?.display, askedBy(d), ago(d.at)].filter(Boolean).join(' · ') : need.detail;
+  // its buttons sit under its words, so the row itself opens nothing: Open is one of them
+  const detail =
+    buttons.length > 0 ? (
+      <Stack gap="tight">
+        <Wraps>{text}</Wraps>
+        <Inline gap="sm" wrap>
+          {buttons.map((a) => (
+            <Button
+              key={a.label}
+              variant={a.primary ? 'gray' : 'plain'}
+              size="sm"
+              onClick={() => {
+                post(a.url ?? '', a.body).then(
+                  (said) => say(said || `${a.label}: done`),
+                  (e: unknown) => sayError(e),
+                );
+              }}
+            >
+              {a.label}
+            </Button>
+          ))}
+          {need.to && (
+            <Button variant="plain" size="sm" render={opens(need.to, openT3)}>
+              Open
+            </Button>
+          )}
+        </Inline>
+      </Stack>
+    ) : (
+      text
+    );
   return (
     <Row
       icon={
@@ -164,11 +199,11 @@ function NeedRow({ row, now, selected, onSelect }: { row: InboxRow; now: number;
         )
       }
       title={d ? d.title : need.title}
-      detail={d ? [need.companion?.display, askedBy(d), ago(d.at)].filter(Boolean).join(' · ') : need.detail}
+      detail={detail}
       wrap
-      chevron={!d}
+      chevron={!d && buttons.length === 0}
       aria-current={selected ? 'true' : undefined}
-      render={d && onSelect ? press(onSelect) : need.to ? opens(need.to, openT3) : undefined}
+      render={buttons.length > 0 ? undefined : d && onSelect ? press(onSelect) : need.to ? opens(need.to, openT3) : undefined}
       swipe={
         hour && morning
           ? {

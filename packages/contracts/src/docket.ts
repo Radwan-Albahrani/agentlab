@@ -9,6 +9,7 @@ import {
   EstimateScale,
   HaltShown,
   Relation,
+  Resumable,
   RunWait,
   Stage,
   StatusRole,
@@ -223,6 +224,8 @@ export const IssueCard = z.object({
   stage: Stage.nullable(),
   // a stopping or failed run's chats (null: none, or a run that is not over); stuck: its owner stops them in T3
   halt: z.object({ state: HaltShown, why: z.string() }).nullable(),
+  // its run failed or stopped and the agent keeps a chat holding its plan (the OK given, or not): Resume goes back to it
+  resume: Resumable,
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
@@ -427,6 +430,17 @@ export const docket = {
       unreadAt: z.number().nullable(),
       failed: z.number().int(),
       stuck: z.number().int().default(0), // their agents' runs queued with nothing holding them (QUEUED_STUCK_MS)
+      // their agents' issues whose run failed or stopped with a chat to go back to, until they Resume or dismiss it
+      resumes: z
+        .array(
+          z.object({
+            issue: z.string(), // the identifier (ENG-12)
+            board: z.string(), // its key
+            stage: z.enum(['failed', 'stopped']),
+            kind: z.enum(['plan', 'approved']),
+          }),
+        )
+        .default([]),
       version: z.string().default(''), // changes whenever anything in Docket does: the hub's live pages refetch on it
     }),
   }),
@@ -595,6 +609,9 @@ export const docket = {
   // the run, for its agent's owner
   start: act('start', z.object({ issue: Ref })),
   stop: act('stop', z.object({ issue: Ref })),
+  // a failed or stopped run taken back to its chat and plan; dismiss: leave it, and Needs you stops listing it
+  resume: act('resume', z.object({ issue: Ref })),
+  dismissResume: act('dismiss-resume', z.object({ issue: Ref })),
   decide: act('decide', z.object({ issue: Ref, yes: z.boolean(), text: z.string().max(2000).default('') })),
   undo: act('undo', z.object({ issue: Ref })),
 

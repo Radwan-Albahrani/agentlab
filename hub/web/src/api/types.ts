@@ -1348,6 +1348,7 @@ export interface DocketCard {
   creator: DocketActor;
   stage: DocketStage | null;
   halt: { state: DocketHalt; why: string } | null; // a stopped or failed run's chats (null: not over, or none)
+  resume: '' | 'plan' | 'approved'; // its run failed or stopped and its agent keeps a chat holding the plan
   ask: DocketAsk | null;
   pr: { repo: string; number: number; url: string } | null;
   note: string; // where its run stands, in a line

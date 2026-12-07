@@ -251,7 +251,7 @@ function setup(): Rig {
     send: (_thread, message) => {
       fake.t3.order.push('send');
       write(message);
-      return Promise.resolve(true);
+      return Promise.resolve({ ok: true as const });
     },
     running: () => Promise.resolve(false),
     runs: () => Promise.resolve({ going: [], last: 'completed' }),
@@ -1238,7 +1238,7 @@ describe('the fix', () => {
       ...chats,
       send: (thread, message) => {
         sends += 1;
-        return sends === 1 ? send(thread, message) : Promise.resolve(true);
+        return sends === 1 ? send(thread, message) : Promise.resolve({ ok: true as const });
       },
     };
     rig.d.chats.running = () => Promise.resolve(sends > 0);

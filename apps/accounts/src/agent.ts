@@ -85,7 +85,10 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const lookQueue = queueOf(LOOK, connection);
   const grants = new Grants(db);
   const workspace = workspaceOf(ctx);
-  const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client, workspace));
+  const link = new DocketLink(ctx, async (client) => {
+    await tellCompanions(ctx, client, workspace);
+    await pipeline.reportResumables(pipe); // runs that ended before Docket knew what they can go back to
+  });
   let poolSeen: [number, number | undefined] | undefined; // when the pool was last read, and when it frees Claude
   const poolFreeAt = async () => {
     if (poolSeen && ctx.now() - poolSeen[0] < POOL_LOOK_S) return poolSeen[1];
@@ -150,6 +153,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       return r.ok ? r.text : '';
     },
     pollMs: 5000,
+    sendWaitsMs: pipeline.SEND_WAITS_MS,
+    holdRetryMs: pipeline.HOLD_RETRY_MS,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
     stallS: STALL_S,

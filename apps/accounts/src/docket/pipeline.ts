@@ -37,6 +37,7 @@ import {
   type Halt,
   type PipelineEvent,
   type PipelineSnapshot,
+  type Resumable,
   type RunWait,
   type SavedRun,
   type Stage,
@@ -61,11 +62,27 @@ const STOPPED: ReadonlySet<Stage> = new Set(['stopping', 'stopped', 'failed', 'm
 export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
 export const CI_WAITS = 60; // minutes a merge waits for a running CI
 export const PAUSE_LOOK_MS = 5 * 60_000; // a step a usage limit holds looks again this often
+export const SEND_WAITS_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; // between a send's tries: over 5 min, past a T3 restart
+export const HOLD_RETRY_MS = 10 * 60_000; // a run holding a message T3 would not take tries it again this often
+const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
+
+// A message a run owes its chat, kept until T3 has it (a step or a restart may stop in between).
+// owed: not tried yet; sending: tried; held: out of tries, the run waits (stuck) for a retry; sent: T3 has it.
+export interface Owed {
+  key: string; // one per message, so a step that runs again never sends it twice
+  message: string;
+  what: string; // for the timeline: "go-ahead", "findings", "answer"
+  at: number; // epoch s, before the first try: T3 showing the chat active since then means a try landed
+  state: 'owed' | 'sending' | 'held' | 'sent';
+}
 
 export interface Facts {
   project: string; // the workspace folder of the board's repository, or the one the agent picked
   picked: string; // why the agent picked it ('' : the settings named it, or it is the only one)
   thread: string; // the plan-and-work chat
+  planThread: string; // the chat that holds the plan, kept across the runs of an issue ('' until the plan is in)
+  approved: boolean; // the plan in planThread is OK'd (by the owner, or the board needs none)
+  send: Owed | null;
   reviewThread: string;
   reviewBy: '' | 'agent' | 'companion';
   pr: { repo: string; number: number; url: string } | null;
@@ -90,6 +107,9 @@ export function freshFacts(): Facts {
     project: '',
     picked: '',
     thread: '',
+    planThread: '',
+    approved: false,
+    send: null,
     reviewThread: '',
     reviewBy: '',
     pr: null,
@@ -116,6 +136,7 @@ export interface Report {
   ask?: { kind: Ask; text: string };
   picked?: string;
   halt?: { state: Halt; why: string };
+  resumable?: Resumable; // a run that is over: whether its issue has a chat to go back to
 }
 
 export interface PipelineDeps {
@@ -134,6 +155,8 @@ export interface PipelineDeps {
   workspace: Workspace;
   ask(prompt: string): Promise<string>; // one quick model call's answer ('' : none)
   pollMs: number;
+  sendWaitsMs: readonly number[]; // waits between the tries of a message T3 would not take (or a chat it would not start)
+  holdRetryMs: number;
   pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
   companionWaitS: number; // so is one it picked up but has not handed back by then
   stallS: number; // a chat with no activity this long leaves its run stuck (STALL_S)
@@ -209,7 +232,9 @@ async function advance(
   const pr = run.facts.pr ?? undefined;
   const state = haltOf(run.snapshot);
   const halt = state ? { halt: { state, why: run.snapshot.context.haltWhy } } : {};
-  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...report });
+  const finished = stage === 'stopping' || stage === 'stopped' || stage === 'failed';
+  const resumable = finished ? { resumable: await resumableOf(d, runId, run.dispatch) } : {};
+  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...resumable, ...report });
   if (entered) {
     const attempt = run.snapshot.context.attempt;
     const card = { card: run.dispatch.issue.identifier, cardUrl: run.dispatch.issue.url };
@@ -540,7 +565,122 @@ export async function stallJob(d: PipelineDeps, job: Stall): Promise<void> {
   if (at !== undefined) await delayUntil(at, 'activity in the chat');
 }
 
+// --- messages a run owes its chat ------------------------------------------------------------------------------------
+// A run sticks to its chat: a message T3 would not take is tried again on that chat, never answered with a new one.
+
 type Checkpoint = (patch: Partial<Step>) => Promise<void>;
+
+function waitSpan(ms: number): string {
+  return `${Math.round(ms / 1000)} s`;
+}
+
+// A try's failure for the run's card, unless the run is stuck (its ask must stay).
+async function trying(d: PipelineDeps, runId: string, stage: Stage, detail: string): Promise<void> {
+  const run = load(d, runId);
+  if (run && !stuckOf(run.snapshot)) await d.report(runId, stage, { detail: detail.slice(0, 2000) });
+}
+
+// `o.message` into the chat, tried again while T3 is down, restarting or refusing (sendWaitsMs). A try that failed may
+// still have landed (a timeout, a restart): before each retry, and before the first when `check`, T3's database shows
+// whether the chat has been active since `at`. left: the run left `stage` meanwhile.
+async function deliver(
+  d: PipelineDeps,
+  runId: string,
+  thread: string,
+  stage: Stage,
+  o: { message: string; what: string; at: number; check: boolean },
+): Promise<{ ok: true } | { ok: false; why: string; left: boolean }> {
+  for (let n = 0; ; n++) {
+    going(d.stopped);
+    if (stageOfRun(d, runId) !== stage) return { ok: false, why: '', left: true };
+    if ((o.check || n > 0) && (await d.chats.activity(thread)) >= o.at) return { ok: true };
+    const sent = await d.chats.send(thread, o.message);
+    if (sent.ok) return sent;
+    const why = `T3 did not take the ${o.what}: ${sent.why}`;
+    const wait = d.sendWaitsMs[n];
+    if (wait === undefined) return { ok: false, why, left: false };
+    await trying(d, runId, stage, `${why} (try ${n + 1}, again in ${waitSpan(wait)})`);
+    await pause(d.stopped, wait);
+  }
+}
+
+// The run owes its chat `message`, once per `key`; one still unsent stays, and goes first.
+function owe(d: PipelineDeps, runId: string, key: string, message: string, what: string): void {
+  patch(d, runId, (f) => {
+    if (f.send && (f.send.key === key || f.send.state !== 'sent')) return;
+    f.send = { key, message, what, at: d.ctx.now(), state: 'owed' };
+  });
+}
+
+// Gives the chat what the run owes it before the step waits on the chat. false: the run moved on, or T3 would not
+// take it and the run is held (see hold).
+async function settle(d: PipelineDeps, step: Step, thread: string, stage: Stage): Promise<boolean> {
+  const run = load(d, step.runId);
+  const owed = run?.facts.send;
+  if (!run) return false;
+  if (!owed || owed.state === 'sent') return true;
+  patch(d, step.runId, (f) => {
+    if (f.send) f.send.state = 'sending';
+  });
+  const sent = await deliver(d, step.runId, thread, stage, { ...owed, check: owed.state !== 'owed' });
+  if (!sent.ok) {
+    if (!sent.left) await hold(d, step, stage, sent.why);
+    return false;
+  }
+  patch(d, step.runId, (f) => {
+    if (f.send) f.send.state = 'sent';
+  });
+  if (owed.state === 'held' && stuckOf(load(d, step.runId)?.snapshot ?? run.snapshot))
+    await advance(d, step.runId, { type: 'nudged' }, { detail: `T3 took the ${owed.what}` });
+  return true;
+}
+
+// T3 would not take the message in all its tries: the run keeps its chat and waits, stuck, asking its owner to Nudge
+// it (the same send again at once) or stop it; the same step tries again by itself every holdRetryMs.
+async function hold(d: PipelineDeps, step: Step, stage: Stage, why: string): Promise<void> {
+  const run = load(d, step.runId);
+  if (!run) return;
+  const text = `${why}. The chat and its plan are kept: Nudge to try again, or stop the run.`;
+  patch(d, step.runId, (f) => {
+    if (f.send) f.send.state = 'held';
+  });
+  if (!stuckOf(run.snapshot)) {
+    await advance(d, step.runId, { type: 'stalled' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
+      f.note = text.slice(0, 300);
+    });
+  } else if (run.facts.note !== text.slice(0, 300)) {
+    patch(d, step.runId, (f) => {
+      f.note = text.slice(0, 300);
+    });
+    await d.report(step.runId, stage, { detail: text, ask: { kind: 'stalled', text } });
+  }
+  await enqueue(d, step.runId, step.step, {}, d.holdRetryMs);
+}
+
+// A new chat, tried again while T3 is not up (a restart); why not once the tries are out.
+async function startChat(
+  d: PipelineDeps,
+  runId: string,
+  stage: Stage,
+  project: string,
+  title: string,
+  prompt: string,
+): Promise<{ thread: string } | { error: string }> {
+  for (let n = 0; ; n++) {
+    going(d.stopped);
+    if (stageOfRun(d, runId) !== stage) return { error: 'the run moved on' };
+    const started = await d.chats.start(project, title, prompt);
+    const wait = d.sendWaitsMs[n];
+    if (!('error' in started) || wait === undefined) return started;
+    await trying(
+      d,
+      runId,
+      stage,
+      `T3 did not start the chat: ${started.error} (try ${n + 1}, again in ${waitSpan(wait)})`,
+    );
+    await pause(d.stopped, wait);
+  }
+}
 
 // The chat ended: its file, after one reminder when it is missing; undefined when it still isn't there (the run
 // failed then) or the run moved on.
@@ -563,10 +703,12 @@ async function awaitFile(
       await fail(d, step.runId, `The chat ended twice without handing over its ${what}.`);
       return undefined;
     }
-    await d.chats.send(
-      thread,
-      `Docket is waiting for ${folder(d, step.runId)}/${name} (${what}). Write it now, then end your turn.`,
-    );
+    await deliver(d, step.runId, thread, stage, {
+      message: `Docket is waiting for ${folder(d, step.runId)}/${name} (${what}). Write it now, then end your turn.`,
+      what: 'reminder',
+      at: d.ctx.now(),
+      check: false,
+    });
     reminded = true;
     await checkpoint({ reminded: true });
   }
@@ -617,10 +759,19 @@ export async function runStep(d: PipelineDeps, roles: Roles, step: Step, checkpo
 async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Checkpoint): Promise<void> {
   let run = load(d, step.runId);
   if (!run) return;
-  let stage = stageOf(run.snapshot);
+  const stage = stageOf(run.snapshot);
   let thread = step.thread;
   if (stage === 'queued' && !thread) {
     await untilUnpaused(d, (until) => queuedWait(d, step.runId, { why: 'usage', until: until * 1000, ahead: 0 }));
+    const back = await earlier(d, step.runId, run.dispatch);
+    if (back) {
+      await goBack(d, step, checkpoint, back);
+      return;
+    }
+    if (run.dispatch.resume) {
+      await fail(d, step.runId, 'Nothing to resume: the chat that held its plan is gone. Start it instead.');
+      return;
+    }
     const found = await projectOf(d, step.runId, run.dispatch);
     if ('error' in found) {
       await fail(d, step.runId, found.error);
@@ -636,7 +787,7 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     if (step.attempt > 1)
       prompt += `\n\nThis is attempt ${step.attempt}: the last one stopped at "${run.facts.note || 'a stop'}".`;
     const title = `${run.dispatch.issue.identifier} ${run.dispatch.issue.title}`;
-    const started = await d.chats.start(`${d.ctx.env.workspace}/${project}`, title, prompt);
+    const started = await startChat(d, step.runId, 'queued', `${d.ctx.env.workspace}/${project}`, title, prompt);
     if ('error' in started) {
       await fail(d, step.runId, `Could not start a chat: ${started.error}`);
       return;
@@ -644,11 +795,11 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     thread = started.thread;
     await checkpoint({ thread });
     await advance(d, step.runId, { type: 'begin' }, { picked: found.why }, (f) => {
-      Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '', plan: [] });
+      Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '', plan: [], planThread: '', approved: false });
     });
-    stage = 'planning';
   } else if (stage !== 'planning') return;
   if (!thread) thread = run.facts.thread;
+  if (!(await settle(d, step, thread, 'planning'))) return;
   const got = await awaitFile(
     d,
     step,
@@ -663,24 +814,123 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
   const steps = (got['plan'] as unknown[]).slice(0, 30).map((p) => str(p).slice(0, 300));
   const risk = got['risk'] === 'low' || got['risk'] === 'high' ? got['risk'] : 'normal';
   const list = (v: unknown, n: number) => (Array.isArray(v) ? v.map((x) => str(x).slice(0, 200)).slice(0, n) : []);
-  const facts = patch(d, step.runId, (f) => {
+  patch(d, step.runId, (f) => {
     Object.assign(f, { plan: steps, risk, reasons: list(got['reasons'], 10), touches: list(got['touches'], 30) });
-  }).facts;
+  });
   clear(d, step.runId, 'card.json');
-  const numbered = steps.map((s, n) => `${n + 1}. ${s}`).join('\n');
+  await handPlan(d, step.runId, thread, false);
+}
+
+// The plan in the run's facts takes the run on: to the owner's OK when the board wants one and it has not been given,
+// else to work. The owner is asked once, here.
+async function handPlan(d: PipelineDeps, runId: string, thread: string, approved: boolean): Promise<void> {
+  const facts = factsOf(d, runId);
+  if (!facts) return;
+  const numbered = facts.plan.map((s, n) => `${n + 1}. ${s}`).join('\n');
   const why = facts.reasons.length ? `: ${facts.reasons.join('; ')}` : '';
-  const next = await advance(
+  const asks = stageAfterPlan(d, runId) === 'plan_ok' && !approved;
+  let next = await advance(
     d,
-    step.runId,
+    runId,
     { type: 'planned', risky: risky(facts) },
     {
-      detail: `Plan (risk ${risk}${why})\n${numbered}`.slice(0, 2000),
-      ...(stageAfterPlan(d, step.runId) === 'plan_ok'
-        ? { ask: { kind: 'plan', text: `Risk: ${risk}. ${facts.reasons.join('; ')}\n\n${numbered}`.slice(0, 4000) } }
+      detail: `Plan (risk ${facts.risk}${why})\n${numbered}`.slice(0, 2000),
+      ...(asks
+        ? {
+            ask: {
+              kind: 'plan',
+              text: `Risk: ${facts.risk}. ${facts.reasons.join('; ')}\n\n${numbered}`.slice(0, 4000),
+            },
+          }
         : {}),
     },
+    (f) => {
+      Object.assign(f, { planThread: thread, approved: !asks });
+    },
   );
-  if (next === 'working') await enqueue(d, step.runId, 'work');
+  if (next === 'plan_ok' && approved)
+    next = await advance(
+      d,
+      runId,
+      { type: 'plan_answer', yes: true, change: false },
+      { detail: 'plan approved earlier' },
+    );
+  if (next === 'working') await enqueue(d, runId, 'work');
+}
+
+interface Earlier {
+  thread: string;
+  facts: Facts;
+  approved: boolean;
+}
+
+// The chat an earlier run of this issue (or this run, before it was queued again) holds its plan in, when T3 still has
+// it: a run goes back to it, never to a new chat that must plan again.
+async function earlier(d: PipelineDeps, runId: string, dispatch: Dispatch): Promise<Earlier | undefined> {
+  const rows = d.db
+    .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts, stage: runs.stage })
+    .from(runs)
+    .orderBy(desc(runs.updated))
+    .all();
+  for (const r of rows) {
+    const issue = (r.dispatch as Dispatch).issue;
+    const same = issue.identifier === dispatch.issue.identifier && issue.board.id === dispatch.issue.board.id;
+    if (!same || r.stage === 'merged' || (r.runId !== runId && !isOver(r.stage as Stage))) continue;
+    const facts = { ...freshFacts(), ...(r.facts as Partial<Facts>) };
+    const thread = facts.plan.length ? facts.planThread || facts.thread : '';
+    if (!thread || facts.ended === 'plan declined') continue;
+    const seen = await d.chats.runs(thread);
+    if (!seen.last && !seen.going.length) continue;
+    return { thread, facts, approved: approvedIn(facts) };
+  }
+  return undefined;
+}
+
+function approvedIn(facts: Facts): boolean {
+  return facts.approved || facts.ended === LEGACY_REFUSED;
+}
+
+// What an over run's issue can be taken back to: the chat of its plan (approved or not), if T3 still has it.
+async function resumableOf(d: PipelineDeps, runId: string, dispatch: Dispatch): Promise<Resumable> {
+  const back = await earlier(d, runId, dispatch);
+  if (!back) return '';
+  return back.approved ? 'approved' : 'plan';
+}
+
+// Tells Docket, for each issue, what its newest over run can be resumed to: runs that ended before this was reported
+// (or while the link was down) become resumable too.
+export async function reportResumables(d: PipelineDeps): Promise<void> {
+  const rows = d.db
+    .select({ runId: runs.runId, dispatch: runs.dispatch, stage: runs.stage })
+    .from(runs)
+    .orderBy(desc(runs.updated))
+    .all();
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const dispatch = r.dispatch as Dispatch;
+    const key = `${dispatch.issue.board.id}/${dispatch.issue.identifier}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (r.stage !== 'failed' && r.stage !== 'stopped') continue;
+    const resumable = await resumableOf(d, r.runId, dispatch);
+    if (resumable) await d.report(r.runId, r.stage, { resumable });
+  }
+}
+
+// A run goes back to its plan's chat: the plan is kept (and its OK, if given), and the go-ahead is sent there.
+async function goBack(d: PipelineDeps, step: Step, checkpoint: Checkpoint, back: Earlier): Promise<void> {
+  const { thread, facts } = back;
+  patch(d, step.runId, (f) => {
+    const { project, picked, plan, risk, reasons, touches } = facts;
+    Object.assign(f, { project, picked, plan, risk, reasons, touches });
+  });
+  mkdirSync(folder(d, step.runId), { recursive: true });
+  await checkpoint({ thread });
+  const detail = 'Back in the chat that holds its plan';
+  await advance(d, step.runId, { type: 'begin' }, { detail, picked: facts.picked }, (f) => {
+    Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '' });
+  });
+  await handPlan(d, step.runId, thread, back.approved);
 }
 
 // Where a plan just handed over takes the run: plan_ok when the board wants the owner's OK on it.
@@ -696,12 +946,16 @@ async function work(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promis
   if (!run || stageOf(run.snapshot) !== 'working') return;
   const thread = run.facts.thread;
   if (!step.thread) {
-    if (!(await d.chats.send(thread, workPrompt(d, step.runId, run.dispatch, run.facts)))) {
-      await fail(d, step.runId, 'T3 did not take the go-ahead.');
-      return;
-    }
-    await checkpoint({ thread });
+    owe(
+      d,
+      step.runId,
+      `work-a${run.snapshot.context.attempt}`,
+      workPrompt(d, step.runId, run.dispatch, run.facts),
+      'go-ahead',
+    );
   }
+  if (!(await settle(d, step, thread, 'working'))) return;
+  await checkpoint({ thread });
   await worked(d, step, checkpoint, thread, 'working', 'pull request');
 }
 
@@ -864,15 +1118,30 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
     clear(d, step.runId, 'review.json');
     const prompt = reviewPrompt(d, step.runId, run.dispatch, run.facts);
     const again = run.snapshot.context.rounds > 0 && run.facts.reviewThread;
-    if (
-      again &&
-      (await d.chats.send(run.facts.reviewThread, `The author pushed fixes. Review the pull request again. ${prompt}`))
-    ) {
+    const told = again
+      ? await deliver(d, step.runId, run.facts.reviewThread, 'reviewing', {
+          message: `The author pushed fixes. Review the pull request again. ${prompt}`,
+          what: 'review request',
+          at: d.ctx.now(),
+          check: false,
+        })
+      : undefined;
+    if (told?.ok) {
       thread = run.facts.reviewThread;
+    } else if (told?.left) {
+      return undefined;
     } else {
+      // a review chat holds no state worth keeping: one that won't take the second look is replaced
       const pr = run.facts.pr;
       const title = `Review ${run.dispatch.issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
-      const started = await d.chats.start(`${d.ctx.env.workspace}/${run.facts.project}`, title, prompt);
+      const started = await startChat(
+        d,
+        step.runId,
+        'reviewing',
+        `${d.ctx.env.workspace}/${run.facts.project}`,
+        title,
+        prompt,
+      );
       if ('error' in started) {
         await fail(d, step.runId, `Could not start the review: ${started.error}`);
         return undefined;
@@ -885,6 +1154,7 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
     });
     await checkpoint({ thread });
   }
+  if (!(await settle(d, step, thread, 'reviewing'))) return undefined;
   return awaitFile(
     d,
     step,
@@ -903,12 +1173,11 @@ async function fix(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promise
   const thread = run.facts.thread;
   if (!step.thread) {
     const ctx = run.snapshot.context;
-    if (!(await d.chats.send(thread, fixPrompt(d, step.runId, run.facts, ctx.rounds, ctx.settings.rounds)))) {
-      await fail(d, step.runId, 'T3 did not take the findings.');
-      return;
-    }
-    await checkpoint({ thread });
+    const key = `fix-a${ctx.attempt}-r${ctx.rounds}`;
+    owe(d, step.runId, key, fixPrompt(d, step.runId, run.facts, ctx.rounds, ctx.settings.rounds), 'findings');
   }
+  if (!(await settle(d, step, thread, 'fixing'))) return;
+  await checkpoint({ thread });
   await worked(d, step, checkpoint, thread, 'fixing', 'fixes');
 }
 
@@ -1017,7 +1286,10 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
     old.snapshot = move(old.snapshot, { type: 'requeue' });
     old.dispatch = dispatch;
     old.snapshot = restore({ stage: 'queued', context: { ...old.snapshot.context, settings } });
-    old.facts = { ...freshFacts(), note: old.facts.note, seq: old.facts.seq };
+    const { note, seq, project, picked, plan, risk, reasons, touches } = old.facts;
+    const planThread = plan.length ? old.facts.planThread || old.facts.thread : ''; // its plan and chat are kept
+    const approved = approvedIn(old.facts);
+    old.facts = { ...freshFacts(), note, seq, project, picked, plan, risk, reasons, touches, planThread, approved };
     store(d, dispatch.runId, old);
     d.db.update(runs).set({ dispatch }).where(eq(runs.runId, dispatch.runId)).run(); // the issue and settings as now
   } else {
@@ -1082,18 +1354,16 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   if (stageOf(run.snapshot) !== waits[decision.ask]) throw new StepError('Nothing waits on that answer here.');
   if (decision.ask === 'plan') {
     if (text) {
+      const said = `The owner wants the plan changed: ${text}. Write the new plan the same way.`;
+      owe(d, decision.runId, `change-${d.ctx.now()}`, said, 'plan change');
       await advance(
         d,
         decision.runId,
         { type: 'plan_answer', yes: false, change: true },
         { detail: `plan change asked: ${text}` },
         (f) => {
-          f.plan = [];
+          Object.assign(f, { plan: [], approved: false });
         },
-      );
-      await d.chats.send(
-        run.facts.thread,
-        `The owner wants the plan changed: ${text}. Write the new plan the same way.`,
       );
       await enqueue(d, decision.runId, 'plan', { thread: run.facts.thread });
       return;
@@ -1103,8 +1373,10 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
       await over(d, decision.runId, event, 'plan declined');
       return;
     }
-    if ((await advance(d, decision.runId, event, { detail: 'plan approved' })) === 'working')
-      await enqueue(d, decision.runId, 'work');
+    const next = await advance(d, decision.runId, event, { detail: 'plan approved' }, (f) => {
+      f.approved = true;
+    });
+    if (next === 'working') await enqueue(d, decision.runId, 'work');
     return;
   }
   if (decision.ask === 'merge') {
@@ -1122,8 +1394,7 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   }
   // a blocked run's question: the answer goes to the work chat, and the run goes back where it was
   if (!text) throw new StepError('Answer in words.');
-  if (!(await d.chats.send(run.facts.thread, `The owner answers: ${text}`)))
-    throw new StepError('T3 did not take it: try again.');
+  owe(d, decision.runId, `answer-${d.ctx.now()}`, `The owner answers: ${text}`, 'answer');
   const next = await advance(
     d,
     decision.runId,
@@ -1145,21 +1416,38 @@ const STEP_OF: Partial<Record<Stage, Step['step']>> = {
   fixing: 'fix',
 };
 
-// The owner's Nudge to a stuck run: a short "continue" into its quiet chat, and the stage's step follows that chat
-// again, watched afresh.
+// The owner's Nudge to a stuck run. One holding a message T3 would not take sends it again at once; a quiet chat gets
+// a short "continue" (sent by the stage's step, which follows that chat again, watched afresh).
 async function nudge(d: PipelineDeps, runId: string, run: Loaded, by: string): Promise<void> {
   const stage = stageOf(run.snapshot);
+  const step = STEP_OF[stage];
+  if (run.facts.send?.state === 'held') {
+    patch(d, runId, (f) => {
+      f.note = ''; // its next failure asks again
+    });
+    if (step && !(await d.wake(runId))) await enqueue(d, runId, step);
+    return;
+  }
   const thread = chatOf(run);
+  if (!thread) throw new StepError('There is no chat to nudge.');
   const file = stage === 'reviewing' ? 'review.json' : 'card.json';
   const said =
     `Continue: Docket saw no activity in this chat for ${span(d.stallS)}. Carry on with the task; when it is done, ` +
     `write ${folder(d, runId)}/${file} as asked and end your turn.`;
-  if (!thread || !(await d.chats.send(thread, said))) throw new StepError('T3 did not take the nudge: try again.');
+  owe(d, runId, `nudge-${d.ctx.now()}`, said, 'nudge');
   await advance(d, runId, { type: 'nudged' }, { detail: `nudged by ${by}` }, (f) => {
     f.note = '';
   });
-  const step = STEP_OF[stage];
   if (step) await enqueue(d, runId, step, { thread });
+}
+
+// Whether a run still going works in this chat: one it went back to is not an over run's to stop.
+function reused(d: PipelineDeps, runId: string, thread: string): boolean {
+  return d.db
+    .select({ runId: runs.runId, stage: runs.stage, facts: runs.facts })
+    .from(runs)
+    .all()
+    .some((r) => r.runId !== runId && !isOver(r.stage as Stage) && (r.facts as Partial<Facts>).thread === thread);
 }
 
 // The `stop` step of a stopping or failed run, one fact for its machine per step, each read from T3 or its stop call
@@ -1175,7 +1463,7 @@ async function halt(d: PipelineDeps, step: Step): Promise<void> {
   const chats = [
     { name: 'the chat', thread: run.facts.thread },
     { name: 'the review chat', thread: run.facts.reviewThread },
-  ].filter((c) => c.thread);
+  ].filter((c) => c.thread && !reused(d, step.runId, c.thread));
   const read: { name: string; thread: string; runs: ChatRuns }[] = [];
   for (const c of chats) read.push({ ...c, runs: await d.chats.runs(c.thread) });
   const going = read.filter((c) => c.runs.going.length);
@@ -1212,7 +1500,7 @@ export async function steer(d: PipelineDeps, runId: string, text: string): Promi
   const chatting: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing'];
   if (!run?.facts.thread || !chatting.includes(stageOf(run.snapshot))) return false;
   const said = `The owner commented on ${run.dispatch.issue.identifier}: ${text.slice(0, 2000)}`;
-  return d.chats.send(run.facts.thread, said);
+  return (await d.chats.send(run.facts.thread, said)).ok;
 }
 
 // Why a step failed, in words for its card: a StepError's own; anything else is technical, kept in the job and the log.

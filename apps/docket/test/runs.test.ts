@@ -9,7 +9,20 @@ import { historyOf } from '../src/history.ts';
 import { setCompanions } from '../src/companions.ts';
 import { inbox, needs } from '../src/inbox.ts';
 import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
-import { decide, mergeOkRan, report, runOf, sameWords, start, startMissed, stop, undo } from '../src/runs.ts';
+import {
+  decide,
+  dismissResume,
+  mergeOkRan,
+  report,
+  resume,
+  resumesOf,
+  runOf,
+  sameWords,
+  start,
+  startMissed,
+  stop,
+  undo,
+} from '../src/runs.ts';
 import { handlersFor } from '../src/link/handlers.ts';
 import { Mcp } from '../src/mcp/server.ts';
 import { setHandle } from '../src/people.ts';
@@ -700,5 +713,68 @@ describe('a board whose people merge by hand', () => {
       note: 'Ready to merge: merge it on GitHub (https://github.com/acme/app/pull/3).',
     });
     expect(card(w.ctx, get(w.ctx, issue.id), byHand, SARA).waitsOn).toBe('someone');
+  });
+});
+
+describe('a run that can be resumed', () => {
+  async function ended(resumable: 'plan' | 'approved' | '' = 'approved') {
+    const made = await setup();
+    const issue = await createIssue(made.w.ctx, person(OMAR), made.board, {
+      title: 'R',
+      assignee: OMARS,
+      status: made.role('ready'),
+    });
+    await say(made.w, issue.id, 'planning');
+    await say(made.w, issue.id, 'failed', { detail: 'T3 did not take the go-ahead.', resumable });
+    return { ...made, issue };
+  }
+
+  test('a failed or stopped run with a chat to go back to is Resume, in its owner’s Needs you alone', async () => {
+    const { w, board, issue } = await ended();
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({ stage: 'failed', resume: 'approved' });
+    expect(resumesOf(w.ctx, ['omar'])).toEqual([{ issue: 'ENG-1', board: 'ENG', stage: 'failed', kind: 'approved' }]);
+    expect(resumesOf(w.ctx, ['someone-else'])).toEqual([]);
+    const { w: w2, issue: issue2 } = await ended('plan');
+    await say(w2, issue2.id, 'queued'); // the owner tried again
+    await say(w2, issue2.id, 'stopping', { halt: { state: 'requesting', why: '' } });
+    await say(w2, issue2.id, 'stopped', { resumable: 'plan', halt: { state: 'halted', why: '' } });
+    expect(resumesOf(w2.ctx, ['omar'])).toMatchObject([{ stage: 'stopped', kind: 'plan' }]);
+  });
+
+  test('a run with nothing to go back to, or one that goes on, is not listed', async () => {
+    const { w, board, issue } = await ended('');
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).resume).toBe('');
+    expect(resumesOf(w.ctx, ['omar'])).toEqual([]);
+    await refused(resume(w.ctx, person(OMAR), get(w.ctx, issue.id), board), 'Nothing to resume');
+  });
+
+  test('Resume starts a new run that is told to go back; the old run is no longer listed', async () => {
+    const { w, board, issue } = await ended();
+    await refused(resume(w.ctx, person(SARA), get(w.ctx, issue.id), board), 'Only omar@');
+    expect(await resume(w.ctx, person(OMAR), get(w.ctx, issue.id), board)).toContain('Resumed');
+    const call = w.jobs.calls('startRun').at(-1);
+    expect(call?.call === 'startRun' && call.input).toMatchObject({ resume: true });
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', attempt: 2, resumable: '' });
+    expect(resumesOf(w.ctx, ['omar'])).toEqual([]);
+  });
+
+  test('Start does not ask the agent to resume; Dismiss leaves the run as it is and takes it out of Needs you', async () => {
+    const { w, board, issue } = await ended();
+    expect(() => dismissResume(w.ctx, person(SARA), get(w.ctx, issue.id))).toThrow('Only omar@');
+    expect(dismissResume(w.ctx, person(OMAR), get(w.ctx, issue.id))).toContain('Dismissed');
+    expect(resumesOf(w.ctx, ['omar'])).toEqual([]);
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({ stage: 'failed', resume: '' });
+    await start(w.ctx, person(OMAR), get(w.ctx, issue.id), board);
+    const call = w.jobs.calls('startRun').at(-1);
+    expect(call?.call === 'startRun' && call.input).toMatchObject({ resume: false });
+  });
+
+  test('a later report of the same run keeps what it can resume to, and a dismissed run stays dismissed', async () => {
+    const { w, board, issue } = await ended();
+    dismissResume(w.ctx, person(OMAR), get(w.ctx, issue.id));
+    await say(w, issue.id, 'failed', { detail: 'T3 did not take the go-ahead.' });
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ resumable: 'approved', dismissed: true });
+    await say(w, issue.id, 'failed', { resumable: 'approved' });
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).resume).toBe('');
   });
 });

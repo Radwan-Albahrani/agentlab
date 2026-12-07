@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { isPhone, menuItem, sheetsSettled, toast } from './support';
+import { isPhone, menuItem, sheetsSettled, shots, toast } from './support';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -632,6 +632,80 @@ test('a run whose chat went quiet asks its owner: Nudge or Stop @one-theme', asy
   await expect(toast(page, 'Nudged: it carries on.')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+// A failed run whose agent still holds its approved plan in a chat, as its pipeline reports it.
+async function failedWithPlan(page: Page) {
+  const said = await page.request.post(`${docketOf(test.info().project.use.baseURL ?? '')}/test/report`, {
+    data: { issue: 'ENG-5', stage: 'failed', detail: 'T3 did not take the go-ahead.', resumable: 'approved' },
+  });
+  expect(said.ok()).toBe(true);
+}
+
+const RESUME_ROW = 'ENG-5 failed after its plan was approved';
+
+test('a failed run its agent can resume is in Needs you, never all caught up, and Dismiss leaves it @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await failedWithPlan(page);
+  await page.goto('/');
+  const row = page.getByRole('main').getByText(RESUME_ROW);
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('main').getByText('All caught up')).toHaveCount(0);
+  await page.getByRole('main').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(row).toHaveCount(0);
+  await open(page, undefined, '/docket/ENG-5');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a failed run’s issue has Resume beside Start; Resume starts its new run and the item leaves Needs you @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await failedWithPlan(page);
+  await open(page, undefined, '/docket/ENG-5');
+  const main = page.getByRole('main');
+  await expect(main.getByRole('button', { name: 'Start now' })).toBeVisible();
+  await main.getByRole('button', { name: 'Resume' }).click();
+  await expect(toast(page, 'Resumed: it goes back to its chat and its plan.')).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Resume' })).toHaveCount(0);
+  await page.goto('/');
+  await expect(page.getByRole('main').getByText(RESUME_ROW)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+for (const phone of [false, true]) {
+  test(`Resume in Needs you, on the issue and the empty Needs you, ${phone ? 'on a phone at 390 and 320 @phone' : 'at 1440'}`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    await failedWithPlan(page);
+    const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+    const widths = phone ? [390, 320] : [1440];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      await page.goto('/');
+      await expect(page.getByRole('main').getByText(RESUME_ROW)).toBeVisible();
+      await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toBeVisible();
+      if (shots) await page.screenshot({ path: `${shots}/needs-resume-${width}-${theme}.png`, fullPage: true });
+      await open(page, undefined, '/docket/ENG-5');
+      await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toBeVisible();
+      if (shots) await page.screenshot({ path: `${shots}/issue-resume-${width}-${theme}.png`, fullPage: true });
+    }
+    await page.route(/\/api\/overview$/, async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...((await res.json()) as object), needs: [] } });
+    });
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      await page.goto('/');
+      await expect(page.getByRole('main').getByText("You're all caught up")).toBeVisible();
+      if (shots) await page.screenshot({ path: `${shots}/needs-empty-${width}-${theme}.png`, fullPage: true });
+    }
+    expect(errors).toEqual([]);
+  });
+}
 
 test('@mention a companion that can’t read the board: one tap gives it access and sends the comment @one-theme', async ({
   page,

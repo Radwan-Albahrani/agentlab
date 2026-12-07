@@ -806,6 +806,13 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
         {`Assign to ${mine}`}
       </Button>
     ),
+    // a failed or stopped run goes back to the chat that holds its plan (Start begins as if there were none)
+    canEdit && owns && card.resume && (
+      <Button key="resume" variant="gray" size="sm" onClick={() => void act('resume', { issue: card.id })}>
+        <Icon name="restart" />
+        Resume
+      </Button>
+    ),
     // a start it already asks for is answered in Needs you
     canEdit && owns && !running && !closed && d.board.pipeline.on && card.ask?.kind !== 'start' && (
       <Button key="start" variant="gray" size="sm" onClick={() => void act('start', { issue: card.id })}>

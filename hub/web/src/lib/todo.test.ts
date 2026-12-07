@@ -38,6 +38,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   creator: me,
   stage: null,
   halt: null,
+  resume: '',
   ask: null,
   pr: null,
   note: '',

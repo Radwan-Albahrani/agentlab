@@ -163,6 +163,23 @@ describe("Home's Docket rows", () => {
     expect(String(row?.['detail'])).toContain('try again');
   });
 
+  test("a run its agent can resume is in its owner's needs-you, counted, with Resume and Dismiss on its issue", async () => {
+    const resumes = [{ issue: 'ENG-6250', board: 'ENG', stage: 'stopped' as const, kind: 'approved' as const }];
+    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, resumes };
+    const sara = proved('sara@example.com');
+    const before = ((await get(t, '/api/nav', sara)).json as { attention: number }).attention;
+    const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
+    const row = needs.find((n) => n['title'] === 'ENG-6250 stopped after its plan was approved');
+    expect(row).toMatchObject({ tone: 'warn', count: 1, to: '/docket/ENG-6250' });
+    expect(((row?.['actions'] ?? []) as Json[]).map((a) => [a['label'], a['url'], a['body']])).toEqual([
+      ['Resume', '/api/docket/resume', { issue: 'ENG-6250' }],
+      ['Dismiss', '/api/docket/dismiss-resume', { issue: 'ENG-6250' }],
+    ]);
+    await Bun.sleep(NEEDS_FRESH);
+    t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 0, unreadAt: null, failed: 0, resumes: [] };
+    expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(before - 1);
+  });
+
   test('Home goes on when Docket does not answer', async () => {
     t.up.down.add('docket');
     const needs = ((await overview(viewAs(t, 'sara@example.com'))) as { needs: Json[] }).needs;
@@ -202,6 +219,35 @@ describe("Docket's notices", () => {
       tag: 'docket/eng/ENG-12',
       badge: 6,
     });
+  });
+
+  test('an ask (a run waiting on its owner) also pings their iPhone once, with no text of the issue', async () => {
+    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey' });
+    const ask = { person: 'sara@example.com', kind: 'ask', issue: 'ENG-12', board: 'eng', unread: 1 };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
+    expect(t.background.pings).toHaveLength(1);
+    expect(t.background.pings[0]).toMatchObject({
+      person: 'sara@example.com',
+      title: '✋ Docket · ENG-12',
+      body: 'Your agent asks you about an issue',
+      level: 'timeSensitive',
+    });
+    const mention = { ...ask, kind: 'mention' };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: mention });
+    expect(t.background.pings).toHaveLength(1); // only what waits on them pings the phone
+  });
+
+  test('an ask pings nobody whose phone is muted, unlinked or needs registering again', async () => {
+    const ask = { person: 'sara@example.com', kind: 'ask', issue: 'ENG-12', board: 'eng', unread: 1 };
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask }); // unlinked
+    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey', muted: true });
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
+    t.hub.phones.update('sara@example.com', {
+      muted: false,
+      reregister: { at: 1, reason: 'device token invalid' },
+    });
+    await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
+    expect(t.background.pings).toEqual([]);
   });
 
   test("only Docket's own address is heard: an agent on the same network pushes to nobody", async () => {

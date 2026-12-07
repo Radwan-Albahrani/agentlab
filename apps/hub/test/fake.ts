@@ -260,7 +260,14 @@ export class Upstream {
   // Docket
   docketNeeds: Record<
     string,
-    { waiting: number; unread: number; unreadAt: number | null; failed: number; stuck?: number }
+    {
+      waiting: number;
+      unread: number;
+      unreadAt: number | null;
+      failed: number;
+      stuck?: number;
+      resumes?: { issue: string; board: string; stage: 'failed' | 'stopped'; kind: 'plan' | 'approved' }[];
+    }
   > = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
@@ -799,6 +806,7 @@ export class Upstream {
         unreadAt: null,
         failed: 0,
         stuck: 0,
+        resumes: [],
         version: '',
         ...this.docketNeeds[who],
       });

@@ -207,7 +207,7 @@ async function earlier(d: MentionDeps, m: Mention): Promise<string> {
     )
     .orderBy(desc(mentions.at))
     .get();
-  if (row && (await d.chats.send(row.thread, followup(d.ctx, m)))) return row.thread;
+  if (row && (await d.chats.send(row.thread, followup(d.ctx, m))).ok) return row.thread;
   return '';
 }
 
