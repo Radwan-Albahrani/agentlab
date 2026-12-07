@@ -35,6 +35,8 @@ export const ROLE_TYPE: Record<StatusRole, StatusType> = {
 };
 
 export const PRIORITIES = [0, 1, 2, 3, 4] as const; // Linear's: 0 none, 1 urgent, 2 high, 3 medium, 4 low
+export const Priority = z.literal(PRIORITIES);
+export type Priority = z.infer<typeof Priority>;
 // The estimate scales Linear offers (t-shirt sizes are kept as 1, 2, 3, 5, 8, as Linear does).
 export const ESTIMATES = {
   off: [],

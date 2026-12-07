@@ -1,6 +1,7 @@
 // cluster.json: the resolved cluster.toml agentctl writes, the only config the gate, hub, edge, host and agents read.
 import { z } from 'zod';
 import { accountProblem, CHAT_APPS } from './chat-apps.ts';
+import { CHANNEL_ID } from './names.ts';
 
 export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'tinyauth', 'none'] as const;
 export const INGRESSES = ['cloudflared', 'tailscale', 'public', 'loopback'] as const;
@@ -45,7 +46,7 @@ export type ChannelAttach = z.infer<typeof ChannelAttach>;
 
 export const ClusterChannel = z
   .object({
-    id: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
+    id: z.string().regex(CHANNEL_ID),
     app: z.enum(CHAT_APPS),
     owner: z.string(), // the person (person() of an agent owner)
     label: z.string(),

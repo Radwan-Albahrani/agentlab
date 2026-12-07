@@ -8,6 +8,7 @@ import {
   BoardRole,
   EstimateScale,
   HaltShown,
+  Priority,
   Relation,
   Resumable,
   RunWait,
@@ -18,7 +19,7 @@ import {
 } from '@agentlab/docket';
 import { z } from 'zod';
 import { JobView } from './jobs.ts';
-import { Failure, call } from './rpc.ts';
+import { Failure, call, type Output } from './rpc.ts';
 
 export { RESUME_WORDS } from '@agentlab/docket';
 
@@ -202,7 +203,7 @@ export const IssueCard = z.object({
   title: z.string(),
   status: Id,
   position: z.number(),
-  priority: z.number().int().min(0).max(4),
+  priority: Priority,
   labels: z.array(z.string()),
   project: z.string(), // a project id ('' : none)
   assignee: Assignee.nullable(),
@@ -619,6 +620,52 @@ export const docket = {
   readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),
   retryJob: act('retry-job', z.object({ issue: Ref, job: Id })),
 } as const;
+
+// --- what the web app reads, by name -------------------------------------------------------------------------------
+
+export type {
+  Actor,
+  BoardKind,
+  BoardRole,
+  EstimateScale,
+  Priority,
+  RunWait,
+  Stage,
+  StatusRole,
+  StatusType,
+} from '@agentlab/docket';
+export type Halt = z.infer<typeof HaltShown>;
+export type Waits = IssueCard['waitsOn'];
+export type BoardSummary = z.infer<typeof BoardSummary>;
+export type ArchivedBoard = z.infer<typeof ArchivedBoard>;
+export type Label = z.infer<typeof Label>;
+export type Project = z.infer<typeof Project>;
+export type View = z.infer<typeof View>;
+export type LinearState = z.infer<typeof LinearState>;
+export type LinearPerson = z.infer<typeof LinearPerson>;
+export type IssueRefView = z.infer<typeof IssueRefView>;
+export type LinkView = z.infer<typeof LinkView>;
+export type LinearTeam = z.infer<typeof LinearTeam>;
+export type Person = z.infer<typeof Person>;
+export type Assignable = z.infer<typeof Assignable>;
+export type Companion = z.infer<typeof Companion>;
+export type AskView = z.infer<typeof AskView>;
+export type CommentAuthor = z.infer<typeof CommentAuthor>;
+export type CommentView = z.infer<typeof CommentView>;
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+export type MentionRun = z.infer<typeof MentionRun>;
+export type Relation = Issue['relations'][number];
+export type Notice = z.infer<typeof Notice>;
+export type Boards = Output<typeof docket.boards>;
+export type Inbox = Output<typeof docket.inbox>;
+export type ClosedPage = Output<typeof docket.closed>;
+export type Archived = Output<typeof docket.archived>;
+export type Tools = Output<typeof docket.tools>;
+export type Imported = Output<typeof docket.linearImport>;
+export type Moved = Output<typeof docket.moveIssues>;
+export type MoveResult = Moved['results'][number];
+// what a change answers: its word and the issue it changed, or move-issues' outcome per issue
+export type Reply = Acted | Moved;
 
 // --- files: bytes in and out, beside the JSON calls ---------------------------------------------------------------
 
