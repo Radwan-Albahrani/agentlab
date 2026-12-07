@@ -1240,6 +1240,47 @@ describe('reminders', () => {
     });
   }
 
+  test('a review its owner stopped from the hub settles as stopped and is never reminded', async () => {
+    const sent = t3QuietSends();
+    const task = await started();
+    const e = batchPrs().at(0);
+    leadChat(false);
+    spyOn(t3, 'stop').mockResolvedValue({ ok: true });
+    spyOn(t3, 'settles').mockResolvedValue(true);
+    expect(await tasks.stopByOwner(task)).toBe('');
+    await poll();
+    await poll();
+    expect(sent).toEqual([]);
+    expect(machine.running(task)).toBe(false);
+    expect(e?.state).toBe('stopped');
+    expect(e?.detail).toBe('Cancelled: you stopped it');
+    expect(e?.nudged).toBeUndefined();
+  });
+
+  test('a review its owner stopped in T3 settles as stopped, not reminded', async () => {
+    const sent = t3QuietSends();
+    const task = await started();
+    const e = batchPrs().at(0);
+    const long = new Date(Date.now() - 3_600_000).toISOString();
+    spyOn(t3, 'snapshot').mockImplementation(() => ({
+      running: false,
+      last_status: 'interrupted',
+      last_done: long,
+      messages: [],
+      requests: [],
+      asked: [],
+      workers: [],
+      prs: [],
+      interrupted_at: long,
+      typed: null,
+    }));
+    await idleTick(task);
+    await poll();
+    expect(sent).toEqual([]);
+    expect(machine.outcome(task)).toBe('stopped');
+    expect(e?.state).toBe('stopped');
+  });
+
   test('a reminder is remembered across a restart', async () => {
     const sent = t3QuietSends();
     const task = await started();

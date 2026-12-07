@@ -1264,6 +1264,32 @@ describe('with a companion', () => {
     expect(w.stage()).toBe('merge_ok');
   });
 
+  test('a review the owner stopped is withdrawn: the run is held asking Nudge or Stop, and a Nudge hands it over again', async () => {
+    const w = world();
+    w.bot = true;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'withdrawn', problem: 'the owner stopped the review' }).run();
+    await step;
+    expect(w.started).toHaveLength(1); // no review chat of its own
+    expect(w.stage()).toBe('reviewing');
+    expect(w.lastAsk()?.kind).toBe('stalled');
+    expect(w.lastAsk()?.text).toContain('You stopped the review');
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' });
+    const again = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1 && rows[0]?.state === 'open',
+    );
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve', summary: 'good' }).run();
+    await again;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
   test("the merge is the owner's, through the agent's own sign-in, never the companion's GitHub App", async () => {
     const w = world();
     w.bot = true;

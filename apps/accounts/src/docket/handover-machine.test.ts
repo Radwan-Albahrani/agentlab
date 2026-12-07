@@ -16,9 +16,10 @@ describe('the handover machine', () => {
   });
 
   test('a handover over takes nothing', () => {
-    for (const over of ['done', 'refused'] as const) {
+    expect(moveHandover('taken', { type: 'withdraw' })).toBe('withdrawn');
+    for (const over of ['done', 'refused', 'withdrawn'] as const) {
       expect(handoverOver(over)).toBe(true);
-      for (const type of ['take', 'answer', 'refuse'] as const) {
+      for (const type of ['take', 'answer', 'refuse', 'withdraw'] as const) {
         expect(() => moveHandover(over, { type })).toThrow(`a handover ${over} cannot take ${type}`);
       }
     }

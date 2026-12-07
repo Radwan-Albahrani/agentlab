@@ -294,7 +294,8 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
           input.state === 'done'
             ? { verdict: input.verdict ?? '', summary: input.summary, url: input.url }
             : { problem: input.problem };
-        const state = moveHandover(row.state, { type: input.state === 'done' ? 'answer' : 'refuse' });
+        const event = { done: 'answer', refused: 'refuse', withdrawn: 'withdraw' } as const;
+        const state = moveHandover(row.state, { type: event[input.state] });
         b.db
           .update(handovers)
           .set({ ...answer, state, answered: ctx.now() })

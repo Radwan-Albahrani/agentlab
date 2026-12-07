@@ -17,7 +17,7 @@
 // asking its owner to Nudge it (a "continue" into the chat) or Stop it (which frees its WIP slot).
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
 import { delayUntil, waitOutUsageLimit } from '@agentlab/queue';
@@ -72,6 +72,7 @@ export const RESTART_CUT_S = 120; // a turn cancelled this close to T3's start w
 export const RESTART_GRACE_S = 60; // T3 gets this long after its start to continue a cut turn itself before Docket does
 export const CONTINUES = 5; // how often a step tells a restart-cut chat to carry on
 const HELD_BY_OWNER = 'the owner stopped the chat'; // the note of a run held on an owner's stop
+const REVIEW_STOPPED = 'the owner stopped the companion review'; // the note of a run whose handed-over review was stopped
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
 // A message a run owes its chat, kept until T3 has it (a step or a restart may stop in between).
@@ -722,6 +723,15 @@ async function followed(d: PipelineDeps, step: Step, thread: string): Promise<bo
   return true;
 }
 
+// The owner stopped the companion's review: the run waits, stuck, asking to be nudged (a new hand-over) or stopped.
+async function reviewStopped(d: PipelineDeps, runId: string): Promise<void> {
+  if (!load(d, runId)?.snapshot.can({ type: 'stalled' })) return;
+  const text = 'You stopped the review, so Docket left it alone. Nudge it to have it reviewed again, or stop the run.';
+  await advance(d, runId, { type: 'stalled' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
+    f.note = REVIEW_STOPPED;
+  });
+}
+
 // The chat ended: its file, after one reminder when it is missing; undefined when it still isn't there (the run
 // failed then), the owner stopped the chat (the run is held) or the run moved on. A turn a T3 restart cut off is told
 // to carry on (up to CONTINUES times) and costs no reminder.
@@ -1126,6 +1136,10 @@ async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Prom
     const id = `${step.runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
     const answer = await handover(d, step.runId, id, pr);
     if (!answer) return;
+    if (answer.state === 'withdrawn') {
+      await reviewStopped(d, step.runId);
+      return;
+    }
     if (answer.state === 'done' && (answer.verdict === 'approve' || answer.verdict === 'changes')) {
       verdict = answer.verdict;
       summary = answer.summary;
@@ -1512,6 +1526,18 @@ async function nudge(d: PipelineDeps, runId: string, run: Loaded, by: string): P
       f.note = ''; // its next failure asks again
     });
     if (step && !(await d.wake(runId))) await enqueue(d, runId, step);
+    return;
+  }
+  if (run.facts.note === REVIEW_STOPPED && stage === 'reviewing') {
+    // the stopped hand-over is dropped, so the review step hands the pull request over again
+    d.db
+      .delete(handovers)
+      .where(and(eq(handovers.runId, runId), eq(handovers.state, 'withdrawn')))
+      .run();
+    await advance(d, runId, { type: 'nudged' }, { detail: `review asked again by ${by}` }, (f) => {
+      f.note = '';
+    });
+    await enqueue(d, runId, 'review');
     return;
   }
   const thread = chatOf(run);

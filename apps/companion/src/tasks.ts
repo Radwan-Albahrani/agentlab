@@ -1383,7 +1383,8 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   if (status === 'failed') {
     outcome = 'failed';
     if (!quiet(task)) await reply(task, `:x: **That failed.**\n\n${final}`, foot, 'failed'); // a review's: reviews.ts
-  } else if (status === 'cancelled') {
+  } else if (status === 'cancelled' || status === 'interrupted') {
+    // restarting() has held a restart's cut: what reaches here was stopped (by its owner in T3)
     outcome = 'stopped';
     if (!quiet(task)) await reply(task, ':black_square_for_stop: Stopped.', foot, 'stopped');
   } else if (noAction) {
@@ -1419,6 +1420,27 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   Object.assign(task, { quiet_since: 0, last_status: '', last_status_at: 0, ended: stamp() });
   machine.endTurn(task, outcome);
   nextInLine(task);
+}
+
+// The owner's Stop from the hub: the chat and its running helpers are stopped, and only once T3 shows them settled does
+// the turn end as stopped (nothing nudges or retries it then); -> '' or why it is still running.
+export async function stopByOwner(task: Task): Promise<string> {
+  if (!machine.running(task)) return '';
+  const s = t3.snapshot(task.thread, task.seen);
+  const helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
+  const res = await t3.stop(task.thread);
+  if (!res.ok) return `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+  for (const id of helpers) await t3.stop(id);
+  if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
+  if (!machine.running(task)) return ''; // its own pass ended it meanwhile
+  task.pause_closed = 'you stopped it';
+  machine.unpause(task);
+  await finishTurn(task, { ...t3.snapshot(task.thread, task.seen), last_status: 'cancelled' });
+  const r = reviewOf(task);
+  COMP.event('stopped', r.id ? `You stopped the review of ${r.id}` : `You stopped: ${task.title || ''}`, {
+    task: keyOf(task),
+  });
+  return '';
 }
 
 // The oldest message that waited for the turn goes now: the owner's private word (cases.ask) or a follow-up.

@@ -30,6 +30,7 @@ import {
   type Tone,
 } from '../ds';
 import { useAct } from './act';
+import { stopLabel, useStopTask } from './companionWork';
 
 const PAGE = 10;
 
@@ -131,7 +132,13 @@ function PullRow({ p, name, agent, onOpen }: { p: Pull; name: string; agent: str
                   },
                 ]),
             ...(r?.t3
-              ? [{ label: 'Open the review chat', icon: 'terminal', onSelect: () => window.open(r.t3, '_blank', 'noopener') }]
+              ? [
+                  {
+                    label: 'Open the review chat',
+                    icon: 'terminal',
+                    onSelect: () => window.open(r.t3, '_blank', 'noopener'),
+                  },
+                ]
               : []),
             ...(agent
               ? [
@@ -268,8 +275,10 @@ function reviewLine(p: Pull): [string, Tone] {
 }
 
 /** A pull request's review in brief: the verdict, each finding with its place in the code, and QA. */
-function ReviewSheet({ p, onClose }: { p: Pull | null; onClose: () => void }) {
+function ReviewSheet({ p, companion, onClose }: { p: Pull | null; companion: Companion; onClose: () => void }) {
+  const stopTask = useStopTask(companion);
   const d: ReviewDetail | undefined = p?.review?.detail;
+  const running = p?.outcome === 'reviewing' && p.review?.status !== 'queued' && !!p.review?.task;
   const [line, tone] = p ? reviewLine(p) : ['', 'idle' as Tone];
   const reviewed = p?.review?.at ? Date.parse(p.review.at) / 1000 : 0;
   const qa = d?.qa.verdict ? (QA_WORD[d.qa.verdict] ?? [`QA: ${d.qa.verdict}`, 'idle']) : null;
@@ -356,6 +365,18 @@ function ReviewSheet({ p, onClose }: { p: Pull | null; onClose: () => void }) {
           {!d && p.review?.status === 'done' && (
             <Group footer="The full review is on GitHub.">
               <Row title={p.review.outcome ? <Markdown text={p.review.outcome} inline /> : 'Reviewed.'} wrap />
+            </Group>
+          )}
+          {running && companion.mine && (
+            <Group>
+              <Row
+                icon={<GlyphTile icon="close" tone="bad" />}
+                title={stopLabel('review')}
+                variant="action"
+                render={press(() => {
+                  void stopTask(p.review?.task ?? '', 'review');
+                })}
+              />
             </Group>
           )}
           <Group>
@@ -488,6 +509,7 @@ export function PullRequests({ d }: { d: Companion }) {
       )}
       <ReviewSheet
         p={open}
+        companion={d}
         onClose={() => {
           set('pr', null);
         }}

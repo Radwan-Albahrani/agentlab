@@ -57,8 +57,32 @@ import { EventGroup } from './events';
 
 const KIND_ICON: Record<string, string> = { errand: 'send', task: 'chat', review: 'branch' };
 
-/** A task's ways out: its chat in the app, and its T3 chat. */
-function taskActions(t: Task, app: string, openT3: (href: string) => () => void) {
+const RUNNING = new Set<string>(['working', 'paused', 'waiting']);
+
+/** What stopping a task is called: a review's or a task's. */
+export const stopLabel = (kind: Task['kind']) => (kind === 'review' ? 'Stop review' : 'Stop task');
+
+/** Stops a running task of the companion `d`, once its owner confirms: its chats stop and it is never picked up again. */
+export function useStopTask(d: Companion) {
+  const act = useAct();
+  return (task: string, kind: Task['kind']) =>
+    act(
+      `/api/companions/${d.name}/stop`,
+      { task },
+      {
+        confirm: {
+          title: kind === 'review' ? 'Stop this review?' : 'Stop this task?',
+          text: `${d.display} won't pick it up again until you start it.`,
+          confirm: 'Stop',
+          danger: true,
+          keep: 'Keep it going',
+        },
+      },
+    );
+}
+
+/** A task's ways out: its chat in the app, its T3 chat, and for its owner a Stop while it runs. */
+function taskActions(t: Task, app: string, openT3: (href: string) => () => void, stop?: () => void) {
   return [
     ...(t.slack ? [{ label: `Open in ${app}`, icon: 'chat', onSelect: () => window.open(t.slack, '_blank', 'noopener') }] : []),
     ...(t.t3 ? [{ label: 'Open in T3', icon: 'terminal', onSelect: openT3(t.t3) }] : []),
@@ -68,6 +92,7 @@ function taskActions(t: Task, app: string, openT3: (href: string) => () => void)
       icon: 'external',
       onSelect: () => window.open(url, '_blank', 'noopener'),
     })),
+    ...(stop && RUNNING.has(t.status) ? [{ label: stopLabel(t.kind), icon: 'close', danger: true, onSelect: stop }] : []),
   ];
 }
 
@@ -76,6 +101,7 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
   const now = useNow(1000);
   const app = chatApp(d.app).name;
   const openT3 = useOpenT3();
+  const stopTask = useStopTask(d);
   // pinned over History: those waiting on you too, each opening its own case
   const working = d.tasks.filter((t) => t.status === 'working' || t.status === 'paused' || (!!pinned && t.status === 'waiting'));
   if (pinned && !working.length) return null;
@@ -85,35 +111,36 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
       footer={working.length ? undefined : `Tag @${d.name} in ${app} to hand it a task; it shows up here live.`}
     >
       {working.length ? (
-        working.map((t) => (
-          <Row
-            key={t.id}
-            icon={<GlyphTile icon={KIND_ICON[t.kind] ?? 'bot'} tone={t.status === 'paused' ? 'warn' : 'info'} />}
-            title={t.title}
-            // a pause leads the line: at the end a phone's row cut it off
-            detail={[
-              t.status === 'paused' && capitalize(pausedLabel(t, now)),
-              t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`,
-              t.status !== 'paused' && taskStep(t, now),
-              ago(lastMove(t), now),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            trailing={
-              pinned ? (
-                <Status tone={t.status === 'working' ? 'info' : 'warn'} live={t.status === 'working'}>
-                  {TASK_PILL[t.status]?.[0] ?? t.status}
-                </Status>
-              ) : (
-                taskActions(t, app, openT3).length > 0 && (
-                  <RowMenu label={`${t.title}: open`} actions={taskActions(t, app, openT3)} />
+        working.map((t) => {
+          const actions = taskActions(t, app, openT3, d.mine ? () => void stopTask(t.id, t.kind) : undefined);
+          return (
+            <Row
+              key={t.id}
+              icon={<GlyphTile icon={KIND_ICON[t.kind] ?? 'bot'} tone={t.status === 'paused' ? 'warn' : 'info'} />}
+              title={t.title}
+              // a pause leads the line: at the end a phone's row cut it off
+              detail={[
+                t.status === 'paused' && capitalize(pausedLabel(t, now)),
+                t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`,
+                t.status !== 'paused' && taskStep(t, now),
+                ago(lastMove(t), now),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              trailing={
+                pinned ? (
+                  <Status tone={t.status === 'working' ? 'info' : 'warn'} live={t.status === 'working'}>
+                    {TASK_PILL[t.status]?.[0] ?? t.status}
+                  </Status>
+                ) : (
+                  actions.length > 0 && <RowMenu label={`${t.title}: open`} actions={actions} />
                 )
-              )
-            }
-            chevron={pinned}
-            render={pinned ? page(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`) : undefined}
-          />
-        ))
+              }
+              chevron={pinned}
+              render={pinned ? page(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`) : undefined}
+            />
+          );
+        })
       ) : (
         <Row icon={<GlyphTile icon="bot" />} title="Nothing running right now" />
       )}

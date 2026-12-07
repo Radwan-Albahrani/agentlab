@@ -358,8 +358,11 @@ export const POST: readonly Route[] = [
   route('POST', '/api/companions/([\\w-]+)/(restart)', 'companion.{0}', (v, m, b) =>
     actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
   ),
-  route('POST', '/api/companions/([\\w-]+)/(remove|settings|remirror|connect|disconnect)', COMPANION_OWN(), (v, m, b) =>
-    actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
+  route(
+    'POST',
+    '/api/companions/([\\w-]+)/(remove|settings|remirror|stop|connect|disconnect)',
+    COMPANION_OWN(),
+    (v, m, b) => actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
   ),
   route('POST', '/api/companions/([\\w-]+)/(ask)', COMPANION_OWN(['companion.ask']), (v, m, b) =>
     actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),

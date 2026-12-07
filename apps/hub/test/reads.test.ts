@@ -123,6 +123,19 @@ describe('what the hub derives', () => {
     expect(t.background.asks).toEqual([['window', { type: 'remirror', task: 'old' }]]);
   });
 
+  test('stop asks the companion to stop a running task, and nothing else', async () => {
+    companionDb('window', {
+      tasks: [card('busy', NOW, { status: 'working' }), card('over', NOW - 10)],
+    });
+    editCluster(t, (conf) => {
+      (conf['companions'] as Json[]).push({ name: 'window', display_name: 'Window', agent: 'admin' });
+    });
+    expect(await refusal(act('window', 'stop', { task: 'nope' }))).toContain('not there any more');
+    expect(await refusal(act('window', 'stop', { task: 'over' }))).toContain('not running');
+    expect(await act('window', 'stop', { task: 'busy' })).toContain('Stopping it');
+    expect(t.background.asks).toEqual([['window', { type: 'stop', task: 'busy' }]]);
+  });
+
   test('a long thread shows its newest lines, oldest first', () => {
     const lines = Array.from({ length: LINES_SHOWN + 5 }, (_, i) => ({
       id: `long|${i}`,
