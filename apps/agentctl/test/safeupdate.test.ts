@@ -101,6 +101,45 @@ describe('Guard', () => {
     expect(await safe.guard(new safe.Progress(), { scheduled: false, force: true })).toBe('deploying');
   });
 
+  test('a running storage scan neither refuses nor holds an update; the deploy stops it', async () => {
+    host({ units: ['agentlab-watch-scan.service'] });
+    const stopped: string[][] = [];
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      stopped.push(cmd);
+      return [0, ''];
+    });
+    expect(safe.heavyWork()).toEqual([]);
+    const by = new safe.Progress();
+    expect(await safe.guard(by, { scheduled: false, force: false })).toBe('deploying');
+    expect(by.steps.map((s) => s.state)).toEqual(['checking', 'deploying']);
+    const timed = new safe.Progress();
+    const state = await safe.guard(timed, {
+      scheduled: true,
+      force: false,
+      sleep: () => Promise.reject(new Error('must not wait')),
+    });
+    expect(state).toBe('deploying');
+    expect(timed.steps.map((s) => s.state)).toEqual(['checking', 'deploying']);
+    expect(stopped).toEqual([
+      ['systemctl', 'stop', 'agentlab-watch-scan'],
+      ['systemctl', 'stop', 'agentlab-watch-scan'],
+    ]);
+  });
+
+  test('no scan running: nothing is stopped', async () => {
+    host({});
+    const run = spyOn(util, 'run').mockImplementation(() => [0, '']);
+    expect(await safe.guard(new safe.Progress(), { scheduled: false, force: false })).toBe('deploying');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('a disk conversion still holds the update while a scan runs', async () => {
+    host({ units: ['agentlab-watch-scan.service', 'agentlab-convert-pool.service'] });
+    const run = spyOn(util, 'run').mockImplementation(() => [0, '']);
+    expect(await safe.guard(new safe.Progress(), { scheduled: false, force: false })).toBe('refused');
+    expect(run).not.toHaveBeenCalled();
+  });
+
   test('scheduled, it waits for the heavy work to end', async () => {
     let looks = 0;
     host({});

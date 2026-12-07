@@ -791,8 +791,9 @@ minutes on a first start.
 **Safe updates.**
 
 - `agentctl update` never deploys during heavy work: agentlab's transient units in `agentlab.slice` (host jobs, the
-  dependency checks' sandboxes, conversions, the storage scan), or a host short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
-  `--force`. `update --dry-run` says what would hold it.
+  dependency checks' sandboxes, conversions), or a host short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
+  `--force`. `update --dry-run` says what would hold it. The storage scan never holds an update: it is read-only and
+  the watcher starts it again when its breakdown is stale, so a deploy stops a running scan.
 - Once a deploy is verified (agents healthy, host units active, core and Docket services up, each started at least 30 s
   before; only those the deploy restarted are waited for), its release
   is linked as `/opt/agentlab/releases/good`. A deploy that fails or comes up unhealthy puts the previous agent image
