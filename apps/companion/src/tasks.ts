@@ -1345,7 +1345,9 @@ async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boole
   }
   if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE) return true; // T3 carries on soon
   const cut = s.interrupted_at;
-  if (!cut || (s.last_done && epoch(s.last_done) > epoch(cut))) return false; // the chat ran and ended after the cut
+  if (!cut) return false;
+  // the lead ended well after the cut: T3 had its time to resume what was cut, and did not
+  if (s.last_done && epoch(s.last_done) - epoch(cut) >= CANCEL_GRACE) return false;
   return at - epoch(cut) < RESUME_GRACE;
 }
 
