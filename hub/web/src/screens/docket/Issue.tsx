@@ -23,6 +23,7 @@ import {
   PRIORITY_LABEL,
   RELATION_KINDS,
   RELATION_LABEL,
+  RESUME_LABEL,
   roleAtLeast,
   runNote,
   sec,
@@ -813,7 +814,7 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     canEdit && owns && card.resume && (
       <Button key="resume" variant="gray" size="sm" onClick={() => void act('resume', { issue: card.id })}>
         <Icon name="restart" />
-        Resume
+        {RESUME_LABEL[card.resume]}
       </Button>
     ),
     // a start it already asks for is answered in Needs you

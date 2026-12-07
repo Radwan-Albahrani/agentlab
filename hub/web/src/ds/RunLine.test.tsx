@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import type { DocketCard } from '../api/types';
 import { RunLine } from './IssueCard';
 
-test("counts a working run from when the run last moved, not from the issue's last edit", () => {
+test("bug 10: counts a working run from when the run last moved, not from the issue's last edit", () => {
   const now = Date.now();
   const card = { stage: 'working', halt: null, waitsOn: '', ran: now - 2 * 60_000, updated: now - 3 * 86_400_000 };
   const { container } = render(<RunLine card={card as unknown as DocketCard} />);

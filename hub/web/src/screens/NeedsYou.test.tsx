@@ -26,9 +26,15 @@ const docketWaiting = need({
 
 const stopped = need({
   title: 'ENG-6250 stopped after its plan was approved',
-  detail: 'Its chat still holds the plan: Resume goes back to it, Dismiss leaves it as it is.',
+  detail: 'Its chat still holds the approved plan: Resume goes back to work, Dismiss leaves it as it is.',
   actions: [
-    { type: 'post', label: 'Resume', url: '/api/docket/resume', body: { issue: 'ENG-6250' }, primary: true },
+    {
+      type: 'post',
+      label: 'Resume · back to work',
+      url: '/api/docket/resume',
+      body: { issue: 'ENG-6250' },
+      primary: true,
+    },
     { type: 'post', label: 'Dismiss', url: '/api/docket/dismiss-resume', body: { issue: 'ENG-6250' } },
   ],
   to: '/docket/ENG-6250',
@@ -45,7 +51,7 @@ function show(needs: NeedItem[]) {
       const path = new URL(url, 'http://hub.example.com').pathname;
       if (init?.method === 'POST') {
         posted.push({ path, body: JSON.parse(typeof init.body === 'string' ? init.body : '{}') });
-        return Promise.resolve(Response.json({ message: 'Resumed: it goes back to its chat and its plan.' }));
+        return Promise.resolve(Response.json({ message: 'Resumed: back to work, in the chat that holds its plan.' }));
       }
       const answers: Record<string, unknown> = { '/api/overview': overview, '/api/nav': { attention: 0, agents: [] } };
       const body = answers[path];
@@ -99,7 +105,7 @@ describe('Needs you', () => {
 
   it('a stopped run is one line with Resume and Dismiss, which act on its issue', async () => {
     show([stopped]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume · back to work' }));
     await waitFor(() => {
       expect(posted).toEqual([{ path: '/api/docket/resume', body: { issue: 'ENG-6250' } }]);
     });
