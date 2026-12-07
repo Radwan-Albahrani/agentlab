@@ -754,7 +754,7 @@ describe('Settle', () => {
     const progress = OUT.messages.filter((m) => m.startsWith('agentlab-agent-sara +'));
     expect(progress).toEqual([
       'agentlab-agent-sara +0s: agent-x running, files-x running; Coolify: -',
-      'agentlab-agent-sara +10s: agent-x running, files-y running; Coolify: -',
+      'agentlab-agent-sara +3s: agent-x running, files-y running; Coolify: -', // polled after 1 s, then 2 s
     ]);
   });
 

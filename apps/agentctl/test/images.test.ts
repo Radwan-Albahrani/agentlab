@@ -1,5 +1,9 @@
-// Which of our images an update builds, and that an update with nothing new builds none.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+// Which of our images an update builds: only those whose files or build arguments changed, so a release that changes
+// one app rebuilds that app's image alone.
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import * as images from '../src/images.ts';
 import { needed } from '../src/images.ts';
 import { PLAIN } from '../src/look.ts';
@@ -22,8 +26,6 @@ describe('needed', () => {
 });
 
 describe('build when stale', () => {
-  const RELEASE = `${'a'.repeat(40)}-none`;
-
   beforeEach(() => {
     quiet();
   });
@@ -34,8 +36,7 @@ describe('build when stale', () => {
   // docker as the host has it: images labelled with what they were built from; every build recorded
   function docker(labels: Map<string, string>): string[][] {
     const builds: string[][] = [];
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd[0] === 'git') return [0, cmd.includes('status') ? '' : 'a'.repeat(40)];
+    const fake = (cmd: string[]): [number, string] => {
       if (cmd[1] === 'image' && cmd[2] === 'inspect') {
         const image = cmd.at(-1) ?? '';
         const format = cmd[4] ?? '';
@@ -47,21 +48,23 @@ describe('build when stale', () => {
         return [0, `codebase-memory-mcp ${pins.codeIndexVersion(pins.versions().builds)}`];
       }
       return [0, ''];
-    });
+    };
+    spyOn(util, 'run').mockImplementation(fake);
+    spyOn(util, 'runAsync').mockImplementation((cmd) => Promise.resolve(fake(cmd)));
     return builds;
   }
 
   test('an agent image without the pinned codebase-memory-mcp fails its build, and its tag goes back to the image before', async () => {
     const cfg = resolve(BASE);
-    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     const calls: string[][] = [];
-    spyOn(util, 'run').mockImplementation((cmd) => {
+    const fake = (cmd: string[]): [number, string] => {
       calls.push(cmd);
-      if (cmd[0] === 'git') return [0, 'a'.repeat(40)];
       if (cmd[1] === 'image' && cmd[2] === 'inspect') return cmd[4] === '{{.Id}}' ? [0, 'sha256:before\n'] : [0, ''];
       if (cmd[1] === 'run') return [0, 'codebase-memory-mcp 0.1.0'];
       return [0, ''];
-    });
+    };
+    spyOn(util, 'run').mockImplementation(fake);
+    spyOn(util, 'runAsync').mockImplementation((cmd) => Promise.resolve(fake(cmd)));
     const image = images.ref(cfg, 'agent');
     let error = '';
     try {
@@ -88,20 +91,19 @@ describe('build when stale', () => {
 
   test('an agent image with the pinned codebase-memory-mcp builds; a missing one fails too', async () => {
     const cfg = resolve(BASE);
-    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     docker(new Map());
     expect(await images.build(cfg, new Plan(false), ['agent'], true)).toEqual(['agent']);
     mock.restore();
-    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
-    spyOn(util, 'run').mockImplementation((cmd) => (cmd[1] === 'run' ? [125, 'no such file'] : [0, '']));
+    const fake = (cmd: string[]): [number, string] => (cmd[1] === 'run' ? [125, 'no such file'] : [0, '']);
+    spyOn(util, 'run').mockImplementation(fake);
+    spyOn(util, 'runAsync').mockImplementation((cmd) => Promise.resolve(fake(cmd)));
     const error = await images.build(cfg, new Plan(false), ['agent'], true).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(util.Failed);
     expect((error as Error).message).toContain('missing or failed');
   });
 
-  test('an image built from this release with the same arguments is not built again; one from another is', async () => {
+  test('an image built from the same files and arguments is not built again', async () => {
     const cfg = resolve(BASE);
-    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     const labels = new Map<string, string>();
     let builds = docker(labels);
     const built = await images.build(cfg, new Plan(false), undefined, 'stale');
@@ -113,22 +115,37 @@ describe('build when stale', () => {
       labels.set(image, label.slice(images.SOURCE_LABEL.length + 1));
     }
     mock.restore();
-    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     builds = docker(labels);
     expect(await images.build(cfg, new Plan(false), undefined, 'stale')).toEqual([]);
     expect(builds).toEqual([]);
     expect(images.stale(cfg)).toEqual([]);
+  });
 
-    // a new commit (another release): every image builds again
-    mock.restore();
-    spyOn(images, 'releaseName').mockReturnValue(`${'b'.repeat(40)}-none`);
-    builds = docker(labels);
-    expect(await images.build(cfg, new Plan(false), undefined, 'stale')).toEqual(images.needed(cfg));
+  test('at most two builds run at once, and a failure ends the run once those running end', async () => {
+    const cfg = resolve(BASE);
+    let running = 0;
+    let most = 0;
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      if (cmd[1] === 'image' && cmd[2] === 'inspect') return [1, 'no such image'];
+      if (cmd[1] === 'run') return [0, `codebase-memory-mcp ${pins.codeIndexVersion(pins.versions().builds)}`];
+      return [0, ''];
+    });
+    spyOn(util, 'runAsync').mockImplementation(async (cmd) => {
+      running++;
+      most = Math.max(most, running);
+      await Bun.sleep(5);
+      running--;
+      if (cmd.includes('agentlab/hub:latest')) throw new util.Failed('hub did not build');
+      return [0, ''];
+    });
+    const error = await images.build(cfg, new Plan(false), undefined, true).catch((e: unknown) => e);
+    expect(most).toBe(images.BUILDS_AT_ONCE);
+    expect(running).toBe(0);
+    expect((error as Error).message).toBe('hub did not build');
   });
 
   test('a build tells the running step which image it is on, of those it builds', async () => {
     const cfg = resolve(BASE);
-    spyOn(images, 'releaseName').mockReturnValue(RELEASE);
     const names = images.needed(cfg);
     docker(new Map());
     util.OUT.json = false;
@@ -142,20 +159,103 @@ describe('build when stale', () => {
     );
     steps.done('');
     expect(seen[0]).toBe(`0/${names.length} ${names[0]}`);
-    expect(seen.at(-1)).toBe(`${names.length}/${names.length} ${names.at(-1)}`);
-  });
-
-  test('a checkout with changes has no release name, so its images always build', () => {
-    spyOn(util, 'run').mockImplementation((cmd) => [0, cmd.includes('status') ? ' M src/x.ts' : 'a'.repeat(40)]);
-    expect(images.releaseName('/nonexistent-checkout')).toBeNull();
-    expect(images.releaseName(process.cwd())).toBeNull();
+    expect(seen.at(-1)).toStartWith(`${names.length}/${names.length} `);
   });
 
   test('the key changes with any build argument, so new build pins or Bun rebuild', () => {
-    const one = images.sourceKey(RELEASE, 'agent', ['--build-arg', 'GIT_VERSION=2.50.1']);
-    expect(images.sourceKey(RELEASE, 'agent', ['--build-arg', 'GIT_VERSION=2.50.1'])).toBe(one);
-    expect(images.sourceKey(RELEASE, 'agent', ['--build-arg', 'GIT_VERSION=2.56.1'])).not.toBe(one);
-    expect(images.sourceKey(RELEASE, 'hub', ['--build-arg', 'GIT_VERSION=2.50.1'])).not.toBe(one);
+    const one = images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1']);
+    expect(images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1'])).toBe(one);
+    expect(images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.56.1'])).not.toBe(one);
+    expect(images.sourceKey('hub', ['--build-arg', 'GIT_VERSION=2.50.1'])).not.toBe(one);
+  });
+});
+
+describe('the files an image is built from', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'agentctl-images-'));
+  afterAll(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  const put = (rel: string, text: string): void => {
+    mkdirSync(dirname(join(repo, rel)), { recursive: true });
+    writeFileSync(join(repo, rel), text);
+  };
+  const pkg = (name: string, deps: string[] = []): string =>
+    JSON.stringify({ name, dependencies: Object.fromEntries(deps.map((d) => [d, 'workspace:*'])) });
+
+  function workspace(): void {
+    rmSync(repo, { recursive: true, force: true });
+    put('.dockerignore', '**/node_modules\n.git\nhub/web/dist\n');
+    put('package.json', '{"workspaces":["apps/*","packages/*"]}');
+    put('bun.lock', 'lock 1');
+    put('bunfig.toml', '');
+    put('packages/log/package.json', pkg('@agentlab/log'));
+    put('packages/log/src/index.ts', 'export const log = 1;');
+    put('packages/docket/package.json', pkg('@agentlab/docket', ['@agentlab/log']));
+    put('packages/docket/src/index.ts', 'export const docket = 1;');
+    put('apps/gate/package.json', pkg('@agentlab/gate', ['@agentlab/log']));
+    put('apps/gate/Dockerfile', 'FROM gate');
+    put('apps/gate/src/main.ts', 'gate();');
+    put('apps/hub/package.json', pkg('@agentlab/hub', ['@agentlab/log']));
+    put('apps/hub/Dockerfile', 'FROM hub');
+    put('apps/hub/src/main.ts', 'hub();');
+    put('hub/web/src/app.tsx', 'app();');
+    put('apps/docket/package.json', pkg('@agentlab/docket-service', ['@agentlab/docket']));
+    put('apps/docket/Dockerfile', 'FROM docket');
+    put('apps/docket/src/main.ts', 'docket();');
+  }
+
+  const keys = (): Record<string, string> =>
+    Object.fromEntries((['gate', 'hub', 'docket'] as const).map((n) => [n, images.sourceKey(n, [], repo)]));
+
+  test('a change to one app rebuilds its image alone', () => {
+    workspace();
+    const before = keys();
+    put('apps/hub/src/main.ts', 'hub(2);');
+    expect(keys()).toEqual({ ...before, hub: keys()['hub'] ?? '' });
+    expect(keys()['hub']).not.toBe(before['hub']);
+    put('hub/web/src/app.tsx', 'app(2);');
+    const web = keys();
+    expect(web['hub']).not.toBe(before['hub']);
+    expect(web['gate']).toBe(before['gate']);
+  });
+
+  test('a package rebuilds every image that depends on it, and only those', () => {
+    workspace();
+    const before = keys();
+    put('packages/docket/src/index.ts', 'export const docket = 2;');
+    const after = keys();
+    expect(after['docket']).not.toBe(before['docket']);
+    expect([after['gate'], after['hub']]).toEqual([before['gate'], before['hub']]);
+    put('packages/log/src/index.ts', 'export const log = 2;');
+    for (const n of ['gate', 'hub', 'docket']) expect(keys()[n]).not.toBe(after[n]);
+  });
+
+  test("the lockfile or any member's package.json rebuilds them all; what .dockerignore leaves out does not", () => {
+    workspace();
+    const before = keys();
+    put('apps/gate/node_modules/x/index.js', 'x');
+    put('hub/web/dist/index.html', '<html>');
+    expect(keys()).toEqual(before);
+    put('bun.lock', 'lock 2');
+    const locked = keys();
+    for (const n of ['gate', 'hub', 'docket']) expect(locked[n]).not.toBe(before[n]);
+    put('packages/docket/package.json', pkg('@agentlab/docket', ['@agentlab/log', 'zod']));
+    for (const n of ['gate', 'hub', 'docket']) expect(keys()[n]).not.toBe(locked[n]);
+  });
+
+  test('a file added or removed is a change too', () => {
+    workspace();
+    const before = keys();
+    put('apps/gate/src/extra.ts', '');
+    expect(keys()['gate']).not.toBe(before['gate']);
+    rmSync(join(repo, 'apps/gate/src/extra.ts'));
+    expect(keys()['gate']).toBe(before['gate']);
+  });
+
+  test("an image's members: those it runs and what they depend on", () => {
+    workspace();
+    expect(images.memberDirs(repo, ['apps/docket'])).toEqual(['apps/docket', 'packages/docket', 'packages/log']);
   });
 });
 

@@ -139,6 +139,7 @@ export async function wait(
   now: () => number = clock.now,
 ): Promise<void> {
   const deadline = now() + timeoutS;
+  let pause = 1; // most deployments finish in seconds: look again soon, then every 5 s
   while (now() < deadline) {
     const d = await api.call('GET', `/deployments/${deployment}`);
     const status = isObject(d) ? str(d['status']) : '';
@@ -148,7 +149,8 @@ export async function wait(
         `Coolify could not deploy ${stack} (${status}): ${logTail(isObject(d) ? d['logs'] : undefined)}`,
       );
     }
-    await sleep(5);
+    await sleep(pause);
+    pause = Math.min(pause * 2, 5);
   }
   throw new Failed(`Coolify was still deploying ${stack} after ${Math.floor(timeoutS / 60)} min`);
 }

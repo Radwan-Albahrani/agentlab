@@ -1,11 +1,19 @@
 # The gate (Traefik's forwardAuth). Built by agentctl with the repo root as context: docker build -f apps/gate/Dockerfile .
 ARG BUN_VERSION=1.4.5
+FROM oven/bun:${BUN_VERSION}-slim AS manifests
+WORKDIR /app
+COPY packages/ packages/
+COPY apps/ apps/
+# only the members' package.json: the install below stays cached until one of them or the lockfile changes
+RUN find packages apps -type f ! -name package.json -delete && find packages apps -type d -empty -delete
+
 FROM oven/bun:${BUN_VERSION}-slim AS deps
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
+COPY --from=manifests /app/ ./
+RUN bun install --frozen-lockfile --production --silent --filter @agentlab/gate
 COPY packages/ packages/
 COPY apps/ apps/
-RUN bun install --frozen-lockfile --production --silent --filter @agentlab/gate
 
 FROM oven/bun:${BUN_VERSION}-slim
 # its secrets on the host are this uid's and group's (agentctl's GATE_UID)

@@ -11,7 +11,9 @@ const TRUE: look.Style = { color: true, truecolor: true, light: false };
 
 function terminal(columns: number, style: look.Style): Sink & { text: () => string } {
   const out: string[] = [];
-  return { tty: true, write: (t) => out.push(t), columns: () => columns, style, text: () => out.join('') };
+  let ms = 0;
+  const now = (): number => (ms += 1_500); // each step line shows a time
+  return { tty: true, write: (t) => out.push(t), columns: () => columns, style, text: () => out.join(''), now };
 }
 
 const shown = (text: string): string => text.replaceAll('\u001B', '⎋');
@@ -141,15 +143,15 @@ describe('frames', () => {
   test('not a terminal: the plain lines as before, no title, no panels', async () => {
     OUT.json = false;
     const out: string[] = [];
-    const steps = new Steps(true, { tty: false, write: (x) => out.push(x), style: TRUE });
+    const steps = new Steps(true, { tty: false, write: (x) => out.push(x), style: TRUE, now: () => 0 });
     await success(steps);
     expect(out.join('')).toBe(
       [
-        '✓ build images         6/6 built',
-        '✓ apply                5 stacks deployed',
-        '✓ companion templates  1 merged',
-        '✓ agents               4/4 healthy',
-        '✓ dependencies         38 upgraded',
+        '✓ build images         6/6 built · 0s',
+        '✓ apply                5 stacks deployed · 0s',
+        '✓ companion templates  1 merged · 0s',
+        '✓ agents               4/4 healthy · 0s',
+        '✓ dependencies         38 upgraded · 0s',
         '  rolled out in 41s · rollback armed',
         '',
       ].join('\n'),

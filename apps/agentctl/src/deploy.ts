@@ -333,6 +333,7 @@ export async function settle(
   let broken: [string, string][] = [];
   let rows: ContainerRow[] = [];
   let lags = new Map<string, string>();
+  let pause = 1; // a stack is often up within seconds: look again soon, then every 5 s
   for (;;) {
     rows = stackContainers(cfg, stack);
     lags = new Map(rows.filter((r) => !LEFTOVER.test(r.name)).map((r) => [r.name, imageLag(r.name)]));
@@ -382,7 +383,8 @@ export async function settle(
       .map((r): [string, string] => [r.name, dockerError(r.name)])
       .filter(([, err]) => err);
     if (broken.length || now() >= deadline) break;
-    await sleep(5);
+    await sleep(pause);
+    pause = Math.min(pause * 2, 5);
   }
   const errors = new Map(broken);
   const states =

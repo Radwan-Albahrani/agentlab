@@ -115,6 +115,33 @@ export function run(cmd: string[], opts: RunOptions = {}): [number, string] {
   return [code, out];
 }
 
+// run, without blocking the process: for long commands that run side by side (image builds). Output is captured.
+export async function runAsync(
+  cmd: string[],
+  opts: Pick<RunOptions, 'check' | 'timeout'> = {},
+): Promise<[number, string]> {
+  const check = opts.check ?? true;
+  const timeout = (opts.timeout ?? 600) * 1000;
+  const start = performance.now();
+  let p: ReturnType<typeof Bun.spawn>;
+  try {
+    p = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout });
+  } catch {
+    if (check) throw new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
+    return [127, `${cmd[0]}: not installed`];
+  }
+  const [stdout, stderr] = await Promise.all([
+    new Response(p.stdout as ReadableStream).text(),
+    new Response(p.stderr as ReadableStream).text(),
+  ]);
+  await p.exited;
+  if (p.signalCode && performance.now() - start >= timeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
+  const out = `${stdout}${stderr}`.trim();
+  const code = p.exitCode ?? 1; // killed by a signal: no exit code of its own
+  if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);
+  return [code, out];
+}
+
 // Seconds-based time, injectable in tests through spyOn.
 export const clock = {
   now: (): number => Date.now() / 1000,
