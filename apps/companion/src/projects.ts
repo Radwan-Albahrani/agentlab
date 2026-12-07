@@ -6,12 +6,11 @@
 // default, checkout (a review of a repository with no project), earlier (a task from before routes were recorded).
 import type { RouteBy } from '@agentlab/companion-store';
 import { ROUTE_BY } from '@agentlab/companion-store';
-import { Project, Thread, readT3 } from '@agentlab/t3db';
-import { desc, isNull } from 'drizzle-orm';
+import { projectRows } from '@agentlab/t3db/snapshot';
 import { basename, relative } from 'node:path';
 import { NAME, defaultProject } from './config.ts';
 import type { Route } from './shapes.ts';
-import { dbPath } from './t3.ts';
+import * as t3 from './t3.ts';
 
 export type Kind = 'work' | 'home' | 'none';
 export type Purpose = 'task' | 'ask' | 'review' | 'errand' | 'draft';
@@ -100,37 +99,28 @@ export function wordsOf(text: string): Set<string> {
 
 // Per work project: identifying names/paths/repos and distinctive words from its chat titles.
 function readProfiles(): Map<string, Profile> {
-  const { projs, titles, repos } = readT3(dbPath(), (db) => {
-    const projs = new Map<string, [string, string]>();
-    for (const p of db.select().from(Project).where(isNull(Project.deletedAt)).all()) {
-      if (kindOf(p.title, p.workspaceRoot) === 'work') projs.set(p.projectId, [p.title ?? '', p.workspaceRoot ?? '']);
-    }
-    const titles = new Map<string, string[]>();
-    const repos = new Map<string, Set<string>>();
-    const rows = db
-      .select({ pid: Thread.projectId, title: Thread.title, payload: Thread.payload })
-      .from(Thread)
-      .where(isNull(Thread.deletedAt))
-      .orderBy(desc(Thread.createdAt))
-      .limit(1500)
-      .all();
-    for (const r of rows) {
-      if (r.pid === null || !projs.has(r.pid)) continue;
-      const list = titles.get(r.pid) ?? [];
-      list.push(r.title ?? '');
-      titles.set(r.pid, list);
-      const prs = r.payload['pullRequests'];
-      for (const pr of Array.isArray(prs) ? prs : []) {
-        const repo = typeof pr === 'object' && pr !== null ? (pr as Record<string, unknown>)['repository'] : undefined;
-        if (typeof repo === 'string' && repo) {
-          const set = repos.get(r.pid) ?? new Set<string>();
-          set.add(repo.toLowerCase());
-          repos.set(r.pid, set);
-        }
+  const rows = t3.read('its projects', (db) => projectRows(db, 1500));
+  const projs = new Map<string, [string, string]>();
+  for (const p of rows.projects) {
+    if (kindOf(p.title, p.root) === 'work') projs.set(p.id, [p.title ?? '', p.root ?? '']);
+  }
+  const titles = new Map<string, string[]>();
+  const repos = new Map<string, Set<string>>();
+  for (const r of rows.chats) {
+    if (r.project === null || !projs.has(r.project)) continue;
+    const list = titles.get(r.project) ?? [];
+    list.push(r.title ?? '');
+    titles.set(r.project, list);
+    const prs = r.payload['pullRequests'];
+    for (const pr of Array.isArray(prs) ? prs : []) {
+      const repo = typeof pr === 'object' && pr !== null ? (pr as Record<string, unknown>)['repository'] : undefined;
+      if (typeof repo === 'string' && repo) {
+        const set = repos.get(r.project) ?? new Set<string>();
+        set.add(repo.toLowerCase());
+        repos.set(r.project, set);
       }
     }
-    return { projs, titles, repos };
-  });
+  }
   return profilesFrom(projs, titles, repos);
 }
 

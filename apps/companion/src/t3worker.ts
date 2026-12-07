@@ -1,6 +1,6 @@
 // The T3 reader thread: the sensing pass's reads of T3's large database run here, so a slow disk never stalls the
 // companion's event loop (Slack's socket, the chat apps' events, the queue's workers).
-import { readBatch } from './t3reads.ts';
+import { readBatch } from '@agentlab/t3db/snapshot';
 
 declare const self: Worker;
 

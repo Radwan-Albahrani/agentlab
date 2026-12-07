@@ -15,8 +15,9 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
 import type { Queue } from 'bullmq';
 import { add, obliterateAll } from '@agentlab/queue';
-import { Project, readT3, Run, Thread, epoch } from '@agentlab/t3db';
-import { eq, isNull, max } from 'drizzle-orm';
+import { readNow } from '@agentlab/t3';
+import { epoch } from '@agentlab/t3db';
+import { projectsEnded } from '@agentlab/t3db/chats';
 import { z } from 'zod';
 import {
   cacheDir,
@@ -32,6 +33,7 @@ import {
 import type { Ctx } from './ctx.ts';
 import { readJsonLoose, writeText } from './files.ts';
 import { codeIndex, codeIndexNightly } from './queue.ts';
+import { t3Userdata } from './t3.ts';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
 export const NIGHTLY = '30 3 * * *';
@@ -156,16 +158,7 @@ export interface Project {
 // The agent's T3 projects, by their folder, with when a chat turn last ended in each.
 export function projects(ctx: Ctx): Project[] {
   if (!existsSync(ctx.paths.t3Db)) return [];
-  const rows = readT3(ctx.paths.t3Db, (db) =>
-    db
-      .select({ root: Project.workspaceRoot, ended: max(Run.completedAt) })
-      .from(Project)
-      .leftJoin(Thread, eq(Thread.projectId, Project.projectId))
-      .leftJoin(Run, eq(Run.threadId, Thread.threadId))
-      .where(isNull(Project.deletedAt))
-      .groupBy(Project.projectId)
-      .all(),
-  );
+  const rows = readNow({ userdata: t3Userdata(ctx), db: ctx.paths.t3Db }, 'its projects', projectsEnded);
   return rows.flatMap((r) =>
     r.root && isAbsolute(r.root) ? [{ repo: resolve(r.root), turnEnded: r.ended ? epoch(r.ended) : 0 }] : [],
   );

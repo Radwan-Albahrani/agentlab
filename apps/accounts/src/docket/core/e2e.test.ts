@@ -19,6 +19,13 @@ describe('a whole run against T3', () => {
     expectClean(w, sim);
   });
 
+  // the world's clock stands still while a call is out, so however long T3 takes to answer, nothing times out early
+  test('with T3 slow to answer: the same run, every message once', async () => {
+    const { w, sim, stages } = await whole(undefined, 40);
+    expect(stages).toEqual(WAITS);
+    expectClean(w, sim);
+  });
+
   for (const [at, step] of STEPS.entries()) {
     test(`T3 down before "${step.name}"`, async () => {
       const { w, sim } = await whole({ at, how: 'between' });

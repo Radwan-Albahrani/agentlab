@@ -11,6 +11,7 @@
     "@agentlab/queue": "workspace:*",
     "@agentlab/review": "workspace:*",
     "@agentlab/requests": "workspace:*",
+    "@agentlab/t3": "workspace:*",
     "@agentlab/t3db": "workspace:*",
     "@fastify/websocket": "11.3.7",
     "@modelcontextprotocol/sdk": "1.32.2",

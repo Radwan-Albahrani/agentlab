@@ -1,11 +1,8 @@
-// What the sensing pass reads from T3's database, free of the companion's config so the T3 reader thread
-// (t3worker.ts) can run it too: a chat's snapshot, its latest error, the chats with an open run.
+// What a companion reads of its chats in T3's database, free of any config so its T3 reader thread can run it too: a
+// chat's snapshot, its latest error, the chats with an open run, what a side answer tells of a chat, the projects.
+import { and, asc, desc, eq, gt, inArray, isNull, like, not, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import {
-  Message,
-  Request,
-  Run,
-  Thread,
-  TurnItem,
   answeredByMessage,
   epoch,
   field,
@@ -16,10 +13,11 @@ import {
   textOf,
   typedInT3,
   type T3,
-} from '@agentlab/t3db';
-import { and, asc, desc, eq, gt, inArray, like, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
-import type { Json } from './shapes.ts';
+} from './index.ts';
+import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
+import { settled } from './stopped.ts';
+
+type Json = Record<string, unknown>;
 
 // A chat's state at a glance: its runs, new answers, open questions, workers and pull requests.
 export interface Snapshot {
@@ -90,7 +88,7 @@ function lastAsk(db: T3, tid: string): string | null {
 }
 
 // The worker chats of each lead in `leads`: one scan of the chats, however many leads.
-export function childrenOf(db: T3, leads: string[]): Map<string, Child[]> {
+export function workersOf(db: T3, leads: string[]): Map<string, Child[]> {
   const out = new Map<string, Child[]>(leads.map((t) => [t, []]));
   if (!leads.length) return out;
   const child = alias(Thread, 'child');
@@ -105,7 +103,7 @@ export function childrenOf(db: T3, leads: string[]): Map<string, Child[]> {
   return out;
 }
 
-// One chat's snapshot (its new answers after `sinceIso`); `children` when childrenOf already read them.
+// One chat's snapshot (its new answers after `sinceIso`); `children` when workersOf already read them.
 export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, children?: Child[]): Snapshot {
   const openRun = db
     .select({ id: Run.runId })
@@ -148,7 +146,7 @@ export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, c
       if (found) items.set(p.id, found);
     }
   }
-  const found = children ?? childrenOf(db, [tid]).get(tid) ?? [];
+  const found = children ?? workersOf(db, [tid]).get(tid) ?? [];
   // what the lead was told, read only when a Claude subagent's report could be among it
   const reported = found.some(([id]) => NATIVE_AGENT.test(id))
     ? db
@@ -240,7 +238,7 @@ export function batchKey(tid: string, since: string): string {
 
 export function readBatch(path: string, chats: [string, string][], now: number): Batch {
   return readT3(path, (db) => {
-    const kids = childrenOf(db, [...new Set(chats.map(([t]) => t))]);
+    const kids = workersOf(db, [...new Set(chats.map(([t]) => t))]);
     const snapshots: Record<string, Snapshot> = {};
     const errors: Record<string, string> = {};
     for (const [tid, since] of chats) {
@@ -250,4 +248,165 @@ export function readBatch(path: string, chats: [string, string][], now: number):
     }
     return { snapshots, errors, open: openChatsIn(db) };
   });
+}
+
+// The chat's run that ended last, and why its chat counts as settled ('' while it does not); ['', ''] with none.
+export function lastEnded(db: T3, tid: string): [run: string, settledBy: string] {
+  const last = db
+    .select({ run: Run.runId })
+    .from(Run)
+    .where(and(eq(Run.threadId, tid), not(isOpen())))
+    .orderBy(desc(Run.completedAt))
+    .limit(1)
+    .get();
+  return last ? [last.run, settled(db, [last.run])[last.run] ?? ''] : ['', ''];
+}
+
+const STEP_TEXT: Readonly<Record<string, string>> = {
+  reasoning: 'text',
+  assistant_message: 'text',
+  command_execution: 'input',
+  dynamic_tool: 'title',
+};
+
+// Each chat's latest steps, oldest first: what it thought, said and ran, one short line each.
+export function stepsOf(db: T3, tids: string[], limit: number): Map<string, string[]> {
+  const out = new Map<string, string[]>(tids.map((t) => [t, []]));
+  if (!tids.length) return out;
+  const ranked = db
+    .select({
+      thread: TurnItem.threadId,
+      type: TurnItem.type,
+      status: TurnItem.status,
+      payload: TurnItem.payload,
+      rn: sql<number>`row_number() over (partition by ${TurnItem.threadId} order by ${TurnItem.ordinal} desc)`.as('rn'),
+    })
+    .from(TurnItem)
+    .where(and(inArray(TurnItem.threadId, tids), inArray(TurnItem.type, Object.keys(STEP_TEXT))))
+    .as('ranked');
+  const rows = db
+    .select()
+    .from(ranked)
+    .where(sql`${ranked.rn} <= ${limit}`)
+    .orderBy(asc(ranked.thread), desc(ranked.rn))
+    .all();
+  for (const r of rows) {
+    const type = r.type ?? '';
+    const key = STEP_TEXT[type] ?? 'text';
+    const value = r.payload[key];
+    const text = (
+      typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value)
+    )
+      .replaceAll('\n', ' ')
+      .trim();
+    if (text) {
+      out
+        .get(r.thread)
+        ?.push(`${type.replaceAll('_', ' ')}${r.status === 'failed' ? ' (failed)' : ''}: ${text.slice(0, 200)}`);
+    }
+  }
+  return out;
+}
+
+// The chat's latest finished messages by `role`, oldest first: [created_at, text with its whitespace collapsed].
+export function said(db: T3, tid: string, role: string, limit: number): [string | null, string][] {
+  const rows = db
+    .select({ at: Message.createdAt, text: textOf(Message.payload) })
+    .from(Message)
+    .where(and(eq(Message.threadId, tid), eq(Message.role, role), eq(Message.streaming, 0)))
+    .orderBy(desc(Message.createdAt))
+    .limit(limit)
+    .all();
+  return rows.toReversed().map((r) => [r.at, (r.text ?? '').split(/\s+/).filter(Boolean).join(' ')]);
+}
+
+// The chat's first message from its owner (what it was asked), or ''.
+export function firstAsk(db: T3, tid: string): string {
+  return (
+    db
+      .select({ text: textOf(Message.payload) })
+      .from(Message)
+      .where(and(eq(Message.threadId, tid), eq(Message.role, 'user')))
+      .orderBy(asc(Message.createdAt))
+      .limit(1)
+      .get()?.text ?? ''
+  );
+}
+
+// A run of the chat was asked for after `iso`.
+export function runAfter(db: T3, tid: string, iso: string): boolean {
+  return Boolean(
+    db
+      .select({ id: Run.runId })
+      .from(Run)
+      .where(and(eq(Run.threadId, tid), gt(Run.requestedAt, iso)))
+      .limit(1)
+      .get(),
+  );
+}
+
+// When the chat's oldest open run was asked for, or null with none.
+export function openRunSince(db: T3, tid: string): string | null {
+  return (
+    db
+      .select({ at: Run.requestedAt })
+      .from(Run)
+      .where(and(eq(Run.threadId, tid), isOpen()))
+      .orderBy(asc(Run.requestedAt))
+      .limit(1)
+      .get()?.at ?? null
+  );
+}
+
+export function lastAnswer(db: T3, tid: string): string {
+  return (
+    db
+      .select({ text: textOf(Message.payload) })
+      .from(Message)
+      .where(and(eq(Message.threadId, tid), eq(Message.role, 'assistant'), eq(Message.streaming, 0)))
+      .orderBy(desc(Message.createdAt))
+      .limit(1)
+      .get()?.text ?? ''
+  );
+}
+
+// An open question box; a question answered by message just takes the next message.
+export function waitingQuestion(db: T3, tid: string): boolean {
+  return Boolean(
+    db
+      .select({ id: Request.runtimeRequestId })
+      .from(Request)
+      .where(
+        and(
+          eq(Request.threadId, tid),
+          eq(Request.kind, 'user_input'),
+          eq(Request.status, 'pending'),
+          not(answeredByMessage()),
+        ),
+      )
+      .limit(1)
+      .get(),
+  );
+}
+
+// T3's projects and its newest chats (up to `limit`), for routing a new chat.
+export interface ProjectRows {
+  projects: { id: string; title: string | null; root: string | null }[];
+  chats: { project: string | null; title: string | null; payload: Json }[];
+}
+
+export function projectRows(db: T3, limit: number): ProjectRows {
+  const projects = db
+    .select({ id: Project.projectId, title: Project.title, root: Project.workspaceRoot })
+    .from(Project)
+    .where(isNull(Project.deletedAt))
+    .all();
+  const chats = db
+    .select({ project: Thread.projectId, title: Thread.title, payload: Thread.payload })
+    .from(Thread)
+    .where(isNull(Thread.deletedAt))
+    .orderBy(desc(Thread.createdAt))
+    .limit(limit)
+    .all();
+  return { projects, chats };
 }

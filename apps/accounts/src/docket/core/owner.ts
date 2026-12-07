@@ -224,7 +224,7 @@ export function steer(runId: string, text: string): Effect.Effect<boolean, never
     if (!run?.facts.thread || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
     const said = `The owner commented on ${run.dispatch.issue.identifier}: ${text.slice(0, 2000)}`;
     const t3 = yield* T3;
-    return yield* t3.send(run.facts.thread, said).pipe(
+    return yield* t3.message(run.facts.thread, said).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );

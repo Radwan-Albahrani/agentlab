@@ -35,7 +35,7 @@ import {
 } from '@agentlab/docket';
 import type { Plan, Ask as Rung } from '@agentlab/review/triage';
 import type { Ctx } from '../ctx.ts';
-import { REVIEW_MODELS } from '../t3.ts';
+import { REVIEW_MODELS } from '@agentlab/t3';
 import type { RunsDb } from '../db/index.ts';
 import type { Services } from './core/services.ts';
 import type { ToDocket } from './link.ts';

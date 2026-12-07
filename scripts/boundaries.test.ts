@@ -55,3 +55,18 @@ test('layering, listing, reaching outside, cycles, one-place code and secrets in
   expect(problems).toContain('apps/gate/src/main.ts: a job schema names a secret field');
   expect(problems).toContain('apps/gate/src/main.ts: \\bnew (Queue|Worker|FlowProducer|QueueEvents)\\(');
 });
+
+test("T3's CLI, RPC, runtime file and database are reached through @agentlab/t3 and @agentlab/t3db alone", () => {
+  const r = tree({
+    'packages/t3db/package.json': manifest('@agentlab/t3db'),
+    'packages/t3db/src/index.ts': 'export {};\n',
+    'apps/companion/package.json': manifest('@agentlab/companion', ['@agentlab/t3db']),
+    'apps/companion/src/a.ts':
+      "import { readT3, Run } from '@agentlab/t3db';\nexec(['t3', 'thread', 'start']);\nread('server-runtime.json');\n",
+    'apps/companion/src/b.ts': "send('orchestration.dispatchCommand');\nexec(['t3', 'auth', 'session', 'issue']);\n",
+  });
+  const problems = check(r);
+  expect(problems.filter((p) => p.startsWith('apps/companion/src/a.ts'))).toHaveLength(3);
+  expect(problems.filter((p) => p.startsWith('apps/companion/src/b.ts'))).toHaveLength(1);
+  expect(problems.join('\n')).toContain('belongs only in packages/t3/**');
+});

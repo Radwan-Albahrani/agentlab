@@ -235,7 +235,7 @@ function message(row: Row): Effect.Effect<Outcome, T3Unreachable | T3Refused, T3
     if (!owed.to || !owed.text) return { dropped: true } as const;
     const t3 = yield* T3;
     if ((yield* t3.landed([row.key])).has(row.key)) return DONE;
-    yield* t3.dispatch(owed.to, row.key, owed.text);
+    yield* t3.message(owed.to, owed.text, row.key);
     return DONE;
   });
 }
@@ -257,7 +257,7 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
     const title = `${run.dispatch.issue.identifier} ${run.dispatch.issue.title}`;
     const project = `${d.ctx.env.workspace}/${run.facts.project}`;
     const branch = branchOf(run.dispatch);
-    const thread = yield* t3.startKeyed(row.key, row.at, project, title, prompt, false, { branch });
+    const thread = yield* t3.start({ project, title, prompt, tree: { branch }, key: { key: row.key, since: row.at } });
     yield* set({ chat: { thread, purpose: 'work' } });
     yield* patch(runId, (f) => {
       f.thread = thread;
@@ -340,7 +340,7 @@ function startReview(
       if (turn.state !== 'owner_stopped' && !turn.gone) {
         const key = `${row.key}-again`;
         const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, run.dispatch, run.facts)}`;
-        if (!(yield* t3.landed([key])).has(key)) yield* t3.dispatch(again, key, text);
+        if (!(yield* t3.landed([key])).has(key)) yield* t3.message(again, text, key);
         yield* patch(runId, (f) => {
           f.reviewBy = 'agent';
           const before = restoreTurn(f.turns[again]);
@@ -357,19 +357,18 @@ function startReview(
         : null;
     if (plan) yield* note(runId, { detail: modelsLine(plan), ...(pr ? { pr } : {}) });
     const title = `Review ${run.dispatch.issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
-    const thread = yield* t3.startKeyed(
-      row.key,
-      row.at,
-      `${d.ctx.env.workspace}/${run.facts.project}`,
+    const thread = yield* t3.start({
+      project: `${d.ctx.env.workspace}/${run.facts.project}`,
       title,
-      reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }),
-      plan?.reviewer ?? false,
+      prompt: reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }),
+      ...(plan?.reviewer ? { model: { kind: 'pick', pick: plan.reviewer } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
-      {
+      tree: {
         branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.at)}`,
         base: run.facts.branch || branchOf(run.dispatch),
       },
-    );
+      key: { key: row.key, since: row.at },
+    });
     yield* set({ chat: { thread, purpose: 'review' } });
     yield* patch(runId, (f) => {
       Object.assign(f, { reviewThread: thread, reviewBy: 'agent', reviewPlan: plan });
@@ -438,7 +437,7 @@ function haltChats(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreach
     const refused: string[] = [];
     for (const c of going) {
       yield* t3
-        .stop(c.thread)
+        .interrupt(c.thread)
         .pipe(Effect.catch((e: T3Unreachable | T3Refused) => Effect.sync(() => refused.push(`${c.name}: ${e.why}`))));
     }
     if (refused.length) {

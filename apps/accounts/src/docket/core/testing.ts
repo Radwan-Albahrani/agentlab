@@ -9,18 +9,18 @@ import { TestClock } from 'effect/testing';
 import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_S, stageOf, type Stage, type WorkspaceRepo } from '@agentlab/docket';
-import { endedHow } from '@agentlab/t3db/turns';
+import { endedHow, type ChatRuns, type Start, type T3Client, type Tree, type Turn } from '@agentlab/t3';
+import { stubClient } from '@agentlab/t3/testing';
 import type { Pick } from '@agentlab/review/triage';
 import { effects, openRuns, runs } from '../../db/index.ts';
 import { testCtx, type TestCtx } from '../../testing.ts';
-import type { Tree } from '../../t3.ts';
-import type { ChatRuns, Chats, Turn } from '../chats.ts';
+import type { Chats } from '../chats.ts';
 import type { Lane, ReportInput } from '../owed.ts';
 import { folder, type Dispatch, type Facts, type PipelineDeps } from '../pipeline.ts';
 import { drain } from './effects.ts';
 import { DocketRefused, LinkDown, T3Refused, T3Unreachable } from './errors.ts';
 import { tick } from './reconcile.ts';
-import { Deps, GitHub, Jobs, Link, run, T3, type DocketLink, type Services, type T3Chats } from './services.ts';
+import { Deps, GitHub, Jobs, Link, run, T3, type DocketLink, type Services } from './services.ts';
 import { loadWith } from './store.ts';
 
 export const START_MS = Date.UTC(2026, 11, 7, 9); // the TestClock's start: a real date, so every epoch is past 0
@@ -156,29 +156,45 @@ export class FakeT3 {
     return why === undefined ? undefined : T3Refused.of(`${label}: ${why}`);
   }
 
-  readonly service: T3Chats = {
-    startKeyed: (
-      key: string,
-      _since: number,
-      project: string,
-      title: string,
-      message: string,
-      model: boolean | Pick,
-      tree: Tree,
-    ) =>
+  private dispatch(thread: string, key: string, text: string): Effect.Effect<void, T3Unreachable | T3Refused> {
+    return Effect.suspend(() => {
+      const failure = this.down('send a message') ?? this.refused('send a message');
+      if (failure && !this.landsAnyway) return Effect.fail(failure);
+      if (!this.messages.some((m) => m.key === key)) {
+        this.messages.push({ thread, key, text, at: this.now() });
+        this.run(this.chat(thread));
+      }
+      return failure ? Effect.fail(failure) : Effect.void;
+    });
+  }
+
+  private send(thread: string, text: string): Effect.Effect<void, T3Unreachable | T3Refused> {
+    return Effect.suspend(() => {
+      const failure = this.down('send a message') ?? this.refused('send a message');
+      if (failure) return Effect.fail(failure);
+      this.messages.push({ thread, key: '', text, at: this.now() });
+      this.run(this.chat(thread));
+      return Effect.void;
+    });
+  }
+
+  readonly service: T3Client = stubClient({
+    start: (s: Start) =>
       Effect.suspend(() => {
         const failure = this.down('start a chat') ?? this.refused('start a chat');
         if (failure) return Effect.fail(failure);
+        const key = s.key?.key ?? '';
         const made = this.chats.find((c) => c.key === key);
         if (made) return Effect.succeed(made.thread);
+        const message = s.prompt;
         const chat: FakeChat = {
           thread: `t${this.chats.length + 1}`,
           key,
-          project,
-          title,
+          project: s.project,
+          title: s.title,
           message,
-          model,
-          tree,
+          model: s.model?.kind === 'pick' ? s.model.pick : false,
+          tree: s.tree ?? { branch: '' },
           runs: [],
           gone: '',
         };
@@ -187,24 +203,8 @@ export class FakeT3 {
         this.run(chat);
         return Effect.succeed(chat.thread);
       }),
-    dispatch: (thread: string, key: string, text: string) =>
-      Effect.suspend(() => {
-        const failure = this.down('send a message') ?? this.refused('send a message');
-        if (failure && !this.landsAnyway) return Effect.fail(failure);
-        if (!this.messages.some((m) => m.key === key)) {
-          this.messages.push({ thread, key, text, at: this.now() });
-          this.run(this.chat(thread));
-        }
-        return failure ? Effect.fail(failure) : Effect.void;
-      }),
-    send: (thread: string, text: string) =>
-      Effect.suspend(() => {
-        const failure = this.down('send a message') ?? this.refused('send a message');
-        if (failure) return Effect.fail(failure);
-        this.messages.push({ thread, key: '', text, at: this.now() });
-        this.run(this.chat(thread));
-        return Effect.void;
-      }),
+    message: (thread: string, text: string, key?: string) =>
+      Effect.as(key ? this.dispatch(thread, key, text) : this.send(thread, text), { delivery: '' }),
     landed: (keys: readonly string[]) =>
       Effect.suspend(() => {
         const failure = this.down('read its messages');
@@ -221,7 +221,7 @@ export class FakeT3 {
         const failure = this.down('read its runs');
         return failure ? Effect.fail(failure) : Effect.succeed(this.runsOf(thread));
       }),
-    stop: (thread: string) =>
+    interrupt: (thread: string) =>
       Effect.suspend((): Effect.Effect<void, T3Unreachable | T3Refused> => {
         const failure = this.down('stop a chat');
         if (failure) return Effect.fail(failure);
@@ -231,7 +231,7 @@ export class FakeT3 {
         return Effect.void;
       }),
     restarted: Effect.sync(() => this.started),
-  };
+  });
 
   private newest(chat: FakeChat): T3Run | undefined {
     const at = (r: T3Run) => r.ended || r.requested;
@@ -431,6 +431,21 @@ export class World {
   asks: string[] = []; // the review ladder's rungs asked, in order
   paused: number | undefined; // a usage limit holds the agent until then (epoch s)
   ioMs = 0; // real time a unit gets for each second of the clock: real IO (the e2e's socket) needs some
+  io = 0; // calls out on real time (the e2e's live T3) not answered yet
+
+  // `call` counted as out on real time until it ends, however it ends (a timeout interrupts it).
+  real<A, E, R>(call: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.suspend(() => {
+      this.io += 1;
+      return call.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            this.io -= 1;
+          }),
+        ),
+      );
+    });
+  }
   private readonly closeDb: () => void;
   private readonly scope: Scope.Closeable;
 
@@ -488,7 +503,7 @@ export class World {
   }
 
   // The T3 the core's units reach: the fake by default, the live service over a simulated T3 in the e2e.
-  useT3(service: T3Chats): void {
+  useT3(service: T3Client): void {
     this.deps.layer = Layer.mergeAll(
       Layer.succeed(Deps, this.deps),
       Layer.succeed(T3, service),
@@ -526,6 +541,7 @@ export class World {
     });
     for (let spins = 0; spins < 600; spins += 1) {
       await Bun.sleep(this.ioMs);
+      while (this.io > 0) await Bun.sleep(1); // the clock stands still while real IO is out, so no timeout fires early
       if (finished()) break;
       await this.pass('1 second');
     }

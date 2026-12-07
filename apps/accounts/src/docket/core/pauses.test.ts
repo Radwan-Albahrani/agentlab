@@ -1,7 +1,7 @@
 // A run while something passing holds it: a T3 restart whose new start is not written yet, or the agent's usage limit
 // holding its chat or its companion's review.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { RESTART_CUT_S } from '@agentlab/t3db/turns';
+import { RESTART_CUT_S } from '@agentlab/t3';
 import { approved, companion, toReview } from './flows.ts';
 import { loudLog, quietLog, World } from './testing.ts';
 

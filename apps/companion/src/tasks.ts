@@ -6,7 +6,7 @@ import { policy } from '@agentlab/companion-store';
 import { handle, defineJob } from '@agentlab/queue';
 import { epoch, stamp } from '@agentlab/t3db';
 import * as limits from '@agentlab/t3db/limits';
-import { RESTART_CUT_S } from '@agentlab/t3db/turns';
+import { stopCause } from '@agentlab/t3/ended';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
@@ -1355,13 +1355,10 @@ async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boole
   return at - epoch(cut) < RESUME_GRACE;
 }
 
-// Whether an interrupt or cancel at `cut` may be a T3 restart's (epoch s): it falls within RESTART_CUT_S of the
-// server's start, or came after the start and under RESTART_CUT_S ago (a restart not yet written is unsure). Any other
-// is its owner's stop, as the Accounts service reads it (t3db endedBy).
+// Whether an interrupt or cancel at `cut` may be a T3 restart's (epoch s): @agentlab/t3's restart rule, the one the
+// Accounts service reads turns by, says restart or unsure (a restart not yet written); otherwise its owner's stop.
 function restartCut(cut: number, at: number): boolean {
-  const start = t3.serverStarted();
-  if (!start) return false;
-  return Math.abs(cut - start) <= RESTART_CUT_S || (cut > start && at - cut < RESTART_CUT_S);
+  return stopCause({ ended: cut }, t3.serverStarted(), at) !== 'owner';
 }
 
 const NO_ACTION = /^\s*`?NO_ACTION:?\s*([\s\S]*?)`?\s*$/; // an errand that needs nothing from the companion

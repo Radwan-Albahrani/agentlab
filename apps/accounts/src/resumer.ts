@@ -8,6 +8,7 @@
 // it is dropped, saying why); a refused "continue" is tried again each minute, then given up. The hub lists these jobs
 // as nudges, can send one at once, or cancel one: its job goes and its run is never nudged again (CANCELLED).
 import { DelayedError, type Job, type Queue } from 'bullmq';
+import { Effect } from 'effect';
 import { z } from 'zod';
 import type { Nudge } from '@agentlab/contracts/accounts';
 import type { JobView } from '@agentlab/contracts/jobs';
@@ -15,7 +16,7 @@ import { add, cancelJob, cancelledJobs, forgetCancelled, PREFIX, recordCancelled
 import type { Ctx } from './ctx.ts';
 import { isRecord, str } from './files.ts';
 import { MAX_TRIES, resume } from './queue.ts';
-import * as t3 from './t3.ts';
+import { t3, t3Of } from './t3.ts';
 
 export const AFTER_RESET_S = 60; // a minute's leeway: the pool's minutes are rounded
 export const UNKNOWN_S = 3600; // nothing says when it resets: an hour after the stop
@@ -58,13 +59,14 @@ const Limited = z.array(
 
 // The chats a usage limit stops now; undefined when T3 could not say.
 export async function limited(ctx: Ctx): Promise<Stopped[] | undefined> {
-  const parsed = Limited.safeParse(await t3.agentT3(ctx, 'limited'));
+  const parsed = Limited.safeParse(await t3(t3Of(ctx).limited).catch(() => undefined));
   return parsed.success ? parsed.data : undefined;
 }
 
 export async function settledNow(ctx: Ctx, runs: readonly string[]): Promise<Record<string, string> | undefined> {
   if (!runs.length) return {};
-  const parsed = z.record(z.string(), z.string()).safeParse(await t3.agentT3(ctx, 'settled', ...runs));
+  const said = await t3(t3Of(ctx).settledRuns(runs)).catch(() => undefined);
+  const parsed = z.record(z.string(), z.string()).safeParse(said);
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -128,14 +130,16 @@ export async function carryOverCancelled(queue: Queue): Promise<number> {
   return moved;
 }
 
-// `t3 thread send` of NUDGE: an idle chat starts at once (a queued run T3 keeps behind the paused turn doesn't block).
-export async function sayContinue(ctx: Ctx, thread: string): Promise<{ ok: boolean; detail: string }> {
-  const r = await ctx.sh.exec([t3.binary(ctx.paths.t3Home), 'thread', 'send', '--json', thread, '-'], {
-    input: NUDGE,
-    cwd: ctx.env.workspace,
-    timeoutMs: 90_000,
-  });
-  return { ok: r.code === 0, detail: (r.stderr || r.stdout).trim().slice(-300) };
+// A nudge of NUDGE: an idle chat starts at once (a queued run T3 keeps behind the paused turn doesn't block).
+export function sayContinue(ctx: Ctx, thread: string): Promise<{ ok: boolean; detail: string }> {
+  return t3(
+    t3Of(ctx)
+      .nudge(thread, NUDGE)
+      .pipe(
+        Effect.as({ ok: true, detail: '' }),
+        Effect.catch((e) => Effect.succeed({ ok: false, detail: e.why })),
+      ),
+  );
 }
 
 export function dueOf(s: Stopped): number {

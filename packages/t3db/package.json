@@ -4,8 +4,10 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./chats": "./src/chats.ts",
     "./fake": "./src/fake.ts",
     "./limits": "./src/limits.ts",
+    "./snapshot": "./src/snapshot.ts",
     "./stopped": "./src/stopped.ts",
     "./turns": "./src/turns.ts",
     "./watch": "./src/watch.ts"

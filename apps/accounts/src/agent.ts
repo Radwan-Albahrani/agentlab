@@ -8,7 +8,7 @@ import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentl
 import type { z } from 'zod';
 import { askRung } from '@agentlab/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
-import { claudeDefault } from './t3.ts';
+import { t3Of } from './t3.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { runs, type RunsDb } from './db/index.ts';
@@ -142,7 +142,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       return r.ok ? r.text : '';
     },
     rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
-    claude: () => claudeDefault(ctx),
+    claude: () => t3Of(ctx).selection.claude(),
     pollMs: 5000,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,

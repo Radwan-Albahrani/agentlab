@@ -24,7 +24,7 @@ import { DEFS } from './queue.ts';
 import * as resumer from './resumer.ts';
 import * as signin from './signin.ts';
 import { summary } from './summary.ts';
-import { appIds, watched } from './t3.ts';
+import { t3, t3Of } from './t3.ts';
 import { WATCH_DEFS } from './watch/jobs.ts';
 import { serveWatchOwner } from './watch/routes.ts';
 
@@ -108,8 +108,8 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
     throw refuse(404, 'no such sign-in');
   });
   serve(app, accounts.summary, () => summary(ctx, signIns, a.indexQueue));
-  serve(app, accounts.t3App, () => Promise.resolve(appIds(ctx)));
-  serve(app, accounts.t3Watch, (input) => Promise.resolve(watched(ctx, input)));
+  serve(app, accounts.t3App, () => t3(t3Of(ctx).appIds));
+  serve(app, accounts.t3Watch, (input) => t3(t3Of(ctx).watched(input)));
   serve(app, accounts.onboarding, () => onboarding.state(ctx, signIns));
   serve(app, accounts.finishOnboarding, async () => {
     const why = await onboarding.finish(ctx, signIns);
