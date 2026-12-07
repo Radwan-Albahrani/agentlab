@@ -23,8 +23,9 @@
 //   done        final
 // The host keeps its reserve ([storage] host_reserve) throughout. While a pass copies, the state file also holds how far
 // it got (copied, rate, eta, pass), every PROGRESS_S; while waiting, which agents are mid-turn (busy).
-import { appendFileSync, mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import { appendLine } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import { refused } from './agentfolder.ts';
 import { DEFAULT_PATH, type Cluster } from './config.ts';
@@ -202,10 +203,7 @@ export function event(cfg: Cluster, title: string, detail = '', ok = true): void
   const folder = `${cfg.data}/hub/watch`;
   try {
     mkdirSync(folder, { recursive: true });
-    appendFileSync(
-      `${folder}/events.jsonl`,
-      `${JSON.stringify({ at: clock.now(), kind: 'storage', title, detail, ok })}\n`,
-    );
+    appendLine(`${folder}/events.jsonl`, JSON.stringify({ at: clock.now(), kind: 'storage', title, detail, ok }));
   } catch {
     // the feed is a courtesy: a conversion never stops for it
   }
