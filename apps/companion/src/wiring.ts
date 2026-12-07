@@ -10,6 +10,7 @@ import * as polls from './polls.ts';
 import * as posts from './posts.ts';
 import * as routing from './routing.ts';
 import { state } from './state.ts';
+import * as watches from './watches.ts';
 
 let done = false;
 
@@ -33,4 +34,5 @@ export async function wire(): Promise<void> {
   drafts.register();
   inbox.register();
   routing.register();
+  watches.register();
 }

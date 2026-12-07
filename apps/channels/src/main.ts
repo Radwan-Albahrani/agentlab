@@ -8,6 +8,7 @@ import { Channel, SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/contracts/c
 import { logger } from '@agentlab/log';
 import { connection, stopWorkers } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
+import { keyApprover } from './actor.ts';
 import { buildApp } from './api.ts';
 import { ConfigFile } from './config.ts';
 import { channels, openDb } from './db/index.ts';
@@ -45,10 +46,12 @@ async function main(): Promise<void> {
     const key = companion ? readKeys(env.keys).companions.get(companion) : undefined;
     return key ? { authorization: `Bearer ${key}` } : {};
   };
+  const approve = keyApprover(env.approvalKey, log);
   const service: ChannelsService = new ChannelsService({
     db,
     log,
     sink,
+    approve,
     hooks: new HttpHooks(log, { headers: hookHeaders }),
     paths: { secrets: env.secrets, spool },
     worker: (actor, companion) => {

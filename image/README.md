@@ -28,7 +28,7 @@ on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun
 | `pool`                     | 3456 (loopback) | this agent's account pool ([TeamClaude](https://github.com/KarpelesLab/teamclaude)); started by the Accounts app once it holds an account, see below                                                                                                                                                                                   |
 | `herdr`                    |                 | terminal multiplexer                                                                                                                                                                                                                                                                                                                   |
 
-Skills: `skills/companion` is installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
+Skills: `skills/companion` and `skills/watch` are installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
 `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
 
 Commands for the agents: `android-emulator` (start/stop/status/wipe) and `companion` (list/status/logs/test/restart/

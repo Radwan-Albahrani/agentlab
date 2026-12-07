@@ -13,6 +13,7 @@ import * as reviews from './reviews.ts';
 import type { Message } from './shapes.ts';
 import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';
+import * as watches from './watches.ts';
 
 async function refuse(channel: string, threadTs: string, user: string | null): Promise<void> {
   // A public bot (Telegram): once per person, wherever they write, and no name of the owner (anyone can find it and
@@ -53,6 +54,14 @@ async function reviewsFrom(user: string | null, channel: string): Promise<boolea
   return team && (await requests.teamMember(String(user)));
 }
 
+// May they start a PR watch here? The owner, or someone with access who may give work here (a group that only its
+// admins give work in: an admin). Their call approves a plan that only reads; anything more waits for the owner.
+async function mayWatch(channel: string, user: string | null): Promise<boolean> {
+  if (isOwner(user)) return true;
+  if (user === null || !chat.hasAccessIn(channel, user)) return false;
+  return !chat.groupDirect(channel) || chat.isAdmin(channel, user);
+}
+
 // Where a private chat's threads are topics (Telegram), each is a task's thread, so a message in one that has no task
 // (finished or pruned, or a topic the person made) starts one there. (On Slack a DM thread without a task is left
 // alone.)
@@ -87,6 +96,12 @@ export async function route(msg: Message): Promise<void> {
     (mentioned || (inDm && (await ownDm(ch)))) &&
     (await jobCommands.handle(ch, tts, words, `the owner in ${chat.appName(ch)}`))
   ) {
+    return;
+  }
+  const watch = watches.parse(words);
+  if (watch && (mentioned || (inDm && (await ownDm(ch)))) && (await mayWatch(ch, user))) {
+    const by = isOwner(user) ? 'the owner' : chat.name(String(user)) || 'someone with access';
+    later('watch', () => watches.start(ch, tts, watch, `${by} in ${chat.appName(ch)}`));
     return;
   }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);

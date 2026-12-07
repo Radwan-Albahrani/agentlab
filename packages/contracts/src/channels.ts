@@ -220,6 +220,8 @@ export const InAction = z.strictObject({
   channel: z.string(),
   ts: z.string(),
   thread: z.string().nullable(),
+  approval: z.string().max(2000).optional(), // the person's own press of a watch's button, signed (approval.ts)
+  unsigned: z.string().max(200).optional(), // why such a press carries no approval (its key isn't installed)
 });
 
 const Lookups = z.array(Lookup).default([]); // the sync answers for what the event names

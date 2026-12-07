@@ -23,6 +23,7 @@ import * as reviews from './reviews.ts';
 import { save, state } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
+import * as watches from './watches.ts';
 import { wire } from './wiring.ts';
 
 // One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
@@ -117,6 +118,8 @@ export const SCHEDULES = {
   },
   // a hand-over is rare and the agent waits minutes for it to be picked up: once a minute is soon enough
   handovers: { every: 60, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
+  // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken
+  watches: { every: watches.NOTICES_EVERY, run: () => watches.tick(), title: "Post the agent's PR watch notices" },
 } as const;
 type Schedule = keyof typeof SCHEDULES;
 

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Message } from '@agentlab/chat-adapters';
+import type { Action, Button, Message } from '@agentlab/chat-adapters';
 import { settled } from '@agentlab/chat-adapters/later';
 import { RemoteTransport, type ChannelLink } from '@agentlab/chat-adapters/remote';
 import { fakeChannel as telegramFake, OWNER_ID } from '@agentlab/chat-adapters/telegram/fake';
@@ -112,7 +112,12 @@ function world(): World {
 }
 
 // A Telegram channel with Leafy attached, and Leafy's RemoteTransport for it.
-async function side(w: World, id: string, bare: boolean): Promise<Side> {
+async function side(
+  w: World,
+  id: string,
+  bare: boolean,
+  approve?: (b: { action: string; value: string }) => { approval: string } | { unsigned: string },
+): Promise<Side> {
   const fakes: FakeChannel[] = [];
   const open: Opener = async (ctx) => {
     const fake = await telegramFake(ctx);
@@ -131,7 +136,16 @@ async function side(w: World, id: string, bare: boolean): Promise<Side> {
   const channel: Channel = { id, app: 'telegram', owner: 'sam', label: id, attach: [attach('leafy')] };
   const db = openDb('');
   const paths = { secrets: join(w.dir, 'secrets'), spool: join(w.dir, 'spool') };
-  const actor = new ChannelActor(channel, { db, log, sink: w.sink, hooks: NO_HOOKS, open, paths, watchMs: 60_000 });
+  const actor = new ChannelActor(channel, {
+    db,
+    log,
+    sink: w.sink,
+    hooks: NO_HOOKS,
+    open,
+    paths,
+    watchMs: 60_000,
+    ...(approve ? { approve } : {}),
+  });
   const link = new InProcess(actor, 'leafy');
   const t = new RemoteTransport({
     channel: id,
@@ -173,6 +187,39 @@ describe('a channel with bare ids: the ids the companion stored keep resolving',
     const ts = await s.t.post(OWNER, null, 'Three meetings.');
     expect(ts).not.toBeNull();
     expect(s.fake.sent()).toContain('Three meetings.');
+  });
+
+  test("the owner's press of a watch's button reaches the companion with the approval the service signed", async () => {
+    const w = world();
+    const s = await side(w, 'leafy-telegram', true, (b) => ({ approval: `signed:${b.action}:${b.value}` }));
+    const pressed: Action[] = [];
+    s.t.onAction(/watch_/u, (a) => {
+      pressed.push(a);
+      return Promise.resolve();
+    });
+    const buttons: Button[] = [['watch_merge', 'Merge', 'w1|h1|c1', 'primary']];
+    const ts = (await s.t.post(OWNER, null, 'Merge it?', { buttons })) ?? '';
+    const press = { action: 'watch_merge', value: 'w1|h1|c1', user: OWNER, channel: OWNER, ts, thread: null };
+    await s.actor.pressed(press);
+    await settled();
+    expect(pressed.map((a) => [a.user, a.action, a.approval])).toEqual([
+      [OWNER, 'watch_merge', 'signed:watch_merge:w1|h1|c1'],
+    ]);
+  });
+
+  test('a press the service could not sign reaches the companion saying why', async () => {
+    const w = world();
+    const s = await side(w, 'leafy-telegram', true, () => ({ unsigned: 'approval key not installed' }));
+    const pressed: Action[] = [];
+    s.t.onAction(/watch_/u, (a) => {
+      pressed.push(a);
+      return Promise.resolve();
+    });
+    const buttons: Button[] = [['watch_confirm', 'Allow', 'w1||s1', 'primary']];
+    const ts = (await s.t.post(OWNER, null, 'Allow it?', { buttons })) ?? '';
+    await s.actor.pressed({ action: 'watch_confirm', value: 'w1||s1', user: OWNER, channel: OWNER, ts, thread: null });
+    await settled();
+    expect(pressed.map((a) => [a.approval, a.unsigned])).toEqual([[undefined, 'approval key not installed']]);
   });
 
   test('a call the service never answered is asked for there and then', async () => {
