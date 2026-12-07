@@ -39,6 +39,7 @@ class World implements Chats {
   sent: [string, string][] = [];
   stopped: string[] = [];
   live = new Set<string>(); // the chats that run
+  restartedAt: number | undefined; // when T3 last started (epoch s; undefined: long ago)
   cutBy: Record<string, 'restart' | 'owner'> = {}; // the chats whose last turn was cancelled, and by whom
   ghCalls: string[][] = [];
   reports: { runId: string; stage: string; report: pipeline.Report }[] = [];
@@ -156,8 +157,14 @@ class World implements Chats {
     const cut = this.cutBy[thread];
     const last = live ? 'running' : cut ? 'cancelled' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
     const going = live ? [{ thread, status: 'running' }] : [];
-    // T3 started 7 s after a restart's cancel; a stop by its owner came an hour after the start
-    return Promise.resolve({ going, last, ended: cut ? 1000 : 0, restarted: cut === 'restart' ? 1007 : -2600 });
+    // T3 started 7 s after a restart's cancel (restartedAt: just now); a stop by its owner came an hour after the start
+    const restarted = this.restartedAt ?? 1007;
+    return Promise.resolve({
+      going,
+      last,
+      ended: cut ? restarted - 7 : 0,
+      restarted: cut === 'restart' ? restarted : -2600,
+    });
   }
 
   // The chat's turn is cancelled: by a T3 restart, or by its owner pressing stop in T3.
@@ -422,6 +429,48 @@ describe('the card pipeline', () => {
       (n) => n === 3,
     );
     expect(w.sent[2]?.[1]).toContain('cut off because T3 restarted');
+    w.end('t1', 'card.json', PLAN);
+    await step;
+    expect(w.stage()).toBe('working');
+  });
+
+  test('within the grace after T3 started, a cut turn T3 continues itself gets nothing from Docket', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.restartedAt = w.ctx.now(); // T3 just started
+    w.cut('t1', 'restart');
+    await Bun.sleep(50);
+    expect(w.sent).toEqual([]); // Docket waits
+    w.live.add('t1'); // T3's own continuation, a new run
+    await Bun.sleep(20);
+    w.end('t1', 'card.json', PLAN);
+    await step;
+    expect(w.sent).toEqual([]);
+    expect(w.stage()).toBe('working');
+  });
+
+  test('a cut turn T3 did not continue within the grace is told to carry on by Docket', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.restartedAt = w.ctx.now() - pipeline.RESTART_GRACE_S + 1; // the grace ends in a second
+    w.cut('t1', 'restart');
+    await Bun.sleep(50);
+    expect(w.sent).toEqual([]);
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    expect(w.sent[0]?.[1]).toContain('cut off because T3 restarted');
     w.end('t1', 'card.json', PLAN);
     await step;
     expect(w.stage()).toBe('working');

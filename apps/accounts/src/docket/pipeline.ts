@@ -69,6 +69,7 @@ export const PAUSE_LOOK_MS = 5 * 60_000; // a step a usage limit holds looks aga
 export const SEND_WAITS_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; // between a send's tries: over 5 min, past a T3 restart
 export const HOLD_RETRY_MS = 10 * 60_000; // a run holding a message T3 would not take tries it again this often
 export const RESTART_CUT_S = 120; // a turn cancelled this close to T3's start was cut off by the restart
+export const RESTART_GRACE_S = 60; // T3 gets this long after its start to continue a cut turn itself before Docket does
 export const CONTINUES = 5; // how often a step tells a restart-cut chat to carry on
 const HELD_BY_OWNER = 'the owner stopped the chat'; // the note of a run held on an owner's stop
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
@@ -741,12 +742,17 @@ async function awaitFile(
     if (!(await chatEnded(d, step.runId, thread, stage))) return undefined;
     const got = handed(d, step.runId, name);
     if (ok(got)) return got;
-    const how = endedBy(await d.chats.runs(thread));
+    const runs = await d.chats.runs(thread);
+    const how = endedBy(runs);
     if (how === 'owner') {
       await heldByOwner(d, step);
       return undefined;
     }
     if (how === 'restart') {
+      if (d.ctx.now() < runs.restarted + RESTART_GRACE_S) {
+        await pause(d.stopped, d.pollMs); // T3 may continue the turn itself: its new run shows the chat running
+        continue;
+      }
       if (continued >= CONTINUES) {
         await fail(d, step.runId, `T3 restarted ${CONTINUES} times in the middle of the chat's turns.`);
         return undefined;
