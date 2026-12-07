@@ -114,14 +114,15 @@ const MARKS: Record<Tone, [string, Role, Role]> = {
   warn: ['!', 'warn', 'warnBold'],
 };
 
-// `✓ label ...... result`: the result on the right edge, cut to fit.
-export function stepLine(s: Style, w: number, tone: Tone, label: string, result: string): string {
+// `✓ label ...... result · took`: the result and how long the step took on the right edge, the result cut to fit.
+export function stepLine(s: Style, w: number, tone: Tone, label: string, result: string, took = ''): string {
   const [mark, markRole, resultRole] = MARKS[tone];
   const name = cut(label, LABEL);
-  const room = w - 2 - Math.max(visible(name), LABEL) - 2;
+  const time = took ? ` · ${took}` : '';
+  const room = w - 2 - Math.max(visible(name), LABEL) - 2 - time.length;
   const right = cut(result, room);
-  const gap = w - 2 - visible(name) - visible(right);
-  return `${paint(s, markRole, mark)} ${paint(s, 'label', name)}${' '.repeat(gap)}${paint(s, resultRole, right)}`;
+  const gap = w - 2 - visible(name) - visible(right) - time.length;
+  return `${paint(s, markRole, mark)} ${paint(s, 'label', name)}${' '.repeat(gap)}${paint(s, resultRole, right)}${paint(s, 'dim', time)}`;
 }
 
 // The amber line under a step: what it warns about, wrapped under its `!`.

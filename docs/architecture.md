@@ -762,13 +762,14 @@ minutes on a first start.
 - `agentctl update` never deploys during heavy work: agentlab's transient units in `agentlab.slice` (host jobs, the
   dependency checks' sandboxes, conversions, the storage scan), or a host short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
   `--force`. `update --dry-run` says what would hold it.
-- Once a deploy is verified (agents healthy, host units active, core and Docket services up after 30 s), its release
+- Once a deploy is verified (agents healthy, host units active, core and Docket services up, each started at least 30 s
+  before; only those the deploy restarted are waited for), its release
   is linked as `/opt/agentlab/releases/good`. A deploy that fails or comes up unhealthy puts the previous agent image
   back, re-links `current` to the last good release and runs that release's `apply`; the failed release goes into
   `releases/held`, and the launcher doesn't build it again until the commit or the dependency overlay moves on.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
-- Its output is a line per step with a short result and a closing summary (`rollback armed` only when a last good
+- Its output is a line per step with a short result and how long it took, and a closing summary with the total (`rollback armed` only when a last good
   release was there to go back to); the running step has a spinner in a terminal. Warnings and failures print in
   full; the details go to `<data>/state/update.log`, or to the terminal with `--verbose` (or `AGENTLAB_VERBOSE=1`).
 
@@ -876,9 +877,12 @@ Two layers, both of which never cut off a running T3 turn by default:
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
   again. Config files a new version reads are agentctl's renders (`apply` writes them), so they change with the code
   that needs them.
-- **Our images** carry what they were built from (`agentlab.source`: the release, i.e. commit and accepted overlay,
-  and the build arguments), so `update` builds only those that differ and, with nothing new, builds and deploys
-  nothing. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
+- **Our images** carry what they were built from (`agentlab.source`: a hash of the build arguments and of every file
+  the image is built from: its Dockerfile, the workspace's install files and every member's `package.json`, the
+  folders of the members it runs and those they depend on, and what else its Dockerfile copies;
+  `apps/agentctl/src/images.ts`), so `update` builds only the images a change reaches, at most two at a time, and
+  deploys only their stacks; with nothing new it builds and deploys nothing. Each Dockerfile installs from the
+  members' `package.json` alone, so a source change keeps the install layer cached. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
   (`REFRESH`, the ISO week, one of its build arguments). The agent image before is kept as `agentlab/agent:previous`
   when a new one replaces it; when the
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous

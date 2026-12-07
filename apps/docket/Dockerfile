@@ -1,12 +1,20 @@
 # Docket, the cluster's issue tracker. Built by agentctl with the repo root as context:
 # docker build -f apps/docket/Dockerfile .
 ARG BUN_VERSION=1.4.5
+FROM oven/bun:${BUN_VERSION}-slim AS manifests
+WORKDIR /app
+COPY packages/ packages/
+COPY apps/ apps/
+# only the members' package.json: the install below stays cached until one of them or the lockfile changes
+RUN find packages apps -type f ! -name package.json -delete && find packages apps -type d -empty -delete
+
 FROM oven/bun:${BUN_VERSION}-slim AS deps
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
+COPY --from=manifests /app/ ./
+RUN bun install --frozen-lockfile --production --silent --filter @agentlab/docket-service
 COPY packages/ packages/
 COPY apps/ apps/
-RUN bun install --frozen-lockfile --production --silent --filter @agentlab/docket-service
 
 FROM oven/bun:${BUN_VERSION}-slim
 WORKDIR /app

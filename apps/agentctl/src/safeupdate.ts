@@ -270,18 +270,48 @@ function writeHeld(name: string): void {
 // --- After the deploy ---------------------------------------------------------------------------------------------
 
 export const SETTLE_S = 30;
+const UNITS = ['agentlab-watch.service', 'agentlab-throttle.service', 'agentlab-queue.service'];
 
-// '' when the host units run and every service of the core and Docket stacks is up; else what isn't.
-export async function servicesDown(cfg: Cluster, sleep: Sleep = clock.sleep): Promise<string> {
-  await sleep(SETTLE_S);
-  const down: string[] = [];
-  for (const unit of ['agentlab-watch.service', 'agentlab-throttle.service', 'agentlab-queue.service']) {
-    if (run(['systemctl', 'is-active', '-q', unit], { check: false })[0] !== 0) down.push(`${unit} not active`);
+// When each unit and container (by id) last started, in seconds; those that can't be told are left out.
+export function startedAt(units: string[], ids: string[]): number[] {
+  const out: number[] = [];
+  for (const unit of units) {
+    const [rc, at] = run(['systemctl', 'show', '-P', 'ActiveEnterTimestamp', '--timestamp=unix', unit], {
+      check: false,
+    });
+    const s = Number(at.trim().replace(/^@/, ''));
+    if (rc === 0 && s > 0) out.push(s);
   }
+  if (ids.length) {
+    const [rc, at] = run(['docker', 'inspect', '-f', '{{.State.StartedAt}}', ...ids], { check: false });
+    for (const line of rc === 0 ? at.split('\n') : []) {
+      const ms = Date.parse(line.trim());
+      if (ms > 0) out.push(ms / 1000);
+    }
+  }
+  return out;
+}
+
+// '' when the host units run and every service of the core and Docket stacks is up, each started at least SETTLE_S
+// ago (one this deploy restarted is waited for, the rest are long up); else what isn't.
+export async function servicesDown(
+  cfg: Cluster,
+  sleep: Sleep = clock.sleep,
+  now: () => number = clock.now,
+): Promise<string> {
   const stacks: [string, string[]][] = [
     ['agentlab-core', Object.keys(render.core(cfg).services)],
     [render.DOCKET_STACK, Object.keys(render.docket(cfg)['services'] ?? {})],
   ];
+  const ids = stacks.flatMap(([stack]) => deploy.containers(cfg, stack));
+  const starts = startedAt(UNITS, ids);
+  const newest = starts.length ? Math.max(...starts) : now(); // nothing to tell by: the whole wait, as before
+  const wait = Math.min(SETTLE_S, newest + SETTLE_S - now());
+  if (wait > 0) await sleep(wait);
+  const down: string[] = [];
+  for (const unit of UNITS) {
+    if (run(['systemctl', 'is-active', '-q', unit], { check: false })[0] !== 0) down.push(`${unit} not active`);
+  }
   for (const [stack, services] of stacks) {
     if (!deploy.containers(cfg, stack).length && !deploy.deployedThisRun(stack)) continue; // never deployed here
     for (const s of services) {
