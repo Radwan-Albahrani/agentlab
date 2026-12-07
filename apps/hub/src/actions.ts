@@ -134,6 +134,14 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       await ask({ type: 'remirror', task });
       return `Copying the conversation again. ${nice} removes the old copy as it goes.`;
     }
+    case 'stop': {
+      if (!mineCompanion(ctx, name)) throw new Refusal('Only the person this companion works for stops its tasks.');
+      const found = db.task(str(b['task']));
+      if (!found) throw new Refusal('That task is not there any more.');
+      if (!['working', 'paused', 'waiting'].includes(found[0].status)) throw new Refusal('That task is not running.');
+      await ask({ type: 'stop', task: found[0].id });
+      return `Stopping it. ${nice} says so here once T3 shows it stopped.`;
+    }
     case 'pulls':
       await ask({ type: 'pulls' });
       return 'Refreshing.';

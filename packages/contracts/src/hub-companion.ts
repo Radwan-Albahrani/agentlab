@@ -28,6 +28,8 @@ export const HubAsk = z.discriminatedUnion('type', [
   z.object({ type: z.literal('channels') }),
   z.object({ type: z.literal('review'), repo: z.string().min(1), number: z.number().int().positive() }),
   z.object({ type: z.literal('remirror'), task: z.string().min(1) }),
+  // the owner's Stop of a running task (its key): its chats stop and it counts as stopped, never nudged or retried
+  z.object({ type: z.literal('stop'), task: z.string().min(1) }),
   z.object({ type: z.literal('test'), app: z.string().min(1) }),
 ]);
 export type HubAsk = z.infer<typeof HubAsk>;

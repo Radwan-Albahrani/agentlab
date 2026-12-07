@@ -61,6 +61,10 @@ export async function follow(item: Handover, asked: string): Promise<boolean> {
   const [, task] = reviews.latest(pr);
   if (!task || reviews.queued(pr) || machine.running(task) || task.start < asked) return false;
   const r = reviewOf(task);
+  if (!r.published && machine.outcome(task) === 'stopped') {
+    await t3.handBack({ id: item.id, state: 'withdrawn', problem: 'the owner stopped the review' });
+    return true;
+  }
   if (!r.published) {
     const problem = `the review ended without publishing (${machine.outcome(task)})`;
     await t3.handBack({ id: item.id, state: 'refused', problem });

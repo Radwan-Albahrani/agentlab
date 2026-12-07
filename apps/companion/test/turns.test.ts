@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { epoch, stamp } from '@agentlab/t3db';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { AGENT_DOWN_LIMIT } from '../src/config.ts';
+import { AGENT_DOWN_LIMIT, RESUME_GRACE } from '../src/config.ts';
 import * as errands from '../src/errands.ts';
 import * as ledger from '../src/ledger.ts';
 import * as machine from '../src/machine.ts';
@@ -473,6 +473,38 @@ test('a cancelled run nothing carries on ends the turn as stopped', async () => 
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped');
   expect(bot.text()).toContain('Stopped');
+});
+
+test('a run its owner interrupted in T3 is stopped once the restart window is over, never before', async () => {
+  t3Quiet();
+  const t = aTask();
+  const ago = (s: number) => stamp(Date.now() / 1000 - s);
+  snap('interrupted', null, { last_done: ago(1), interrupted_at: ago(1) });
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(true); // T3 may still resume it
+  snap('interrupted', null, { last_done: ago(RESUME_GRACE + 1), interrupted_at: ago(RESUME_GRACE + 1) });
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('stopped');
+});
+
+test("the owner's stop from the hub stops the chat and its helpers, and the turn is stopped once T3 settles them", async () => {
+  t3Quiet();
+  const t = aTask();
+  snap('completed', null, { workers: [['T_HELPER', 'lane', true]] });
+  const stop = spyOn(t3, 'stop').mockResolvedValue({ ok: true });
+  const settles = spyOn(t3, 'settles').mockResolvedValue(false);
+  expect(await tasks.stopByOwner(t)).toContain('still shows it running');
+  expect(machine.running(t)).toBe(true); // not said stopped on T3 taking the stop alone
+  settles.mockResolvedValue(true);
+  expect(await tasks.stopByOwner(t)).toBe('');
+  expect(stop.mock.calls.map((c) => c[0])).toEqual([t.thread, 'T_HELPER', t.thread, 'T_HELPER']);
+  expect(machine.outcome(t)).toBe('stopped');
+  expect(t.retry?.count).toBe(0);
+  expect(await tasks.stopByOwner(t)).toBe(''); // over already: nothing to stop
+  stop.mockResolvedValue({ ok: false, error: 'T3 is down' });
+  machine.beginTurn(t, 'owner', 'thread');
+  expect(await tasks.stopByOwner(t)).toContain('T3 refused the stop (T3 is down)');
+  expect(machine.running(t)).toBe(true);
 });
 
 // t3.snapshot() of a turn under way (status null) or ended, whose latest ask was typed in T3 (or not: null).

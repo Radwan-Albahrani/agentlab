@@ -145,3 +145,10 @@ test('only reviews are handed over: merges run as the owner, never as the compan
 test('a hand over id becomes a job id without colons', () => {
   expect(handovers.jobIdOf('docket:card/1')).toBe('handover-docket-card-1');
 });
+
+test('a review its owner stopped is withdrawn, not refused: the run waits on them', async () => {
+  latestIs(reviewTask(stamp(), { published: false }));
+  spyOn(machine, 'outcome').mockReturnValue('stopped');
+  expect(await handovers.follow(item('card-4'), '2020-01-01T00:00:00.000Z')).toBe(true);
+  expect(back.at(-1)).toEqual({ id: 'card-4', state: 'withdrawn', problem: 'the owner stopped the review' });
+});

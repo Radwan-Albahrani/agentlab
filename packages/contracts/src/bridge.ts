@@ -44,6 +44,8 @@ export const HandBack = z.discriminatedUnion('state', [
     url: z.string().default(''),
   }),
   z.object({ id: z.string().min(1), state: z.literal('refused'), problem: z.string().max(2000) }),
+  // the owner stopped the review: the run waits on them instead of reviewing it itself
+  z.object({ id: z.string().min(1), state: z.literal('withdrawn'), problem: z.string().max(2000).default('') }),
 ]);
 
 export const bridge = {

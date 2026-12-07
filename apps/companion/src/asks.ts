@@ -66,6 +66,8 @@ function askTitle(ask: HubAsk): string {
       return `Copy ${taskName(ask.task)} to the chat app again`;
     case 'test':
       return `Send a test message on ${ask.app}`;
+    case 'stop':
+      return `Stop ${taskName(ask.task)}`;
   }
 }
 
@@ -97,6 +99,9 @@ async function run(data: AskData, job: Job): Promise<void> {
     case 'remirror':
       await remirror(ask.task);
       return;
+    case 'stop':
+      await stop(ask.task);
+      return;
     case 'decide':
       await decide(ask.decision, ask.approve);
       return;
@@ -125,6 +130,15 @@ export async function remirror(k: string): Promise<void> {
   const task = state.tasks[k];
   const done = task ? await cases.rebuildCopy(task) : false;
   COMP.event('settings', done ? 'Case copied again' : 'Case not copied again', { detail: k, ok: done });
+}
+
+// The owner's Stop from the hub, shown at once; a stop T3 does not show settled is logged as failed and the task goes on.
+export async function stop(k: string): Promise<void> {
+  const task = state.tasks[k];
+  if (!task) return;
+  const why = await tasks.stopByOwner(task);
+  if (why) COMP.event('failed', `Could not stop: ${task.title || ''}`, { task: k, detail: why, ok: false });
+  await publish.now();
 }
 
 // Re-read open pull requests and publish them at once.

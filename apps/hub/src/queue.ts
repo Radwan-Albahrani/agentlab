@@ -81,6 +81,7 @@ const ASK_WORDS: Record<HubAsk['type'], string> = {
   channels: 'A channel refresh',
   review: 'A review request',
   remirror: 'A new copy of a case',
+  stop: 'A stop of a task',
   test: 'A test message',
 };
 
