@@ -30,3 +30,15 @@ export function say(text: string, how: Say = {}) {
 
 /** A failed action's toast: the hub's reason, kept until dismissed. */
 export const sayError = (e: unknown, id?: string) => say(e instanceof Error ? e.message : String(e), { bad: true, id });
+
+/** Takes every toast away and the overlay entries they made; for tests, whose toasts outlive them in the one toaster. */
+export function clearToasts() {
+  toast.dismiss();
+  // the kit doesn't export UI SDK's shared overlays, which UI SDK keeps on globalThis
+  interface Overlays {
+    entries: () => { id: string }[];
+    unmount: (id: string) => void;
+  }
+  const overlays = (globalThis as Record<symbol, Overlays | undefined>)[Symbol.for('ui-sdk.overlays@1')];
+  for (const { id } of overlays?.entries() ?? []) overlays?.unmount(id);
+}

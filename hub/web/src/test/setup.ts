@@ -1,4 +1,5 @@
 import { cleanup } from '@testing-library/react';
+import { clearToasts } from '../ds/feedback';
 import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, expect, vi } from 'vitest';
 
@@ -50,7 +51,12 @@ if (!document.querySelector('#test-popover'))
 const mocks = /\bvi\.mock\(/.test(readFileSync(expect.getState().testPath ?? '', 'utf8'));
 if (mocks) vi.resetModules();
 
-afterEach(cleanup);
+// The toaster and its overlay entries are one global per worker: a toast left over after a test would make UI SDK warn
+// about a missing host a second later, in whichever file runs then.
+afterEach(() => {
+  cleanup();
+  clearToasts();
+});
 
 // This file runs before every test file, and files share a worker's globals: after each, put back what it changed.
 afterAll(() => {
