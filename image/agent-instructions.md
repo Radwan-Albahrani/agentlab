@@ -92,9 +92,10 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 <!-- /code-index -->
 
 ### Disk space (one disk for all your work: keep it lean)
-- For parallel work on a repository, use worktrees (`git worktree add /workspace/worktrees/<repo>/<name> <branch>` from
-  the repository), never full copies or fresh clones: a copy brings its own `node_modules` and build caches (gigabytes
-  each). Remove the worktrees you made yourself when you are done (`git worktree remove`).
+- For parallel work on a repository, use worktrees, never full copies or fresh clones: a copy brings its own
+  `node_modules` and build caches (gigabytes each). Let T3 make them: a child thread with `delegate_task` and isolation
+  `worktree`, or `t3 thread start --worktree <base> --branch <name>`. Only without T3 make one by hand
+  (`git worktree add /workspace/worktrees/<repo>/<name> <branch>`) and remove it when you are done (`git worktree remove`).
 - Run `git worktree prune` only from inside this container, never with the repository opened from another path.
 - This machine has no GPU: install PyTorch's CPU build (the default here; never `--index-url` a CUDA wheel index).
 - Delete what you no longer need from scratch folders in your home (renders, downloads, clones) when a task ends.

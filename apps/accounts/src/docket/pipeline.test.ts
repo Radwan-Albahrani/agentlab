@@ -10,6 +10,7 @@ import { add, connection, handle, queueOf, ReleasedError, workerOf } from '@agen
 import { handovers, openRuns, runs } from '../db/index.ts';
 import { DOCKET, pipelineStall, pipelineStep } from '../queue.ts';
 import { stopAll, testCtx, until, within, type TestCtx } from '../testing.ts';
+import type { Tree } from '../t3.ts';
 import type { Chats, Sent } from './chats.ts';
 import * as pipeline from './pipeline.ts';
 
@@ -26,12 +27,11 @@ interface Queued {
 
 // The agent's T3 and GitHub as the run sees them: chats that run until a test ends them, and gh calls.
 class World implements Chats {
-  started: { thread: string; project: string; title: string; message: string }[] = [];
+  started: { thread: string; project: string; title: string; message: string; tree: Tree | undefined }[] = [];
   sent: [string, string][] = [];
   stopped: string[] = [];
   live = new Set<string>(); // the chats that run
   ghCalls: string[][] = [];
-  released: string[] = [];
   reports: { runId: string; stage: string; report: pipeline.Report }[] = [];
   queue: Queued[] = [];
   armed: { jobId: string; data: pipeline.Stall; delayMs: number }[] = []; // each arming of the stall watch
@@ -69,10 +69,6 @@ class World implements Chats {
       db,
       chats: this,
       gh: (args) => Promise.resolve(this.gh(args)),
-      release: (worktree) => {
-        this.released.push(worktree);
-        return Promise.resolve();
-      },
       enqueue: (jobId, data, delayMs = 0) => {
         if (!this.queue.some((q) => q.jobId === jobId)) {
           this.queue.push({ jobId, data: pipelineStep.schema.parse(data), delayMs }); // with its defaults, as queued
@@ -118,11 +114,11 @@ class World implements Chats {
     return Promise.resolve(this.activityAt[thread] ?? 0);
   }
 
-  start(project: string, title: string, message: string) {
+  start(project: string, title: string, message: string, _fast?: boolean | 'standard', tree?: Tree) {
     const error = this.startFails.shift();
     if (error !== undefined) return Promise.resolve({ error });
     const thread = `t${this.started.length + 1}`;
-    this.started.push({ thread, project, title, message });
+    this.started.push({ thread, project, title, message, tree });
     this.live.add(thread);
     return Promise.resolve({ thread });
   }
@@ -315,9 +311,11 @@ describe('the card pipeline', () => {
       () => w.sent.length,
       (n) => n === 2,
     );
-    expect(w.sent[1]?.[1]).toContain(`worktree add ${w.ctx.env.workspace}/worktrees/app/AGE-1`);
+    expect(w.started[0]?.tree).toEqual({ branch: 'docket/age-1-fix-login' }); // T3 makes the worktree
+    expect(w.sent[1]?.[1]).not.toContain('worktree add');
+    expect(w.sent[1]?.[1]).toContain('already runs in its own git worktree, on the branch docket/age-1-fix-login');
     expect(w.sent[1]?.[1]).toContain('DRAFT pull request');
-    w.end('t1', 'card.json', { ...PR, worktree: '/w/app/AGE-1' });
+    w.end('t1', 'card.json', PR);
     await step;
     expect(w.stage()).toBe('pr_open');
     expect(w.reports.at(-1)?.report.pr).toEqual({ repo: 'acme/app', number: 12, url: PR.pr_url });
@@ -350,7 +348,7 @@ describe('the card pipeline', () => {
     w.end('t2', 'review.json', { verdict: 'approve', summary: 'good' });
     await step;
     expect(w.stage()).toBe('merge_ok');
-    expect(w.facts()?.worktree).toBe('/w/app/AGE-1');
+    expect(w.started[1]?.tree?.base).toBe('docket/age-1-fix-login'); // the review chat checks out the PR's branch
     await w.next(); // offer-merge
     expect(w.lastAsk()?.kind).toBe('merge');
     expect(w.lastAsk()?.text).toContain('CI is green');
@@ -360,7 +358,6 @@ describe('the card pipeline', () => {
     await w.next(); // merge, as the agent's own sign-in
     expect(w.stage()).toBe('merged');
     expect(w.ghCalls).toContainEqual(['pr', 'merge']);
-    expect(w.released).toEqual(['/w/app/AGE-1']);
   });
 
   test('a risky plan waits for the owner, and declining stops the chat once', async () => {
@@ -793,16 +790,17 @@ describe('the card pipeline', () => {
     expect(text).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
   });
 
-  test('runs at once on one repository each work in a worktree and a branch of their own', () => {
+  test('runs at once on one repository each work on a branch of their own, in worktrees T3 makes', () => {
     const w = world();
     const facts = { ...pipeline.freshFacts(), project: 'app' };
     const one = dispatch();
     const two = dispatch({ runId: 'run2', issue: { ...one.issue, identifier: 'AGE-2' } }); // the same title
-    const tree = (text: string) => /worktree add (\S+) -b (\S+)`/.exec(text)?.slice(1);
-    const a = tree(pipeline.workPrompt(w.deps, 'run1', one, facts));
-    const b = tree(pipeline.workPrompt(w.deps, 'run2', two, facts));
-    expect(a).toEqual([`${w.ctx.env.workspace}/worktrees/app/AGE-1`, 'docket/age-1-fix-login']);
-    expect(b).toEqual([`${w.ctx.env.workspace}/worktrees/app/AGE-2`, 'docket/age-2-fix-login']);
+    const a = pipeline.workPrompt(w.deps, 'run1', one);
+    const b = pipeline.workPrompt(w.deps, 'run2', two);
+    expect(a).toContain('docket/age-1-fix-login');
+    expect(b).toContain('docket/age-2-fix-login');
+    for (const text of [a, b, pipeline.fixPrompt(w.deps, 'run1', facts, 1, 3)])
+      expect(text).not.toContain('worktree add');
     expect(pipeline.folder(w.deps, 'run1')).not.toBe(pipeline.folder(w.deps, 'run2'));
   });
 

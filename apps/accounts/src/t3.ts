@@ -132,16 +132,37 @@ export function defaultArgs(ctx: Ctx, effort?: string): string[] {
     : [];
 }
 
-// A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude): its thread id, or why not.
+// A worktree T3 makes for a new chat: on `branch`, from `base` (the project's default branch when none).
+export interface Tree {
+  branch: string;
+  base?: string;
+}
+
+// The project's default branch as origin names it ('HEAD' when the folder has no origin to say).
+async function defaultBase(ctx: Ctx, project: string): Promise<string> {
+  const r = await ctx.sh.exec(['git', '-C', project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
+    timeoutMs: 30_000,
+  });
+  return r.code === 0 ? r.stdout.trim() || 'HEAD' : 'HEAD';
+}
+
+// A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude; tree: in a worktree T3 makes
+// and owns): its thread id, or why not.
 export async function startChat(
   ctx: Ctx,
   project: string,
   title: string,
   message: string,
   fast: boolean | 'standard' = false,
+  tree?: Tree,
 ): Promise<{ thread: string } | { error: string }> {
   const model = fast === 'standard' ? standardArgs(ctx) : fast ? fastArgs(ctx) : [];
-  const r = await thread(ctx, ['start', '--json', '--title', title.slice(0, 120), ...model, project, '-'], message);
+  const worktree = tree ? ['--worktree', tree.base || (await defaultBase(ctx, project)), '--branch', tree.branch] : [];
+  const r = await thread(
+    ctx,
+    ['start', '--json', '--title', title.slice(0, 120), ...model, ...worktree, project, '-'],
+    message,
+  );
   const tid = str(r.out['threadId']);
   if (r.ok && tid) return { thread: tid };
   return { error: failure(r, 'T3 did not start it') };

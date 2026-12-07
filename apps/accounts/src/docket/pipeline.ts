@@ -3,7 +3,7 @@
 // machine through T3 chats here:
 //
 //   queued -> planning (a chat reads the issue and hands over its plan) -> plan_ok (the owner's OK, when the plan
-//   needs it) -> working (the same chat: a worktree on the issue's branch, commits, tests, a draft PR) -> pr_open ->
+//   needs it) -> working (the same chat, in the worktree T3 made for it: commits, tests, a draft PR) -> pr_open ->
 //   reviewing (the owner's companion as its GitHub App through the bridge's hand-overs, else a review chat here) ->
 //   fixing (the findings back to the work chat, at most `rounds` times) -> merge_ok (the owner's OK, or a clean
 //   low-risk PR when the board allows) -> merging (always as the owner: this agent's own GitHub sign-in, never a
@@ -46,6 +46,7 @@ import type { Ctx } from '../ctx.ts';
 import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import { STEP_WORDS, type pipelineStall, type pipelineStep } from '../queue.ts';
+import type { Tree } from '../t3.ts';
 import { seen, type ChatRuns, type Chats } from './chats.ts';
 import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
@@ -86,7 +87,6 @@ export interface Facts {
   reviewThread: string;
   reviewBy: '' | 'agent' | 'companion';
   pr: { repo: string; number: number; url: string } | null;
-  worktree: string;
   branch: string;
   plan: string[];
   risk: 'low' | 'normal' | 'high';
@@ -113,7 +113,6 @@ export function freshFacts(): Facts {
     reviewThread: '',
     reviewBy: '',
     pr: null,
-    worktree: '',
     branch: '',
     plan: [],
     risk: 'normal',
@@ -144,7 +143,6 @@ export interface PipelineDeps {
   db: RunsDb;
   chats: Chats;
   gh(args: string[]): Promise<{ code: number; out: string }>;
-  release(worktree: string): Promise<void>; // a merged run's worktree goes, keeping anything unsaved as refs
   enqueue(jobId: string, data: StepInput, delayMs?: number): Promise<void>;
   arm(jobId: string, data: Stall, delayMs: number): Promise<void>; // the stall watch; a no-op while it is armed
   wake(runId: string): Promise<boolean>; // its delayed steps go now; false: it has no step waiting or running
@@ -349,16 +347,14 @@ export function planPrompt(
   );
 }
 
-export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts): string {
+export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch): string {
   const key = dispatch.issue.identifier;
-  const workspace = d.ctx.env.workspace;
-  const tree = `${workspace}/worktrees/${facts.project}/${key}`;
   return (
-    'Go: the plan is approved. Work in your own worktree: ' +
-    `\`git -C ${workspace}/${facts.project} worktree add ${tree} -b ${branchOf(dispatch)}\` (or reuse it if it exists), ` +
-    'commit as you go, run the tests, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
+    `Go: the plan is approved. This chat already runs in its own git worktree, on the branch ${branchOf(dispatch)}: ` +
+    'work here and make no other worktree or branch. ' +
+    'Commit as you go, run the tests, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
     `pull request whose body says "Docket issue ${key}" (never "Fixes"). Then write ${folder(d, runId)}/card.json as ` +
-    `{"pr": "owner/repo#number", "pr_url": "https://...", "worktree": "${tree}"} and end your turn. ` +
+    '{"pr": "owner/repo#number", "pr_url": "https://..."} and end your turn. ' +
     'If you are stuck on something only the owner can answer, write {"question": "..."} instead. Never merge.'
   );
 }
@@ -368,6 +364,7 @@ export function reviewPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch,
   return (
     `Review pull request ${pr ? `${pr.repo}#${pr.number}` : ''} (${pr?.url ?? ''}) for Docket issue ` +
     `${dispatch.issue.identifier}: "${dispatch.issue.title}".\n` +
+    "This chat's worktree has the PR's branch checked out. " +
     'Read the diff and its context, run the tests and the app where it makes sense, and look for bugs, ' +
     'regressions, missing tests and anything risky. Do not change the code and do not post on GitHub. Write ' +
     `${folder(d, runId)}/review.json as {"verdict": "approve|changes", "summary": "...", "findings": ` +
@@ -387,7 +384,7 @@ export function fixPrompt(d: PipelineDeps, runId: string, facts: Facts, round: n
     : '';
   return (
     `The review asked for changes (round ${round} of ${rounds}): ${facts.review.summary}\n${lines}\n${where}\n` +
-    'Fix them on the same branch, run the tests, push, then write ' +
+    "Fix them here, in this chat's worktree on the same branch, run the tests, push, then write " +
     `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
     'your turn.'
   );
@@ -665,11 +662,12 @@ async function startChat(
   project: string,
   title: string,
   prompt: string,
+  tree: Tree,
 ): Promise<{ thread: string } | { error: string }> {
   for (let n = 0; ; n++) {
     going(d.stopped);
     if (stageOfRun(d, runId) !== stage) return { error: 'the run moved on' };
-    const started = await d.chats.start(project, title, prompt);
+    const started = await d.chats.start(project, title, prompt, false, tree);
     const wait = d.sendWaitsMs[n];
     if (!('error' in started) || wait === undefined) return started;
     await trying(
@@ -787,7 +785,9 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     if (step.attempt > 1)
       prompt += `\n\nThis is attempt ${step.attempt}: the last one stopped at "${run.facts.note || 'a stop'}".`;
     const title = `${run.dispatch.issue.identifier} ${run.dispatch.issue.title}`;
-    const started = await startChat(d, step.runId, 'queued', `${d.ctx.env.workspace}/${project}`, title, prompt);
+    const started = await startChat(d, step.runId, 'queued', `${d.ctx.env.workspace}/${project}`, title, prompt, {
+      branch: branchOf(run.dispatch),
+    });
     if ('error' in started) {
       await fail(d, step.runId, `Could not start a chat: ${started.error}`);
       return;
@@ -946,13 +946,7 @@ async function work(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promis
   if (!run || stageOf(run.snapshot) !== 'working') return;
   const thread = run.facts.thread;
   if (!step.thread) {
-    owe(
-      d,
-      step.runId,
-      `work-a${run.snapshot.context.attempt}`,
-      workPrompt(d, step.runId, run.dispatch, run.facts),
-      'go-ahead',
-    );
+    owe(d, step.runId, `work-a${run.snapshot.context.attempt}`, workPrompt(d, step.runId, run.dispatch), 'go-ahead');
   }
   if (!(await settle(d, step, thread, 'working'))) return;
   await checkpoint({ thread });
@@ -978,7 +972,7 @@ async function worked(d: PipelineDeps, step: Step, checkpoint: Checkpoint, threa
   if (!m || !run) return;
   const pr = { repo: m[1] ?? '', number: Number(m[2]), url: str(got['pr_url']) || run.facts.pr?.url || '' };
   const change = (f: Facts) => {
-    Object.assign(f, { pr, worktree: str(got['worktree']) || f.worktree, branch: branchOf(run.dispatch), note: '' });
+    Object.assign(f, { pr, branch: branchOf(run.dispatch), note: '' });
   };
   if (stage === 'fixing') {
     await advance(d, step.runId, { type: 'fixed' }, { detail: `round ${run.snapshot.context.rounds} fixed` }, change);
@@ -1141,6 +1135,8 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
         `${d.ctx.env.workspace}/${run.facts.project}`,
         title,
         prompt,
+        // a checkout of the PR's branch to run its tests in, on a branch of its own
+        { branch: `${branchOf(run.dispatch)}-review-${d.ctx.now()}`, base: branchOf(run.dispatch) },
       );
       if ('error' in started) {
         await fail(d, step.runId, `Could not start the review: ${started.error}`);
@@ -1219,8 +1215,6 @@ async function merged(d: PipelineDeps, runId: string, detail: string): Promise<v
   await advance(d, runId, { type: 'merged' }, { detail }, (f) => {
     f.note = '';
   });
-  const worktree = factsOf(d, runId)?.worktree ?? '';
-  if (worktree) await d.release(worktree);
 }
 
 // A merge after the owner's yes (or the low-risk rule): as the owner, through this agent's own GitHub sign-in.

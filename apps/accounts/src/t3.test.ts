@@ -16,6 +16,7 @@ import {
   runtimeModeOf,
   sendChat,
   settle,
+  startChat,
   strongestModel,
   submitted,
   t3Socket,
@@ -293,6 +294,43 @@ describe("a watch's check chats as T3 shows them", () => {
     } finally {
       t3.stop();
     }
+  });
+});
+
+describe('a new chat in a worktree', () => {
+  const starting = (head: { code: number; stdout: string }) => {
+    const ctx = testCtx();
+    ctx.sh.answer = (argv) =>
+      argv.includes('symbolic-ref') ? { ...head, stderr: '' } : { code: 0, stdout: '{"threadId":"t1"}', stderr: '' };
+    return ctx;
+  };
+  const startArgs = (ctx: ReturnType<typeof testCtx>) => ctx.sh.execs.find((e) => e.argv.includes('start'))?.argv ?? [];
+
+  test("starts from the project's default branch when none is named", async () => {
+    const ctx = starting({ code: 0, stdout: 'origin/main\n' });
+    expect(await startChat(ctx, '/w/app', 'AGE-1', 'go', false, { branch: 'docket/age-1' })).toEqual({ thread: 't1' });
+    const args = startArgs(ctx);
+    expect(args.slice(args.indexOf('--worktree'), args.indexOf('--worktree') + 4)).toEqual([
+      '--worktree',
+      'origin/main',
+      '--branch',
+      'docket/age-1',
+    ]);
+  });
+
+  test('starts from the base it is given, or HEAD when the folder names no default', async () => {
+    const based = starting({ code: 1, stdout: '' });
+    await startChat(based, '/w/app', 'r', 'go', false, { branch: 'b-review', base: 'docket/age-1' });
+    expect(startArgs(based)).toContain('docket/age-1');
+    const bare = starting({ code: 1, stdout: '' });
+    await startChat(bare, '/w/app', 'r', 'go', false, { branch: 'b' });
+    expect(startArgs(bare)).toContain('HEAD');
+  });
+
+  test('a chat with no worktree asked for starts in the project folder', async () => {
+    const ctx = starting({ code: 0, stdout: 'origin/main\n' });
+    await startChat(ctx, '/w/app', 'AGE-1', 'go');
+    expect(startArgs(ctx)).not.toContain('--worktree');
   });
 });
 
