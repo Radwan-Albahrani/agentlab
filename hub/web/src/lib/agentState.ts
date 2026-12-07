@@ -1,6 +1,6 @@
-import type { AgentOnline, CaseItem, NowAgent, Task, Tone } from '../api/types';
+import type { AgentOnline, CaseItem, NowAgent, RunningChat, Task, Tone } from '../api/types';
 import { ITEM_PILL, resumesLabel, SIGNIN_LABEL, WAITING } from './companion';
-import { capitalize, plural } from './format';
+import { capitalize, plural, span } from './format';
 
 /** Where an agent's work stands, the one set every screen uses (Home, the agent page, a companion's Work, cards). */
 export type AgentState = 'working' | 'you' | 'someone' | 'done' | 'stuck';
@@ -64,8 +64,15 @@ export function agentState(a: NowAgent): { state: AgentState; step: string } {
   return { state: 'done', step: a.done ? `${a.done} done in the last 6 h` : 'nothing running' };
 }
 
-/** The part of the agent's page its state opens, for its owner: the failed chats, or the paused ones; none else. */
+/** A running chat's name, "Untitled chat" while T3 has none. */
+export const chatTitle = (c: RunningChat) => c.title.trim() || 'Untitled chat';
+
+/** How long it has run: "12 min", "3 h 5 min". */
+export const chatSince = (c: RunningChat, now: number) => span(Math.max(0, now - c.since));
+
+/** The part of the agent's page its state opens, for its owner: the running chats, the failed ones, or the paused. */
 export function stateLink(agent: string, state: AgentState): string | undefined {
+  if (state === 'working' || state === 'you') return `/agents/${agent}#running`;
   if (state === 'stuck') return `/agents/${agent}#failed`;
   if (state === 'someone') return `/agents/${agent}#restarts`;
   return undefined;
@@ -74,5 +81,6 @@ export function stateLink(agent: string, state: AgentState): string | undefined 
 /** Where an agent's card goes: what its paused chats wait on, for its owner, else its page. Only paused chats: a
  * Stuck agent's card keeps going to its page, which says what failed first. */
 export function pageOf(a: { name: string; mine?: boolean }, state: AgentState | undefined): string {
-  return a.mine && state === 'someone' ? `/agents/${a.name}#restarts` : `/agents/${a.name}`;
+  if (a.mine && state === 'someone') return `/agents/${a.name}#restarts`;
+  return a.mine && (state === 'working' || state === 'you') ? `/agents/${a.name}#running` : `/agents/${a.name}`;
 }

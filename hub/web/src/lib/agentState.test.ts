@@ -1,10 +1,11 @@
 import type { NowAgent } from '../api/types';
-import { agentState } from './agentState';
+import { agentState, chatSince, chatTitle, pageOf, stateLink } from './agentState';
 import { timeOfDay } from './format';
 
 const idle: NowAgent = {
   name: 'demo',
   chat: '',
+  chats: [],
   running: 0,
   background: 0,
   waiting: 0,
@@ -46,5 +47,19 @@ describe('agentState', () => {
   it('working and waiting on you come first', () => {
     expect(agentState({ ...idle, running: 1, limited: 2 }).state).toBe('working');
     expect(agentState({ ...idle, waiting: 1, limited: 2 }).state).toBe('you');
+  });
+
+  it('a running agent of your own opens its list of running chats, from its card and from Agents', () => {
+    expect(stateLink('demo', 'working')).toBe('/agents/demo#running');
+    expect(stateLink('demo', 'you')).toBe('/agents/demo#running');
+    expect(pageOf({ name: 'demo', mine: true }, 'working')).toBe('/agents/demo#running');
+    expect(pageOf({ name: 'demo' }, 'working')).toBe('/agents/demo'); // someone else's: the page, never its chats
+  });
+
+  it('names a chat, and says how long it has run', () => {
+    const chat = { thread: 't', title: '  ', since: 1000, waiting: false, background: false, link: '' };
+    expect(chatTitle(chat)).toBe('Untitled chat');
+    expect(chatTitle({ ...chat, title: 'Fix login' })).toBe('Fix login');
+    expect(chatSince(chat, 1000 + 7 * 60)).toBe('7 min');
   });
 });
