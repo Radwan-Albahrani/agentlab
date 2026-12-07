@@ -26,6 +26,7 @@ export const EXPECTED: [RegExp, string][] = [
   [/^\.(local|admin@example\.com)\.nav\.system: /, "the admin's Cleanup page, which the Python hub didn't have"],
   [/^\.sara@example\.com\.nav\.system: /, "everyone's Jobs page, which the Python hub didn't have"],
   [/\.companion\.[a-z]+\.listensOn: .* != "<missing>"/, "a companion's channels, which the Python hub didn't have"],
+  [/\.review\.plan: .* != "<missing>"/, "a review's sized plan (models and lanes), which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
   [
     /: "\/api\/agents\/[\w-]+\/t3" != "https:\/\/agents\.example\.com\/_agentlab\/view\//,

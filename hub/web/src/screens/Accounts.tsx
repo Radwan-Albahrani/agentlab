@@ -27,6 +27,7 @@ import {
   Wraps,
 } from '../ds';
 import { useAct, copyText } from './act';
+import { ConnectComputer } from './connectComputer';
 import {
   AddConnector,
   CODEX_NOTE,
@@ -83,6 +84,7 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
   const tools = [d.github, ...(d.tools ?? [])];
   const added = d.connectors.filter((c) => c.added);
   const ready = added.filter((c) => c.ready).length;
+  const [adding, setAdding] = useState(false);
   return (
     <>
       {d.notice && (
@@ -119,7 +121,12 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
         {d.connectors.map((c) => (
           <ConnectorRow key={c.key} agent={agent} c={c} />
         ))}
-        <AddConnector agent={agent} />
+        <AddConnector agent={agent} open={adding} onOpenChange={setAdding} />
+        <ConnectComputer
+          onAdd={() => {
+            setAdding(true);
+          }}
+        />
       </Group>
       {d.codeMode !== undefined && (
         <Group footer="Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first.">

@@ -254,8 +254,44 @@ describe('T3 reads', () => {
     expect(requestItem(items.get('running') ?? [], 'q2')).toEqual({});
   });
 
+  test('the running chats are named: each with its title, state and start, newest first, no subagent or deleted chat', () => {
+    const { chats } = t.hub.t3.live('lab');
+    expect(chats.map((c) => c.thread).toSorted()).toEqual(
+      ['queued', 'running', 'waiting', 'w-queued', 'w-running', 'w-waiting'].toSorted(),
+    );
+    const by = new Map(chats.map((c) => [c.thread, c]));
+    expect(by.get('running')).toMatchObject({ title: 'running', waiting: true, background: false });
+    expect(by.get('waiting')).toMatchObject({ waiting: false, background: false });
+    expect(by.get('queued')).toMatchObject({ waiting: true });
+    expect(by.get('w-queued')).toMatchObject({ waiting: false, background: true });
+    expect(chats.map((c) => c.since)).toEqual(chats.map((c) => c.since).toSorted((a, b) => b - a));
+    const askedAt = [...asked].find(([, chat]) => chat === 'waiting')?.[0];
+    expect(by.get('waiting')?.since).toBeCloseTo(epoch(askedAt), 1);
+  });
+
+  test('a chat that only waits on an answer is listed as waiting', () => {
+    add({
+      threads: [{ threadId: 'asks', projectId: 'p', title: 'Needs a decision', payload: PAYLOADS.user }],
+      runs: [{ runId: 'r-asks', threadId: 'asks', status: 'completed', requestedAt: ago(60), completedAt: ago(30) }],
+      requests: [
+        {
+          runtimeRequestId: 'q9',
+          threadId: 'asks',
+          kind: 'user_input',
+          status: 'pending',
+          payload: {},
+          createdAt: ago(45),
+        },
+      ],
+    });
+    const mine = t.hub.t3.live('lab').chats.find((c) => c.thread === 'asks');
+    expect(mine).toMatchObject({ title: 'Needs a decision', waiting: true });
+    expect(Date.now() / 1000 - (mine?.since ?? 0)).toBeLessThan(60);
+  });
+
   test('live counts', () => {
-    expect(t.hub.t3.live('lab')).toEqual({
+    expect({ ...t.hub.t3.live('lab'), chats: [] }).toEqual({
+      chats: [],
       running: 3,
       background: 3,
       waiting: 2,

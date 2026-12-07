@@ -17,6 +17,8 @@ import * as signin from './signin.ts';
 // An action or target the page does not have (a 400, never a message to show).
 export class Unknown extends Error {}
 
+const PROBE_MS = 4000; // the page waits this long for a computer that went quiet
+
 async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise<Page['connectors'][number]> {
   const out: Page['connectors'][number] = {
     key,
@@ -26,6 +28,11 @@ async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise
     custom: !Object.hasOwn(connectors.CATALOG, key),
     ready: srv.added && connectors.signedIn(ctx, key),
   };
+  if (srv.token) {
+    const header = connectors.load(ctx)[key]?.header ?? '';
+    const answer = await connectors.reach(ctx, srv.url ?? '', header, PROBE_MS);
+    return { ...out, token: true, ready: answer === 'ok', offline: answer === 'offline' };
+  }
   if (srv.added) out.flow = await connectors.loginState(ctx, key);
   return out;
 }
@@ -76,7 +83,9 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
 }
 
 async function connectorAction(ctx: Ctx, action: string, name: string, text: (key: string) => string): Promise<string> {
-  if (action === 'mcp-custom') return connectors.addCustom(ctx, text('name').toLowerCase(), text('url'));
+  if (action === 'mcp-custom') {
+    return connectors.addCustom(ctx, text('name').toLowerCase(), text('url'), text('token'));
+  }
   if (action === 'mcp-add') {
     const entry = Object.hasOwn(connectors.CATALOG, name) ? connectors.CATALOG[name] : undefined;
     if (!entry) throw new Unknown('Unknown connector.');

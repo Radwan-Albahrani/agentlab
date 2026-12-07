@@ -7,7 +7,10 @@ import { Link } from 'react-router';
 // One live process, as a Live Activity: what runs, the step it is on (its line changes in place as it streams), how
 // far along, and for how long. The other card a screen may have (DESIGN.md).
 
-const rise = stylex.keyframes({ from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'none' } });
+const rise = stylex.keyframes({
+  from: { opacity: 0, transform: 'translateY(6px)' },
+  to: { opacity: 1, transform: 'none' },
+});
 const sweep = stylex.keyframes({ from: { transform: 'translateX(-100%)' }, to: { transform: 'translateX(100%)' } });
 
 const styles = stylex.create({
@@ -30,8 +33,16 @@ const styles = stylex.create({
     transform: { default: 'none', ':active': 'scale(0.985)' },
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
   },
+  // a card that is a button: left-aligned like the link, no border
+  button: { borderWidth: 0, width: '100%', textAlign: 'start', cursor: 'pointer', boxSizing: 'border-box' },
   body: { display: 'grid', gap: 2, minWidth: 0 },
-  title: { fontSize: type.headline, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  title: {
+    fontSize: type.headline,
+    fontWeight: 600,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
   // the line that streams: each new step rises into place
   step: {
     fontSize: type.subhead,
@@ -59,7 +70,14 @@ const styles = stylex.create({
   elapsed: { fontSize: type.footnote, color: colors.muted, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
   chevron: { color: colors.faint },
   // how far along: a segment per step, the current one sweeping while it works
-  track: { gridColumnStart: 1, gridColumnEnd: -1, display: 'grid', gridAutoFlow: 'column', gridAutoColumns: '1fr', gap: 3 },
+  track: {
+    gridColumnStart: 1,
+    gridColumnEnd: -1,
+    display: 'grid',
+    gridAutoFlow: 'column',
+    gridAutoColumns: '1fr',
+    gap: 3,
+  },
   seg: { position: 'relative', height: 4, borderRadius: 2, backgroundColor: colors.idleSoft, overflow: 'hidden' },
   done: { backgroundColor: colors.info },
   now: {
@@ -114,9 +132,11 @@ interface LiveCardProps {
   at?: number;
   /** Where it opens; none on the page it is about. */
   to?: string;
+  /** Opens it by an action (a chat in T3) instead of a page. */
+  onOpen?: (() => void) | undefined;
 }
 
-export function LiveCard({ mark, title, step, waiting, held, elapsed, steps, at = 0, to }: LiveCardProps) {
+export function LiveCard({ mark, title, step, waiting, held, elapsed, steps, at = 0, to, onOpen }: LiveCardProps) {
   const still = waiting === true || held !== undefined;
   const body = (
     <>
@@ -128,7 +148,7 @@ export function LiveCard({ mark, title, step, waiting, held, elapsed, steps, at 
         </span>
       </span>
       <span {...stylex.props(styles.end)}>
-        {to && <Icon name="forward" {...stylex.props(styles.chevron)} />}
+        {(to || onOpen) && <Icon name="forward" {...stylex.props(styles.chevron)} />}
         {elapsed && <span {...stylex.props(styles.elapsed)}>{elapsed}</span>}
       </span>
       {steps && steps.length > 1 && (
@@ -159,6 +179,12 @@ export function LiveCard({ mark, title, step, waiting, held, elapsed, steps, at 
       )}
     </>
   );
+  if (onOpen)
+    return (
+      <button type="button" onClick={onOpen} {...stylex.props(styles.card, styles.button)}>
+        {body}
+      </button>
+    );
   return to ? (
     <Link to={to} {...stylex.props(styles.card)}>
       {body}
@@ -206,26 +232,44 @@ const pin = stylex.create({
     transform: { default: 'none', ':active': 'scale(0.985)' },
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
   },
+  button: { borderWidth: 0, width: '100%', textAlign: 'start', cursor: 'pointer' },
   text: { display: 'grid', minWidth: 0 },
-  title: { fontSize: type.subhead, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  title: {
+    fontSize: type.subhead,
+    fontWeight: 600,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
   more: { fontSize: type.footnote, color: colors.muted, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
 });
 
 /** The live process pinned over every screen, as a Live Activity stays on the lock screen: the first one, and how many
  * more run. */
 export function LivePin({ live, more, away }: { live: LiveCardProps & { to: string }; more: number; away?: boolean }) {
+  const inside = (
+    <>
+      {live.mark}
+      <span {...stylex.props(pin.text)}>
+        <span {...stylex.props(pin.title)}>{live.title}</span>
+        <span key={live.step} aria-live="polite" {...stylex.props(styles.step, ...stepTone(live.waiting, live.held))}>
+          {live.step}
+        </span>
+      </span>
+      <span {...stylex.props(pin.more)}>{more > 0 ? `+${more}` : live.elapsed}</span>
+    </>
+  );
   return (
     <div data-live-pin {...stylex.props(pin.dock, away && pin.away)}>
-      <Link to={live.to} {...stylex.props(pin.pill)}>
-        {live.mark}
-        <span {...stylex.props(pin.text)}>
-          <span {...stylex.props(pin.title)}>{live.title}</span>
-          <span key={live.step} aria-live="polite" {...stylex.props(styles.step, ...stepTone(live.waiting, live.held))}>
-            {live.step}
-          </span>
-        </span>
-        <span {...stylex.props(pin.more)}>{more > 0 ? `+${more}` : live.elapsed}</span>
-      </Link>
+      {live.onOpen ? (
+        <button type="button" onClick={live.onOpen} {...stylex.props(pin.pill, pin.button)}>
+          {inside}
+        </button>
+      ) : (
+        <Link to={live.to} {...stylex.props(pin.pill)}>
+          {inside}
+        </Link>
+      )}
     </div>
   );
 }

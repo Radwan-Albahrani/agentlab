@@ -149,6 +149,7 @@ export async function startThread(
   message: string,
   requestId: string,
   tier: 'standard' | 'default' = 'default',
+  effort?: 'low' | 'medium' | 'high',
 ): Promise<[string | null, string]> {
   try {
     const { threadId } = await api().start({
@@ -158,6 +159,7 @@ export async function startThread(
       message,
       companion: ID,
       tier,
+      ...(effort ? { effort } : {}),
     });
     return [threadId, ''];
   } catch (error) {

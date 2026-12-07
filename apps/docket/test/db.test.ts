@@ -1,7 +1,7 @@
 // docket.db: created 0600 with its folder 0700, migrated at start, opened again without change, and copied aside before
 // a migration runs on a database that already exists.
 import { describe, expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_PIPELINE, LINEAR_OFF } from '../src/boards.ts';
@@ -79,6 +79,50 @@ describe('the database', () => {
     expect(Object.fromEntries(rows.map((b) => [b.id, b.pipeline.wip]))).toEqual({ one: 3, two: 2, five: 5 });
     expect(rows.find((b) => b.id === 'one')?.pipeline).toEqual({ ...pipeline, wip: 3 });
     db.$client.close();
+  });
+
+  test('halts saved with their agent’s seconds are in ms, and a stopped run’s chats read halted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    try {
+      const before = join(dir, 'before');
+      const all = readdirSync(MIGRATIONS).sort();
+      for (const m of all.slice(0, all.indexOf('20261207154128_run_halt_repair'))) {
+        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      }
+      const path = join(dir, 'docket.db');
+      const old = openDb(path, 1, before);
+      const insert = (id: string, stage: string, halt: string | null) =>
+        old.$client.run(
+          `insert into runs (id, issue, agent, attempt, stage, by, started, updated, halt)
+           values (?, 'i1', 'sara', 1, ?, 'x', 1, 1, ?)`,
+          [id, stage, halt],
+        );
+      const halt = (state: string, at: number) => JSON.stringify({ state, why: 'w', at });
+      insert('stopped-here', 'stopped', halt('requesting', 1_796_657_475_571));
+      insert('failed-seconds', 'failed', halt('halted', 1_796_657_425.898));
+      insert('stopped-seconds', 'stopped', halt('confirming', 1_796_657_430));
+      insert('stopping', 'stopping', halt('requesting', 1_796_657_475_571));
+      insert('no-halt', 'stopped', null);
+      old.$client.close();
+      const db = openDb(path, 2);
+      const halts = Object.fromEntries(
+        db
+          .select()
+          .from(runs)
+          .all()
+          .map((r) => [r.id, [r.stage, r.halt]]),
+      );
+      expect(halts).toEqual({
+        'stopped-here': ['stopped', { state: 'halted', why: 'w', at: 1_796_657_475_571 }],
+        'failed-seconds': ['failed', { state: 'halted', why: 'w', at: 1_796_657_425_898 }],
+        'stopped-seconds': ['stopped', { state: 'halted', why: 'w', at: 1_796_657_430_000 }],
+        stopping: ['stopping', { state: 'requesting', why: 'w', at: 1_796_657_475_571 }],
+        'no-halt': ['stopped', null],
+      });
+      db.$client.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('a run saved stopped before stopping is stopping while its chats were not seen settled', () => {

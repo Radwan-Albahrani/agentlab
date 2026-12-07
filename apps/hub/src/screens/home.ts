@@ -289,7 +289,14 @@ export function search(v: View, q: string): Json {
 export function now(v: View): Json {
   if (!shown(v.ctx, 'overview.now')) return { agents: [] };
   const own = shownProfiles(v).filter((p) => mine(v.ctx, p));
-  return { agents: own.map((p) => ({ name: p, chat: chatLink(v, p), ...v.hub.t3.live(p) })), at: nowSeconds() };
+  const agents = own.map((p) => {
+    const live = v.hub.t3.live(p);
+    const chat = chatLink(v, p);
+    // each running chat's title and link: only its owner reads this
+    const chats = live.chats.map((c) => ({ ...c, link: v.hub.t3.threadLink(p, c.thread) || chat }));
+    return { name: p, chat, ...live, chats };
+  });
+  return { agents, at: nowSeconds() };
 }
 
 // The decisions waiting on this person at their own companions, one per case (its task, else the decision itself), as

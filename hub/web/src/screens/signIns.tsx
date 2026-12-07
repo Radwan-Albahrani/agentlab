@@ -399,6 +399,7 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
     setOpen(true);
     void run({ action: 'mcp-login', p: c.key });
   };
+  if (c.token) return <TokenConnectorRow agent={agent} c={c} />;
   return (
     <>
       <Row
@@ -476,13 +477,65 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
   );
 }
 
-/** Any remote MCP server, by a short name and its address. */
-export function AddConnector({ agent }: { agent: string }) {
+/** A server called with the owner's token (their computer, say): ready, offline (nothing answers), or its token
+ * turned down; Disconnect forgets it and its token. */
+function TokenConnectorRow({ agent, c }: { agent: string; c: Connector }) {
   const run = useAccountAct(agent);
-  const [open, setOpen] = useState(false);
+  const [word, tone] = c.ready
+    ? ['Ready', 'ok' as const]
+    : c.offline
+      ? ['Offline', 'idle' as const]
+      : ['Refused', 'bad' as const];
+  return (
+    <Row
+      icon={<BrandTile name={c.key} label={c.name} />}
+      title={c.name}
+      detail={c.ready ? c.what : c.offline ? 'Not answering right now' : 'It turned the token down'}
+      trailing={
+        <Inline gap="sm">
+          <Status tone={tone}>{word}</Status>
+          <RowMenu
+            label={`${c.name} options`}
+            actions={[
+              {
+                label: 'Disconnect',
+                icon: 'trash',
+                danger: true,
+                onSelect: () =>
+                  void run(
+                    { action: 'mcp-remove', p: c.key },
+                    {
+                      title: `Disconnect ${c.name} from ${agent}?`,
+                      text: 'Its address and token are deleted here. Stop the server on the computer too.',
+                      confirm: 'Disconnect',
+                      danger: true,
+                    },
+                  ),
+              },
+            ]}
+          />
+        </Inline>
+      }
+    />
+  );
+}
+
+/** Any remote MCP server, by a short name and its address, and a token when it takes one instead of a sign-in. */
+export function AddConnector({
+  agent,
+  open,
+  onOpenChange,
+}: {
+  agent: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const run = useAccountAct(agent);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
+  const plain = /^http:\/\//i.test(url.trim());
   return (
     <>
       <Row
@@ -490,24 +543,25 @@ export function AddConnector({ agent }: { agent: string }) {
         title="Add any MCP server"
         variant="action"
         render={press(() => {
-          setOpen(true);
+          onOpenChange(true);
         })}
       />
       <FormSheet
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={onOpenChange}
         title="MCP server"
         submit="Add"
         busy={busy}
-        canSubmit={!!name.trim() && /^https?:\/\//.test(url.trim())}
+        canSubmit={!!name.trim() && /^https?:\/\//i.test(url.trim())}
         onSubmit={() => {
           setBusy(true);
-          void run({ action: 'mcp-custom', name: name.trim(), url: url.trim() })
+          void run({ action: 'mcp-custom', name: name.trim(), url: url.trim(), token: token.trim() })
             .then((ok) => {
               if (ok) {
                 setName('');
                 setUrl('');
-                setOpen(false);
+                setToken('');
+                onOpenChange(false);
               }
             })
             .finally(() => {
@@ -515,7 +569,13 @@ export function AddConnector({ agent }: { agent: string }) {
             });
         }}
       >
-        <Group footer="The remote MCP address from the service’s docs, and a short name for it.">
+        <Group
+          footer={
+            plain
+              ? 'Plain http only reaches a private address (a LAN or VPN), and isn’t encrypted on that network.'
+              : 'The address from the service’s docs, or your computer’s. With a token it needs no sign-in.'
+          }
+        >
           <Row
             title="Name"
             trailing={
@@ -541,6 +601,23 @@ export function AddConnector({ agent }: { agent: string }) {
                 value={url}
                 onChange={(e) => {
                   setUrl(e.target.value);
+                }}
+              />
+            }
+          />
+          <Row
+            title="Token"
+            trailing={
+              <TextField
+                aria-label="Token"
+                type="password"
+                placeholder="Optional"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={token}
+                onChange={(e) => {
+                  setToken(e.target.value);
                 }}
               />
             }

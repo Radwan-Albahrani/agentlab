@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Navigate, NavigationType, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from 'react-router';
 import { useDecisions } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
+import { useOpenT3 } from '../api/t3';
 import { HOLD } from '../lib/decision';
 import { useNewVersion, type Offer } from '../lib/newVersion';
 import { useNow } from '../lib/useNow';
@@ -113,6 +114,7 @@ export function Shell() {
   const keyboard = useKeyboardUp();
   const now = useNow();
   const { live } = useLive();
+  const openT3 = useOpenT3();
   const presenting = usePresentingSwitch();
 
   const decisions = useDecisions(
@@ -262,7 +264,11 @@ export function Shell() {
                 <Edges />
                 {pinned && (
                   <LivePin
-                    live={{ ...pinned, mark: <AgentMark name={pinned.agent} host={pinned.host} size="small" /> }}
+                    live={{
+                      ...pinned,
+                      mark: <AgentMark name={pinned.agent} host={pinned.host} size="small" />,
+                      onOpen: pinned.open ? openT3(pinned.open) : undefined,
+                    }}
                     more={live.length - 1}
                     away={away || foot !== 'none'}
                   />

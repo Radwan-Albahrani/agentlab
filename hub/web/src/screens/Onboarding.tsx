@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useAccounts } from '../api/queries';
 import type { AccountsPage } from '../api/types';
@@ -47,6 +48,7 @@ const marks = (d: AccountsPage): [boolean, boolean, boolean] => {
 function Steps({ agent, d }: { agent: string; d: AccountsPage }) {
   const [ai, tools, github] = marks(d);
   const now = marks(d).indexOf(false);
+  const [adding, setAdding] = useState(false);
   return (
     <>
       <Group
@@ -64,7 +66,7 @@ function Steps({ agent, d }: { agent: string; d: AccountsPage }) {
         {d.connectors.map((c) => (
           <ConnectorRow key={c.key} agent={agent} c={c} />
         ))}
-        <AddConnector agent={agent} />
+        <AddConnector agent={agent} open={adding} onOpenChange={setAdding} />
       </Group>
       <Group
         header={github ? '3 · GitHub · done' : '3 · GitHub · optional'}

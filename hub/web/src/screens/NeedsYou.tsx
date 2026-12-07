@@ -316,6 +316,7 @@ export default function NeedsYou() {
                 steps={l.steps}
                 at={l.at}
                 to={l.to}
+                onOpen={l.open ? openT3(l.open) : undefined}
               />
             ))}
           </Tiles>

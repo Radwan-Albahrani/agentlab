@@ -21,7 +21,7 @@ test('the agents list: each with what it is doing, opening its page @one-theme',
 test('a paused agent’s card opens its paused chats, each saying who continues it (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const at = Math.trunc(Date.now() / 1000);
-  const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
   await page.route(/\/api\/now$/, (route) =>
     route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3600 }], at } }),
   );
@@ -106,6 +106,46 @@ test('sign-ins: AI accounts, the account pool, tools, connectors and the environ
   await expect(group(page, /^Environment/)).toContainText('EXAMPLE_TOKEN');
   // a value never shows whole
   await expect(group(page, /^Environment/)).not.toContainText('example-secret');
+});
+
+test('connect your computer: the guide, a token connector added, and one offline (intercepted) @one-theme', async ({ page }) => {
+  await guard(page);
+  const token = { added: true, custom: true, token: true };
+  await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { connectors: unknown[] };
+    body.connectors.push(
+      { ...token, key: 'laptop', name: 'laptop', what: 'laptop.example.com', ready: true, offline: false },
+      { ...token, key: 'desk', name: 'desk', what: '192.168.1.20:8000', ready: false, offline: true },
+    );
+    await route.fulfill({ response: res, json: body });
+  });
+  const posted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/accounts\/act$/, (route) => {
+    posted.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, message: '' } });
+  });
+  await page.goto('/agents/admin/accounts');
+  await settled(page);
+  const connectors = group(page, /^Connectors/);
+  await expect(connectors.getByRole('listitem').filter({ hasText: 'laptop' })).toContainText('Ready');
+  await expect(connectors.getByRole('listitem').filter({ hasText: 'desk' })).toContainText('Offline');
+  await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
+  const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+  await guide.getByRole('radio', { name: 'Linux' }).click();
+  await expect(guide).toContainText('openssl rand -hex 32');
+  await guide.getByRole('radio', { name: /ngrok/ }).click();
+  await expect(guide).toContainText('ngrok http 8000');
+  await guide.getByRole('button', { name: /^Add your computer/ }).click();
+  const form = await opened(page.getByRole('dialog', { name: 'MCP server' }));
+  await form.getByRole('textbox', { name: 'Name' }).fill('laptop2');
+  await form.getByRole('textbox', { name: 'Address' }).fill('http://192.168.1.21:8000/mcp');
+  await expect(form).toContainText('isn’t encrypted');
+  await form.getByLabel('Token').fill('example-token');
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect
+    .poll(() => posted)
+    .toContainEqual({ action: 'mcp-custom', name: 'laptop2', url: 'http://192.168.1.21:8000/mcp', token: 'example-token' });
 });
 
 test('pair the T3 app: a name, then a QR code and link that expires; or why it cannot (intercepted) @one-theme', async ({

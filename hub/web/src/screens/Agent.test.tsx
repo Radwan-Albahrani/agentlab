@@ -103,6 +103,7 @@ describe('failed chats', () => {
       {
         name: 'host',
         chat: '',
+        chats: [],
         running: 0,
         background: 0,
         waiting: 0,
@@ -176,8 +177,91 @@ describe('failed chats', () => {
   });
 });
 
+describe('running chats', () => {
+  const at = Date.now() / 1000;
+  const chat = (n: number, extra: object = {}) => ({
+    thread: `t${n}`,
+    title: `Chat number ${n}`,
+    since: at - 600 * n,
+    waiting: false,
+    background: false,
+    link: `t3code://threads/e/t${n}`,
+    ...extra,
+  });
+  const board = (chats: object[]) => ({
+    agents: [
+      {
+        name: 'host',
+        chat: 't3code://threads/e/t1',
+        chats,
+        running: chats.length,
+        background: 0,
+        waiting: 0,
+        done: 6,
+        failed: 0,
+        recovered: 0,
+        limited: 0,
+        resumesAt: null,
+      },
+    ],
+  });
+  const apps = { agents: [{ agent: 'host', environment: 'e', phone: false, desktop: false }] };
+
+  it('names each running chat with its state and how long, and opens that exact chat', async () => {
+    const tab = vi.spyOn(go, 'tab').mockReturnValue(true);
+    show('/agents/host', {
+      '/api/now': board([chat(1), chat(2, { waiting: true })]),
+      '/api/t3-apps': apps,
+    });
+    const row = await screen.findByRole('button', { name: /Chat number 2/ });
+    expect(within(row).getByText('Waits on you · 20 min')).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: /Chat number 1/ })).getByText('Working · 10 min')).toBeTruthy();
+    await vi.waitFor(() => {
+      fireEvent.click(row);
+      expect(tab).toHaveBeenCalledWith('/api/agents/host/t3?to=%2Fthreads%2Fe%2Ft2');
+    });
+  });
+
+  it('the Working card names its one chat and opens it', async () => {
+    const tab = vi.spyOn(go, 'tab').mockReturnValue(true);
+    show('/agents/host', { '/api/now': board([chat(1)]), '/api/t3-apps': apps });
+    const card = await screen.findByRole('button', { name: /^WorkingChat number 1/ });
+    await vi.waitFor(() => {
+      fireEvent.click(card);
+      expect(tab).toHaveBeenCalledWith('/api/agents/host/t3?to=%2Fthreads%2Fe%2Ft1');
+    });
+  });
+
+  it('shows five, then "+N more" for the list of all', async () => {
+    show('/agents/host', { '/api/now': board([1, 2, 3, 4, 5, 6, 7].map((n) => chat(n))) });
+    await screen.findByRole('button', { name: /Chat number 5/ });
+    expect(screen.queryByRole('button', { name: /Chat number 6/ })).toBeNull();
+    expect(screen.getByRole('link', { name: /\+2 more/ }).getAttribute('href')).toBe('/agents/host#running');
+    expect(screen.getByRole('link', { name: /Working7 chats/ }).getAttribute('href')).toBe('/agents/host#running');
+  });
+
+  it('the full list has every chat', async () => {
+    show('/agents/host#running', { '/api/now': board([1, 2, 3, 4, 5, 6, 7].map((n) => chat(n))) });
+    await screen.findByRole('button', { name: /Chat number 7/ });
+    expect(screen.getAllByRole('button', { name: /Chat number/ })).toHaveLength(7);
+    expect(screen.queryByText(/more/)).toBeNull();
+  });
+
+  it('says nothing is running when nothing is', async () => {
+    show('/agents/host#running', { '/api/now': board([]) });
+    await expect(screen.findByText('Nothing running')).resolves.toBeTruthy();
+  });
+
+  it('names no chat on an agent that is not yours', async () => {
+    const theirs = { ...hostPage, agent: { ...hostPage.agent, host: false }, mine: false };
+    show('/agents/host', { '/api/agents/host': theirs, '/api/now': board([chat(1)]) });
+    await screen.findByText('Right now');
+    expect(screen.queryByText(/Chat number 1/)).toBeNull();
+  });
+});
+
 describe('paused chats', () => {
-  const idle = { chat: '', running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
   const waiting = {
     agents: [
       { ...idle, name: 'host', limited: 3, resumesAt: 1_790_003_600 },

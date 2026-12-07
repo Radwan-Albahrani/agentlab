@@ -101,7 +101,7 @@ export interface RunAsk {
   at: number;
 }
 
-// a stopped or failed run's chats as its agent last reported them (at: that report's time)
+// a stopped or failed run's chats as its agent last reported them (at: that report's time, epoch ms)
 export interface RunHalt {
   state: Halt;
   why: string;

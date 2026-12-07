@@ -3,6 +3,7 @@
 // chat's questions, and its database read-only for whether a chat still runs.
 import { accessSync, constants, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { EFFORT_OPTION } from '@agentlab/contracts/bridge';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
@@ -22,7 +23,6 @@ import { and, desc, eq, inArray, like, max, notInArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
-const LOW_EFFORT: Record<string, string> = { claudeAgent: 'effort=low', codex: 'reasoningEffort=low' }; // by driver
 const SONNET = 'claude-sonnet-5-5'; // a companion's standard model
 
 // The running server's own t3: a newer installed CLI refuses its database until the server restarts onto it.
@@ -91,13 +91,18 @@ function driverOf(ctx: Ctx, instance: string): string {
   return str(one['driver']) || instance;
 }
 
+// `t3 thread start` flags for a reasoning effort on a provider instance: its driver's own option; [] when it has none.
+export function effortArgs(ctx: Ctx, instance: string, effort: string | undefined): string[] {
+  const option = EFFORT_OPTION[driverOf(ctx, instance)];
+  return option && effort ? ['--option', `${option}=${effort}`] : [];
+}
+
 // `t3 thread start` flags for the fast model at low effort; [] (the default model) when there is none.
 export function fastArgs(ctx: Ctx): string[] {
   const fast = fastModel(ctx);
   if (!fast) return [];
   const instance = str(fast['instanceId']);
-  const effort = LOW_EFFORT[driverOf(ctx, instance)];
-  return ['--provider', instance, '--model', str(fast['model']), ...(effort ? ['--option', effort] : [])];
+  return ['--provider', instance, '--model', str(fast['model']), ...effortArgs(ctx, instance, 'low')];
 }
 
 // Sonnet on the default model's instance when that runs Claude and is another model; T3 has no setting for it.
@@ -108,10 +113,23 @@ export function standardModel(ctx: Ctx): Json | undefined {
   return { instanceId: instance, model: SONNET };
 }
 
-// `t3 thread start` flags for Sonnet at T3's default effort; [] (the default model) when there is none.
-export function standardArgs(ctx: Ctx): string[] {
+// `t3 thread start` flags for Sonnet at `effort` (the model's default when none); [] (the default model) when there is
+// no Sonnet to pick.
+export function standardArgs(ctx: Ctx, effort?: string): string[] {
   const standard = standardModel(ctx);
-  return standard ? ['--provider', str(standard['instanceId']), '--model', SONNET] : [];
+  if (!standard) return [];
+  const instance = str(standard['instanceId']);
+  return ['--provider', instance, '--model', SONNET, ...effortArgs(ctx, instance, effort)];
+}
+
+// `t3 thread start` flags for the default model at `effort`; [] (T3's own defaults) when none is asked for.
+export function defaultArgs(ctx: Ctx, effort?: string): string[] {
+  const def = defaultSelection(ctx);
+  const instance = str(def?.['instanceId']);
+  const model = str(def?.['model']);
+  return instance && model && effort
+    ? ['--provider', instance, '--model', model, ...effortArgs(ctx, instance, effort)]
+    : [];
 }
 
 // A new chat (fast: on T3's quick model; standard: on Sonnet when the default is Claude): its thread id, or why not.
