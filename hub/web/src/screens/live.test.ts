@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { NowAgent, RunningChat } from '../api/types';
+import type { NowAgent, RunningChat } from '@agentlab/contracts/hub';
 import { outsideRuns } from './live';
 
 const chat = (title: string): RunningChat => ({ thread: title, title, since: 0, waiting: false, background: false, link: '' });

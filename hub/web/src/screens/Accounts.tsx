@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useAccounts, useEnvValue, useNav } from '../api/queries';
-import type { AccountsPage } from '../api/types';
+import type { AccountsPage } from '@agentlab/contracts/hub-agents';
 import { agentName } from '../lib/hostAgent';
 import { ago, plural } from '../lib/format';
 import {
@@ -81,7 +81,7 @@ export default function Accounts() {
 
 function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: string }) {
   const act = useAccountAct(agent);
-  const tools = [d.github, ...(d.tools ?? [])];
+  const tools = [d.github, ...d.tools];
   const added = d.connectors.filter((c) => c.added);
   const ready = added.filter((c) => c.ready).length;
   const [adding, setAdding] = useState(false);
@@ -102,8 +102,8 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           <FlowRow key={f.key} agent={agent} f={f} keys={d.keys} next={!ai} />
         ))}
       </Group>
-      {d.pool && <PoolGroup agent={agent} pool={d.pool} keys={d.keys} />}
-      {d.pool && poolSummary(d.pool) && !d.pool.running && (
+      <PoolGroup agent={agent} pool={d.pool} keys={d.keys} />
+      {poolSummary(d.pool) && !d.pool.running && (
         <Group>
           <Row icon={<GlyphTile icon="alert" tone="warn" />} title="The pool isn’t running" detail={poolSummary(d.pool)} />
         </Group>
@@ -128,59 +128,55 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           }}
         />
       </Group>
-      {d.codeMode !== undefined && (
-        <Group footer="Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first.">
-          <SwitchRow
-            icon={<GlyphTile icon="command" />}
-            title="Code mode"
-            checked={d.codeMode}
-            onCheckedChange={(on) => void act({ action: 'code-mode', on })}
+      <Group footer="Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first.">
+        <SwitchRow
+          icon={<GlyphTile icon="command" />}
+          title="Code mode"
+          checked={d.codeMode}
+          onCheckedChange={(on) => void act({ action: 'code-mode', on })}
+        />
+      </Group>
+      <Group footer="Chats ask an index of your T3 projects’ code where things are, instead of reading files to find out. It stays on this agent and never goes into a repository.">
+        <SwitchRow
+          icon={<GlyphTile icon="search" />}
+          title="Code index"
+          checked={d.codeIndex.on}
+          onCheckedChange={(on) => void act({ action: 'code-index', on })}
+        />
+        {/* the status and each repository not indexed get rows of their own so their lines wrap instead of being cut */}
+        {d.codeIndex.on && (
+          <Row
+            icon={
+              d.codeIndex.paused ? (
+                <GlyphTile icon="pause" tone="warn" />
+              ) : d.codeIndex.updated ? (
+                <GlyphTile icon="check" tone="ok" />
+              ) : (
+                <GlyphTile icon="clock" />
+              )
+            }
+            title={d.codeIndex.detail}
+            detail={
+              d.codeIndex.paused ? (
+                <Wraps>{d.codeIndex.paused}</Wraps>
+              ) : d.codeIndex.updated ? (
+                `Updated ${ago(d.codeIndex.updated)}`
+              ) : undefined
+            }
+            wrap
           />
-        </Group>
-      )}
-      {d.codeIndex && (
-        <Group footer="Chats ask an index of your T3 projects’ code where things are, instead of reading files to find out. It stays on this agent and never goes into a repository.">
-          <SwitchRow
-            icon={<GlyphTile icon="search" />}
-            title="Code index"
-            checked={d.codeIndex.on}
-            onCheckedChange={(on) => void act({ action: 'code-index', on })}
-          />
-          {/* the status and each repository not indexed get rows of their own so their lines wrap instead of being cut */}
-          {d.codeIndex.on && (
+        )}
+        {d.codeIndex.on &&
+          d.codeIndex.notIndexed.map((s) => (
             <Row
-              icon={
-                d.codeIndex.paused ? (
-                  <GlyphTile icon="pause" tone="warn" />
-                ) : d.codeIndex.updated ? (
-                  <GlyphTile icon="check" tone="ok" />
-                ) : (
-                  <GlyphTile icon="clock" />
-                )
-              }
-              title={d.codeIndex.detail}
-              detail={
-                d.codeIndex.paused ? (
-                  <Wraps>{d.codeIndex.paused}</Wraps>
-                ) : d.codeIndex.updated ? (
-                  `Updated ${ago(d.codeIndex.updated)}`
-                ) : undefined
-              }
+              key={s.name}
+              icon={<GlyphTile icon="alert" tone="warn" />}
+              title={`Not indexed: ${s.name}`}
+              detail={<Wraps>{s.why}</Wraps>}
               wrap
             />
-          )}
-          {d.codeIndex.on &&
-            d.codeIndex.notIndexed.map((s) => (
-              <Row
-                key={s.name}
-                icon={<GlyphTile icon="alert" tone="warn" />}
-                title={`Not indexed: ${s.name}`}
-                detail={<Wraps>{s.why}</Wraps>}
-                wrap
-              />
-            ))}
-        </Group>
-      )}
+          ))}
+      </Group>
       {d.env && <EnvVars agent={agent} env={d.env} />}
     </>
   );

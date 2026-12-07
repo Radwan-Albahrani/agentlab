@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { AccountPool, AccountsPage, Connector, Flow, PoolAccount } from '../api/types';
+import type { Connector, Flow, Pool as AccountPool, PoolAccount } from '@agentlab/contracts/accounts';
+import type { AccountsPage } from '@agentlab/contracts/hub-agents';
 import { span } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {
@@ -59,7 +60,17 @@ export const signedIn = (flows: Flow[]) =>
     .join(' + ');
 
 /** One provider: Claude, Codex, GitHub, a tool. `next`: signing in here is the thing to do now. */
-export function FlowRow({ agent, f, keys, next }: { agent: string; f: Flow; keys: Keys; next?: boolean }) {
+export function FlowRow({
+  agent,
+  f,
+  keys,
+  next,
+}: {
+  agent: string;
+  f: Flow | AccountsPage['github'];
+  keys: Keys;
+  next?: boolean;
+}) {
   const run = useAccountAct(agent);
   const [open, setOpen] = useState(false);
   const start = (how?: string) => {
@@ -72,7 +83,7 @@ export function FlowRow({ agent, f, keys, next }: { agent: string; f: Flow; keys
       <Row
         icon={<BrandTile name={f.key} label={f.name} />}
         title={f.name}
-        detail={f.key === 'github' && f.signedIn && f.mcpReady ? `${detail} · git, gh and MCP` : detail}
+        detail={'mcpReady' in f && f.signedIn && f.mcpReady ? `${detail} · git, gh and MCP` : detail}
         trailing={
           f.active ? (
             <Status tone="info" live>

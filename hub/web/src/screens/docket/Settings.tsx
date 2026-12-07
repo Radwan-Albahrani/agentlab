@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { useDocketAct, useDocketArchived, useDocketBoard, type DocketAct } from '../../api/docket';
-import type { DocketBoard, DocketBoardRole, DocketLabel, DocketPipeline, DocketProject } from '../../api/types';
+import type {
+  Board as DocketBoard,
+  BoardRole as DocketBoardRole,
+  Label as DocketLabel,
+  Pipeline as DocketPipeline,
+  Project as DocketProject,
+} from '@agentlab/contracts/docket';
 import { BOARD_KEY, resyncLine, ROLE_HELP, ROLE_LABEL } from '../../lib/docket';
 import {
   addStatus,

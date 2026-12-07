@@ -1,4 +1,4 @@
-import type { Event } from '../api/types';
+import type { Event } from '@agentlab/contracts/hub-parts';
 import { notable } from './activity';
 
 const ev = (at: number, kind: string, ok: boolean, group?: Event['group']): Event => ({

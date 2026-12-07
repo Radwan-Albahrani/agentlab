@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Watch, WatchClaim, WatchHit, WatchState } from '../api/types';
+import type { AgentWatch as Watch } from '@agentlab/contracts/hub-agents';
+import type { ClaimView as WatchClaim, HitView as WatchHit, WatchState } from '@agentlab/contracts/watch';
 import {
   checksLine,
   claimLine,

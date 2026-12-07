@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useCompanionTasks } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
-import type { Channel, Companion, Event, Poll, Task, TaskKindFilter, TaskOutcome } from '../api/types';
+import type { Channel, Companion, Poll, Task, TaskKindFilter, TaskOutcome } from '@agentlab/contracts/hub-companions';
+import type { Event } from '@agentlab/contracts/hub-parts';
 import { lastMove, taskStep } from '../lib/agentState';
 import {
   askers,

@@ -1,4 +1,4 @@
-import type { DocketStatus, DocketTools } from '../api/types';
+import type { Status as DocketStatus, Tools as DocketTools } from '@agentlab/contracts/docket';
 import {
   addStatus,
   deriveHandle,
@@ -109,7 +109,12 @@ describe('how much agents do on their own', () => {
   });
 });
 
-const tool = (name: string, title: string, writes: boolean) => ({ name, title, description: `${title}, said longer`, writes });
+const tool = (name: DocketTools['tools'][number]['name'], title: string, writes: boolean) => ({
+  name,
+  title,
+  description: `${title}, said longer`,
+  writes,
+});
 const TOOLS: Pick<DocketTools, 'tools'> = {
   tools: [
     tool('search_issues', 'Search issues', false),

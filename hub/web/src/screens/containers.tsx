@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import type { Container, Stack } from '../api/types';
+import type { Container, Stack } from '@agentlab/contracts/hub-parts';
 import { capitalize, containerLabel } from '../lib/format';
 import { healthWord, isCompanionStack, readStatus, useContainerRestart } from '../lib/stacks';
 import { useCanSee } from '../api/useCanSee';

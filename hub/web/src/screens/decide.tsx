@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Asked } from '../api/actions';
-import type { ChatAppId, Decision } from '../api/types';
+import type { Decision } from '@agentlab/contracts/hub-companions';
+import type { ChatAppId } from '@agentlab/contracts/hub-parts';
 import { writesSlack } from '../lib/companion';
 import type { DecisionState } from '../lib/decision';
 import { ago } from '../lib/format';

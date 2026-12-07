@@ -13,7 +13,7 @@ import {
 } from 'liquid-glass-ui-sdk';
 import { colors, font, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { memo, useEffect, useRef, type ReactNode } from 'react';
-import type { DocketBoard, DocketCard, DocketStatus } from '../api/types';
+import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/contracts/docket';
 import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec, type IssuePreset } from '../lib/docket';
 import { useFolded, type Display } from '../lib/docketPrefs';
 import { plural } from '../lib/format';

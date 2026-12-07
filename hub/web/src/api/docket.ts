@@ -3,7 +3,13 @@ import { useCallback, useEffect } from 'react';
 import { useFeedback } from '../lib/feedback';
 import { api, postFor } from './client';
 import { every } from './live';
-import type * as T from './types';
+import type {
+  Reply as DocketReply,
+  Board as DocketBoard,
+  ClosedPage as DocketClosedPage,
+  Issue as DocketIssue,
+  IssueCard as DocketCard,
+} from '@agentlab/contracts/docket';
 
 /** The boards the viewer is on, with their counts (and, for an admin, the counts of the others). */
 export const useDocketBoards = () =>
@@ -16,7 +22,7 @@ export function useDocketBoard(ref: string) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: ['docket', 'board', ref],
-    queryFn: () => api.docketBoard(ref, qc.getQueryData<T.DocketBoard>(['docket', 'board', ref])),
+    queryFn: () => api.docketBoard(ref, qc.getQueryData<DocketBoard>(['docket', 'board', ref])),
     enabled: ref !== '',
     refetchInterval: every(5000),
     retry: false,
@@ -69,7 +75,7 @@ export function usePrefetchBoard(ref: string) {
     if (ref)
       qc.query({
         queryKey: ['docket', 'board', ref],
-        queryFn: () => api.docketBoard(ref, qc.getQueryData<T.DocketBoard>(['docket', 'board', ref])),
+        queryFn: () => api.docketBoard(ref, qc.getQueryData<DocketBoard>(['docket', 'board', ref])),
         retry: false,
       }).catch(() => undefined); // its page says why it failed
   }, [ref, qc]);
@@ -149,7 +155,7 @@ export function useCompanionAct(agent: string): CompanionAct {
 }
 
 /** The board with `card` (an action's reply) in place of its old copy, or added when it is new to the board. */
-export const withCard = (d: T.DocketBoard, card: T.DocketCard): T.DocketBoard => {
+export const withCard = (d: DocketBoard, card: DocketCard): DocketBoard => {
   if (card.board !== d.board.id) return d;
   if (card.archived) return { ...d, issues: d.issues.filter((c) => c.id !== card.id) };
   const old = d.issues.some((c) => c.id === card.id);
@@ -157,7 +163,7 @@ export const withCard = (d: T.DocketBoard, card: T.DocketCard): T.DocketBoard =>
 };
 
 /** The older closed pages with `card` in place of its old copy (gone when archived); a card not on them stays off. */
-const withOlderCard = (old: InfiniteData<T.DocketClosedPage>, card: T.DocketCard): InfiniteData<T.DocketClosedPage> => ({
+const withOlderCard = (old: InfiniteData<DocketClosedPage>, card: DocketCard): InfiniteData<DocketClosedPage> => ({
   ...old,
   pages: old.pages.map((p) => ({
     ...p,
@@ -166,14 +172,14 @@ const withOlderCard = (old: InfiniteData<T.DocketClosedPage>, card: T.DocketCard
 });
 
 export interface ActOptions {
-  shown?: (d: T.DocketBoard) => T.DocketBoard; // the board's change, shown at once
-  issue?: { ref: string; shown: (i: T.DocketIssue) => T.DocketIssue }; // the open issue's change, shown at once
+  shown?: (d: DocketBoard) => DocketBoard; // the board's change, shown at once
+  issue?: { ref: string; shown: (i: DocketIssue) => DocketIssue }; // the open issue's change, shown at once
   quiet?: boolean;
   rethrow?: boolean;
 }
 
 /** One of Docket's changes: its path (contracts' docket.ts) and what it sends. */
-export type DocketAct = (path: string, body: Record<string, unknown>, opts?: ActOptions) => Promise<T.DocketReply | null>;
+export type DocketAct = (path: string, body: Record<string, unknown>, opts?: ActOptions) => Promise<DocketReply | null>;
 
 /** Sends one of the viewer's changes on board `board` (its key, as the board's query has it). `shown` changes the
  * board at once (an optimistic move) and `issue` the open issue (a new comment); both are put back when Docket
@@ -186,8 +192,8 @@ export function useDocketAct(board: string): DocketAct {
     async (path, body, opts = {}) => {
       const key = ['docket', 'board', board];
       const issueKey = ['docket', 'issue', opts.issue?.ref];
-      const before = qc.getQueryData<T.DocketBoard>(key);
-      const issueBefore = opts.issue ? qc.getQueryData<T.DocketIssue>(issueKey) : undefined;
+      const before = qc.getQueryData<DocketBoard>(key);
+      const issueBefore = opts.issue ? qc.getQueryData<DocketIssue>(issueKey) : undefined;
       if (opts.shown && before) {
         await qc.cancelQueries({ queryKey: key });
         qc.setQueryData(key, opts.shown(before));
@@ -198,15 +204,12 @@ export function useDocketAct(board: string): DocketAct {
       }
       try {
         const reply = await api.docketAct(path, body);
-        if (!opts.quiet && reply.message) toast(reply.message, false, reply.issue?.stage === 'stopping');
-        const card = reply.issue;
+        const card = 'issue' in reply ? reply.issue : null;
+        if (!opts.quiet && reply.message) toast(reply.message, false, card?.stage === 'stopping');
         if (card) {
           // the card is in already: the board itself is read again when the live stream says Docket changed
-          qc.setQueryData<T.DocketBoard>(key, (d) => d && withCard(d, card));
-          qc.setQueryData<InfiniteData<T.DocketClosedPage>>(
-            ['docket', 'closed', board],
-            (old) => old && withOlderCard(old, card),
-          );
+          qc.setQueryData<DocketBoard>(key, (d) => d && withCard(d, card));
+          qc.setQueryData<InfiniteData<DocketClosedPage>>(['docket', 'closed', board], (old) => old && withOlderCard(old, card));
           void qc.invalidateQueries({ queryKey: ['docket', 'boards'] });
           void qc.invalidateQueries({ queryKey: ['docket', 'inbox'] });
           void qc.invalidateQueries({ queryKey: ['docket', 'issue'] });

@@ -1,20 +1,72 @@
 import { seenBuild } from '../lib/newVersion';
 import type { T3Agent } from '../lib/t3';
-import type * as T from './types';
+import type { AgentCompanions, Device, PairLink } from '@agentlab/contracts/accounts';
+import type {
+  Reply as DocketReply,
+  Archived as DocketArchived,
+  Board as DocketBoard,
+  BoardKind as DocketBoardKind,
+  Boards as DocketBoards,
+  ClosedPage as DocketClosedPage,
+  GrantOffer as DocketGrantOffer,
+  Imported as DocketImported,
+  Inbox as DocketInbox,
+  Issue as DocketIssue,
+  LinearTeam as DocketLinearTeam,
+  Tools as DocketTools,
+  Uploaded as DocketUploaded,
+} from '@agentlab/contracts/docket';
+import type { ActivityPage, Found, Nav, NowBoard, Overview } from '@agentlab/contracts/hub';
+import type {
+  AccountsPage,
+  AgentNudge as Nudge,
+  AgentPage,
+  Agents,
+  FailedChat,
+  PausedChat,
+  WatchesPage,
+} from '@agentlab/contracts/hub-agents';
+import type {
+  CasePage,
+  Companion,
+  CompanionSecrets,
+  Instructions,
+  Routing,
+  RoutingTry,
+  Task,
+  TaskPage,
+  TaskQuery,
+} from '@agentlab/contracts/hub-companions';
+import type { ActivityFilter } from '@agentlab/contracts/hub-parts';
+import type {
+  ChannelsPage,
+  Cleanup,
+  ConfigFile,
+  Configs,
+  DisplaySettings,
+  HubJob,
+  JobsPage,
+  Manage,
+  Notifications,
+  Secrets,
+  Services,
+  Storage,
+} from '@agentlab/contracts/hub-system';
+import type { JobView } from '@agentlab/contracts/jobs';
 
 export class ApiError extends Error {
   readonly status: number;
   /** Docket's one-tap way past its refusal, when it has one. */
-  readonly offer: T.DocketGrantOffer | undefined;
+  readonly offer: DocketGrantOffer | undefined;
 
-  constructor(message: string, status: number, offer?: T.DocketGrantOffer) {
+  constructor(message: string, status: number, offer?: DocketGrantOffer) {
     super(message);
     this.status = status;
     this.offer = offer;
   }
 }
 
-type Body = { error?: string; offer?: T.DocketGrantOffer } & Record<string, unknown>;
+type Body = { error?: string; offer?: DocketGrantOffer } & Record<string, unknown>;
 
 function failed(body: Body, status: number): ApiError {
   return new ApiError(body.error || `HTTP ${status}`, status, body.offer?.kind === 'grant' ? body.offer : undefined);
@@ -97,91 +149,91 @@ export async function postFor<R>(url: string, body: Record<string, unknown> = {}
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
 
 export const api = {
-  nav: () => get<T.Nav>('/api/nav'),
-  overview: () => get<T.Overview>('/api/overview'),
-  now: () => get<T.NowBoard>('/api/now'),
-  activity: (show: T.ActivityFilter, page: number) => get<T.ActivityPage>(`/api/activity?${q({ show, page: String(page) })}`),
-  search: (q: string) => get<{ results: T.Found[] }>(`/api/search?q=${encodeURIComponent(q)}`),
-  agents: () => get<T.Agents>('/api/agents'),
-  agent: (name: string) => get<T.AgentPage>(`/api/agents/${name}`),
-  accounts: (name: string) => get<T.AccountsPage>(`/api/agents/${name}/accounts`),
+  nav: () => get<Nav>('/api/nav'),
+  overview: () => get<Overview>('/api/overview'),
+  now: () => get<NowBoard>('/api/now'),
+  activity: (show: ActivityFilter, page: number) => get<ActivityPage>(`/api/activity?${q({ show, page: String(page) })}`),
+  search: (q: string) => get<{ results: Found[] }>(`/api/search?q=${encodeURIComponent(q)}`),
+  agents: () => get<Agents>('/api/agents'),
+  agent: (name: string) => get<AgentPage>(`/api/agents/${name}`),
+  accounts: (name: string) => get<AccountsPage>(`/api/agents/${name}/accounts`),
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
-  devices: (name: string) => get<{ devices: T.Device[] }>(`/api/agents/${name}/devices`),
+  devices: (name: string) => get<{ devices: Device[] }>(`/api/agents/${name}/devices`),
   t3Apps: () => get<{ agents: T3Agent[] }>('/api/t3-apps'),
-  nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
-  failedChats: (name: string) => get<{ chats: T.FailedChat[] }>(`/api/agents/${name}/failed`),
-  watches: (name: string) => get<T.WatchesPage>(`/api/agents/${name}/watches`),
-  pausedChats: (name: string) => get<{ chats: T.PausedChat[] }>(`/api/agents/${name}/paused`),
-  pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
-  channels: () => get<T.ChannelsPage>('/api/channels'),
-  companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),
-  companionSecrets: (name: string) => get<T.CompanionSecrets>(`/api/companions/${name}/secrets`),
+  nudges: (name: string) => get<{ nudges: Nudge[] }>(`/api/agents/${name}/nudges`),
+  failedChats: (name: string) => get<{ chats: FailedChat[] }>(`/api/agents/${name}/failed`),
+  watches: (name: string) => get<WatchesPage>(`/api/agents/${name}/watches`),
+  pausedChats: (name: string) => get<{ chats: PausedChat[] }>(`/api/agents/${name}/paused`),
+  pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<PairLink>(`/api/agents/${name}/pair`, { kind, label }),
+  channels: () => get<ChannelsPage>('/api/channels'),
+  companion: (name: string) => get<Companion>(`/api/companions/${name}`),
+  companionSecrets: (name: string) => get<CompanionSecrets>(`/api/companions/${name}/secrets`),
   companionCases: (name: string, show: string, limit: number) =>
-    get<T.CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
-  companionTasks: (name: string, f: T.TaskQuery) =>
-    get<T.TaskPage>(
+    get<CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
+  companionTasks: (name: string, f: TaskQuery) =>
+    get<TaskPage>(
       `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit) })}`,
     ),
-  companionTask: (name: string, id: string) => get<T.Task>(`/api/companions/${name}/tasks/${encodeURIComponent(id)}`),
+  companionTask: (name: string, id: string) => get<Task>(`/api/companions/${name}/tasks/${encodeURIComponent(id)}`),
   companionSecretValue: (name: string, file: string) =>
     get<{ value: string }>(`/api/companions/${name}/secrets/value?${q({ file })}`),
-  companionRouting: (name: string) => get<T.Routing>(`/api/companions/${name}/routing`),
-  companionInstructions: (name: string) => get<T.Instructions>(`/api/companions/${name}/instructions`),
+  companionRouting: (name: string) => get<Routing>(`/api/companions/${name}/routing`),
+  companionInstructions: (name: string) => get<Instructions>(`/api/companions/${name}/instructions`),
   companionRoutingTry: (name: string, example: Record<string, unknown>) =>
-    postFor<T.RoutingTry>(`/api/companions/${name}/routing/try`, example),
+    postFor<RoutingTry>(`/api/companions/${name}/routing/try`, example),
   companionLogs: (name: string) => get<{ text: string; at: number }>(`/api/companions/${name}/logs`),
-  services: () => get<T.Services>('/api/services'),
+  services: () => get<Services>('/api/services'),
   logs: (name: string) => get<{ text: string; at: number }>(`/api/logs?${q({ name })}`),
-  configs: () => get<T.Configs>('/api/configs'),
-  config: (id: string) => get<T.ConfigFile>(`/api/config?${q({ id })}`),
-  storage: () => get<T.Storage>('/api/storage'),
-  cleanup: () => get<T.Cleanup>('/api/cleanup'),
-  jobs: () => get<T.JobsPage>('/api/jobs'),
+  configs: () => get<Configs>('/api/configs'),
+  config: (id: string) => get<ConfigFile>(`/api/config?${q({ id })}`),
+  storage: () => get<Storage>('/api/storage'),
+  cleanup: () => get<Cleanup>('/api/cleanup'),
+  jobs: () => get<JobsPage>('/api/jobs'),
   job: (source: string, queue: string, id: string) =>
-    get<{ job: T.HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),
-  manage: () => get<T.Manage>('/api/manage'),
+    get<{ job: HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),
+  manage: () => get<Manage>('/api/manage'),
   jobLog: (id: string) => get<{ text: string }>(`/api/manage/jobs/${id}/log`),
-  secrets: () => get<T.Secrets>('/api/secrets'),
+  secrets: () => get<Secrets>('/api/secrets'),
   secretValue: (name: string) => get<{ value: string }>(`/api/secrets/value?${q({ name })}`),
   secretVersions: (name: string) => get<{ versions: string[] }>(`/api/secrets/versions?${q({ name })}`),
-  notifications: () => get<T.Notifications>('/api/notifications'),
-  display: () => get<T.DisplaySettings>('/api/display'),
-  docketBoards: () => get<T.DocketBoards>('/api/docket/boards'),
-  docketBoard: (board: string, known?: T.DocketBoard) => versioned(`/api/docket/board?${q({ board })}`, known),
-  docketClosed: (board: string, before: string) => get<T.DocketClosedPage>(`/api/docket/closed?${q({ board, before })}`),
+  notifications: () => get<Notifications>('/api/notifications'),
+  display: () => get<DisplaySettings>('/api/display'),
+  docketBoards: () => get<DocketBoards>('/api/docket/boards'),
+  docketBoard: (board: string, known?: DocketBoard) => versioned(`/api/docket/board?${q({ board })}`, known),
+  docketClosed: (board: string, before: string) => get<DocketClosedPage>(`/api/docket/closed?${q({ board, before })}`),
   // the file's bytes as the body; `issue` also links it to that issue
   docketUpload: (where: { board: string; issue?: string }, file: File, onProgress?: (done: number) => void) =>
-    upload<T.DocketUploaded>(
+    upload<DocketUploaded>(
       `/api/docket/upload?${q({ board: where.board, ...(where.issue ? { issue: where.issue } : {}), name: file.name.slice(0, 200) })}`,
       file,
       onProgress,
     ),
-  docketIssue: (ref: string) => get<T.DocketIssue>(`/api/docket/issue?${q({ ref })}`),
+  docketIssue: (ref: string) => get<DocketIssue>(`/api/docket/issue?${q({ ref })}`),
   docketSearch: (board: string, words: string) => get<{ ids: string[] }>(`/api/docket/search?${q({ board, q: words })}`),
-  docketArchived: (board: string) => get<T.DocketArchived>(`/api/docket/archived?${q({ board })}`),
-  docketInbox: () => get<T.DocketInbox>('/api/docket/inbox'),
-  docketTools: () => get<T.DocketTools>('/api/docket/tools'),
+  docketArchived: (board: string) => get<DocketArchived>(`/api/docket/archived?${q({ board })}`),
+  docketInbox: () => get<DocketInbox>('/api/docket/inbox'),
+  docketTools: () => get<DocketTools>('/api/docket/tools'),
   // one of Docket's changes (contracts' docket.ts names each one's path): its toast and the issue it changed
   docketAct: (path: string, body: Record<string, unknown>) =>
-    request<T.DocketReply>(`/api/docket/${path}`, {
+    request<DocketReply>(`/api/docket/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
   // a Linear key not kept yet goes in a POST body only, never in an address
   docketLinearTeams: (key: string) =>
-    request<{ teams: T.DocketLinearTeam[] }>('/api/docket/linear-teams', {
+    request<{ teams: DocketLinearTeam[] }>('/api/docket/linear-teams', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key }),
     }),
-  docketLinearImport: (body: { key: string; team: string; kind: T.DocketBoardKind; name: string }) =>
-    request<T.DocketImported>('/api/docket/linear-import', {
+  docketLinearImport: (body: { key: string; team: string; kind: DocketBoardKind; name: string }) =>
+    request<DocketImported>('/api/docket/linear-import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-  docketImportJob: (job: string) => get<{ job: T.JobView }>(`/api/docket/linear-import?${q({ job })}`),
-  agentCompanions: (agent: string) => get<T.AgentCompanions>(`/api/agents/${agent}/companions`),
+  docketImportJob: (job: string) => get<{ job: JobView }>(`/api/docket/linear-import?${q({ job })}`),
+  agentCompanions: (agent: string) => get<AgentCompanions>(`/api/agents/${agent}/companions`),
 };

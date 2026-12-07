@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useDevices, useFailedChats, useNowBoard, useNudges, usePausedChats, useRestoreNudge } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
-import type { Device, FailedChat, Nudge, NudgeState, PairLink, PausedChat } from '../api/types';
+import type { Device, NudgeState, PairLink } from '@agentlab/contracts/accounts';
+import type { AgentNudge as Nudge, FailedChat, PausedChat } from '@agentlab/contracts/hub-agents';
 import { ago, capitalize, clock, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {

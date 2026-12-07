@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ApiProvider } from '../../api/provider';
-import type { DocketArchivedBoard } from '../../api/types';
+import type { ArchivedBoard as DocketArchivedBoard } from '@agentlab/contracts/docket';
 import { AskProvider } from '../../ds';
 import { Toasts } from '../../ds/chrome';
 import { deleteLines, namesBoard } from '../../lib/docket';
