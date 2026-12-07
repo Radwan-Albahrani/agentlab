@@ -48,7 +48,6 @@ const ATTACH = { value: 'attach', label: 'Attach an image or a PDF', icon: 'phot
 
 const firstOpen = (d: DocketBoard) =>
   (d.statuses.find((s) => s.role === 'backlog') ?? d.statuses.find((s) => !isClosedType(s.type)))?.id ?? '';
-const linearOn = (d: DocketBoard) => d.board.linear.state !== 'off' && !!d.board.linear.team;
 
 interface Draft {
   status: string;
@@ -153,7 +152,6 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
   const [title, setTitle] = useState(preset.title ?? '');
   const [body, setBody] = useState('');
   const [draft, setDraft] = useState<Draft>(() => startDraft(d, preset));
-  const [linear, setLinear] = useState(true);
   const [more, setMore] = useState(false);
   const [kind, setKind] = useState<PickKind | 'parent' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -205,11 +203,7 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
   const submit = async () => {
     if (!d || !title.trim() || busy || switching || isUploading(body)) return;
     setBusy(true);
-    const reply = await act(
-      'create-issue',
-      { board: d.board.id, title: title.trim(), body, ...draft, linear: linearOn(d) && linear },
-      { quiet: true },
-    );
+    const reply = await act('create-issue', { board: d.board.id, title: title.trim(), body, ...draft }, { quiet: true });
     setBusy(false);
     if (!reply) return;
     const made = reply.issue;
@@ -401,11 +395,6 @@ function Form({ open, preset, onOpenChange }: { open: boolean; preset: IssuePres
               >
                 {parent ? `Under ${parent.identifier}` : 'Parent issue'}
               </SheetChip>
-            )}
-            {d && linearOn(d) && (
-              <ToggleChip icon="link" on={linear} onChange={setLinear}>
-                Also in Linear
-              </ToggleChip>
             )}
             {/* a desktop has its switch at the foot */}
             {!wide && (

@@ -219,7 +219,7 @@ function follower(ctx: Ctx, assignee: Assignee | null): string | undefined {
 }
 
 async function pushLinear(ctx: Ctx, board: BoardRow, issue: IssueRow): Promise<void> {
-  if (!board.linear.on || (!issue.linearId && !issue.linearWanted)) return;
+  if (!board.linear.on || !board.linear.team) return;
   ctx.db
     .update(issues)
     .set({ linearSync: { state: 'pending', note: '' } })
@@ -242,7 +242,6 @@ function canCreate(ctx: Ctx, who: Who, board: BoardRow): void {
 export interface NewIssue extends Fields {
   title: string;
   status?: string | undefined;
-  linear?: boolean | undefined;
 }
 
 export async function createIssue(
@@ -292,7 +291,6 @@ export async function createIssue(
     linearKey: '',
     linearUrl: '',
     linearSeen: '',
-    linearWanted: input.linear === true,
     linearSync: { state: '', note: '' },
     linearAssignee: null,
     linearParent: null,

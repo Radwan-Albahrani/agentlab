@@ -235,7 +235,7 @@ async function newIssue(ctx: Ctx, who: AgentWho, args: Args, parent: IssueRow | 
   if (fields.assignee === undefined && owner && roleOn(ctx, board, owner)) {
     fields.assignee = { kind: 'person', email: owner };
   }
-  // on a board synced with Linear it is made there too, as the web app's new-issue sheet does by default
+  // a board synced with Linear has every issue in Linear, so this one is made there too
   const linear = board.linear.on && Boolean(board.linear.team);
   const made = await createIssue(ctx, who, board, {
     ...(parent ? { project: parent.project } : {}),
@@ -243,7 +243,6 @@ async function newIssue(ctx: Ctx, who: AgentWho, args: Args, parent: IssueRow | 
     ...(parent ? { parent: parent.id } : {}),
     title: str(args, 'title'),
     status: status.id,
-    linear,
   });
   const where = linear
     ? 'It is made in Linear too, and gets its Linear key there.'

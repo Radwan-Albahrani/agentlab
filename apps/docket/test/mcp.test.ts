@@ -775,11 +775,12 @@ describe('writes', () => {
     expect(get(w.ctx, idOf(w, 'ENG-5')).assignee).toBeNull();
   });
 
-  test('on a Linear board it is made in Linear as a person’s new issue is, and not on one without', async () => {
+  test('on a Linear board it is made in Linear, as a person’s is, and not on one without', async () => {
     const plain = await setup();
     const docketOnly = await plain.chat.ok('create_issue', { title: 'Docket only' });
     expect(docketOnly['in_linear']).toMatch(/not synced/);
-    expect(get(plain.w.ctx, idOf(plain.w, 'ENG-1')).linearWanted).toBe(false);
+    expect(get(plain.w.ctx, idOf(plain.w, 'ENG-1')).linearSync.state).toBe('');
+    expect(plain.w.jobs.pushed).toEqual([]);
 
     const { w, board } = await connected();
     setCompanions(w.ctx, 'omar', EVERYTHING, []);
@@ -788,13 +789,15 @@ describe('writes', () => {
     await chat.open();
     const made = await chat.ok('create_issue', { title: 'Follow up' });
     expect(made['in_linear']).toMatch(/made in Linear too/);
-    expect(get(w.ctx, idOf(w, 'ENG-1')).linearWanted).toBe(true);
     const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Part' });
     expect(kid['in_linear']).toMatch(/made in Linear too/);
-    expect(get(w.ctx, idOf(w, 'ENG-2')).linearWanted).toBe(true);
-    // a person's new issue on a synced board: the web sheet sends linear: true, which is the same default
-    const theirs = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Sara’s', linear: true });
-    expect(theirs.linearWanted).toBe(true);
+    const theirs = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Sara’s' });
+    for (const ref of ['ENG-1', 'ENG-2', 'ENG-3']) {
+      const id = idOf(w, ref);
+      expect(get(w.ctx, id).linearSync.state).toBe('pending');
+      expect(w.jobs.pushed).toContainEqual({ board, issue: id });
+    }
+    expect(theirs.linearSync.state).toBe('pending');
   });
 
   describe('on a board only an assigned issue gives it', () => {

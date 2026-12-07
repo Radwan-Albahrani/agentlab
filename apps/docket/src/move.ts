@@ -160,8 +160,11 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
                 linearKey: '',
                 linearUrl: '',
                 linearSeen: '',
-                linearWanted: false,
-                linearSync: { state: '' as const, note: '' },
+                // a synced board makes every issue in Linear, so one moved in without a Linear issue is made there
+                linearSync: {
+                  state: target.linear.on && target.linear.team ? ('pending' as const) : ('' as const),
+                  note: '',
+                },
               }),
         })
         .where(eq(issues.id, issue.id))
