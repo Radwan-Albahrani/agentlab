@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/docket';
 import { eq } from 'drizzle-orm';
 import type { BoardRow } from '../src/access.ts';
-import { projectsOf, setGrant, setLabels, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
+import { projectsOf, setGrant, setLabels, setMember, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
 import { comment, react } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
 import { issues } from '../src/db/schema.ts';
@@ -103,6 +103,11 @@ async function setup(own: Tool[] = EVERYTHING, rex: Tool[] = ['get_issue', 'comm
   const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
   await chat.open();
   return { w, board, mcp, chat };
+}
+
+// The agent's grant on ENG taken away: only what is assigned to it reaches it.
+function removeGrant(w: World): void {
+  setGrant(w.ctx, person(OMAR), 'ENG', 'omar', 'none');
 }
 
 function statusId(w: World, board: string, name: string): string {
@@ -751,6 +756,56 @@ describe('writes', () => {
     const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Unit tests' });
     expect(kid).toMatchObject({ identifier: 'ENG-2', parent: 'ENG-1' });
     expect(await chat.ok('get_branch_name', { issue: 'ENG-1' })).toEqual({ branch: 'omar/eng-1-write-tests' });
+  });
+
+  describe('on a board only an assigned issue gives it', () => {
+    const assigned = { kind: 'agent', agent: 'omar' } as const;
+
+    test('create_issue adds to the board of an issue assigned to it, and list_boards says it may work there', async () => {
+      const { w, chat } = await setup();
+      removeGrant(w);
+      const ops = await teamBoard(w, 'OPS');
+      await createIssue(w.ctx, person(SARA), ops, { title: 'Rotate the keys', assignee: assigned });
+      const listed = (await chat.ok('list_boards'))['boards'] as { key: string; you_may: string }[];
+      expect(listed.find((b) => b.key === 'OPS')?.you_may).toBe('read, comment, create, edit, move');
+      expect(await chat.ok('create_issue', { title: 'Follow up' })).toMatchObject({ identifier: 'OPS-2' });
+    });
+
+    test('an owner who only reads the board gives it nothing to add to', async () => {
+      const { w, chat } = await setup();
+      removeGrant(w);
+      const ops = await teamBoard(w, 'OPS');
+      await setMember(w.ctx, person(SARA), ops.id, OMAR, 'viewer');
+      await createIssue(w.ctx, person(SARA), ops, { title: 'Rotate the keys', assignee: assigned });
+      const listed = (await chat.ok('list_boards'))['boards'] as { key: string; you_may: string }[];
+      expect(listed.find((b) => b.key === 'OPS')?.you_may).toBe('read, comment');
+      expect(await chat.call('create_issue', { title: 'Follow up' })).toMatchObject({ error: true });
+      expect(await chat.call('create_issue', { title: 'Follow up', board: 'OPS' })).toMatchObject({
+        error: true,
+        text: "You can't add issues to OPS: list_boards lists your boards.",
+      });
+    });
+
+    test('with several boards it asks for the key', async () => {
+      const { w, chat } = await setup();
+      const ops = await teamBoard(w, 'OPS');
+      await createIssue(w.ctx, person(SARA), ops, { title: 'Rotate the keys', assignee: assigned });
+      expect(await chat.call('create_issue', { title: 'Follow up' })).toMatchObject({
+        error: true,
+        text: 'Say which board (its key): list_boards lists them.',
+      });
+      expect(await chat.ok('create_issue', { title: 'Follow up', board: 'OPS' })).toMatchObject({
+        identifier: 'OPS-2',
+      });
+    });
+
+    test('with no board it says where its owner gives one', async () => {
+      const { w, chat } = await setup();
+      removeGrant(w);
+      const refused = await chat.call('create_issue', { title: 'Follow up' });
+      expect(refused.error).toBe(true);
+      expect(refused.text).toContain('“Your agents here”');
+    });
   });
 
   test('they change the board under the agent’s name, within its scope', async () => {

@@ -5,7 +5,7 @@ import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,
   agentsOf,
-  agentLevel,
+  agentWorkLevel,
   canRead,
   findBoard,
   need,
@@ -232,7 +232,7 @@ function canCreate(ctx: Ctx, who: Who, board: BoardRow): void {
   const ok =
     who.kind === 'person'
       ? ['owner', 'member'].includes(roleOn(ctx, board, who.email) ?? '')
-      : agentLevel(ctx, board, who.agent) === 'work';
+      : agentWorkLevel(ctx, board, who.agent) === 'work';
   if (!ok) {
     if (who.kind === 'person' && !roleOn(ctx, board, who.email)) throw new DocketError('No such board.', 404);
     throw new DocketError('You can’t add issues to this board.', 403);
