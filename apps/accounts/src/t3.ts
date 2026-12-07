@@ -19,7 +19,7 @@ import {
   readT3,
 } from '@agentlab/t3db';
 import { watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
-import { and, desc, eq, inArray, like, max, notInArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, max, notInArray, sql } from 'drizzle-orm';
 import type { Models } from '@agentlab/review/brief';
 import type { Pick } from '@agentlab/review/triage';
 import type { Ctx } from './ctx.ts';
@@ -223,7 +223,7 @@ export function chatRunning(ctx: Ctx, threadId: string): boolean {
 
 export interface ChatRuns {
   going: { thread: string; status: string }[]; // its runs, and those of chats it started, with no finished status
-  last: string; // the status of its own newest run ('' : none)
+  last: string; // the status of its own run that ended last, or that started last while it goes ('' : none)
   ended: number; // when that run ended (epoch s, 0: none or not yet)
   restarted: number; // when the running T3 server started (epoch s, 0: unknown)
 }
@@ -253,7 +253,7 @@ export function chatRuns(ctx: Ctx, threadId: string): ChatRuns {
       .select({ status: Run.status, ended: Run.completedAt })
       .from(Run)
       .where(eq(Run.threadId, threadId))
-      .orderBy(desc(Run.requestedAt))
+      .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
       .limit(1)
       .get();
     return { going, last: last?.status ?? '', ended: epoch(last?.ended), restarted: serverStarted(ctx) };
