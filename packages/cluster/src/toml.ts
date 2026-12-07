@@ -28,6 +28,7 @@ export interface ClusterConfig extends ClusterJson {
     acme_token_file: string;
     login_method: string;
     client_session: string;
+    tunnel_idp: boolean; // the login provider's host joins Include-mode split tunnels too
     protocol: TunnelProtocol;
   };
   coolify: { url: string; token_file: string; project: string };
@@ -198,6 +199,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     network: 'private',
     require_warp: false,
     client_session: '24h',
+    tunnel_idp: false,
     https: false,
   },
   'auth.tinyauth': {
@@ -640,6 +642,10 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   if (mode === 'cloudflare-access' && cf['network'] === 'private' && cf['require_warp'] === true) {
     problems.push('[auth.cloudflare] require_warp is for network = "public"; private is WARP-only already');
   }
+  if (typeof cf['tunnel_idp'] !== 'boolean') problems.push('[auth.cloudflare] tunnel_idp must be true or false');
+  if (mode === 'cloudflare-access' && cf['tunnel_idp'] === true && cf['network'] !== 'private' && !cf['require_warp']) {
+    problems.push('[auth.cloudflare] tunnel_idp is for network = "private" or require_warp (devices on the client)');
+  }
   if (cf['team'] && !/^[a-z0-9][a-z0-9-]*$/.test(str(cf['team']))) {
     problems.push('[auth.cloudflare] team must be the <team> of <team>.cloudflareaccess.com');
   }
@@ -1026,6 +1032,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       acme_token_file: acmeToken,
       login_method: str(authCf['login_method']),
       client_session: str(authCf['client_session']),
+      tunnel_idp: authCf['tunnel_idp'] === true && mode === 'cloudflare-access',
       protocol: cloudflare['protocol'] as TunnelProtocol,
     },
     coolify: { url: str(coolify['url']), token_file: coolifyToken, project: str(coolify['project']) },

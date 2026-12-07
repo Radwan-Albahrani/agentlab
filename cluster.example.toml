@@ -37,6 +37,8 @@ network = "private" # "private": only devices on your Cloudflare One (WARP) clie
 # over the tunnel, with no public DNS; "public": a public sign-in page instead
 require_warp = false # public only: just devices on the client get past the sign-in page
 client_session = "24h" # client sign-in length, set on your account only if it has none
+tunnel_idp = false # private or require_warp: true also puts the login provider (e.g. accounts.google.com) in
+# Include-mode split tunnels, which sends every sign-in with it on enrolled devices through WARP
 https = false # private only: a Let's Encrypt certificate and the gate's own sign-in through
 # Access (nothing on devices); `agentctl setup` writes true for new installs
 
