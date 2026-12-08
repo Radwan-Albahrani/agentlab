@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type Chosen, type ModelSettings } from '@agentlab/core/models';
+import { placeOf } from '../../../../apps/web/src/shared/utils/places';
 import { effortOptions, pinned, runLine } from '../../../../apps/web/src/features/models/utils/tiers';
 
 const scale = { option: 'effort', levels: ['low', 'medium', 'high'], default: 'medium' };
@@ -7,8 +8,8 @@ const chosen = (over: Partial<Chosen> = {}): Chosen => ({ model: 'm-1', effort: 
 
 describe('what a tier runs', () => {
   it('says its model and the effort level it runs at', () => {
-    expect(runLine(chosen())).toBe('m-1 · medium effort');
-    expect(runLine(chosen({ level: 'low' }))).toBe('m-1 · low effort');
+    expect(runLine(chosen())).toBe('m-1 ·\u00A0medium');
+    expect(runLine(chosen({ level: 'low' }))).toBe('m-1 ·\u00A0low');
     expect(runLine(chosen({ effort: null }))).toBe('m-1');
   });
 
@@ -44,5 +45,13 @@ describe('pinning a tier', () => {
   it('leaves what each kind of work uses alone', () => {
     const settings = { ...DEFAULT_SETTINGS, enabled: false };
     expect(pinned(settings, 'claude', 'quick', pin)).toMatchObject({ enabled: false, uses: settings.uses });
+  });
+});
+
+describe('where the Models page sits', () => {
+  it('belongs to Agents with the agent it is opened from, not to Companions', () => {
+    expect(placeOf('/agents/admin/models')).toBe('agents');
+    expect(placeOf('/agents/admin/accounts')).toBe('agents');
+    expect(placeOf('/agents/admin/scout')).toBe('companions');
   });
 });

@@ -19,8 +19,8 @@ const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1
 /** The level a tier runs at: the pinned one, else the model's own default; '' for a model without efforts. */
 const levelOf = (c: Chosen) => (c.effort ? (c.level ?? c.effort.default) : '');
 
-/** "claude-sonnet-5-5 · high effort": what a tier runs. */
-export const runLine = (c: Chosen) => (levelOf(c) ? `${c.model} · ${levelOf(c)} effort` : c.model);
+/** "claude-sonnet-5-5 · high": what a tier runs; the level never wraps off its dot. */
+export const runLine = (c: Chosen) => (levelOf(c) ? `${c.model} ·\u00A0${levelOf(c)}` : c.model);
 
 /** The efforts a model offers, as menu options; '' is the model's own default. */
 export function effortOptions(models: Resolved['models'], model: string) {

@@ -46,7 +46,8 @@ export function placeOf(path: string): string {
   const [first = '', , child] = path.split('/').slice(1);
   if (first === '') return 'needs';
   if (first === 'channels') return 'companions';
-  if (first === 'agents' && child && child !== 'accounts' && child !== 'onboarding') return 'companions';
+  if (first === 'agents' && child && child !== 'accounts' && child !== 'models' && child !== 'onboarding')
+    return 'companions';
   if (SYSTEM_PAGES.has(first)) return 'system';
   return first;
 }

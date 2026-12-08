@@ -205,7 +205,8 @@ function TierSheet({
       >
         <Row
           title="Model"
-          trailing={
+          wrap
+          detail={
             <ChipMenu
               label="Model"
               value={model}
@@ -219,7 +220,8 @@ function TierSheet({
         />
         <Row
           title="Effort"
-          trailing={<ChipMenu label="Effort" value={effort} options={efforts} onChange={setEffort} />}
+          wrap
+          detail={<ChipMenu label="Effort" value={effort} options={efforts} onChange={setEffort} />}
         />
         {!tiers.auto[tier] && (
           <Row
