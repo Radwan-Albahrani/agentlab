@@ -16,7 +16,7 @@ import {
 } from '@agentlab/core/bridge';
 import { say } from '@agentlab/platform/chat/when';
 import { epoch } from '@agentlab/platform/utils/time';
-import { BRIDGE, ID, log, secret } from './config.ts';
+import { AGENT_RESTART_S, BRIDGE, ID, log, secret } from './config.ts';
 
 export type { Snapshot };
 
@@ -40,6 +40,7 @@ export function useFetch(f: typeof fetch | undefined): void {
   fetcher = f;
   calls = null;
   up = [-UP_FOR, false];
+  awaySince = null;
   login = [-LOGIN_FOR, null];
   batch = null;
   forgetOpenRuns();
@@ -70,12 +71,17 @@ export function replyText(res: Reply): string {
   return res.ok ? '' : res.error.slice(0, 300);
 }
 
+const seconds = (): number => Date.now() / 1000;
+
 const UP_FOR = 2_000; // ms one health check answers for
 let up: [number, boolean] = [-UP_FOR, false];
+// The one state of the agent every caller reads: since when it has not answered (epoch s), null while it does.
+let awaySince: number | null = null;
 
-// The agent answers (it is down while its container restarts): one check a poll, not one per task.
-export async function agentUp(): Promise<boolean> {
-  if (performance.now() - up[0] < UP_FOR) return up[1];
+// The agent answers (it is down while its Accounts app or its container restarts): one check a poll, not one per
+// task, unless `fresh`. The agent going away and coming back are each said once, at info.
+export async function agentUp(fresh = false): Promise<boolean> {
+  if (!fresh && performance.now() - up[0] < UP_FOR) return up[1];
   let ok: boolean;
   try {
     const res = await (fetcher ?? fetch)(BRIDGE + health.path, { signal: AbortSignal.timeout(3000) });
@@ -84,7 +90,24 @@ export async function agentUp(): Promise<boolean> {
     ok = false;
   }
   up = [performance.now(), ok];
+  if (!ok && awaySince === null) {
+    awaySince = seconds();
+    log.info('the agent does not answer (restarting?): what needs it waits');
+  } else if (ok && awaySince !== null) {
+    log.info(`the agent answers again after ${Math.round(seconds() - awaySince)} s`);
+    awaySince = null;
+  }
   return ok;
+}
+
+const UNREACHABLE = /unreachable|ECONNREFUSED|ConnectionRefused|Unable to connect|fetch failed|timed? ?out|socket/i;
+
+// Whether `error` is only the agent being away for the length of a restart: nothing to warn about, the next pass tries
+// again. An agent gone longer than AGENT_RESTART_S is an outage, and its errors warn.
+export async function restarting(error: unknown): Promise<boolean> {
+  if (!UNREACHABLE.test(why(error))) return false;
+  if (await agentUp(true)) return false;
+  return awaySince !== null && seconds() - awaySince < AGENT_RESTART_S;
 }
 
 const LOGIN_FOR = 30_000; // ms one login read answers for
@@ -240,7 +263,7 @@ export async function prefetch(chats: [string, string][]): Promise<void> {
     batch = got.snapshots;
     openChats = [performance.now(), new Set(got.open)];
   } catch (error) {
-    log.warn('T3 read failed:', why(error));
+    if (!(await restarting(error))) log.warn('T3 read failed:', why(error));
   }
 }
 

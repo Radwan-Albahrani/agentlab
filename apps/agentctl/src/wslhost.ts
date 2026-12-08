@@ -20,6 +20,9 @@ import { usage } from './disks.ts';
 import { diff } from './hostagent.ts';
 import { machine, stateOf } from './machine.ts';
 import { readText, REPO, run, say, sizeBytes, warn, writeIfChanged, type Plan } from './util.ts';
+import * as verified from './verified.ts';
+
+const WSL_VERIFIED = 'wsl-tasks';
 
 export const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
 // agentlab's folder on Windows: on the system drive, so it is there the moment Windows boots
@@ -351,6 +354,13 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   if (!boot) return;
   const ours = [full(BOOT_TASK), full(WATCHDOG_TASK)];
   const old = [full(RETIRED_AUTOSTART), ...cfg.wsl.retire_tasks];
+  // the task list takes a PowerShell start (seconds): skipped while a run found these scripts and tasks in order
+  const inOrder = verified.keyOf(
+    want.map((s) => s.text),
+    old,
+    cfg.wsl.retire_files,
+  );
+  if (!plan.dry && want.every((s) => !differs(s)) && verified.fresh(cfg, WSL_VERIFIED, inOrder)) return;
   const now = tasks([...ours, ...old]);
   const find = (n: string): Task | undefined => now.tasks.find((t) => `${t.path}${t.name}` === n);
 
@@ -404,6 +414,7 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   }
   if (!register.length && !start && !retiring.length) {
     for (const f of cfg.wsl.retire_files) await retireFile(f, plan);
+    verified.record(cfg, WSL_VERIFIED, inOrder);
     return;
   }
   if (retiring.length && !now.admin) {

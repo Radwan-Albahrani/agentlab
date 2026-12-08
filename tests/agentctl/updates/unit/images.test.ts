@@ -39,10 +39,17 @@ describe('build when stale', () => {
     const builds: string[][] = [];
     const fake = (cmd: string[]): [number, string] => {
       if (cmd[1] === 'image' && cmd[2] === 'inspect') {
-        const image = cmd.at(-1) ?? '';
         const format = cmd[4] ?? '';
+        const asked = cmd.slice(5);
+        // the build labels of all the images asked, in one call: a line each for those that are there
+        if (format.includes(images.SOURCE_LABEL)) {
+          const there = asked.filter((a) => labels.has(a));
+          const lines = there.map((a) => `${a}\tsha256:${a}\t${labels.get(a) ?? ''}`);
+          return [there.length === asked.length ? 0 : 1, lines.join('\n')];
+        }
+        const image = asked[0] ?? '';
         if (!labels.has(image) && !image.startsWith('agentlab/valkey')) return [1, 'no such image'];
-        return [0, format.includes(images.SOURCE_LABEL) ? (labels.get(image) ?? '') : ''];
+        return [0, ''];
       }
       if (cmd[1] === 'build') builds.push(cmd);
       if (cmd[1] === 'run' && cmd.includes(images.CODE_INDEX_IN_IMAGE)) {
@@ -120,6 +127,27 @@ describe('build when stale', () => {
     expect(await images.build(cfg, new Plan(false), undefined, 'stale')).toEqual([]);
     expect(builds).toEqual([]);
     expect(images.stale(cfg)).toEqual([]);
+  });
+
+  test('which images are stale or missing is asked of Docker in one call each, however many there are', () => {
+    const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
+    const calls: string[][] = [];
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return [1, 'no such image'];
+    });
+    expect(images.stale(cfg)).toEqual(images.needed(cfg));
+    expect(calls.filter((c) => c[2] === 'inspect')).toHaveLength(1);
+    expect(images.absent(cfg)).toEqual(images.needed(cfg));
+    expect(images.ids(cfg)).toEqual(images.needed(cfg).map(() => ''));
+    expect(calls.filter((c) => c[2] === 'inspect')).toHaveLength(3);
+  });
+
+  test('a line of docker build output says which step it is at', () => {
+    expect(images.buildStep('#57 [stage-5 31/31] WORKDIR /workspace')).toEqual([31, 31]);
+    expect(images.buildStep('#12 [builder  4/9] RUN apt-get install -y gh')).toEqual([4, 9]);
+    expect(images.buildStep('#58 exporting layers 61.9s done')).toBeNull();
+    expect(images.buildStep('#5 [internal] load build definition from Dockerfile')).toBeNull();
   });
 
   test('at most two builds run at once, and a failure ends the run once those running end', async () => {

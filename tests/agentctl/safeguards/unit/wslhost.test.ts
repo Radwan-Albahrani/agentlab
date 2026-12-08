@@ -141,6 +141,24 @@ describe('ensure', () => {
     expect(changes()).toEqual([]);
   });
 
+  test('a host found in order is not asked again by the next apply, only by a dry run or a changed script', async () => {
+    await wslhost.ensure(cfg, new Plan(false));
+    listed.tasks = [
+      ours(wslhost.BOOT_TASK, 'boot.ps1', 'MSFT_TaskBootTrigger'),
+      ours(wslhost.WATCHDOG_TASK, 'watchdog.ps1', 'MSFT_TaskTimeTrigger', 'Ready'),
+    ];
+    await wslhost.ensure(cfg, new Plan(false)); // finds everything as wanted: recorded
+    calls = [];
+    await wslhost.ensure(cfg, new Plan(false));
+    expect(calls).toEqual([]); // no PowerShell start
+    await wslhost.ensure(cfg, new Plan(true));
+    expect(calls.length).toBeGreaterThan(0); // a dry run sees the real state
+    calls = [];
+    cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
+    await wslhost.ensure(cfg, new Plan(false));
+    expect(calls.length).toBeGreaterThan(0); // the script it would write changed
+  });
+
   test('a dry run shows the scripts, the tasks, and every hand-made one it retires, changing nothing', async () => {
     cfg.wsl.retire_tasks = ['\\Homelab\\Homelab Boot'];
     cfg.wsl.retire_files = ['D:\\homelab\\scripts\\boot-check.sh'];

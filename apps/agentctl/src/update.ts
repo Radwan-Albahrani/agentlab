@@ -30,6 +30,7 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import { elapsed, type NextStep, type Tone } from './look.ts';
 import { progress, Steps } from './steps.ts';
 import * as template from './template.ts';
+import * as verified from './verified.ts';
 import {
   CHECKOUT,
   clock,
@@ -40,6 +41,7 @@ import {
   loadObject,
   needRoot,
   OUT,
+  readText,
   Plan,
   run,
   say,
@@ -51,6 +53,30 @@ import {
 } from './util.ts';
 
 export const CHECK_EVERY_S = 300;
+
+const APPLY_VERIFIED = 'apply';
+const NOTHING: apply.Applied = { changed_files: [], companion_templates: {}, conversions: [] };
+
+// What an apply works from: the release, the cluster file, every file it renders and the images the stacks run.
+export function applyKey(cfg: Cluster, configPath: string): string {
+  const rendered = [...render.allFiles(cfg)].sort(([a], [b]) => a.localeCompare(b));
+  return verified.keyOf(safe.currentRelease(), readText(configPath) ?? '', rendered, images.ids(cfg));
+}
+
+// Whether a full apply already saw all of that (within the last day), and every stack runs on its images' newest
+// builds: then apply has nothing to do, and its round of checks (about half a minute) is left out.
+export async function unchanged(cfg: Cluster, key: string): Promise<boolean> {
+  if (!verified.fresh(cfg, APPLY_VERIFIED, key)) return false;
+  const files = render.allFiles(cfg);
+  return await deploy.observing(() =>
+    Promise.resolve(
+      [...render.stacks(cfg)].every(
+        ([name]) =>
+          deploy.whyDeploy(cfg, name, files.get(`compose/${name}/docker-compose.yml`) ?? '').kind === 'current',
+      ),
+    ),
+  );
+}
 
 // failed: an exception; deferred: an agent still waits for its update; postponed: heavy work ran (nothing deployed);
 // held: HEAD's release was rolled back before; rolled_back: it came up unhealthy and the last good release is back
@@ -526,7 +552,8 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
           await install.basePackages(plan); // first: a failing image build leaves apply out
           pins.pruneRolledBack(cfg);
           const stale = images.stale(cfg);
-          await storagegc.guard(cfg, plan, 'The update', storagegc.growth(cfg, stale));
+          // an update that builds nothing has nothing to clean or to make room for: it is only refused at the block level
+          await storagegc.guard(cfg, plan, 'The update', storagegc.growth(cfg, stale), stale.length > 0);
           // the agent image a rollback goes back to, kept only when a new one is about to replace it
           if (stale.includes('agent')) previous = images.keepPrevious(cfg);
           return await rollout.build(cfg, plan, previous);
@@ -558,15 +585,19 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   let waited: Waited;
   const armed = safe.rollbackTarget() !== null;
   try {
+    const key = applyKey(cfg, configPath);
+    const skip = await unchanged(cfg, key);
     applied = await steps.run(
       'apply',
-      () => apply.apply(cfg, configPath, false, null, false, null, false, false),
+      () => (skip ? NOTHING : apply.apply(cfg, configPath, false, null, false, null, false, false)),
       (a) => {
+        if (skip) return 'nothing changed since the last apply';
         const n = deploy.DEPLOYED.size;
         const files = a.changed_files.length ? `, ${a.changed_files.length} files changed` : '';
         return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}`;
       },
     );
+    if (built.length && !deploy.DEPLOYED.size) await storagegc.clean(cfg, plan); // apply cleans after a deploy only
     // the services whose code the new release changed restart where they are, side by side, each on its own health gate
     reloaded = await steps.run(
       'reload',
@@ -602,6 +633,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
     if (down) throw new Failed(`came up unhealthy: ${down}`);
     progress.send({ type: 'healthy' });
     safe.markGood();
+    if (!skip) verified.record(cfg, APPLY_VERIFIED, key);
   } catch (error) {
     throw await rollBack(cfg, configPath, progress, previous, error, scheduled);
   }

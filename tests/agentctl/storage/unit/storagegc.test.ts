@@ -126,3 +126,22 @@ test('a build that would not fit is refused after cleaning; a dry run only warns
   expect(OUT.warnings.at(-1)).toStartWith('The update refused');
   await gc.guard(cfg, new Plan(false), 'The update', G);
 });
+
+test("an update that builds nothing cleans nothing and is decided by the watcher's fresh measurement", async () => {
+  const cfg = resolve();
+  const own = spyOn(gc.host, 'budget').mockReturnValue(summarize(100 * G, { pool: 10 * G }, 1));
+  const full = summarize(100 * G, { pool: 99 * G }, Date.now() / 1000);
+  spyOn(gc.host, 'measured').mockReturnValue(full);
+  const error = await gc.guard(cfg, new Plan(false), 'The update', 0, false).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(util.Failed); // the pool is at its block level in what the watcher saw
+  expect(own).not.toHaveBeenCalled(); // du over every kept folder and Docker's accounting were not run again
+  expect(removals()).toEqual([]); // nothing to make room for: nothing cleaned
+});
+
+test('a measurement older than STALE_S is taken again', async () => {
+  const cfg = resolve();
+  const own = spyOn(gc.host, 'budget').mockReturnValue(summarize(100 * G, { pool: 10 * G }, 1));
+  spyOn(gc.host, 'measured').mockReturnValue(summarize(100 * G, { pool: 99 * G }, 1));
+  await gc.guard(cfg, new Plan(false), 'The update', 0, false);
+  expect(own).toHaveBeenCalledTimes(1);
+});

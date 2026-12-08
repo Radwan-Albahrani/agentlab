@@ -772,27 +772,31 @@ export async function apply(
   await hostagent.ensure(cfg, plan, true, intoPool.has('host-agent'));
   await hostsfile.ensure([], plan);
   await wslhost.ensure(cfg, plan);
+  let building: images.ImageName[] = [];
   if (images.local(cfg)) {
-    const building = images.needed(cfg).filter((n) => build || !images.present(images.ref(cfg, n)));
+    building = build ? images.needed(cfg) : images.absent(cfg);
     if (building.length) await storagegc.guard(cfg, plan, 'The image build', storagegc.growth(cfg, building));
   }
   await images.ensure(cfg, plan, build);
   const stacks = [...render.stacks(cfg)].filter(([name]) => !only || only.has(name));
-  for (const [i, [name, [kind, key]]] of stacks.entries()) {
-    progress({ done: i, total: stacks.length, item: name.replace(/^agentlab-/, '') });
-    if (dry) {
-      const why = deploy.whyDeploy(
-        cfg,
-        name,
-        files.get(`compose/${name}/docker-compose.yml`) ?? '',
-        force || name === stack,
-      );
-      if (why.kind === 'busy') say(`  ${why.skip()}`);
-      if (why.deploys()) await plan.do(`deploy ${name}${why.note()}`);
-      continue;
+  // one look at the host answers every stack's question: is it running, and on its images' newest builds
+  await deploy.observing(async () => {
+    for (const [i, [name, [kind, key]]] of stacks.entries()) {
+      progress({ done: i, total: stacks.length, item: name.replace(/^agentlab-/, '') });
+      if (dry) {
+        const why = deploy.whyDeploy(
+          cfg,
+          name,
+          files.get(`compose/${name}/docker-compose.yml`) ?? '',
+          force || name === stack,
+        );
+        if (why.kind === 'busy') say(`  ${why.skip()}`);
+        if (why.deploys()) await plan.do(`deploy ${name}${why.note()}`);
+        continue;
+      }
+      await rollout.deployStack(cfg, name, kind, key, plan, force || name === stack);
     }
-    await rollout.deployStack(cfg, name, kind, key, plan, force || name === stack);
-  }
+  });
   await companionLists(cfg, plan);
   for (const a of existing) await adopt(a, plan);
   await deploy.revive(cfg, plan, only ?? undefined);
@@ -807,7 +811,9 @@ export async function apply(
     deploy.orphans(cfg);
     if (inPlace) templates = await template.updateAll(cfg, plan);
   }
-  await storagegc.clean(cfg, plan); // what the builds and deploys left: old images, unused volumes, cache past its cap
+  // what the builds and deploys left: old images, unused volumes, cache past its cap (a run that built and deployed
+  // nothing left none, and Docker takes seconds to account for them)
+  if (dry || building.length || deploy.DEPLOYED.size) await storagegc.clean(cfg, plan);
   if (!dry && !changed.length) say('  rendered files unchanged');
   if (!dry && only === null) await health.waitReady(cfg);
   return { changed_files: changed, companion_templates: templates, conversions };

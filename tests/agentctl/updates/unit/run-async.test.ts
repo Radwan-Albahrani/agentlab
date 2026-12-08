@@ -20,4 +20,15 @@ describe('runAsync', () => {
   test('a command that finishes in time returns its output', async () => {
     expect(await runAsync(['sh', '-c', 'echo ok'], { timeout: 5 })).toEqual([0, 'ok']);
   });
+
+  test('each line of output, a last one without a newline too, goes to onLine as it is written', async () => {
+    const lines: string[] = [];
+    const [code, out] = await runAsync(['sh', '-c', 'echo one; echo two >&2; printf three'], {
+      onLine: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(lines.toSorted()).toEqual(['one', 'three', 'two']);
+    expect(out).toContain('one');
+    expect(out).toContain('two');
+  });
 });

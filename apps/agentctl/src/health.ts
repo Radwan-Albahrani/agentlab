@@ -86,7 +86,7 @@ export async function waitReady(
   const deadline = start + timeoutS;
   let said: number | null = null;
   let waiting: [string, [AgentState, string]][] = [];
-  let pause = 2; // look again soon, then every 10 s
+  const pause = 2; // a look is one local docker inspect: often, so a ready agent is seen as it is
   for (;;) {
     waiting = cfg.agents
       .map((a): [string, [AgentState, string]] => [a.id, state(cfg, a)])
@@ -107,7 +107,6 @@ export async function waitReady(
       said = now();
     }
     await sleep(pause);
-    pause = Math.min(pause * 2, 10);
   }
   const lines = [...waiting]
     .sort(([x], [y]) => (x < y ? -1 : 1))

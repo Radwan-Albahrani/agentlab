@@ -78,6 +78,58 @@ describe('pins', () => {
     expect(pins.rolledBack(cfg)).toEqual({});
   });
 
+  const step = new util.Failed(
+    'docker build failed (1): ERROR: failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2',
+  );
+  const cancelled = new util.Failed(
+    'docker build failed (1): #57 [stage-5 31/31] WORKDIR /workspace\n#57 DONE 0.3s\n#58 exporting layers 61.9s done\n#58 CANCELED\nERROR: failed to build: failed to solve: Canceled: context canceled',
+  );
+
+  test('only a Dockerfile step that failed blames the build pins, never a build cancelled on its way', () => {
+    expect(pins.buildBlamesPins(step.message)).toBe(true);
+    expect(pins.buildBlamesPins('ERROR: failed to solve: failed to resolve source metadata for node:99')).toBe(true);
+    expect(pins.buildBlamesPins(cancelled.message)).toBe(false);
+    expect(pins.buildBlamesPins('docker build failed (1): connection reset by peer')).toBe(false);
+    // a step that failed in a build that was cancelled too is the cancel's doing
+    expect(pins.buildBlamesPins(`${step.message}\n#9 CANCELED`)).toBe(false);
+  });
+
+  test('a build cancelled at its export holds nothing and runs once more, from its cache', async () => {
+    const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
+    const built = spyOn(images, 'build').mockRejectedValueOnce(cancelled).mockResolvedValueOnce(['agent']);
+    expect(await rollout.build(cfg, new Plan(false), before)).toEqual(['agent']);
+    expect(built).toHaveBeenCalledTimes(2);
+    expect(pins.builds(cfg).node).toBe(pins.versions().builds.node);
+    expect(pins.rolledBack(cfg)).toEqual({});
+  });
+
+  test('a build cancelled twice is thrown, still holding nothing', async () => {
+    const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
+    const built = spyOn(images, 'build').mockRejectedValue(cancelled);
+    expect(await rollout.build(cfg, new Plan(false), before).catch((e: unknown) => e)).toBe(cancelled);
+    expect(built).toHaveBeenCalledTimes(2);
+    expect(pins.rolledBack(cfg)).toEqual({});
+  });
+
+  test('a build whose step failed holds the pins that moved and builds on the ones before', async () => {
+    const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
+    const built = spyOn(images, 'build').mockRejectedValueOnce(step).mockResolvedValueOnce(['agent']);
+    expect(await rollout.build(cfg, new Plan(false), before)).toEqual(['agent']);
+    expect(built).toHaveBeenCalledTimes(2);
+    expect(pins.builds(cfg).node).toBe('node:26.12.0-bookworm');
+  });
+
+  test('a hold an earlier update made by a cancelled export is released, one a failing step made stays', () => {
+    const git = pins.versions().builds.git;
+    pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', cancelled.message);
+    expect(pins.builds(cfg).git).toBe('2.0.0');
+    pins.pruneRolledBack(cfg);
+    expect(pins.builds(cfg).git).toBe(git);
+    pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', step.message);
+    pins.pruneRolledBack(cfg);
+    expect(pins.builds(cfg).git).toBe('2.0.0');
+  });
+
   test("a failed update takes the agent image back, but holds its build pins only when agents weren't healthy", async () => {
     const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
     const ran: string[][] = [];

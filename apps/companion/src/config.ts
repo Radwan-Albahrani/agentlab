@@ -96,6 +96,7 @@ export const SLOW_POLL = 3;
 export const SETTLE = 60; // an orchestrator's wait for more workers before its turn counts as finished
 export const RESUME_GRACE = 5 * 60; // T3 resumes runs a restart interrupted; this long it gets
 export const AGENT_DOWN_LIMIT = 30 * 60; // while the agent is unreachable nothing is concluded, for at most this long
+export const AGENT_RESTART_S = 5 * 60; // an agent gone this long is an outage, not a restart (a reload or a recreate)
 export const STATUS_EVERY = 8; // minimum between live edits of a thinking line
 export const REQ_SETTLE = 20; // wait for a burst of messages to the owner to finish
 export { DM_LINES, RECENT, RECENT_DM } from '@agentlab/platform/chat'; // a new message's context

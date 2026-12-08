@@ -10,6 +10,7 @@ import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { BRIDGE, ID, log, secret } from './config.ts';
+import * as t3 from './t3.ts';
 
 export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices
 
@@ -90,7 +91,7 @@ export async function tick(): Promise<void> {
   try {
     items = (await api().notices({})).items;
   } catch (error) {
-    log.warn('watch notices not read:', why(error));
+    if (!(await t3.restarting(error))) log.warn('watch notices not read:', why(error));
     return;
   }
   for (const n of items) {

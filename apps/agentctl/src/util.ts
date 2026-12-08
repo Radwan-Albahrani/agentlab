@@ -116,10 +116,28 @@ export function run(cmd: string[], opts: RunOptions = {}): [number, string] {
   return [code, out];
 }
 
-// run, without blocking the process: for long commands that run side by side (image builds). Output is captured.
+// A stream's whole text, each line of it handed to `onLine` as it arrives.
+async function collect(stream: ReadableStream<Uint8Array>, onLine?: (line: string) => void): Promise<string> {
+  const decoder = new TextDecoder();
+  let all = '';
+  let rest = '';
+  for await (const chunk of stream) {
+    const text = decoder.decode(chunk, { stream: true });
+    all += text;
+    if (!onLine) continue;
+    const lines = (rest + text).split('\n');
+    rest = lines.pop() ?? '';
+    for (const line of lines) onLine(line);
+  }
+  if (onLine && rest) onLine(rest);
+  return all;
+}
+
+// run, without blocking the process: for long commands that run side by side (image builds). Output is captured, and
+// each line goes to `onLine` while the command runs.
 export async function runAsync(
   cmd: string[],
-  opts: Pick<RunOptions, 'check' | 'timeout' | 'env'> = {},
+  opts: Pick<RunOptions, 'check' | 'timeout' | 'env'> & { onLine?: (line: string) => void } = {},
 ): Promise<[number, string]> {
   const check = opts.check ?? true;
   const timeout = (opts.timeout ?? 600) * 1000;
@@ -138,8 +156,8 @@ export async function runAsync(
     return [127, `${cmd[0]}: not installed`];
   }
   const [stdout, stderr] = await Promise.all([
-    new Response(p.stdout as ReadableStream).text(),
-    new Response(p.stderr as ReadableStream).text(),
+    collect(p.stdout as ReadableStream<Uint8Array>, opts.onLine),
+    collect(p.stderr as ReadableStream<Uint8Array>, opts.onLine),
   ]);
   await p.exited;
   // A child that handles the signal exits with a code of its own (docker build: 130), so the clock decides, not how it ended.

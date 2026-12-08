@@ -1,13 +1,15 @@
 // Failure handling, one owner per meaning: a refused send (chat.must), a message that is gone (chat.gone), background
 // work (guarded, later) and lookups that failed (asked again, never cached).
 import { bot, fresh, slack } from '../../support/harness.ts';
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import * as chat from '#companion/src/chat/index.ts';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
-import { log } from '#companion/src/config.ts';
+import { AGENT_RESTART_S, log } from '#companion/src/config.ts';
 import { guarded, later, settled, whenReachable } from '#companion/src/later.ts';
+import { Pass } from '#companion/src/main.ts';
 import * as requests from '#companion/src/requests.ts';
 import type { Json } from '#companion/src/shapes.ts';
+import * as t3 from '#companion/src/t3.ts';
 
 beforeEach(async () => {
   await fresh();
@@ -118,4 +120,70 @@ test('a call to a service that is restarting is tried again, quietly, and any ot
   const gone = await whenReachable(other, 10, 1, sleep).catch((e: unknown) => e);
   expect((gone as Error).message).toBe('not_in_channel');
   expect(other).toHaveBeenCalledTimes(1);
+});
+
+// The agent as the companion sees it while its Accounts app or container restarts: one state, said once each way.
+describe('an agent that restarts', () => {
+  let answering = false;
+  const lines = (): string[] => {
+    const out: string[] = [];
+    for (const level of ['info', 'warn', 'error'] as const) {
+      spyOn(log, level).mockImplementation((...parts: unknown[]) => {
+        out.push(`${level}: ${parts.map(String).join(' ')}`);
+      });
+    }
+    return out;
+  };
+
+  beforeEach(() => {
+    mock.restore(); // the harness answers for the agent: these tests ask the real one
+    answering = false;
+    t3.useFetch((() =>
+      answering
+        ? Promise.resolve(new Response('{}'))
+        : Promise.reject(new Error('ECONNREFUSED'))) as unknown as typeof fetch);
+  });
+  afterEach(() => {
+    t3.useFetch(undefined);
+  });
+
+  test('its going away and coming back are each one info line, and the ticks that fail meanwhile say nothing', async () => {
+    const out = lines();
+    const p = new Pass();
+    const unreachable = (): never => {
+      throw new Error('tick mcp:x failed: CallError: unreachable');
+    };
+    await p.step('tasks', unreachable, 'tick one');
+    await p.step('tasks', unreachable, 'tick two');
+    await t3.prefetch([['t1', '']]);
+    expect(await t3.agentUp(true)).toBe(false);
+    expect(out.filter((l) => l.startsWith('info:') && l.includes('does not answer'))).toHaveLength(1);
+    expect(out.filter((l) => l.startsWith('warn:') || l.startsWith('error:'))).toEqual([]);
+    answering = true;
+    expect(await t3.agentUp(true)).toBe(true);
+    expect(await t3.agentUp(true)).toBe(true);
+    expect(out.filter((l) => l.includes('answers again'))).toHaveLength(1);
+  });
+
+  test('an error that is not the agent being away still fails its step', async () => {
+    const out = lines();
+    await new Pass().step(
+      'tasks',
+      () => {
+        throw new Error('the chat is gone');
+      },
+      'tick one',
+    );
+    expect(out.some((l) => l.startsWith('warn:') || l.includes('tick one failed'))).toBe(true);
+  });
+
+  test('an agent gone longer than a restart takes is an outage: its errors warn again', async () => {
+    const out = lines();
+    const now = Date.now();
+    expect(await t3.agentUp(true)).toBe(false);
+    spyOn(Date, 'now').mockReturnValue(now + (AGENT_RESTART_S + 1) * 1000);
+    expect(await t3.restarting(new Error('CallError: unreachable'))).toBe(false);
+    await t3.prefetch([['t1', '']]);
+    expect(out.some((l) => l.startsWith('warn: T3 read failed'))).toBe(true);
+  });
 });

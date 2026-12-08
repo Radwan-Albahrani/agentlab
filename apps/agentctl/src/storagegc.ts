@@ -4,7 +4,7 @@
 // measured after that clean and the work refused when it would not fit. What goes is decided in
 // @agentlab/platform/storage/docker, which the host's janitor runs too.
 import { publicCluster } from '@agentlab/platform/cluster';
-import { type Budget, caps, gb, refusal } from '@agentlab/core/storage';
+import { type Budget, caps, gb, refusal, STALE_S } from '@agentlab/core/storage';
 import {
   BUILT_DANGLING,
   dockerBytes,
@@ -17,14 +17,16 @@ import {
 } from '@agentlab/platform/storage/docker';
 import { buildCache, dockerDf, measure, placesOf } from '@agentlab/platform/storage/measure';
 import type { Cluster } from './config.ts';
+import * as disks from './disks.ts';
 import * as images from './images.ts';
-import { Failed, type Plan, run, say, sizeBytes, warn } from './util.ts';
+import { clock, Failed, type Plan, run, say, sizeBytes, warn } from './util.ts';
 import * as wslhost from './wslhost.ts';
 
 // What the GC reads from the host; tests replace these.
 export const host = {
   df: (): SystemDf | null => dockerDf(),
   budget: (cfg: Cluster): Budget => measure(placesOf(publicCluster(cfg))),
+  measured: (cfg: Cluster): Budget | null => disks.budget(cfg), // what the host's watcher measured last
   cache: (cfg: Cluster, df: SystemDf) => buildCache(publicCluster(cfg), df),
 };
 
@@ -120,11 +122,19 @@ export function growth(cfg: Cluster, names: readonly images.ImageName[]): number
   return rows.reduce((n, i) => n + dockerBytes(i.UniqueSize), 0) || cacheCap(cfg);
 }
 
-// Clean first, then refuse `what` (a Failed, exit 1) when the budget is at its block level or `adding` bytes would not
-// fit; a dry run only warns.
-export async function guard(cfg: Cluster, plan: Plan, what: string, adding = 0): Promise<void> {
-  await clean(cfg, plan);
-  const why = refusal(host.budget(cfg), what, adding);
+// The budget as the host's watcher measured it, while fresh enough to decide a build on (STALE_S); null otherwise.
+function measured(cfg: Cluster, at = clock.now()): Budget | null {
+  const got = host.measured(cfg);
+  return got && at - got.at <= STALE_S ? got : null;
+}
+
+// Clean first (unless `cleanFirst` is false: nothing is to be built, so there is nothing to make room for), then
+// refuse `what` (a Failed, exit 1) when the budget is at its block level or `adding` bytes would not fit; a dry run
+// only warns. Measuring takes du over every folder kept in the pool and Docker's accounting, tens of seconds on a busy
+// host: the watcher's last measurement decides unless the clean freed something it did not see yet.
+export async function guard(cfg: Cluster, plan: Plan, what: string, adding = 0, cleanFirst = true): Promise<void> {
+  const freed = cleanFirst ? (await clean(cfg, plan)).freed : 0;
+  const why = refusal((freed ? null : measured(cfg)) ?? host.budget(cfg), what, adding);
   if (!why) return;
   if (plan.dry) warn(why);
   else throw new Failed(why);
