@@ -172,7 +172,23 @@ describe('the account pool', () => {
   test('every TeamClaude call goes through the wrapper', () => {
     expect(Object.values(pool.FLOWS).every((f) => f.login.startsWith('agent-teamclaude '))).toBe(true);
     expect(
-      readFileSync(join(import.meta.dir, '..', '..', '..', '..', 'apps', 'accounts', 'src', 'pool.ts'), 'utf8'),
+      readFileSync(
+        join(
+          import.meta.dir,
+          '..',
+          '..',
+          '..',
+          '..',
+          'apps',
+          'accounts',
+          'src',
+          'features',
+          'sign-ins',
+          'utils',
+          'pool.ts',
+        ),
+        'utf8',
+      ),
     ).not.toContain('`teamclaude ');
   });
 

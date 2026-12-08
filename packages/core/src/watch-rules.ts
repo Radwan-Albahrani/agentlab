@@ -1,4 +1,4 @@
-// A watch's states without Zod, so the web app can use them too (the machines are apps/accounts/src/watch/*-machine.ts).
+// A watch's states without Zod, so the web app can use them too (the machines are apps/accounts/src/features/watches/*.machine.ts).
 export const WATCH_STATES = [
   'mapping',
   'validating',

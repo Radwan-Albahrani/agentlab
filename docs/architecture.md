@@ -997,7 +997,7 @@ Two layers, both of which never cut off a running T3 turn by default:
 
 - **Inside each agent**, the `agent-worker` program's `update` schedule (in the agent's own queue) moves each CLI in
   the agent's home (Claude Code, T3, herdr, Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude;
-  `apps/agent-tools/src/tools.ts`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`) to its newest
+  `apps/agent-tools/src/features/toolbox/utils/tools.ts`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`) to its newest
   release that has been out for 7 days (npm's publish time, or the GitHub release's), through `image/tools.sh`'s
   installers. Each is then checked (it reports that version, and runs); a failed check installs the version before
   again and holds the new one until a newer release is out. `~/.config/agent/tools.json` keeps the versions and

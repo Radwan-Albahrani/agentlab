@@ -4,7 +4,7 @@
 // read-only chat on its cheapest model, and wakes its own model only when a claim isn't working or something new
 // broke. The agent's Accounts app owns every watch; companions start them (bridge, their own key) and carry the notices
 // of watches started from a chat; the hub shows them all (owner routes, the Accounts key). States are the machines'
-// (apps/accounts/src/watch/*-machine.ts): the hub and the notices read them, never infer them.
+// (apps/accounts/src/features/watches/*.machine.ts): the hub and the notices read them, never infer them.
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 import { WATCH_STATES } from './watch-rules.ts';

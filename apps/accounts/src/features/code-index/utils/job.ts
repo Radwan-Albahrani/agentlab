@@ -33,7 +33,7 @@ import {
 import type { Ctx } from '../../../utils/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { writeText } from '../../../utils/files.ts';
-import { codeIndex, codeIndexNightly } from '../../../queue.ts';
+import { codeIndex, codeIndexNightly } from '../jobs.ts';
 import { t3Userdata } from '../../../t3.ts';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns

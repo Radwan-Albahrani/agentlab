@@ -4,24 +4,25 @@ import { initWideEvents } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
-import { codeindex, clearIndexQueue, indexLoop, scheduleNightly } from './features/code-index/index.ts';
-import { codemode, connectors } from './features/connectors/index.ts';
+import { clearIndexQueue, indexLoop, scheduleNightly } from './features/code-index/index.ts';
+import { codemode } from './features/connectors/index.ts';
 import { realCtx, type Ctx } from './utils/ctx.ts';
 import { openRuns } from './db/index.ts';
 import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
+import type { AppFeatures } from './layers.ts';
 import { migrate } from './migrate.ts';
-import { pool, FLOWS } from './features/sign-ins/index.ts';
+import { FLOWS } from './features/sign-ins/index.ts';
 import { Effect } from 'effect';
 import { toMs } from '@agentlab/platform/utils/time';
 import { PORT } from '@agentlab/core/accounts';
 import { server } from './server.ts';
 
 // Each rewrites Codex's config, so one after the other.
-async function setupTools(ctx: Ctx): Promise<void> {
-  await connectors.migrate(ctx);
+async function setupTools(ctx: Ctx, app: AppFeatures): Promise<void> {
+  await Effect.runPromise(app.connectors.migrate);
   const why = await register(ctx);
   if (why) ctx.log.warn(why);
-  await codeindex.follow(ctx);
+  await Effect.runPromise(app.codeIndex.follow);
 }
 
 async function accounts(ctx: Ctx): Promise<void> {
@@ -60,9 +61,9 @@ async function accounts(ctx: Ctx): Promise<void> {
     });
   };
   background('scheduling the nightly code index update', scheduleNightly(agent.indexQueue));
-  background('setting up the MCP tools', setupTools(ctx));
-  background('the account pool sync', pool.sync(ctx));
-  background('code mode', codemode.follow(ctx));
+  background('setting up the MCP tools', setupTools(ctx, agent.app));
+  background('the account pool sync', Effect.runPromise(agent.app.signIns.pool.sync));
+  background('code mode', Effect.runPromise(agent.app.connectors.codeMode.follow));
   for (const flow of Object.keys(FLOWS)) void agent.signIns.refresh(flow);
   const tools = new ChannelTools(fileAsk(ctx.env.home), undefined, undefined, (name) => {
     botMade(ctx, name);

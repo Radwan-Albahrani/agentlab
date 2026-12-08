@@ -8,6 +8,7 @@ import { published } from '../../agent-settings/index.ts';
 import { t3, t3Cli } from '../../../t3.ts';
 
 const TTL = { browser: '5m', app: '10m' } as const;
+export type Kind = keyof typeof TTL;
 export const NO_DEVICE = 'No such device.';
 
 type Paired = z.infer<typeof accounts.pair.output>;
