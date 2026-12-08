@@ -2,9 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "501ec5f0-8f2e-45c8-a69a-70c79b3d154e",
-  "prevIds": [
-    "34c40c9b-9070-4ea0-82d5-3c6dbaa607d1"
-  ],
+  "prevIds": ["34c40c9b-9070-4ea0-82d5-3c6dbaa607d1"],
   "ddl": [
     {
       "name": "chats",
@@ -1745,13 +1743,9 @@
     {
       "table": "chats",
       "name": "fk_chats_mention_id_mentions_mention_id_fk",
-      "columns": [
-        "mention_id"
-      ],
+      "columns": ["mention_id"],
       "tableTo": "mentions",
-      "columnsTo": [
-        "mention_id"
-      ],
+      "columnsTo": ["mention_id"],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -1760,13 +1754,9 @@
     {
       "table": "effects",
       "name": "fk_effects_run_id_runs_run_id_fk",
-      "columns": [
-        "run_id"
-      ],
+      "columns": ["run_id"],
       "tableTo": "runs",
-      "columnsTo": [
-        "run_id"
-      ],
+      "columnsTo": ["run_id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -1775,162 +1765,126 @@
     {
       "table": "chats",
       "name": "chats_pk",
-      "columns": [
-        "thread_id"
-      ],
+      "columns": ["thread_id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "effects",
       "name": "effects_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "runs",
       "name": "runs_pk",
-      "columns": [
-        "run_id"
-      ],
+      "columns": ["run_id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "waits",
       "name": "waits_pk",
-      "columns": [
-        "t3_run_id"
-      ],
+      "columns": ["t3_run_id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "handovers",
       "name": "handovers_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "mentions",
       "name": "mentions_pk",
-      "columns": [
-        "mention_id"
-      ],
+      "columns": ["mention_id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_approvals",
       "name": "watch_approvals_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_checks",
       "name": "watch_checks_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_claims",
       "name": "watch_claims_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_hits",
       "name": "watch_hits_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_notices",
       "name": "watch_notices_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_reads",
       "name": "watch_reads_pk",
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_repos",
       "name": "watch_repos_pk",
-      "columns": [
-        "repo"
-      ],
+      "columns": ["repo"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_signins",
       "name": "watch_signins_pk",
-      "columns": [
-        "server"
-      ],
+      "columns": ["server"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watch_tools",
       "name": "watch_tools_pk",
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "watches",
       "name": "watches_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "chats",
       "name": "chats_request_id_unique",
-      "columns": [
-        "request_id"
-      ],
+      "columns": ["request_id"],
       "nameExplicit": false,
       "entityType": "uniques"
     },
     {
       "table": "effects",
       "name": "effects_key_unique",
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "uniques"
     },
