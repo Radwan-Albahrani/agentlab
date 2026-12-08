@@ -163,7 +163,7 @@ export async function job(cfg: Cluster, name: string): Promise<void> {
   const bytes = io.bytes(f.path);
   const why = refused(cfg, f, bytes);
   if (why) {
-    event(cfg, `${f.path} stays outside the agents' pool`, why, false);
+    await event(cfg, `${f.path} stays outside the agents' pool`, why, false);
     throw new Failed(`${f.path} stays outside the agents' pool: ${why}`);
   }
   const staged = `${f.sub}.new`; // the copy, until it checks out
@@ -196,10 +196,19 @@ export async function job(cfg: Cluster, name: string): Promise<void> {
     swap(f, staged);
     await dropIns(f, new Plan(false));
     say(`${f.path} is in the agents' pool; the folder from before is ${beforePool(f)}`);
-    event(cfg, `${f.path} moved into the agents' pool`, `${gb(bytes)}; ${beforePool(f)} is kept until you remove it`);
+    await event(
+      cfg,
+      `${f.path} moved into the agents' pool`,
+      `${gb(bytes)}; ${beforePool(f)} is kept until you remove it`,
+    );
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error);
-    event(cfg, `${f.path} could not move into the agents' pool`, `${said.slice(-300)}; it stays where it was`, false);
+    await event(
+      cfg,
+      `${f.path} could not move into the agents' pool`,
+      `${said.slice(-300)}; it stays where it was`,
+      false,
+    );
     throw error;
   } finally {
     // the containers find their folder at the same path, now in the pool; the host agent restarts even when nothing

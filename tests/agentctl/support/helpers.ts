@@ -1,5 +1,5 @@
 // Shared fixtures of agentctl's tests: the small cluster.toml most cases start from, and ways to resolve it.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import * as config from '#agentctl/src/config.ts';
@@ -88,6 +88,22 @@ export function tempDir(prefix = 'agentctl-test-'): [string, () => void] {
       rmSync(d, { recursive: true, force: true });
     },
   ];
+}
+
+// The host's API for activity-log lines (<data>/hub/host.sock), as far as agentctl uses it: each line it is sent is
+// written to <data>/hub/watch/events.jsonl as the host would. Call the returned function to stop it.
+export function hostEvents(data: string): () => Promise<void> {
+  mkdirSync(join(data, 'hub', 'watch'), { recursive: true });
+  const log = join(data, 'hub', 'watch', 'events.jsonl');
+  const server = Bun.serve({
+    unix: join(data, 'hub', 'host.sock'),
+    fetch: async (request) => {
+      const event = (await request.json()) as Record<string, unknown>;
+      appendFileSync(log, `${JSON.stringify({ at: Date.now() / 1000, detail: '', ok: true, ...event })}\n`);
+      return Response.json({ ok: true });
+    },
+  });
+  return () => server.stop(true);
 }
 
 // Quiet output that tests can read: say/warn collect into OUT instead of printing.

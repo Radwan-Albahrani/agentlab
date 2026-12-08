@@ -3,8 +3,8 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as secrets from '#host/src/watch/secrets.ts';
-import { fakeHost, FIXTURES, write } from '../../support/helpers.ts';
+import * as secrets from '#host/src/features/secrets/utils/secrets.ts';
+import { container, fakeHost, FIXTURES, write } from '../../support/helpers.ts';
 
 const map = secrets.readMap(join(FIXTURES, 'secrets-map.json'));
 
@@ -86,7 +86,7 @@ test('a secret for a companion not created yet is pending, and a failed restart 
   // Coolify names the container <service>-<uuid>; the inventory tags it with its stack by its Compose project
   host.store.dump('containers.json', {
     at: 1,
-    items: [{ name: `companion-${uuid}`, stack: 'agentlab-companion-helper' }],
+    items: [container({ name: `companion-${uuid}`, stack: 'agentlab-companion-helper' })],
     stacks: [],
   });
   let rc = 0;
@@ -126,10 +126,10 @@ test('the check applies a changed companion secret and reports it on the feed', 
   write(join(host.paths.secrets, 'companions/helper/work-tools.md'), 'v1');
   const state: secrets.SecretsState = {};
   await secrets.check(host, state);
-  expect(host.store.events(['secret'])).toEqual([]); // the first look only records
+  expect(host.events.list(['secret'])).toEqual([]); // the first look only records
   write(join(host.paths.secrets, 'companions/helper/work-tools.md'), 'v2');
   await secrets.check(host, state);
-  const [event] = host.store.events(['secret']);
+  const [event] = host.events.list(['secret']);
   expect(event?.title).toBe('companions/helper/work-tools.md changed');
 });
 
@@ -156,17 +156,17 @@ test('extra secrets apply only their narrow rules', async () => {
   host.store.dump('containers.json', {
     at: 1,
     items: [
-      { name: 'jellyfin-abc', stack: 'media' },
-      { name: 'coolify-proxy', stack: 'coolify' },
+      container({ name: 'jellyfin-abc', stack: 'media' }),
+      container({ name: 'coolify-proxy', stack: 'coolify' }),
     ],
     stacks: [],
   });
   const state: secrets.SecretsState = {};
   await secrets.checkExtra(host, state);
-  expect(host.store.events(['secret'])).toEqual([]);
+  expect(host.events.list(['secret'])).toEqual([]);
   for (const f of ['media.txt', 'pass.txt', 'evil.txt']) writeFileSync(join(d, f), 'v2');
   await secrets.checkExtra(host, state);
-  const by = new Map(host.store.events(['secret']).map((e) => [e.title.split(' ')[0], e]));
+  const by = new Map(host.events.list(['secret']).map((e) => [e.title.split(' ')[0], e]));
   expect(fake.calls.map((c) => c.cmd)).toEqual([['docker', 'restart', 'jellyfin-abc']]);
   expect(by.get('extra/media.txt')?.detail).toContain('✗ no container coolify-*');
   expect(readFileSync(`${home}/pass-token`, 'utf8')).toBe('v2');

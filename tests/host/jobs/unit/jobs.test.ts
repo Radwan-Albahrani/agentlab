@@ -5,9 +5,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from 'node:path';
 import { Manage } from '@agentlab/core/host';
 import { UnrecoverableError } from 'bullmq';
-import { manageJob, requestJob } from '#host/src/jobs/defs.ts';
-import { command } from '#host/src/jobs/manage.ts';
-import { daily, plans } from '#host/src/jobs/schedules.ts';
+import { manageJob, requestJob } from '#host/src/features/jobs/utils/defs.ts';
+import { command } from '#host/src/features/jobs/utils/manage.ts';
+import { daily, plans } from '#host/src/features/jobs/utils/schedules.ts';
 import {
   agentctlEnv,
   agentctlRun,
@@ -17,10 +17,10 @@ import {
   summary,
   unitName,
   type UnitRun,
-} from '#host/src/jobs/units.ts';
-import { failure, handlers } from '#host/src/jobs/worker.ts';
-import { run } from '#host/src/run.ts';
-import { now } from '#host/src/store.ts';
+} from '#host/src/features/jobs/utils/units.ts';
+import { failure, handlers } from '#host/src/features/jobs/utils/worker.ts';
+import { run } from '#host/src/utils/run.ts';
+import { now } from '#host/src/utils/watch-folder.ts';
 import { fakeHost, fakeJob, rejection, type Fake } from '../../support/helpers.ts';
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];
@@ -418,7 +418,7 @@ describe('the manage worker', () => {
     u.finish(1, 'error: omar has no such limit\n');
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);
     await Bun.sleep(10);
-    const [event] = fake.host.store.events(['agents']);
+    const [event] = fake.host.events.list(['agents']);
     expect(event).toMatchObject({ title: 'Resize omar failed', detail: 'omar has no such limit', ok: false });
   });
 
@@ -431,7 +431,7 @@ describe('the manage worker', () => {
     await Bun.sleep(20);
     u.finish(0, 'removed\n');
     expect(await running).toEqual({ ok: true, message: 'Done.' });
-    expect(fake.host.store.events(['agents'])[0]).toMatchObject({ title: 'Remove omar (files kept) done', ok: true });
+    expect(fake.host.events.list(['agents'])[0]).toMatchObject({ title: 'Remove omar (files kept) done', ok: true });
   });
 
   test("a conversion is started again, then followed by its state file to the end, its progress the job's", async () => {

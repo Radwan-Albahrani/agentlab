@@ -1,16 +1,22 @@
 // The host API for the hub (contracts/host.ts), in place of the watcher's requests/<action>~<target> files: ported from
 // host/tests/test_host.py's Watch.test_hub_requests and the checks page_requests.allowed made.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { client } from '@agentlab/core';
 import { host as calls } from '@agentlab/core/host';
 import type { FastifyInstance } from 'fastify';
-import { app, listen } from '#host/src/api/server.ts';
-import type { Queues } from '#host/src/jobs/enqueue.ts';
+import { app, listen } from '#host/src/api.ts';
+import type { Queues } from '#host/src/features/jobs/utils/enqueue.ts';
+import { watchRuntime } from '#host/src/layers.ts';
 import { fakeHost, me, write, type Fake } from '../../support/helpers.ts';
 
 const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as Queues;
+const runtimes: ReturnType<typeof watchRuntime>[] = [];
+
+afterAll(async () => {
+  await Promise.all(runtimes.map((r) => r.dispose()));
+});
 
 function serverOf(): { fake: Fake; server: FastifyInstance } {
   const fake = fakeHost();
@@ -39,7 +45,9 @@ function serverOf(): { fake: Fake; server: FastifyInstance } {
     ],
     stacks: [],
   });
-  return { fake, server: app(fake.host, noQueues) };
+  const services = watchRuntime(fake.host, noQueues);
+  runtimes.push(services);
+  return { fake, server: app(fake.host, noQueues, services) };
 }
 
 async function call(server: FastifyInstance, method: 'GET' | 'POST', url: string, body?: object) {
@@ -73,7 +81,7 @@ describe('the hub asks the host', () => {
     expect((await call(server, 'POST', '/api/host/restart', { container: 'someones-db' })).status).toBe(404);
     expect((await call(server, 'POST', '/api/host/restart', { container: 'nope' })).status).toBe(404);
     expect(fake.calls.map((c) => c.cmd)).toEqual([['docker', 'restart', 'agentlab-hub-1']]);
-    expect(fake.host.store.events(['restart'])[0]).toMatchObject({ title: 'hub restarted from the hub', ok: true });
+    expect(fake.host.events.list(['restart'])[0]).toMatchObject({ title: 'hub restarted from the hub', ok: true });
   });
 
   test("logs: our stacks' and Coolify's, as text", async () => {
@@ -134,7 +142,7 @@ describe('the hub asks the host', () => {
     expect((await call(server, 'POST', '/api/host/convert', { by: 'a', disk: 'sara' })).status).toBe(200);
     expect(fake.enqueued.at(-1)).toEqual({ kind: 'convert', data: { disk: 'sara', by: 'a' } });
     expect((await call(server, 'POST', '/api/host/rescan', {})).body).toEqual({ ok: true });
-    fake.host.store.event('alert', 'disk full');
+    fake.host.events.record('alert', 'disk full');
     const events = (await call(server, 'GET', '/api/host/events?kinds=alert,deploy&limit=5')).body['events'];
     expect(events).toEqual([expect.objectContaining({ kind: 'alert', title: 'disk full' })]);
     expect((await call(server, 'GET', '/api/host/peek?disk=old')).body).toEqual({ peek: null });

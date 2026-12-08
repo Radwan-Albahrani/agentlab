@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Host } from '#host/src/context.ts';
+import type { Host } from '#host/src/utils/context.ts';
 import {
   buildCandidate,
   bunCandidate,
@@ -15,7 +15,7 @@ import {
   imageCandidate,
   npmCandidate,
   type Sources,
-} from '#host/src/deps/sources.ts';
+} from '#host/src/features/deps/utils/sources.ts';
 import {
   accept,
   baseTree,
@@ -30,9 +30,9 @@ import {
   versionsOf,
   type DepsEnv,
   type Report,
-} from '#host/src/deps/upgrade.ts';
+} from '#host/src/features/deps/utils/upgrade.ts';
 import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
-import { depsRun, heldUpdates } from '#host/src/api/server.ts';
+import { depsRun, heldUpdates } from '#host/src/features/deps/utils/held.ts';
 import { fakeHost, rejection, type Fake } from '../../support/helpers.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -578,7 +578,7 @@ describe('the upgrade, checked on this machine', () => {
       expect(existsSync(join(env.dir, left))).toBe(false);
     }
     expect(statusIn(env)).toMatchObject({ state: 'done', release: COMMIT, flakes: [], held: [] });
-    const events = fake.host.store.events(['deps']);
+    const events = fake.host.events.list(['deps']);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ title: '3 dependencies upgraded', ok: true });
     expect(events[0]?.detail).toContain(', tested on this machine');
@@ -589,7 +589,7 @@ describe('the upgrade, checked on this machine', () => {
     expect(fake.host.cluster().updates).not.toHaveProperty('deps_git_home');
     const report = await reportOf(fake.host, envOf(fake));
     expect(report.upgraded).toHaveLength(3);
-    expect(fake.host.store.events(['deps'])[0]?.ok).toBe(true);
+    expect(fake.host.events.list(['deps'])[0]?.ok).toBe(true);
   });
 
   test('a red test is attributed first: red on the upgrade twice and green without it holds back only that upgrade', async () => {
@@ -628,7 +628,7 @@ describe('the upgrade, checked on this machine', () => {
         why: 'A test failed: bullmq broke the queue tests',
       },
     ]);
-    expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: '2 upgraded, 1 held back', ok: true });
+    expect(fake.host.events.list(['deps'])[0]).toMatchObject({ title: '2 upgraded, 1 held back', ok: true });
     // the next run on the same release doesn't try it again; once the release moves on (a fix may be in it), it does
     withBase(env);
     const names = async (on: string) => (await candidates(fake.host, env, held, on)).map((c) => c.name);
@@ -656,7 +656,7 @@ describe('the upgrade, checked on this machine', () => {
       upgraded: [{ name: 'bullmq' }, { name: 'zod' }, { name: 'filebrowser' }],
       flakes: [{ job: 'tests (tests/arch)', kind: 'base' }],
     });
-    const events = fake.host.store.events(['deps']);
+    const events = fake.host.events.list(['deps']);
     expect(events[0]).toMatchObject({ title: '3 dependencies upgraded, 1 flaky check to fix', ok: true });
     expect(events[0]?.detail).toContain('tests (tests/arch) fails here without the upgrade too');
   });
@@ -742,7 +742,7 @@ describe('the upgrade, checked on this machine', () => {
     expect(statusIn(env)).toMatchObject({ state: 'failed', upgraded: [], held: [] });
     expect(heldIn(env)).toEqual({});
     expect(existsSync(join(env.dir, 'run.json'))).toBe(false);
-    expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: 'Dependency run failed', ok: false });
+    expect(fake.host.events.list(['deps'])[0]).toMatchObject({ title: 'Dependency run failed', ok: false });
   });
 
   test("a newer Bun it can't verify is held, with why, and never installed", async () => {
@@ -853,7 +853,7 @@ describe('the upgrade, checked on this machine', () => {
     expect(await depsUpgrade(fake.host, env)).toEqual({
       report: { upgraded: [], held: [], deferred: [], flakes: [] },
     });
-    expect(fake.host.store.events(['deps'])[0]?.title).toBe('Dependencies up to date');
+    expect(fake.host.events.list(['deps'])[0]?.title).toBe('Dependencies up to date');
     expect(existsSync(join(env.dir, 'overlay'))).toBe(false);
     expect(checksOf(fake)).toEqual([]);
   });

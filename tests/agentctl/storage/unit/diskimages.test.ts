@@ -20,14 +20,16 @@ import * as doctor from '#agentctl/src/doctor.ts';
 import { Checks } from '#agentctl/src/health.ts';
 import * as util from '#agentctl/src/util.ts';
 import { Needs } from '#agentctl/src/util.ts';
-import { quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { hostEvents, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;
 let done: () => void;
+let stopHost: () => Promise<void>;
 let cfg: Cluster;
 
 beforeEach(() => {
   [tmp, done] = tempDir();
+  stopHost = hostEvents(tmp);
   cfg = resolve(undefined, { storage__mode: 'per-person', storage__person_size: '60g' });
   cfg.data = tmp;
   mkdirSync(`${tmp}/disks`);
@@ -41,8 +43,9 @@ beforeEach(() => {
   quiet();
 });
 
-afterEach(() => {
+afterEach(async () => {
   mock.restore();
+  await stopHost();
   done();
   quiet();
 });

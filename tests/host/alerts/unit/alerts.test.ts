@@ -7,8 +7,9 @@ import type { Container } from '@agentlab/core/host';
 import { type Budget, type Disk, diskOf, levelOf, worst } from '@agentlab/core/storage';
 import { stamp } from '@agentlab/t3/db';
 import { FakeT3Db } from '@agentlab/t3/db/fake';
-import * as alerts from '#host/src/watch/alerts.ts';
-import { fakeHost, type Fake } from '../../support/helpers.ts';
+import * as alerts from '#host/src/features/alerts/utils/alerts.ts';
+import { fresh, step, type AlertEvent, type AlertState, type Persisted } from '#host/src/features/alerts/machine.ts';
+import { container, fakeHost, type Fake } from '../../support/helpers.ts';
 
 const NO_MEMORY: alerts.MemoryFiles = { pressure: '/none', meminfo: '/none', cgroup: '/none' };
 const FILES_ID = 'ab12cd34ef56ab12cd34ef56';
@@ -51,7 +52,7 @@ function memoryOn(
         : { code: 1, out: '' };
   fake.host.store.dump('containers.json', {
     at: 0,
-    items: [{ name: 'files-sara', service: 'files', stack: 'agentlab-agent-sara', state: 'running' }],
+    items: [container({ name: 'files-sara', service: 'files', stack: 'agentlab-agent-sara', state: 'running' })],
     stacks: [],
   });
   return files;
@@ -64,11 +65,11 @@ const CAPPED_FILES: Record<string, Group> = {
   'agentlab.slice/agentlab-host-agent.service': { some: 0 },
 };
 
-function run(kind: Parameters<typeof alerts.fresh>[0], events: [alerts.AlertEvent['type'], number][]): string[] {
-  let at: alerts.Persisted = alerts.fresh(kind);
+function run(kind: Parameters<typeof fresh>[0], events: [AlertEvent['type'], number][]): string[] {
+  let at: Persisted = fresh(kind);
   const out: string[] = [];
   for (const [type, t] of events) {
-    const { to, notice } = alerts.step(at, { type, at: t });
+    const { to, notice } = step(at, { type, at: t });
     at = to;
     out.push(notice ? `${to.value}:${notice}` : to.value);
   }
@@ -123,8 +124,8 @@ describe('the alert machine', () => {
   });
 
   test('a stored state it does not know throws', () => {
-    const bogus = { ...alerts.fresh('memory'), value: 'exploded' as alerts.AlertState };
-    expect(() => alerts.step(bogus, { type: 'bad', at: 0 })).toThrow();
+    const bogus = { ...fresh('memory'), value: 'exploded' as AlertState };
+    expect(() => step(bogus, { type: 'bad', at: 0 })).toThrow();
   });
 });
 
@@ -315,7 +316,7 @@ describe('sensors', () => {
     const back = await alerts.check(host, NO_MEMORY, t + 200);
     expect(back.map((n) => [n.key, n.phase])).toEqual([['autoheal:jellyfin', 'recovered']]);
     expect(alerts.notices(host).map((n) => n.phase)).toEqual(['alert', 'recovered']);
-    expect(host.store.events(['alert']).map((e) => e.title)).toEqual([
+    expect(host.events.list(['alert']).map((e) => e.title)).toEqual([
       'jellyfin is healthy again',
       'jellyfin restarted by autoheal',
     ]);

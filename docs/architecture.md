@@ -386,7 +386,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   to a thread granted to no companion and started by none through the bridge only (a companion's chat is refused,
   with a record or not). Its tools (`apps`, `list`, `status`, `create`, `attach`, `detach`, `move`, `rename`, `whatsapp_link`, `wait_live`, `people`) are request files like the
   `channel` command's; the host answers the reads (`channel-list`, `channel-people`, `channel-link`) at intake from the
-  owner's channels service (`apps/host/src/watch/channel-reads.ts`), with the result's `data`. The person is always
+  owner's channels service (`apps/host/src/features/channels/utils/reads.ts`), with the result's `data`. The person is always
   the asking agent's owner, never a tool argument, and another person's channel is refused in the words of a missing
   one. Secrets never pass through a tool: `channel secret <id> <key>` takes the value on stdin (a T3 `request_secret`
   file), checks it with the app first (Slack `auth.test` / `apps.connections.open`, Telegram `getMe`, Discord
@@ -690,7 +690,7 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
                                     (agentlab-queue.service), hub, docket, companion-<name>
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
                                     program and the host agent run (releases/current)
-<data>/backups/<YYYY-MM-DD>/        nightly backups (T3 databases, companion databases, config)
+<data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark)
 <data>/rendered/                    generated: cluster.json, compose/<stack>/docker-compose.yml, edge/dynamic.yml,
                                     firewall/agentlab.nft
 ```
@@ -702,15 +702,15 @@ pool image (`pool_size` set, which only turns it on) the image is the budget's s
 shrinks a live pool below it. Everything agentlab writes that can live in the pool does, so one physical cap holds it
 all. Each part in the pool has a share of it, and the shares add up to 100% (`@agentlab/core/storage`, `SHARES`):
 
-| Part                      | Share | What                                                                                                    |
-| ------------------------- | ----- | ------------------------------------------------------------------------------------------------------- |
-| Agents                    | 72%   | the agents' folders, their worktrees and caches                                                         |
-| Host agent                | 12%   | its folder                                                                                              |
-| Build cache               | 8%    | agentlab's BuildKit (builder `agentlab`, its state volume bound into the pool), its GC at this share   |
-| Backups                   | 3%    | `<data>/backups`, rotated to stay under the share                                                       |
-| agentlab's Docker volumes | 2%    | its check caches, bound into the pool (`agentlab.pool=1`), removed once unused                          |
-| Releases                  | 2%    | `/opt/agentlab/releases` (current and one other) and `/opt/agentlab/bun`                                |
-| Queues                    | 1%    | `<data>/queues` (Valkey's data)                                                                         |
+| Part                      | Share | What                                                                                                 |
+| ------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
+| Agents                    | 72%   | the agents' folders, their worktrees and caches                                                      |
+| Host agent                | 12%   | its folder                                                                                           |
+| Build cache               | 8%    | agentlab's BuildKit (builder `agentlab`, its state volume bound into the pool), its GC at this share |
+| Backups                   | 3%    | `<data>/backups`, rotated to stay under the share                                                    |
+| agentlab's Docker volumes | 2%    | its check caches, bound into the pool (`agentlab.pool=1`), removed once unused                       |
+| Releases                  | 2%    | `/opt/agentlab/releases` (current and one other) and `/opt/agentlab/bun`                             |
+| Queues                    | 1%    | `<data>/queues` (Valkey's data)                                                                      |
 
 Folders kept at a fixed path are subvolumes in `<data>/agents/.agentlab/<name>`, bind-mounted at their path. `apply`
 moves one in once (a transient `agentlab-pool-<name>` unit: copy live, stop its writers, copy again, check, keep the old
@@ -778,12 +778,12 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/host/src/main.ts
 <command>`). The watcher's schedules are jobs in the host queue, shown and run again from the hub's Manage page:
 
-| Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `janitor`         | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                                        |
-| `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                       |
+| Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `janitor`         | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                                                                               |
+| `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                                                              |
 | `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from the deployed release plus the accepted upgrades, tested on this machine (install, typecheck and the tests the change affects, one app or package at a time, capped; a red test is rerun with and without the upgrade before anything is held), kept only when that passes (the next `update` builds a release with them; see Staying up to date) |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
@@ -864,7 +864,7 @@ phone is linked, not muted and has that kind on (Notifications page, all on by d
 `<data>/notify/alerts-seen.json` so an alert raised while the hub was down still goes out, but nothing older than 30
 minutes on a first start.
 
-**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old.
+**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped).
 
 **Safe updates.**
 
@@ -1011,7 +1011,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
 - **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are kept
-  current on every machine that runs agentlab by the host's daily `deps-upgrade` job (`apps/host/src/deps/`): each
+  current on every machine that runs agentlab by the host's daily `deps-upgrade` job (`apps/host/src/features/deps/`): each
   machine upgrades, tests on itself (capped), and deploys through `update`. It needs no GitHub sign-in, push access
   or host agent. The repo itself is kept current by Dependabot (`.github/dependabot.yml`), whose pull requests CI
   checks like any other. The job keeps these promises:
@@ -1021,7 +1021,7 @@ Two layers, both of which never cut off a running T3 turn by default:
     `apps/agentctl/src/overlay.ts`, as a release would build it). A run stays on the release it started from.
   - **Tested here, never a whole suite at once.** The candidates are applied to a scratch copy of the base and
     checked: when packages or Bun moved, `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run
-    typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,
+typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,
     `path:line message`); then the tests the change can affect, one app or package per sandboxed unit (the same cap,
     15 min each; a full `bun test` once grew to 28 GB and took the homelab down). Tests that run on a real Valkey get
     one of their own inside their unit (the host's `valkey-server`, on a socket in the unit's private `/tmp`).
@@ -1072,7 +1072,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   - **One calm card.** Each run ends with one event (taken N, held M, flaky K) and `status.json`; the hub's Overview
     shows one card for the dependency job's holds and the last run's flakes ("Dependencies: 1 update held back, 1 flaky
     check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. `agentctl
-    status` and `doctor` say the last run was tested on this machine. A machine with no push access is no failure:
+status` and `doctor` say the last run was tested on this machine. A machine with no push access is no failure:
     nothing here needs one.
 - Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: one "Dependencies" card, see above).
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never

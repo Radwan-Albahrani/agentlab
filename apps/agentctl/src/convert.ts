@@ -25,10 +25,11 @@
 // it got (copied, rate, eta, pass), every PROGRESS_S; while waiting, which agents are mid-turn (busy).
 import { mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { appendLine } from '@agentlab/platform/files';
+import { client } from '@agentlab/core';
+import { host } from '@agentlab/core/host';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { refused } from './agentfolder.ts';
-import { DEFAULT_PATH, type Cluster } from './config.ts';
+import { DEFAULT_PATH, hostSocket, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
 import { close, openLock, record, tryExclusive } from './lock.ts';
@@ -180,7 +181,7 @@ function save(cfg: Cluster, disk: string, p: Progress): void {
 }
 
 // Along CONVERT, saved, and told on the hub's feed; anything else throws.
-export function move(cfg: Cluster, disk: string, p: Progress, state: State, why = ''): void {
+export async function move(cfg: Cluster, disk: string, p: Progress, state: State, why = ''): Promise<void> {
   p.state = moveTo(CONVERT, p.state, state);
   p.at = clock.now();
   p.why = why;
@@ -195,17 +196,16 @@ export function move(cfg: Cluster, disk: string, p: Progress, state: State, why 
     done: `${disk} disk is btrfs now`,
   };
   const fix = 'the next agentctl update or apply installs it, then the copy starts by itself';
-  event(cfg, titles[state], state === 'blocked' ? fix : why, state !== 'paused');
+  await event(cfg, titles[state], state === 'blocked' ? fix : why, state !== 'paused');
 }
 
-// A line on the hub's event feed (the host watcher's file).
-export function event(cfg: Cluster, title: string, detail = '', ok = true): void {
-  const folder = `${cfg.data}/hub/watch`;
+// A line on the hub's event feed, through the host's API: the host writes the feed's file and nobody else does.
+export async function event(cfg: Cluster, title: string, detail = '', ok = true): Promise<void> {
   try {
-    mkdirSync(folder, { recursive: true });
-    appendLine(`${folder}/events.jsonl`, JSON.stringify({ at: clock.now(), kind: 'storage', title, detail, ok }));
+    const api = client({ event: host.event }, { base: 'http://host', unix: hostSocket(cfg), timeoutMs: 3000 });
+    await api.event({ kind: 'storage', title: title.slice(0, 300), detail: detail.slice(0, 1000), ok });
   } catch {
-    // the feed is a courtesy: a conversion never stops for it
+    // the feed is a courtesy: a conversion never stops for it (the host is down or being updated)
   }
 }
 
@@ -226,7 +226,7 @@ export async function start(
   if (active(u.name)) return null;
   const p = progress(cfg, u.name);
   if (p && ['starting', 'copying', 'waiting', 'switching'].includes(p.state)) {
-    move(cfg, u.name, p, 'paused', 'interrupted (the host restarted?)'); // a job that died (a reboot): resumed
+    await move(cfg, u.name, p, 'paused', 'interrupted (the host restarted?)'); // a job that died (a reboot): resumed
   }
   const got = await plan.do(
     `convert the ${u.name} disk to btrfs in the background (no stop until its agents are idle)`,
@@ -257,7 +257,7 @@ export async function launch(
     p = { state: 'starting', at: clock.now(), why: '', data: 0, started: clock.now() };
     save(cfg, disk, p); // the hub shows it from now on
   } else if (p.state === 'paused') {
-    move(cfg, disk, p, 'starting');
+    await move(cfg, disk, p, 'starting');
   }
   run(['systemctl', 'reset-failed', unitName(disk)], { check: false });
   const [rc, out] = run(
@@ -308,7 +308,7 @@ export async function launch(
       : now.state === 'paused' && now.why
         ? now.why
         : lastWords(disk, out);
-  if (now.state === 'starting') move(cfg, disk, now, 'paused', `the job did not start: ${why}`);
+  if (now.state === 'starting') await move(cfg, disk, now, 'paused', `the job did not start: ${why}`);
   warn(`${disk} disk: conversion did NOT start: ${why}`);
   return { disk, started: false, why };
 }
@@ -339,12 +339,12 @@ export async function job(cfg: Cluster, disk: string, sleep: Sleep = clock.sleep
   if (missing.length) {
     // checked before anything is made or copied
     s.discardUnmade();
-    if (p.state === 'paused' || p.state === 'starting') move(cfg, disk, p, 'blocked', missing.join(', '));
+    if (p.state === 'paused' || p.state === 'starting') await move(cfg, disk, p, 'blocked', missing.join(', '));
     warn(`${disk} disk: btrfs conversion waits for ${missing.join(', ')}: sudo agentctl update installs it`);
     return;
   }
   try {
-    if (['starting', 'paused', 'blocked'].includes(p.state)) move(cfg, disk, p, 'copying');
+    if (['starting', 'paused', 'blocked'].includes(p.state)) await move(cfg, disk, p, 'copying');
     if (p.state === 'copying') {
       const floor = room(cfg, u); // before the new image takes any space
       p.data = disks.io.usage(u.mount)?.used ?? 0;
@@ -360,7 +360,7 @@ export async function job(cfg: Cluster, disk: string, sleep: Sleep = clock.sleep
       }
       p.passes = 0;
       await s.copy(false, floor, sleep, meter(cfg, disk, p, fresh));
-      move(cfg, disk, p, 'waiting', `${(p.data / 2 ** 30).toFixed(0)} GiB copied`);
+      await move(cfg, disk, p, 'waiting', `${(p.data / 2 ** 30).toFixed(0)} GiB copied`);
     }
     s.ready(); // mounted again if the job came back to a copy made before
     for (;;) {
@@ -370,7 +370,7 @@ export async function job(cfg: Cluster, disk: string, sleep: Sleep = clock.sleep
     }
   } catch (error) {
     if (!(error instanceof Failed) && !(error instanceof IllegalStateError)) throw error;
-    if (p.state !== 'paused') move(cfg, disk, p, 'paused', error.message.slice(0, 300));
+    if (p.state !== 'paused') await move(cfg, disk, p, 'paused', error.message.slice(0, 300));
     warn(`${disk} disk: conversion paused: ${error.message}`);
   }
 }
@@ -571,9 +571,9 @@ async function waitIdle(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sle
     }
     if (waited > WAIT_FOR_S) throw new Failed('its agents were not idle once in a week');
     if (sincePass >= CATCH_UP_S) {
-      move(cfg, u.name, p, 'copying', 'a catch-up pass while its agents work');
+      await move(cfg, u.name, p, 'copying', 'a catch-up pass while its agents work');
       await s.copy(false, room(cfg, u), sleep, meter(cfg, u.name, p, false));
-      move(cfg, u.name, p, 'waiting');
+      await move(cfg, u.name, p, 'waiting');
       sincePass = 0;
     }
     await sleep(IDLE_POLL_S);
@@ -600,7 +600,7 @@ async function switchOver(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, s
 }
 
 async function swap(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: Sleep): Promise<boolean> {
-  move(cfg, u.name, p, 'switching');
+  await move(cfg, u.name, p, 'switching');
   const { image: img, mount: mnt } = u;
   const quiet = new Plan(false);
   const running = u.stacks.filter((st) => deploy.stackContainers(cfg, st).some((c) => c.state === 'running'));
@@ -626,7 +626,7 @@ async function swap(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: 
     }
   }
   const now = disks.io.usage(mnt)?.used ?? 0;
-  move(
+  await move(
     cfg,
     u.name,
     p,

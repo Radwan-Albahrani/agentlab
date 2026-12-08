@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
-import * as janitor from '#host/src/janitor/janitor.ts';
-import { containers, epoch, images, networks, temps, volumes } from '#host/src/janitor/leftovers.ts';
-import { kindOf, readProcs, sweepProcesses } from '#host/src/janitor/procs.ts';
+import * as janitor from '#host/src/features/cleanup/utils/janitor.ts';
+import { containers, epoch, images, networks, temps, volumes } from '#host/src/features/cleanup/utils/leftovers.ts';
+import { cleanupLog, RUNS_KEPT } from '#host/src/features/cleanup/utils/log.ts';
+import { kindOf, readProcs, sweepProcesses } from '#host/src/features/cleanup/utils/procs.ts';
 import { fakeHost, write, type Fake } from '../../support/helpers.ts';
 
 const NOW = 1_800_000_000; // epoch s
@@ -475,15 +476,15 @@ describe('the record', () => {
       leftovers: () => Promise.resolve([item]),
     };
     await janitor.janitor(host, true, parts, 'preview');
-    expect(janitor.cleanupLog(host.store)).toMatchObject({
+    expect(cleanupLog(host.store)).toMatchObject({
       runs: [],
       preview: { dry: true, freed: 7, why: 'preview' },
     });
-    for (let i = 0; i < janitor.RUNS_KEPT + 2; i++) await janitor.janitor(host, false, parts, `run ${i}`);
-    const log = janitor.cleanupLog(host.store);
-    expect(log.runs.length).toBe(janitor.RUNS_KEPT);
+    for (let i = 0; i < RUNS_KEPT + 2; i++) await janitor.janitor(host, false, parts, `run ${i}`);
+    const log = cleanupLog(host.store);
+    expect(log.runs.length).toBe(RUNS_KEPT);
     expect(log.runs[0]).toMatchObject({
-      why: `run ${janitor.RUNS_KEPT + 1}`,
+      why: `run ${RUNS_KEPT + 1}`,
       dry: false,
       items: [item],
     });

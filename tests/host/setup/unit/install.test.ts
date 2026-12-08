@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ClusterJson } from '@agentlab/platform/cluster';
-import { pathsOf } from '#host/src/settings.ts';
+import { pathsOf } from '#host/src/utils/settings.ts';
 
 const REPO = join(import.meta.dir, '..', '..', '..', '..');
 const INSTALL = join(REPO, 'host', 'install');

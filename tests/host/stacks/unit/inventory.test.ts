@@ -1,7 +1,7 @@
 // Ported from host/tests/test_host.py: Watch (inventory parts, and the hub's requests, now the host API's checks).
 import { expect, test } from 'bun:test';
-import { tag, extraNetworks, networkFixes, applyFix, stacks } from '#host/src/watch/inventory.ts';
-import { knownContainer } from '#host/src/api/server.ts';
+import { tag, extraNetworks, networkFixes, applyFix, stacks } from '#host/src/features/stacks/utils/inventory.ts';
+import { knownContainer } from '#host/src/features/stacks/utils/known.ts';
 import { fakeHost, rejection, write } from '../../support/helpers.ts';
 import { join } from 'node:path';
 
@@ -123,7 +123,7 @@ test('agents are kept off the networks Coolify adds, each change on the feed', a
   expect(fake.calls.filter((c) => c.cmd[1] === 'network').map((c) => c.cmd)).toEqual([
     ['docker', 'network', 'disconnect', 'u1', 'agent-u1'],
   ]);
-  expect(fake.host.store.events(['network'])[0]?.title).toBe('sara agent isolated again after a deploy');
+  expect(fake.host.events.list(['network'])[0]?.title).toBe('sara agent isolated again after a deploy');
 });
 
 test('the core services are joined to every agent network they miss; a failed join is tried again', async () => {

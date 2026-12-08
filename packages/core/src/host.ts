@@ -280,6 +280,18 @@ export const host = {
     input: z.object({ kinds: z.string().optional(), limit: z.coerce.number().int().min(1).max(1000).optional() }),
     output: z.object({ events: z.array(Event) }),
   }),
+  // a line on the activity log from another program (agentctl's conversions): the host is the log's only writer
+  event: call({
+    method: 'POST',
+    path: '/api/host/event',
+    input: z.object({
+      kind: z.string().min(1).max(40),
+      title: z.string().min(1).max(300),
+      detail: z.string().max(1000).optional(),
+      ok: z.boolean().optional(),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  }),
   // the watcher's recent alert notices, oldest first
   alerts: call({
     method: 'GET',

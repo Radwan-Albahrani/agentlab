@@ -1,8 +1,8 @@
 // The dependency run's machine (every state and its way out), the attribution of a red test run, and how a failed
 // check's log is cut to why.
 import { describe, expect, test } from 'bun:test';
-import { attribute } from '#host/src/deps/attribute.ts';
-import { problems, whyFailed } from '#host/src/deps/logs.ts';
+import { attribute } from '#host/src/features/deps/utils/attribute.ts';
+import { problems, whyFailed } from '#host/src/features/deps/utils/logs.ts';
 import {
   begin,
   MAX_ALONE,
@@ -14,8 +14,8 @@ import {
   type RunEvent,
   type RunSnapshot,
   type Verdict,
-} from '#host/src/deps/machine.ts';
-import type { Candidate } from '#host/src/deps/upgrade.ts';
+} from '#host/src/features/deps/machine.ts';
+import type { Candidate } from '#host/src/features/deps/utils/upgrade.ts';
 
 const npm = (name: string): Candidate => ({ kind: 'npm', name, from: '1.0.0', to: '2.0.0' });
 const run = (events: RunEvent[], from: RunSnapshot = begin(0)): RunSnapshot =>
