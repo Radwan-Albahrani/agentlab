@@ -178,8 +178,37 @@ describe('an image that holds only its runtime', () => {
       expect(images.inputs(name)).toEqual([images.DOCKERFILES[name], '.dockerignore'].sort());
       expect(images.ref(resolve(BASE), name)).toBe(`agentlab/${name}:runtime`);
     }
-    expect(images.inputs('agent')).toContain('apps/accounts');
-    expect(images.ref(resolve(BASE), 'agent')).toBe('agentlab/agent:latest');
+    // the agent image: its own files, and the names of the commands it links to the release's bundles
+    expect(images.inputs('agent')).toEqual(['.dockerignore', 'image', 'image/Dockerfile']);
+    expect(images.ref(resolve(BASE), 'agent')).toBe('agentlab/agent:runtime');
+    expect(images.agentCommands()).toContain('agent-worker');
+    expect(images.agentCommands().every((c) => !c.endsWith('.test'))).toBe(true);
+  });
+
+  test("the companion image's key moves with its install (manifests and lock), not with the template's code", () => {
+    const repo = mkdtempSync(join(tmpdir(), 'agentctl-companion-'));
+    try {
+      const put = (rel: string, text: string): void => {
+        mkdirSync(dirname(join(repo, rel)), { recursive: true });
+        writeFileSync(join(repo, rel), text);
+      };
+      put('apps/companion/Dockerfile', 'FROM x');
+      put('apps/companion/launcher/launcher.ts', 'launcher');
+      put('dist/companion-template/package.json', '{}');
+      put('dist/companion-template/bun.lock', 'lock');
+      put('dist/companion-template/src/main.ts', 'code');
+      put('dist/companion-template/packages/log/package.json', '{}');
+      put('dist/companion-template/packages/log/src/index.ts', 'log');
+      const key = (): string => images.sourceKey('companion', [], repo);
+      const first = key();
+      put('dist/companion-template/src/main.ts', 'code 2');
+      put('dist/companion-template/packages/log/src/index.ts', 'log 2');
+      expect(key()).toBe(first);
+      put('dist/companion-template/bun.lock', 'lock 2');
+      expect(key()).not.toBe(first);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });
 

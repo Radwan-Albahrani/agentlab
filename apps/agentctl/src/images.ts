@@ -4,7 +4,7 @@
 // arguments), so an update builds only the images its change reaches, and deploys only those.
 import { SOURCE_LABEL } from '@agentlab/platform/storage/docker';
 import { workspaceMembers, type Member } from '@agentlab/platform/workspace';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as builder from './builder.ts';
 import type { Cluster } from './config.ts';
@@ -27,7 +27,7 @@ export const DOCKERFILES: Record<ImageName, string> = {
 // The images that hold only their runtime: their code is the current release, mounted into the container (release.ts).
 // Their own tag, so the images from before that (agentlab/<name>:latest, code inside) stay on the host for a rollback
 // to a release from before.
-export const RUNTIME_ONLY: ReadonlySet<ImageName> = new Set(['gate', 'hub', 'docket', 'channels']);
+export const RUNTIME_ONLY: ReadonlySet<ImageName> = new Set(['agent', 'gate', 'hub', 'docket', 'channels']);
 
 export function ref(cfg: Cluster, name: ImageName): string {
   if (cfg.images.registry) return `${cfg.images.registry}/agentlab-${name}:${cfg.images.tag || 'latest'}`;
@@ -108,7 +108,7 @@ export { SOURCE_LABEL };
 // The workspace members an image runs (with every member they depend on); the companion image installs from the
 // template instead, and the runtime-only images run none: their members are the release's.
 const RUNS: Record<ImageName, string[]> = {
-  agent: ['apps/accounts', 'apps/agent-tools'],
+  agent: [],
   gate: [],
   hub: [],
   docket: [],
@@ -122,8 +122,17 @@ const ALSO: Record<ImageName, string[]> = {
   hub: [],
   docket: [],
   channels: [],
-  companion: ['dist/companion-template', 'apps/companion/launcher/launcher.ts'],
+  companion: ['apps/companion/launcher/launcher.ts'],
 };
+
+// What the companion image installs from: the template's manifests and lock. Its code is the companion's checkout
+// (template.ts merges the template into it and restarts it), so a change of code alone never rebuilds the image.
+const TEMPLATE = 'dist/companion-template';
+function templateInstall(repo: string): string[] {
+  const packages = join(repo, TEMPLATE, 'packages');
+  const members = isDir(packages) ? readdirSync(packages).map((d) => `${TEMPLATE}/packages/${d}/package.json`) : [];
+  return [`${TEMPLATE}/package.json`, `${TEMPLATE}/bun.lock`, `${TEMPLATE}/bunfig.toml`, ...members];
+}
 // Every workspace install reads these and each member's package.json.
 const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 
@@ -152,6 +161,7 @@ export function memberDirs(repo: string, runs: readonly string[]): string[] {
 // member's package.json (bun install reads them all), its members' folders and what else its Dockerfile copies.
 export function inputs(name: ImageName, repo: string = REPO): string[] {
   const out = [DOCKERFILES[name], '.dockerignore', ...ALSO[name]];
+  if (name === 'companion') out.push(...templateInstall(repo));
   if (RUNS[name].length) {
     out.push(...WORKSPACE_FILES, ...memberDirs(repo, RUNS[name]));
     for (const m of members(repo).values()) out.push(`${m.dir}/package.json`);
@@ -177,12 +187,22 @@ function valkeyImage(cfg: Cluster): string {
   return `agentlab/valkey:${valkeyVersion(cfg)}`;
 }
 
+// The agent commands (apps/agent-tools/src/bin), whose bundles in the release the agent image links into
+// /usr/local/bin: the image is rebuilt when one is added or removed, never when one changes.
+export function agentCommands(repo: string = REPO): string[] {
+  return readdirSync(join(repo, 'apps', 'agent-tools', 'src', 'bin'))
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+    .map((f) => f.slice(0, -3))
+    .toSorted();
+}
+
 // The build arguments an image builds with now (the agent's name the Valkey image, built only when it builds).
 function buildArgs(cfg: Cluster, name: ImageName): string[] {
   const args = ['--build-arg', `BUN_VERSION=${bunVersion()}`];
   if (name === 'agent') {
     const b = pins.builds(cfg);
     args.push('--build-arg', `VALKEY_IMAGE=${valkeyImage(cfg)}`, '--build-arg', `REFRESH=${refreshWeek()}`);
+    args.push('--build-arg', `COMMANDS=${agentCommands().join(' ')}`);
     for (const [k, v] of Object.entries(pins.buildArgs(b))) args.push('--build-arg', `${k}=${v}`);
     args.push('--label', `${BUILDS_LABEL}=${JSON.stringify(b)}`);
   }
@@ -218,7 +238,7 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
   ];
   const what = `build ${image} from host/valkey/Dockerfile`;
   if (plan.dry) await plan.do(what, cmd);
-  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg), timeout: BUILD_TIMEOUT_S }));
+  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
   return image;
 }
 
@@ -267,9 +287,6 @@ function checkCodeIndex(cfg: Cluster, image: string, before: string): void {
 // Builds at once: Docker runs each one's own stages side by side already, and the host's memory has to hold them all.
 export const BUILDS_AT_ONCE = 2;
 
-// One image build's limit: the agent image from cold takes over runAsync's default 10 minutes on a busy host.
-export const BUILD_TIMEOUT_S = 3600;
-
 // Build the images: those missing (force false), every one (true), or those not built from this code ('stale'), up to
 // BUILDS_AT_ONCE at a time. The images it built, in the order asked; the first failure once the builds running end.
 export async function build(
@@ -296,7 +313,7 @@ export async function build(
     const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
     const what = `build ${image} from ${DOCKERFILES[name]}`;
     if (plan.dry) await plan.do(what, cmd);
-    else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg), timeout: BUILD_TIMEOUT_S }));
+    else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
     if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
     built.add(name);
     progress({ done: built.size, total: todo.length, item: name });

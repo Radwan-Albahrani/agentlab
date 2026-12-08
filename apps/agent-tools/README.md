@@ -1,6 +1,6 @@
 # agent tools
 
-The agent image's commands, each one `bun build` bundle in `/usr/local/bin` (`src/build.ts`, run by the image's own
+The agent image's commands, each one `bun build` bundle in the release's `bin/`, linked from `/usr/local/bin` (`src/build.ts`, run by the release's
 Bun at `/opt/agentlab/bun/bun`): `agent-t3` (what the host asks about the agent's T3 chats), `agent-config`,
 `agent-git-worktree` (the `git worktree add` shim's target), `agent-shim-sync` (the throttle shims), `agent-throttle-run`
 (the shims' admission client), `agent-worker` (the agent queue's worker: the tool `update` schedule, which moves each

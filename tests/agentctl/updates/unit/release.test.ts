@@ -40,7 +40,12 @@ function fakeBun(fails = false): string {
   const build = fails
     ? 'echo "vite: boom" >&2; exit 1'
     : 'mkdir -p dist && echo page > dist/index.html && head -c 3000 /dev/zero | tr "\\0" a > dist/app.js && echo x > dist/small.js';
-  writeFileSync(path, `#!/bin/sh\n[ "$1" = "--bun" ] && { ${build}; }\nexit 0\n`, { mode: 0o755 });
+  const commands = 'mkdir -p "$2" && echo command > "$2/agent-worker" && echo map > "$2/agent-worker.map"';
+  writeFileSync(
+    path,
+    `#!/bin/sh\ncase "$1" in\n  --bun) ${build} ;;\n  apps/agent-tools/src/build.ts) ${commands} ;;\nesac\nexit 0\n`,
+    { mode: 0o755 },
+  );
   return path;
 }
 
@@ -83,11 +88,13 @@ describe('precompress', () => {
 describe('the web app of a release', () => {
   test('it is built once, and the marker says containers may mount the release', () => {
     const root = tree('r1');
-    expect(release.finish(root, null, fakeBun())).toBe('web app built');
+    expect(release.finish(root, null, fakeBun())).toBe('web app built, 1 agent commands');
     expect(readFileSync(join(root, release.STATIC, 'index.html'), 'utf8')).toBe('page\n');
     expect(existsSync(join(root, release.STATIC, 'app.js.gz'))).toBe(true);
     expect(existsSync(join(root, release.STATIC, 'small.js.gz'))).toBe(false);
     expect(release.mounted(root)).toBe(true);
+    expect(release.agentsMounted(root)).toBe(true);
+    expect(readFileSync(join(root, release.BIN, 'agent-worker'), 'utf8')).toBe('command\n');
     expect(existsSync(`${root}.web`)).toBe(false); // the scratch folder is gone
   });
 
@@ -95,7 +102,7 @@ describe('the web app of a release', () => {
     const first = tree('r1');
     release.finish(first, null, fakeBun());
     const second = tree('r2', { 'apps/hub/src/main.ts': 'hub 2' });
-    expect(release.finish(second, first, fakeBun(true))).toBe('web app reused'); // a bun that fails is never run
+    expect(release.finish(second, first, fakeBun(true))).toBe('web app reused, 1 agent commands'); // a bun that fails never builds the web app
     expect(readFileSync(join(second, release.STATIC, 'index.html'), 'utf8')).toBe('page\n');
     expect(release.webKey(second)).toBe(readFileSync(join(second, release.WEB_KEY), 'utf8').trim());
   });
@@ -104,7 +111,7 @@ describe('the web app of a release', () => {
     const first = tree('r1');
     release.finish(first, null, fakeBun());
     const second = tree('r2', { 'apps/web/src/main.tsx': 'web 2' });
-    expect(release.finish(second, first, fakeBun())).toBe('web app built');
+    expect(release.finish(second, first, fakeBun())).toBe('web app built, 1 agent commands');
   });
 
   test('a build that fails leaves no marker, no bundle and no scratch folder', () => {
@@ -124,7 +131,10 @@ describe('the web app of a release', () => {
     expect(release.mounted(root)).toBe(false);
     writeFileSync(join(root, release.LAYOUT_FILE), '1\n');
     expect(release.mounted(root)).toBe(false);
+    // layout 2 holds the services' code and the web app, 3 also the agents' commands
+    writeFileSync(join(root, release.LAYOUT_FILE), '2\n');
+    expect([release.mounted(root), release.agentsMounted(root)]).toEqual([true, false]);
     writeFileSync(join(root, release.LAYOUT_FILE), `${release.LAYOUT}\n`);
-    expect(release.mounted(root)).toBe(true);
+    expect([release.mounted(root), release.agentsMounted(root)]).toEqual([true, true]);
   });
 });

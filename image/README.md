@@ -8,7 +8,10 @@ Build: `agentctl images build agent`, or by hand from the repo root with the Val
 `docker build "${args[@]}" -f image/Dockerfile .`. Our programs are TypeScript
 on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun` is for its CLIs): the Accounts app
 ([`apps/accounts`](../apps/accounts/README.md)) from `/opt/agentlab/app`, and each command a bundle in
-`/usr/local/bin` ([`apps/agent-tools`](../apps/agent-tools/README.md)).
+`/usr/local/bin` ([`apps/agent-tools`](../apps/agent-tools/README.md)). None of that is in the image: the container mounts
+the current release (`/opt/agentlab/releases`, read-only), `/opt/agentlab/app` links to its `current`, and each command
+links to its bundle in the release's `bin/`. A code deploy restarts only the supervisor programs whose files changed
+(`agentctl reload`), so the container, T3 and the chats keep running.
 
 ## What's inside
 

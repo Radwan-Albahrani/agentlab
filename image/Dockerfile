@@ -7,27 +7,6 @@ ARG NODE_IMAGE
 FROM oven/bun:${BUN_VERSION} AS bun
 FROM ${VALKEY_IMAGE} AS valkey
 
-# Our programs: the Accounts app (run from its source, with its dependencies) and one bundle per agent command.
-FROM oven/bun:${BUN_VERSION}-slim AS manifests
-WORKDIR /app
-COPY packages/ packages/
-COPY apps/ apps/
-# only the members' package.json: the install below stays cached until one of them or the lockfile changes
-RUN find packages apps -type f ! -name package.json -delete && find packages apps -type d -empty -delete
-
-FROM oven/bun:${BUN_VERSION}-slim AS tools
-WORKDIR /app
-COPY package.json bun.lock bunfig.toml ./
-COPY --from=manifests /app/ ./
-RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools
-COPY packages/ packages/
-COPY apps/ apps/
-RUN bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
- && mkdir -p /out/app/apps \
- && cp -a package.json node_modules packages /out/app/ \
- && cp -a apps/accounts /out/app/apps/ \
- && chmod -R u=rwX,go=rX /out/app
-
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
 # NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. The build's
@@ -134,12 +113,10 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && printf '%s\n' '<!doctype html><meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&resize=scale&path=_agentlab/browser/websockify">' \
       > /usr/share/novnc/index.html
 
-# Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs): the Accounts app from its
-# source, each command a bundle (agent-t3, agent-config, companion, docket-mcp, agent-worker, ...); the agent's queue
-# (Valkey, supervisord's `queue`).
+# Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs); the agent's queue (Valkey,
+# supervisord's `queue`). Their code is not in the image: it is the current release (apps/agentctl/src/release.ts), which
+# the agent's container mounts read-only (see the end of this file).
 COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
-COPY --from=tools /out/app/ /opt/agentlab/app/
-COPY --from=tools /out/bin/ /usr/local/bin/
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
@@ -165,10 +142,16 @@ COPY image/skills /etc/agent/skills
 COPY --chmod=755 image/throttle/shim /usr/local/lib/agent-throttle/shim
 COPY image/nodump.c /tmp/
 RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-nodump.so /tmp/nodump.c && rm /tmp/nodump.c
-# The build context may be on a Windows drive (everything 777); /opt/agentlab/app got its modes in the tools stage,
-# where a chmod is quick (a chmod here copies every file of it into a new layer).
+# The build context may be on a Windows drive (everything 777).
 RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
  && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null
+
+# The release the container mounts at /opt/agentlab/releases: the Accounts app is /opt/agentlab/app (run from its source),
+# and each agent command (COMMANDS, from apps/agent-tools/src/bin) a bundle in its bin/, linked into /usr/local/bin where
+# the agents' configs and the supervisor name them. The links dangle until the mount is there.
+ARG COMMANDS
+RUN test -n "${COMMANDS}" && ln -s /opt/agentlab/releases/current /opt/agentlab/app \
+ && for c in ${COMMANDS}; do ln -s "/opt/agentlab/app/bin/${c}" "/usr/local/bin/${c}"; done
 
 USER agent
 ENV HOME=/home/agent \

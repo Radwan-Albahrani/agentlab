@@ -8,11 +8,11 @@ import { realpathSync } from 'node:fs';
 import * as channels from './channels.ts';
 import type { Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
-import { memberDirs } from './images.ts';
+import { agentJobs } from './agentreload.ts';
+import { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part } from './codekey.ts';
 import * as release from './release.ts';
 import * as render from './render.ts';
 import { progress } from './steps.ts';
-import { hashTree } from './treehash.ts';
 import {
   clock,
   Failed,
@@ -27,9 +27,7 @@ import {
   writeJson,
 } from './util.ts';
 
-export const READY_S = 90; // a restarted unit has this long to come up healthy
-export const STEADY_S = 3; // and must stay up this long, with no restart of its own
-export const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
+export { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part };
 
 export interface Unit {
   id: string; // what code.json calls it: hub, gate, docket, channels-<person>
@@ -51,12 +49,6 @@ export function units(cfg: Cluster): Unit[] {
       runs: ['apps/channels'],
     })),
   ];
-}
-
-// The key of what `unit` runs in the release folder `dir`: the install's files, the members it runs and every member
-// they depend on (the hub's web app is under apps/hub/static).
-export function codeKey(dir: string, unit: Pick<Unit, 'id' | 'runs'>): string {
-  return hashTree(dir, [...WORKSPACE_FILES, ...memberDirs(dir, unit.runs)], unit.id);
 }
 
 export interface Started {
@@ -93,16 +85,35 @@ export function currentRelease(link: string = release.CURRENT): { dir: string; n
   }
 }
 
-export type Action = 'restart' | 'record' | 'current' | 'down';
+export type Action = 'restart' | 'record' | 'current' | 'down' | 'stale';
 
-// What each unit needs: restart (its key moved), record (its container started on this release this run), current
-// (nothing), down (no running container: nothing to restart; a stopped one stays stopped).
-export function needs(cfg: Cluster, dir: string, known: Record<string, Started>): [Unit, Action, string][] {
-  return units(cfg).map((u): [Unit, Action, string] => {
-    const key = codeKey(dir, u);
-    if (!deploy.containers(cfg, u.stack, u.service).length) return [u, 'down', key];
-    if (deploy.deployedThisRun(u.stack)) return [u, 'record', key];
-    return [u, known[u.id]?.key === key ? 'current' : 'restart', key];
+// The jobs of a release: the services of ours that run from it and, when it holds their commands, the agents.
+export function jobs(cfg: Cluster, dir: string): Job[] {
+  const services = units(cfg).map((u): Job => ({
+    id: u.id,
+    stack: u.stack,
+    parts: [{ id: u.id, key: codeKey(dir, u) }],
+    containers: () => deploy.containers(cfg, u.stack, u.service),
+    runsRelease: () => true,
+    restart: (_parts, sleep) => restart(cfg, u, sleep),
+  }));
+  return [...services, ...(release.agentsMounted(dir) ? agentJobs(cfg, dir) : [])];
+}
+
+// What each job needs: restart (a key moved), record (its container started on this release this run), current
+// (nothing), down (no running container: nothing to restart; a stopped one stays stopped), stale (its container does not
+// mount the releases yet: its own update brings it).
+export function needs(
+  cfg: Cluster,
+  dir: string,
+  known: Record<string, Started>,
+): { job: Job; action: Action; parts: Part[] }[] {
+  return jobs(cfg, dir).map((job) => {
+    if (!job.containers().length) return { job, action: 'down', parts: [] };
+    if (!job.runsRelease()) return { job, action: 'stale', parts: [] };
+    if (deploy.deployedThisRun(job.stack)) return { job, action: 'record', parts: job.parts };
+    const moved = job.parts.filter((p) => known[p.id]?.key !== p.key);
+    return { job, action: moved.length ? 'restart' : 'current', parts: moved };
   });
 }
 
@@ -198,37 +209,38 @@ export async function reload(
   }
   const known = recorded(cfg);
   const todo = needs(cfg, current.dir, known);
-  const going = todo.filter(([, action]) => action === 'restart');
+  const going = todo.filter((t) => t.action === 'restart');
   if (plan.dry) {
-    for (const [u] of going) await plan.do(`restart ${u.id} onto release ${current.name}`);
+    for (const t of going) await plan.do(`restart ${t.job.id} onto release ${current.name}`);
     return out;
   }
   const now: Record<string, Started> = { ...known };
-  for (const [u, action, key] of todo) {
-    if (action !== 'record') continue;
-    now[u.id] = { key, release: current.name };
-    out.recorded.push(u.id);
+  for (const t of todo) {
+    if (t.action !== 'record') continue;
+    for (const p of t.parts) now[p.id] = { key: p.key, release: current.name };
+    out.recorded.push(t.job.id);
   }
-  // what a unit started with is unknown from here until it is healthy: one that fails is restarted again by the next
+  // what a part started with is unknown from here until it is healthy: one that fails is restarted again by the next
   // reload, a rollback's among them
-  for (const [u] of going) delete now[u.id];
+  for (const t of going) for (const p of t.parts) delete now[p.id];
   writeJson(recordPath(cfg), now, 2);
   const failures: string[] = [];
+  const names = going.map((t) => t.job.id).join(', ');
   let done = 0;
-  if (going.length) progress({ done, total: going.length, item: going.map(([u]) => u.id).join(', ') });
+  if (going.length) progress({ done, total: going.length, item: names });
   await Promise.all(
-    going.map(async ([u, , key]) => {
-      const why = await restart(cfg, u, sleep);
+    going.map(async ({ job, parts }) => {
+      const why = await job.restart(parts, sleep);
       done++;
-      progress({ done, total: going.length, item: going.map(([x]) => x.id).join(', ') });
+      progress({ done, total: going.length, item: names });
       if (why) {
         failures.push(why);
         return;
       }
-      now[u.id] = { key, release: current.name };
-      out.restarted.push(u.id);
-      out.containers.push(...deploy.containers(cfg, u.stack, u.service));
-      say(`  ${u.id} restarted on release ${current.name}`);
+      for (const p of parts) now[p.id] = { key: p.key, release: current.name };
+      out.restarted.push(job.id);
+      out.containers.push(...job.containers());
+      say(`  ${job.id} restarted on release ${current.name}`);
     }),
   );
   writeJson(recordPath(cfg), now, 2);
