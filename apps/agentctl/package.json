@@ -12,6 +12,7 @@
     "@agentlab/files": "workspace:*",
     "@agentlab/queue": "workspace:*",
     "@agentlab/releases": "workspace:*",
+    "@agentlab/storage": "workspace:*",
     "@agentlab/t3": "workspace:*",
     "@agentlab/t3db": "workspace:*",
     "effect": "4.1.7",

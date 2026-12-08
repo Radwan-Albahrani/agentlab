@@ -261,27 +261,49 @@ export interface Disk {
   avail: number;
 }
 
-function* full(disk: Disk, about: string, title: string): Generator<Need> {
+function* full(disk: Disk, about: string, title: string, budget = false): Generator<Need> {
   const pct = (100 * disk.used) / disk.size;
   if (pct < 80) return;
-  const free = `${(disk.avail / 2 ** 30).toFixed(1)} GB left of ${(disk.size / 2 ** 30).toFixed(0)} GB.`;
+  const gib = (n: number, digits: number) => `${(n / 2 ** 30).toFixed(digits)} GB`;
+  const detail = budget
+    ? `${gib(disk.used, 0)} of ${gib(disk.size, 0)} used.`
+    : `${gib(disk.avail, 1)} left of ${gib(disk.size, 0)}.`;
   const actions = [post('Clean up now', '/api/storage/cleanup', 'broom'), link('Storage', '/storage', 'arrow')];
-  yield item(about, pct >= 90 ? 'bad' : 'warn', 'disk', `${title} ${pct.toFixed(0)}% full`, free, actions, {
-    count: 1,
-    to: '/storage',
-  });
+  yield item(
+    about,
+    pct >= (budget ? 95 : 90) ? 'bad' : 'warn',
+    'disk',
+    `${title} ${pct.toFixed(0)}% full`,
+    detail,
+    actions,
+    {
+      count: 1,
+      to: '/storage',
+    },
+  );
 }
 
 export function peopleDisks(usage: Usage | null): Map<string, Disk | null> {
   return new Map(Object.entries(usage?.people ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
 }
 
+// agentlab's one disk budget as a disk, once the watcher measured it: the figure the Storage page leads with.
+export function budgetDisk(usage: Usage | null): Disk | null {
+  const b = usage?.budget;
+  return b ? { size: b.budget, used: b.used, avail: Math.max(0, b.budget - b.used) } : null;
+}
+
+// What admins are alerted about: the budget once it is measured, else (shared) the agents' pool.
+function adminDisk(ctx: Ctx, usage: Usage | null): Disk | null | undefined {
+  return budgetDisk(usage) ?? (ctx.cluster.storage.mode === 'shared' ? usage?.pool : undefined);
+}
+
 function* storage(ctx: Ctx, usage: Usage | null): Generator<Need> {
   if (!usage) return;
-  if (ctx.cluster.storage.mode === 'shared') {
-    if (usage.pool) yield* full(usage.pool, 'storage.manage', 'Agents pool');
-    return;
-  }
+  const admin = adminDisk(ctx, usage);
+  const budget = Boolean(usage.budget);
+  if (admin) yield* full(admin, 'storage.manage', budget ? 'Disk budget' : 'Agents pool', budget);
+  if (ctx.cluster.storage.mode === 'shared') return;
   const disks = peopleDisks(usage);
   for (const email of owners(ctx.cluster).keys()) {
     const disk = disks.get(email);
@@ -793,9 +815,9 @@ export function count(
 ): number {
   const asks = comps.reduce((a, c) => a + waiting(ctx, c), 0) + [...chats.values()].reduce((a, [n]) => a + n, 0);
   const downs = comps.filter(down).length;
-  const disks: [Disk | null | undefined, string][] =
-    ctx.cluster.storage.mode === 'shared' ? [[usage?.pool, 'storage.manage']] : [];
-  for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
+  const disks: [Disk | null | undefined, string][] = [[adminDisk(ctx, usage), 'storage.manage']];
+  if (ctx.cluster.storage.mode !== 'shared')
+    for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);
   const fullDisks = disks.filter(([d, about]) => d && d.used / d.size >= 0.8 && shown(ctx, about)).length;
   const watching = [...watchAsks].reduce((a, [agent, n]) => a + (shown(ctx, `own.${agent}`) ? n : 0), 0);
   const docketAsks = (docket?.asks.length ?? 0) + (docket?.stuck.length ?? 0) + (docket?.resumes.length ?? 0);

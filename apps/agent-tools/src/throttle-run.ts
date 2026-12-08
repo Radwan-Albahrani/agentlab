@@ -1,12 +1,20 @@
 // agent-throttle-run <tool> <real tool> <args...>: runs one heavy command (a build, a test run, an install) the throttle
-// shim sent here, once the host's broker says go, and reports its peak memory so the broker learns it. Without a live
-// broker it waits until this agent's own memory has room. Runs the command at nice 19, so T3 (nice 10) comes first.
+// shim sent here, once the host's broker says go, and reports its peak memory so the broker learns it; when the broker
+// refuses it (the disk budget is full) it fails with the broker's reason. Without a live broker it waits until this
+// agent's own memory has room. Runs the command at nice 19, so T3 (nice 10) comes first.
 import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
-import { BROKER_FRESH_S, BrokerAlive, SPOOL_DIR, SpoolSettings, spoolFiles } from '@agentlab/requests/spool';
+import {
+  BROKER_FRESH_S,
+  BrokerAlive,
+  SPOOL_DIR,
+  SpoolRefused,
+  SpoolSettings,
+  spoolFiles,
+} from '@agentlab/requests/spool';
 import type { z } from 'zod';
 
 export const DEFAULT_MAX_WAIT_S = 480;
@@ -89,7 +97,7 @@ async function waitLocally(o: Options, deadline: number): Promise<void> {
 async function waitForBroker(o: Options, id: string, deadline: number): Promise<void> {
   let lastTouch = 0;
   while (o.now() < deadline) {
-    if (existsSync(join(o.spool, spoolFiles.go(id)))) return;
+    if (existsSync(join(o.spool, spoolFiles.go(id))) || existsSync(join(o.spool, spoolFiles.refused(id)))) return;
     if (!brokerAlive(o)) {
       await waitLocally(o, deadline);
       return;
@@ -180,6 +188,14 @@ export function report(o: Options, id: string, tool: string, signature: string, 
     rmSync(join(o.spool, file), { force: true });
 }
 
+// Why the broker refused the job (the disk budget is full), its files cleared; undefined when it was not refused.
+export function refusedWhy(o: Options, id: string): string | undefined {
+  const refused = readJson(join(o.spool, spoolFiles.refused(id)), SpoolRefused);
+  if (refused === undefined) return undefined;
+  for (const file of [spoolFiles.job(id), spoolFiles.refused(id)]) rmSync(join(o.spool, file), { force: true });
+  return refused.reason;
+}
+
 export async function main(argv: readonly string[], o: Options = defaults()): Promise<number | NodeJS.Signals> {
   const [tool = '', real = '', ...args] = argv;
   // a no-op, not an ignore: the child still gets Ctrl-C from the terminal, and this waits for it
@@ -193,6 +209,11 @@ export async function main(argv: readonly string[], o: Options = defaults()): Pr
     id = await admit(o, tool, signature, label, o.now() + maxWait);
   } catch {
     id = undefined; // no spool to write: run anyway
+  }
+  const refused = id ? refusedWhy(o, id) : undefined;
+  if (refused !== undefined) {
+    process.stderr.write(`${refused}\n`);
+    return 1;
   }
   const leader = join(o.spool, `pid-${process.pid}`); // the shim skips the gate below this process
   try {

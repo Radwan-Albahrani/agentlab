@@ -1,9 +1,12 @@
 // Alerts before things die: each incident's machine alerts once and notes its recovery; the sensors read memory,
 // autoheal's restarts, the containers and the watchdog's log.
-import { describe, expect, test } from 'bun:test';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Container } from '@agentlab/contracts/host';
+import type { Budget } from '@agentlab/storage';
+import { stamp } from '@agentlab/t3db';
+import { FakeT3Db } from '@agentlab/t3db/fake';
 import * as alerts from '../src/watch/alerts.ts';
 import { fakeHost, type Fake } from './helpers.ts';
 
@@ -458,5 +461,146 @@ describe('sensors', () => {
     appendFileSync(path, `\r\n${line(t + 50, 'restart', 8)}`);
     const again = alerts.apply(host, file, alerts.watchdogReadings(path, file, t + 60), t + 60);
     expect(again.map((n) => n.phase)).toEqual(['alert']);
+  });
+});
+
+describe('the disk budget and agents disks', () => {
+  const GB = 1e9;
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  function budgetAt(pct: number, at: number): Budget {
+    const used = pct * GB;
+    const part = (key: Budget['parts'][number]['key'], label: string, bytes: number) => ({ key, label, bytes, cap: 0 });
+    return {
+      at,
+      budget: 100 * GB,
+      used,
+      pct,
+      level: pct >= 95 ? 'block' : pct >= 80 ? 'warn' : 'ok',
+      parts: [part('pool', "Agents' storage", used * 0.6), part('images', 'Docker images', used * 0.4)],
+    };
+  }
+
+  function storageHost(): Fake {
+    const fake = fakeHost();
+    dirs.push(fake.host.paths.data);
+    return fake;
+  }
+
+  test('80% alerts once, 95% alerts again, repeats stay quiet, one recovery note once it is well under', () => {
+    const fake = storageHost();
+    const file = alerts.load(fake.host);
+    const t = 1_000_000;
+    const look = (pct: number, i: number): string[] =>
+      alerts
+        .apply(
+          fake.host,
+          file,
+          alerts.storageReadings({ budget: budgetAt(pct, t + i) }, file, fake.cfg, false, t + i),
+          t + i,
+        )
+        .map((n) => `${n.key} ${n.phase}: ${n.title}`);
+    expect(look(70, 0)).toEqual([]);
+    expect(look(82, 1)).toEqual(['storage:budget alert: Disk budget 82% used']);
+    expect(look(85, 2)).toEqual([]);
+    expect(look(96, 3)).toEqual(['storage:budget:block alert: Disk budget 96% used: new builds blocked']);
+    expect(look(97, 4)).toEqual([]);
+    expect(look(91, 5)).toEqual([]); // within 5 points of 95: still blocked
+    expect(look(89, 6)).toEqual([]); // the 95% incident clears quietly
+    expect(look(76, 7)).toEqual([]);
+    expect(look(70, 8)).toEqual(['storage:budget recovered: Disk budget back to 70%']);
+    expect(look(70, 9)).toEqual([]);
+    expect(file.machines).toEqual({});
+  });
+
+  test('the alert names what fills the budget; a stale measurement says nothing', () => {
+    const fake = storageHost();
+    const file = alerts.load(fake.host);
+    const [warn, block] = alerts.budgetReadings(budgetAt(96, 0), file, ['sara']);
+    expect(warn?.alert.body).toContain("Largest: agents' storage 58 GB, docker images 38 GB.");
+    expect(block?.alert.body).toContain('New builds and heavy jobs are blocked until space is freed.');
+    expect(block?.tell?.text).toContain('new builds, installs and test runs are refused');
+    expect(alerts.storageReadings({ budget: budgetAt(96, 0) }, file, fake.cfg, false, 3600)).toEqual([]);
+  });
+
+  test("an agent's own disk names its agents and the folders that fill it", () => {
+    const fake = storageHost();
+    fake.cfg = {
+      ...fake.cfg,
+      storage: { ...fake.cfg.storage, mode: 'per-person' },
+      agents: fake.cfg.agents.map((a) => ({ ...a, storage_unit: '/srv/pool' })),
+    };
+    const file = alerts.load(fake.host);
+    const t = 2_000_000;
+    const usage = {
+      at: t,
+      units: { '/srv/pool': { size: 100 * GB, used: 86 * GB, avail: 14 * GB }, '/srv/empty': null },
+      scan: {
+        at: t,
+        took: 1,
+        stored: true,
+        units: {},
+        items: [
+          { agent: 'sara', path: '', bytes: 60 * GB },
+          { agent: 'sara', path: 'home', bytes: 55 * GB },
+          { agent: 'sara', path: 'home/.cache', bytes: 40 * GB },
+          { agent: 'omar', path: '', bytes: 20 * GB },
+        ],
+      },
+    };
+    const got = alerts.apply(fake.host, file, alerts.storageReadings(usage, file, fake.cfg, false, t), t);
+    expect(got.map((n) => [n.key, n.title])).toEqual([['storage:/srv/pool', 'The pool disk is 86% full']]);
+    expect(got[0]?.body).toBe(
+      '14 GB left. Most of it: sara home/.cache 40 GB, omar folder 20 GB. Agents on it: sara, omar.',
+    );
+  });
+
+  test("on a shared pool the agents' share is the budget's agents part, blocked at 95% of its cap", () => {
+    const fake = storageHost();
+    fake.cfg = { ...fake.cfg, storage: { ...fake.cfg.storage, mode: 'shared' } };
+    const file = alerts.load(fake.host);
+    const t = 3_000_000;
+    const budget: Budget = {
+      ...budgetAt(70, t),
+      parts: [{ key: 'pool', label: 'Agents', bytes: 59 * GB, cap: 62 * GB }],
+    };
+    const got = alerts.apply(fake.host, file, alerts.storageReadings({ budget }, file, fake.cfg, false, t), t);
+    expect(got.map((n) => [n.key, n.title])).toEqual([
+      ['storage:pool', "The agents' storage is 95% full"],
+      ['storage:pool:block', "The agents' storage is 95% full: new builds blocked"],
+    ]); // both here; check() keeps the second alone
+  });
+
+  test('a crossing pushes one notice and tells every agent in its newest T3 chat, once', async () => {
+    const fake = storageHost();
+    const { host } = fake;
+    const t = Math.floor(Date.now() / 1000);
+    const db = new FakeT3Db(join(fake.cfg.agents[0]?.path ?? '', 'home', '.t3', 'userdata', 'statev2.sqlite'));
+    db.startOwnChat('sara-chat', 'p', 'Shop', stamp(t - 60));
+    db.close();
+    const folder = join(host.paths.data, 'hostagent');
+    const hdb = new FakeT3Db(join(folder, 'home', '.t3', 'userdata', 'statev2.sqlite'));
+    hdb.startOwnChat('host-chat', 'p', 'Ops', stamp(t - 60));
+    hdb.close();
+    fake.cfg = { ...fake.cfg, host_agent: { id: 'host', folder } };
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps'
+        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
+        : { code: 0, out: '{"delivery":"queued"}' };
+    host.store.dump('usage.json', { budget: budgetAt(97, t) });
+    const first = await alerts.check(host, NO_MEMORY, t);
+    expect(first.map((n) => n.key)).toEqual(['storage:budget:block']); // past both levels at once: one push
+    const sent = fake.calls.filter((c) => c.cmd.includes('send'));
+    expect(sent.map((c) => [c.cmd.at(-2), c.opts.stdin?.slice(0, 60)])).toEqual([
+      ['sara-chat', "Notice from agentlab: the machine's disk budget is 97% used,"],
+      ['host-chat', "Notice from agentlab: the machine's disk budget is 97% used,"],
+    ]); // omar has no T3 chat yet: not told
+    expect(sent[0]?.cmd.slice(0, 8)).toEqual(['docker', 'exec', '-i', '-u', 'agent', '-w', '/workspace', 'c-sara']);
+    expect(sent[1]?.opts.env?.['HOME']).toBe(join(folder, 'home'));
+    expect(await alerts.check(host, NO_MEMORY, t + 15)).toEqual([]);
+    expect(fake.calls.filter((c) => c.cmd.includes('send'))).toHaveLength(2);
   });
 });

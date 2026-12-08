@@ -168,6 +168,12 @@ test('each mounted disk is trimmed once', async () => {
   expect(fake.calls.map((c) => c.cmd)).toEqual([['fstrim', '-v', '/p/sara']]);
 });
 
+test('a cleanup that freed under 10 GiB asks for no WSL disk compaction and trims nothing more', async () => {
+  const fake = fakeHost();
+  expect(await janitor.askCompaction(fake.host, 9 * 2 ** 30)).toBe('');
+  expect(fake.calls).toEqual([]);
+});
+
 test("the cleanup reports on the hub's event feed in the same shape", async () => {
   const { host } = fakeHost();
   const result = await janitor.janitor(host, false, {

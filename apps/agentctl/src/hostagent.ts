@@ -712,8 +712,9 @@ async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
 }
 
 // Make the host match [host_agent]: on, its folders, tools, settings and running unit; off, no unit. start=false
-// writes everything but never touches systemd (a setup into a throwaway root).
-export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<void> {
+// writes everything but never touches systemd (a setup into a throwaway root). movingIntoPool: the job moving its folder
+// into the pool (poolfolders.ts) stops and starts it after this agentctl, so this restarts nothing.
+export async function ensure(cfg: Cluster, plan: Plan, start = true, movingIntoPool = false): Promise<void> {
   const ha = cfg.host_agent;
   if (!ha.enabled) {
     if (exists(host.unitPath))
@@ -799,6 +800,7 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
       if (start) run(['systemctl', 'daemon-reload']);
     });
   }
+  if (movingIntoPool) return;
   if (start && active && !(confChanged || unitChanged || moving) && host.accountsStale(cfg)) {
     // only Accounts runs release code: restarting it alone keeps T3, and the chat running this, up
     await plan.do('restart the host agent’s Accounts on the new release', [

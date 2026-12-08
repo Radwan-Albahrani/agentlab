@@ -18,12 +18,14 @@ import * as images from './images.ts';
 import * as init from './init.ts';
 import * as install from './install.ts';
 import * as lock from './lock.ts';
+import * as poolfolders from './poolfolders.ts';
 import * as privileges from './privileges.ts';
 import * as secret from './secret.ts';
 import * as setup from './setup.ts';
 import * as sizing from './sizing.ts';
 import * as status from './status.ts';
 import * as steps from './steps.ts';
+import * as storagegc from './storagegc.ts';
 import { initT3Log } from './t3.ts';
 import * as update from './update.ts';
 import {
@@ -160,8 +162,12 @@ export const CLI: Command = {
       },
     },
     storage: {
-      help: 'disk sizes (per-person storage)',
+      help: 'disk sizes (per-person storage), and cleaning what agentlab left in Docker',
       sub: {
+        clean: {
+          help: "remove agentlab's unused images and volumes and prune the build cache to its cap (apply does it too)",
+          opts: [dryRun],
+        },
         set: {
           help: 'set person_size (a size or "auto") and host_reserve, then apply',
           opts: [{ flag: '--person-size', kind: 'value' }, { flag: '--host-reserve', kind: 'value' }, dryRun],
@@ -170,6 +176,10 @@ export const CLI: Command = {
           help: 'move an ext4 disk to btrfs (the background job apply starts; no need to run it)',
           pos: [{ name: 'disk' }],
           opts: [{ flag: '--start', kind: 'flag', help: 'start it as the background job, as apply does (a retry)' }],
+        },
+        'into-pool': {
+          help: "move a folder (host-agent, backups) into the agents' pool (the job apply starts; no need to run it)",
+          pos: [{ name: 'name' }],
         },
       },
     },
@@ -486,6 +496,11 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     await convert.job(config.load(path), need(args, 'disk'));
     return undefined;
   }
+  if (cmd === 'storage' && action === 'into-pool') {
+    await poolfolders.job(config.load(path), need(args, 'name'));
+    return undefined;
+  }
+  if (cmd === 'storage' && action === 'clean') return { ...(await storagegc.clean(config.load(path), new Plan(dry))) };
   if (cmd === 'storage') {
     return { ...(await sizing.setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
   }
@@ -603,8 +618,12 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
       throw new Failed(`unknown image ${unknown.join(', ')}: choose from ${images.IMAGE_NAMES.join(', ')}`);
     }
     const chosen = names.length ? (names as images.ImageName[]) : undefined;
-    if (action === 'build') await images.build(cfg, new Plan(false), chosen, true);
-    else await images.pull(cfg, new Plan(false), chosen);
+    const plan = new Plan(false);
+    if (action === 'build') {
+      await storagegc.guard(cfg, plan, 'The image build', storagegc.growth(cfg, chosen ?? images.needed(cfg)));
+      await images.build(cfg, plan, chosen, true);
+      await storagegc.clean(cfg, plan);
+    } else await images.pull(cfg, plan, chosen);
     return {};
   }
   if (cmd === 'update') {

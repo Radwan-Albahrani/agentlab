@@ -1,11 +1,15 @@
 // The host's other safeguards beside earlyoom, written by `apply` (and `update`, through apply): the autoheal timer, which
 // restarts a container that stays unhealthy (Docker itself never does) and records each restart for the watcher's
 // alerts, the memory reservation that keeps the host's own services (the media server, Docker, Coolify) in RAM while
-// the agents' pool is squeezed, compressed RAM swap (zram) for the host, and on WSL the cache trim that hands file cache
-// back to Windows. A failure only warns.
+// the agents' pool is squeezed, compressed RAM swap (zram) for the host, on WSL the cache trim that hands file cache
+// back to Windows, and for the disk budget the journal's size cap, BuildKit's GC and the daily trim that lets the disk
+// images shrink. A failure only warns.
 import { rmSync } from 'node:fs';
 import * as config from './config.ts';
 import type { Cluster } from './config.ts';
+import * as disks from './disks.ts';
+import { folder as hostAgentFolder } from './hostagent.ts';
+import * as storagegc from './storagegc.ts';
 import { exists, readText, run, warn, writeIfChanged, type Plan } from './util.ts';
 
 export const files = {
@@ -22,6 +26,12 @@ export const files = {
   trimService: '/etc/systemd/system/agentlab-cache-trim.service',
   trimTimer: '/etc/systemd/system/agentlab-cache-trim.timer',
   trimLog: '/var/log/agentlab-cache-trim.log',
+  journald: '/etc/systemd/journald.conf.d/50-agentlab.conf',
+  dockerDaemon: '/etc/docker/daemon.json',
+  fstrimScript: '/usr/local/sbin/agentlab-fstrim',
+  fstrimService: '/etc/systemd/system/agentlab-fstrim.service',
+  fstrimTimer: '/etc/systemd/system/agentlab-fstrim.timer',
+  fstrimLog: '/var/log/agentlab-fstrim.log',
   // what an admin made by hand before agentlab owned these; apply replaces them
   handTimer: '/etc/systemd/system/homelab-autoheal.timer',
   handService: '/etc/systemd/system/homelab-autoheal.service',
@@ -32,6 +42,7 @@ export const files = {
   handTrimTimer: '/etc/systemd/system/homelab-cache-trim.timer',
   handTrimService: '/etc/systemd/system/homelab-cache-trim.service',
   handTrimScript: '/usr/local/sbin/homelab-cache-trim',
+  handJournald: '/etc/systemd/journald.conf.d/size.conf',
 };
 
 export const AUTOHEAL = 'agentlab-autoheal';
@@ -363,10 +374,164 @@ export async function ensureWatchdog(plan: Plan, wsl: boolean): Promise<void> {
   );
 }
 
-export async function ensure(cfg: Pick<Cluster, 'data'>, plan: Plan, wsl: boolean): Promise<void> {
+// The journal counts toward agentlab's disk budget (its logs share): it keeps at most this much.
+export const JOURNAL_MAX = '500M';
+
+export function journald(): string {
+  return [
+    "# agentlab: the journal's size on disk, part of agentlab's disk budget. Written by agentctl apply.",
+    '[Journal]',
+    `SystemMaxUse=${JOURNAL_MAX}`,
+    '',
+  ].join('\n');
+}
+
+function maxUse(text: string | undefined): string {
+  return /^\s*SystemMaxUse=(\S+)/m.exec(text ?? '')?.[1] ?? '';
+}
+
+// A drop-in made by hand that sets only the journal's size: ours replaces it.
+function sizeOnly(text: string): boolean {
+  const lines = text.split('\n').map((l) => l.trim());
+  return lines.filter((l) => l && !l.startsWith('#')).every((l) => l === '[Journal]' || l.startsWith('SystemMaxUse='));
+}
+
+export async function ensureJournald(plan: Plan): Promise<void> {
+  const hand = readText(files.handJournald);
+  const replace = hand !== undefined && sizeOnly(hand);
+  if (hand !== undefined && !replace && maxUse(hand)) {
+    warn(`${files.handJournald} sets the journal's size too and outranks agentlab's ${files.journald}`);
+  }
+  const want = journald();
+  const ours = readText(files.journald);
+  const before = maxUse(ours) || (replace ? maxUse(hand) : '');
+  if (replace) {
+    await plan.do(`remove ${files.handJournald} (set by hand; agentlab's own drop-in replaces it)`, null, () => {
+      rmSync(files.handJournald, { force: true });
+    });
+  }
+  if (ours === want) return;
+  await plan.do(`write ${files.journald} (the journal keeps at most ${JOURNAL_MAX})`, null, () =>
+    writeIfChanged(files.journald, want),
+  );
+  if (before === JOURNAL_MAX) return; // the limit it had already: no restart needed
+  await plan.do(`restart systemd-journald (it keeps at most ${JOURNAL_MAX} now)`, null, () => {
+    systemctl('restart', 'systemd-journald');
+  });
+}
+
+// BuildKit's own GC, so the build cache stays at its cap between agentctl's prunes; Docker's size units are binary.
+export function keepStorage(bytes: number): string {
+  return bytes % 2 ** 30 === 0 ? `${bytes / 2 ** 30}GB` : `${Math.floor(bytes / 2 ** 20)}MB`;
+}
+
+// daemon.json with BuildKit's GC on, keeping `keep`, and every other setting as it was; null when it is so already.
+// Throws when the file is not JSON.
+export function daemonJson(text: string | undefined, keep: string): string | null {
+  const got = (text?.trim() ? JSON.parse(text) : {}) as Record<string, unknown>;
+  const builder = (got['builder'] ?? {}) as Record<string, unknown>;
+  const gc = (builder['gc'] ?? {}) as Record<string, unknown>;
+  if (gc['enabled'] === true && gc['defaultKeepStorage'] === keep) return null;
+  const next = { ...got, builder: { ...builder, gc: { ...gc, enabled: true, defaultKeepStorage: keep } } };
+  return `${JSON.stringify(next, null, 2)}\n`;
+}
+
+// Never restarts Docker (that would restart every container): the setting takes effect at Docker's next start.
+export async function ensureBuildkitGc(cfg: Cluster, plan: Plan): Promise<void> {
+  const keep = keepStorage(storagegc.cacheCap(cfg));
+  let next: string | null;
+  try {
+    next = daemonJson(readText(files.dockerDaemon), keep);
+  } catch {
+    warn(`${files.dockerDaemon} is not valid JSON: BuildKit's GC is not set (agentctl still prunes after each build)`);
+    return;
+  }
+  if (next === null) return;
+  const text = next;
+  await plan.do(
+    `set BuildKit's GC in ${files.dockerDaemon} (build cache kept to ${keep}; from Docker's next start, agentctl ` +
+      'prunes to it after each build meanwhile)',
+    null,
+    () => writeIfChanged(files.dockerDaemon, text),
+  );
+}
+
+// Sparse disk images (the agents' pool, people's disks, the host agent's) and WSL's virtual disk only shrink once the
+// blocks freed in them are trimmed: every day, from 30 minutes after boot.
+export const FSTRIM = 'agentlab-fstrim';
+
+export function trimPaths(cfg: Cluster): string[] {
+  const hostAgent = cfg.host_agent.enabled ? [hostAgentFolder(cfg)] : [];
+  return [...new Set(['/', ...disks.units(cfg).map((u) => u.mount), ...hostAgent])];
+}
+
+export function fstrimScript(paths: readonly string[]): string {
+  return [
+    '#!/bin/bash',
+    `# agentlab: trims the host's and agentlab's disks, so the disk images and WSL's virtual disk give back what was freed`,
+    `# in them. Written by agentctl apply; run daily by ${FSTRIM}.timer. Each run is one line of ${files.fstrimLog}:`,
+    '# when, ok or failed, and what each filesystem trimmed (the last 100 runs are kept).',
+    `log=${files.fstrimLog}`,
+    'status=ok',
+    'said=',
+    `for m in ${paths.map((p) => `'${p}'`).join(' ')}; do`,
+    '  mountpoint -q "$m" || continue',
+    '  out=$(fstrim -v "$m" 2>&1) || status=failed',
+    '  said="$said; $out"', // fstrim names the path in what it prints, ok or not
+    'done',
+    'echo "$(date +%s) $status$said" >>"$log"',
+    '[ "$(wc -l <"$log")" -le 200 ] || { tail -n 100 "$log" >"$log.new" && mv "$log.new" "$log"; }',
+    '[ "$status" = ok ]',
+    '',
+  ].join('\n');
+}
+
+export function fstrimService(): string {
+  return [
+    '# agentlab: written by agentctl apply.',
+    '[Unit]',
+    "Description=agentlab: trim the host's and agentlab's disks so their images shrink",
+    '[Service]',
+    'Type=oneshot',
+    `ExecStart=${files.fstrimScript}`,
+    'Slice=agentlab.slice',
+    'MemoryMax=128M',
+    'MemorySwapMax=0',
+    'IOSchedulingClass=idle',
+    '',
+  ].join('\n');
+}
+
+export function fstrimTimer(): string {
+  return [
+    '# agentlab: written by agentctl apply.',
+    '[Unit]',
+    "Description=agentlab: trim the host's and agentlab's disks every day",
+    '[Timer]',
+    'OnBootSec=30min',
+    'OnUnitActiveSec=1d',
+    '[Install]',
+    'WantedBy=timers.target',
+    '',
+  ].join('\n');
+}
+
+export async function ensureFstrim(cfg: Cluster, plan: Plan): Promise<void> {
+  const paths = trimPaths(cfg);
+  await ensureUnits(plan, `${FSTRIM}.timer`, { what: '', unit: '', paths: [] }, [
+    [files.fstrimScript, fstrimScript(paths), 0o755, `trims ${paths.join(', ')} and logs what each gave back`],
+    [files.fstrimService, fstrimService(), 0o644, 'runs the script in agentlab.slice, capped at 128M, idle I/O'],
+    [files.fstrimTimer, fstrimTimer(), 0o644, 'every day, from 30 minutes after boot'],
+  ]);
+}
+
+export async function ensure(cfg: Cluster, plan: Plan, wsl: boolean): Promise<void> {
   await ensureAutoheal(cfg, plan);
   await ensureReserve(plan);
   await ensureWatchdog(plan, wsl);
   await ensureZram(plan);
   await ensureCacheTrim(plan, wsl);
+  await ensureJournald(plan);
+  await ensureBuildkitGc(cfg, plan);
+  await ensureFstrim(cfg, plan);
 }

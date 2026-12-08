@@ -83,6 +83,7 @@ const answers: [string, unknown][] = []; // '<viewer>.<screen>' and what it sent
 beforeAll(async () => {
   t = testHub();
   t.up.watches = {}; // PR watches came after the Python hub, so its needs had none
+  delete t.up.usage.budget; // so did the disk budget, which Needs you leads with once it is past 80%
   for (const who of ['', 'admin@example.com', 'sara@example.com']) {
     const v = viewAs(t, who);
     const views: Record<string, () => unknown> = {

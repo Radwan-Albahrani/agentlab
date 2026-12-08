@@ -107,6 +107,11 @@ export function startArgs(s: StartArgs): string[] {
   ];
 }
 
+// `t3 thread send` arguments for a message into `thread`, the message on stdin.
+export function sendArgs(thread: string): string[] {
+  return ['send', '--json', thread, '-'];
+}
+
 // `t3 thread <args>` with message on stdin.
 export async function thread(c: Cli, args: string[], message: string, timeoutMs = 90_000): Promise<Threaded> {
   const done = await t3(c, ['thread', ...args], { input: message, timeoutMs });

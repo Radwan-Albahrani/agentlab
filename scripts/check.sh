@@ -72,13 +72,12 @@ part_shell() {
 }
 part_hub() { "$REPO/hub/test.sh" check; }
 part_channels() {  # the channels image on a container network against its far ends; the test runs on this host's Bun
-  local tag="agentlab/channels:check-$$-$RANDOM" rc  # (it mounts host folders into the containers it starts)
+  local tag="agentlab/channels:check-$$-$RANDOM"  # (it mounts host folders into the containers it starts)
   command -v bun >/dev/null || { echo "channels: needs Bun on this host"; return 1; }
+  # shellcheck disable=SC2064  # the tag is fixed now; each part runs in a subshell of its own, so this trap is its own
+  trap "docker rmi '$tag' >/dev/null 2>&1" EXIT
   docker build -q --label agentlab.check=1 -t "$tag" -f "$REPO/apps/channels/Dockerfile" "$REPO" >/dev/null || return 1
   (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" bun test --timeout 180000 apps/channels/test/live)
-  rc=$?
-  docker rmi "$tag" >/dev/null 2>&1
-  return $rc
 }
 part_browser() {
   if [ -n "${CI:-}" ]; then
@@ -90,10 +89,14 @@ part_browser() {
   fi
 }
 
+# A cache volume kept between runs, labelled so agentlab's GC can remove it while no check uses it (a bare `-v name:`
+# would make it unlabelled).
+cache_volume() { docker volume create --label agentlab.check=1 "$1" >/dev/null 2>&1 || true; }
+
 ts_image() {  # the Bun image with what the tests run beside Bun: git (template and worktree tests), gcc (the
   # emulator's non-dumpable preload), python3 (agentctl's launcher as the last Python update runs it), gpg and unzip
   local image="agentlab-check-ts:${BUN_IMAGE##*:}"
-  docker build -q -t "$image" - >/dev/null <<DOCKERFILE || return 1
+  docker build -q --label agentlab.check=1 -t "$image" - >/dev/null <<DOCKERFILE || return 1
 FROM $BUN_IMAGE
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
       git gcc libc6-dev python3 gnupg unzip ca-certificates >/dev/null && rm -rf /var/lib/apt/lists/*
@@ -110,6 +113,7 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
   if [ -n "${CHECK_MEMORY:-}" ]; then  # a cap, no swap and a small CPU share (always outside CI)
     args+=(--memory "$CHECK_MEMORY" --memory-swap "$CHECK_MEMORY" --cpu-shares 205)
   fi
+  cache_volume agentlab-check-ts-cache
   docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
     -e BUN_INSTALL_CACHE_DIR=/cache "${args[@]}" "$image" bash -c "
       set -eo pipefail
@@ -132,13 +136,15 @@ part_types() {
     bun run boundaries'
 }
 part_tests() {
-  local run="agentlab-check-tests-$$-$RANDOM" rc targets
+  local run="agentlab-check-tests-$$-$RANDOM" targets
   if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages|packages/kernel)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
     [ ! -e "$REPO/$TESTS" ]; }; then
     on_ci "the full test suite" "TESTS=<one app, package or test file> scripts/check.sh tests"
     return
   fi
   targets=$(test_targets | tr '\n' ' ')
+  # shellcheck disable=SC2064  # the name is fixed now; each part runs in a subshell of its own, so this trap is its own
+  trap "docker rm -f '$run' >/dev/null 2>&1; docker volume rm '$run' >/dev/null 2>&1" EXIT
   docker volume create --label agentlab.check=1 "$run" >/dev/null
   docker run "${POOL[@]}" -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
@@ -155,10 +161,6 @@ part_tests() {
       timeout "$LIMIT_S" bun test --timeout 30000 "$t" 2>&1 || rc=1
     done
     exit $rc'
-  rc=$?
-  docker rm -f "$run" >/dev/null 2>&1
-  docker volume rm "$run" >/dev/null 2>&1
-  return $rc
 }
 
 parts=("$@")

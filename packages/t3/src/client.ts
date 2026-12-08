@@ -351,19 +351,12 @@ export function client(c: Config): T3Client {
         { chat: thread, ...(key ? { keys: 1 } : {}) },
         key
           ? Effect.as(command('send a message', cli.dispatchOf(thread, key, text)), { delivery: '' })
-          : Effect.map(
-              threaded('send a message', ['send', '--json', thread, '-'], text, 'T3 did not take it'),
-              (t) => ({
-                delivery: str(t.out['delivery']),
-              }),
-            ),
+          : Effect.map(threaded('send a message', cli.sendArgs(thread), text, 'T3 did not take it'), (t) => ({
+              delivery: str(t.out['delivery']),
+            })),
       ),
     nudge: (thread, text) =>
-      op(
-        'nudge',
-        { chat: thread },
-        Effect.asVoid(threaded('nudge', ['send', '--json', thread, '-'], text, 'T3 did not take it')),
-      ),
+      op('nudge', { chat: thread }, Effect.asVoid(threaded('nudge', cli.sendArgs(thread), text, 'T3 did not take it'))),
     stop: (thread, waitS = SETTLE_WAIT_S) =>
       op(
         'stop',

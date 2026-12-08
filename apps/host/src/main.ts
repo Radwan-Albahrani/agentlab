@@ -1,7 +1,7 @@
 // The host program, one per unit: `watch` (the sensing loops, the host queue's workers and the host API for the hub),
-// `throttle` (the heavy-job broker), `mount-storage` (boot-time disk mounts), `scan` (the storage breakdown, run in a unit
-// of its own by the watcher), `janitor` and `deps-upgrade` (each chore's work, in a process its job starts, ending with
-// its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
+// `throttle` (the heavy-job broker), `mount-storage` (boot-time disk mounts), `scan` (the storage breakdown) and `budget`
+// (the disk budget's measurement), each run in a unit of its own by the watcher, `janitor` and `deps-upgrade` (each
+// chore's work, in a process its job starts, ending with its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
 import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
 import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/queue';
 import { logger, type Logger } from '@agentlab/log';
@@ -31,7 +31,7 @@ import {
 import { Store } from './store.ts';
 import { Broker, liveFacts, serveBroker } from './throttle/broker.ts';
 import { watch } from './watch/loop.ts';
-import { scan } from './watch/storage.ts';
+import { measureBudget, scan } from './watch/storage.ts';
 import { join } from 'node:path';
 
 // cluster.json once it is readable: a host service waits for it rather than crash-looping.
@@ -132,7 +132,7 @@ async function mainWatch(log: Logger): Promise<void> {
 async function mainThrottle(log: Logger): Promise<void> {
   const file = await clusterOf(log);
   const paths = pathsOf(file.get().data || dataFallback());
-  const broker = new Broker(() => file.get(), paths.throttle, liveFacts(run), log);
+  const broker = new Broker(() => file.get(), paths.throttle, liveFacts(run, paths.watch), log);
   const stop = new AbortController();
   process.on('SIGTERM', () => {
     stop.abort();
@@ -159,6 +159,11 @@ async function main(argv: string[]): Promise<number> {
     case 'scan': {
       const log = logger('host-scan');
       await scan(hostOf(await clusterOf(log), log, NO_QUEUE));
+      return 0;
+    }
+    case 'budget': {
+      const log = logger('host-budget');
+      measureBudget(hostOf(await clusterOf(log), log, NO_QUEUE));
       return 0;
     }
     case 'janitor': {
@@ -196,7 +201,7 @@ async function main(argv: string[]): Promise<number> {
       break;
   }
   process.stderr.write(
-    'usage: host watch | throttle | mount-storage | scan | janitor [--dry] [--why <reason>] | deps-upgrade\n',
+    'usage: host watch | throttle | mount-storage | scan | budget | janitor [--dry] [--why <reason>] | deps-upgrade\n',
   );
   return 2;
 }

@@ -117,7 +117,7 @@ describe('the switches', () => {
   test('an admin turns a kind off and on; someone else sees none and may not', async () => {
     const page = async (who: Record<string, string>): Promise<unknown> =>
       ((await get(t, '/api/notifications', who)).json as { alerts: unknown }).alerts;
-    expect(await page(ADMIN)).toEqual({ memory: true, autoheal: true, services: true, watchdog: true });
+    expect(await page(ADMIN)).toEqual({ memory: true, autoheal: true, services: true, watchdog: true, storage: true });
     expect(said(await post(t, '/api/notify/alert', { kind: 'services' }, ADMIN))).toBe('Alert off.');
     expect(await page(ADMIN)).toMatchObject({ services: false, memory: true });
     expect(said(await post(t, '/api/notify/alert', { kind: 'services' }, ADMIN))).toBe('Alert on.');

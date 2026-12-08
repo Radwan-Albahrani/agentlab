@@ -3,6 +3,8 @@
 import type { ClusterJson } from '@agentlab/cluster';
 import type { Logger } from '@agentlab/log';
 import type { Run } from '../run.ts';
+import { Store } from '../store.ts';
+import { heavyRefusals } from '../watch/storage.ts';
 import * as facts from './facts.ts';
 import { Peaks } from './peaks.ts';
 import { toAdmit, type MemoryUse, type ThrottleJob } from './scheduler.ts';
@@ -14,26 +16,35 @@ export interface Facts {
   agent(agent: string, homes: ReadonlyMap<string, string>): Promise<MemoryUse | undefined>;
   memoryPressure(): number;
   ioPressure(): number;
+  refused(cluster: Pick<ClusterJson, 'agents' | 'storage'>): Map<string, string>; // by agent, why its heavy jobs may not start (the disk is full)
 }
 
-export function liveFacts(run: Run): Facts {
+// `watch`: the watcher's folder, whose usage.json has the disk budget and the agents' shares as last measured.
+export function liveFacts(run: Run, watch: string): Facts {
   const scopes = new facts.Scopes(run);
+  const store = new Store(watch);
   return {
     pool: facts.poolMb,
     agent: (agent, homes) => scopes.agentMb(agent, homes),
     memoryPressure: () => facts.pressure('memory'),
     ioPressure: () => facts.pressure('io'),
+    refused: (cluster) => heavyRefusals(store, cluster, 'This build or test run'),
   };
 }
 
 export class Broker {
   private readonly peaks: Peaks;
   private lastStart = 0;
-  private readonly cluster: () => Pick<ClusterJson, 'agents' | 'limits'>;
+  private readonly cluster: () => Pick<ClusterJson, 'agents' | 'limits' | 'storage'>;
   private readonly facts: Facts;
   private readonly log: Logger;
 
-  constructor(cluster: () => Pick<ClusterJson, 'agents' | 'limits'>, peaksDir: string, facts: Facts, log: Logger) {
+  constructor(
+    cluster: () => Pick<ClusterJson, 'agents' | 'limits' | 'storage'>,
+    peaksDir: string,
+    facts: Facts,
+    log: Logger,
+  ) {
     this.cluster = cluster;
     this.peaks = new Peaks(peaksDir);
     this.facts = facts;
@@ -55,6 +66,29 @@ export class Broker {
         folders.delete(agent);
       }
     }
+    const refused = jobs.some((j) => !j.admitted) ? this.facts.refused(cfg) : new Map<string, string>();
+    const held = jobs.filter((j) => !j.admitted && refused.has(j.agent));
+    for (const job of held) {
+      const home = folders.get(job.agent);
+      if (home !== undefined) spool.refuse(home, job, refused.get(job.agent) ?? '');
+    }
+    await this.admit(
+      jobs.filter((j) => !held.includes(j)),
+      folders,
+      cfg,
+    );
+    for (const [agent, home] of folders)
+      spool.publishStatus(
+        home,
+        jobs.filter((j) => j.agent === agent),
+      );
+  }
+
+  private async admit(
+    jobs: ThrottleJob[],
+    folders: ReadonlyMap<string, string>,
+    cfg: Pick<ClusterJson, 'agents' | 'limits' | 'storage'>,
+  ): Promise<void> {
     const agents = new Map<string, MemoryUse | undefined>();
     for (const agent of folders.keys()) agents.set(agent, await this.facts.agent(agent, spool.homes(cfg)));
     const ioMax = cfg.limits.throttle.io_psi_max || IO_PRESSURE_DEFAULT;
@@ -74,11 +108,6 @@ export class Broker {
       job.admitted = true;
       this.lastStart = Date.now() / 1000;
     }
-    for (const [agent, home] of folders)
-      spool.publishStatus(
-        home,
-        jobs.filter((j) => j.agent === agent),
-      );
   }
 
   private learn(home: string): void {

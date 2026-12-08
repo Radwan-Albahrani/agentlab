@@ -22,6 +22,7 @@ const ICONS: Readonly<Record<AlertNotice['kind'], string>> = {
   autoheal: '🩹',
   services: '🛑',
   watchdog: '🐕',
+  storage: '💾',
 };
 
 export class Alerts {

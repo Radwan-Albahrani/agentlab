@@ -74,6 +74,7 @@ describe('Config', () => {
       owner: 'boss@example.com',
       upstream: 'http://10.207.0.1',
       publish: { t3: 7181 },
+      folder: '/srv/agentlab/hostagent',
       host: true,
     });
     expect(config.HOST_AGENT_ADDRESS).toBe(config.gateway(render.EDGE_SUBNET));
@@ -878,5 +879,27 @@ describe('host-agent pair', () => {
       (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
     );
     expect(failed).toBe('T3 could not make a pairing link: no such option --base-url');
+  });
+});
+
+describe('Moving into the pool', () => {
+  test('while its folder moves into the pool, apply leaves the restart to the move', async () => {
+    const [d, done] = tempDir();
+    try {
+      quiet();
+      hostagent.host.unitPath = `${d}/unit`;
+      spyOn(hostagent.host, 'active').mockReturnValue(true);
+      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
+      spyOn(hostagent.host, 'insideUnit').mockReturnValue(true);
+      spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
+      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+      codeIndexRuns();
+      await hostagent.ensure(on({ cluster__data: d }), new Plan(true), true, true);
+      const changes = OUT.changes.map((c) => c.change);
+      expect(changes).toContain(`write ${d}/unit`);
+      expect(changes.some((c) => c.includes('start the host agent'))).toBe(false);
+    } finally {
+      done();
+    }
   });
 });

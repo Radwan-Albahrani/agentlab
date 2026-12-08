@@ -1,6 +1,7 @@
 // `agentctl status`: agents, health, memory and disk at a glance, plus the host's jobs and dependencies.
 import { hubUrls } from '@agentlab/cluster';
 import type { JobView } from '@agentlab/contracts';
+import { type Budget, gb, overCap } from '@agentlab/storage';
 import { withAgentFolder } from './agentfolder.ts';
 import * as config from './config.ts';
 import type { AgentCfg, Cluster } from './config.ts';
@@ -54,6 +55,7 @@ export interface Status {
   agents: AgentStatus[];
   companions: CompanionStatus[];
   conversions?: Record<string, string>; // disk -> its btrfs conversion line, while one is under way
+  budget?: Budget | null; // the disk budget as the watcher last measured it
   update?: update.UpdateRecord;
   companion_templates?: Json; // template's state file: companion name -> its template record
   host_agent?: hostagent.HostAgentStatus;
@@ -204,6 +206,15 @@ function jobLine(j: JobView): string {
   return `${j.state}: ${j.title}`;
 }
 
+export function budgetLine(b: Budget, now = Date.now() / 1000): string {
+  const over = overCap(b).map((p) => p.label.toLowerCase());
+  const level = b.level === 'block' ? ', new builds and heavy jobs paused' : b.level === 'warn' ? ', nearly full' : '';
+  return (
+    `${gb(b.used)} of ${gb(b.budget)} (${b.pct}%${level}), measured ${Math.max(0, Math.round((now - b.at) / 60))} min ago` +
+    (over.length ? `; past their cap: ${over.join(', ')}` : '')
+  );
+}
+
 // The cluster and where its hub is, on the short tailnet name with the full one beside it.
 export function headline(cfg: Cluster): string {
   const hub = hubUrls(cfg);
@@ -237,6 +248,8 @@ export async function show(cfg: Cluster): Promise<Status> {
   }
   s.conversions = Object.fromEntries([...convert.lines(cfg)].map(([disk, [, text]]) => [disk, text]));
   for (const [disk, text] of Object.entries(s.conversions)) say(`  ${disk} disk: ${text}`);
+  s.budget = disks.budget(cfg);
+  say(`  disk budget: ${s.budget ? budgetLine(s.budget) : 'not measured yet'}`);
   for (const c of s.companions) {
     const mine = c.status ? `  ${c.status}` : '';
     say(`  companion ${c.name.padEnd(10)} ${c.state} ${c.health}${mine}  (agent ${c.agent})`);

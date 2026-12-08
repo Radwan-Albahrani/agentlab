@@ -13,6 +13,7 @@ import {
   walk,
   type Ioctl,
 } from '../src/watch/stored.ts';
+import type { Budget } from '@agentlab/storage';
 import * as storage from '../src/watch/storage.ts';
 import { fakeHost, write } from './helpers.ts';
 
@@ -127,6 +128,52 @@ test('the storage check reports every agent', async () => {
   const scan = calls.find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan'))?.cmd ?? [];
   expect(scan).toContain('Slice=agentlab.slice');
   expect(scan).toContain('MemoryMax=1G');
+  // nor a budget measurement: its own unit, the same way
+  const budget = calls.find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-budget'))?.cmd ?? [];
+  expect(budget.at(-1)).toBe('budget');
+  expect(budget).toContain('IOSchedulingClass=idle');
+});
+
+describe('the disk budget', () => {
+  const GB = 1e9;
+  // the agents' part: `bytes` of a `cap` (0: no share to speak of)
+  const budgetAt = (pct: number, at: number, bytes = 0, cap = 0): Budget => ({
+    at,
+    budget: 100 * GB,
+    used: pct * GB,
+    pct,
+    level: pct >= 95 ? 'block' : pct >= 80 ? 'warn' : 'ok',
+    parts: [{ key: 'pool', label: 'Agents', bytes, cap }],
+  });
+
+  test('measured again only once it is old or a cleanup ran since', async () => {
+    const { host, calls } = fakeHost();
+    // a minute ago: still fresh, and the cleanup below is after it even when both land in one millisecond
+    host.store.dump('usage.json', { budget: budgetAt(50, Date.now() / 1000 - 60) });
+    await storage.check(host, {});
+    expect(calls.some((c) => c.cmd.includes('agentlab-watch-budget'))).toBe(false);
+    host.store.event('cleanup', 'Cleanup freed 3 GB');
+    await storage.check(host, {});
+    expect(calls.some((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-budget'))).toBe(true);
+  });
+
+  test('heavy work is refused at 95% of the budget or of an agent share, never on a stale measurement', () => {
+    const { host, cfg } = fakeHost();
+    const t = 1_000_000;
+    const shared = { ...cfg, storage: { ...cfg.storage, mode: 'shared' as const } };
+    host.store.dump('usage.json', { budget: budgetAt(96, t) });
+    const all = storage.heavyRefusals(host.store, shared, 'This build', t);
+    expect([...all.keys()].sort()).toEqual(['omar', 'sara']);
+    expect(all.get('sara')).toStartWith('This build refused: agentlab uses 96 GB of its 100 GB disk budget');
+    expect(storage.budgetRefusal(host.store, 'The backup', t)).toStartWith('The backup refused:');
+    expect(storage.heavyRefusals(host.store, shared, 'This build', t + 3600).size).toBe(0);
+    host.store.dump('usage.json', { budget: budgetAt(70, t, 59 * GB, 62 * GB) });
+    expect(storage.budgetRefusal(host.store, 'The backup', t)).toBeNull();
+    expect(storage.heavyRefusals(host.store, shared, 'This build', t).get('omar')).toBe(
+      "This build refused: the agents' storage is 95% full (59 GB of 62 GB, the limit for new work is 95%). " +
+        'Free space (sudo agentctl storage clean) or raise [storage] budget.',
+    );
+  });
 });
 
 test('disk conversions reach the hub with whose disk it is', async () => {

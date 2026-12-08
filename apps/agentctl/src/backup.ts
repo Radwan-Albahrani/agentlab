@@ -1,7 +1,11 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
-// WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
+// WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config. Sets are
+// kept [backups] keep_days, and fewer when they would pass their cap in the disk budget.
+import { sizeBytes } from '@agentlab/cluster';
 import { SERVICE_QUEUE_USER } from '@agentlab/contracts/channels';
 import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
+import { caps, gb } from '@agentlab/storage';
+import { du } from '@agentlab/storage/measure';
 import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as channels from './channels.ts';
@@ -23,6 +27,7 @@ import {
   run,
   say,
   TimeoutExpired,
+  warn,
 } from './util.ts';
 
 export const DB_SUFFIXES = ['.sqlite', '.sqlite3', '.db'];
@@ -258,13 +263,63 @@ export async function runBackup(cfg: Cluster, configPath: string, today: Date = 
   const hubState = `${cfg.data}/hub/data`;
   if (isDir(hubState)) cpSync(hubState, `${dest}/hub`, { recursive: true, force: true, preserveTimestamps: true });
   const pruned = prune(cfg, today);
+  const capped = capBackups(cfg);
+  const removed = [
+    ...pruned.map((d) => `${d} (older than ${cfg.backups.keep_days} days)`),
+    ...capped.gone.map(([d, bytes]) => `${d} (${gb(bytes)}, to keep backups under their ${gb(capped.cap)} cap)`),
+  ];
   say(
     `backup ${date}: ${copied} databases, ${snapshots} queues` +
       (failed.length ? `, ${failed.length} failed` : '') +
-      (pruned.length ? `, removed ${pruned.join(', ')}` : ''),
+      (removed.length ? `, removed ${removed.join(', ')}` : ''),
   );
+  const tooBig = newestTooBig(capped);
+  if (tooBig) warn(tooBig);
   if (failed.length) throw new Failed(`some databases could not be backed up:\n  ${failed.join('\n  ')}`);
-  return { date, databases: copied, queues: snapshots, pruned };
+  return { date, databases: copied, queues: snapshots, pruned: [...pruned, ...capped.gone.map(([d]) => d)] };
+}
+
+const SET = /^\d{4}-\d{2}-\d{2}$/; // one night's backup set
+
+export interface Capped {
+  gone: [string, number][]; // [date, bytes] removed, oldest first
+  newest: number; // bytes of the newest set, which always stays
+  cap: number;
+}
+
+export function backupsCap(cfg: Cluster): number {
+  return caps(sizeBytes(cfg.storage.budget)).backups;
+}
+
+// [date, bytes on disk] of every set, oldest first.
+export function setSizes(cfg: Cluster): [string, number][] {
+  const folder = root(cfg);
+  return (isDir(folder) ? readdirSync(folder) : [])
+    .filter((n) => SET.test(n))
+    .sort()
+    .map((n) => [n, du(join(folder, n))]);
+}
+
+// The backups folder kept under its cap (its share of [storage] budget): the oldest sets go first until the whole
+// folder fits (anything else in it counts, but only sets are removed), and the newest always stays.
+export function capBackups(cfg: Cluster, cap: number = backupsCap(cfg)): Capped {
+  const folder = root(cfg);
+  const sets = setSizes(cfg);
+  let total = du(folder);
+  const gone: [string, number][] = [];
+  while (total > cap && sets.length > 1) {
+    const [date, bytes] = sets.shift() as [string, number];
+    rmSync(join(folder, date), { recursive: true, force: true });
+    gone.push([date, bytes]);
+    total -= bytes;
+  }
+  return { gone, newest: sets.at(-1)?.[1] ?? 0, cap };
+}
+
+// The warning when the newest set alone is past the cap, or ''.
+export function newestTooBig(c: Pick<Capped, 'newest' | 'cap'>): string {
+  if (c.newest <= c.cap) return '';
+  return `the newest backup alone takes ${gb(c.newest)}, past the backups cap of ${gb(c.cap)}: raise [storage] budget`;
 }
 
 export function prune(cfg: Cluster, today: Date = new Date()): string[] {

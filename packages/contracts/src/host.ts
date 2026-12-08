@@ -2,6 +2,7 @@
 // (<data>/hub/host.sock). Every input is checked here; no call takes a command line or a path. Long work comes back as a
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
 import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, LABEL } from '@agentlab/cluster';
+import { Budget } from '@agentlab/storage';
 import { z } from 'zod';
 import { ChannelId, Trigger } from './channels.ts';
 import { call, Done } from './rpc.ts';
@@ -153,6 +154,7 @@ export const Usage = z.object({
   converts: z.record(z.string(), Convert),
   images: z.array(Image),
   scan: Scan.optional(),
+  budget: Budget.optional(), // agentlab's whole disk budget, measured by the watcher
 });
 export type Usage = z.infer<typeof Usage>;
 
@@ -166,8 +168,8 @@ export const Event = z.object({
 export type Event = z.infer<typeof Event>;
 
 // What the watcher alerts admins about: memory pressure, a container autoheal restarted, a service down, the
-// out-of-band watchdog having restarted the host.
-export const ALERT_KINDS = ['memory', 'autoheal', 'services', 'watchdog'] as const;
+// out-of-band watchdog having restarted the host, the disk budget or an agent's disk filling up.
+export const ALERT_KINDS = ['memory', 'autoheal', 'services', 'watchdog', 'storage'] as const;
 export const AlertKind = z.enum(ALERT_KINDS);
 export type AlertKind = z.infer<typeof AlertKind>;
 
@@ -176,7 +178,9 @@ export const AlertNotice = z.object({
   id: z.string(),
   at: z.number(), // seconds since the epoch
   kind: AlertKind,
-  key: z.string(), // the incident's subject: 'memory', 'memory:<container>', 'autoheal:<container>', 'services:<container>', 'watchdog'
+  // the incident's subject: 'memory', 'memory:<container>', 'autoheal:<container>', 'services:<container>', 'watchdog',
+  // 'storage:budget' or 'storage:<disk>' (with ':block' once it reaches 95%)
+  key: z.string(),
   phase: z.enum(['alert', 'recovered']),
   title: z.string(),
   body: z.string(),

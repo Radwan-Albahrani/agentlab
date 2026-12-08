@@ -1,4 +1,7 @@
 // `agentctl doctor`: every check the cluster depends on, each with its fix.
+import { publicCluster } from '@agentlab/cluster';
+import { BLOCK_AT, type Budget, gb, IN_POOL, levelOf, overCap } from '@agentlab/storage';
+import { du, measure, placesOf } from '@agentlab/storage/measure';
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { release } from 'node:os';
 import { dirname } from 'node:path';
@@ -20,10 +23,12 @@ import { Checks, type Check } from './health.ts';
 import * as hostagent from './hostagent.ts';
 import * as lock from './lock.ts';
 import * as pins from './pins.ts';
+import * as poolfolders from './poolfolders.ts';
 import * as preflight from './preflight.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
 import * as guards from './safeguards.ts';
+import * as storagegc from './storagegc.ts';
 import * as template from './template.ts';
 import * as update from './update.ts';
 import {
@@ -71,6 +76,16 @@ export const host = {
     }
   },
   memTotal: (): number => config.ramBytes(),
+  budget: (cfg: Cluster): Budget => measure(placesOf(publicCluster(cfg))),
+  dockerRoot: (): string => {
+    const [rc, out] = run(['docker', 'info', '-f', '{{.DockerRootDir}}'], { check: false, timeout: 20 });
+    return rc ? '' : out.trim();
+  },
+  // the filesystem a path is on: its device, and bytes used and free as df counts them
+  filesystem: (path: string): { dev: number; used: number; avail: number } | null => {
+    const fs = isDir(path) ? disks.usage(path) : null;
+    return fs ? { dev: statSync(path).dev, used: fs.used, avail: fs.avail } : null;
+  },
   active: (unit: string): boolean => run(['systemctl', 'is-active', unit], { check: false })[1].trim() === 'active',
   // a unit's property ('' unit: the service manager's own), '' when systemctl can't say
   show: (unit: string, prop: string): string => {
@@ -173,7 +188,10 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
       'Sysbox cannot run on WSL: set isolation = "unconfined" (one person only) or use a Linux server',
     );
   }
-  if (wslhost.isWsl() && cfg.wsl_autostart) wslTasks(cfg, c);
+  if (wslhost.isWsl() && cfg.wsl_autostart) {
+    wslTasks(cfg, c);
+    wslDisk(cfg, c);
+  }
   const owners = new Set(cfg.agents.map((a) => a.owner));
   c.add(
     'isolation',
@@ -280,6 +298,67 @@ export function wslTasks(cfg: Cluster, c: Checks): void {
   );
 }
 
+// On WSL: the distro's whole disk capped at [storage] budget + [wsl] disk_headroom, and the boot task's last
+// compaction of it.
+export function wslDisk(cfg: Cluster, c: Checks): void {
+  const disk = wslhost.host.rootDisk();
+  const cap = wslhost.diskCap(cfg);
+  const log = `its log: ${wslhost.WINDOWS_DATA}\\boot.log`;
+  if (disk) {
+    const now = `WSL disk: ${diskimages.gib(disk.size)}, ${diskimages.gib(disk.used)} used`;
+    c.add(
+      'wsl-disk',
+      !cap.held && disk.size === cap.bytes,
+      cap.held || disk.size === cap.bytes
+        ? `${now}${cap.held ? '' : ', capped at [storage] budget + [wsl] disk_headroom'}`
+        : `${now}; [storage] budget + [wsl] disk_headroom caps it at ${diskimages.gib(cap.bytes)}`,
+      cap.held ||
+        `the boot task resizes it the next time WSL starts (sudo agentctl apply first if the WSL task scripts are ` +
+          `out of date, then wsl --shutdown from Windows); ${log}`,
+      'warning',
+    );
+  }
+  const last = wslhost.lastCompaction(readText(wslhost.linuxPath(wslhost.COMPACT_LAST)));
+  const asked = (readText(wslhost.linuxPath(wslhost.COMPACT_REQUEST)) ?? '').trim();
+  const days = last ? (clock.now() - Date.parse(last.at) / 1000) / 86400 : 0;
+  const pending = asked ? `; asked to compact again at ${cfg.wsl.compact_time} (${asked})` : '';
+  c.add(
+    'wsl-compact',
+    !last || (last.ok && days < 8),
+    last
+      ? `WSL disk last compacted ${last.at} (${last.why}): ${last.ok ? last.detail : `failed: ${last.detail}`}${pending}`
+      : `WSL disk not compacted yet: the boot task compacts it weekly at ${cfg.wsl.compact_time}${pending}`,
+    last && !last.ok ? log : `the boot task compacts it weekly at ${cfg.wsl.compact_time}; ${log}`,
+    'warning',
+  );
+}
+
+// Every filesystem holding Docker's data, containerd's or agentlab's has room: a warning from 80% used, a failure from
+// 95% (writes start failing).
+export function room(cfg: Cluster, c: Checks): void {
+  const on = new Map<number, { paths: string[]; used: number; avail: number }>();
+  for (const path of [host.dockerRoot(), '/var/lib/containerd', cfg.data]) {
+    const fs = path ? host.filesystem(path) : null;
+    if (!fs) continue;
+    const seen = on.get(fs.dev);
+    if (seen) seen.paths.push(path);
+    else on.set(fs.dev, { paths: [path], used: fs.used, avail: fs.avail });
+  }
+  for (const { paths, used, avail } of on.values()) {
+    const level = levelOf(used, used + avail);
+    const pct = used + avail ? Math.round((100 * used) / (used + avail)) : 0;
+    c.add(
+      `room-${paths[0] ?? ''}`,
+      level === 'ok',
+      `disk room for ${paths.join(', ')}: ${gb(used)} used, ${gb(avail)} free (${String(pct)}%)`,
+      (level === 'block' ? `past ${String(BLOCK_AT)}% writes start failing: ` : '') +
+        `free space (sudo agentctl storage clean) or give it a bigger disk` +
+        (wslhost.isWsl() ? ' (on WSL [storage] budget + [wsl] disk_headroom sizes it)' : ''),
+      level === 'block' ? 'error' : 'warning',
+    );
+  }
+}
+
 function allocated(path: string): number {
   try {
     return statSync(path).blocks * 512;
@@ -327,6 +406,17 @@ export function storage(cfg: Cluster, c: Checks): void {
         (i ? ` (image ${diskimages.gib(i.real)} on the host disk)` : ''),
       'agentctl apply',
     );
+    const want = sizeBytes(u.size);
+    const big = Math.max(use?.size ?? 0, i?.size ?? 0);
+    if (use)
+      c.add(
+        `storage-${u.name}-size`,
+        big <= want + GIB,
+        `${u.name} disk: filesystem ${(use.size / GIB).toFixed(0)} GiB, image ${((i?.size ?? 0) / GIB).toFixed(0)} GiB; ` +
+          `its size is ${(want / GIB).toFixed(0)} GiB`,
+        'sudo agentctl apply (it resizes the filesystem, then the image; never by hand)',
+        'warning',
+      );
   }
   for (const i of diskimages.orphans(cfg)) {
     c.add(
@@ -340,6 +430,35 @@ export function storage(cfg: Cluster, c: Checks): void {
   for (const [disk, [moving, text]] of convert.lines(cfg)) {
     const fix = text.includes('Waiting for') ? 'sudo agentctl update' : 'sudo agentctl apply';
     c.add(`convert-${disk}`, moving, `${disk} disk: ${text}`, fix, 'warning');
+  }
+}
+
+const FREE_SPACE = 'free space (sudo agentctl storage clean) or raise [storage] budget';
+
+// The disk budget ([storage] budget; on WSL the whole virtual disk), measured now: a warning from 80%, a failure from
+// 95% (new builds and heavy jobs are refused), and a warning for each part past its own cap.
+export function budget(cfg: Cluster, c: Checks): void {
+  if (!isRoot()) {
+    c.sudo('budget', 'the disk budget (the agents’ pool, Docker, releases, queues and logs)');
+    return;
+  }
+  const b = host.budget(cfg);
+  const listed = (inPool: boolean): string =>
+    b.parts
+      .filter((p) => IN_POOL.has(p.key) === inPool && p.bytes > 0)
+      .toSorted((x, y) => y.bytes - x.bytes)
+      .map((p) => `${p.label.toLowerCase()} ${gb(p.bytes)}`)
+      .join(', ') || 'nothing';
+  c.add(
+    'budget',
+    b.level === 'ok',
+    `disk budget: ${gb(b.used)} of ${gb(b.budget)} (${b.pct}%); in the pool: ${listed(true)}; ` +
+      `outside the pool, counted against it: ${listed(false)}`,
+    b.level === 'block' ? `new builds and heavy jobs are refused: ${FREE_SPACE}` : FREE_SPACE,
+    b.level === 'block' ? 'error' : 'warning',
+  );
+  for (const p of overCap(b)) {
+    c.add(`budget-${p.key}`, false, `${p.label}: ${gb(p.bytes)}, past its cap of ${gb(p.cap)}`, FREE_SPACE, 'warning');
   }
 }
 
@@ -918,6 +1037,22 @@ export function backups(cfg: Cluster, c: Checks, today: Date = new Date()): void
     "look at the host queue's backup job on the hub (Jobs), or run `agentctl backup run`",
     'warning',
   );
+  if (!isRoot()) return; // the sets are root's alone
+  const sets = backup.setSizes(cfg);
+  const cap = backup.backupsCap(cfg);
+  const used = du(folder); // the whole folder: anything else kept there counts too
+  const tooBig = backup.newestTooBig({ newest: sets.at(-1)?.[1] ?? 0, cap });
+  c.add(
+    'backups-size',
+    used <= cap,
+    tooBig || `backups take ${gb(used)} of their ${gb(cap)} cap (${sets.length} ${sets.length === 1 ? 'set' : 'sets'})`,
+    tooBig
+      ? 'raise [storage] budget'
+      : sets.length > 1
+        ? 'the next backup run removes the oldest sets until they fit'
+        : `move what else is in ${folder} elsewhere: only the nightly sets are rotated`,
+    'warning',
+  );
 }
 
 // The host's safeguards apply owns (earlyoom, autoheal, the services' memory reservation, zram, on WSL the cache trim,
@@ -944,6 +1079,7 @@ export function safeguards(cfg: Cluster, c: Checks): void {
     'warning',
   );
   zram(c);
+  diskGuards(cfg, c);
   if (wslhost.isWsl()) {
     cacheTrim(c);
     return; // the Windows freeze watchdog covers a WSL host
@@ -985,6 +1121,52 @@ export function zram(c: Checks): void {
     `${dev}: ${size(Number(kib) * 1024)} compressed swap on (${algo}), holding ${size(stored)} in ${size(compressed)}` +
       (ours ? '' : `, but not from ${guards.ZRAM}.service`),
     'agentctl apply',
+    'warning',
+  );
+}
+
+// The disk budget's safeguards: the journal's size cap, BuildKit's GC in daemon.json, and the daily trim.
+export function diskGuards(cfg: Cluster, c: Checks): void {
+  c.add(
+    'journald',
+    host.read(guards.files.journald) === guards.journald(),
+    `the journal keeps at most ${guards.JOURNAL_MAX} (${guards.files.journald})`,
+    'agentctl apply',
+    'warning',
+  );
+  const keep = guards.keepStorage(storagegc.cacheCap(cfg));
+  let current = false;
+  try {
+    current = guards.daemonJson(host.read(guards.files.dockerDaemon), keep) === null;
+  } catch {
+    current = false;
+  }
+  c.add(
+    'buildkit-gc',
+    current,
+    `BuildKit's GC keeps the build cache to ${keep} (${guards.files.dockerDaemon}; Docker reads it when it starts)`,
+    'agentctl apply',
+    'warning',
+  );
+  fstrim(c);
+}
+
+// When the daily trim last ran (its log's first field) and how it went; under 2 days and ok is fine.
+export function fstrim(c: Checks): void {
+  const timer = host.active(`${guards.FSTRIM}.timer`);
+  const last = (host.read(guards.files.fstrimLog) ?? '').trim().split('\n').at(-1) ?? '';
+  const m = /^(\d+) (ok|failed)/.exec(last);
+  const uptimeS = Number((host.read('/proc/uptime') ?? '0').split(' ')[0]);
+  const agoH = m ? (clock.now() - Number(m[1])) / 3600 : Infinity;
+  const ran = m
+    ? `last ran ${Math.round(agoH)} h ago (${m[2]})`
+    : `has not run yet (up ${Math.round(uptimeS / 60)} min; first run 30 min after boot)`;
+  const ok = timer && (m ? m[2] === 'ok' && agoH < 48 : uptimeS < 3600);
+  c.add(
+    'fstrim',
+    ok,
+    `${guards.FSTRIM}.timer ${timer ? 'is active' : 'is NOT active'}: ${ran}`,
+    `agentctl apply, or see journalctl -u ${guards.FSTRIM}.service and ${guards.files.fstrimLog}`,
     'warning',
   );
 }
@@ -1223,6 +1405,8 @@ export async function runAll(cfg: Cluster): Promise<Check[]> {
   const c = new Checks();
   hostChecks(cfg, c);
   prerequisites(cfg, c);
+  budget(cfg, c);
+  room(cfg, c);
   const up = docker(cfg, c);
   if (up) {
     await cluster(cfg, c);
@@ -1233,6 +1417,7 @@ export async function runAll(cfg: Cluster): Promise<Check[]> {
   volumes(cfg, c);
   await access(cfg, c);
   hostagent.checks(cfg, c);
+  poolfolders.checks(cfg, c);
   await codeindex.checks(cfg, c, up);
   await coolifyCheck(cfg, c);
   return c.items;

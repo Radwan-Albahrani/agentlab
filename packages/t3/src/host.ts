@@ -1,5 +1,8 @@
-// T3 driven from the host (agentctl), where no T3 client of an agent's own runs: a project and a chat started in an
-// agent's T3 through docker exec. Each is an Effect with one evlog wide event, like the client's.
+// T3 driven from the host (agentctl, the watcher), where no T3 client of an agent's own runs: a project and a chat
+// started in an agent's T3 through docker exec, a notice into its chat. Each is an Effect with one evlog wide event,
+// like the client's.
+import { join } from 'node:path';
+import { newestOwnerChat, readT3 } from '@agentlab/t3db';
 import { Effect } from 'effect';
 import * as cli from './cli.ts';
 import { failure, type T3Refused, type T3Unreachable } from './errors.ts';
@@ -38,5 +41,38 @@ export function startChat(c: cli.Cli, s: HostStart): Effect.Effect<string, T3Unr
           ? Effect.succeed(str(t.out['threadId']))
           : Effect.fail(failure(label, cli.threadFailure(t, 'T3 did not start it'))),
     ),
+  );
+}
+
+// The chat the owner was in last, from T3's database under `home` (its ~/.t3 as the host sees it); '' when T3 has no
+// database or no chat yet.
+export function activeChat(home: string): string {
+  try {
+    return readT3(join(home, 'userdata', 'statev2.sqlite'), newestOwnerChat);
+  } catch {
+    return '';
+  }
+}
+
+// A short notice into the agent's most recently active chat: the chat it went to, or '' when it has none to tell.
+export function notice(c: cli.Cli, home: string, text: string): Effect.Effect<string, T3Unreachable | T3Refused> {
+  const label = 'send a notice';
+  return Effect.flatMap(
+    Effect.sync(() => activeChat(home)),
+    (chat) =>
+      chat
+        ? op(
+            'notice',
+            { chat, via: c.via },
+            Effect.flatMap(
+              Effect.tryPromise({
+                try: () => cli.thread(c, cli.sendArgs(chat), text),
+                catch: (e) => failure(label, e),
+              }),
+              (t) =>
+                t.ok ? Effect.succeed(chat) : Effect.fail(failure(label, cli.threadFailure(t, 'T3 did not take it'))),
+            ),
+          )
+        : Effect.succeed(''),
   );
 }

@@ -1,7 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { stamp } from '@agentlab/t3db';
+import { FakeT3Db } from '@agentlab/t3db/fake';
 import { Effect } from 'effect';
 import { inContainer, type Exec } from './cli.ts';
-import { addProject, startChat } from './host.ts';
+import { addProject, notice, startChat } from './host.ts';
 
 const DOCKER = ['docker', 'exec', '-i', '-u', 'agent', '-w', '/workspace/companions/leafy', 'c1', 't3'];
 
@@ -68,5 +73,46 @@ describe("T3 from the host, in an agent's container", () => {
       startChat(cli, START).pipe(Effect.catch((e) => Effect.succeed(`${e._tag}: ${e.why}`))),
     );
     expect(why).toBe('T3Refused: start a chat: provider is disabled');
+  });
+});
+
+describe("a notice into an agent's chat, from the host", () => {
+  let dir: string;
+  let home: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 't3-host-'));
+    home = join(dir, '.t3');
+    const db = new FakeT3Db(join(home, 'userdata', 'statev2.sqlite'));
+    db.startOwnChat('older', 'p', 'Older chat', stamp(1000));
+    db.startOwnChat('newest', 'p', 'Newest chat', stamp(2000));
+    db.startThread('worker', 'p', 'A worker', stamp(3000), 'newest');
+    db.close();
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("it goes to the owner's most recently active chat, never a worker's, text on stdin", async () => {
+    const { cli, ran } = container(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
+    expect(await Effect.runPromise(notice(cli, home, 'The disk is 95% full.'))).toBe('newest');
+    expect(ran).toEqual([
+      { argv: [...DOCKER, 'thread', 'send', '--json', 'newest', '-'], input: 'The disk is 95% full.' },
+    ]);
+  });
+
+  test('an agent with no T3 database yet is not told, and nothing runs', async () => {
+    const { cli, ran } = container(() => ({}));
+    expect(await Effect.runPromise(notice(cli, join(dir, 'none'), 'hi'))).toBe('');
+    expect(ran).toEqual([]);
+  });
+
+  test("T3's refusal is the failure", async () => {
+    const { cli } = container(() => ({ code: 1, stdout: JSON.stringify({ error: 'thread not found' }) }));
+    const why = await Effect.runPromise(
+      notice(cli, home, 'hi').pipe(Effect.catch((e) => Effect.succeed(`${e._tag}: ${e.why}`))),
+    );
+    expect(why).toBe('T3Refused: send a notice: thread not found');
   });
 });

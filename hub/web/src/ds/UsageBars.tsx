@@ -80,6 +80,8 @@ export interface UsageWindow {
   used: number;
   /** How long until it resets ("2 h 5 min"), or '' when unknown: drawn after a reset mark, read as "resets in …" */
   resets: string;
+  /** The fill's colour when the caller has its own levels (otherwise amber from 75%, red from 90%) */
+  tone?: 'ok' | 'warn' | 'bad';
 }
 
 export function UsageBars({ windows }: { windows: UsageWindow[] }) {
@@ -87,7 +89,8 @@ export function UsageBars({ windows }: { windows: UsageWindow[] }) {
     <li {...stylex.props(styles.item)}>
       {windows.map((w) => {
         const pct = Math.min(100, Math.max(0, Math.round(w.used)));
-        const high = pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : null;
+        const tone = w.tone ?? (pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : 'ok');
+        const high = tone === 'ok' ? null : tone;
         return (
           <div
             key={w.label}

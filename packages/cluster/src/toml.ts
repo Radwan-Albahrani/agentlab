@@ -1,5 +1,6 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
+import { dirname } from 'node:path';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
@@ -18,7 +19,7 @@ export interface Bark {
 }
 
 // The resolved cluster.toml: cluster.json plus agentctl's own keys (PRIVATE), which never leave the host.
-export interface ClusterConfig extends ClusterJson {
+export interface ClusterConfig extends Omit<ClusterJson, 'host_agent'> {
   bark: Bark;
   seed: string[];
   cloudflare: {
@@ -57,6 +58,8 @@ export interface WslCfg {
   mounts: string[]; // Linux mount points the boot task mounts and checks once the distro is up
   retire_tasks: string[]; // hand-made Windows tasks agentlab's replace ('\Folder\Name'), removed once agentlab's run
   retire_files: string[]; // hand-made scripts kept as <name>.retired (a retired task's -File script goes too)
+  compact_time: string; // HH:MM: when the boot task may compact that disk (weekly, or once agentctl asks)
+  disk_headroom: string; // the distro's disk is capped at [storage] budget plus this (the OS, the host's own Docker)
 }
 
 // T3 Code with Claude Code and Codex as root on the host, for admins (agentctl's hostagent.ts).
@@ -88,6 +91,7 @@ export interface HostAgentJson {
   owner: string;
   upstream: string;
   publish: { t3: number };
+  folder: string; // its folder on the host (HOME's parent), whose bytes count toward the storage budget
   host: true;
 }
 
@@ -211,6 +215,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   defaults: { memory: '12g', cpus: 4 },
   storage: {
     mode: 'shared',
+    budget: 'auto',
     pool_size: '',
     pool_image: '',
     person_size: '80G',
@@ -246,7 +251,15 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     context: '',
     cpu_weight: 50,
   },
-  wsl: { watchdog: true, vhds: [], mounts: [], retire_tasks: [], retire_files: [] },
+  wsl: {
+    watchdog: true,
+    vhds: [],
+    mounts: [],
+    retire_tasks: [],
+    retire_files: [],
+    compact_time: 'auto', // an hour before the earlier of [backups] time and [updates] time
+    disk_headroom: '40G',
+  },
 };
 const SECTIONS = new Set([
   'cluster',
@@ -510,6 +523,9 @@ function storage(raw: Table, problems: string[]): Table {
     s['filesystem'] = 'btrfs';
   }
   if (s['pool_size']) s['pool_size'] = size(s['pool_size'], '[storage] pool_size', problems);
+  // the one disk budget every part's cap is a share of; the pool is it less the parts outside (@agentlab/storage)
+  const budget = str(s['budget']).toLowerCase();
+  s['budget'] = budget === 'auto' || !budget ? '100g' : size(s['budget'], '[storage] budget', problems);
   s['person_size'] =
     str(s['person_size']).toLowerCase() === 'auto' ? 'auto' : size(s['person_size'], '[storage] person_size', problems);
   s['host_reserve'] = reserve(s['host_reserve'], '[storage] host_reserve', problems);
@@ -926,7 +942,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!isInt(backups['keep_days']) || backups['keep_days'] < 1) {
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
-  const wsl = wslSection(raw['wsl'] ?? {}, problems);
+  const wsl = wslSection(raw['wsl'] ?? {}, problems, [str(backups['time']), str(updates['time'])]);
   const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
@@ -990,6 +1006,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     defaults: { memory: defaultMemory, cpus: defaultCpus },
     storage: {
       mode: st['mode'] as ClusterJson['storage']['mode'],
+      budget: str(st['budget']),
       pool_size: str(st['pool_size']),
       pool_image: str(st['pool_image']) || `${data}/disks/pool.img`,
       person_size: str(st['person_size']),
@@ -1054,8 +1071,20 @@ const WINDOWS_PATH = /^[A-Za-z]:\\[^'"`\n\r]+$/;
 const LINUX_MOUNT = /^\/[\w./-]*$/;
 const WINDOWS_TASK = /^\\([^'"`\n\r\\]+\\)*[^'"`\n\r\\]+$/;
 
+// [wsl] compact_time: "auto" is an hour before the first of the quiet times ([backups] and [updates] time).
+function wslCompactTime(value: unknown, quiet: string[], problems: string[]): string {
+  const v = str(value).toLowerCase();
+  if (v !== 'auto') {
+    if (!TIME.test(v)) problems.push('[wsl] compact_time must be HH:MM or "auto"');
+    return v;
+  }
+  const minutes = quiet.filter((t) => TIME.test(t)).map((t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)));
+  const at = (Math.min(...minutes, 24 * 60) - 60 + 24 * 60) % (24 * 60);
+  return `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`;
+}
+
 // [wsl]: every value lands in a PowerShell script, so each is checked against what it may hold
-function wslSection(given: unknown, problems: string[]): WslCfg {
+function wslSection(given: unknown, problems: string[], quiet: string[]): WslCfg {
   const w = section(given, 'wsl', problems);
   if (typeof w['watchdog'] !== 'boolean') problems.push('[wsl] watchdog must be true or false');
   const list = (key: string, shape: RegExp, example: string): string[] => {
@@ -1070,6 +1099,8 @@ function wslSection(given: unknown, problems: string[]): WslCfg {
     mounts: list('mounts', LINUX_MOUNT, '"/srv/media"'),
     retire_tasks: list('retire_tasks', WINDOWS_TASK, "'\\Homelab\\Homelab Boot'"),
     retire_files: list('retire_files', WINDOWS_PATH, "'D:\\homelab\\scripts\\boot-check.sh'"),
+    compact_time: wslCompactTime(w['compact_time'], quiet, problems),
+    disk_headroom: size(w['disk_headroom'], '[wsl] disk_headroom', problems),
   };
 }
 
@@ -1205,6 +1236,7 @@ export function publicCluster(cfg: ClusterConfig): ClusterJson & { host_agent?: 
       owner: cfg.auth.admins[0] ?? '',
       upstream: `http://${HOST_AGENT_ADDRESS}`,
       publish: { t3: ha.port },
+      folder: dirname(ha.home),
       host: true,
     };
     out['host_agent'] = listed;

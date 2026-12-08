@@ -48,6 +48,22 @@ export class FakeT3Db {
     );
   }
 
+  // a chat the owner started in T3 itself
+  startOwnChat(thread: string, project: string, title: string, at: string): void {
+    this.db.run(
+      'insert into orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, payload_json) values (?, ?, ?, ?, ?, ?, ?)',
+      [thread, project, title, 'full-access', at, at, JSON.stringify({ createdBy: 'user' })],
+    );
+  }
+
+  // fields merged into the chat's payload (worktreePath, archivedAt, ...)
+  patchThread(thread: string, fields: Record<string, unknown>): void {
+    this.db.run(
+      'update orchestration_v2_projection_threads set payload_json = json_patch(payload_json, ?) where thread_id = ?',
+      [JSON.stringify(fields), thread],
+    );
+  }
+
   threads(): string[] {
     return this.db
       .query<{ id: string }, []>(

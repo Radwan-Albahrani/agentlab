@@ -4,16 +4,18 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { JobView } from '@agentlab/contracts';
 import { CHECKS, pinned } from '@agentlab/releases/held';
+import { type Budget, summarize } from '@agentlab/storage';
 import type { Cluster } from '../src/config.ts';
 import * as convert from '../src/convert.ts';
 import * as deps from '../src/deps.ts';
+import * as disks from '../src/disks.ts';
 import * as doctor from '../src/doctor.ts';
-import { Checks } from '../src/health.ts';
+import { type Check, Checks } from '../src/health.ts';
 import * as queues from '../src/queues.ts';
 import * as status from '../src/status.ts';
 import * as util from '../src/util.ts';
 import { OUT } from '../src/util.ts';
-import { quiet, resolve, tempDir } from './helpers.ts';
+import { byId, quiet, resolve, tempDir } from './helpers.ts';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 3, 12);
@@ -171,5 +173,65 @@ describe('OldDocket', () => {
     expect(said).toContain('dependencies: up to date');
     expect(said).toContain('job failed: Back up the databases: disk full');
     expect(said).toContain(`sara: old Docket files, safe to delete: ${tmp}/agents/sara/home/.config/agent/docket.json`);
+  });
+});
+
+describe('Budget', () => {
+  const GB = 1e9;
+  const measured = (pool: number, buildCache = 0): Budget =>
+    summarize(100 * GB, { pool: pool * GB, images: 8 * GB, 'build-cache': buildCache * GB, logs: GB }, NOW / 1000);
+  function checks(b: Budget): Record<string, Check> {
+    spyOn(util, 'isRoot').mockReturnValue(true);
+    spyOn(doctor.host, 'budget').mockReturnValue(b);
+    const c = new Checks();
+    doctor.budget(cfg, c);
+    return byId(c.items);
+  }
+
+  test('doctor shows used against the budget with the largest parts, ok below 80%', () => {
+    const got = checks(measured(40));
+    expect(got['budget']?.ok).toBe(true);
+    expect(got['budget']?.message).toBe(
+      'disk budget: 49 GB of 100 GB (49%); in the pool: agents 40 GB; ' +
+        "outside the pool, counted against it: agentlab's docker images 8.0 GB, logs 1.0 GB",
+    );
+  });
+
+  test('doctor warns from 80% and fails from 95%', () => {
+    expect(checks(measured(75))['budget']?.severity).toBe('warning');
+    mock.restore();
+    const full = checks(measured(90));
+    expect(full['budget']?.severity).toBe('error');
+    expect(full['budget']?.fix).toContain('new builds and heavy jobs are refused');
+  });
+
+  test('doctor warns for a part past its own cap', () => {
+    const got = checks(measured(10, 6));
+    expect(got['budget']?.ok).toBe(true);
+    expect(got['budget-build-cache']?.severity).toBe('warning');
+    expect(got['budget-build-cache']?.message).toBe('Build cache: 6.0 GB, past its cap of 4.0 GB');
+  });
+
+  test('doctor without root says it was not checked, and measures nothing', () => {
+    spyOn(util, 'isRoot').mockReturnValue(false);
+    const measure = spyOn(doctor.host, 'budget');
+    const c = new Checks();
+    doctor.budget(cfg, c);
+    expect(byId(c.items)['budget']?.message).toStartWith('not checked without root');
+    expect(measure).not.toHaveBeenCalled();
+  });
+
+  test('status reads the watcher’s last measurement, and says when there is none', () => {
+    expect(disks.budget(cfg)).toBeNull();
+    mkdirSync(`${tmp}/hub/watch`, { recursive: true });
+    writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ budget: measured(90) }));
+    const b = disks.budget(cfg);
+    expect(b?.level).toBe('block');
+    expect(status.budgetLine(b as Budget, NOW / 1000 + 240)).toBe(
+      '99 GB of 100 GB (99%, new builds and heavy jobs paused), measured 4 min ago; past their cap: agents',
+    );
+    expect(status.budgetLine(measured(10, 6), NOW / 1000)).toBe(
+      '25 GB of 100 GB (25%), measured 0 min ago; past their cap: build cache',
+    );
   });
 });

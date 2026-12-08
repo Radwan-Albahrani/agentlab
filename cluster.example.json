@@ -91,6 +91,7 @@
   },
   "storage": {
     "mode": "shared",
+    "budget": "100g",
     "pool_size": "",
     "pool_image": "/srv/agentlab/disks/pool.img",
     "person_size": "80g",

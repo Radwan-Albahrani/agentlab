@@ -38,11 +38,13 @@ import * as hostagent from './hostagent.ts';
 import * as hostsfile from './hostsfile.ts';
 import * as images from './images.ts';
 import * as install from './install.ts';
+import * as poolfolders from './poolfolders.ts';
 import { queueFolders } from './queuefolders.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safeguards from './safeguards.ts';
 import { progress } from './steps.ts';
+import * as storagegc from './storagegc.ts';
 import * as template from './template.ts';
 import {
   AGENT_UID,
@@ -761,9 +763,14 @@ export async function apply(
   await firewall(changed, plan);
   install.units(cfg, configPath, plan);
   await hostServices(plan);
-  await hostagent.ensure(cfg, plan);
+  const intoPool = await poolfolders.ensure(cfg, plan, configPath);
+  await hostagent.ensure(cfg, plan, true, intoPool.has('host-agent'));
   await hostsfile.ensure([], plan);
   await wslhost.ensure(cfg, plan);
+  if (images.local(cfg)) {
+    const building = images.needed(cfg).filter((n) => build || !images.present(images.ref(cfg, n)));
+    if (building.length) await storagegc.guard(cfg, plan, 'The image build', storagegc.growth(cfg, building));
+  }
   await images.ensure(cfg, plan, build);
   const stacks = [...render.stacks(cfg)].filter(([name]) => !only || only.has(name));
   for (const [i, [name, [kind, key]]] of stacks.entries()) {
@@ -793,6 +800,7 @@ export async function apply(
     deploy.orphans(cfg);
     templates = await template.updateAll(cfg, plan);
   }
+  await storagegc.clean(cfg, plan); // what the builds and deploys left: old images, unused volumes, cache past its cap
   if (!dry && !changed.length) say('  rendered files unchanged');
   if (!dry && only === null) await health.waitReady(cfg);
   return { changed_files: changed, companion_templates: templates, conversions };

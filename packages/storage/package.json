@@ -1,0 +1,15 @@
+{
+  "name": "@agentlab/storage",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./docker": "./src/docker.ts",
+    "./measure": "./src/measure.ts",
+    "./wsl": "./src/wsl.ts"
+  },
+  "dependencies": {
+    "@agentlab/cluster": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

@@ -52,6 +52,7 @@ export function exampleCluster(): ClusterJson {
     defaults: { memory: '12g', cpus: 4 },
     storage: {
       mode: 'shared',
+      budget: '100g',
       pool_size: '',
       pool_image: '/srv/agentlab/disks/pool.img',
       person_size: '80g',

@@ -2,17 +2,21 @@
 // same with `dry`, which only lists, in seconds: it sizes no folder by walking it and leaves sharing package files to the
 // real run). Per agent: orphaned processes (procs.ts), Docker leftovers (old unused volumes
 // too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
-// agent transcripts, shared package files, and caches when storage is full. On the host: agentlab's own leftover
+// agent transcripts, shared package files, and caches (caches.ts). The host agent's idle T3 worktrees and its caches
+// (hostagent.ts). On the host: agentlab's own leftover
 // containers, networks, volumes and temporary folders (leftovers.ts). Each run is kept in cleanup.json for the hub.
 import { existsSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { MAX_DEPTH, type SafeFolder } from '@agentlab/files/safe';
 import type { ClusterJson } from '@agentlab/cluster';
 import { CleanupLog, type CleanupItem, type CleanupRun } from '@agentlab/contracts/host';
+import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/storage/wsl';
 import type { Host } from '../context.ts';
 import type { Store } from '../store.ts';
 import { isMount } from '../watch/storage.ts';
+import { trimCaches } from './caches.ts';
 import { dedupe } from './dedupe.ts';
+import { T3_TREES, tidyHostAgent } from './hostagent.ts';
 import { leftovers } from './leftovers.ts';
 import { sweepProcesses } from './procs.ts';
 import { entries, newestIn, open, rebuildableIn, removeTree } from './walk.ts';
@@ -44,7 +48,7 @@ done
 true`;
 
 // Every run. Not bun's cache: its files are hardlinked into every node_modules, so removing it frees nothing and the
-// next install would make full copies again.
+// next install would make full copies again (caches.ts trims only its entries no node_modules uses).
 export const CLEAR_CACHES = `npm cache clean --force 2>/dev/null
 command -v pnpm >/dev/null && (cd /workspace && pnpm store prune >/dev/null 2>&1)
 command -v brew >/dev/null && brew cleanup -s >/dev/null 2>&1
@@ -92,22 +96,28 @@ export async function idleWorktrees(
 ): Promise<string[]> {
   const doneSince = await ask();
   if (!doneSince) return [];
-  const base = `${root}/workspace/worktrees`;
-  const found: string[] = []; // T3 makes worktrees/<repo>/<name>; a chat's own `git worktree add` may make worktrees/<name>
-  for (const repo of entries(base)) {
-    if (existsSync(`${repo.path}/.git`) && statSync(`${repo.path}/.git`).isFile()) found.push(repo.name);
-    else if (repo.dir) {
-      for (const n of entries(repo.path)) {
-        const git = `${n.path}/.git`;
-        if (existsSync(git) && statSync(git).isFile()) found.push(`${repo.name}/${n.name}`);
+  // [on the host, in the agent]: the agent's T3 makes its worktrees in the workspace, a T3 on its defaults in its home
+  const places = [
+    [`${root}/workspace/worktrees`, '/workspace/worktrees'],
+    [`${root}/home/${T3_TREES}`, `/home/agent/${T3_TREES}`],
+  ] as const;
+  const found: [string, string][] = []; // T3 makes <repo>/<name>; a chat's own `git worktree add` may make <name>
+  for (const [base, inside] of places) {
+    for (const repo of entries(base)) {
+      if (existsSync(`${repo.path}/.git`) && statSync(`${repo.path}/.git`).isFile()) {
+        found.push([repo.path, `${inside}/${repo.name}`]);
+      } else if (repo.dir) {
+        for (const n of entries(repo.path)) {
+          const git = `${n.path}/.git`;
+          if (existsSync(git) && statSync(git).isFile()) found.push([n.path, `${inside}/${repo.name}/${n.name}`]);
+        }
       }
     }
   }
   const out: string[] = [];
-  for (const rel of found) {
-    const wt = `/workspace/worktrees/${rel}`;
+  for (const [path, wt] of found) {
     if (!doneSince.has(wt)) {
-      if (now - statSync(`${base}/${rel}`).mtimeMs / 1000 > days * DAY) out.push(wt); // orphan: no chat knows it
+      if (now - statSync(path).mtimeMs / 1000 > days * DAY) out.push(wt); // orphan: no chat knows it
     } else {
       const since = doneSince.get(wt);
       if (since !== null && since !== undefined && now - since > hours * 3600) out.push(wt);
@@ -414,6 +424,10 @@ export async function tidy(
     lines.push(`${id}: ${verb} ${talk.length} Claude/Codex session files untouched ${days} days (${gb(freedTalk)} GB)`);
     items.push(files(`${talk.length} Claude and Codex session files`, 'cleaned', `untouched ${days} days`, freedTalk));
   }
+  for (const c of trimCaches(root, 'home', id, dry, full)) {
+    lines.push(`${id}: ${verb} ${c.name} (${gb(c.bytes)} GB)`);
+    items.push(c);
+  }
   if (dry) {
     // reading every package file takes minutes: only a real run does it
     items.push(files('identical package files', 'skipped', `shared by the real run; ${lastShared(host.store, id)}`));
@@ -454,13 +468,23 @@ export async function trim(
   return out;
 }
 
+// On WSL, after a run that freed COMPACT_AFTER or more: trim the system disk, then ask the Windows boot task to compact
+// it at [wsl] compact_time, so Windows gets the space back. -> a report line, '' when it did not ask.
+export async function askCompaction(host: Host, freed: number): Promise<string> {
+  if (freed < COMPACT_AFTER || !host.cluster().wsl_autostart || !onWsl()) return '';
+  await host.run(['fstrim', '/'], { timeoutMs: 1_800_000 });
+  return writeCompactRequest(freed, 'the cleanup') ? 'asked for a WSL disk compaction' : '';
+}
+
 export interface Parts {
   tidy: typeof tidy;
   trim: typeof trim;
   leftovers: typeof leftovers;
+  hostAgent?: typeof tidyHostAgent;
+  compact?: typeof askCompaction;
 }
 
-const PARTS: Parts = { tidy, trim, leftovers };
+const PARTS: Parts = { tidy, trim, leftovers, hostAgent: tidyHostAgent, compact: askCompaction };
 
 const AGENTS_AT_ONCE = 2;
 
@@ -523,6 +547,19 @@ export async function janitor(
     items.push(...got.items);
     freed += got.freed;
   }
+  if (parts.hostAgent) {
+    step("Checking the host agent's worktrees and caches…");
+    const own = await parts.hostAgent(host, dry);
+    const cleaned = own.filter((i) => i.outcome === 'cleaned');
+    const bytes = cleaned.reduce((n, i) => n + i.bytes, 0);
+    const trees = cleaned.filter((i) => i.kind === 'worktree').length;
+    if (cleaned.length) {
+      const verb = dry ? 'would remove' : 'removed';
+      report.push(`host agent: ${verb} ${trees} worktrees, trimmed ${cleaned.length - trees} caches (${gb(bytes)} GB)`);
+    }
+    items.push(...own);
+    if (!dry) freed += bytes;
+  }
   step("Looking for agentlab's leftovers on the host…");
   items.push(...(await parts.leftovers(host, dry)));
   if (!dry) step('Trimming the disk images…');
@@ -534,6 +571,8 @@ export async function janitor(
   const removed = items.filter((i) => i.outcome === 'cleaned' && leftover.has(i.kind)).length;
   if (removed) report.push(`${dry ? 'would stop or remove' : 'stopped or removed'} ${removed} leftovers`);
   if (dry) freed = items.reduce((n, i) => n + (i.outcome === 'cleaned' ? i.bytes : 0), 0);
+  const compacting = !dry && parts.compact ? await parts.compact(host, freed) : '';
+  if (compacting) report.push(compacting);
   record(host.store, { at, took: Math.round(Date.now() / 1000 - at), dry, why, freed, items });
   if (!dry) {
     const title = freed >= 5e7 ? `Cleanup freed ${gb(freed)} GB` : 'Cleanup: nothing to free';

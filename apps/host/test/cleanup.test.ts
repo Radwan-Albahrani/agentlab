@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/contracts/host';
 import * as janitor from '../src/janitor/janitor.ts';
-import { containers, epoch, networks, temps, volumes } from '../src/janitor/leftovers.ts';
+import { containers, epoch, images, networks, temps, volumes } from '../src/janitor/leftovers.ts';
 import { kindOf, readProcs, sweepProcesses } from '../src/janitor/procs.ts';
 import { fakeHost, write, type Fake } from './helpers.ts';
 
@@ -349,7 +349,7 @@ describe("agentlab's leftovers on the host", () => {
     expect(fake.calls.filter((c) => c.cmd[2] === 'rm').map((c) => c.cmd.at(-1))).toEqual(['agentlab-gone']);
   });
 
-  test("only checks' unused volumes go", async () => {
+  test("only agentlab's unused volumes go, once a check can no longer be about to use them", async () => {
     const fake = fakeHost();
     fake.answer = (cmd) => {
       if (cmd[2] === 'ls') {
@@ -363,18 +363,68 @@ describe("agentlab's leftovers on the host", () => {
           ]),
         };
       }
-      if (cmd[2] === 'inspect')
-        return { code: 0, out: `agentlab-check-tests-12-345 ${iso(NOW - 86400)}\nfresh ${iso(NOW - H)}` };
+      if (cmd[2] === 'inspect') {
+        const made = [`agentlab-check-tests-12-345 ${iso(NOW - 86400)}`, `fresh ${iso(NOW - H)}`];
+        return { code: 0, out: [...made, `agentlab-hub-web-modules ${iso(NOW - 7 * 86400)}`].join('\n') };
+      }
       return { code: 0, out: '' };
     };
     const items = await volumes(fake.host, false, NOW);
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-check-tests-12-345', 'cleaned'],
       ['fresh', 'skipped'],
+      ['agentlab-hub-web-modules', 'cleaned'],
     ]);
     expect(fake.calls.filter((c) => c.cmd[2] === 'rm').map((c) => c.cmd.at(-1))).toEqual([
       'agentlab-check-tests-12-345',
+      'agentlab-hub-web-modules',
     ]);
+  });
+
+  test("agentlab's unused images go and the build cache is pruned to its cap; others' images stay", async () => {
+    const fake = fakeHost();
+    const img = (Repository: string, Tag: string, ID: string, Containers = '0') => ({
+      ID,
+      Repository,
+      Tag,
+      Size: '1GB',
+      SharedSize: '0B',
+      UniqueSize: '1GB',
+      Containers,
+    });
+    const df = {
+      Images: [
+        img('agentlab/hub', 'latest', 'sha256:hub', '1'),
+        img('agentlab/agent', 'previous', 'sha256:prev'),
+        img('agentlab/hub', 'test-1', 'sha256:test'),
+        img('<none>', '<none>', 'sha256:old'),
+        img('jellyfin/jellyfin', 'latest', 'sha256:jelly'),
+      ],
+      Volumes: [],
+      BuildCache: [{ Size: '9GB', InUse: 'false' }],
+    };
+    fake.answer = (cmd) => {
+      if (cmd[1] === 'system') return { code: 0, out: JSON.stringify(df) };
+      if (cmd[1] === 'images') return { code: 0, out: cmd.includes('label=agentlab.source') ? 'sha256:old\n' : '' };
+      if (cmd[1] === 'builder') return { code: 0, out: 'Total:\t4.9GB' };
+      return { code: 0, out: '' };
+    };
+    const dry = await images(fake.host, true);
+    expect(dry.map((i) => [i.name, i.outcome])).toEqual([
+      ['agentlab/hub:test-1', 'cleaned'],
+      ['sha256:old', 'cleaned'],
+      ['build cache', 'cleaned'],
+    ]);
+    expect(fake.calls.filter((c) => ['rmi', 'builder'].includes(c.cmd[1] ?? ''))).toEqual([]);
+    const items = await images(fake.host, false);
+    expect(fake.calls.filter((c) => ['rmi', 'builder'].includes(c.cmd[1] ?? '')).map((c) => c.cmd.slice(1, 4))).toEqual(
+      [
+        ['rmi', 'agentlab/hub:test-1'],
+        ['rmi', 'sha256:old'],
+        ['builder', 'prune', '-f'],
+      ],
+    );
+    expect(items.at(-1)?.bytes).toBe(4.9e9);
   });
 
   test("agentctl's old temporary folders go; fresh ones, mounted ones and others' stay", () => {

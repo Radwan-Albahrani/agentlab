@@ -8,6 +8,7 @@ import {
   main,
   ownRoomMb,
   project,
+  refusedWhy,
   report,
   runMeasured,
   treeRssMb,
@@ -110,6 +111,22 @@ test('a broker that goes quiet leaves the decision to the local check; the deadl
   await Bun.sleep(30);
   t += 30; // broker.alive is stale now
   expect(await waiting).toMatch(/^[0-9a-f]{12}$/);
+});
+
+test("a job the broker refuses stops waiting, says the broker's reason and leaves nothing behind", async () => {
+  alive();
+  const waiting = admit(options(), 'bun', 'bun run build @ shop', 'bun run build · shop', Date.now() / 1000 + 10);
+  let job: string | undefined;
+  for (let i = 0; i < 100 && !job; i++) {
+    job = readdirSync(spool).find((f) => f.endsWith('.job'));
+    await Bun.sleep(10);
+  }
+  const id = (job ?? '').slice(0, 12);
+  writeFileSync(join(spool, `${id}.refused`), JSON.stringify({ reason: 'This build refused: the disk is full.' }));
+  expect(await waiting).toBe(id);
+  expect(refusedWhy(options(), id)).toBe('This build refused: the disk is full.');
+  expect(readdirSync(spool).filter((f) => f.startsWith(id))).toEqual([]);
+  expect(refusedWhy(options(), 'abc123abc123')).toBeUndefined();
 });
 
 test('the report says the peak (none for docker) and clears the job', () => {

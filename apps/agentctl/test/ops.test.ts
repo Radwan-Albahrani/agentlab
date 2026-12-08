@@ -92,6 +92,33 @@ describe('Migration (operations)', () => {
     }
   });
 
+  test('backups are kept under their cap: the oldest sets go first, the newest always stays', () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = resolve(ONE, { cluster__data: d });
+      const set = (date: string): void => {
+        mkdirSync(`${d}/backups/${date}`, { recursive: true });
+        writeFileSync(`${d}/backups/${date}/state.sqlite`, Buffer.alloc(100 * 1024, 1));
+      };
+      for (const date of ['2026-01-01', '2026-01-02', '2026-01-03']) set(date);
+      mkdirSync(`${d}/backups/notes`); // not a set: never counted or removed
+      const one = backup.setSizes(cfg)[0]?.[1] ?? 0;
+      expect(one).toBeGreaterThanOrEqual(100 * 1024);
+      const fits = backup.capBackups(cfg, 2.5 * one);
+      expect(fits.gone.map(([date]) => date)).toEqual(['2026-01-01']);
+      expect(backup.newestTooBig(fits)).toBe('');
+      expect(readdirSync(`${d}/backups`).sort()).toEqual(['2026-01-02', '2026-01-03', 'notes']);
+      const tight = backup.capBackups(cfg, one / 2);
+      expect(tight.gone.map(([date]) => date)).toEqual(['2026-01-02']);
+      expect(readdirSync(`${d}/backups`).sort()).toEqual(['2026-01-03', 'notes']);
+      expect(backup.newestTooBig(tight)).toContain('the newest backup alone takes');
+      expect(backup.capBackups(cfg, one / 2).gone).toEqual([]);
+      expect(backup.backupsCap(cfg)).toBeGreaterThan(0);
+    } finally {
+      done();
+    }
+  });
+
   test('backups skip empty files', () => {
     const [d, done] = tempDir();
     try {
@@ -307,6 +334,34 @@ describe('DoctorHost', () => {
     expect(host(ubuntu, '5.15.0')['kernel']?.severity).toBe('warning');
     expect(host(ubuntu, '5.10.0')['kernel']?.severity).toBe('error');
     expect(host(ubuntu, '5.10.0', 'unconfined')['kernel']?.ok).toBe(true);
+  });
+
+  test("room on each filesystem holding Docker's, containerd's or agentlab's data: 80% warns, 95% fails", () => {
+    const GB = 1e9;
+    const fs: Record<string, { dev: number; used: number; avail: number }> = {
+      '/var/lib/docker': { dev: 1, used: 85 * GB, avail: 15 * GB },
+      '/var/lib/containerd': { dev: 1, used: 85 * GB, avail: 15 * GB },
+      '/srv/agentlab': { dev: 2, used: 96 * GB, avail: 4 * GB },
+    };
+    const c = new Checks();
+    const spies = [
+      spyOn(doctor.host, 'dockerRoot').mockReturnValue('/var/lib/docker'),
+      spyOn(doctor.host, 'filesystem').mockImplementation((path) => fs[path] ?? null),
+    ];
+    try {
+      doctor.room(resolve(), c);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+    expect(c.items.map((i) => [i.id, i.severity, i.message])).toEqual([
+      [
+        'room-/var/lib/docker',
+        'warning',
+        'disk room for /var/lib/docker, /var/lib/containerd: 85 GB used, 15 GB free (85%)',
+      ],
+      ['room-/srv/agentlab', 'error', 'disk room for /srv/agentlab: 96 GB used, 4.0 GB free (96%)'],
+    ]);
+    expect(c.items[1]?.fix).toStartWith('past 95% writes start failing: free space (sudo agentctl storage clean)');
   });
 
   test('a base package added after the install is named with its fix', () => {

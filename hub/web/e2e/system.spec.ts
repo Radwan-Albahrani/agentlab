@@ -129,7 +129,9 @@ test('storage: what is used, per disk and folder, and a cleanup on demand (inter
   await guard(page);
   await page.goto('/storage');
   await settled(page);
-  await expect(page.getByRole('main').getByText(/% used · .+ free/)).toBeVisible();
+  // the budget is the one number; the disks below are its detail
+  await expect(page.getByRole('main').getByText('83 GB of 100 GB used · 83%')).toBeVisible();
+  await expect(page.getByRole('main').getByText(/disks together/)).toHaveCount(0);
   await expect(group(page, 'Disks')).toContainText('admin@example.com');
   await expect(group(page, 'Disks')).toContainText('sara@example.com');
   await expect(group(page, /^admin · /)).toContainText('workspace/app');

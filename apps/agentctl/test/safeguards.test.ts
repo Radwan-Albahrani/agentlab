@@ -12,7 +12,7 @@ import * as guards from '../src/safeguards.ts';
 import * as util from '../src/util.ts';
 import { OUT, Plan } from '../src/util.ts';
 import * as wslhost from '../src/wslhost.ts';
-import { quiet, tempDir } from './helpers.ts';
+import { BASE, quiet, resolve, tempDir } from './helpers.ts';
 
 let done: () => void = () => undefined;
 let dir = '';
@@ -39,7 +39,9 @@ afterEach(() => {
 function hostWith(state: { timer: boolean; watchdog?: boolean }): string[][] {
   const calls: string[][] = [];
   const on = new Set(
-    state.timer ? [`${guards.AUTOHEAL}.timer`, `${guards.ZRAM}.service`, `${guards.CACHE_TRIM}.timer`] : [],
+    state.timer
+      ? [`${guards.AUTOHEAL}.timer`, `${guards.ZRAM}.service`, `${guards.CACHE_TRIM}.timer`, `${guards.FSTRIM}.timer`]
+      : [],
   );
   spyOn(guards.host, 'active').mockImplementation((unit) => on.has(unit));
   spyOn(guards.host, 'enabled').mockImplementation((unit) => on.has(unit));
@@ -215,8 +217,16 @@ test('a Linux host gets the watchdog (softdog without a device); WSL is left to 
 
 test('doctor checks each safeguard and the nightly backups', () => {
   const data = join(dir, 'data');
-  const c = { ...cfg, data, backups: { enabled: true, keep_days: 14, time: '03:30' } } as unknown as Cluster;
+  const c = {
+    ...cfg,
+    data,
+    backups: { enabled: true, keep_days: 14, time: '03:30' },
+    storage: { budget: '100G' },
+  } as unknown as Cluster;
   writeFileSync(guards.files.script, guards.script(c));
+  writeFileSync(guards.files.journald, guards.journald());
+  writeFileSync(guards.files.dockerDaemon, guards.daemonJson('{}', '4GB') ?? '');
+  writeFileSync(guards.files.fstrimLog, `${Math.floor(Date.now() / 1000)} ok; /: 1 GiB trimmed\n`);
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
   spyOn(doctor.host, 'active').mockImplementation(() => true);
   spyOn(doctor.host, 'show').mockImplementation((_unit, prop) => (prop === 'MemoryLow' ? '6442450944' : '30s'));
@@ -231,12 +241,22 @@ test('doctor checks each safeguard and the nightly backups', () => {
   const checks = new Checks();
   doctor.safeguards(c, checks);
   expect(checks.items.filter((i) => !i.ok)).toEqual([]);
-  expect(checks.items.map((i) => i.id)).toEqual(['earlyoom', 'autoheal', 'services-reserve', 'zram', 'watchdog']);
+  expect(checks.items.map((i) => i.id)).toEqual([
+    'earlyoom',
+    'autoheal',
+    'services-reserve',
+    'zram',
+    'journald',
+    'buildkit-gc',
+    'fstrim',
+    'watchdog',
+  ]);
   expect(checks.items.find((i) => i.id === 'zram')?.message).toBe(
     'zram0: 8.0 GiB compressed swap on (lzo-rle), holding 270 MiB in 83 MiB',
   );
 
   const today = new Date('2026-12-05T12:00:00Z');
+  spyOn(util, 'isRoot').mockReturnValue(true);
   const none = new Checks();
   doctor.backups(c, none, today);
   expect(none.items[0]).toMatchObject({ id: 'backups', ok: false, severity: 'warning' });
@@ -245,6 +265,8 @@ test('doctor checks each safeguard and the nightly backups', () => {
   doctor.backups(c, fresh, today);
   expect(fresh.items[0]).toMatchObject({ id: 'backups', ok: true });
   expect(fresh.items[0]?.message).toContain('2026-12-05');
+  expect(fresh.items[1]).toMatchObject({ id: 'backups-size', ok: true });
+  expect(fresh.items[1]?.message).toContain('of their 3.2 GB cap (1 set)');
 });
 
 test('doctor says what it saw: no zram swap, a hand-made one, and the cache trim’s last run and release', () => {
@@ -295,7 +317,7 @@ test('a dry run on a hand-made host says each step and does nothing', async () =
   writeFileSync(guards.files.handReserve, '[Slice]\n');
   writeFileSync(guards.files.handZramService, '[Service]\n');
   writeFileSync(guards.files.handTrimTimer, '[Timer]\n');
-  await guards.ensure(cfg, new Plan(true), true);
+  await guards.ensure(resolve(), new Plan(true), true);
   expect(calls).toEqual([]);
   expect(existsSync(guards.files.handTimer)).toBe(true);
   expect(existsSync(guards.files.handZramService)).toBe(true);
@@ -321,5 +343,106 @@ test('a dry run on a hand-made host says each step and does nothing', async () =
     [`write ${guards.files.trimTimer}`, false],
     ['reload systemd', false],
     ['enable and start agentlab-cache-trim.timer', false],
+    [`write ${guards.files.journald}`, false],
+    ['restart systemd-journald', false],
+    [`set BuildKit's GC in ${guards.files.dockerDaemon}`, false],
+    [`write ${guards.files.fstrimScript}`, false],
+    [`write ${guards.files.fstrimService}`, false],
+    [`write ${guards.files.fstrimTimer}`, false],
+    ['reload systemd', false],
+    ['enable and start agentlab-fstrim.timer', false],
   ]);
+  expect(existsSync(guards.files.journald)).toBe(false);
+  expect(existsSync(guards.files.dockerDaemon)).toBe(false);
+});
+
+test('the journal is capped at 500M: a hand-made size drop-in is replaced, journald restarts only for a new limit', async () => {
+  const calls = hostWith({ timer: true });
+  writeFileSync(guards.files.handJournald, '[Journal]\nSystemMaxUse=500M\n');
+  await guards.ensureJournald(new Plan(false));
+  expect(existsSync(guards.files.handJournald)).toBe(false);
+  expect(readFileSync(guards.files.journald, 'utf8')).toBe(guards.journald());
+  expect(calls).toEqual([]); // the limit it had already
+  await guards.ensureJournald(new Plan(false));
+  expect(calls).toEqual([]);
+  writeFileSync(guards.files.journald, '[Journal]\nSystemMaxUse=4G\n');
+  await guards.ensureJournald(new Plan(false));
+  expect(calls).toEqual([['systemctl', 'restart', 'systemd-journald']]);
+  // one that sets more than the size is the admin's: left, with a warning when it would outrank ours
+  writeFileSync(guards.files.handJournald, '[Journal]\nSystemMaxUse=2G\nStorage=persistent\n');
+  await guards.ensureJournald(new Plan(false));
+  expect(existsSync(guards.files.handJournald)).toBe(true);
+  expect(OUT.warnings.join('\n')).toContain('outranks');
+});
+
+test("BuildKit's GC is set in daemon.json at the build cache's cap, every other setting kept, Docker never restarted", async () => {
+  const calls = hostWith({ timer: true });
+  const c = resolve();
+  const live = {
+    'log-driver': 'json-file',
+    runtimes: { 'sysbox-runc': { path: '/usr/bin/sysbox-runc' } },
+    builder: { gc: { enabled: true, defaultKeepStorage: '10GB' } },
+  };
+  writeFileSync(guards.files.dockerDaemon, JSON.stringify(live, null, 2));
+  expect(guards.keepStorage(4 * 2 ** 30)).toBe('4GB');
+  expect(guards.keepStorage(2 ** 30 + 2 ** 29)).toBe('1536MB');
+  await guards.ensureBuildkitGc(c, new Plan(false));
+  const got = JSON.parse(readFileSync(guards.files.dockerDaemon, 'utf8')) as Record<string, unknown>;
+  expect(got).toEqual({ ...live, builder: { gc: { enabled: true, defaultKeepStorage: '4GB' } } });
+  expect(calls).toEqual([]);
+  OUT.changes = [];
+  await guards.ensureBuildkitGc(c, new Plan(false));
+  expect(OUT.changes).toEqual([]);
+  writeFileSync(guards.files.dockerDaemon, '{ not json');
+  await guards.ensureBuildkitGc(c, new Plan(false));
+  expect(readFileSync(guards.files.dockerDaemon, 'utf8')).toBe('{ not json');
+  expect(OUT.warnings.join('\n')).toContain('is not valid JSON');
+});
+
+test("the daily trim covers / and agentlab's disks, and logs each run", () => {
+  const c = resolve(BASE, { storage__pool_size: '50G' });
+  expect(guards.trimPaths(c)).toEqual(['/', '/srv/agentlab/agents']);
+  expect(guards.fstrimService()).toContain('Slice=agentlab.slice');
+  expect(guards.fstrimService()).toContain('MemorySwapMax=0');
+  expect(guards.fstrimTimer()).toContain('OnUnitActiveSec=1d');
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'mountpoint'), `#!/bin/bash\n[ "$2" = / ]\n`);
+  writeFileSync(join(bin, 'fstrim'), '#!/bin/bash\necho "$2: 1.5 GiB (1610612736 bytes) trimmed on /dev/sde"\n');
+  for (const f of ['mountpoint', 'fstrim']) chmodSync(join(bin, f), 0o755);
+  writeFileSync(join(dir, 'fstrim'), guards.fstrimScript(guards.trimPaths(c)));
+  const p = Bun.spawnSync(['bash', join(dir, 'fstrim')], {
+    env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
+  });
+  expect(p.exitCode).toBe(0);
+  expect(readFileSync(guards.files.fstrimLog, 'utf8')).toMatch(
+    /^\d+ ok; \/: 1\.5 GiB \(1610612736 bytes\) trimmed on \/dev\/sde\n$/,
+  );
+});
+
+test('doctor checks the journal, BuildKit’s GC and that the trim ran ok in the last 2 days', () => {
+  const c = resolve();
+  const units = new Set([`${guards.FSTRIM}.timer`]);
+  spyOn(doctor.host, 'active').mockImplementation((unit) => units.has(unit));
+  const now = 1_800_000_000;
+  spyOn(util.clock, 'now').mockReturnValue(now);
+  const files: Record<string, string> = {
+    [guards.files.journald]: guards.journald(),
+    [guards.files.dockerDaemon]: '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "4GB"}}}',
+    [guards.files.fstrimLog]: `${now - 3600} ok; /: 1 GiB trimmed\n`,
+    '/proc/uptime': '7200.0 1.0\n',
+  };
+  spyOn(doctor.host, 'read').mockImplementation((path) => files[path]);
+  const checks = (): Record<string, boolean> => {
+    const ch = new Checks();
+    doctor.diskGuards(c, ch);
+    return Object.fromEntries(ch.items.map((i) => [i.id, i.ok]));
+  };
+  expect(checks()).toEqual({ journald: true, 'buildkit-gc': true, fstrim: true });
+  files[guards.files.dockerDaemon] = '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "10GB"}}}';
+  files[guards.files.fstrimLog] += `${now - 3 * 86400} ok; /: 1 GiB trimmed\n`;
+  delete files[guards.files.journald];
+  expect(checks()).toEqual({ journald: false, 'buildkit-gc': false, fstrim: false });
+  files[guards.files.fstrimLog] = `${now - 60} failed; /: fstrim: the discard operation is not supported\n`;
+  expect(checks()['fstrim']).toBe(false);
 });
