@@ -1090,6 +1090,41 @@ describe('reminders', () => {
     expect(messages().at(-1)?.['text']).toBe(`${REPO}#5922: approved`);
   });
 
+  test('a review held over reviews at a time stays open while its chat is idle, and ends as usual once it goes on', async () => {
+    t3QuietSends();
+    const task = await started();
+    const e = batchPrs().at(0);
+    spyOn(t3, 'snapshot').mockImplementation(
+      () =>
+        Promise.resolve({
+          running: false,
+          last_status: 'completed',
+          last_done: '2026-12-02T09:00:00.000Z',
+          messages: [],
+          requests: [],
+          asked: [],
+          workers: [],
+          prs: [],
+          interrupted_at: null,
+          typed: null,
+          limit: [false, null],
+        }) as never,
+    );
+    machine.pause(task, Date.now() / 1000, null, null, 'slot');
+    for (let i = 0; i < 3; i++) {
+      await idleTick(task);
+      await poll();
+    }
+    expect(machine.running(task)).toBe(true); // an idle held chat is no ended turn
+    expect(machine.paused(task)?.why).toBe('slot');
+    expect(e?.state).toBe('paused');
+    machine.unpause(task); // told to continue: the chat ran again
+    await finish(task, CLEAN);
+    await idleTick(task);
+    await poll();
+    expect(String(messages().at(-1)?.['text'])).toContain('#5922: approved');
+  });
+
   test('a review whose run failed on an expired sign-in waits for it, then goes on and posts as usual', async () => {
     const sent = t3QuietSends();
     spyOn(t3, 'loginChangedAt').mockResolvedValue(1000);

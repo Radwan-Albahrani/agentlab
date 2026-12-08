@@ -84,7 +84,14 @@ export function card(k: string, t: Task): CardRow {
   const closed = (t.closed ?? '').replace(/:[a-z_]+:\s*/g, '');
   const signin = phase === 'paused' && machine.paused(t)?.why === 'signin';
   let outcome = closed || machine.outcome(t).replaceAll('_', ' ');
-  if (phase === 'paused') outcome = signin ? 'Waiting for you to sign in again' : 'Paused for the usage limit';
+  if (phase === 'paused') {
+    const why = machine.paused(t)?.why;
+    outcome = signin
+      ? 'Waiting for you to sign in again'
+      : why === 'slot'
+        ? 'Waiting for a free slot'
+        : 'Paused for the usage limit';
+  }
   const p = machine.party(t);
   const a = t.audit;
   const by = a?.by ?? '';
