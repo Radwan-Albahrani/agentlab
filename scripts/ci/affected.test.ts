@@ -16,12 +16,14 @@ const ws = [
   { name: '@agentlab/hub', dir: 'apps/hub', deps: ['@agentlab/queue', '@agentlab/files'] },
   { name: '@agentlab/gate', dir: 'apps/gate', deps: ['@agentlab/core'] },
   { name: '@agentlab/host', dir: 'apps/host', deps: ['@agentlab/files'] },
+  { name: '@agentlab/web', dir: 'apps/web', deps: ['@agentlab/core'] },
 ];
 
 test('a change reaches its member and every member that depends on it, transitively', () => {
   expect([...reached(ws, new Set(['packages/core']))].sort()).toEqual([
     'apps/gate',
     'apps/hub',
+    'apps/web',
     'packages/core',
     'packages/queue',
   ]);
@@ -46,8 +48,11 @@ test('a member in a nested folder (the kernel) is a member like the rest', () =>
 test('the lint checks the members a change reaches and scripts/, never for the web app, a test fixture or docs', () => {
   expect(select(['packages/files/src/index.ts'], ws).lint).toBe('apps/host apps/hub packages/files scripts');
   expect(select(['scripts/boundaries.ts'], ws).lint).toBe('scripts');
-  for (const f of ['hub/web/src/api/client.ts', 'cluster.example.json', 'host/install', 'docs/architecture.md'])
+  for (const f of ['apps/web/src/api/client.ts', 'cluster.example.json', 'host/install', 'docs/architecture.md'])
     expect(select([f], ws).lint).toBe('');
+  expect(select(['tests/web/inbox/unit/NeedsYou.test.tsx'], ws).lint).toBe('');
+  // a contract the web app reads: the members it reaches, but not the web app, which the web part lints
+  expect(select(['packages/core/src/hub.ts'], ws).lint).toBe('apps/gate apps/hub packages/core packages/queue scripts');
   expect(select(['bun.lock'], ws).lint).toBe('all');
 });
 
@@ -55,9 +60,11 @@ test('an image builds when how it builds changes: its Dockerfile, its own inputs
   expect(select(['apps/gate/Dockerfile'], ws).images).toEqual(['apps/gate']);
   expect(select(['apps/channels/Dockerfile'], ws).images).toEqual(['apps/channels']);
   expect(select(['apps/companion/launcher/launcher.ts'], ws).images).toEqual(['apps/companion']);
-  expect(select(['hub/web/package.json'], ws).images).toEqual(['apps/hub']);
+  expect(select(['apps/web/vite.config.ts'], ws).images).toEqual(['apps/hub']);
   expect(select(['host/valkey/Dockerfile'], ws).images).toEqual(['image']);
   expect(select(['apps/host/package.json'], ws).images).toHaveLength(6);
+  // the web app installs from the one lockfile with the rest: its manifest is every image's
+  expect(select(['apps/web/package.json'], ws).images).toHaveLength(6);
 });
 
 test('the channels image, run against its far ends, builds for any change that reaches the channels service', () => {
@@ -84,7 +91,7 @@ test('the CI, the toolchain and the root configs run everything', () => {
 });
 
 test("the web app runs its own checks, the hub's tests (they read its fixtures) and the browser", () => {
-  const s = select(['hub/web/src/api/client.ts'], ws);
+  const s = select(['apps/web/src/api/client.ts'], ws);
   expect(s.tests).toBe('apps/hub');
   expect([s.web, s.e2e]).toEqual([true, true]);
   expect(s.images).toEqual([]);
@@ -93,12 +100,16 @@ test("the web app runs its own checks, the hub's tests (they read its fixtures) 
 test("the web app's checks also run for a change that reaches the contracts it reads", () => {
   const s = select(['packages/core/src/hub.ts'], ws);
   expect([s.web, s.e2e]).toEqual([true, true]);
+  expect(s.tests).toBe('apps/gate apps/hub packages/core packages/queue');
   expect(select(['packages/files/src/index.ts'], ws).web).toBe(false);
 });
 
-test('the browser specs run only the browser suite; docs run nothing', () => {
-  const e2e = select(['hub/web/e2e/app.spec.ts'], ws);
-  expect([e2e.tests, e2e.web, e2e.e2e, e2e.images]).toEqual(['', false, true, []]);
+test('the browser specs run the browser suite and the web checks (they type and lint them); docs run nothing', () => {
+  const e2e = select(['tests/web/docket/e2e/docket.spec.ts'], ws);
+  expect([e2e.tests, e2e.web, e2e.e2e, e2e.images]).toEqual(['', true, true, []]);
+  expect(select(['tests/web/support/e2e.ts'], ws).e2e).toBe(true);
+  const unit = select(['tests/web/inbox/unit/NeedsYou.test.tsx', 'tests/ui/unit/theme.test.ts'], ws);
+  expect([unit.tests, unit.web, unit.e2e, unit.images]).toEqual(['', true, false, []]);
   const docs = select(['docs/architecture.md', 'README.md'], ws);
   expect([docs.tests, docs.web, docs.e2e, docs.shell, docs.images]).toEqual(['', false, false, false, []]);
 });
@@ -167,13 +178,12 @@ test('a member’s package runs what select() gives its manifest: the members it
   expect(zod.tests).toBe('apps/gate apps/hub packages/core packages/queue');
 });
 
-test('a root tool only the linter runs runs the workspace lint alone; another root tool every test too', () => {
-  expect(commit(tools({ '@types/bun': '1.4.5', 'oxlint-tsgolint': '7.0.2009' }))).toEqual({ ...none, lint: 'all' });
-  expect(commit(tools({ '@types/bun': '1.4.6', 'oxlint-tsgolint': '7.0.2008' }))).toEqual({
-    ...none,
-    tests: 'all',
-    lint: 'all',
-  });
+test('a root tool only the linter runs runs the lints alone; the browser suite’s its checks; another every test', () => {
+  const lints = { ...none, lint: 'all', web: true };
+  expect(commit(tools({ '@types/bun': '1.4.5', 'oxlint-tsgolint': '7.0.2009' }))).toEqual(lints);
+  expect(commit(tools({ '@types/bun': '1.4.6', 'oxlint-tsgolint': '7.0.2008' }))).toEqual({ ...lints, tests: 'all' });
+  const playwright = { ...ROOT_MANIFEST.devDependencies, '@playwright/test': '1.65.0' };
+  expect(commit(tools(playwright))).toEqual({ ...none, web: true, e2e: true });
 });
 
 test('a new Bun, a lock moved with no manifest, or more than versions moved in a keyed file runs everything', () => {

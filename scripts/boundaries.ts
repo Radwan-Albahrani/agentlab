@@ -135,7 +135,7 @@ function cycles(list: Member[]): string[] {
 // The hub's web app reads the hub's answers as the contracts' types: it imports them as types only and never declares
 // one of their names again by hand. Values it takes only from core's rule modules, which import no other value (no
 // Zod), so the rules the backends check are the ones the web shows and nothing else of the workspace is bundled.
-const WEB = 'hub/web/src';
+const WEB = 'apps/web/src';
 const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
 const WEB_VALUES = /^@agentlab\/core\/(?:[a-z]+-rules|chat-apps|emoji)$/;
 const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps|emoji)\.ts$/;

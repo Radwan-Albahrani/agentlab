@@ -64,7 +64,9 @@ export function finishedIn(output: string): number | undefined {
 function measure(paths: string[]): Times {
   const ms: Record<string, number> = {};
   for (const path of paths) {
-    const ran = Bun.spawnSync(['./node_modules/.bin/oxlint', '--type-aware', path], { stderr: 'pipe' });
+    const ran = Bun.spawnSync(['./node_modules/.bin/oxlint', '--disable-nested-config', '--type-aware', path], {
+      stderr: 'pipe',
+    });
     const took = finishedIn(`${ran.stdout.toString()}\n${ran.stderr.toString()}`);
     if (took === undefined) throw new Error(`oxlint on ${path} said no time:\n${ran.stderr.toString()}`);
     ms[bare(path)] = took;

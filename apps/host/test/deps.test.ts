@@ -333,8 +333,10 @@ test('a test run on a real Valkey gets one of its own inside its sandbox, on a s
   expect(sandboxed('/s', '/b/bun', '.', ['test', 'apps/host'])).not.toContain('sh');
 });
 
-test('pinned versions across the workspace, the highest where two differ; links are not ours to move', () => {
+test('pinned versions across the workspace, the highest where two differ; links and the web app are not ours to move', () => {
   const root = release();
+  mkdirSync(join(root, 'apps/web'));
+  writeFileSync(join(root, 'apps/web/package.json'), JSON.stringify({ dependencies: { react: '19.4.0' } }));
   expect(Object.fromEntries(pinned(root))).toEqual({ oxlint: '1.95.0', bullmq: '6.7.10', zod: '4.6.7' });
   expect(versionsOf(root).images['valkey']).toBe('valkey/valkey:9.2.0-alpine');
 });

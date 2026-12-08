@@ -1,4 +1,4 @@
-// A throwaway Docket for the hub's browser suite (hub/test.sh): the real service in memory over the hub's example
+// A throwaway Docket for the hub's browser suite (apps/web/test.sh): the real service in memory over the hub's example
 // people (admin, who owns agent admin; sara, who owns sara and lab), sign-in off and admin the one at the host port,
 // seeded with team and private boards, issues with every property, runs and a failed call. Its agents are not there:
 // what it would send them stays in its queue. POST /test/reset puts the seed back ({ empty: true }: no boards).

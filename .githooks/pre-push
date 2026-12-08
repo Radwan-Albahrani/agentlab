@@ -8,44 +8,31 @@ start=$(date +%s%N)
 base=$(git merge-base HEAD '@{upstream}' 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null) || exit 0
 mapfile -t files < <(git diff --name-only --diff-filter=d "$base" -- '*.ts' '*.tsx' '*.json')
 [ ${#files[@]} -gt 0 ] || exit 0
-ws=() web=() e2e=()
+ws=() web=()
 for f in "${files[@]}"; do
   case "$f" in
-    hub/web/e2e/*) e2e+=("${f#hub/web/e2e/}") ;;
-    hub/web/*) web+=("${f#hub/web/}") ;;
+    apps/web/* | tests/web/* | tests/ui/*) web+=("$f") ;;
     apps/* | packages/* | scripts/*) ws+=("$f") ;;
   esac
 done
 rc=0
 check() { "$@" || { rc=1; echo "pre-push: failed: $*" >&2; }; }
 lintable() { printf '%s\n' "$@" | grep -E '\.tsx?$' || true; }
+[ $((${#ws[@]} + ${#web[@]})) -eq 0 ] || [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
 if [ ${#ws[@]} -gt 0 ]; then
-  [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
   check bun fmt --no-script --check "${ws[@]}"
   mapfile -t lint < <(lintable "${ws[@]}")
-  [ ${#lint[@]} -eq 0 ] || check ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}"
+  [ ${#lint[@]} -eq 0 ] ||
+    check ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings --quiet "${lint[@]}"
   check bun check --no-script
 fi
+# the web app and its tests: their own lint config, and a type check per tsconfig (the app, its tests, the ui tests)
 if [ ${#web[@]} -gt 0 ]; then
-  (
-    cd hub/web || exit 1
-    [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
-    bun fmt --no-script --check "${web[@]}" || exit 1
-    mapfile -t lint < <(lintable "${web[@]}" | grep -v '^e2e/')
-    [ ${#lint[@]} -eq 0 ] || ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}" || exit 1
-    bun check --no-script
-  ) || { rc=1; echo "pre-push: the web app's checks failed" >&2; }
-fi
-if [ ${#e2e[@]} -gt 0 ]; then
-  (
-    cd hub/web || exit 1
-    [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
-    [ -d e2e/node_modules/@playwright/test ] || (cd e2e && bun install --frozen-lockfile >/dev/null)
-    bun fmt --no-script --check "${e2e[@]/#/e2e/}" || exit 1
-    mapfile -t lint < <(lintable "${e2e[@]/#/e2e/}")
-    [ ${#lint[@]} -eq 0 ] || ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}" || exit 1
-    cd e2e && bun check --no-script
-  ) || { rc=1; echo "pre-push: the browser tests' checks failed" >&2; }
+  check bun fmt --no-script --check "${web[@]}"
+  mapfile -t lint < <(lintable "${web[@]}")
+  [ ${#lint[@]} -eq 0 ] ||
+    check ./node_modules/.bin/oxlint -c apps/web/.oxlintrc.json --type-aware --deny-warnings --quiet "${lint[@]}"
+  check bun run typecheck:web
 fi
 echo "pre-push: format, lint and types in $((($(date +%s%N) - start) / 1000000)) ms"
 exit $rc

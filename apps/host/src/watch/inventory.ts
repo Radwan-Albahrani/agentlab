@@ -9,7 +9,7 @@ import { now } from '../store.ts';
 const PROJECT = 'com.docker.compose.project';
 const SERVICE = 'com.docker.compose.service';
 const COOLIFY_PROJECT = 'coolify.projectName'; // Coolify's Compose project is the uuid; this label holds the name
-const CHECK = 'agentlab.check'; // on the short-lived containers of scripts/check.sh and hub/test.sh: never a stack's
+const CHECK = 'agentlab.check'; // on the short-lived containers of scripts/check.sh and apps/web/test.sh: never a stack's
 
 export interface Stack {
   id: string; // Compose project name

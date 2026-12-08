@@ -7,16 +7,21 @@
   },
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "verify": "bun run typecheck && bun run lint && bun run format:check && bun run boundaries",
+    "verify": "bun run typecheck && bun run typecheck:web && bun run lint && bun run lint:web && bun run format:check && bun run boundaries",
     "typecheck": "bun check --no-script",
-    "lint": "oxlint --type-aware --deny-warnings packages apps scripts",
-    "format": "bun fmt --no-script packages apps scripts/*.ts scripts/ci/*.ts",
-    "format:check": "bun fmt --no-script --check packages apps scripts/*.ts scripts/ci/*.ts",
+    "typecheck:web": "cd apps/web && bun check --no-script && cd ../../tests/web && bun check --no-script && cd ../ui && bun check --no-script",
+    "lint": "oxlint --disable-nested-config --type-aware --deny-warnings packages apps scripts",
+    "lint:web": "oxlint -c apps/web/.oxlintrc.json --type-aware --deny-warnings apps/web/src apps/web/vite.config.ts tests/web tests/ui",
+    "format": "bun fmt --no-script packages apps tests scripts/*.ts scripts/ci/*.ts",
+    "format:check": "bun fmt --no-script --check packages apps tests scripts/*.ts scripts/ci/*.ts",
     "boundaries": "bun scripts/boundaries.ts",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.64.1",
     "@types/bun": "1.4.5",
+    "@types/node": "26.6.10",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009"
   }

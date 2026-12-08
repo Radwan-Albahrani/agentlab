@@ -5,7 +5,7 @@
 // means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
 //   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
 //   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
-//   web     the web app's checks (hub/web; it reads @agentlab/core's types)
+//   web     the web app's checks (apps/web and its tests, tests/web and tests/ui; it reads @agentlab/core)
 //   e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
@@ -22,6 +22,7 @@ export type { Member };
 
 const ROOT = join(import.meta.dir, '..', '..');
 const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion', 'apps/channels'] as const;
+const WEB = 'apps/web';
 
 const members = (root = ROOT): Member[] => workspaceMembers(root);
 
@@ -66,21 +67,25 @@ export function select(files: string[], all: Member[]): Selection {
   const dirs = new Set(all.map((m) => m.dir));
   // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
   const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
-  const webApp = (f: string) => f.startsWith('hub/web/') && !f.startsWith('hub/web/e2e/');
+  // the web app is a member whose checks are the web output's (Vitest, its own lint), never the workspace's bun test
+  const webApp = (f: string) => f.startsWith(`${WEB}/`);
+  const webTests = (f: string) => /^tests\/(web|ui)\//.test(f);
+  const browser = (f: string) => /^tests\/web\/([^/]+\/e2e|support)\/|^tests\/web\/playwright\.config\.ts$/.test(f);
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
-  const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webApp(f) && !f.startsWith('hub/web/e2e/'));
+  const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webTests(f));
   const inMembers = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
   if (files.some(webApp)) inMembers.add('apps/hub');
   const hit = reached(all, inMembers);
+  const workspace = (dirs: Iterable<string>) => [...dirs].filter((d) => d !== WEB);
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
-  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : [...hit].sort().join(' ');
+  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : workspace(hit).sort().join(' ');
   // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any
   const changed = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
-  const linted = [...reached(all, changed)];
+  const linted = workspace(reached(all, changed));
   if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
   const lint = linted.sort().join(' ');
-  const web = files.some(webApp) || hit.has('packages/core');
-  const e2e = files.some((f) => f.startsWith('hub/')) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
+  const web = hit.has(WEB) || files.some(webTests);
+  const e2e = files.some((f) => webApp(f) || browser(f)) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
   const shell = files.some(
     (f) => !f.endsWith('.ts') && !f.endsWith('.tsx') && !f.endsWith('.md') && !f.endsWith('.json'),
   );
@@ -91,8 +96,7 @@ export function select(files: string[], all: Member[]): Selection {
   const own: Record<(typeof IMAGES)[number], (f: string) => boolean> = {
     image: (f) => f.startsWith('image/') || f.startsWith('host/valkey/'),
     'apps/gate': (f) => f === 'apps/gate/Dockerfile',
-    'apps/hub': (f) =>
-      f === 'apps/hub/Dockerfile' || /^hub\/web\/(package\.json|bun\.lock|bunfig\.toml|vite\.config\.ts)$/.test(f),
+    'apps/hub': (f) => f === 'apps/hub/Dockerfile' || f === `${WEB}/vite.config.ts`,
     'apps/docket': (f) => f === 'apps/docket/Dockerfile',
     'apps/companion': (f) =>
       f === 'apps/companion/Dockerfile' ||
@@ -112,10 +116,12 @@ export function select(files: string[], all: Member[]): Selection {
 // - a new Bun, a lock moved with no manifest, or anything but a version moved in them: everything;
 // - an image pin in versions.json: the stacks' render tests (apps/agentctl, they read every pin); Valkey's also the
 //   agent image and the tests that run on a real Valkey; a build pin: the render tests and the agent image;
-// - a root tool only the linter runs: the workspace lint; any other root package: every test and the workspace lint.
-// The rest of the change (members' and the web app's manifests) goes through select().
+// - a root tool only the linter runs: the workspace's and the web app's lint; the browser suite's own (Playwright):
+//   that suite and the web app's checks (they type its tests); any other root package: every test and the lints.
+// The rest of the change (members' manifests, the web app's among them) goes through select().
 
 const LINT_ONLY = new Set(['oxlint', 'oxlint-tsgolint']);
+const BROWSER_ONLY = new Set(['@playwright/test', '@axe-core/playwright']);
 const RENDERS = 'apps/agentctl';
 const KEYED = new Set(['versions.json', 'package.json', 'bun.lock', '.bun-version']);
 
@@ -182,8 +188,10 @@ function keyed(files: string[], read: Reader, valkey: string[]): Selection {
     if (otherThan(was, now, ['dependencies', 'devDependencies'])) return EVERYTHING;
     const versions = (m: Record<string, unknown>) => ({ ...table(m['dependencies']), ...table(m['devDependencies']) });
     const tools = moved(versions(was), versions(now));
-    if (tools.length) add({ lint: 'all' });
-    if (tools.some((t) => !LINT_ONLY.has(t))) add({ tests: 'all' });
+    if (tools.some((t) => BROWSER_ONLY.has(t))) add({ web: true, e2e: true });
+    const rest = tools.filter((t) => !BROWSER_ONLY.has(t));
+    if (rest.length) add({ lint: 'all', web: true });
+    if (rest.some((t) => !LINT_ONLY.has(t))) add({ tests: 'all' });
   }
   // a lock that moved with no manifest moving is none of the upgrade's: everything
   if (changed('bun.lock') && !files.some((f) => f.endsWith('package.json') && changed(f))) return EVERYTHING;
