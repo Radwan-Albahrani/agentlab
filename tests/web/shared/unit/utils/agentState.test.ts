@@ -6,8 +6,8 @@ import {
   chatTitle,
   pageOf,
   stateLink,
-} from '../../../../../apps/web/src/lib/agentState';
-import { timeOfDay } from '../../../../../apps/web/src/lib/format';
+} from '../../../../../apps/web/src/shared/utils/agentState';
+import { timeOfDay } from '../../../../../apps/web/src/shared/utils/format';
 
 const idle: NowAgent = {
   name: 'demo',

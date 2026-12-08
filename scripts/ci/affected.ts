@@ -5,7 +5,8 @@
 // means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
 //   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
 //   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
-//   web     the web app's checks (apps/web and its tests, tests/web and tests/ui; it reads @agentlab/core)
+//   web     the web app's checks (apps/web, its design system packages/ui, their tests in tests/web and tests/ui, and
+//           .oxlintrc.web.json; it reads @agentlab/core)
 //   e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
@@ -23,6 +24,7 @@ export type { Member };
 const ROOT = join(import.meta.dir, '..', '..');
 const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion', 'apps/channels'] as const;
 const WEB = 'apps/web';
+const UI = 'packages/ui';
 
 const members = (root = ROOT): Member[] => workspaceMembers(root);
 
@@ -67,16 +69,17 @@ export function select(files: string[], all: Member[]): Selection {
   const dirs = new Set(all.map((m) => m.dir));
   // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
   const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
-  // the web app is a member whose checks are the web output's (Vitest, its own lint), never the workspace's bun test
-  const webApp = (f: string) => f.startsWith(`${WEB}/`);
-  const webTests = (f: string) => /^tests\/(web|ui)\//.test(f);
+  // the web app and its design system are members whose checks are the web output's (Vitest, their own lint), never
+  // the workspace's bun test
+  const webApp = (f: string) => f.startsWith(`${WEB}/`) || f.startsWith(`${UI}/`);
+  const webTests = (f: string) => /^tests\/(web|ui)\//.test(f) || f === '.oxlintrc.web.json';
   const browser = (f: string) => /^tests\/web\/([^/]+\/e2e|support)\/|^tests\/web\/playwright\.config\.ts$/.test(f);
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
   const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webTests(f));
   const inMembers = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
-  if (files.some(webApp)) inMembers.add('apps/hub');
+  if (files.some((f) => f.startsWith(`${WEB}/`))) inMembers.add('apps/hub');
   const hit = reached(all, inMembers);
-  const workspace = (dirs: Iterable<string>) => [...dirs].filter((d) => d !== WEB);
+  const workspace = (dirs: Iterable<string>) => [...dirs].filter((d) => d !== WEB && d !== UI);
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
   const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : workspace(hit).sort().join(' ');
   // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any

@@ -1,4 +1,4 @@
-import { backLabel, backStep, stepsIn } from '../../../../../apps/web/src/lib/back';
+import { backLabel, backStep, stepsIn } from '../../../../../apps/web/src/shared/utils/back';
 
 // React Router's history state: `idx` counts the hub's own entries, 0 for the page the hub was opened on
 const at = (idx: number) => ({ usr: null, key: `k${idx}`, idx });

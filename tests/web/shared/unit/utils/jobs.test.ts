@@ -11,7 +11,7 @@ import {
   stateLabel,
   stateWords,
   timeline,
-} from '../../../../../apps/web/src/lib/jobs';
+} from '../../../../../apps/web/src/shared/utils/jobs';
 
 const NOW = 1_800_000_000_000;
 

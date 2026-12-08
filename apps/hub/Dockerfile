@@ -13,8 +13,10 @@ WORKDIR /repo
 COPY package.json bun.lock bunfig.toml ./
 COPY --from=manifests /app/ ./
 RUN bun install --frozen-lockfile --silent --filter @agentlab/web
-# the rules the web app shares with the backends (@agentlab/core's *-rules and chat-apps, no other imports)
+# the rules the web app shares with the backends (@agentlab/core's *-rules and chat-apps, no other imports), and its
+# design system
 COPY packages/core/ packages/core/
+COPY packages/ui/ packages/ui/
 COPY apps/web/ apps/web/
 WORKDIR /repo/apps/web
 # only the bundle: types, lint, format and tests already passed in the checks

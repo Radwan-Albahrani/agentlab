@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { ApiProvider } from '../../../../apps/web/src/api/provider';
-import type { Decisions } from '../../../../apps/web/src/api/actions';
+import { ApiProvider } from '../../../../apps/web/src/shared/api/provider';
+import type { Decisions } from '../../../../apps/web/src/shared/api/actions';
 import type { NeedItem, NeedPost } from '@agentlab/core/inbox';
 import type { Overview } from '@agentlab/core/hub';
-import { AskProvider } from '../../../../apps/web/src/ds/index';
-import { ShellContext } from '../../../../apps/web/src/shell/context';
-import NeedsYou from '../../../../apps/web/src/screens/NeedsYou';
+import { AskProvider } from '@agentlab/ui';
+import { ShellContext } from '../../../../apps/web/src/shared/hooks/shell';
+import NeedsYou from '../../../../apps/web/src/features/inbox/screens/NeedsYou';
 
 const need = (over: Partial<NeedItem>): NeedItem => ({
   key: over.title ?? '',

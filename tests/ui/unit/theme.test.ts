@@ -1,6 +1,6 @@
 const theme =
   Object.values(
-    import.meta.glob<string>('../../../apps/web/src/ds/theme.ts', { query: '?raw', import: 'default', eager: true }),
+    import.meta.glob<string>('../../../packages/ui/src/theme.ts', { query: '?raw', import: 'default', eager: true }),
   )[0] ?? '';
 
 // Every text colour reads at WCAG AA (4.5:1) on the surfaces it sits on, in light, dark and Increase Contrast.

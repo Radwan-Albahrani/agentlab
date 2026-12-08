@@ -1,6 +1,6 @@
 import type { SettingField } from '@agentlab/core/hub-companions';
-import { guessSlack, summaryOf } from '../../../../apps/web/src/lib/settings';
-import { whoByChannel } from '../../../../apps/web/src/lib/who';
+import { guessSlack, summaryOf } from '../../../../apps/web/src/features/companions/utils/settings';
+import { whoByChannel } from '../../../../apps/web/src/features/companions/utils/who';
 
 const people = [
   { value: 'U1', label: 'Mona Haddad' },

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { ScreenBoundary } from '../../../apps/web/src/ds/ScreenBoundary';
+import { ScreenBoundary } from '@agentlab/ui';
 
 function Bomb(): never {
   throw new Error('Cannot read properties of undefined');

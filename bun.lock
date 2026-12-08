@@ -162,6 +162,7 @@
       "name": "@agentlab/web",
       "dependencies": {
         "@agentlab/core": "workspace:*",
+        "@agentlab/ui": "workspace:*",
         "@stylexjs/stylex": "0.19.2",
         "@tanstack/react-query": "5.108.4",
         "@tanstack/react-virtual": "3.14.26",
@@ -262,6 +263,18 @@
         "zod": "4.6.7",
       },
     },
+    "packages/ui": {
+      "name": "@agentlab/ui",
+      "peerDependencies": {
+        "@stylexjs/stylex": "*",
+        "@tanstack/react-virtual": "*",
+        "liquid-glass-ui-sdk": "*",
+        "qrcode": "*",
+        "react": "*",
+        "react-dom": "*",
+        "react-router": "*",
+      },
+    },
   },
   "packages": {
     "@agentlab/accounts": ["@agentlab/accounts@workspace:apps/accounts"],
@@ -295,6 +308,8 @@
     "@agentlab/review": ["@agentlab/review@workspace:packages/review"],
 
     "@agentlab/t3": ["@agentlab/t3@workspace:packages/t3"],
+
+    "@agentlab/ui": ["@agentlab/ui@workspace:packages/ui"],
 
     "@agentlab/web": ["@agentlab/web@workspace:apps/web"],
 

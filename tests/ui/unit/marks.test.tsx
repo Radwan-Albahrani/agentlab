@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react';
-import { AgentMark } from '../../../apps/web/src/ds/marks';
+import { AgentMark } from '@agentlab/ui';
 
 describe('AgentMark', () => {
   it('draws a person’s agent as its initial in a hue', () => {

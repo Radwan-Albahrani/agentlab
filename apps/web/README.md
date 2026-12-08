@@ -28,7 +28,7 @@ The browser suite runs every `tests/web/*/e2e/*.spec.ts`, `docket.spec.ts` again
 the admin's, and a context with `X-Agentlab-User: sara@example.com` is sara's.
 
 The web app's tooling is the workspace's: `bun check` type-checks (TypeScript 7 semantics, every core), `oxlint
---type-aware` lints (`.oxlintrc.json` here: the typescript-eslint strict and stylistic type-checked rules, React and the
+--type-aware` lints (the root's `.oxlintrc.web.json`, which also lints `packages/ui`: the typescript-eslint strict and stylistic type-checked rules, React and the
 React Compiler rules, jsx-a11y, StyleX through its plugin; type information from TypeScript 7 via `oxlint-tsgolint`),
 and `bun fmt` formats (the root `bunfig.toml`). At the root, `bun run typecheck:web` and `bun run lint:web` run the
 first two. The npm scripts avoid the names `check` and `fmt`: a script named like a Bun command would shadow Bun's own.

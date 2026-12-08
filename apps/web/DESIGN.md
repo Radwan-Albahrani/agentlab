@@ -1,22 +1,24 @@
 # The hub's design system
 
-The hub is built only from this system. Read this before you touch `src/`. The living gallery is `/design` (source:
-`src/screens/Design.tsx`); the kit's own rules are `DESIGN.md` in liquid-glass-ui
+The hub is built only from this system. Read this before you touch `src/` or `packages/ui`. The living gallery is
+`/design` (source: `src/features/design/screens/Design.tsx`); the kit's own rules are `DESIGN.md` in liquid-glass-ui
 (`node_modules/liquid-glass-ui-sdk/DESIGN.md`).
 
 ## Where each piece lives
 
-| Layer              | Where                             | What                                                                                                                                                                                                                                            |
-| ------------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Foundations        | kit `src/tokens/tokens.stylex.ts` | colour roles, glass, space, radius, type, motion, layers, media, sizes                                                                                                                                                                          |
-| Hub palette        | `src/ds/theme.ts`                 | the kit's colour roles filled with the hub's values (light, dark, Increase Contrast); agent hues, chat app colours                                                                                                                              |
-| Generic components | kit `src/components/`             | Group, GroupHeader, Footnote, Row, SwitchRow, SwipeRow, Tile, Avatar, Status, Count, ChipGroup, SegmentedControl, Button, Sheet, Toaster, EmptyState, Skeleton, CommandPalette, TabBar, TopBar, KeyboardToolbar, SplitView, Menu, ConfirmDialog |
-| Hub patterns       | `src/ds/`                         | Screen and chrome (bars, tabs, sidebar), DecisionCard, LiveCard, QuickActions, ChipMenu, FormSheet, fields, marks (agent, person, app), layout (Stack, Inline, Text, Mono, Kbd), feedback (`say`), targets (`page`, `link`, `press`)            |
-| Screens            | `src/screens/`, `src/shell/`      | compose `../ds` only: no StyleX, no kit imports, no React Query                                                                                                                                                                                 |
+| Layer              | Where                                                  | What                                                                                                                                                                                                                                                                                               |
+| ------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foundations        | kit `src/tokens/tokens.stylex.ts`                      | colour roles, glass, space, radius, type, motion, layers, media, sizes                                                                                                                                                                                                                             |
+| Hub palette        | `packages/ui/src/theme.ts`                             | the kit's colour roles filled with the hub's values (light, dark, Increase Contrast); agent hues, chat app colours                                                                                                                                                                                 |
+| Generic components | kit `src/components/`                                  | Group, GroupHeader, Footnote, Row, SwitchRow, SwipeRow, Tile, Avatar, Status, Count, ChipGroup, SegmentedControl, Button, Sheet, Toaster, EmptyState, Skeleton, CommandPalette, TabBar, TopBar, KeyboardToolbar, SplitView, Menu, ConfirmDialog                                                    |
+| Hub patterns       | `packages/ui/src/` (`@agentlab/ui`)                    | Screen and chrome (bars, tabs, sidebar), LiveCard, QuickActions, ChipMenu, FormSheet, fields, marks (agent, person, chat app), layout (Stack, Inline, Text, Mono, Kbd), feedback (`say`), targets (`page`, `link`, `press`), the hooks every screen shares (useMedia, useNow, useEvent, useFolded) |
+| Feature parts      | `src/features/*/components/`, `src/shared/components/` | parts that know one feature's data (the issue board and cards, the editor, the inbox row) or the app's (DecisionCard, Markdown, AppTile): styled like the design system, composed of it                                                                                                            |
+| Screens            | `src/features/*/screens/`, `src/app/shell/`            | compose `@agentlab/ui` only: no StyleX, no kit imports, no React Query                                                                                                                                                                                                                             |
 
 **Kit or hub?** A part goes in the kit when any app could use it unchanged and it names nothing of the hub (a row, a
-sheet, a palette, a swipe). It stays in `src/ds` when it knows hub words or data: decisions, runs, agents,
-companions, chat apps. `ds/index.ts` is the one door: screens import from `../ds`, nothing else.
+sheet, a palette, a swipe). It stays in `packages/ui` when it knows hub words but no feature's data: agents, people,
+chat apps as marks. A part that reads one feature's data lives in that feature's `components/`. `packages/ui`'s
+`index.ts` is the one door: screens import from `@agentlab/ui`, nothing else.
 
 ## Foundations
 
@@ -70,11 +72,14 @@ variant`. Phone sizes are iOS's; desktop is denser. Mono (`<Mono>`) is for ident
 
 ## What enforces it
 
-- `bun run lint` (`.oxlintrc.json` overrides): screens and the shell import neither the kit, `@ui-sdk/*`, StyleX nor
-  React Query; `ds/` imports no screens, no shell and no API hooks; `lib/` and `api/` import no UI.
+- `bun run lint:web` (`.oxlintrc.web.json` overrides): screens and the shell import neither the kit, `@ui-sdk/*`,
+  StyleX nor React Query; `packages/ui` and the `components/` folders import no screens, no app and no API hooks;
+  `utils/` and `api/` import no UI. `scripts/boundaries.ts`: the web app imports only `@agentlab/ui` and
+  `@agentlab/core`, a feature reaches another only through its `index.ts`, and `shared/` imports no feature.
 - `tests/web/app/unit/architecture.test.ts` ("the design system"): no inline styles, class names, px, font sizes or families in
   screens; no raw colour outside `theme.ts`; no `<label>` or bare `<Switch>` and no control right after a label; at
-  most one filled button per screen; `<Mono>` only around identifiers; motion only in `ds/`; every `ds/` export used.
+  most one filled button per screen; `<Mono>` only around identifiers; motion only in the design system and the
+  `components/` folders; every `@agentlab/ui` export used.
 - `tests/ui/unit/theme.test.ts`: every text role reaches 4.5:1 on every surface in light, dark and Increase Contrast;
   Increase Contrast is always stronger.
 - `tests/web/design/e2e/design.spec.ts`: screenshots of `/design` at 390 and 1440, light and dark, compared on every

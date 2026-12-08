@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { overlaps, without } from '../../../../apps/web/src/lib/instructions';
+import { overlaps, without } from '../../../../apps/web/src/features/companions/utils/instructions';
 
 describe('overlaps', () => {
   it('finds a line both boxes say, whatever its case and spacing', () => {

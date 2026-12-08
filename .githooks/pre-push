@@ -11,7 +11,7 @@ mapfile -t files < <(git diff --name-only --diff-filter=d "$base" -- '*.ts' '*.t
 ws=() web=()
 for f in "${files[@]}"; do
   case "$f" in
-    apps/web/* | tests/web/* | tests/ui/*) web+=("$f") ;;
+    apps/web/* | packages/ui/* | tests/web/* | tests/ui/*) web+=("$f") ;;
     apps/* | packages/* | scripts/*) ws+=("$f") ;;
   esac
 done
@@ -26,12 +26,12 @@ if [ ${#ws[@]} -gt 0 ]; then
     check ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings --quiet "${lint[@]}"
   check bun check --no-script
 fi
-# the web app and its tests: their own lint config, and a type check per tsconfig (the app, its tests, the ui tests)
+# the web app, its design system and their tests: their own lint config, and a type check per tsconfig
 if [ ${#web[@]} -gt 0 ]; then
   check bun fmt --no-script --check "${web[@]}"
   mapfile -t lint < <(lintable "${web[@]}")
   [ ${#lint[@]} -eq 0 ] ||
-    check ./node_modules/.bin/oxlint -c apps/web/.oxlintrc.json --type-aware --deny-warnings --quiet "${lint[@]}"
+    check ./node_modules/.bin/oxlint -c .oxlintrc.web.json --type-aware --deny-warnings --quiet "${lint[@]}"
   check bun run typecheck:web
 fi
 echo "pre-push: format, lint and types in $((($(date +%s%N) - start) / 1000000)) ms"

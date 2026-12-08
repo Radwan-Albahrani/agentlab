@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { IllegalStateError, Machine } from '../../../../../apps/web/src/lib/machine';
+import { IllegalStateError, Machine } from '../../../../../apps/web/src/shared/utils/machine';
 
 type Job = 'idle' | 'running' | 'done';
 

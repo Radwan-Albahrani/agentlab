@@ -60,10 +60,13 @@ cmd_check() {
     -v agentlab-web-check-modules:/repo/node_modules -w /repo "${BUN}" sh -c '
     set -eo pipefail
     bun install --frozen-lockfile --silent --filter agentlab --filter @agentlab/web
-    if [ -n "$FIX" ]; then bun run lint:web --fix >/dev/null || true; bun fmt --no-script apps/web tests >/dev/null; fi
+    if [ -n "$FIX" ]; then
+      bun run lint:web --fix >/dev/null || true
+      bun fmt --no-script apps/web packages/ui tests >/dev/null
+    fi
     bun run typecheck:web
     bun run lint:web
-    bun fmt --no-script --check apps/web tests
+    bun fmt --no-script --check apps/web packages/ui tests
     cd apps/web
     bun --bun vitest run --reporter=dot
     bun --bun vite build --logLevel warn

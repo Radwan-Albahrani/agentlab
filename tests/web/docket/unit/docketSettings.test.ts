@@ -16,7 +16,7 @@ import {
   statusProblem,
   toolCatalogue,
   toolSummary,
-} from '../../../../apps/web/src/lib/docketSettings';
+} from '../../../../apps/web/src/features/docket/utils/docketSettings';
 
 const status = (
   id: string,

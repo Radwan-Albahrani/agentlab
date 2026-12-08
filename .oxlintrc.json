@@ -19,6 +19,7 @@
     "node_modules",
     "dist",
     "apps/web",
+    "packages/ui",
     "tests/web",
     "tests/ui",
     "**/drizzle/meta"

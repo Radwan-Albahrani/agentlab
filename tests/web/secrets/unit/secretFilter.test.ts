@@ -1,5 +1,10 @@
 import type { Secret } from '@agentlab/core/hub-system';
-import { filterSecrets, kindCounts, users, type SecretFilter } from '../../../../apps/web/src/lib/secretFilter';
+import {
+  filterSecrets,
+  kindCounts,
+  users,
+  type SecretFilter,
+} from '../../../../apps/web/src/features/secrets/utils/secretFilter';
 
 const secret = (over: Partial<Secret>): Secret => ({
   name: 'x.txt',

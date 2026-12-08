@@ -61,7 +61,7 @@ check with `apps/web/test.sh all`; or wait for the weekly bun update.
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,
   `scripts/boundaries.ts` for who may import whom) must pass; tests are `bun test`.
 - Shell: `set -eu`, passes `shellcheck`.
-- Web app (`apps/web`, its tests in `tests/web` and `tests/ui`): TypeScript, React, StyleX, Base UI; `bun`.
+- Web app (`apps/web` and its design system `packages/ui`, their tests in `tests/web` and `tests/ui`): TypeScript, React, StyleX, Base UI; `bun`.
   `apps/web/test.sh check` must pass (types, lint, format, vitest and the production build).
 - LF line endings everywhere (`.gitattributes` enforces it).
 - Nothing personal in the repo: no real names, emails, domains, IPs, tokens or company details. Tests and examples use

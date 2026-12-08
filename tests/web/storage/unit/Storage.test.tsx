@@ -1,11 +1,11 @@
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { ApiProvider } from '../../../../apps/web/src/api/provider';
-import type { Decisions } from '../../../../apps/web/src/api/actions';
+import { ApiProvider } from '../../../../apps/web/src/shared/api/provider';
+import type { Decisions } from '../../../../apps/web/src/shared/api/actions';
 import type { Storage as Data } from '@agentlab/core/hub-system';
-import { AskProvider } from '../../../../apps/web/src/ds/index';
-import { ShellContext } from '../../../../apps/web/src/shell/context';
-import Storage from '../../../../apps/web/src/screens/Storage';
+import { AskProvider } from '@agentlab/ui';
+import { ShellContext } from '../../../../apps/web/src/shared/hooks/shell';
+import Storage from '../../../../apps/web/src/features/storage/screens/Storage';
 
 const GB = 2 ** 30;
 type Budget = NonNullable<Data['budget']>;
