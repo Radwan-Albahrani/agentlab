@@ -3,8 +3,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Container, Containers } from '@agentlab/core/host';
-import type { Host, NetworkFixData } from '../../../host/utils/context.ts';
-import { now } from '../../../host/utils/watch-folder.ts';
+import type { Host, NetworkFixData } from '../../../entry/host/context.ts';
+import { now } from '../../../utils/watch-folder.ts';
 import { saveContainers } from './containers.ts';
 
 const PROJECT = 'com.docker.compose.project';

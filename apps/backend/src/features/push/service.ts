@@ -2,7 +2,7 @@
 // went to it. Times that reach the page are seconds, as the page counts them; hub.db keeps ms.
 import { ALERT_KINDS } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '../../hub/utils/base.ts';
+import { HubBase } from '../../utils/base.ts';
 import type { Ping, Sent } from './bark.client.ts';
 import { tokenless, type Result } from './utils/bark.ts';
 import { NotASubscription } from './errors.ts';

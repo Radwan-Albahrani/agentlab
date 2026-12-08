@@ -16,14 +16,14 @@ import type { Ctx } from './ctx.ts';
 import { notifyDocket } from '../features/inbox/index.ts';
 import { changes } from '../features/overview/index.ts';
 import { OPEN_T3, openT3, type Opened } from '../features/pairing/hub/index.ts';
-import type { Hub } from './hub.ts';
+import type { Hub } from '../entry/hub/hub.ts';
 import { relayRoutes } from './relay.ts';
 import { Forbidden, NotFound, resolve, type Json } from './routes.ts';
 import type { View } from './screens/common.ts';
-import { Refusal } from './store/files.ts';
+import { Refusal } from '../utils/answer.ts';
 import { screensOf, type Told } from './upstream/changes.ts';
 import { identityOf } from './upstream/docket.ts';
-import { isRefused, json, sameOrigin, send, staticFile } from './utils/http.ts';
+import { isRefused, json, sameOrigin, send, staticFile } from '../utils/http.ts';
 
 export const EVENTS_EVERY = 2500; // ms between looks for changes on /api/events (screens no changes feed tells)
 const EVENTS_GATHER_MS = 50; // the changes a feed tells within this go to a tab as one notice

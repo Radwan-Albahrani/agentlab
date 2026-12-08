@@ -3,7 +3,7 @@
 import { namesBoard } from '@agentlab/core/docket-rules';
 import { eq, inArray, or } from 'drizzle-orm';
 import { ownedBoard, type BoardRow, type PersonWho } from './access.ts';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx } from '../entry/docket/ctx.ts';
 import { boards, issues, mentionRuns, relations } from './db/schema.ts';
 import type { FileStore } from './files.ts';
 import { dropKey, type LinearDeps } from '../features/linear-sync/index.ts';

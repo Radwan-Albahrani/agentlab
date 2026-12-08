@@ -6,13 +6,14 @@ import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
 import * as companions from '#backend/src/accounts/companions.ts';
 import { owns } from '#backend/src/accounts/bridge.ts';
-import { chats, openRuns, waits, type RunsDb } from '#backend/src/accounts/db/index.ts';
-import { pythonDocketDb } from '#backend/src/accounts/db/python-fixtures.ts';
+import { chats, waits } from '#backend/src/accounts/db/index.ts';
 import { featuresOf } from '#backend/src/accounts/layers.ts';
 import * as migrate from '#backend/src/accounts/migrate.ts';
-import { AGENT } from '#backend/src/accounts/queue.ts';
 import { t3Of } from '#backend/src/accounts/t3.ts';
-import { dig, testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
+import { AGENT } from '#backend/src/utils/queue.ts';
+import { dig, testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
+import { pythonDocketDb } from '../../../../support/accounts/python-fixtures.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;
@@ -54,13 +55,13 @@ function pythonNudges(ctx: TestCtx): void {
   put(ctx.paths.oldNudges, JSON.stringify(record, null, 1));
 }
 
-function runsDb(ctx: TestCtx): RunsDb {
-  const { db, close } = openRuns(ctx.paths.runsDb);
+function runsDb(ctx: TestCtx): Db {
+  const { db, close } = openDatabase(ctx.paths.runsDb, MIGRATIONS.accounts);
   closers.push(close);
   return db;
 }
 
-const waitsOf = (ctx: TestCtx, db: RunsDb, queue: Queue) => featuresOf(db, queue, t3Of(ctx)).waits;
+const waitsOf = (ctx: TestCtx, db: Db, queue: Queue) => featuresOf(db, queue, t3Of(ctx)).waits;
 
 describe('the resumer', () => {
   let queue: Queue;
@@ -210,7 +211,7 @@ describe("the Python Docket's companion parts", () => {
   test('a docket.db without a grants table carries nothing', () => {
     const ctx = testCtx();
     pythonDocketDb(ctx.paths.oldDocketDb, false);
-    const { db, close } = openRuns(ctx.paths.runsDb);
+    const { db, close } = openDatabase(ctx.paths.runsDb, MIGRATIONS.accounts);
     closers.push(close);
     expect(migrate.grantsFromDocket(ctx, db)).toBe(0);
   });

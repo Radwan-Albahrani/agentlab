@@ -2,7 +2,7 @@
 import { actorKey } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import type { BoardRow, IssueRow } from '../../../../docket/access.ts';
-import type { Ctx } from '../../../../docket/ctx.ts';
+import type { Ctx } from '../../../../entry/docket/ctx.ts';
 import { issues, type PendingStart } from '../../../../docket/db/schema.ts';
 import { log, nameOf } from '../../../../docket/history.ts';
 import { addNotice } from '../../../../docket/inbox.ts';

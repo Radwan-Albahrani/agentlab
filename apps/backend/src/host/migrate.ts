@@ -15,7 +15,7 @@ import { OLD_REQUEST, takeOld } from '../features/companions/host/index.ts';
 import { logPath, manageJob, type UnitRun } from '../features/jobs/host/index.ts';
 import { knownContainer } from '../features/stacks/index.ts';
 import { startScan } from '../features/storage/index.ts';
-import type { Host, JobRef } from './utils/context.ts';
+import type { Host, JobRef } from '../entry/host/context.ts';
 
 const OLD_JOB = /^\d{10}-[0-9a-f]{8}$/;
 

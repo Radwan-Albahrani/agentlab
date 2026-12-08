@@ -20,7 +20,7 @@ import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
 import { connectors } from '../../../connectors/index.ts';
-import type { Ctx } from '../../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../../../../accounts/db/index.ts';
 import type { Chats } from '../../../../accounts/utils/chats.ts';
 import { pulls, records, viewed } from '../../../../accounts/utils/github.ts';

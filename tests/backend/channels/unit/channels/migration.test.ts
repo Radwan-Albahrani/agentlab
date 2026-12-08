@@ -6,7 +6,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 
 import { tmpdir } from 'node:os';
 import { sql } from 'drizzle-orm';
 import { join } from 'node:path';
-import { MIGRATIONS, openChannels } from '#backend/src/channels/utils/db.ts';
+import { openChannels } from '#backend/src/entry/channels/db.ts';
+import { MIGRATIONS } from '#backend/src/utils/database.ts';
 
 let dir = '';
 beforeAll(() => {
@@ -31,7 +32,7 @@ function olderDb(path: string): void {
   const old = join(dir, 'older-migrations');
   mkdirSync(old);
   for (const folder of ['20261205000000_baseline', '20261207000000_buttons']) {
-    cpSync(join(MIGRATIONS, folder), join(old, folder), { recursive: true });
+    cpSync(join(MIGRATIONS.channels, folder), join(old, folder), { recursive: true });
   }
   openChannels(path, old).close();
   const db = new Database(path);

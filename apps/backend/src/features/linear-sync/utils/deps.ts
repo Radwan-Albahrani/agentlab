@@ -2,7 +2,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BoardRow } from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
 import { boardById } from '../../../docket/db/rows.ts';
 import type { LinearApi } from '../linear.client.ts';
 

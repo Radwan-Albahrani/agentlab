@@ -7,8 +7,8 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { z } from 'zod';
-import type { Host } from '../../../../host/utils/context.ts';
-import { AGENT_UID } from '../../../../host/utils/settings.ts';
+import type { Host } from '../../../../entry/host/context.ts';
+import { AGENT_UID } from '../../../../entry/host/settings.ts';
 import { containersOf } from '../../../stacks/index.ts';
 
 export type Change = 'added' | 'changed';

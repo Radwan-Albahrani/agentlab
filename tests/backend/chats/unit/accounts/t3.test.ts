@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { runtime, type WatchAsk } from '@agentlab/core/runtime';
 import type { Tree } from '@agentlab/t3';
 import { Effect } from 'effect';
+import { t3, t3Of } from '#backend/src/accounts/t3.ts';
+import { fakeT3Mcp, t3Sessions, testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
 import {
   writeMessages,
   writeModes,
@@ -11,9 +13,7 @@ import {
   writeRuns,
   writeThreads,
   writeTurns,
-} from '#backend/src/accounts/db/t3-fixture.ts';
-import { t3, t3Of } from '#backend/src/accounts/t3.ts';
-import { fakeT3Mcp, t3Sessions, testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+} from '../../../../support/accounts/t3-fixture.ts';
 import { resetTiers } from '../../../../../packages/t3/src/tiers.ts';
 import { CLAUDE, listing, manifestFile } from '../../../../support/t3-models.ts';
 

@@ -2,7 +2,7 @@
 // not current: it was moved back to be run again.
 import { RUNNING } from '@agentlab/core/docket-model';
 import type { IssueRow } from '../../../../docket/access.ts';
-import type { Ctx } from '../../../../docket/ctx.ts';
+import type { Ctx } from '../../../../entry/docket/ctx.ts';
 import { statusById, statusLookup, type StatusOf } from '../../../boards/index.ts';
 import type { RunRow } from './rows.ts';
 

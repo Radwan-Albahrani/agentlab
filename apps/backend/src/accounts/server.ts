@@ -17,7 +17,7 @@ import * as companions from './companions.ts';
 import { keyMatches, serveLink } from './docket/link.ts';
 import { publicUrl } from '../features/agent-settings/accounts/index.ts';
 import * as page from './page.ts';
-import { DEFS } from './queue.ts';
+import { DEFS } from '../entry/accounts/queue.ts';
 import { toMs } from '@agentlab/platform/utils/time';
 import { Runtime, RuntimeController, type Run } from '../features/runtime/index.ts';
 import { WATCH_DEFS, serveWatchOwner } from '../features/watches/accounts/index.ts';

@@ -4,9 +4,9 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
-import type { Host } from '../../../../host/utils/context.ts';
-import { unitActive } from '../../../../host/utils/run.ts';
-import { MAIN } from '../../../../host/utils/settings.ts';
+import type { Host } from '../../../../entry/host/context.ts';
+import { unitActive } from '../../../../utils/run.ts';
+import { MAIN } from '../../../../entry/host/settings.ts';
 import { applyFix } from '../../../stacks/index.ts';
 import { budgetRefusal } from '../../../storage/index.ts';
 import {

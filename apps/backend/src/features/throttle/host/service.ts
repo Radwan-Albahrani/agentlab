@@ -2,8 +2,8 @@
 // live admission service, not background work. A waiting shim hears back within half a second.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../../host/utils/context.ts';
-import { failing, type CheckFailed } from '../../../host/utils/errors.ts';
+import { HostContext } from '../../../entry/host/context.ts';
+import { failing, type CheckFailed } from '../../../utils/errors.ts';
 import { Broker, liveFacts, serveBroker } from './utils/broker.ts';
 
 export class ThrottleService extends Context.Service<

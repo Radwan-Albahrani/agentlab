@@ -3,10 +3,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as codemode from '#backend/src/features/connectors/utils/codemode.ts';
-import { agentEnv } from '#backend/src/accounts/utils/env.ts';
+import { agentEnv } from '#backend/src/entry/accounts/env.ts';
 import * as page from '#backend/src/accounts/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
-import { dig, testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { dig, testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
 
 afterEach(() => {
   codeindex.forgetVersions();

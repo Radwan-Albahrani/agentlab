@@ -12,8 +12,8 @@ import { askRung } from '@agentlab/platform/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
 import { modelSettingsOf, t3Of } from './t3.ts';
 import * as companions from './companions.ts';
-import type { Ctx } from './utils/ctx.ts';
-import type { RunsDb } from './utils/db.ts';
+import type { Ctx } from '../entry/accounts/ctx.ts';
+import type { Db } from '../utils/database.ts';
 import { realChats, type Chats } from './utils/chats.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '../features/runs/accounts/index.ts';
@@ -21,8 +21,6 @@ import type { Mention, MentionDeps } from '../features/mentions/accounts/index.t
 import type { Workspace } from '../features/workspace/index.ts';
 import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from '../features/code-index/index.ts';
 import {
-  AGENT,
-  DOCKET,
   docketEffects,
   docketReport,
   docketTick,
@@ -30,7 +28,8 @@ import {
   pipelineStall,
   pipelineStep,
   release,
-} from './queue.ts';
+} from '../entry/accounts/queue.ts';
+import { AGENT, DOCKET } from '../utils/queue.ts';
 import { postpone, resume, SCAN_MS } from '../features/waits/index.ts';
 import {
   appFeaturesOf,
@@ -43,7 +42,7 @@ import {
   type MentionsShape,
   type RunsShape,
 } from './layers.ts';
-import { shQuote } from './utils/shell.ts';
+import { shQuote } from '../utils/shell.ts';
 import type { SignIns } from '../features/sign-ins/index.ts';
 import {
   realWatchChats,
@@ -58,7 +57,7 @@ import type { watchEngine } from '../features/watches/accounts/index.ts';
 
 export interface Agent {
   ctx: Ctx;
-  db: RunsDb;
+  db: Db;
   signIns: SignIns;
   features: Features; // the features shaped as Effect services (src/features)
   app: AppFeatures; // the agent's own settings, sign-ins, connectors, code index, pairing and card
@@ -89,7 +88,7 @@ export async function tellCompanions(ctx: Ctx, client: ToDocket, workspace: Work
   });
 }
 
-export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, chats: Chats = realChats(ctx)): Agent {
+export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: Chats = realChats(ctx)): Agent {
   const agentQueue = queueOf(AGENT, connection);
   const docketQueue = queueOf(DOCKET, connection);
   const indexQueue = queueOf(CODE_INDEX, connection);

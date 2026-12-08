@@ -3,6 +3,7 @@
 // down, the transports' rows; an untaken send.json; an untaken hub ask).
 import { COMPANION_DIR, fresh, storedTasks, t3Quiet } from '../../../support/companion/harness.ts';
 import { REPO } from '../../../../support/repo.ts';
+import { pythonStoreRows } from '../../../support/companion/db-fixtures.ts';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,6 @@ import { CompanionStore, tasks as tasksTable } from '@agentlab/platform/companio
 import { isNotNull } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import * as config from '#backend/src/companion/config.ts';
-import { pythonStoreRows } from '#backend/src/companion/db/fixtures.ts';
 import { COMP } from '#backend/src/companion/config.ts';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import { settled } from '#backend/src/companion/later.ts';

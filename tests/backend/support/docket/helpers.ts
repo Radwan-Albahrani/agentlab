@@ -6,10 +6,11 @@ import { logger } from '@agentlab/platform/log';
 import type { PersonWho, AgentWho } from '#backend/src/docket/access.ts';
 import { createBoard, setMember } from '#backend/src/features/boards/index.ts';
 import { LINEAR_OFF } from '#backend/src/docket/db/linear.ts';
-import type { Ctx } from '#backend/src/docket/ctx.ts';
-import { openDb, type Db } from '#backend/src/docket/db/index.ts';
 import { DEFAULT_PIPELINE } from '#backend/src/docket/db/rows.ts';
 import type { PipelineSettings } from '#backend/src/docket/db/schema.ts';
+import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
+import { openDb } from '#backend/src/entry/docket/db.ts';
+import type { Db } from '#backend/src/utils/database.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';

@@ -6,13 +6,13 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { z } from 'zod';
 import type { Flow, Pool, PoolAccount } from '@agentlab/core/accounts';
-import type { Ctx } from '../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '../../../accounts/utils/files.ts';
+import { writeText } from '../../../utils/files.ts';
 import { sessionName } from '../../../accounts/utils/logins.ts';
-import { shQuote } from '../../../accounts/utils/shell.ts';
-import { supervise } from '../../../accounts/utils/supervisor.ts';
+import { shQuote } from '../../../utils/shell.ts';
+import { supervise } from '../../../utils/supervisor.ts';
 
 export const PORT = 3456;
 export const URL = `http://127.0.0.1:${PORT}`;

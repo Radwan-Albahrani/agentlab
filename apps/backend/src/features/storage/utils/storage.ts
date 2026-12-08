@@ -6,8 +6,8 @@ import { gigabytes } from '@agentlab/core/size-rules';
 import type { Usage, Use } from '@agentlab/core/host';
 import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_S, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
-import { agentsOf, type Host } from '../../../host/utils/context.ts';
-import { unitActive } from '../../../host/utils/run.ts';
+import { agentsOf, type Host } from '../../../entry/host/context.ts';
+import { unitActive } from '../../../utils/run.ts';
 import {
   ALERT_LEVELS,
   BUDGET_EVERY_S,
@@ -18,8 +18,8 @@ import {
   SCAN_DEPTH,
   SCAN_EVERY_S,
   SCAN_MIN_BYTES,
-} from '../../../host/utils/settings.ts';
-import { now, type WatchFolder } from '../../../host/utils/watch-folder.ts';
+} from '../../../entry/host/settings.ts';
+import { now, type WatchFolder } from '../../../utils/watch-folder.ts';
 import { isBtrfs, walk } from './stored.ts';
 
 export const SCAN_UNIT = 'agentlab-watch-scan';

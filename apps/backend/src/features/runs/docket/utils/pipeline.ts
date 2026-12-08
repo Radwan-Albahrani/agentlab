@@ -5,7 +5,7 @@ import { canMove, RUNNING, type MoveCause } from '@agentlab/core/docket-model';
 import { priorityRank } from '@agentlab/core/docket-rules';
 import { and, desc, eq, gte } from 'drizzle-orm';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type Who } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
 import { issueById, issuesWhere, newId, saveIssue } from '../../../../docket/db/rows.ts';
 import { comments, history, issues, links, relations, type RequestPayload } from '../../../../docket/db/schema.ts';
 import { log } from '../../../../docket/history.ts';

@@ -4,7 +4,7 @@ import { serve } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import { useLogger } from 'evlog/effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answered } from '../../docket/utils/answer.ts';
+import { answeredWith } from '../../utils/answer.ts';
 import type { PeopleApi } from './service.ts';
 
 const REFUSED = { NotInCluster: 403, BadHandle: 400, HandleTaken: 400 } as const;
@@ -28,7 +28,7 @@ export class PeopleController {
         const me = yield* people.setHandle(who.email, i.handle, i.name);
         return { message: `You are @${me.handle}.`, issue: null };
       });
-      return answered('docket.people.set-handle', work, REFUSED);
+      return answeredWith('docket.people.set-handle', work, REFUSED);
     });
   }
 }

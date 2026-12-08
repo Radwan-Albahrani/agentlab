@@ -21,6 +21,7 @@ import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '../../../../hub/upstream/asks.ts';
+import { ASKS } from '../../../../utils/queue.ts';
 import {
   barkJob,
   PUSH,
@@ -33,7 +34,6 @@ import {
   type WebPushData,
 } from '../../../push/index.ts';
 
-export const ASKS = 'asks';
 // a stop that waits an hour is no stop: a companion restarts in a minute or two, so it is tried every 5 s for 4 min
 const STOP_TRIES = { attempts: 48, backoff: { type: 'fixed', delay: 5000 } };
 const STOP_WAIT_MS = 4000; // how long the owner's tap waits to hear the companion took the stop

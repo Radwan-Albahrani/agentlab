@@ -1,7 +1,7 @@
 // runs.db's runs and effects rows: reads and writes only.
 import { and, asc, desc, eq, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { RunsDatabase } from '../../../accounts/utils/db.ts';
+import { Database } from '../../../utils/database.ts';
 import type { Lane } from './utils/owed.ts';
 import { effects, runs } from './schema.ts';
 
@@ -50,7 +50,7 @@ export class RunsRepository extends Context.Service<
   }
 >()('agentlab/runs/RunsRepository', {
   make: Effect.gen(function* make() {
-    const db = yield* RunsDatabase;
+    const db = yield* Database;
     const summary = { runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts, stage: runs.stage };
     const dropOwed = (tx: Pick<typeof db, 'update'>, runId: string) =>
       tx

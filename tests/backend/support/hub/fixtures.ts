@@ -19,7 +19,7 @@ import {
 } from '@agentlab/platform/companion';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { emptyCompanionDb } from '#backend/src/hub/db/testing.ts';
+import { emptyCompanionDb } from './companion-db.ts';
 import { writeChats, type Chat as T3Chat } from './t3db.ts';
 
 export const PYTHON = join(import.meta.dir, 'fixtures', 'python');

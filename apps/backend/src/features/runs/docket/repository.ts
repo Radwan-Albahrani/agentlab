@@ -1,7 +1,7 @@
 // run_view and run_requests: reads and writes only, runs as stored (the agent's last report, no request shown over it).
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../../docket/docket.ts';
+import { Docket } from '../../../entry/docket/base.ts';
 import { runRequests, runView } from '../../../docket/db/schema.ts';
 import { toColumns, toRun, type RunRow } from './utils/rows.ts';
 

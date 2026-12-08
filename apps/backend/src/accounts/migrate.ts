@@ -16,13 +16,14 @@ import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
 import { settings } from '../features/connectors/index.ts';
 import * as companions from './companions.ts';
-import type { Ctx } from './utils/ctx.ts';
-import { chats, type RunsDb } from './db/index.ts';
+import type { Ctx } from '../entry/accounts/ctx.ts';
+import { chats } from './db/index.ts';
+import type { Db } from '../utils/database.ts';
 import { oldGrants } from './db/old-docket.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import { writeText } from './utils/files.ts';
+import { writeText } from '../utils/files.ts';
 import { jobId, MAX_TRIES } from '../features/waits/index.ts';
 import type { WaitsShape } from './layers.ts';
 
@@ -126,7 +127,7 @@ export function ownTools(ctx: Ctx): boolean {
 
 // Which companion each T3 chat speaks for, from the Python docket.db into runs.db, so a companion's chats keep its
 // tools and role; number of chats.
-export function grantsFromDocket(ctx: Ctx, db: RunsDb): number {
+export function grantsFromDocket(ctx: Ctx, db: Db): number {
   const rows = oldGrants(ctx.paths.oldDocketDb);
   for (const g of rows) {
     const chat = { threadId: g.thread, purpose: 'bridge' as const, personaId: g.companion, createdMs: toMs(g.at) };
@@ -135,7 +136,7 @@ export function grantsFromDocket(ctx: Ctx, db: RunsDb): number {
   return rows.length;
 }
 
-export async function migrate(ctx: Ctx, agentQueue: Queue, waits: WaitsShape, db: RunsDb): Promise<void> {
+export async function migrate(ctx: Ctx, agentQueue: Queue, waits: WaitsShape, db: Db): Promise<void> {
   const did = record(ctx);
   if (!did['nudges-to-jobs']) {
     const carried = await nudgesToJobs(ctx, agentQueue, waits);
@@ -171,7 +172,7 @@ const BridgedSeed = z.record(z.string(), z.array(z.string().min(1).max(200)));
 
 // The chats each companion bot started through the bridge before runs.db kept them, so the bot goes on sending to
 // them; one Docket granted to another companion's record stays out. Number of chats.
-export function bridgedFromHost(ctx: Ctx, db: RunsDb): number {
+export function bridgedFromHost(ctx: Ctx, db: Db): number {
   const seed = BridgedSeed.safeParse(readJsonLoose(ctx.paths.bridgedSeed));
   if (!seed.success) return 0;
   let carried = 0;

@@ -7,7 +7,7 @@ import { ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { RuntimeController, type Run } from '#backend/src/features/runtime/controller.ts';
 import { Runtime } from '#backend/src/features/runtime/service.ts';
-import { testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
 
 const stops: (() => unknown)[] = [];
 afterEach(async () => {

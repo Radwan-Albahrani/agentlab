@@ -9,7 +9,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { boardFor, boardsOf, issueLevel, type PersonWho } from './access.ts';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx } from '../entry/docket/ctx.ts';
 import { comments, issues, links } from './db/schema.ts';
 import { addLink, issueFor } from '../features/issues/index.ts';
 import { keyOf, type LinearDeps } from '../features/linear-sync/index.ts';

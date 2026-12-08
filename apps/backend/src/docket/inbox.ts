@@ -6,7 +6,7 @@ import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket, type Notice, type Notic
 import type { Output } from '@agentlab/core';
 import type { BoardRow, IssueRow } from './access.ts';
 import { agentsOf, canRead } from './access.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from '../entry/docket/ctx.ts';
 import { boardById, issueById } from './db/rows.ts';
 import { boards, comments, issueLinear, issues, notices, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';

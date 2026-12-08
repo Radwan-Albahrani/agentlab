@@ -6,7 +6,7 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { AgentWho } from '../access.ts';
-import { DocketError, type Ctx } from '../ctx.ts';
+import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
 import { DEFS, granted, writes } from './tools.ts';
 
 export const INSTRUCTIONS = [

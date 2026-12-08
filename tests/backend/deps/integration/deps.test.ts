@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Host } from '#backend/src/host/utils/context.ts';
+import type { Host } from '#backend/src/entry/host/context.ts';
 import {
   buildCandidate,
   bunCandidate,

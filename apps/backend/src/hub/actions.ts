@@ -5,12 +5,12 @@ import { agents, APPS, apps, companions, displayName, fixedOwner } from './clust
 import { mineCompanion, type Ctx } from './ctx.ts';
 import { containerNames } from './domains.ts';
 import { HOLD_MS } from '../features/jobs/hub/index.ts';
-import type { Hub } from './hub.ts';
-import { Refusal } from './store/files.ts';
+import type { Hub } from '../entry/hub/hub.ts';
+import { Refusal } from '../utils/answer.ts';
 import { checked, DMS, whatsappPerson } from './store/companions.ts';
 import type { HubAsk } from './upstream/asks.ts';
-import { NO_WATCHER } from './upstream/host.ts';
-import { text } from './shapes.ts';
+import { NO_WATCHER } from '../utils/host-client.ts';
+import { text } from '../utils/shapes.ts';
 
 type Json = Record<string, unknown>;
 

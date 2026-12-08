@@ -1,18 +1,19 @@
 import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer } from 'effect';
-import { openRuns, RunsDatabase, runs, type RunsDb } from '#backend/src/accounts/db/index.ts';
+import { runs } from '#backend/src/accounts/db/index.ts';
 import { RunsRepository } from '#backend/src/features/runs/accounts/index.ts';
+import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 
-let open: { db: RunsDb; close: () => void } | undefined;
+let open: { db: Db; close: () => void } | undefined;
 afterEach(() => {
   open?.close();
   open = undefined;
 });
 
-function repo(): { db: RunsDb; run: <A>(f: (r: RunsRepository['Service']) => Effect.Effect<A>) => A } {
-  open = openRuns(':memory:');
+function repo(): { db: Db; run: <A>(f: (r: RunsRepository['Service']) => Effect.Effect<A>) => A } {
+  open = openDatabase(':memory:', MIGRATIONS.accounts);
   const { db } = open;
-  const layer = RunsRepository.layer.pipe(Layer.provide(Layer.succeed(RunsDatabase, db)));
+  const layer = RunsRepository.layer.pipe(Layer.provide(Database.layer(db)));
   return { db, run: (f) => Effect.runSync(RunsRepository.pipe(Effect.flatMap(f), Effect.provide(layer))) };
 }
 

@@ -5,13 +5,13 @@ import type { WatchView } from '@agentlab/core/watch';
 import { companions, ids, isHostAgent, links } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import { agentState, type AgentState } from '../domains.ts';
-import type { Hub } from '../hub.ts';
+import type { Hub } from '../../entry/hub/hub.ts';
 import type { Asking, FailedJobs } from '../../features/inbox/index.ts';
 import { peopleDisks, type Disk } from '../utils/disks.ts';
 import type { Companion } from '../store/companions.ts';
 import type { Summary } from '../upstream/agents.ts';
 import type { Docket, DocketNeeds } from '../upstream/docket.ts';
-import type { Snapshot } from '../upstream/host.ts';
+import type { Snapshot } from '../../utils/host-client.ts';
 
 export interface View {
   hub: Hub;

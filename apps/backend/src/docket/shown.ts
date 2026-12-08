@@ -25,7 +25,7 @@ import {
   type StatusOf,
 } from '../features/boards/index.ts';
 import { commentCounts, commentsOf } from './comments.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from '../entry/docket/ctx.ts';
 import { issuesWhere } from './db/rows.ts';
 import { companions, grants, invites, issues, members } from './db/schema.ts';
 import { actorName, historyOf } from './history.ts';

@@ -19,8 +19,10 @@ import { agentDir, APPS, app, apps, companions, displayName } from '../cluster.t
 import { CompanionConfig } from '../../features/routing-rules/index.ts';
 import type { ChannelSettings, Settings } from './channel-settings.ts';
 import { CompanionDb, type Board, type EventRow, type Json, type Task } from '../db/companion.ts';
-import { now, text } from '../shapes.ts';
-import { asObject, readJson, readObject, Refusal } from './files.ts';
+import { now, text } from '../../utils/shapes.ts';
+import { Refusal } from '../../utils/answer.ts';
+import { readJson, readObject } from '../../utils/files.ts';
+import { asRecord } from '@agentlab/platform/utils/json';
 import type { Secrets } from '../../features/secrets/hub/index.ts';
 
 export const LOG_TAIL = 200_000; // bytes
@@ -145,7 +147,7 @@ export class Companions {
 
   // The last template update agentctl applied (its one record, companions-template.json, by companion), or {}.
   templateUpdate(name: string): TemplateUpdate {
-    const r = asObject(readObject(join(this.rendered, 'companions-template.json'))[name]);
+    const r = asRecord(readObject(join(this.rendered, 'companions-template.json'))[name]);
     if (!Object.keys(r).length) return {};
     const s = (k: string): string => (typeof r[k] === 'string' ? r[k] : '');
     return { state: s('result'), detail: s('detail'), from: s('template_from'), to: s('template_to'), at: s('at') };

@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { setGrant, setMember, statusesOf } from '#backend/src/features/boards/index.ts';
 import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '#backend/src/docket/comments.ts';
-import { DocketError } from '#backend/src/docket/ctx.ts';
+import { DocketError } from '#backend/src/entry/docket/ctx.ts';
 import { dismissNotice, excerptOf, inbox, markNotice, needs, readInbox } from '#backend/src/docket/inbox.ts';
 import { createIssue, moveIssue } from '#backend/src/features/issues/index.ts';
 import { mentionReport, mentionsOf } from '#backend/src/features/mentions/docket/index.ts';

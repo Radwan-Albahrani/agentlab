@@ -2,7 +2,7 @@
 import { decisions, ledgerItems, reviews, tasks, type CardRow, type DecisionRow } from '@agentlab/platform/companion';
 import { asc, eq, inArray, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { CompanionDb } from '../../companion/utils/db.ts';
+import { Database } from '../../utils/database.ts';
 import { cardColumns } from './utils/columns.ts';
 
 export type TaskRow = typeof tasks.$inferSelect;
@@ -48,7 +48,7 @@ export class TasksRepository extends Context.Service<
   static readonly layer = Layer.effect(
     TasksRepository,
     Effect.gen(function* make() {
-      const db = yield* CompanionDb;
+      const db = yield* Database;
       const now = () => Date.now();
 
       const followed = Effect.sync((): StoredTask[] => {

@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FROM_FILE, SettingsRepository, SettingsService } from '#backend/src/features/companions/companion/index.ts';
-import { CompanionDb } from '#backend/src/companion/utils/db.ts';
+import { Database } from '#backend/src/utils/database.ts';
 import { REPO } from '../../../../support/repo.ts';
 
 interface Table {
@@ -46,7 +46,7 @@ function start(dir: string): Opened {
   const { db, client } = openCompanionDb(join(dir, 'companion.db'));
   const layer = SettingsService.layer({ dir, schema: TABLE.fields }).pipe(
     Layer.provide(SettingsRepository.layer),
-    Layer.provide(CompanionDb.layer(db)),
+    Layer.provide(Database.layer(Object.assign(db, { $client: client }))),
   );
   const runtime = ManagedRuntime.make(layer);
   closers.push(

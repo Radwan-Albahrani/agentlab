@@ -66,7 +66,7 @@ function now(): number {
 
 // companion.db opened read-write in WAL mode with its foreign keys on, its schema migrated and its v1 rows folded into
 // v2 (a backup taken first when anything is to change).
-export function openCompanionDb(path: string): { db: SQLiteBunDatabase; client: Database } {
+export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $client: Database }; client: Database } {
   const fresh = !existsSync(path);
   const client = new Database(path, { create: true });
   try {
@@ -150,7 +150,7 @@ export class CompanionStore {
   readonly dir: string;
   readonly since = now();
   readonly schema: readonly Field[];
-  readonly db: SQLiteBunDatabase;
+  readonly db: SQLiteBunDatabase & { $client: Database };
   private readonly client: Database;
   private readonly written = new Map<string, string>(); // row key -> JSON last written
   private configRead: [number, ConfigSnapshot] = [0, noConfig()];

@@ -17,7 +17,7 @@ import {
   SystemDf,
 } from '@agentlab/platform/storage/docker';
 import { buildCache } from '@agentlab/platform/storage/measure';
-import type { Host } from '../../../../host/utils/context.ts';
+import type { Host } from '../../../../entry/host/context.ts';
 import { labels, stacks } from '../../../stacks/index.ts';
 import { MOUNTS } from '../../../storage/index.ts';
 import { DAY, hours } from './age.ts';

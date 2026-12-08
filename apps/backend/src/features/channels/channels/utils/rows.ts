@@ -1,7 +1,7 @@
 // channels.db rows to the contracts' shapes and back: a channel with its attachments, a WhatsApp link, a policy.
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { WhatsappLink, type Attachment, type Channel, type ChannelSetting, type Policy } from '@agentlab/core/channels';
-import type { ChannelsDb } from '../../../../channels/utils/db.ts';
+import type { Db } from '../../../../utils/database.ts';
 import {
   attachmentAccess,
   attachments,
@@ -23,7 +23,7 @@ function group<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]>
 }
 
 // The channels (one, or all) with each one's attachments, as the cluster's record says them.
-export function loadChannels(db: ChannelsDb, id?: string): Channel[] {
+export function loadChannels(db: Db, id?: string): Channel[] {
   const rows = db
     .select()
     .from(channels)
@@ -76,7 +76,7 @@ export function loadChannels(db: ChannelsDb, id?: string): Channel[] {
 }
 
 // Every attachment's home and paused setting (a companion's only, when `companion` is given).
-export function loadSettings(db: ChannelsDb, companion?: string): ChannelSetting[] {
+export function loadSettings(db: Db, companion?: string): ChannelSetting[] {
   const rows = db
     .select({ a: attachments, app: channels.app })
     .from(attachments)
@@ -94,7 +94,7 @@ export function loadSettings(db: ChannelsDb, companion?: string): ChannelSetting
 }
 
 // The channel's attachment rows (their settings included), with its app.
-export function attachmentsOf(db: ChannelsDb, companion: string, app: string): AttachmentRow[] {
+export function attachmentsOf(db: Db, companion: string, app: string): AttachmentRow[] {
   return db
     .select({ a: attachments })
     .from(attachments)
@@ -136,7 +136,7 @@ export function linkRow(channelId: string, link: WhatsappLink): typeof whatsappL
 }
 
 // A companion's pushed policy on a channel, or null when it never pushed one.
-export function loadPolicy(db: ChannelsDb, channel: string, companion: string): Policy | null {
+export function loadPolicy(db: Db, channel: string, companion: string): Policy | null {
   const row = db
     .select()
     .from(policies)

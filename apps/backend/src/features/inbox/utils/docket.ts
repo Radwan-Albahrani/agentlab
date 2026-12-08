@@ -3,7 +3,7 @@
 // them) is also a Bark push to their iPhone, as every other thing waiting on them is.
 import type { Input } from '@agentlab/core';
 import type { notify } from '@agentlab/core/docket-notify';
-import type { Hub } from '../../../hub/hub.ts';
+import type { Hub } from '../../../entry/hub/hub.ts';
 import { ping } from '../../push/index.ts';
 
 type Notice = Input<typeof notify>;

@@ -14,8 +14,9 @@ import { stageOf } from '#backend/src/features/runs/accounts/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { endedHow, type ChatRuns, type Start, type T3Client, type Tree, type Turn } from '@agentlab/t3';
 import { stubClient } from '@agentlab/t3/testing';
-import { effects, openRuns, runs } from '#backend/src/accounts/db/index.ts';
-import { testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { effects, runs } from '#backend/src/accounts/db/index.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/accounts/utils/chats.ts';
 import type { Lane, ReportInput } from '#backend/src/features/runs/accounts/utils/owed.ts';
 import {
@@ -486,7 +487,7 @@ export class World {
     this.scope = scope;
     this.t3 = new FakeT3(() => this.nowS());
     this.jobs = new FakeJobs(() => this.nowMs());
-    const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
+    const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     this.closeDb = close;
     const stub = () => {
       throw new Error('the fake T3 layer answers this');

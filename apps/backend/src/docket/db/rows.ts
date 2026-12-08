@@ -4,7 +4,7 @@
 import type { Actor } from '@agentlab/core/docket-model';
 import { and, eq, inArray, notInArray, sql, type SQL } from 'drizzle-orm';
 import { LINK_KEYS, linkOf, saveLink, saveSettings, settingsOfBoards, type IssueLink } from './linear.ts';
-import type { Writer } from './index.ts';
+import type { Writer } from '../../utils/database.ts';
 import {
   boardPipeline,
   boards,

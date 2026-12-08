@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow, type IssueRow } from '../access.ts';
 import { projectsOf, statusById } from '../../features/boards/index.ts';
 import { commentsOf } from '../comments.ts';
-import { hubLink, type Ctx } from '../ctx.ts';
+import { hubLink, type Ctx } from '../../entry/docket/ctx.ts';
 import { issueById, issuesWhere } from '../db/rows.ts';
 import { issues } from '../db/schema.ts';
 import { actorName, historyOf, nameOf } from '../history.ts';

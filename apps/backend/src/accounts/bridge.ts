@@ -14,14 +14,14 @@ import { levelOf, type Effort, type ModelSettings, type Tier } from '@agentlab/c
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import * as companions from './companions.ts';
-import type { Ctx } from './utils/ctx.ts';
+import type { Ctx } from '../entry/accounts/ctx.ts';
 import type { Answer } from '../features/reviews/index.ts';
 import type { Features } from './layers.ts';
 import { keyMatches } from './docket/link.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import { release } from './queue.ts';
+import { release } from '../entry/accounts/queue.ts';
 import { loginChangedAt } from '../features/sign-ins/index.ts';
 import { T3Refused, T3Unreachable, type Model } from '@agentlab/t3';
 import { parse as limitOf } from '@agentlab/t3/db/limits';

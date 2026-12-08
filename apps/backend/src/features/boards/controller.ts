@@ -3,8 +3,7 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { boardFor, type BoardRow, type PersonWho } from '../../docket/access.ts';
-import type { Ctx } from '../../docket/ctx.ts';
-import { guarded } from '../../docket/utils/http.ts';
+import { guarded, type Ctx } from '../../entry/docket/ctx.ts';
 import {
   answerInvite,
   archiveBoard,

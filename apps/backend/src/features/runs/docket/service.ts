@@ -4,7 +4,7 @@ import type { Stage } from '@agentlab/core/docket-model';
 import { Effect, Context, Layer } from 'effect';
 import { newId } from '../../../docket/db/rows.ts';
 import type { RequestPayload, REQUEST_CAUSES, REQUEST_KINDS } from '../../../docket/db/schema.ts';
-import { Docket } from '../../../docket/docket.ts';
+import { Docket } from '../../../entry/docket/base.ts';
 import { RunsRepository, type RequestPatch, type RequestRow } from './repository.ts';
 import type { RunRow } from './utils/rows.ts';
 import { shown } from './utils/view.ts';

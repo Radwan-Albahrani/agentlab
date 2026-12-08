@@ -2,7 +2,7 @@
 // live link's client; with none, they fail as unreachable and their job tries again.
 import { CallError } from '@agentlab/core';
 import type { ClusterJson } from '@agentlab/platform/cluster';
-import type { Ctx } from '../../docket/ctx.ts';
+import type { Ctx } from '../../entry/docket/ctx.ts';
 import type { Mcp } from '../../docket/mcp/server.ts';
 import { AgentLinkController } from './controller.ts';
 import { Dialer, type AgentClient, type LinkDeps, type LinkOptions } from './link.client.ts';

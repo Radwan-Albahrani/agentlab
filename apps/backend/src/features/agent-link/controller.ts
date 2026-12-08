@@ -4,7 +4,7 @@ import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { ownerOf } from '../../docket/access.ts';
-import { DocketError, type Ctx } from '../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
 import type { Mcp } from '../../docket/mcp/server.ts';
 import { split } from '../issues/index.ts';
 import { mentionReport } from '../mentions/docket/index.ts';

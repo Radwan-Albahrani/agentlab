@@ -2,7 +2,7 @@
 import { handlesIn } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
 import { canRead, type BoardRow, type IssueRow } from './access.ts';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx } from '../entry/docket/ctx.ts';
 import { newId } from './db/rows.ts';
 import { comments, issues, type CommentAuthor } from './db/schema.ts';
 import { log } from './history.ts';

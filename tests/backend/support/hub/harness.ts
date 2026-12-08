@@ -9,8 +9,8 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ctx } from '#backend/src/hub/ctx.ts';
-import { readEnv, type Env } from '#backend/src/hub/env.ts';
-import { makeHub, type Hub } from '#backend/src/hub/hub.ts';
+import { readEnv, type Env } from '#backend/src/entry/hub/env.ts';
+import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
 import type { Background, Whose } from '#backend/src/features/jobs/hub/index.ts';
 import type { Ping, WebPushData } from '#backend/src/features/push/index.ts';
 import type { View } from '#backend/src/hub/screens/common.ts';

@@ -1,6 +1,6 @@
 // What a change answers: its message and, when it touched an issue, that issue's card as the person sees it now.
 import { need, type IssueRow, type PersonWho } from './access.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from '../entry/docket/ctx.ts';
 import { get } from '../features/issues/index.ts';
 import { card } from './shown.ts';
 

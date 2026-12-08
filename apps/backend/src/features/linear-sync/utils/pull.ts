@@ -3,7 +3,7 @@ import { ESTIMATES, type Assignee } from '@agentlab/core/docket-model';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { ownerOf, type BoardRow, type IssueRow, type PersonWho } from '../../../docket/access.ts';
 import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../../runs/docket/index.ts';
-import type { Ctx } from '../../../docket/ctx.ts';
+import type { Ctx } from '../../../entry/docket/ctx.ts';
 import { issueById, issueOfLinear, newId, saveIssue } from '../../../docket/db/rows.ts';
 import {
   comments,

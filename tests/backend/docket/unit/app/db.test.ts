@@ -4,8 +4,9 @@ import { describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MIGRATIONS, openDb, orphans } from '#backend/src/docket/db/index.ts';
 import { boardsWhere, DEFAULT_PIPELINE, issueById } from '#backend/src/docket/db/rows.ts';
+import { openDb } from '#backend/src/entry/docket/db.ts';
+import { MIGRATIONS, orphans } from '#backend/src/utils/database.ts';
 import {
   boards,
   comments,
@@ -48,8 +49,8 @@ describe('the database', () => {
   test('one made by the first migration gains the later ones with its rows kept, copied aside first', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     const first = join(dir, 'first');
-    const [init] = readdirSync(MIGRATIONS).sort();
-    cpSync(join(MIGRATIONS, init ?? ''), join(first, init ?? ''), { recursive: true });
+    const [init] = readdirSync(MIGRATIONS.docket).sort();
+    cpSync(join(MIGRATIONS.docket, init ?? ''), join(first, init ?? ''), { recursive: true });
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, first);
     old.$client.run(
@@ -68,9 +69,9 @@ describe('the database', () => {
   test('a board still at the old default of one run at once moves to three; one set otherwise keeps its number', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     const before = join(dir, 'before');
-    const all = readdirSync(MIGRATIONS).sort();
+    const all = readdirSync(MIGRATIONS.docket).sort();
     for (const m of all.slice(0, all.indexOf('20261206143514_wip_three'))) {
-      cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
     }
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);
@@ -94,9 +95,9 @@ describe('the database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     try {
       const before = join(dir, 'before');
-      const all = readdirSync(MIGRATIONS).sort();
+      const all = readdirSync(MIGRATIONS.docket).sort();
       for (const m of all.slice(0, all.indexOf('20261207154128_run_halt_repair'))) {
-        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+        cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
       }
       const path = join(dir, 'docket.db');
       const old = openDb(path, 1, before);
@@ -138,9 +139,9 @@ describe('the database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     try {
       const before = join(dir, 'before');
-      const all = readdirSync(MIGRATIONS).sort();
+      const all = readdirSync(MIGRATIONS.docket).sort();
       for (const m of all.slice(0, all.indexOf('20261209100000_run_requests'))) {
-        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+        cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
       }
       const path = join(dir, 'docket.db');
       const old = openDb(path, 1, before);
@@ -185,9 +186,9 @@ describe('the database', () => {
   test('a run saved stopped before stopping is stopping while its chats were not seen settled', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     const before = join(dir, 'before');
-    const all = readdirSync(MIGRATIONS).sort();
+    const all = readdirSync(MIGRATIONS.docket).sort();
     for (const m of all.slice(0, all.indexOf('20261205002412_run_stopping'))) {
-      cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
     }
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);
@@ -225,9 +226,9 @@ describe('the database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     try {
       const before = join(dir, 'before');
-      const all = readdirSync(MIGRATIONS).sort();
+      const all = readdirSync(MIGRATIONS.docket).sort();
       for (const m of all.slice(0, all.indexOf('20261208025244_notices_by_issue'))) {
-        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+        cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
       }
       const path = join(dir, 'docket.db');
       const old = openDb(path, 1, before);
@@ -266,9 +267,9 @@ describe('the database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     try {
       const before = join(dir, 'before');
-      const all = readdirSync(MIGRATIONS).sort();
+      const all = readdirSync(MIGRATIONS.docket).sort();
       for (const m of all.slice(0, all.indexOf('20261208120933_issue_columns'))) {
-        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+        cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
       }
       const path = join(dir, 'docket.db');
       const old = openDb(path, 1, before);
@@ -388,9 +389,9 @@ describe('the database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
     try {
       const before = join(dir, 'before');
-      const all = readdirSync(MIGRATIONS).sort();
+      const all = readdirSync(MIGRATIONS.docket).sort();
       for (const m of all.slice(0, all.indexOf('20261209090000_linear_tables'))) {
-        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+        cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
       }
       const path = join(dir, 'docket.db');
       const old = openDb(path, 1, before);

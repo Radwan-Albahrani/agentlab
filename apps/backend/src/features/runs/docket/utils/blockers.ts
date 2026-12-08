@@ -2,7 +2,7 @@
 import { isClosedType } from '@agentlab/core/docket-model';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { IssueRow } from '../../../../docket/access.ts';
-import type { Ctx } from '../../../../docket/ctx.ts';
+import type { Ctx } from '../../../../entry/docket/ctx.ts';
 import { boards, issueLinear, issues, relations } from '../../../../docket/db/schema.ts';
 import { identifier } from '../../../../docket/inbox.ts';
 import { statusById, statusLookup, type StatusOf } from '../../../boards/index.ts';

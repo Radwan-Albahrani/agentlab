@@ -8,11 +8,12 @@ import { companionOf, releaseWorktrees, serveBridge } from '#backend/src/account
 import * as companions from '#backend/src/accounts/companions.ts';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { chats, handovers, openRuns, runs } from '#backend/src/accounts/db/index.ts';
+import { chats, handovers, runs } from '#backend/src/accounts/db/index.ts';
 import { featuresOf } from '#backend/src/accounts/layers.ts';
-import { writeProjects, writeRuns, writeThreads } from '#backend/src/accounts/db/t3-fixture.ts';
 import { t3Of } from '#backend/src/accounts/t3.ts';
-import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '../../../../support/accounts/agent.ts';
+import { writeProjects, writeRuns, writeThreads } from '../../../../support/accounts/t3-fixture.ts';
 import { resetTiers } from '../../../../../packages/t3/src/tiers.ts';
 import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '../../../../support/t3-models.ts';
 
@@ -34,7 +35,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
-  const { db, close } = openRuns(join(ctx.paths.state, 'runs.db'));
+  const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
   stops.push(close);
   const added: unknown[] = [];
   const agentQueue = {

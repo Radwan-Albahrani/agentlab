@@ -1,0 +1,167 @@
+// What routes and clients share over HTTP: the hub's replies (headers, gzip, the web app's files, the checks every
+// route makes), Docket's ETag check and the requests the gate makes to Cloudflare Access.
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { extname, join, sep } from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+// What a hub reply reads of the hub: the web app's build and its built files.
+interface Hub {
+  readonly build: string;
+  readonly env: { readonly static: string };
+}
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', // the installable app's manifest
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json',
+};
+
+function textual(type: string): boolean {
+  return type.startsWith('text/') || ['json', 'javascript', 'svg'].some((t) => type.includes(t));
+}
+
+function takesGzip(req: FastifyRequest): boolean {
+  return String(req.headers['accept-encoding'] ?? '').includes('gzip');
+}
+
+// One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
+// time), never cached unless asked, never framed, and the app's build on every reply.
+export function send(
+  h: Hub,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  code: number,
+  body: string | Uint8Array,
+  type = 'application/json',
+  cache = 'no-store',
+  gzipped = false,
+): FastifyReply {
+  let bytes = typeof body === 'string' ? Buffer.from(body) : Buffer.from(body);
+  const text = textual(type);
+  const zipped = gzipped || (text && bytes.length > 1024 && takesGzip(req));
+  if (zipped && !gzipped) bytes = gzipSync(bytes, { level: 6 });
+  reply.code(code).header('Content-Type', type);
+  if (text) reply.header('Vary', 'Accept-Encoding');
+  if (zipped) reply.header('Content-Encoding', 'gzip');
+  return reply
+    .header('Content-Length', String(bytes.length))
+    .header('Cache-Control', cache)
+    .header('X-Content-Type-Options', 'nosniff')
+    .header('X-Frame-Options', 'DENY')
+    .header('X-Hub-Build', h.build) // the polling page's way to see a newer app
+    .send(bytes);
+}
+
+export function json(h: Hub, req: FastifyRequest, reply: FastifyReply, value: unknown, code = 200): FastifyReply {
+  return send(h, req, reply, code, JSON.stringify(value ?? null));
+}
+
+export function staticFile(h: Hub, req: FastifyRequest, reply: FastifyReply, path: string): FastifyReply {
+  const root = h.env.static;
+  let file = '';
+  try {
+    const real = realpathSync(join(root, path.replace(/^\/+/, '')));
+    if (real.startsWith(realpathSync(root) + sep) && statSync(real).isFile()) file = real;
+  } catch {
+    file = '';
+  }
+  if (file) {
+    const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    const type = TYPES[extname(file)] ?? 'application/octet-stream';
+    // the build gzips the bundle once, so a request never compresses a megabyte of script
+    const zipped = existsSync(`${file}.gz`) && takesGzip(req);
+    return send(h, req, reply, 200, readFileSync(zipped ? `${file}.gz` : file), type, cache, zipped);
+  }
+  if (path.startsWith('/assets/')) return send(h, req, reply, 404, 'not found', 'text/plain');
+  let index: Buffer;
+  try {
+    index = readFileSync(join(root, 'index.html'));
+  } catch {
+    return send(h, req, reply, 404, 'The web app is not built.', 'text/plain');
+  }
+  return send(h, req, reply, 200, index, 'text/html; charset=utf-8', 'no-cache');
+}
+
+// A refusal from a module that has its own (config.db's, the policy's).
+export function isRefused(error: unknown): boolean {
+  return error instanceof Error && error.name === 'Refused';
+}
+
+// A POST from another site's page is refused: its Origin must be this host.
+export function sameOrigin(req: FastifyRequest): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+// Whether an If-None-Match names this version (weak or strong, alone or in a list).
+export function unchanged(asked: string | undefined, version: string): boolean {
+  if (!asked) return false;
+  return asked.split(',').some((tag) => tag.trim().replace(/^W\//, '') === `"${version}"` || tag.trim() === '*');
+}
+
+const TIMEOUT_MS = 10_000; // each outgoing request, at most
+
+export type Fetch = (url: string) => Promise<unknown>;
+export type Post = (url: string, form: Record<string, string>, headers: Record<string, string>) => Promise<unknown>;
+export type FetchKeys = (team: string) => Promise<unknown>; // the JWKS's `keys`
+
+// An upstream that answered with an error status.
+export class HttpStatus extends Error {
+  override readonly name = 'HttpStatus';
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+export async function getJson(url: string): Promise<unknown> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) throw new HttpStatus(res.status);
+  return res.json();
+}
+
+export async function postForm(
+  url: string,
+  form: Record<string, string>,
+  headers: Record<string, string>,
+): Promise<unknown> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: new URLSearchParams(form).toString(),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new HttpStatus(res.status);
+  return res.json();
+}
+
+// The public keys Cloudflare Access signs the team's tokens with.
+export async function fetchKeys(team: string): Promise<unknown> {
+  const body = (await getJson(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`)) as { keys?: unknown };
+  if (!Array.isArray(body.keys)) throw new Error('no keys in the answer');
+  return body.keys;
+}

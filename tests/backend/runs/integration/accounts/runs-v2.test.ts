@@ -5,7 +5,8 @@ import { Database } from 'bun:sqlite';
 import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chats, effects, MIGRATIONS, openRuns, runs } from '#backend/src/accounts/db/index.ts';
+import { chats, effects, runs } from '#backend/src/accounts/db/index.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 
 const V2 = '20261208121102_runs_v2';
 const tmp = mkdtempSync(join(tmpdir(), 'runs-v2-'));
@@ -15,13 +16,13 @@ afterAll(() => {
 
 // the migrations before v2, as the last release shipped them
 const before = join(tmp, 'before');
-for (const name of readdirSync(MIGRATIONS).filter((n) => n < V2))
-  cpSync(join(MIGRATIONS, name), join(before, name), { recursive: true });
+for (const name of readdirSync(MIGRATIONS.accounts).filter((n) => n < V2))
+  cpSync(join(MIGRATIONS.accounts, name), join(before, name), { recursive: true });
 
 const facts = (ended: string) => JSON.stringify({ ended });
 
 function oldDb(path: string): void {
-  openRuns(path, before).close();
+  openDatabase(path, before).close();
   const db = new Database(path, { strict: true });
   db.run(`insert into mentions (mention_id, issue, root, companion, thread, state, at)
     values ('m1', 'i1', 'c1', 'p-sage', 't-mention', 'answered', 5)`);
@@ -44,7 +45,7 @@ describe('runs.db v2', () => {
     const dir = join(tmp, 'state');
     const path = join(dir, 'runs.db');
     oldDb(path);
-    const first = openRuns(path, MIGRATIONS, 1_000);
+    const first = openDatabase(path, MIGRATIONS.accounts, 1_000);
     const rows = (db: typeof first.db) => ({
       chats: db
         .select()
@@ -88,7 +89,7 @@ describe('runs.db v2', () => {
     expect(kept.query('select count(*) as n from grants').get()).toEqual({ n: 3 });
     kept.close();
 
-    const again = openRuns(path, MIGRATIONS, 2_000);
+    const again = openDatabase(path, MIGRATIONS.accounts, 2_000);
     expect(rows(again.db)).toEqual(got);
     again.close();
     expect(readdirSync(join(dir, 'backups'))).toEqual(['runs-1000.db']);
@@ -96,7 +97,7 @@ describe('runs.db v2', () => {
 
   test('a new database gets the v2 tables and no copy', () => {
     const dir = join(tmp, 'fresh');
-    const fresh = openRuns(join(dir, 'runs.db'), MIGRATIONS, 1_000);
+    const fresh = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts, 1_000);
     expect(fresh.db.select().from(chats).all()).toEqual([]);
     fresh.close();
     expect(readdirSync(dir).includes('backups')).toBe(false);

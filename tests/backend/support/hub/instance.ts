@@ -4,7 +4,7 @@
 import { logger } from '@agentlab/platform/log';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeHub } from '#backend/src/hub/hub.ts';
+import { makeHub } from '#backend/src/entry/hub/hub.ts';
 import { buildServer } from '#backend/src/hub/server.ts';
 import { REPO } from '../../../support/repo.ts';
 import { Upstream } from './fake.ts';

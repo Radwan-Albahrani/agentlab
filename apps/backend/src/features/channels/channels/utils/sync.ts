@@ -3,10 +3,10 @@
 // and what stays keeps what the owner set on it (home, paused) and what the service learnt (snapshot, app owner).
 import { and, eq } from 'drizzle-orm';
 import type { Attachment, Channel } from '@agentlab/core/channels';
-import type { ChannelsDb } from '../../../../channels/utils/db.ts';
+import type { Db } from '../../../../utils/database.ts';
 import { attachmentAccess, attachments, attachmentTriggers, channels } from '../schema.ts';
 
-type Tx = Parameters<Parameters<ChannelsDb['transaction']>[0]>[0];
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 function syncAttachment(tx: Tx, channelId: string, a: Attachment, atMs: number): void {
   const values = { name: a.name, isDefault: a.default, hooks: a.hooks, updatedMs: atMs };
@@ -31,7 +31,7 @@ function syncAttachment(tx: Tx, channelId: string, a: Attachment, atMs: number):
 }
 
 // The ids of the channels it deleted.
-export function syncChannels(db: ChannelsDb, list: readonly Channel[], atMs: number): string[] {
+export function syncChannels(db: Db, list: readonly Channel[], atMs: number): string[] {
   return db.transaction((tx) => {
     const wanted = new Set(list.map((c) => c.id));
     const gone = tx

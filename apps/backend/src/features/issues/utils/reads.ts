@@ -2,7 +2,7 @@
 import { identifierOf } from '@agentlab/core/docket-model';
 import { and, eq, inArray } from 'drizzle-orm';
 import { findBoard, type BoardRow, type IssueRow } from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
 import { issueById, issuesWhere } from '../../../docket/db/rows.ts';
 import { searchMatch } from '../../../docket/db/search.ts';
 import { issueLinear, issues, links, redirects, subscribers } from '../../../docket/db/schema.ts';

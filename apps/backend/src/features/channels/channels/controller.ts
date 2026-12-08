@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { Context, Effect, Layer } from 'effect';
 import { channels as api, ChannelId } from '@agentlab/core/channels';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
-import type { Keys } from '../../../channels/utils/env.ts';
+import type { Keys } from '../../../entry/channels/env.ts';
 import { ChannelsService } from './service.ts';
 import { callerOf, controlOnly, refusal } from './utils/callers.ts';
 import { requestOf, sendResponse } from './utils/webhook.ts';

@@ -1,16 +1,15 @@
 // The companion's services, provided once over its companion.db: the one runtime its code (still mostly plain
 // functions) runs their effects through. config.ts hands it the database at import; it is made on first use.
 import type { Field } from '@agentlab/platform/companion';
-import type { SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { Effect, Layer, ManagedRuntime, type Context } from 'effect';
 import { SettingsRepository, SettingsService } from '../features/companions/companion/index.ts';
 import { TasksRepository } from '../features/tasks/index.ts';
-import { CompanionDb } from './utils/db.ts';
+import { Database, type Db } from '../utils/database.ts';
 
 type Services = SettingsService | TasksRepository;
 
 export interface RuntimeOptions {
-  db: SQLiteBunDatabase; // companion.db, opened and migrated
+  db: Db; // companion.db, opened and migrated
   dir: string; // the companion's data folder
   schema: readonly Field[];
 }
@@ -27,7 +26,7 @@ function appLayer(opts: RuntimeOptions): Layer.Layer<Services> {
   return Layer.mergeAll(
     SettingsService.layer({ dir: opts.dir, schema: opts.schema }).pipe(Layer.provide(SettingsRepository.layer)),
     TasksRepository.layer,
-  ).pipe(Layer.provide(CompanionDb.layer(opts.db)));
+  ).pipe(Layer.provide(Database.layer(opts.db)));
 }
 
 // Runs `use` with the service `tag` now (every effect the companion's services make is synchronous).

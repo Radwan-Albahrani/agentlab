@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import * as onboarding from '#backend/src/features/sign-ins/utils/onboarding.ts';
 import * as pairing from '#backend/src/features/pairing/accounts/utils/pairing.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
-import { testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
 
 describe('onboarding', () => {
   test('finishing needs an AI sign-in, and done needs the finish', async () => {

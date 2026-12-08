@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/docket/app.ts';
 import { createBoard, setGrant, setPipeline, statusesOf } from '#backend/src/features/boards/index.ts';
-import { readEnv, trustOf } from '#backend/src/docket/env.ts';
+import { readEnv, trustOf } from '#backend/src/entry/docket/env.ts';
 import { issues } from '#backend/src/docket/db/schema.ts';
 import { FileStore } from '#backend/src/docket/files.ts';
 import { saveLink } from '#backend/src/docket/db/linear.ts';

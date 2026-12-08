@@ -7,7 +7,7 @@ import { anyPublished, companions, fixedOwner, isHostAgent, owners } from '../cl
 import { shown, type Ctx } from '../ctx.ts';
 import { byDomain, byStack, domainOf, healthy, stackLabel, stackRow, AGENT_STACK, type StackRow } from '../domains.ts';
 import { peopleDisks } from '../utils/disks.ts';
-import { watcherAlive } from '../upstream/host.ts';
+import { watcherAlive } from '../../utils/host-client.ts';
 import { converts, shownProfiles, type View } from './common.ts';
 
 type Json = Record<string, unknown>;

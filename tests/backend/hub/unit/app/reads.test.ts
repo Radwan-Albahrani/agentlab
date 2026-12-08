@@ -8,7 +8,7 @@ import { importGraph } from '../../../../../packages/platform/src/imports.ts';
 import { REPO } from '../../../../support/repo.ts';
 import * as actions from '#backend/src/hub/actions.ts';
 import { GET, POST } from '#backend/src/hub/api.ts';
-import { emptyCompanionDb } from '#backend/src/hub/db/testing.ts';
+import { emptyCompanionDb } from '../../../support/hub/companion-db.ts';
 import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/hub/db/companion.ts';
 import { companionCases, outcome, type Outcome } from '#backend/src/hub/screens/companion.ts';
 import { agent, agents } from '#backend/src/features/agents/hub/index.ts';

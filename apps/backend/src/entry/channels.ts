@@ -20,8 +20,8 @@ import {
   STAGING_KEPT_MS,
 } from '../features/channels/channels/index.ts';
 import { featuresOf, type Features } from '../channels/layers.ts';
-import { openChannels } from '../channels/utils/db.ts';
-import { readEnv, readKeys } from '../channels/utils/env.ts';
+import { openChannels } from './channels/db.ts';
+import { readEnv, readKeys } from './channels/env.ts';
 
 async function main(): Promise<void> {
   initWideEvents('channels');

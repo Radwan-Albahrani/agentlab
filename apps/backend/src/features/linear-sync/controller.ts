@@ -3,7 +3,7 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { PersonWho } from '../../docket/access.ts';
-import { guarded } from '../../docket/utils/http.ts';
+import { guarded } from '../../entry/docket/ctx.ts';
 import type { LinearSyncService } from './service.ts';
 
 export class LinearSyncController {

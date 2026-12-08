@@ -2,7 +2,7 @@
 import { ROLE_OF_STAGE, type Stage, type StatusRole } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import type { BoardRow, IssueRow } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
 import { markPending } from '../../../../docket/db/linear.ts';
 import { boardById, issueById, saveIssue } from '../../../../docket/db/rows.ts';
 import { issues, type PendingStart } from '../../../../docket/db/schema.ts';

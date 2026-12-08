@@ -3,7 +3,8 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { partsOf } from '@agentlab/platform/auth/approval';
 import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
-import type { Ctx } from '../../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../../entry/accounts/ctx.ts';
+import type { Db } from '../../../../utils/database.ts';
 import {
   watchChecks,
   watchClaims,
@@ -14,7 +15,6 @@ import {
   watchRepos,
   watchSignins,
   watchTools,
-  type RunsDb,
 } from '../../../../accounts/db/index.ts';
 import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from '../claim.machine.ts';
@@ -37,7 +37,7 @@ export type HitRow = typeof watchHits.$inferSelect;
 
 export interface Store {
   ctx: Ctx;
-  db: RunsDb;
+  db: Db;
 }
 
 const LOG_KEPT = 50;

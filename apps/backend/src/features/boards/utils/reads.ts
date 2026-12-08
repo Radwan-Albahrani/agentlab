@@ -2,7 +2,7 @@
 import type { StatusRole } from '@agentlab/core/docket-model';
 import { compareStatuses } from '@agentlab/core/docket-rules';
 import { and, eq, inArray } from 'drizzle-orm';
-import type { Ctx } from '../../../docket/ctx.ts';
+import type { Ctx } from '../../../entry/docket/ctx.ts';
 import { labels, projects, statuses, views } from '../../../docket/db/schema.ts';
 
 export type StatusRow = typeof statuses.$inferSelect;

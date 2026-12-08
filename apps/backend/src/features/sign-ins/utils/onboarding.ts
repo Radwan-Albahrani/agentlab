@@ -3,8 +3,8 @@ import { existsSync, rmSync } from 'node:fs';
 import type { z } from 'zod';
 import type { Onboarding } from '@agentlab/core/accounts';
 import { connectors } from '../../connectors/index.ts';
-import type { Ctx } from '../../../accounts/utils/ctx.ts';
-import { writeText } from '../../../accounts/utils/files.ts';
+import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import { writeText } from '../../../utils/files.ts';
 import type { SignIns } from './signin.ts';
 
 export async function state(ctx: Ctx, signIns: SignIns): Promise<z.infer<typeof Onboarding>> {

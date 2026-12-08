@@ -1,7 +1,7 @@
 // Pushing to Linear: an issue as it is here, made in Linear when it is not there yet, then its links and comments.
 import { and, eq, or } from 'drizzle-orm';
 import { ownerOf, type BoardRow, type IssueRow } from '../../../docket/access.ts';
-import type { Ctx } from '../../../docket/ctx.ts';
+import type { Ctx } from '../../../entry/docket/ctx.ts';
 import { issueById } from '../../../docket/db/rows.ts';
 import { comments, issueLinear, links, projects, relations, type LinearPerson } from '../../../docket/db/schema.ts';
 import { actorName, log } from '../../../docket/history.ts';

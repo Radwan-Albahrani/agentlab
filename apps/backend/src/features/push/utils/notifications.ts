@@ -5,9 +5,9 @@ import { owner } from '../../../hub/cluster.ts';
 import { person, type Ctx } from '../../../hub/ctx.ts';
 import type { Json } from '../../../hub/routes.ts';
 import { shownProfiles, type View } from '../../../hub/screens/common.ts';
-import { Refusal } from '../../../hub/store/files.ts';
+import { Refusal } from '../../../utils/answer.ts';
 import { ping, type Result } from './bark.ts';
-import type { Hub } from '../../../hub/hub.ts';
+import type { Hub } from '../../../entry/hub/hub.ts';
 import { sendNow } from './senders.ts';
 import { DEFAULTS } from './settings.ts';
 

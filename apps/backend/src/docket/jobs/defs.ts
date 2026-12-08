@@ -5,9 +5,7 @@ import { toAgent } from '@agentlab/core/docket-link';
 import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { z } from 'zod';
 import { linearImport, linearPush, linearRepair, linearResync, linearSync } from '../../features/linear-sync/index.ts';
-import { QUEUE } from './queue-name.ts';
-
-export { QUEUE };
+import { DOCKET } from '../../utils/queue.ts';
 
 // The run request a call carries out (jobs of before requests have none).
 const Request = z.string().optional();
@@ -49,7 +47,7 @@ export const DispatchData = z.discriminatedUnion('call', [
 export type DispatchData = z.infer<typeof DispatchData>;
 
 export const dispatch = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'dispatch',
   schema: DispatchData,
   title: (d) => {
@@ -75,7 +73,7 @@ export const dispatch = defineJob({
 // A merge's yes, 6 s later unless Undo removed it: then the decide goes to the agent.
 export const MergeOkData = z.object({ runId: z.string(), by: z.string() });
 export const mergeOk = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'merge-ok',
   schema: MergeOkData,
   title: () => 'Merge after the Undo window',
@@ -99,7 +97,7 @@ const NOTICE_WORDS: Record<NotifyData['kind'], string> = {
   status: 'an issue they follow closed',
 };
 export const notify = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'notify',
   schema: NotifyData,
   title: (d) => `Tell ${d.person} about ${NOTICE_WORDS[d.kind]}${d.issue ? ` on ${d.issue}` : ''}`,
@@ -109,7 +107,7 @@ export const notify = defineJob({
 // it did (Home counts it, its card says so).
 export const RunStuckData = z.object({ runId: z.string() });
 export const runStuck = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'run-stuck',
   schema: RunStuckData,
   title: () => 'Show a queued run that has not started',

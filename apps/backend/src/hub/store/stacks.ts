@@ -1,7 +1,7 @@
 // The compose files agentctl rendered from cluster.toml (read-only; edits belong in cluster.toml).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Refusal } from './files.ts';
+import { Refusal } from '../../utils/answer.ts';
 
 export interface Stack {
   id: string;

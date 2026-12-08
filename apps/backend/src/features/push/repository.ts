@@ -2,8 +2,8 @@
 // and what the senders have already sent.
 import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '../../hub/utils/base.ts';
-import type { HubDb } from '../../hub/utils/db.ts';
+import { HubBase } from '../../utils/base.ts';
+import type { Db } from '../../utils/database.ts';
 import { ensurePerson } from '../../hub/utils/people.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, sent } from './schema.ts';
 
@@ -24,7 +24,7 @@ export interface PushStore {
   addLog(row: NewLogRow, keep: number): void; // the person's newest `keep` stay
 }
 
-export function pushStore(db: HubDb): PushStore {
+export function pushStore(db: Db): PushStore {
   return {
     people: () =>
       db
@@ -129,7 +129,7 @@ export interface SentStore {
 const of = (kind: string, key: string) => and(eq(sent.kind, kind), eq(sent.key, key));
 
 // A kind's keys, oldest first, read through the database or the transaction it is in.
-const keysOf = (from: Pick<HubDb, 'select'>, kind: string) =>
+const keysOf = (from: Pick<Db, 'select'>, kind: string) =>
   from
     .select({ key: sent.key })
     .from(sent)
@@ -138,7 +138,7 @@ const keysOf = (from: Pick<HubDb, 'select'>, kind: string) =>
     .all()
     .map((r) => r.key);
 
-export function sentStore(db: HubDb): SentStore {
+export function sentStore(db: Db): SentStore {
   return {
     at: (kind, key) => db.select().from(sent).where(of(kind, key)).get()?.atMs,
     keys: (kind) => keysOf(db, kind),

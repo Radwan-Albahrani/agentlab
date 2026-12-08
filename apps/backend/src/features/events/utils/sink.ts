@@ -1,6 +1,6 @@
 // The events service as the plain calls the host's checks make (`host.events`): it runs its effects at once.
 import { Effect, Layer } from 'effect';
-import type { EventSink } from '../../../host/utils/context.ts';
+import type { EventSink } from '../../../entry/host/context.ts';
 import { EventsRepository } from '../repository.ts';
 import { EventsService } from '../service.ts';
 

@@ -8,7 +8,7 @@ import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Client } from '@agentlab/core';
 import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/core/docket-link';
 import { toAgentSteer } from '@agentlab/core/docket-steer';
-import type { Ctx } from '../utils/ctx.ts';
+import type { Ctx } from '../../entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
 
 export type ToDocket = Client<typeof toDocket>;

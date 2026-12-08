@@ -3,8 +3,7 @@ import { docket, type Acted } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { need, type BoardRow, type IssueRow, type PersonWho } from '../../../docket/access.ts';
-import type { Ctx } from '../../../docket/ctx.ts';
-import { guarded } from '../../../docket/utils/http.ts';
+import { guarded, type Ctx } from '../../../entry/docket/ctx.ts';
 import { decide, dismissResume, resume, start, stop, undo } from './utils/owner.ts';
 
 export type Answer = (who: PersonWho, message: string, issue: IssueRow | null) => Acted;

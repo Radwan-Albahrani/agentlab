@@ -20,6 +20,7 @@ export function companionFiles(): string[] {
 
 // A source file by the name companionFiles gives it.
 export function companionSource(name: string): string {
-  const path = name === 'main.ts' ? 'entry/companion.ts' : name.startsWith('features/') ? name : `${OWN}${name}`;
+  const shared = ['features/', 'utils/', 'entry/'].some((folder) => name.startsWith(folder));
+  const path = name === 'main.ts' ? 'entry/companion.ts' : shared ? name : `${OWN}${name}`;
   return readFileSync(join(REPO, SRC, path), 'utf8');
 }

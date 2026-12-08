@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createPublicKey } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { rowsOf } from '#backend/src/hub/db/testing.ts';
 import { b64 } from '#backend/src/features/push/index.ts';
-import { makeHub, type Hub } from '#backend/src/hub/hub.ts';
+import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
 import { KEPT_FOLDER } from '#backend/src/hub/import.ts';
 import { CONFIG_STEP, migrate, migrationsFile } from '#backend/src/hub/migrate.ts';
+import { rowsOf } from '../../../support/hub/companion-db.ts';
 import { testHub, type TestHub } from '../../../support/hub/harness.ts';
 import { REPO } from '../../../../support/repo.ts';
 

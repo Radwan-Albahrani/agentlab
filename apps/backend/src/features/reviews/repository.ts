@@ -1,7 +1,7 @@
 // runs.db's handovers rows: reads and writes only.
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { RunsDatabase } from '../../accounts/utils/db.ts';
+import { Database } from '../../utils/database.ts';
 import type { HandoverState } from './handover.machine.ts';
 import { handovers, type Handover, type NewHandover } from './schema.ts';
 
@@ -30,7 +30,7 @@ export class ReviewsRepository extends Context.Service<
   }
 >()('agentlab/reviews/ReviewsRepository', {
   make: Effect.gen(function* make() {
-    const db = yield* RunsDatabase;
+    const db = yield* Database;
     return {
       get: (id) => Effect.sync(() => db.select().from(handovers).where(eq(handovers.id, id)).get()),
       add: (row) => Effect.sync(() => db.insert(handovers).values(row).onConflictDoNothing().run()),

@@ -10,7 +10,7 @@ import type { PipelineDeps } from './utils/pipeline.ts';
 import type { ToDocket } from '../../../accounts/docket/link.ts';
 import type { Lane } from './utils/owed.ts';
 import { t3Of } from '../../../accounts/t3.ts';
-import { RunsDatabase, type RunsDb } from '../../../accounts/utils/db.ts';
+import { Database, type Db } from '../../../utils/database.ts';
 import { ReviewsService } from '../../reviews/index.ts';
 import { RunsRepository } from './repository.ts';
 import { DocketRefused, GitHubFailed, LinkDown, T3Unreachable, type DocketError } from './errors.ts';
@@ -46,8 +46,8 @@ export class Jobs extends Context.Service<Jobs, RunJobs>()('docket/Jobs') {}
 export type Services = Deps | T3 | Link | GitHub | Jobs | RunsRepository | ReviewsService;
 
 // The runs' and the hand-overs' rows, on runs.db.
-export const storageLayer = (db: RunsDb): Layer.Layer<RunsRepository | ReviewsService> =>
-  Layer.mergeAll(RunsRepository.layer, ReviewsService.layer).pipe(Layer.provide(Layer.succeed(RunsDatabase, db)));
+export const storageLayer = (db: Db): Layer.Layer<RunsRepository | ReviewsService> =>
+  Layer.mergeAll(RunsRepository.layer, ReviewsService.layer).pipe(Layer.provide(Database.layer(db)));
 
 // One call out: a timeout, a few quick tries for a blip, the rest typed.
 function call<A, E extends DocketError>(

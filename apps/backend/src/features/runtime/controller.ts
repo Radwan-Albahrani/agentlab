@@ -7,7 +7,7 @@ import { serve } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { Runtime } from './service.ts';
-import { answerOf } from './utils/answer.ts';
+import { answerOf } from '../../utils/answer.ts';
 
 // The app's one runtime for this feature (made at main), running an Effect that needs the Runtime service.
 export type Run = <A, E>(work: Effect.Effect<A, E, Runtime>) => Promise<A>;

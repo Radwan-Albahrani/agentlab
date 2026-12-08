@@ -11,7 +11,7 @@ import { kindLabel } from '@agentlab/core/jobs-rules';
 import { companions, displayName, ids, isHostAgent } from '../../../../hub/cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion } from '../../../../hub/ctx.ts';
 import type { Whose } from './queues.ts';
-import { Refusal } from '../../../../hub/store/files.ts';
+import { Refusal } from '../../../../utils/answer.ts';
 import { ownT3Ready, type View } from '../../../../hub/screens/common.ts';
 
 type JobsApi = Client<typeof jobs>;

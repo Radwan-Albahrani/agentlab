@@ -6,7 +6,7 @@ import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentla
 import type { ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../entry/accounts/ctx.ts';
 import { t3Of } from '../../accounts/t3.ts';
 import { pauseClosed } from './utils/pause.ts';
 

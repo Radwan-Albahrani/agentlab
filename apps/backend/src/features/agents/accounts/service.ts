@@ -2,8 +2,8 @@
 // tools held back and the code index).
 import { Context, Effect, Layer } from 'effect';
 import type { Summary } from '@agentlab/core/accounts';
-import { AgentCtx } from '../../../accounts/utils/ctx.ts';
-import { IndexQueue } from '../../../accounts/utils/queues.ts';
+import { AgentCtx } from '../../../entry/accounts/ctx.ts';
+import { IndexQueue } from '../../../utils/queue.ts';
 import { SignInsService } from '../../sign-ins/index.ts';
 import { summary } from './utils/summary.ts';
 
