@@ -5,6 +5,7 @@ import {
   MenuContent,
   MenuContextTrigger,
   MenuGroup,
+  MenuCheckboxItem,
   MenuItem,
   MenuSeparator,
   MenuTrigger,
@@ -29,18 +30,32 @@ export interface RowAction {
   /** Removes or ends something: red, after a line, last. */
   danger?: boolean;
   disabled?: boolean;
+  /** A toggle: it shows whether it is on, and no other action shows a check. */
+  checked?: boolean;
 }
 
 /** A menu's actions: the safe ones, then the ones that remove or end something, after a line. */
 export function MenuActions({ actions }: { actions: readonly RowAction[] }) {
   const safe = actions.filter((a) => !a.danger);
   const danger = actions.filter((a) => a.danger);
-  const item = (a: RowAction) => (
-    <MenuItem key={a.label} disabled={a.disabled} onClick={a.onSelect} {...stylex.props(a.danger && styles.danger)}>
-      {a.icon && <Icon name={glyph(a.icon)} />}
-      {a.label}
-    </MenuItem>
-  );
+  const item = (a: RowAction) =>
+    a.checked === undefined ? (
+      <MenuItem key={a.label} disabled={a.disabled} onClick={a.onSelect} {...stylex.props(a.danger && styles.danger)}>
+        {a.icon && <Icon name={glyph(a.icon)} />}
+        {a.label}
+      </MenuItem>
+    ) : (
+      <MenuCheckboxItem
+        key={a.label}
+        value={a.label}
+        closeOnSelect
+        checked={a.checked}
+        disabled={a.disabled}
+        onCheckedChange={a.onSelect}
+      >
+        {a.label}
+      </MenuCheckboxItem>
+    );
   return (
     <>
       {safe.length > 0 && <MenuGroup>{safe.map(item)}</MenuGroup>}

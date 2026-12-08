@@ -9,14 +9,14 @@ import { Decide } from './decide';
 import { agoShort, timeOfDay } from '../lib/format';
 import {
   askedBy,
-  inbox,
+  awake,
+  inboxRows,
   inboxView,
   INBOX_TABS,
-  isUnread,
   laterChoices,
   rowKey,
   samePerson,
-  worthALook,
+  unreadCounts,
   type InboxRow,
   type InboxTab,
 } from '../lib/inbox';
@@ -27,6 +27,7 @@ import {
   AgentMark,
   Button,
   ConfirmDialog,
+  Count,
   Disclosure,
   EmptyState,
   GlyphTile,
@@ -56,7 +57,6 @@ import {
   sayError,
   type SwipeAction,
 } from '../ds';
-import { answered } from '../lib/decision';
 import { useShell } from '../shell/context';
 import { inHub } from '../shell/places';
 import { useLive } from './live';
@@ -320,13 +320,7 @@ export default function NeedsYou() {
   const needs = overview.data?.needs ?? [];
   const snoozed = overview.data?.snoozed ?? {};
   const until = (r: InboxRow) => snoozed[rowKey(r)] ?? 0;
-  // what is on the table: the decisions still waiting, what waits on you, then what only happened
-  const all = [
-    ...inbox(needs).filter(
-      (r) => !r.d || (r.d.state === 'waiting' && !answered(decisions.stateOf(r.d.id))) || decisions.stateOf(r.d.id) === 'failed',
-    ),
-    ...worthALook(needs).map((need): InboxRow => ({ need })),
-  ];
+  const all = inboxRows(needs, decisions.stateOf);
   const [kept, setTab] = usePref<InboxTab>('needs-tab', INBOX_TABS, 'priority');
   const [readShown, setReadShown] = usePref('needs-read', ['hide', 'show'], 'hide');
   const showRead = readShown === 'show';
@@ -334,12 +328,12 @@ export default function NeedsYou() {
   // a link (a push notification) opens on its decision even when it was put off
   const [params] = useSearchParams();
   const linked = params.get('decision') ?? '';
-  const here = all.filter((r) => until(r) <= now || rowKey(r) === linked);
+  const here = awake(all, snoozed, now, linked);
   const later = all.filter((r) => !here.includes(r));
   // a link to a decision opens on Priority, where it is
   const tab = params.get('decision') ? 'priority' : kept;
   const rows = inboxView(here, tab, showRead);
-  const unread = here.filter(isUnread).length;
+  const counts = unreadCounts(here);
   const unreadNotices = here.some((r) => r.need.notice && !r.need.notice.read);
   // picked on a desktop, first on a phone
   const asks = rows
@@ -378,24 +372,23 @@ export default function NeedsYou() {
     };
   }, [wide, asks, current, decisions]);
 
-  const status = overview.isPending ? undefined : unread ? (
+  const status = overview.isPending ? undefined : counts.priority ? (
     <Status tone="warn" toned>
-      {unread} unread
+      {counts.priority} unread
     </Status>
   ) : (
     <Status tone="ok">All caught up</Status>
   );
   const menu = [
     {
-      label: showRead ? 'Hide read' : 'Show read',
-      icon: 'eye',
+      label: 'Show read',
+      checked: showRead,
       onSelect: () => {
         setReadShown(showRead ? 'hide' : 'show');
       },
     },
     {
       label: 'Mark all as read',
-      icon: 'check',
       disabled: !unreadNotices,
       onSelect: () => {
         post('/api/docket/read-inbox', {}).then(
@@ -408,6 +401,22 @@ export default function NeedsYou() {
 
   return (
     <Screen title="Needs you" status={status} menu={menu}>
+      {!overview.isPending && (
+        <SegmentedControl
+          stretch
+          aria-label="Inbox"
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v === 'other' ? 'other' : 'priority');
+          }}
+        >
+          {INBOX_TABS.map((t) => (
+            <SegmentedControlItem key={t} value={t}>
+              {t === 'priority' ? 'Priority' : 'Other'} {counts[t] > 0 && <Count n={counts[t]} />}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      )}
       {live.length > 0 && (
         <Stack gap="section" label="Working now">
           <SectionHeader title="Working now" count={live.length} />
@@ -434,17 +443,6 @@ export default function NeedsYou() {
         <SkeletonRows count={5} />
       ) : (
         <>
-          <SegmentedControl
-            stretch
-            aria-label="Inbox"
-            value={tab}
-            onValueChange={(v) => {
-              setTab(v === 'other' ? 'other' : 'priority');
-            }}
-          >
-            <SegmentedControlItem value="priority">Priority</SegmentedControlItem>
-            <SegmentedControlItem value="other">Other</SegmentedControlItem>
-          </SegmentedControl>
           {rows.length === 0 && (
             <EmptyState icon={<Icon name="inbox" />} title={showRead ? 'Nothing here' : 'No unread notifications'}>
               What your agents and companions ask of you shows up here.

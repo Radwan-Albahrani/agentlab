@@ -124,9 +124,10 @@ describe('Needs you', () => {
     expect(screen.getByText('No unread notifications')).toBeTruthy();
   });
 
-  it('counts a notice as unread, under Other, and leaves Priority empty', async () => {
+  it('counts a notice as unread on Other only, and leaves Priority empty', async () => {
     show([mention]);
-    await expect(screen.findByText('1 unread')).resolves.toBeTruthy();
+    await expect(screen.findByRole('radio', { name: 'Other 1' })).resolves.toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Priority' })).toBeTruthy();
     expect(screen.getByText('No unread notifications')).toBeTruthy();
   });
 
@@ -154,7 +155,7 @@ describe('Needs you', () => {
 
   it('a mention is under Other, unread until opened, and opening it reads it', async () => {
     show([mention]);
-    fireEvent.click(await screen.findByRole('radio', { name: 'Other' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /^Other/ }));
     const row = await screen.findByRole('link', { name: /Sign in with a passkey/ });
     expect(row.getAttribute('href')).toBe('/docket/ENG-9#comment-c7');
     expect(within(row).getByText('Mentioned you, unread')).toBeTruthy();

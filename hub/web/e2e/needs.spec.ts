@@ -53,12 +53,14 @@ interface Need {
 }
 
 /** Opens the bar's ••• menu and picks an item of the inbox's own. */
-async function barMenu(page: Page, item: string) {
+async function barMenu(page: Page, item: 'Show read' | 'Mark all as read') {
   await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
-  await menuItem(page, item).click();
+  // Show read is a toggle, the other an action
+  await menuItem(page, item, { role: item === 'Show read' ? 'menuitemcheckbox' : 'menuitem' }).click();
 }
 
-const inboxTab = (page: Page, name: 'Priority' | 'Other') => page.getByRole('radio', { name });
+// a tab's name carries its unread count (Priority 10)
+const inboxTab = (page: Page, name: 'Priority' | 'Other') => page.getByRole('radio', { name: new RegExp(`^${name}`) });
 
 const decisionsList = (page: Page) => page.getByRole('main').getByRole('group', { name: 'Decisions' });
 
@@ -428,7 +430,7 @@ test('the default view is unread only; a read notice leaves it, Show read brings
   await expect(inboxTab(page, 'Other')).toBeChecked();
   await expect(main.getByRole('listitem').filter({ hasText: 'Sara commented' })).toHaveCount(1);
   await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
-  await expect(menuItem(page, 'Hide read')).toBeVisible();
+  await expect(menuItem(page, 'Show read', { role: 'menuitemcheckbox' })).toBeChecked();
 });
 
 test('Priority holds what waits on you and Other what only happened @one-theme', async ({ page }) => {
@@ -457,8 +459,26 @@ for (const phone of [false, true]) {
         if (shots) await page.screenshot({ path: `${shots}/inbox-${tab.toLowerCase()}-${width}-${theme}.png`, fullPage: true });
       }
       await barMenu(page, 'Show read');
+      await page.waitForTimeout(600); // the menu has closed and the rows settled
       if (shots) await page.screenshot({ path: `${shots}/inbox-other-read-${width}-${theme}.png`, fullPage: true });
-      await barMenu(page, 'Hide read');
+      await inboxTab(page, 'Priority').click();
+      await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
+      await expect(menuItem(page, 'Mark all as read')).toBeVisible();
+      await expect(menuItem(page, 'Show read', { role: 'menuitemcheckbox' })).toBeChecked();
+      if (shots) await page.screenshot({ path: `${shots}/inbox-menu-${width}-${theme}.png` });
+      await page.keyboard.press('Escape');
+      await barMenu(page, 'Show read'); // off again
+      if (phone) {
+        // the keyboard up over a decision's Change… field: the layout is as short as a phone with its keyboard
+        await page.getByRole('main').getByRole('button', { name: 'Change…' }).first().click();
+        const field = page.getByRole('textbox', { name: 'What to change' }).first();
+        await field.fill('Say 09:40');
+        await page.setViewportSize({ width, height: 400 });
+        await field.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(500);
+        if (shots) await page.screenshot({ path: `${shots}/inbox-keyboard-${width}-${theme}.png` });
+        await page.setViewportSize({ width, height: 844 });
+      }
     }
     await overviewWith(page, (d) => {
       d.needs = [];

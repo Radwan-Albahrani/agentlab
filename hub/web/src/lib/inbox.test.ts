@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NeedItem } from '@agentlab/core/hub';
 import type { Decision } from '@agentlab/core/hub-companions';
-import { inbox, inboxView, isUnread, samePerson, tabOf, worthALook } from './inbox';
+import { awake, inbox, inboxRows, inboxView, isUnread, samePerson, tabOf, unreadCounts, worthALook } from './inbox';
 
 const need = (title: string, over: Partial<NeedItem> = {}): NeedItem => ({
   key: title,
@@ -84,13 +84,14 @@ const notice = (title: string, badge: NeedItem['badge'], read: boolean) => ({
   need: need(title, { badge, count: 0, tone: 'info', notice: { id: 1, read } }),
 });
 
-test('Priority is decisions, waiting badges and counted or failed items; Other is what only happened', () => {
+test('Priority is decisions, waiting notices and anything with no notice; Other is notices that only say what happened', () => {
   const badges = ['question', 'review', 'merge', 'plan', 'start', 'failed'] as const;
   for (const b of badges) expect(tabOf(notice(b, b, false))).toBe('priority');
   for (const b of ['mention', 'comment', 'assigned', 'done', 'canceled', 'invite'] as const)
     expect(tabOf(notice(b, b, false))).toBe('other');
   expect(tabOf({ need: need('disk') })).toBe('priority');
-  expect(tabOf({ need: need('fine', { count: 0, tone: 'info' }) })).toBe('other');
+  // a setup to finish has no notice to mark read, so it is Priority too
+  expect(tabOf({ need: need('not set up', { count: 0, tone: 'info' }) })).toBe('priority');
   expect(tabOf({ need: need('scout'), d: decision('post', 1) })).toBe('priority');
 });
 
@@ -108,4 +109,19 @@ test('the view shows one tab, unread only unless read is shown', () => {
   expect(titles('other', true)).toEqual(['new', 'old']);
   expect(titles('priority', false)).toEqual([]);
   expect(titles('priority', true)).toEqual(['ask']);
+});
+
+test('the inbox has one count: unread rows per tab, not counting what is put off or answered', () => {
+  const answered = need('scout', { count: 1, companion: null, decisions: [decision('draft', 1)] });
+  const needs = [
+    answered,
+    need('disk'),
+    need('mentioned', { count: 0, tone: 'info', badge: 'mention', notice: { id: 1, read: false } }),
+    need('commented', { count: 0, tone: 'info', badge: 'comment', notice: { id: 2, read: true } }),
+    need('later', { count: 0, tone: 'info', badge: 'mention', notice: { id: 3, read: false } }),
+  ];
+  const state = (id: string) => (id === 'draft' ? 'done' : 'waiting');
+  const rows = awake(inboxRows(needs, state), { later: 9999 }, 100);
+  expect(rows.map((r) => r.need.title)).toEqual(['disk', 'mentioned', 'commented']);
+  expect(unreadCounts(rows)).toEqual({ priority: 1, other: 1 });
 });
