@@ -3,12 +3,11 @@
 import { isCompanionName, RESERVED } from '@agentlab/core/names';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import * as apply from './apply.ts';
-import * as config from './config.ts';
-import type { Cluster } from './config.ts';
-import * as deploy from './deploy.ts';
-import * as render from './render.ts';
-import { exists, Failed, isDir, Needs, needRoot, Plan, run, say, stamp } from './util.ts';
+import * as apply from './commands/apply.ts';
+import * as config from './utils/config.ts';
+import type { Cluster } from './utils/config.ts';
+import { deploy, render } from './features/stacks/index.ts';
+import { exists, Failed, isDir, Needs, needRoot, Plan, run, say, stamp } from './utils/util.ts';
 
 export async function create(
   configPath: string,

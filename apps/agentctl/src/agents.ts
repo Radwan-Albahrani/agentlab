@@ -1,15 +1,13 @@
 // `agentctl agent add | set | remove | list | adopt`.
 import { readFileSync, statSync } from 'node:fs';
-import * as apply from './apply.ts';
+import * as apply from './commands/apply.ts';
 import * as cloudflare from './cloudflare.ts';
-import * as config from './config.ts';
-import type { AgentCfg, Cluster } from './config.ts';
-import * as deploy from './deploy.ts';
-import * as diskimages from './diskimages.ts';
-import * as disks from './disks.ts';
-import * as render from './render.ts';
-import * as tomledit from './tomledit.ts';
-import { editKeeping, exists, Failed, isDir, Needs, needRoot, Plan, say, warn } from './util.ts';
+import * as config from './utils/config.ts';
+import type { AgentCfg, Cluster } from './utils/config.ts';
+import { deploy, render } from './features/stacks/index.ts';
+import { diskimages, disks } from './features/storage/index.ts';
+import * as tomledit from './utils/tomledit.ts';
+import { editKeeping, exists, Failed, isDir, Needs, needRoot, Plan, say, warn } from './utils/util.ts';
 
 export interface AgentRow {
   id: string;

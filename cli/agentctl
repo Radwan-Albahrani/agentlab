@@ -164,7 +164,7 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
       [ -x "$BUN_ROOT/$floor/bun" ] || install_bun "$floor"
       runner="$BUN_ROOT/$floor/bun"
     fi
-    overlay_args="$RELEASES/$name.tmp/apps/agentctl/src/overlay.ts $RELEASES/$name.tmp $OVERLAY --record"
+    overlay_args="$RELEASES/$name.tmp/apps/agentctl/src/features/updates/utils/overlay.ts $RELEASES/$name.tmp $OVERLAY --record"
     [ -f "$RELEASES/current/.built" ] && overlay_args="$overlay_args --before $(readlink -f "$RELEASES/current")"
     # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
     "$runner" $overlay_args || die "this install's dependency versions could not be applied to $RELEASES/$name.tmp"
@@ -177,7 +177,7 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
       die "the companion template could not be built in $RELEASES/$name.tmp"
     # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says
     # containers may mount this release (release.ts)
-    finish_args="apps/agentctl/src/release.ts finish $RELEASES/$name.tmp"
+    finish_args="apps/agentctl/src/features/stacks/utils/release.ts finish $RELEASES/$name.tmp"
     [ -f "$RELEASES/current/.built" ] && finish_args="$finish_args --previous $(readlink -f "$RELEASES/current")"
     # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" $finish_args >/dev/null) ||

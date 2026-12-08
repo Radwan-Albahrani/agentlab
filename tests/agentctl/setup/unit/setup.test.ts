@@ -5,16 +5,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync,
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import * as cloudflare from '#agentctl/src/cloudflare.ts';
-import * as config from '#agentctl/src/config.ts';
+import * as config from '#agentctl/src/utils/config.ts';
 import * as install from '#agentctl/src/install.ts';
-import * as lock from '#agentctl/src/lock.ts';
+import * as lock from '#agentctl/src/utils/lock.ts';
 import { main } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/privileges.ts';
-import * as secret from '#agentctl/src/secret.ts';
+import * as privileges from '#agentctl/src/commands/privileges.ts';
+import * as secret from '#agentctl/src/features/secrets/utils/secret.ts';
 import * as setup from '#agentctl/src/setup.ts';
-import * as update from '#agentctl/src/update.ts';
-import * as util from '#agentctl/src/util.ts';
-import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/util.ts';
+import * as update from '#agentctl/src/commands/update.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/utils/util.ts';
 import { at, quiet, tempDir } from '../../support/helpers.ts';
 
 const MACHINE: setup.Facts = { name: 'box', tailnet: '', kvm: false, wsl: false };

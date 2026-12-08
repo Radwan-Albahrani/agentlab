@@ -1,15 +1,15 @@
 // Ported from cli/tests/test_health.py: agent readiness, doctor's health and core checks, and companion stacks.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import * as config from '#agentctl/src/config.ts';
-import type { StackKind } from '#agentctl/src/coolify.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as doctor from '#agentctl/src/doctor.ts';
-import * as health from '#agentctl/src/health.ts';
-import * as render from '#agentctl/src/render.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as doctor from '#agentctl/src/commands/doctor.ts';
+import * as health from '#agentctl/src/features/stacks/utils/health.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/template.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/util.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { at, companion, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 afterEach(() => {

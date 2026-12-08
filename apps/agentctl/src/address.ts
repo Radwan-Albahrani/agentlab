@@ -2,12 +2,12 @@
 import { hubUrls } from '@agentlab/platform/cluster';
 import { LABEL } from '@agentlab/core/names';
 import { readFileSync } from 'node:fs';
-import * as apply from './apply.ts';
-import * as config from './config.ts';
-import type { Cluster } from './config.ts';
+import * as apply from './commands/apply.ts';
+import * as config from './utils/config.ts';
+import type { Cluster } from './utils/config.ts';
 import * as hostagent from './hostagent.ts';
-import * as tomledit from './tomledit.ts';
-import { editKeeping, Needs, needRoot, say } from './util.ts';
+import * as tomledit from './utils/tomledit.ts';
+import { editKeeping, Needs, needRoot, say } from './utils/util.ts';
 
 export interface Addresses {
   short_host: string; // '' when there is none

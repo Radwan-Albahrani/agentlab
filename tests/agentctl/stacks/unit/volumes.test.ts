@@ -2,11 +2,11 @@
 // folders apply makes, and that a writable volume counts as container-writable for the host agent.
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/apply.ts';
-import * as config from '#agentctl/src/config.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import * as config from '#agentctl/src/utils/config.ts';
 import * as hostagent from '#agentctl/src/hostagent.ts';
-import * as render from '#agentctl/src/render.ts';
-import { OUT, Plan } from '#agentctl/src/util.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/wslhost.ts';
 import { BASE, problems, quiet, raw, tempDir } from '../../support/helpers.ts';
 

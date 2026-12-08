@@ -2,12 +2,12 @@
 // it points at stays as it was, and the other agents' steps still run.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
-import * as apply from '#agentctl/src/apply.ts';
-import type { AgentCfg, Cluster, CompanionCfg } from '#agentctl/src/config.ts';
-import * as render from '#agentctl/src/render.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import type { AgentCfg, Cluster, CompanionCfg } from '#agentctl/src/utils/config.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/template.ts';
-import * as util from '#agentctl/src/util.ts';
-import { OUT, Plan } from '#agentctl/src/util.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

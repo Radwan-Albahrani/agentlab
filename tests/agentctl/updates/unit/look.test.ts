@@ -1,9 +1,9 @@
 // agentctl update in a terminal: whole runs rendered to strings on a fake terminal at 80 and 60 columns, in color,
 // with 24-bit color, and with NO_COLOR. Escapes show as ⎋ in the snapshots so a change to a frame reads in review.
 import { afterEach, describe, expect, test } from 'bun:test';
-import * as look from '#agentctl/src/look.ts';
-import { Steps, type Sink } from '#agentctl/src/steps.ts';
-import { Failed, OUT, warn } from '#agentctl/src/util.ts';
+import * as look from '#agentctl/src/utils/look.ts';
+import { Steps, type Sink } from '#agentctl/src/utils/steps.ts';
+import { Failed, OUT, warn } from '#agentctl/src/utils/util.ts';
 import { quiet } from '../../support/helpers.ts';
 
 const BASIC: look.Style = { color: true, truecolor: false, light: false };

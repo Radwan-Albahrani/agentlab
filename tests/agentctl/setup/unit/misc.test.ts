@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as deploy from '#agentctl/src/deploy.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as hostsfile from '#agentctl/src/hostsfile.ts';
 import * as init from '#agentctl/src/init.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Failed, LAUNCHER, Needs, OUT, Plan } from '#agentctl/src/util.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Failed, LAUNCHER, Needs, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, EXAMPLE, quiet, tempDir } from '../../support/helpers.ts';
 
 const IS_ROOT = process.getuid?.() === 0;

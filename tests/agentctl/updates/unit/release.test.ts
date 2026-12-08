@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import * as release from '#agentctl/src/release.ts';
-import { Failed } from '#agentctl/src/util.ts';
+import * as release from '#agentctl/src/features/stacks/utils/release.ts';
+import { Failed } from '#agentctl/src/utils/util.ts';
 import { tempDir } from '../../support/helpers.ts';
 
 let dir = '';

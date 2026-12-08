@@ -12,14 +12,14 @@ import {
   writeSync,
 } from 'node:fs';
 import * as agents from '#agentctl/src/agents.ts';
-import * as config from '#agentctl/src/config.ts';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as diskimages from '#agentctl/src/diskimages.ts';
-import * as disks from '#agentctl/src/disks.ts';
-import * as doctor from '#agentctl/src/doctor.ts';
-import { Checks } from '#agentctl/src/health.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Needs } from '#agentctl/src/util.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as diskimages from '#agentctl/src/features/storage/utils/diskimages.ts';
+import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
+import * as doctor from '#agentctl/src/commands/doctor.ts';
+import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Needs } from '#agentctl/src/utils/util.ts';
 import { hostEvents, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

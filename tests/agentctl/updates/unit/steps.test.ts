@@ -1,12 +1,12 @@
 // agentctl update's quiet output: a line per step, the details in a log, warnings and failures always in full.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { Cluster } from '#agentctl/src/config.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
-import * as deps from '#agentctl/src/deps.ts';
-import * as health from '#agentctl/src/health.ts';
-import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/steps.ts';
-import * as update from '#agentctl/src/update.ts';
-import { OUT, say, warn } from '#agentctl/src/util.ts';
+import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
+import * as health from '#agentctl/src/features/stacks/utils/health.ts';
+import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/utils/steps.ts';
+import * as update from '#agentctl/src/commands/update.ts';
+import { OUT, say, warn } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve } from '../../support/helpers.ts';
 
 function sink(tty = false, now = (): number => 0): Sink & { text: () => string } {
@@ -87,6 +87,7 @@ describe('Steps', () => {
   test('verbose, or --json, prints no step lines and keeps every detail', async () => {
     const s = sink();
     OUT.json = true;
+    OUT.messages = [];
     const steps = new Steps(true, s);
     expect(steps.on).toBe(false);
     await steps.run(

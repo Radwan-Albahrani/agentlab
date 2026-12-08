@@ -3,11 +3,11 @@ import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as channels from '#agentctl/src/channels.ts';
-import * as config from '#agentctl/src/config.ts';
-import * as render from '#agentctl/src/render.ts';
+import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as wslhost from '#agentctl/src/wslhost.ts';
-import { OUT } from '#agentctl/src/util.ts';
+import { OUT } from '#agentctl/src/utils/util.ts';
 import { at, BASE, quiet, raw } from '../../support/helpers.ts';
 
 beforeAll(() => {

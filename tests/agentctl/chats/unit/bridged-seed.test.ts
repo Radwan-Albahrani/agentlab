@@ -2,9 +2,9 @@
 import { openCompanionDb, tasks } from '@agentlab/platform/companion';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/apply.ts';
-import type { Cluster } from '#agentctl/src/config.ts';
-import { AGENT_UID, Plan } from '#agentctl/src/util.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import { AGENT_UID, Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

@@ -3,15 +3,15 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import * as codeindex from '#agentctl/src/codeindex.ts';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import { Checks } from '#agentctl/src/health.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/hostagent.ts';
-import * as images from '#agentctl/src/images.ts';
-import * as pins from '#agentctl/src/pins.ts';
-import { Steps } from '#agentctl/src/steps.ts';
-import * as update from '#agentctl/src/update.ts';
-import * as util from '#agentctl/src/util.ts';
+import * as images from '#agentctl/src/features/stacks/utils/images.ts';
+import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
+import { Steps } from '#agentctl/src/utils/steps.ts';
+import * as update from '#agentctl/src/commands/update.ts';
+import * as util from '#agentctl/src/utils/util.ts';
 import { ONE, quiet, resolve } from '../../support/helpers.ts';
 
 afterEach(() => {

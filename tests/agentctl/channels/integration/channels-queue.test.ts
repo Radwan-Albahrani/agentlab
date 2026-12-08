@@ -6,8 +6,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Inbound, inboundQueue, Outbound, outboundQueue } from '@agentlab/core/channels';
 import { add, connection, defineJob, eventsOf, handle, queueOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, QueueEvents, Worker } from 'bullmq';
-import * as channels from '#agentctl/src/channels.ts';
-import * as config from '#agentctl/src/config.ts';
+import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
+import * as config from '#agentctl/src/utils/config.ts';
 import { BASE, raw } from '../../support/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

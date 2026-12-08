@@ -1,7 +1,7 @@
 // runAsync's time limit: a command past it is a timeout, however it ends, so an image build stopped for time is never
 // mistaken for one that failed (which would hold the build pins and build again).
 import { describe, expect, test } from 'bun:test';
-import { Failed, runAsync, TimeoutExpired } from '#agentctl/src/util.ts';
+import { Failed, runAsync, TimeoutExpired } from '#agentctl/src/utils/util.ts';
 
 describe('runAsync', () => {
   test('a command that handles the stop signal and exits with its own code is still a timeout', async () => {

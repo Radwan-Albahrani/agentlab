@@ -5,12 +5,12 @@
 // back to Windows, and for the disk budget the journal's size cap, BuildKit's GC and the daily trim that lets the disk
 // images shrink. A failure only warns.
 import { rmSync } from 'node:fs';
-import * as config from './config.ts';
-import type { Cluster } from './config.ts';
-import * as disks from './disks.ts';
+import * as config from './utils/config.ts';
+import type { Cluster } from './utils/config.ts';
+import { disks } from './features/storage/index.ts';
 import { folder as hostAgentFolder } from './hostagent.ts';
-import * as storagegc from './storagegc.ts';
-import { exists, readText, run, warn, writeIfChanged, type Plan } from './util.ts';
+import { storagegc } from './features/safeguards/index.ts';
+import { exists, readText, run, warn, writeIfChanged, type Plan } from './utils/util.ts';
 
 export const files = {
   script: '/usr/local/sbin/agentlab-autoheal',

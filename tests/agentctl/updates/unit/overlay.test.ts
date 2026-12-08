@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as overlay from '#agentctl/src/overlay.ts';
-import * as update from '#agentctl/src/update.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as overlay from '#agentctl/src/features/updates/utils/overlay.ts';
+import * as update from '#agentctl/src/commands/update.ts';
 import { BASE, quiet, REPO, resolve, tempDir } from '../../support/helpers.ts';
 
 // the dry run reads HEAD's files from git: a copy outside a checkout (the deps check's scratch) has none

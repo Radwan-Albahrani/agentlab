@@ -114,7 +114,7 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
       > /usr/share/novnc/index.html
 
 # Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs); the agent's queue (Valkey,
-# supervisord's `queue`). Their code is not in the image: it is the current release (apps/agentctl/src/release.ts), which
+# supervisord's `queue`). Their code is not in the image: it is the current release (apps/agentctl/src/features/stacks/utils/release.ts), which
 # the agent's container mounts read-only (see the end of this file).
 COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/

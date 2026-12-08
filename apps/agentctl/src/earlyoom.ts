@@ -1,7 +1,7 @@
 // earlyoom on the host: it kills the largest runaway (a test suite, a browser, an agent's build) while the host can
 // still act, before the kernel's OOM killer comes too late and a WSL host freezes whole. Installed, configured and
 // enabled by `install`, `apply` and `update` (through apply), like the base packages.
-import { readText, run, warn, which, writeIfChanged, type Plan } from './util.ts';
+import { readText, run, warn, which, writeIfChanged, type Plan } from './utils/util.ts';
 
 export const files = { config: '/etc/default/earlyoom' };
 

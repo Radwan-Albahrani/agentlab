@@ -3,32 +3,30 @@ import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
 import * as address from './address.ts';
 import * as agents from './agents.ts';
-import * as apply from './apply.ts';
-import { HelpShown, ParseError, parse, type Args, type Command } from './args.ts';
-import * as backup from './backup.ts';
+import * as apply from './commands/apply.ts';
+import { HelpShown, ParseError, parse, type Args, type Command } from './utils/args.ts';
+import { backup } from './features/backups/index.ts';
 import * as cloudflare from './cloudflare.ts';
 import * as channelops from './channelops.ts';
 import * as companions from './companions.ts';
-import * as config from './config.ts';
-import * as convert from './convert.ts';
-import * as diskimages from './diskimages.ts';
-import * as doctor from './doctor.ts';
-import type { Check } from './health.ts';
+import * as config from './utils/config.ts';
+import { convert, diskimages, poolfolders } from './features/storage/index.ts';
+import * as doctor from './commands/doctor.ts';
+import type { Check } from './features/stacks/index.ts';
 import * as hostagent from './hostagent.ts';
-import * as images from './images.ts';
+import { images } from './features/stacks/index.ts';
 import * as init from './init.ts';
 import * as install from './install.ts';
-import * as lock from './lock.ts';
-import * as poolfolders from './poolfolders.ts';
-import * as privileges from './privileges.ts';
-import * as reload from './reload.ts';
-import * as secret from './secret.ts';
+import * as lock from './utils/lock.ts';
+import * as privileges from './commands/privileges.ts';
+import { reload } from './features/updates/index.ts';
+import { secret } from './features/secrets/index.ts';
 import * as setup from './setup.ts';
-import * as sizing from './sizing.ts';
-import * as status from './status.ts';
-import * as steps from './steps.ts';
-import * as storagegc from './storagegc.ts';
-import * as update from './update.ts';
+import * as sizing from './commands/sizing.ts';
+import * as status from './commands/status.ts';
+import * as steps from './utils/steps.ts';
+import { storagegc } from './features/safeguards/index.ts';
+import * as update from './commands/update.ts';
 import {
   clock,
   errorText,
@@ -43,7 +41,7 @@ import {
   warn,
   type Json,
   type Sleep,
-} from './util.ts';
+} from './utils/util.ts';
 import * as wslhost from './wslhost.ts';
 
 export type Result = Json; // a command's --json result

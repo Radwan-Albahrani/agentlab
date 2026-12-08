@@ -2,11 +2,11 @@
 // the same inputs (and finds every stack running its images) is left out.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as render from '#agentctl/src/render.ts';
-import * as update from '#agentctl/src/update.ts';
-import * as util from '#agentctl/src/util.ts';
-import * as verified from '#agentctl/src/verified.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import * as update from '#agentctl/src/commands/update.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import * as verified from '#agentctl/src/utils/verified.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 // each test has a data folder of its own: what an apply recorded must not reach the next test
