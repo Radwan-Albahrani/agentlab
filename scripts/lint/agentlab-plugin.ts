@@ -61,11 +61,17 @@ function placeOf(rel: string): Place {
 }
 
 // the file an import names: as written, with an extension, or a folder's index
+const files = new Map<string, string>();
 function fileOf(root: string, rel: string): string {
-  const at = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
-    .map((x) => rel + x)
-    .find((p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile());
-  return at ?? rel;
+  const key = `${root}\0${rel}`;
+  const cached = files.get(key);
+  if (cached !== undefined) return cached;
+  const at =
+    ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
+      .map((x) => rel + x)
+      .find((p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile()) ?? rel;
+  files.set(key, at);
+  return at;
 }
 
 interface Target {

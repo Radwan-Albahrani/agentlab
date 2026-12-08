@@ -6,7 +6,7 @@
 // A path's weight: with a times file (main's, from `measure`), its lint time less the fastest path's (the start every
 // oxlint run pays once, whatever it lints), and the median for a path not measured; without one, its TypeScript files.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // The longest a shard's items can take on `workers` workers that each take the next item when free, in whatever order
 // they run (the browser suite runs in its projects' order, not by length): their share of the total plus most of the
@@ -60,11 +60,68 @@ export function lintWeights(times: Times): (path: string) => number | undefined 
   };
 }
 
+// A piece not measured yet weighs its share, by files, of the nearest folder up that was (times measured before the
+// folder was dealt in pieces).
+export function inheritedWeight(
+  weight: (unit: string) => number | undefined,
+  files: (path: string) => number,
+): (unit: string) => number | undefined {
+  return (unit) => {
+    const own = weight(unit);
+    if (own !== undefined) return own;
+    const mine = pathsOf(unit).reduce((sum, path) => sum + files(path), 0);
+    for (let up = dirname(unit.replace(/\/\*\.ts(?::\d+)?$/, '/x')); up !== '.' && up !== '/'; up = dirname(up)) {
+      const above = weight(up);
+      if (above !== undefined) return (above * mine) / Math.max(files(up), 1);
+    }
+    return undefined;
+  };
+}
+
 function tsFiles(path: string): number {
   if (!statSync(path).isDirectory()) return /\.tsx?$/.test(path) ? 1 : 0;
   return readdirSync(path, { withFileTypes: true })
     .filter((e) => e.name !== 'node_modules')
     .reduce((sum, e) => sum + tsFiles(join(path, e.name)), 0);
+}
+
+const LOOSE_CHUNK = 12;
+
+// The loose TypeScript files of a folder, as units named `<dir>/*.ts` (or `<dir>/*.ts:2`, ... when there are many).
+function looseUnits(dir: string, loose: string[]): string[] {
+  const chunks = Math.ceil(loose.length / LOOSE_CHUNK);
+  return Array.from({ length: chunks }, (_, i) => `${dir}/*.ts${i === 0 ? '' : `:${i + 1}`}`);
+}
+
+// A folder over `max` TypeScript files is dealt in pieces: each of its folders (split again the same way) and its own
+// files in chunks, as one oxlint run over a piece costs less than over the whole (type information is per file).
+export function unitsOf(path: string, max: number): string[] {
+  const dir = bare(path);
+  if (!statSync(dir).isDirectory() || tsFiles(dir) <= max) return [dir];
+  const entries = readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.name !== 'node_modules')
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+  const loose = entries.filter((e) => e.isFile() && /\.tsx?$/.test(e.name));
+  const folders = entries.filter((e) => e.isDirectory() && tsFiles(join(dir, e.name)) > 0);
+  return [
+    ...folders.flatMap((e) => unitsOf(join(dir, e.name), max)),
+    ...looseUnits(
+      dir,
+      loose.map((e) => e.name),
+    ),
+  ];
+}
+
+// The paths oxlint is given for a unit.
+export function pathsOf(unit: string): string[] {
+  const m = /^(.*)\/\*\.ts(?::(\d+))?$/.exec(unit);
+  if (!m) return [unit];
+  const loose = readdirSync(m[1] ?? '', { withFileTypes: true })
+    .filter((e) => e.isFile() && /\.tsx?$/.test(e.name))
+    .map((e) => `${m[1]}/${e.name}`)
+    .toSorted();
+  const at = (Number(m[2] ?? 1) - 1) * LOOSE_CHUNK;
+  return loose.slice(at, at + LOOSE_CHUNK);
 }
 
 // oxlint's own time, from its "Finished in 3.3s" or "Finished in 894ms" line.
@@ -74,30 +131,51 @@ export function finishedIn(output: string): number | undefined {
   return Math.round(Number(m[1]) * (m[2] === 's' ? 1000 : 1));
 }
 
-function measure(paths: string[]): Times {
+function measure(units: string[]): Times {
   const ms: Record<string, number> = {};
-  for (const path of paths) {
-    const ran = Bun.spawnSync(['bun', './node_modules/.bin/oxlint', '--disable-nested-config', '--type-aware', path], {
-      stderr: 'pipe',
-    });
+  for (const unit of units) {
+    const ran = Bun.spawnSync(
+      [
+        'bun',
+        './node_modules/.bin/oxlint',
+        '--disable-nested-config',
+        '--type-aware',
+        '--format=default',
+        ...pathsOf(unit),
+      ],
+      { stderr: 'pipe' },
+    );
     const took = finishedIn(`${ran.stdout.toString()}\n${ran.stderr.toString()}`);
-    if (took === undefined) throw new Error(`oxlint on ${path} said no time:\n${ran.stderr.toString()}`);
-    ms[bare(path)] = took;
+    if (took === undefined) throw new Error(`oxlint on ${unit} said no time:\n${ran.stderr.toString()}`);
+    ms[unit] = took;
   }
   return { version: 1, ms };
+}
+
+const unitFiles = (unit: string) => pathsOf(unit).reduce((sum, path) => sum + tsFiles(path), 0);
+
+// --split <n>: folders over n TypeScript files are dealt in pieces (see unitsOf).
+function split(args: string[]): { max: number; rest: string[] } {
+  const at = args.indexOf('--split');
+  if (at < 0) return { max: Infinity, rest: args };
+  return { max: Number(args[at + 1]), rest: args.filter((_, i) => i !== at && i !== at + 1) };
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args[0] === 'measure') {
-    console.log(JSON.stringify(measure(args.slice(1)), null, 1));
+    const { max, rest } = split(args.slice(1));
+    console.log(JSON.stringify(measure(rest.flatMap((path) => unitsOf(path, max))), null, 1));
   } else {
-    const [n = '1', me = '1', ...rest] = args;
+    const [n = '1', me = '1', ...more] = args;
+    const { max, rest } = split(more);
     const at = rest.indexOf('--times');
     const file = at >= 0 ? (rest[at + 1] ?? '') : '';
     const paths = at >= 0 ? rest.filter((_, i) => i !== at && i !== at + 1) : rest;
     const times = file && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Times) : undefined;
-    const weight = times && Object.keys(times.ms).length ? lintWeights(times) : tsFiles;
-    for (const path of byWeight(paths, weight, Number(n))[Number(me) - 1] ?? []) console.log(path);
+    const weight = times && Object.keys(times.ms).length ? inheritedWeight(lintWeights(times), tsFiles) : unitFiles;
+    const units = paths.flatMap((path) => unitsOf(path, max));
+    for (const unit of byWeight(units, weight, Number(n))[Number(me) - 1] ?? [])
+      for (const p of pathsOf(unit)) console.log(p);
   }
 }
