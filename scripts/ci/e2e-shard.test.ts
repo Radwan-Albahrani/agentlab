@@ -9,6 +9,21 @@ test("a test's key drops its line and column, which move as the spec is edited",
   );
 });
 
+test('a test keeps its measured time when its spec moves to another folder', () => {
+  const moved = '[phone-light] › app/e2e/shell.spec.ts:274:3 › a tap is handled @phone';
+  expect(key(moved)).toBe('[phone-light] › shell.spec.ts › a tap is handled @phone');
+  const shards = deal(
+    [moved, line('dark', 1, 'a'), line('dark', 2, 'b')],
+    {
+      '[phone-light] › e2e/shell.spec.ts › a tap is handled @phone': 30_000,
+      [key(line('dark', 1, 'a'))]: 1000,
+      [key(line('dark', 2, 'b'))]: 1000,
+    },
+    2,
+  );
+  expect(shards.find((s) => s.includes(moved))).toEqual([moved]);
+});
+
 test('every test lands in exactly one shard, new tests too', () => {
   const tests = Array.from({ length: 23 }, (_, i) => line('dark', i + 1, `t${i}`));
   const shards = deal(tests, { [key(tests[0] ?? '')]: 30_000 }, 5);

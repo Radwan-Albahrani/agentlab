@@ -7,12 +7,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { byWeight } from './deal.ts';
 
-// A test's key, without its line and column (they move as the spec is edited).
-export const key = (line: string) => line.trim().replace(/^(\[[^\]]+\] › [^:›]+):\d+:\d+ ›/, '$1 ›');
+// A test's key, without its spec's folder, line and column (they move as specs are edited and moved).
+export const key = (line: string) =>
+  line.trim().replace(/^(\[[^\]]+\] › )(?:[^:›]*\/)?([^/:›]+?)(?::\d+:\d+)? ›/, '$1$2 ›');
 
 // a new test weighs the median of the listed ones measured; 10 s when none is
-export const deal = (tests: string[], times: Record<string, number>, n: number): string[][] =>
-  byWeight(tests, (t) => times[key(t)], n, 10_000);
+export function deal(tests: string[], times: Record<string, number>, n: number): string[][] {
+  const measured = Object.fromEntries(Object.entries(times).map(([test, ms]) => [key(test), ms]));
+  return byWeight(tests, (t) => measured[key(t)], n, 10_000);
+}
 
 interface Suite {
   title: string;
