@@ -1,5 +1,5 @@
 // run_view and run_requests: reads and writes only, runs as stored (the agent's last report, no request shown over it).
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Docket } from '../../docket.ts';
 import { runRequests, runView } from '../../db/schema.ts';
@@ -64,7 +64,7 @@ export class RunsRepository extends Context.Service<RunsRepository, RunsStore>()
               .all()
               .map(toRun)
           : [],
-      countOf: (issue) => db.select({ id: runView.id }).from(runView).where(eq(runView.issueId, issue)).all().length,
+      countOf: (issue) => db.select({ n: count() }).from(runView).where(eq(runView.issueId, issue)).get()?.n ?? 0,
       newest: (issue, limit) =>
         db
           .select()

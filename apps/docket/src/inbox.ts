@@ -1,7 +1,7 @@
 // A person's Docket inbox: mentions, replies on issues they follow, issues they follow done or canceled, issues
 // assigned to them or their agents, asks from their agents' runs, invitations. Each new notice is also a `notify` job
 // to the hub (counts and identifiers only).
-import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, ne, type SQL } from 'drizzle-orm';
 import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket, type Notice, type NoticeActor } from '@agentlab/core/docket';
 import type { Output } from '@agentlab/core';
 import type { BoardRow, IssueRow } from './access.ts';
@@ -33,14 +33,20 @@ function stillAsks(ctx: Ctx, issue: string): boolean {
   return ctx.runs.ofIssues([issue]).some((r) => r.ask !== null && RUNNING.includes(r.stage));
 }
 
+function countOf(ctx: Ctx, where: SQL | undefined): number {
+  return ctx.db.select({ n: count() }).from(notices).where(where).get()?.n ?? 0;
+}
+
 // An ask notice counts while its ask is open: answering it anywhere (Needs you, the issue, a chat) clears it.
 export function unreadOf(ctx: Ctx, email: string): number {
-  return ctx.db
-    .select({ kind: notices.kind, issue: notices.issue })
+  const unread = and(eq(notices.person, email), eq(notices.read, false));
+  const asks = ctx.db
+    .select({ issue: notices.issue })
     .from(notices)
-    .where(and(eq(notices.person, email), eq(notices.read, false)))
-    .all()
-    .filter((n) => n.kind !== 'ask' || (n.issue !== null && stillAsks(ctx, n.issue))).length;
+    .where(and(unread, eq(notices.kind, 'ask')))
+    .all();
+  const open = asks.filter((n) => n.issue !== null && stillAsks(ctx, n.issue)).length;
+  return countOf(ctx, and(unread, ne(notices.kind, 'ask'))) + open;
 }
 
 // A notice for `person`, unless they did it themselves; the hub hears of it through a notify job.
@@ -183,7 +189,7 @@ export function readInbox(ctx: Ctx, email: string, issue?: string): number {
   const where = issue
     ? and(eq(notices.person, email), eq(notices.read, false), eq(notices.issue, issue))
     : and(eq(notices.person, email), eq(notices.read, false));
-  const unread = ctx.db.select({ id: notices.id }).from(notices).where(where).all().length;
+  const unread = countOf(ctx, where);
   ctx.db.update(notices).set({ read: true }).where(where).run();
   return unread;
 }

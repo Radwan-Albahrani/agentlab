@@ -3,12 +3,10 @@
 // and answers in the thread with the comment tool; the agent reports the run (started, answered, failed). The asker
 // hears of the answer in their inbox, never in a chat app.
 import type { toDocket } from '@agentlab/core/docket-link';
-import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { BoardRow, IssueRow } from '../../../access.ts';
 import { DocketError, type Ctx } from '../../../ctx.ts';
 import { boardById, issueById, newId } from '../../../db/rows.ts';
-import { comments } from '../../../db/schema.ts';
 import { actorName, log } from '../../../history.ts';
 import { addNotice } from '../../../inbox.ts';
 import type { DispatchData } from '../../../jobs/defs.ts';
@@ -83,24 +81,15 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
   }
   const now = ctx.now();
   if (input.state === 'answered') {
-    const reply = ctx.db
-      .select()
-      .from(comments)
-      .where(eq(comments.issue, run.issue))
-      .all()
-      .filter((c) => c.created >= run.asked && (c.parent === run.root || c.id === run.root))
-      .filter(
-        (c) => c.author.kind === 'agent' && c.author.agent === agent && (c.author.companion ?? '') === run.companion,
-      )
-      .sort((a, b) => b.created - a.created)[0];
+    const reply = ctx.mentions.replyTo(run);
     ctx.mentions.save(run.id, {
       state: 'answered',
       ended: now,
-      reply: reply?.id ?? '',
+      reply: reply ?? '',
       ...(input.thread ? { thread: input.thread } : {}),
     });
     if (issue && board)
-      await addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: reply?.id ?? '' });
+      await addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: reply ?? '' });
     return;
   }
   const why = (input.reason ?? 'the chat ended without an answer').slice(0, 300);
