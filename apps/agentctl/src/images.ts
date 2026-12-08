@@ -218,7 +218,7 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
   ];
   const what = `build ${image} from host/valkey/Dockerfile`;
   if (plan.dry) await plan.do(what, cmd);
-  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
+  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg), timeout: BUILD_TIMEOUT_S }));
   return image;
 }
 
@@ -267,6 +267,9 @@ function checkCodeIndex(cfg: Cluster, image: string, before: string): void {
 // Builds at once: Docker runs each one's own stages side by side already, and the host's memory has to hold them all.
 export const BUILDS_AT_ONCE = 2;
 
+// One image build's limit: the agent image from cold takes over runAsync's default 10 minutes on a busy host.
+export const BUILD_TIMEOUT_S = 3600;
+
 // Build the images: those missing (force false), every one (true), or those not built from this code ('stale'), up to
 // BUILDS_AT_ONCE at a time. The images it built, in the order asked; the first failure once the builds running end.
 export async function build(
@@ -293,7 +296,7 @@ export async function build(
     const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
     const what = `build ${image} from ${DOCKERFILES[name]}`;
     if (plan.dry) await plan.do(what, cmd);
-    else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
+    else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg), timeout: BUILD_TIMEOUT_S }));
     if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
     built.add(name);
     progress({ done: built.size, total: todo.length, item: name });
