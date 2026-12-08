@@ -1,6 +1,6 @@
 // The gate's own pages; no external assets, so they load even when nothing else does.
 import { urlQuote as quote } from '@agentlab/platform/utils/quote';
-import { NONE, type Config } from './config.ts';
+import { NONE, type Config } from './utils/config.ts';
 
 const TOOLS: readonly (readonly [href: string, label: string, hint: string])[] = [
   ['/?t3', 'Chats', 'T3: your agent chats'],

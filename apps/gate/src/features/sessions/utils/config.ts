@@ -5,10 +5,23 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
 export const NONE = 'none'; // X-Agentlab-Agent with no agent chosen (hub, Coolify)
 const TEAM = /^[a-z0-9][a-z0-9-]{0,62}$/; // ends up in the certs URL
-const SITES: Readonly<Record<string, Place>> = { agent: 'domain', hub: 'hub', coolify: 'coolify' }; // X-Agentlab-Site
+// X-Agentlab-Site
+const SITES: Readonly<Record<string, Place>> = {
+  agent: 'domain',
+  hub: 'hub',
+  coolify: 'coolify',
+  hook: 'hook',
+  published: 'published',
+};
 
-export type Place = 'domain' | 'hub' | 'coolify' | '';
+export const HOOKS = ['github', 'linear'] as const; // the integrations a webhook can name
+export type Hook = (typeof HOOKS)[number];
+export type Place = 'domain' | 'hub' | 'coolify' | 'hook' | 'published' | '';
 export type Mode = ClusterJson['auth']['mode'];
+
+export function noneAllowed(): boolean {
+  return process.env['GATE_ALLOW_NONE'] === '1';
+}
 
 export interface Decision {
   ok: boolean;
@@ -54,6 +67,9 @@ export class Config {
   readonly domain: string;
   readonly hubDomain: string;
   readonly coolifyDomain: string;
+  readonly hooksDomain: string; // '' keeps webhooks off
+  readonly publishViaGate: boolean; // off keeps the published port's apps trusting their bind address
+  readonly publishedOwner: string; // the person the published port serves: the first agent's owner
   readonly name: string;
 
   constructor(raw: ClusterJson) {
@@ -68,10 +84,13 @@ export class Config {
     const agents = raw.agents
       .filter((a) => a.id)
       .map((a) => ({ id: a.id, owner: email(a.owner), upstream: a.upstream }));
+    this.publishedOwner = agents[0]?.owner ?? '';
     this.agents = new Map(agents.sort((a, b) => (a.id < b.id ? -1 : 1)).map((a) => [a.id, a]));
     this.domain = hostOf(raw.domain);
     this.hubDomain = hostOf(raw.hub_domain);
     this.coolifyDomain = hostOf(raw.coolify_domain);
+    this.hooksDomain = hostOf(raw.hooks_domain);
+    this.publishViaGate = raw.publish_via_gate;
     this.name = raw.name || 'agentlab';
   }
 
@@ -102,14 +121,17 @@ export class Config {
     return own.length === 1 ? (own[0] ?? '') : '';
   }
 
-  // X-Agentlab-Site wins over host and port, but the host must still be one of ours.
+  // X-Agentlab-Site wins over host and port, but the host must still be one of ours (the published port's requests
+  // come to an address, not a name, and count only while publishViaGate is on).
   where(rawHost: string | undefined, port: string, site?: string): Place {
+    const place = SITES[site?.trim().toLowerCase() ?? ''] ?? '';
+    if (place === 'published') return this.publishViaGate && this.publishedOwner ? 'published' : '';
     const host = hostOf(rawHost);
-    const names = new Set([this.domain, this.hubDomain, this.coolifyDomain].filter(Boolean));
+    const names = new Set([this.domain, this.hubDomain, this.coolifyDomain, this.hooksDomain].filter(Boolean));
     if (!host || !names.has(host)) return '';
     if (site !== undefined) {
-      const place = SITES[site.trim().toLowerCase()] ?? '';
-      return place === 'coolify' && !this.coolifyDomain ? '' : place;
+      if (place === 'coolify') return this.coolifyDomain ? 'coolify' : '';
+      return (place === 'hook') === (host === this.hooksDomain) ? place : ''; // the hook site and its host go together
     }
     if (this.mode === 'tailscale' && host === this.domain && port === this.hubPort) return 'hub';
     if (host === this.hubDomain) return 'hub';
@@ -118,9 +140,9 @@ export class Config {
   }
 
   decide(place: Place, who: string, view: string, admin: boolean): Decision {
-    if (place === 'hub') {
+    if (place === 'hub' || place === 'published') {
       const ok = admin || this.owned(who).length > 0;
-      return { ok, why: ok ? 'hub' : 'no agent', agent: this.chosen(who, view, admin) || NONE };
+      return { ok, why: ok ? place : 'no agent', agent: this.chosen(who, view, admin) || NONE };
     }
     if (place === 'coolify') return { ok: admin, why: admin ? 'admin' : 'admins only', agent: NONE };
     if (place === 'domain') return { ok: true, why: 'domain', agent: this.chosen(who, view, admin) || GATE };

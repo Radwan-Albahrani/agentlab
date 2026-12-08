@@ -1,5 +1,5 @@
-// One evlog wide event per operation for effects the companion runs synchronously (evlog/effect's withLogger awaits
-// its drain, so runSync cannot run it): `set` adds to the event, which is emitted when the effect ends, with its error.
+// One evlog wide event per operation for effects run synchronously (evlog/effect's withLogger awaits its drain, so
+// runSync cannot run it): `set` adds to the event, which is emitted when the effect ends, with its error.
 import { Cause, Effect, Exit } from 'effect';
 import { createLogger } from 'evlog';
 import { EvlogLogger } from 'evlog/effect';

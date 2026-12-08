@@ -205,6 +205,15 @@ google_client_secret_file = "/s/secret"
     expect(cfg.agents[0]?.pair_host).toBe('sara-t3.example.com');
   });
 
+  test('webhooks and the gate for the published port are off until the cluster says', () => {
+    const off = resolve(PUBLIC, {});
+    expect([off.hooks_domain, off.publish_via_gate]).toEqual(['', false]);
+    const on = resolve(PUBLIC, { cluster__hooks_domain: 'Agents-Hooks.example.com', cluster__publish_via_gate: true });
+    expect([on.hooks_domain, on.publish_via_gate]).toEqual(['agents-hooks.example.com', true]);
+    expect(problems(PUBLIC, { cluster__hooks_domain: 'not a host' })).toContain('hooks_domain');
+    expect(problems(PUBLIC, { cluster__hooks_domain: 'agents.example.com' })).toContain('hooks_domain');
+  });
+
   test('per-person storage', () => {
     const text = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
     const cfg = resolve(text, { storage__mode: 'per-person', storage__person_sizes: { 'sara@example.com': '120G' } });

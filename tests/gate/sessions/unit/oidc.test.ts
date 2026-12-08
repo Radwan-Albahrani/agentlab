@@ -4,8 +4,20 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, keyBytes, proof } from '@agentlab/platform/auth';
-import { PENDING, Provider, SESSION, SignIn, type Post } from '#gate/src/oidc.ts';
-import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, KEY2, quiet, TEAM, token, type Reply } from '#gate/src/testing.ts';
+import { PENDING, Provider, SESSION, SignIn, type Post } from '#gate/src/features/sessions/index.ts';
+import {
+  cluster,
+  DOMAIN,
+  Harness,
+  HUB,
+  jwt,
+  KEY1,
+  KEY2,
+  quiet,
+  TEAM,
+  token,
+  type Reply,
+} from '../../support/harness.ts';
 
 const CLIENT = 'cid-123';
 const SECRET = 'shh';
@@ -59,7 +71,7 @@ function writeSecret(name: string, value: string): void {
   utimesSync(path, t, t);
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   g = new Harness();
   const data = cluster();
   data.auth.cloudflare = { ...data.auth.cloudflare, https: true, network: 'private' };
@@ -79,7 +91,7 @@ beforeEach(() => {
   codes = new Map();
   overrides = {};
   signing = [KEY1.priv, 'k1'];
-  g.gate.signin = new SignIn(folder, new Provider(quiet, idpGet, idpPost, 0));
+  await g.use({ signin: new SignIn(folder, new Provider(quiet, idpGet, idpPost, 0)) });
 });
 
 afterEach(async () => {
@@ -289,7 +301,7 @@ describe('HTTPS sign-in', () => {
       seen.push({ ...form, auth: headers['Authorization'] ?? '' });
       return Promise.resolve({});
     };
-    g.gate.signin = new SignIn(folder, new Provider(quiet, idpGet, post, 0));
+    await g.use({ signin: new SignIn(folder, new Provider(quiet, idpGet, post, 0)) });
     const r = await signIn();
     expect(r.status).toBe(403); // no ID token in that answer
     expect(seen[0]?.['client_secret']).toBe(SECRET);

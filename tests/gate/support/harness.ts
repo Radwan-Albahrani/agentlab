@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import type { Logger } from '@agentlab/platform/log';
+import { signIn, T3_PORT } from '@agentlab/t3/auth';
+import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { buildGate, type Gate } from './app.ts';
-import { GateConfig } from './cluster.ts';
-import { Onboarding } from './onboarding.ts';
-import { AccessKeys } from './tokens.ts';
+import { buildGate, type Parts } from '#gate/src/main.ts';
+import { GateConfig, Onboarding, AccessKeys } from '#gate/src/features/sessions/index.ts';
 
 export const TEAM = 'example';
 export const AUD = 'aud-tag-123';
@@ -133,8 +133,8 @@ export class Harness {
   readonly minted: string[] = [];
   readonly redeemed: { url: string; credential: string; userAgent: string; ip: string }[] = [];
   t3Down = false;
-  readonly gate: Gate;
-  readonly app: FastifyInstance;
+  readonly gate: Parts;
+  app: Promise<FastifyInstance>; // built again by use()
   private writes = 0;
 
   constructor(o: ClusterOptions = {}) {
@@ -155,16 +155,25 @@ export class Harness {
         if (answer instanceof Error) return Promise.reject(answer);
         return Promise.resolve(answer ?? false);
       }),
-      t3: {
-        mint: (agent, upstream) => {
+      // the agent's Accounts app, which signs a browser in to its T3 with a credential it mints itself
+      pairing: (agent, upstream, browser) => {
+        const mint = (): Promise<string> => {
           this.minted.push(`${agent} ${upstream}`);
           return Promise.resolve(`credential-${this.minted.length}`);
-        },
-        io: { fetch: this.fakeT3 },
+        };
+        const base = `${upstream.replace(/\/+$/, '')}:${T3_PORT}`;
+        return Effect.runPromise(signIn(base, browser, mint, { fetch: this.fakeT3 }));
       },
       signin: undefined,
       log: quiet,
     };
+    this.app = buildGate(this.gate);
+  }
+
+  // Swap parts of the gate (a sign-in, other keys) and build it again over them.
+  async use(parts: Partial<Parts>): Promise<void> {
+    await (await this.app).close();
+    Object.assign(this.gate, parts);
     this.app = buildGate(this.gate);
   }
 
@@ -201,12 +210,14 @@ export class Harness {
   }
 
   async close(): Promise<void> {
-    await this.app.close();
+    await (await this.app).close();
     rmSync(this.dir, { recursive: true, force: true });
   }
 
   async http(path: string, headers: Record<string, string | undefined>, method = 'GET'): Promise<Reply> {
-    const res = await this.app.inject({
+    const res = await (
+      await this.app
+    ).inject({
       method: method as 'GET',
       url: path,
       headers: Object.fromEntries(Object.entries(headers).filter((e): e is [string, string] => e[1] !== undefined)),

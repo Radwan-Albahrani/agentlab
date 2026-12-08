@@ -1,20 +1,12 @@
 // Whether an agent's owner finished onboarding: done is remembered for good, not done for 10 s, and an agent that
 // doesn't answer counts as done, so a sick Accounts app never locks anyone out of T3.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { invoke } from '@agentlab/core';
-import { accounts, KEY_HEADER, PORT } from '@agentlab/core/accounts';
+import { accounts } from '@agentlab/core/accounts';
 import type { Logger } from '@agentlab/platform/log';
-
-export const TIMEOUT_MS = 2_000;
+import { Context, Effect, Layer } from 'effect';
+import { accountsAt } from '../../utils/accounts.ts';
 
 export type AskDone = (agentId: string, upstream: string) => Promise<boolean>;
-
-// How to call an agent's Accounts app, with its key from `keys` (agentctl's <data>/secrets/accounts: <id>.key).
-export function accountsAt(keys: string, agentId: string, upstream: string) {
-  const key = /^[\w-]+$/.test(agentId) ? readFileSync(join(keys, `${agentId}.key`), 'utf8').trim() : '';
-  return { base: `${upstream.replace(/\/+$/, '')}:${PORT}`, timeoutMs: TIMEOUT_MS, headers: { [KEY_HEADER]: key } };
-}
 
 export function askDone(keys: string): AskDone {
   return async (agentId, upstream) => (await invoke(accounts.onboarding, {}, accountsAt(keys, agentId, upstream))).done;
@@ -50,5 +42,19 @@ export class Onboarding {
       this.notDone.set(agentId, performance.now());
     }
     return !done;
+  }
+}
+
+export class OnboardingClient extends Context.Service<
+  OnboardingClient,
+  {
+    // Whether the agent's owner still has onboarding to do; an agent that can't be asked counts as done.
+    readonly pending: (agentId: string, upstream: string) => Effect.Effect<boolean>;
+  }
+>()('agentlab/gate/sessions/OnboardingClient') {
+  static layer(onboarding: Onboarding): Layer.Layer<OnboardingClient> {
+    return Layer.succeed(OnboardingClient, {
+      pending: (agentId, upstream) => Effect.promise(() => onboarding.pending(agentId, upstream)),
+    });
   }
 }

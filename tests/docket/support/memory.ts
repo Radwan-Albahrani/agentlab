@@ -60,6 +60,8 @@ export function clusterOf(
     publish_address: '',
     hub: { publish: 0, extra_stacks: [], extra_secrets: { folder: '', map: '', label: '' } },
     coolify_domain: '',
+    hooks_domain: '',
+    publish_via_gate: false,
     pair_domain: '',
     short_host: '',
     short_host_set: false,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { step } from '#gate/src/flow.ts';
+import { step } from '#gate/src/features/sessions/machine.ts';
 
 describe('the sign-in flow', () => {
   test('signed out: a page goes off to sign in, a script is refused', () => {

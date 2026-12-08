@@ -6,7 +6,7 @@ import { normalise } from '@agentlab/platform/companion/settings-rule';
 import { Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
 import { join } from 'node:path';
-import { wide } from '../../utils/wide.ts';
+import { wide } from '@agentlab/platform/log/wide';
 import { UnknownSetting } from './errors.ts';
 import { SettingsRepository } from './repository.ts';
 import { changedIn, mtimeOf, readMirror, writeMirror, type FileChange, type Seen } from './utils/mirror.ts';

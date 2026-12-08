@@ -55,7 +55,7 @@ const ONLY_IN: OnlyIn[] = [
   {
     // T3's browser sign-in: its session cookie, its session check and its one-time credential's redemption
     pattern: /t3_session_|\/api\/auth\/(session|browser-session)/,
-    allowed: ['packages/t3/**', 'apps/gate/src/testing.ts'],
+    allowed: ['packages/t3/**', 'tests/gate/support/harness.ts'],
     why: 'pairing and sign-in to T3 go through @agentlab/t3/auth alone (typed errors, one wide event per call)',
   },
   {

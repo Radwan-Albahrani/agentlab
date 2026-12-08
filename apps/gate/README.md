@@ -15,7 +15,7 @@ queue; runs as uid and gid 10001 (the group that reads the agents' Accounts keys
      `Cf-Access-Authenticated-User-Email` must match the token when present.
    - `cloudflare-access` with `auth.cloudflare.https` (private over HTTPS), for requests that arrived over HTTPS
      (`X-Forwarded-Proto`): Access adds no token there, so the gate signs people in itself as an OIDC client of the
-     `agentlab-<name> sign-in` application (`src/oidc.ts`, `src/flow.ts`: authorization code with PKCE, state and
+     `agentlab-<name> sign-in` application (`oidc.service.ts`, `machine.ts`: authorization code with PKCE, state and
      nonce; the ID token checked against that application's keys, issuer, audience, expiry and nonce), then trusts its
      own session cookie (`__Host-agentlab_session`, encrypted and signed, per host, 12 hours). A page load without one
      is sent to sign in; anything else gets 401. `/_agentlab/oidc/callback` and `/_agentlab/oidc/logout` are answered
@@ -79,17 +79,23 @@ Reached only through the edge, with pass 1's headers; a request without `X-Agent
 
 Uses: `@agentlab/platform`: `cluster` (cluster.json, last good copy kept), `auth` (signs `X-Agentlab-Proof`; Fernet
 for the cookies), `log`; `@agentlab/core` (`accounts.onboarding`). JWTs are checked with `jose` (RS256
-only), the HTTPS sign-in is an XState machine (`src/flow.ts`).
+only), the HTTPS sign-in is an XState machine (`machine.ts`).
 
-| File                                           | What                                                                                           |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `src/main.ts`                                  | the environment above                                                                          |
-| `src/app.ts`                                   | the Fastify routes: `/health`, `/verify` (any method), pages (GET/HEAD, else 405)              |
-| `src/config.ts`, `src/cluster.ts`              | hosts, sites, who may open what; cluster.json re-read on change                                |
-| `src/tokens.ts`, `src/jwt.ts`                  | Cloudflare Access tokens; signing keys cached, refetched for an unknown kid at most every 30 s |
-| `src/oidc.ts`, `src/flow.ts`, `src/secrets.ts` | the HTTPS sign-in (code flow + PKCE, state, nonce), its cookies and the secrets folder         |
-| `src/onboarding.ts`                            | onboarding state: done kept, not done for 10 s, unreachable counts as done                     |
-| `src/landing.ts`                               | the picker, denied and sign-in-failed pages                                                    |
+| File                                         | What                                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/main.ts`                                | the environment above; the one place the services are put together                       |
+| `src/features/sessions/controller.ts`        | the Fastify routes: `/health`, `/verify` (any method), pages (GET/HEAD, else 405)        |
+| `src/features/sessions/service.ts`           | pass 1 and pass 2: who, which agent, the proof; the `hook` and `published` modes         |
+| `src/features/sessions/config.service.ts`    | cluster.json re-read on change; `utils/config.ts` says hosts, sites, who may open what   |
+| `src/features/sessions/tokens.service.ts`    | Cloudflare Access tokens; signing keys cached, refetched for an unknown kid every 30 s   |
+| `src/features/sessions/oidc.service.ts`      | the HTTPS sign-in (code flow + PKCE, state, nonce), its cookies; `secrets.service.ts`    |
+| `src/features/sessions/onboarding.client.ts` | onboarding state: done kept, not done for 10 s, unreachable counts as done               |
+| `src/features/sessions/page.ts`              | the picker, denied and sign-in-failed pages                                              |
+| `src/features/pairing/client.ts`             | "Open T3": the agent's Accounts app signs a browser in to T3 (`accounts.browserSession`) |
+
+Two modes beyond the signed-in domains are off until the cluster turns them on: `hook` (site `hook` on `hooks_domain`:
+no person, `X-Agentlab-Hook: github|linear` and a proof naming it, 404 for anything else) and `published` (site
+`published` with `publish_via_gate`: served as the first agent's owner).
 
 ## From the Python gate
 

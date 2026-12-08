@@ -1,32 +1,5 @@
-// What the gate reads from a request: the headers the edge forwards or sets (Zod-checked), cookies, and where to send
-// someone next without ever leaving the site.
-import { z } from 'zod';
-
-// A header the client may repeat: the first one counts, as the Python gate read it.
-const Header = z.union([z.string(), z.array(z.string()).transform((all) => all[0])]).optional();
-
-export const Headers = z.object({
-  host: Header,
-  cookie: Header,
-  accept: Header,
-  'sec-fetch-mode': Header,
-  'x-forwarded-host': Header,
-  'x-forwarded-port': Header,
-  'x-forwarded-proto': Header,
-  'x-forwarded-uri': Header,
-  'x-forwarded-method': Header,
-  'x-agentlab-site': Header,
-  'x-agentlab-user': Header,
-  'x-agentlab-admin': Header,
-  'x-agentlab-agent': Header,
-  'cf-access-jwt-assertion': Header,
-  'cf-access-authenticated-user-email': Header,
-  'tailscale-user-login': Header,
-  'remote-email': Header,
-  'user-agent': Header,
-  'x-forwarded-for': Header,
-});
-export type Headers = z.infer<typeof Headers>;
+// What the gate reads from a request: cookies, and where to send someone next without ever leaving the site.
+import type { Headers } from '../schema.ts';
 
 // A cookie's value from the Cookie header ('' if absent); quoted values are unquoted, a later copy wins.
 export function cookie(header: string | undefined, name: string): string {

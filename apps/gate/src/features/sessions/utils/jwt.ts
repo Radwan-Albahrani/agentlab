@@ -1,15 +1,9 @@
 // RS256 only, for Cloudflare Access tokens and the sign-in's ID tokens: `none` or HS* would let anyone forge one.
 import { createPublicKey, type KeyObject } from 'node:crypto';
 import { decodeProtectedHeader, jwtVerify, type JWTPayload } from 'jose';
+import { TokenError } from '../errors.ts';
 
 export const LEEWAY = 30; // s of clock skew allowed on exp, nbf and iat
-
-export class TokenError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'TokenError';
-  }
-}
 
 // A JWKS answer's RSA keys by kid; anything else in it is skipped.
 export function rsaKeys(
@@ -38,9 +32,9 @@ export function rs256Kid(token: string): string | undefined {
   try {
     ({ alg, kid } = decodeProtectedHeader(token));
   } catch {
-    throw new TokenError('malformed token');
+    throw new TokenError({ why: 'malformed token' });
   }
-  if (alg !== 'RS256') throw new TokenError('wrong algorithm');
+  if (alg !== 'RS256') throw new TokenError({ why: 'wrong algorithm' });
   return typeof kid === 'string' ? kid : undefined;
 }
 
@@ -61,16 +55,16 @@ export async function claims(token: string, key: KeyObject, expect: Expect): Pro
       requiredClaims: expect.required,
     }));
   } catch (error) {
-    throw new TokenError(error instanceof Error && 'code' in error ? String(error.code) : 'invalid token');
+    throw new TokenError({ why: error instanceof Error && 'code' in error ? String(error.code) : 'invalid token' });
   }
   if (typeof payload.iat !== 'number' || payload.iat > Date.now() / 1000 + LEEWAY)
-    throw new TokenError('issued in the future');
+    throw new TokenError({ why: 'issued in the future' });
   return payload;
 }
 
 // The lowercased email claim, or TokenError (an Access service token has none).
 export function emailClaim(payload: JWTPayload, why = 'no email in token'): string {
   const email = payload['email'];
-  if (typeof email !== 'string' || !email.includes('@')) throw new TokenError(why);
+  if (typeof email !== 'string' || !email.includes('@')) throw new TokenError({ why });
   return email.trim().toLowerCase();
 }

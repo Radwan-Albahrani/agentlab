@@ -2,7 +2,8 @@
 // there is no config at all (every request is denied).
 import { ClusterFile, type ClusterJson } from '@agentlab/platform/cluster';
 import { Failing, type Logger } from '@agentlab/platform/log';
-import { Config } from './config.ts';
+import { Context, Layer } from 'effect';
+import { Config } from './utils/config.ts';
 
 export class GateConfig {
   private readonly file: ClusterFile;
@@ -37,5 +38,17 @@ export class GateConfig {
       this.log.info(`config loaded: mode ${view.mode}, ${view.agents.size} agents`);
     }
     return view;
+  }
+}
+
+export class ConfigService extends Context.Service<
+  ConfigService,
+  {
+    // The current config, or undefined while no good cluster.json was ever read.
+    readonly current: () => Config | undefined;
+  }
+>()('agentlab/gate/sessions/ConfigService') {
+  static layer(config: GateConfig): Layer.Layer<ConfigService> {
+    return Layer.succeed(ConfigService, { current: () => config.current() });
   }
 }

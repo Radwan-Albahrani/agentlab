@@ -5,12 +5,9 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readCluster } from '@agentlab/platform/cluster';
 import { check, keyBytes } from '@agentlab/platform/auth';
-import { Config, hostOf, portOf } from '#gate/src/config.ts';
 import { fromEnv } from '#gate/src/main.ts';
-import { Provider, SignIn } from '#gate/src/oidc.ts';
-import { safeNext } from '#gate/src/request.ts';
-import { cluster, COOLIFY, DOMAIN, forged, Harness, HUB, KEY1, KEY2, quiet, token } from '#gate/src/testing.ts';
-import { AccessKeys } from '#gate/src/tokens.ts';
+import { AccessKeys, Config, hostOf, portOf, Provider, safeNext, SignIn } from '#gate/src/features/sessions/index.ts';
+import { cluster, COOLIFY, DOMAIN, forged, Harness, HUB, KEY1, KEY2, quiet, token } from '../../support/harness.ts';
 
 let g: Harness;
 let open: Harness | undefined; // the harness this test made, if it made one
@@ -304,13 +301,13 @@ describe('tinyauth', () => {
 
 describe('the proof', () => {
   let keyFile: string;
-  beforeEach(() => {
+  beforeEach(async () => {
     fresh();
     const folder = join(g.dir, 'gate-secrets');
     mkdirSync(folder);
     keyFile = join(folder, 'session.key');
     writeFileSync(keyFile, 'ab'.repeat(32));
-    g.gate.signin = new SignIn(folder, new Provider(quiet));
+    await g.use({ signin: new SignIn(folder, new Provider(quiet)) });
   });
 
   test('every signed-in mode signs its answer', async () => {
@@ -597,8 +594,9 @@ describe('a real server', () => {
   });
 
   test('listens, and a forwardAuth POST with a JSON type but no body is answered', async () => {
-    await g.app.listen({ host: '127.0.0.1', port: 0 });
-    const address = g.app.server.address();
+    const app = await g.app;
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
     if (!address || typeof address === 'string') throw new Error('no port');
     const base = `http://127.0.0.1:${address.port}`;
     expect(await (await fetch(`${base}/health`)).text()).toBe('ok\n');
@@ -610,8 +608,9 @@ describe('a real server', () => {
   });
 
   test('a big Cookie jar still fits, as it did in the Python gate', async () => {
-    await g.app.listen({ host: '127.0.0.1', port: 0 });
-    const address = g.app.server.address();
+    const app = await g.app;
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
     if (!address || typeof address === 'string') throw new Error('no port');
     const res = await fetch(`http://127.0.0.1:${address.port}/verify`, {
       headers: { 'X-Forwarded-Host': DOMAIN, Cookie: `junk=${'x'.repeat(40_000)}; CF_Authorization=${token()}` },
@@ -620,8 +619,9 @@ describe('a real server', () => {
   });
 
   test('a page path with bad percent-encoding still gets the page; a method no route knows gets a 405', async () => {
-    await g.app.listen({ host: '127.0.0.1', port: 0 });
-    const address = g.app.server.address();
+    const app = await g.app;
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
     if (!address || typeof address === 'string') throw new Error('no port');
     const base = `http://127.0.0.1:${address.port}`;
     const pageHeaders = { Host: DOMAIN, 'X-Agentlab-User': 'sara@example.com', 'X-Agentlab-Agent': 'sara' };
@@ -648,15 +648,17 @@ describe('Access keys right after a start', () => {
       release = resolve;
     });
     let fetched = 0;
-    g.gate.keys = new AccessKeys(
-      quiet,
-      async () => {
-        fetched += 1;
-        await gateOpen;
-        return [KEY1.jwk];
-      },
-      30,
-    );
+    await g.use({
+      keys: new AccessKeys(
+        quiet,
+        async () => {
+          fetched += 1;
+          await gateOpen;
+          return [KEY1.jwk];
+        },
+        30,
+      ),
+    });
     const replies = Promise.all(Array.from({ length: 5 }, () => g.verify({ tok: token() })));
     await Bun.sleep(20);
     release();

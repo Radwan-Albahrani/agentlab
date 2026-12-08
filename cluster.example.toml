@@ -7,6 +7,8 @@ name = "example"
 domain = "agents.example.com" # everyone's own agent, chosen by who signed in (first-level: free certificate)
 hub_domain = "agents-hub.example.com" # the hub: everyone sees their own agents, admins see everything
 coolify_domain = "" # optional, e.g. "agents-coolify.example.com" (admins)
+hooks_domain = "" # optional, e.g. "agents-hooks.example.com": where GitHub and Linear webhooks arrive; "" keeps them off
+publish_via_gate = false # true: the published port's requests pass the gate too
 pair_domain = "" # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
 # private with https)
 short_host = "" # tailnet only: the short name links use in place of a MagicDNS domain (e.g.

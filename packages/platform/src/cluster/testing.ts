@@ -41,6 +41,8 @@ export function exampleCluster(): ClusterJson {
     publish_address: '127.0.0.1',
     hub: { publish: 0, extra_stacks: [], extra_secrets: { folder: '', map: '', label: 'Other secrets' } },
     coolify_domain: '',
+    hooks_domain: '',
+    publish_via_gate: false,
     pair_domain: '{id}-t3.example.com',
     short_host: '',
     short_host_set: false,

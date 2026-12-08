@@ -4,9 +4,13 @@ import { createHash, randomBytes, type KeyObject } from 'node:crypto';
 import { cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
 import { urlQuote } from '@agentlab/platform/utils/quote';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
-import { claims, emailClaim, rs256Kid, rsaKeys, TokenError } from './jwt.ts';
-import { Secrets } from './secrets.ts';
+import { attempt } from '../../utils/attempt.ts';
+import { SignInError, TokenError } from './errors.ts';
+import { Secrets } from './secrets.service.ts';
+import { getJson, postForm, type Fetch, type Post } from './utils/http.ts';
+import { claims, emailClaim, rs256Kid, rsaKeys } from './utils/jwt.ts';
 
 export const CALLBACK = '/_agentlab/oidc/callback';
 export const LOGOUT = '/_agentlab/oidc/logout';
@@ -16,37 +20,6 @@ export const SESSION_TTL = 12 * 3600;
 export const PENDING_TTL = 600;
 const SESSION_LABEL = 'agentlab session v1';
 const PENDING_LABEL = 'agentlab pending v1';
-
-export class SignInError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SignInError';
-  }
-}
-
-export type Fetch = (url: string) => Promise<unknown>;
-export type Post = (url: string, form: Record<string, string>, headers: Record<string, string>) => Promise<unknown>;
-
-export async function getJson(url: string): Promise<unknown> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
-export async function postForm(
-  url: string,
-  form: Record<string, string>,
-  headers: Record<string, string>,
-): Promise<unknown> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: new URLSearchParams(form).toString(),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new SignInError(`token endpoint answered HTTP ${res.status}`);
-  return res.json();
-}
 
 const Discovery = z.object({
   issuer: z.string(),
@@ -101,15 +74,15 @@ export class Provider {
     try {
       raw = await this.fetch(`${issuer}/.well-known/openid-configuration`);
     } catch (error) {
-      throw new SignInError(`cannot read the sign-in configuration: ${String(error)}`);
+      throw new SignInError({ why: `cannot read the sign-in configuration: ${String(error)}` });
     }
     const parsed = Discovery.safeParse(raw);
     if (!parsed.success || parsed.data.issuer !== issuer) {
-      throw new SignInError('the sign-in configuration names another issuer');
+      throw new SignInError({ why: 'the sign-in configuration names another issuer' });
     }
     const site = `https://${team}.cloudflareaccess.com/`;
     for (const k of ['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as const) {
-      if (!parsed.data[k].startsWith(site)) throw new SignInError(`${k} is not on ${site}`);
+      if (!parsed.data[k].startsWith(site)) throw new SignInError({ why: `${k} is not on ${site}` });
     }
     this.conf = parsed.data;
     this.confAt = monotonic();
@@ -130,7 +103,7 @@ export class Provider {
       await this.loadingKeys;
     }
     const key = kid === undefined ? undefined : this.keys.get(kid);
-    if (!key) throw new SignInError('unknown signing key');
+    if (!key) throw new SignInError({ why: 'unknown signing key' });
     return key;
   }
 
@@ -177,10 +150,10 @@ export class Provider {
       reply = await this.post(conf.token_endpoint, form, headers);
     } catch (error) {
       if (error instanceof SignInError) throw error;
-      throw new SignInError(`token endpoint unreachable: ${String(error)}`);
+      throw new SignInError({ why: `token endpoint unreachable: ${String(error)}` });
     }
     const answer = TokenAnswer.safeParse(reply);
-    if (!answer.success) throw new SignInError('no ID token in the answer');
+    if (!answer.success) throw new SignInError({ why: 'no ID token in the answer' });
     return answer.data.id_token;
   }
 
@@ -193,13 +166,13 @@ export class Provider {
         issuer: conf.issuer,
         required: ['exp', 'iat', 'iss', 'aud', 'nonce'],
       });
-      if (!sameKey(String(payload['nonce']), nonce)) throw new SignInError('wrong nonce');
+      if (!sameKey(String(payload['nonce']), nonce)) throw new SignInError({ why: 'wrong nonce' });
       if (Array.isArray(payload.aud) && payload.aud.length > 1 && payload['azp'] !== clientId) {
-        throw new SignInError('token issued to another client');
+        throw new SignInError({ why: 'token issued to another client' });
       }
       return emailClaim(payload, 'no email in the ID token');
     } catch (error) {
-      if (error instanceof TokenError) throw new SignInError(error.message);
+      if (error instanceof TokenError) throw new SignInError({ why: error.message });
       throw error;
     }
   }
@@ -309,12 +282,12 @@ export class SignIn {
 
   // The person who signed in, from the callback's query and the pending sign-in it must belong to.
   async finish(team: string, host: string, query: URLSearchParams, pending: PendingData | undefined): Promise<string> {
-    if (!pending || pending.h !== host) throw new SignInError('no sign-in in progress (or it took too long)');
-    if (!sameKey(query.get('state') ?? '', pending.s)) throw new SignInError('wrong state');
+    if (!pending || pending.h !== host) throw new SignInError({ why: 'no sign-in in progress (or it took too long)' });
+    if (!sameKey(query.get('state') ?? '', pending.s)) throw new SignInError({ why: 'wrong state' });
     const error = query.get('error');
-    if (error) throw new SignInError(`Access said: ${error}`);
+    if (error) throw new SignInError({ why: `Access said: ${error}` });
     const code = query.get('code') ?? '';
-    if (!code) throw new SignInError('no code');
+    if (!code) throw new SignInError({ why: 'no code' });
     const clientId = this.secrets.get('clientId');
     const conf = await this.provider.config(team, clientId);
     const redirect = `https://${host}${CALLBACK}`;
@@ -327,5 +300,43 @@ export class SignIn {
       redirect,
     );
     return this.provider.verify(conf, clientId, idToken, pending.n);
+  }
+}
+
+// The sign-in as the sessions' service sees it; without GATE_SECRETS (no `signin`) there are no proofs and no HTTPS
+// sign-in.
+export class OidcService extends Context.Service<
+  OidcService,
+  {
+    readonly ready: () => boolean;
+    readonly live: () => boolean;
+    readonly hasKey: () => boolean;
+    readonly proof: (user: string, admin: string, agent: string) => string;
+    readonly sessionCookie: (email: string, host: string) => string;
+    readonly sessionEmail: (value: string, host: string) => string;
+    readonly pending: (value: string, host: string) => PendingData | undefined;
+    readonly start: (team: string, host: string, next: string) => Effect.Effect<Started, SignInError>;
+    readonly finish: (
+      team: string,
+      host: string,
+      query: URLSearchParams,
+      pending: PendingData | undefined,
+    ) => Effect.Effect<string, SignInError>;
+  }
+>()('agentlab/gate/sessions/OidcService') {
+  static layer(signin: SignIn | undefined): Layer.Layer<OidcService> {
+    const absent = Effect.fail(new SignInError({ why: 'HTTPS sign-in has no secrets folder' }));
+    return Layer.succeed(OidcService, {
+      ready: () => signin?.ready() ?? false,
+      live: () => signin?.live() ?? false,
+      hasKey: () => Boolean(signin?.secrets.get('key')),
+      proof: (user, admin, agent) => signin?.proof(user, admin, agent) ?? '',
+      sessionCookie: (email, host) => signin?.sessionCookie(email, host) ?? '',
+      sessionEmail: (value, host) => signin?.sessionEmail(value, host) ?? '',
+      pending: (value, host) => signin?.pending(value, host),
+      start: (team, host, next) => (signin ? attempt(SignInError, () => signin.start(team, host, next)) : absent),
+      finish: (team, host, query, pending) =>
+        signin ? attempt(SignInError, () => signin.finish(team, host, query, pending)) : absent,
+    });
   }
 }

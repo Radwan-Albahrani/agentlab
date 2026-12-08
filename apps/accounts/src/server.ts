@@ -123,6 +123,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
     return { ok: true as const };
   });
   serve(app, accounts.pair, (input) => pairing.pair(ctx, input.kind, input.label, input.host));
+  serve(app, accounts.browserSession, async (input) => ({ cookies: await pairing.browserSession(ctx, input) }));
   serve(app, accounts.nudges, async () => ({ nudges: await resumer.listing(a.agentQueue) }));
   serve(app, accounts.nudgeNow, async (input) => {
     const why = await resumer.nudgeNow(ctx, a.agentQueue, input.run);
