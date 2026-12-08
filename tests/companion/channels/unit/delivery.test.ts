@@ -12,7 +12,7 @@ import * as ledger from '#companion/src/ledger.ts';
 import * as machine from '#companion/src/machine.ts';
 import * as notices from '#companion/src/notices.ts';
 import * as outbox from '#companion/src/outbox.ts';
-import * as posts from '#companion/src/posts.ts';
+import * as posts from '#companion/src/features/posts/utils/posts.ts';
 import * as prompts from '#companion/src/prompts.ts';
 import type { Item, Json, Task } from '#companion/src/shapes.ts';
 import { newTask } from '#companion/src/state.ts';

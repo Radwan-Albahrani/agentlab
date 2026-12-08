@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import * as asks from '#companion/src/asks.ts';
-import * as cases from '#companion/src/cases.ts';
+import * as cases from '#companion/src/features/cases/utils/cases.ts';
 import * as chat from '#companion/src/chat/index.ts';
 import * as config from '#companion/src/config.ts';
 import * as drafts from '#companion/src/drafts.ts';

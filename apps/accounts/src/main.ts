@@ -13,8 +13,7 @@ import { openRuns } from './db/index.ts';
 import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
 import { migrate } from './migrate.ts';
 import * as pool from './pool.ts';
-import { Effect } from 'effect';
-import { toMs } from '@agentlab/platform/utils/time';
+import * as resumer from './resumer.ts';
 import { PORT } from '@agentlab/core/accounts';
 import { server } from './server.ts';
 import { FLOWS } from './signin.ts';
@@ -32,11 +31,8 @@ async function accounts(ctx: Ctx): Promise<void> {
   const { db } = openRuns(ctx.paths.runsDb);
   const queue = connection();
   const agent = agentOf(ctx, db, queue);
-  const { waits } = agent.features;
-  await migrate(ctx, agent.agentQueue, waits, db);
-  await Effect.runPromise(waits.carryOverCancelled); // nudges cancelled before every job had a cancel stay cancelled
-  const adopted = await Effect.runPromise(waits.adoptJobs(toMs(ctx.now()))); // resume jobs from before runs.db kept waits
-  if (adopted) ctx.log.info(`${adopted} chats a usage limit stopped keep their wait`);
+  await migrate(ctx, agent.agentQueue, db);
+  await resumer.carryOverCancelled(agent.agentQueue); // nudges cancelled before every job had a cancel stay cancelled
   ensureKey(ctx);
   await clearIndexQueue(agent.indexQueue); // the index loop queues every build that is due again right away
   const running = workers(agent, queue);
@@ -70,7 +66,7 @@ async function accounts(ctx: Ctx): Promise<void> {
     botMade(ctx, name);
   });
   const channels = new ChannelsMcp(tools);
-  await listenRelay(relayServer(ctx, agent.features.chats, agent.link, channels));
+  await listenRelay(relayServer(ctx, agent.grants, agent.link, channels));
   const app = await server(agent);
   await app.listen({ host: ctx.env.bind, port: PORT });
   ctx.log.info(`accounts on ${ctx.env.bind}:${PORT}`);

@@ -7,10 +7,8 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { companionOf, releaseWorktrees, serveBridge } from '#accounts/src/bridge.ts';
 import * as companions from '#accounts/src/companions.ts';
 import { eq } from 'drizzle-orm';
-import { Effect } from 'effect';
-import { chats, handovers, openRuns, runs } from '#accounts/src/db/index.ts';
-import { featuresOf } from '#accounts/src/layers.ts';
-import { t3Of } from '#accounts/src/t3.ts';
+import { bridgedThreads, handovers, openRuns, runs } from '#accounts/src/db/index.ts';
+import { Grants } from '#accounts/src/docket/grants.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#accounts/src/testing.ts';
 
 const stops: (() => void)[] = [];
@@ -32,18 +30,17 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   t3Sessions(ctx.sh);
   const { db, close } = openRuns(join(ctx.paths.state, 'runs.db'));
   stops.push(close);
+  const grants = new Grants(db);
   const added: unknown[] = [];
   const agentQueue = {
     name: 'agent',
     add: (...a: unknown[]) => Promise.resolve(added.push(a)),
     toKey: (k: string) => `agentlab:agent:${k}`,
-    // nothing cancelled
-    backend: { client: Promise.resolve({ hget: () => Promise.resolve(null), hgetall: () => Promise.resolve({}) }) },
+    backend: { client: Promise.resolve({ hget: () => Promise.resolve(null) }) }, // nothing cancelled
   } as unknown as Queue;
-  const features = featuresOf(db, agentQueue, t3Of(ctx));
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  serveBridge(app, { ctx, db, features, agentQueue });
+  serveBridge(app, { ctx, db, grants, agentQueue });
   await app.ready();
   stops.push(() => void app.close());
   const post = async (url: string, payload: unknown = {}, headers: Record<string, string> = KEY) => {
@@ -52,13 +49,9 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   };
   // chats leafy started through the bridge
   const own = (...threads: string[]) => {
-    for (const threadId of threads)
-      db.insert(chats).values({ threadId, purpose: 'bridge', companionId: 'leafy', createdMs: 1 }).run();
+    for (const thread of threads) db.insert(bridgedThreads).values({ thread, companion: 'leafy', at: 1 }).run();
   };
-  // a chat Docket opened for a mention to companion record `personaId`
-  const granted = (threadId: string, personaId: string) =>
-    db.insert(chats).values({ threadId, purpose: 'mention', personaId, createdMs: 1 }).run();
-  return { app, db, features, post, added, own, granted };
+  return { app, db, grants, post, added, own };
 }
 
 function t3Settings(ctx: TestCtx, settings: Record<string, unknown>): void {
@@ -100,9 +93,9 @@ describe('the bridge', () => {
     const sage = companions.save(ctx, { name: 'Sage', container: 'sage' });
     const mcp = fakeT3Mcp({});
     stops.push(mcp.stop);
-    const { post, own, granted, db } = await bridged(ctx, mcp);
+    const { post, own, grants } = await bridged(ctx, mcp);
     own('leafy-chat');
-    granted('sage-mention', sage.id);
+    grants.grant('sage-mention', sage.id, 1);
     const refused = { status: 403, body: { error: 'not a chat this companion started' } };
     for (const [path, extra] of [
       ['/api/t3/send', { message: 'hi' }],
@@ -120,16 +113,6 @@ describe('the bridge', () => {
     expect(mcp.calls).toEqual([]);
     expect((await post('/api/t3/archive', { thread: 'sage-mention' }, SAGE)).status).toBe(200);
     expect((await post('/api/t3/archive', { thread: 'leafy-chat' })).status).toBe(200);
-    expect(
-      db
-        .select()
-        .from(chats)
-        .all()
-        .map((c) => [c.threadId, c.archivedMs !== null]),
-    ).toEqual([
-      ['leafy-chat', true],
-      ['sage-mention', true],
-    ]);
   });
 
   test("a companion starts chats as itself only, and another's request id is not its own", async () => {
@@ -152,12 +135,12 @@ describe('the bridge', () => {
     expect(
       db
         .select()
-        .from(chats)
+        .from(bridgedThreads)
         .all()
-        .map((r) => [r.threadId, r.companionId, r.requestId]),
+        .map((r) => [r.thread, r.companion]),
     ).toEqual([
-      ['t1', 'leafy', 'leafy/r1'],
-      ['t2', 'sage', 'sage/r1'],
+      ['t1', 'leafy'],
+      ['t2', 'sage'],
     ]);
     expect((await post('/api/t3/send', { thread: 't1', message: 'x' }, SAGE)).status).toBe(403);
   });
@@ -315,14 +298,14 @@ describe('the bridge', () => {
     const maya = companions.save(ctx, { name: 'Maya', role: 'reviewer', prompt: 'Be kind.', container: 'maya-bot' });
     ctx.sh.answer = (argv) =>
       argv[1] === 'thread' ? { code: 0, stdout: '{"threadId": "t9"}', stderr: '' } : undefined;
-    const { post, features } = await bridged(ctx);
+    const { post, grants } = await bridged(ctx);
     companionKeys(ctx, { 'maya-bot': 'maya-key' });
     const MAYA = { 'x-agent-key': 'maya-key' };
     await post('/api/t3/start', { requestId: 'r1', message: 'Review #4', companion: 'maya-bot' }, MAYA);
     expect(ctx.sh.execs.find((e) => e.argv[1] === 'thread')?.opts.input).toBe(
       'You work as Maya. The owner describes your role:\nBe kind.\n\nReview #4',
     );
-    expect(await Effect.runPromise(features.chats.speaksFor('t9'))).toBe(maya.id);
+    expect(await grants.grantOf('t9')).toBe(maya.id);
     // a companion with no record of its own: the plain message
     await post('/api/t3/start', { requestId: 'r2', message: 'hello' });
     expect(ctx.sh.execs.findLast((e) => e.argv[1] === 'thread')?.opts.input).toBe('hello');
@@ -465,7 +448,7 @@ describe('the bridge', () => {
     const ctx = testCtx();
     const { app, db } = await bridged(ctx);
     const run = (runId: string, stage: string) =>
-      db.insert(runs).values({ runId, dispatch: {}, saved: {}, facts: {}, stage, updatedMs: 1000 }).run();
+      db.insert(runs).values({ runId, dispatch: {}, saved: {}, facts: {}, stage, updated: 1 }).run();
     run('over', 'stopped');
     run('going', 'reviewing');
     db.insert(handovers)

@@ -10,7 +10,7 @@ import { AGENT_DOWN_LIMIT, COMP, RESUME_GRACE } from '#companion/src/config.ts';
 import * as errands from '#companion/src/errands.ts';
 import * as ledger from '#companion/src/ledger.ts';
 import * as machine from '#companion/src/machine.ts';
-import * as mirror from '#companion/src/mirror.ts';
+import * as mirror from '#companion/src/features/cases/utils/mirror.ts';
 import type { Json, Task } from '#companion/src/shapes.ts';
 import { key, state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';

@@ -13,6 +13,8 @@ import type {
 } from '@agentlab/core/companion-model';
 
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
+export type TaskKind = 'task' | 'errand' | 'review';
+export type PartyKind = 'owner' | 'colleague' | 'errand';
 
 export type Json = Record<string, unknown>;
 
@@ -34,38 +36,47 @@ export const events = sqliteTable(
   (t) => [index('events_at').on(t.at), index('events_kind').on(t.kind, t.at)],
 );
 
-// A task as the hub shows it: upserted, never deleted; every value text.
+// A task: what the hub shows of it as columns, and the companion's own working record of it (null for a task only
+// kept as history). Its ledger, review and decisions are rows of their own tables.
 export const tasks = sqliteTable(
   'tasks',
   {
     id: text('id').primaryKey(),
+    kind: text('kind').$type<TaskKind>().notNull().default('task'),
     title: text('title').notNull().default(''),
-    kind: text('kind').notNull().default(''),
     requester: text('requester').notNull().default(''),
-    status: text('status').notNull().default(''),
+    status: text('status').$type<TaskStatus>().notNull().default('working'),
     waiting: text('waiting').notNull().default(''),
     outcome: text('outcome').notNull().default(''),
-    started: text('started').notNull().default(''),
-    ended: text('ended').notNull().default(''),
-    thread: text('thread').notNull().default(''),
-    slack: text('slack').notNull().default(''),
+    party: text('party').$type<PartyKind>().notNull().default('owner'),
+    phase: text('phase').$type<Phase | ''>().notNull().default(''),
+    threadId: text('thread_id').notNull().default(''),
+    chatLink: text('chat_link').notNull().default(''),
     source: text('source').notNull().default(''),
-    updated: real('updated'),
-    resumesAt: text('resumes_at').notNull().default(''),
+    caseLink: text('case_link').notNull().default(''),
+    project: text('project').notNull().default(''),
+    routeBy: text('route_by').$type<RouteBy | ''>().notNull().default(''),
+    routeWhy: text('route_why').notNull().default(''),
     startedBy: text('started_by').notNull().default(''),
     via: text('via').notNull().default(''),
     approvedBy: text('approved_by').notNull().default(''),
-    party: text('party').notNull().default(''),
-    phase: text('phase').notNull().default(''),
-    caseLink: text('case_link').notNull().default(''),
-    project: text('project').notNull().default(''),
-    routeBy: text('route_by').notNull().default(''),
-    routeWhy: text('route_why').notNull().default(''),
     summary: text('summary').notNull().default(''),
-    copied: text('copied').notNull().default(''),
-    clearing: text('clearing').notNull().default(''),
+    copiedN: integer('copied_n'),
+    copiedTotal: integer('copied_total'),
+    clearingN: integer('clearing_n'),
+    clearingTotal: integer('clearing_total'),
+    resumesAtMs: integer('resumes_at_ms'),
+    createdMs: integer('created_ms').notNull(),
+    updatedMs: integer('updated_ms').notNull(),
+    endedMs: integer('ended_ms'),
+    record: text('record', { mode: 'json' }).$type<Json>(),
   },
-  (t) => [index('tasks_started').on(t.started)],
+  (t) => [
+    index('tasks_created').on(t.createdMs, t.id),
+    index('tasks_party_phase').on(t.party, t.phase, t.createdMs),
+    index('tasks_kind_status').on(t.kind, t.status),
+    index('tasks_thread').on(t.threadId),
+  ],
 );
 
 // One message of a case's thread as it stands in the chat app; id '<task key>|<message ts>'.
@@ -81,29 +92,75 @@ export const thread = sqliteTable(
   (t) => [index('thread_task').on(t.task, t.at)],
 );
 
-// A ledger item: every message in and out of a task and what waits on the owner.
-export const items = sqliteTable(
-  'items',
+// A ledger item: every message in and out of a task and what waits on the owner; id '<task id>#<seq>', data the
+// item's other fields (its history among them).
+export const ledgerItems = sqliteTable(
+  'ledger_items',
   {
     id: text('id').primaryKey(),
-    task: text('task').notNull(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
     seq: integer('seq').notNull(),
     kind: text('kind').$type<ItemKind>().notNull(),
     state: text('state').$type<ItemState>().notNull(),
-    at: real('at').notNull(),
+    atMs: integer('at_ms').notNull(),
+    updatedMs: integer('updated_ms').notNull(),
     data: text('data', { mode: 'json' }).$type<Json>().notNull(),
-    updated: real('updated'),
   },
-  (t) => [index('items_task').on(t.task, t.seq)],
+  (t) => [index('ledger_items_task').on(t.taskId, t.seq), index('ledger_items_state').on(t.state, t.taskId)],
 );
 
-// Something waiting for the owner's yes or no, or how one the hub answered turned out.
-export const decisions = sqliteTable('decisions', {
-  id: text('id').primaryKey(),
-  kind: text('kind').$type<DecisionKind>().notNull(),
-  state: text('state').$type<DecisionState>().notNull(),
-  at: real('at').notNull(),
-  data: text('data', { mode: 'json' }).$type<Json>().notNull(),
+// Something waiting for the owner's yes or no, or how an answer from the hub turned out (kept a day).
+export const decisions = sqliteTable(
+  'decisions',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<DecisionKind>().notNull(),
+    state: text('state').$type<DecisionState>().notNull(),
+    atMs: integer('at_ms').notNull(),
+    title: text('title').notNull().default(''),
+    body: text('body').notNull().default(''),
+    who: text('who').notNull().default(''),
+    yes: text('yes').notNull().default(''),
+    no: text('no').notNull().default(''),
+    result: text('result').notNull().default(''),
+    change: integer('change', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [index('decisions_state').on(t.state, t.atMs)],
+);
+
+// The pull request a review task reviews and what it published: one per review task.
+export const reviews = sqliteTable('reviews', {
+  taskId: text('task_id')
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  reviewId: text('review_id'),
+  repo: text('repo'),
+  number: integer('number'),
+  url: text('url'),
+  head: text('head'),
+  installation: integer('installation'),
+  rereview: text('rereview'),
+  author: text('author'),
+  title: text('title'),
+  askedBy: text('asked_by', { mode: 'json' }).$type<string[]>(),
+  published: text('published'),
+  summary: text('summary'),
+  plan: text('plan', { mode: 'json' }).$type<Json>(),
+  counts: text('counts', { mode: 'json' }).$type<Json>(),
+  detail: text('detail', { mode: 'json' }).$type<Json>(),
+});
+
+// The companion's settings, one row per setting: the one place they are kept (settings.json is a copy of them).
+// version: the change that last wrote it; the newest is the settings' version.
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
+  version: integer('version').notNull(),
+  updatedMs: integer('updated_ms').notNull(),
+  by: text('by').notNull().default(''),
 });
 
 // One chat app of the companion and its connection: replaced when changed.
@@ -211,33 +268,42 @@ export const channelFeatures = sqliteTable(
 
 // --- the rows' shapes ------------------------------------------------------------------------------------------
 
-// A task as the hub shows it; every value stored as text.
-export interface CardRow {
-  id: string;
-  title: string;
-  kind: 'task' | 'errand' | 'review';
-  requester: string;
-  status: TaskStatus;
-  waiting: string; // what it waits on: the owner's decision or answer, or 'signin' while paused for sign-in
-  outcome: string;
-  started: string;
-  ended: string;
-  thread: string;
-  slack: string;
-  source: string;
-  resumes_at: number | string; // epoch while paused with a known reset, else ''
-  started_by: string; // who started it (a name; '' = the owner)
-  via: string;
-  approved_by: string;
-  party: string; // owner | colleague | errand
-  phase: Phase;
-  case_link: string;
-  project: string;
-  route_by: RouteBy;
-  route_why: string;
-  summary: string;
-  copied: string; // '81/144'
-  clearing: string; // '700/8685'
+// What the hub shows of a task: its row's columns but the record and when it was written. waiting: the owner's
+// decision or answer it waits on, or 'signin' while paused for sign-in; startedBy: a name, '' for the owner; copied:
+// messages copied into a case's copy thread of those in the colleague's (null outside cases); clearing: an old copy
+// thread being deleted (null when none).
+export type CardRow = Omit<typeof tasks.$inferSelect, 'record' | 'updatedMs'>;
+
+// What the hub gets of a ledger item's data: these fields, and its attachments without their paths; never cards,
+// drafts' markup or file paths.
+export const SHOWN_ITEM_FIELDS = [
+  'by',
+  'to',
+  'label',
+  'text',
+  'files',
+  'private',
+  'note',
+  'ref',
+  'action',
+  'details',
+  'side',
+  'question',
+  'where',
+  'history',
+] as const;
+
+export function shownItem(data: Json): Json {
+  const out: Json = {};
+  for (const f of SHOWN_ITEM_FIELDS) {
+    const v = data[f];
+    if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) continue;
+    out[f] = v;
+  }
+  const files = data['attachments'];
+  if (Array.isArray(files) && files.length)
+    out['attachments'] = (files as Json[]).map((a) => ({ name: a['name'], state: a['state'], note: a['note'] }));
+  return out;
 }
 
 export type LineKind = 'person' | 'owner' | 'companion' | 'app';
@@ -264,16 +330,6 @@ export interface LineRow {
   task: string;
   at: number;
   data: LineData;
-}
-
-export interface ItemRow {
-  id: string;
-  task: string;
-  seq: number;
-  kind: ItemKind;
-  state: ItemState;
-  at: number;
-  data: Json;
 }
 
 export interface Voter {
@@ -397,6 +453,7 @@ export interface PullRow extends OpenPull {
   review: PullReview | null;
 }
 
+// A decision as the companion and the hub handle it: at in epoch seconds; task: its task's id, '' when none.
 export interface DecisionRow {
   id: string;
   kind: DecisionKind;

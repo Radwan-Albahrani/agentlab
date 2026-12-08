@@ -79,13 +79,11 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern: /from ['"]bun:sqlite['"]/,
-    // beside them: @agentlab/platform/changes, which writes a service's changes table through the connection it is given,
-    // and @agentlab/platform/db, which opens and migrates the file for the module that owns its schema
+    // beside them: @agentlab/platform/changes, which writes a service's changes table through the connection it is given
     allowed: [
       'packages/t3/src/db/**',
       'packages/platform/src/companion/**',
       'packages/platform/src/changes/**',
-      'packages/platform/src/db/**',
       'apps/*/src/db/**',
     ],
     why: 'a database is opened by the package or db module that owns its schema',

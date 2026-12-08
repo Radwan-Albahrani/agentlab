@@ -12,14 +12,13 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
-import type { ItemRow } from '@agentlab/platform/companion';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import * as attachments from './attachments.ts';
 import { FILES, log } from './config.ts';
 import { IllegalStateError, Machine } from './fsm.ts';
 import { later } from './later.ts';
-import type { Item, ItemData, Json, Task } from './shapes.ts';
-import { keyOf, save } from './state.ts';
+import type { Item, ItemData, Task } from './shapes.ts';
+import { save } from './state.ts';
 
 export const STATES: Readonly<Record<ItemKind, readonly ItemState[]>> = {
   in: ['received'],
@@ -207,48 +206,4 @@ export function receipts(task: Task): void {
   } catch (error) {
     log.warn('receipts not written:', error);
   }
-}
-
-// What the hub gets of an item; never cards, drafts' markup or file paths.
-export const SHOWN = [
-  'by',
-  'to',
-  'label',
-  'text',
-  'files',
-  'private',
-  'note',
-  'ref',
-  'action',
-  'details',
-  'side',
-  'question',
-  'where',
-  'history',
-] as const;
-
-function shown(i: Item): Json {
-  const data: Json = {};
-  for (const f of SHOWN) {
-    const v = i[f];
-    if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) continue;
-    data[f] = v;
-  }
-  if (i.attachments?.length)
-    data['attachments'] = i.attachments.map((a) => ({ name: a.name, state: a.state, note: a.note }));
-  return data;
-}
-
-// The items as the hub stores them (companion.db `items`).
-export function rows(task: Task): ItemRow[] {
-  const k = keyOf(task);
-  return items(task).map((i) => ({
-    id: `${k}#${i.id}`,
-    task: k,
-    seq: Number(i.id),
-    kind: i.kind,
-    state: i.state,
-    at: i.at,
-    data: shown(i),
-  }));
 }

@@ -80,7 +80,7 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
         ...over.facts,
       },
       stage: over.stage ?? 'stopped',
-      updatedMs: 10_000, // saved after the chat's last turn (ended at 2)
+      updated: 10, // saved after the chat's last turn (ended at 2)
     })
     .run();
   w.deps.db

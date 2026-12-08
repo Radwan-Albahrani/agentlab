@@ -236,7 +236,7 @@ for (const setting of ['team', 'access']) {
 }
 
 test('the default setting is people with access here', async () => {
-  expect(config.COMP.setting('review_requests')).toBe('access'); // nothing stored: no Slack-only 'team' default
+  expect(config.setting('review_requests')).toBe('access'); // nothing stored: no Slack-only 'team' default
   const field = config.SCHEMA.find((f) => f.key === 'review_requests');
   expect((field?.options ?? []).map((o) => o.value)).toEqual(['access', 'off']);
   await say(`${BOT} ${LINK}`, { chat: priv(2002), frm: user(2002, 'Mallory') });

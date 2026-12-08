@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import * as asks from '#companion/src/asks.ts';
 import * as drafts from '#companion/src/drafts.ts';
 import * as ledger from '#companion/src/ledger.ts';
-import * as polls from '#companion/src/polls.ts';
+import * as polls from '#companion/src/features/posts/utils/polls.ts';
 import type { Item, Json, Poll, Task } from '#companion/src/shapes.ts';
 import { keyOf, state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';

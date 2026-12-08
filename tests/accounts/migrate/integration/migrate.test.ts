@@ -6,12 +6,10 @@ import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
 import * as companions from '#accounts/src/companions.ts';
 import { owns } from '#accounts/src/bridge.ts';
-import { chats, openRuns, waits, type RunsDb } from '#accounts/src/db/index.ts';
+import { bridgedThreads, grants, openRuns } from '#accounts/src/db/index.ts';
 import { pythonDocketDb } from '#accounts/src/db/python-fixtures.ts';
-import { featuresOf } from '#accounts/src/layers.ts';
 import * as migrate from '#accounts/src/migrate.ts';
 import { AGENT } from '#accounts/src/queue.ts';
-import { t3Of } from '#accounts/src/t3.ts';
 import { dig, testCtx, type TestCtx } from '#accounts/src/testing.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
@@ -54,14 +52,6 @@ function pythonNudges(ctx: TestCtx): void {
   put(ctx.paths.oldNudges, JSON.stringify(record, null, 1));
 }
 
-function runsDb(ctx: TestCtx): RunsDb {
-  const { db, close } = openRuns(ctx.paths.runsDb);
-  closers.push(close);
-  return db;
-}
-
-const waitsOf = (ctx: TestCtx, db: RunsDb, queue: Queue) => featuresOf(db, queue, t3Of(ctx)).waits;
-
 describe('the resumer', () => {
   let queue: Queue;
 
@@ -74,45 +64,46 @@ describe('the resumer', () => {
   });
 
   test.skipIf(!socket)(
-    'chats still to be nudged become waits with delayed resume jobs; the record goes to the backup',
+    'chats still to be nudged become delayed resume jobs; the record goes to the backup',
     async () => {
       const ctx = testCtx();
       ctx.now = () => NOW;
       pythonNudges(ctx);
-      const db = runsDb(ctx);
       const before = readFileSync(ctx.paths.oldNudges, 'utf8');
-      expect(await migrate.nudgesToJobs(ctx, queue, waitsOf(ctx, db, queue))).toBe(3);
+      expect(await migrate.nudgesToJobs(ctx, queue)).toBe(3);
       const jobs = await queue.getJobs(['delayed', 'waiting']);
       const byRun = Object.fromEntries(jobs.map((j) => [String(dig(j.data, 'run')), j]));
       expect(Object.keys(byRun).sort()).toEqual(['r1', 'r2', 'r6']);
       expect(byRun['r1']?.opts.delay).toBe(660_000);
       expect(byRun['r1']?.opts.attempts).toBe(5);
-      expect(byRun['r1']?.data).toEqual({ run: 'r1', thread: 't-r1', title: 'Chat r1', by: 'schedule' });
+      expect(byRun['r1']?.data).toEqual({
+        run: 'r1',
+        thread: 't-r1',
+        title: 'Chat r1',
+        stopped: NOW - 7200,
+        resetsAt: NOW + 600,
+        due: NOW + 660,
+        by: 'schedule',
+      });
       expect(byRun['r2']?.opts.delay).toBe(0); // overdue: now
       expect(byRun['r2']?.opts.attempts).toBe(2); // the tries it had left
-      expect(dig(byRun['r6']?.data, 'by')).toBe('hub');
-      const kept = db.select().from(waits).orderBy(waits.t3RunId).all();
-      expect(kept.map((w) => [w.t3RunId, w.stoppedMs, w.resetsMs, w.dueMs, w.state])).toEqual([
-        ['r1', (NOW - 7200) * 1000, (NOW + 600) * 1000, (NOW + 660) * 1000, 'waiting'],
-        ['r2', (NOW - 7200) * 1000, (NOW + 600) * 1000, (NOW - 60) * 1000, 'waiting'],
-        ['r6', (NOW - 7200) * 1000, null, (NOW + 660) * 1000, 'waiting'],
-      ]);
+      expect([dig(byRun['r6']?.data, 'resetsAt'), dig(byRun['r6']?.data, 'by')]).toEqual([null, 'hub']);
       expect(existsSync(ctx.paths.oldNudges)).toBe(false);
-      const backup = join(ctx.paths.state, '.pre-ts', 'nudges-to-jobs', 'nudges.json');
-      expect(readFileSync(backup, 'utf8')).toBe(before);
-      expect(statSync(backup).mode & 0o777).toBe(0o600);
+      const kept = join(ctx.paths.state, '.pre-ts', 'nudges-to-jobs', 'nudges.json');
+      expect(readFileSync(kept, 'utf8')).toBe(before);
+      expect(statSync(kept).mode & 0o777).toBe(0o600);
     },
   );
 
   test.skipIf(!socket)('runs once: a second start adds nothing and a record nobody wrote is no error', async () => {
     const ctx = testCtx();
     ctx.now = () => NOW;
-    const db = runsDb(ctx);
-    const w = waitsOf(ctx, db, queue);
+    const { db, close } = openRuns(ctx.paths.runsDb);
+    closers.push(close);
     pythonNudges(ctx);
-    await migrate.migrate(ctx, queue, w, db);
+    await migrate.migrate(ctx, queue, db);
     pythonNudges(ctx); // as if the Python app had run again in between
-    await migrate.migrate(ctx, queue, w, db);
+    await migrate.migrate(ctx, queue, db);
     expect(await queue.getJobs(['delayed', 'waiting'])).toHaveLength(3);
     expect(existsSync(ctx.paths.oldNudges)).toBe(true); // left alone the second time
     const record = JSON.parse(readFileSync(join(ctx.paths.state, '.migrations.json'), 'utf8')) as object;
@@ -123,7 +114,7 @@ describe('the resumer', () => {
       'nudges-to-jobs',
       'own-docket-tools',
     ]);
-    expect(await migrate.nudgesToJobs(testCtx(), queue, w)).toBe(0);
+    expect(await migrate.nudgesToJobs(testCtx(), queue)).toBe(0);
   });
 });
 
@@ -195,13 +186,14 @@ describe("the Python Docket's companion parts", () => {
     const ctx = testCtx();
     pythonDocketDb(ctx.paths.oldDocketDb);
     const before = readFileSync(ctx.paths.oldDocketDb);
-    const db = runsDb(ctx);
-    db.insert(chats).values({ threadId: 't-null', purpose: 'mention', personaId: 'p9', createdMs: 5 }).run(); // granted since: kept
+    const { db, close } = openRuns(ctx.paths.runsDb);
+    closers.push(close);
+    db.insert(grants).values({ thread: 't-null', companion: 'p9', at: 5 }).run(); // granted since: kept
     expect(migrate.grantsFromDocket(ctx, db)).toBe(2);
-    const rows = db.select().from(chats).orderBy(chats.threadId).all();
-    expect(rows.map((c) => [c.threadId, c.purpose, c.personaId, c.createdMs])).toEqual([
-      ['t-maya', 'bridge', 'p1', 1_700_000_000_500],
-      ['t-null', 'mention', 'p9', 5],
+    const rows = db.select().from(grants).all();
+    expect(rows.sort((a, b) => a.thread.localeCompare(b.thread))).toEqual([
+      { thread: 't-maya', companion: 'p1', at: 1700000000.5 },
+      { thread: 't-null', companion: 'p9', at: 5 },
     ]);
     expect(readFileSync(ctx.paths.oldDocketDb)).toEqual(before);
     expect(migrate.grantsFromDocket(testCtx(), db)).toBe(0); // no docket.db
@@ -222,31 +214,26 @@ describe('the chats companion bots started before the bridge kept them', () => {
     ctx.now = () => NOW;
     const leafy = companions.save(ctx, { name: 'Leafy', handle: 'leafy', container: 'leafy' });
     const sage = companions.save(ctx, { name: 'Sage', handle: 'sage', container: 'sage' });
-    const db = runsDb(ctx);
-    db.insert(chats)
-      .values([
-        { threadId: 'mcp:granted', purpose: 'bridge', personaId: leafy.id, createdMs: 1 },
-        { threadId: 'mcp:sages', purpose: 'bridge', personaId: sage.id, createdMs: 1 },
-        { threadId: 'mcp:kept', purpose: 'bridge', companionId: 'leafy', createdMs: 2 },
-      ])
-      .run();
+    const { db, close } = openRuns(ctx.paths.runsDb);
+    closers.push(close);
+    db.insert(grants).values({ thread: 'mcp:granted', companion: leafy.id, at: 1 }).run();
+    db.insert(grants).values({ thread: 'mcp:sages', companion: sage.id, at: 1 }).run();
+    db.insert(bridgedThreads).values({ thread: 'mcp:kept', companion: 'leafy', at: 2 }).run();
     const seed = { leafy: ['mcp:old', 'mcp:granted', 'mcp:sages', 'mcp:kept'], 'Not A Bot': ['mcp:x'] };
     put(ctx.paths.bridgedSeed, JSON.stringify(seed));
     expect(migrate.bridgedFromHost(ctx, db)).toBe(2);
     expect(
       db
         .select()
-        .from(chats)
-        .orderBy(chats.threadId)
+        .from(bridgedThreads)
         .all()
-        .map((c) => [c.threadId, c.companionId, c.personaId, c.createdMs]),
+        .sort((a, b) => a.thread.localeCompare(b.thread)),
     ).toEqual([
-      ['mcp:granted', 'leafy', leafy.id, 1],
-      ['mcp:kept', 'leafy', null, 2],
-      ['mcp:old', 'leafy', null, NOW * 1000],
-      ['mcp:sages', null, sage.id, 1],
+      { thread: 'mcp:granted', companion: 'leafy', at: NOW },
+      { thread: 'mcp:kept', companion: 'leafy', at: 2 },
+      { thread: 'mcp:old', companion: 'leafy', at: NOW },
     ]);
-    const b = { ctx, features: featuresOf(db, {} as Queue, t3Of(ctx)) };
+    const b = { ctx, db };
     expect([owns(b, 'leafy', 'mcp:old'), owns(b, 'sage', 'mcp:old'), owns(b, 'leafy', 'mcp:x')]).toEqual([
       true,
       false,
@@ -258,21 +245,21 @@ describe('the chats companion bots started before the bridge kept them', () => {
 
   test.skipIf(!socket)('taken once on start, and the list is gone after', async () => {
     const ctx = testCtx();
-    const db = runsDb(ctx);
+    const { db, close } = openRuns(ctx.paths.runsDb);
+    closers.push(close);
     const queue = queueOf(AGENT, connection(socket ?? ''));
     closers.push(() => queue.close());
-    const w = waitsOf(ctx, db, queue);
     put(ctx.paths.bridgedSeed, JSON.stringify({ leafy: ['mcp:old'] }));
-    await migrate.migrate(ctx, queue, w, db);
+    await migrate.migrate(ctx, queue, db);
     expect(existsSync(ctx.paths.bridgedSeed)).toBe(false);
     put(ctx.paths.bridgedSeed, JSON.stringify({ leafy: ['mcp:later'] }));
-    await migrate.migrate(ctx, queue, w, db);
+    await migrate.migrate(ctx, queue, db);
     expect(
       db
         .select()
-        .from(chats)
+        .from(bridgedThreads)
         .all()
-        .map((r) => r.threadId),
+        .map((r) => r.thread),
     ).toEqual(['mcp:old']);
   });
 });

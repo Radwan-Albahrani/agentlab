@@ -9,15 +9,16 @@ import { z } from 'zod';
 import * as chat from './chat/index.ts';
 import * as channels from './chat/service.ts';
 import { AGENT, API_PORT, BRIDGE, COMP, DATA, FILES, NAME, POLL, SLOW_POLL, log, mode, owner } from './config.ts';
+import * as decisions from './decisions.ts';
 import * as drafts from './drafts.ts';
 import * as handovers from './handovers.ts';
 import * as jobs from './jobs.ts';
 import { guarded } from './later.ts';
 import * as machine from './machine.ts';
 import { migrate } from './migrate.ts';
-import * as mirror from './mirror.ts';
+import { mirror } from './features/cases/index.ts';
 import * as outbox from './outbox.ts';
-import * as polls from './polls.ts';
+import { polls } from './features/posts/index.ts';
 import * as publish from './publish.ts';
 import * as requests from './requests.ts';
 import * as reviews from './reviews.ts';
@@ -158,6 +159,7 @@ export async function run(): Promise<void> {
   jobs.useQueues(connection());
   channels.plug(); // before the migration: what it carries over speaks through them
   await migrate();
+  decisions.restore();
   machine.prepareAll(Object.values(state.tasks));
   log.info(
     `${NAME} for ${AGENT}: owner ${owner()}, bridge ${BRIDGE}, ${Object.keys(state.tasks).length} known threads, mode ${mode()}`,

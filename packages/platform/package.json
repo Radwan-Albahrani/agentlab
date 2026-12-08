@@ -16,7 +16,6 @@
     "./chat/*": "./src/chat/*.ts",
     "./cluster": "./src/cluster/index.ts",
     "./cluster/testing": "./src/cluster/testing.ts",
-    "./db": "./src/db/index.ts",
     "./companion": "./src/companion/index.ts",
     "./companion/*": "./src/companion/*.ts",
     "./files": "./src/files/index.ts",

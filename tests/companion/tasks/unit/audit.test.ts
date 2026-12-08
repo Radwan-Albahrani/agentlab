@@ -25,7 +25,7 @@ afterEach(() => {
 
 function auditOf(ch: string, ts: string): [string, string, string] {
   const c = publish.card(key(ch, ts), taskAt(ch, ts));
-  return [c.started_by, c.via, c.approved_by];
+  return [c.startedBy, c.via, c.approvedBy];
 }
 
 test("the owner's own tasks are theirs", async () => {
@@ -65,11 +65,11 @@ test('an errand is for the colleague and started by whoever triggered it', async
   await errands.track(p as never, 'D_OWNER', '14.3', 'T_E', 'Alex: invoices', 'f', '', ROUTE);
   const tagged = publish.card('a', taskAt('D_OWNER', '14.2'));
   const noticed = publish.card('b', taskAt('D_OWNER', '14.3'));
-  expect([tagged.kind, tagged.requester, tagged.started_by, tagged.via]).toEqual([
+  expect([tagged.kind, tagged.requester, tagged.startedBy, tagged.via]).toEqual([
     'errand',
     'Alex',
     '',
     'by your tag on their message',
   ]);
-  expect([noticed.started_by, noticed.via]).toEqual(['Alex', 'noticed in team mode']);
+  expect([noticed.startedBy, noticed.via]).toEqual(['Alex', 'noticed in team mode']);
 });

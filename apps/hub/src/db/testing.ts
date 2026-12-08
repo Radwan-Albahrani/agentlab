@@ -1,7 +1,7 @@
 // Databases for the hub's tests and throwaway instance, made as their owners make them: a companion.db with the Python
 // companion's schema, and T3's statev2.sqlite with T3's own DDL and the chats a test describes.
 import { Database } from 'bun:sqlite';
-import { COMPANION_MIGRATIONS, items, tasks, thread } from '@agentlab/platform/companion';
+import { ledgerItems, openCompanionDb, tasks, thread } from '@agentlab/platform/companion';
 import { Message, Project, Request, Run, Thread, TurnItem } from '@agentlab/t3/db';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -13,13 +13,10 @@ export interface Opened {
   close: () => void;
 }
 
-// A companion.db with the Python companion's schema (the baseline migration is that schema, applied as SQL).
+// A companion.db as the companion makes it (migrated, nothing to fold).
 export function emptyCompanionDb(path: string): Opened {
   mkdirSync(dirname(path), { recursive: true });
-  const client = new Database(path, { create: true });
-  for (const statement of (COMPANION_MIGRATIONS[0]?.sql ?? '').split('--> statement-breakpoint')) {
-    if (statement.trim()) client.run(statement);
-  }
+  const { client } = openCompanionDb(path);
   return {
     db: drizzle({ client }),
     close: () => {
@@ -46,19 +43,20 @@ export function addBusyTasks(path: string, n: number, now: number, iso: (at: num
             status: 'done',
             party: 'owner',
             phase: 'answered',
-            updated: now,
-            started: iso(now + 1000 - i),
+            updatedMs: now * 1000,
+            createdMs: Date.parse(iso(now + 1000 - i)),
           })
           .run();
         for (let s = 1; s <= 10; s++) {
-          tx.insert(items)
+          tx.insert(ledgerItems)
             .values({
               id: `${id}#${s}`,
-              task: id,
+              taskId: id,
               seq: s,
               kind: 'in',
               state: 'received',
-              at: now + s,
+              atMs: (now + s) * 1000,
+              updatedMs: (now + s) * 1000,
               data: { text: said },
             })
             .run();

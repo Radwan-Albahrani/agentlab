@@ -183,5 +183,5 @@ test('the beat publishes what waits on the owner for the hub', async () => {
   await agentSends(task, [ASK]);
   await publish.now();
   const rows = COMP.db.select().from(decisionsTable).all();
-  expect(rows.map((r) => [r.kind, r.state, r.data['task']])).toEqual([['approval', 'waiting', keyOf(task)]]);
+  expect(rows.map((r) => [r.kind, r.state, r.taskId])).toEqual([['approval', 'waiting', keyOf(task)]]);
 });

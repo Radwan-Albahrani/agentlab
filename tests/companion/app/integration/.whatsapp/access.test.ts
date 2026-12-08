@@ -24,7 +24,7 @@ import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/platform/chat/whatsapp/tra
 import * as config from '#companion/src/config.ts';
 import { settled } from '#companion/src/later.ts';
 import * as machine from '#companion/src/machine.ts';
-import * as mirror from '#companion/src/mirror.ts';
+import * as mirror from '#companion/src/features/cases/utils/mirror.ts';
 import type { Json } from '#companion/src/shapes.ts';
 import { state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';

@@ -6,19 +6,21 @@ import {
   channels,
   decisions,
   events,
-  items,
+  ledgerItems,
   polls,
   pulls,
+  shownItem,
   tasks,
   thread,
   type ChannelData,
   type DecisionRow,
+  type TaskStatus,
 } from '@agentlab/platform/companion';
+import type { Phase } from '@agentlab/core/companion-model';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync } from 'node:fs';
-import { text as asText } from '../shapes.ts';
 
 export const TASKS_SHOWN = 300;
 export const EVENTS_SHOWN = 600;
@@ -27,7 +29,8 @@ export const LINES_SHOWN = 400;
 
 export type Json = Record<string, unknown>;
 
-// A task card (the tasks table's columns but `updated`, by their column names) with its ledger and conversation.
+// A task card as the hub's pages take it (its times as ISO stamps, counts as '81/144') with its ledger and
+// conversation.
 export interface Task {
   id: string;
   title: string;
@@ -94,7 +97,7 @@ export const TASK_KINDS = TaskKindFilter.options;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export const TASK_OUTCOMES = TaskOutcomes.options;
 export type TaskOutcome = (typeof TASK_OUTCOMES)[number];
-const OUTCOME: Record<Exclude<TaskOutcome, 'any'>, string[]> = {
+const OUTCOME: Record<Exclude<TaskOutcome, 'any'>, TaskStatus[]> = {
   done: ['done'],
   failed: ['failed'],
   working: ['working', 'waiting', 'paused'],
@@ -134,41 +137,41 @@ const CARD = {
   status: tasks.status,
   waiting: tasks.waiting,
   outcome: tasks.outcome,
-  started: tasks.started,
-  ended: tasks.ended,
-  thread: tasks.thread,
-  slack: tasks.slack,
+  createdMs: tasks.createdMs,
+  endedMs: tasks.endedMs,
+  threadId: tasks.threadId,
+  chatLink: tasks.chatLink,
   source: tasks.source,
-  resumes_at: tasks.resumesAt,
-  started_by: tasks.startedBy,
+  resumesAtMs: tasks.resumesAtMs,
+  startedBy: tasks.startedBy,
   via: tasks.via,
-  approved_by: tasks.approvedBy,
+  approvedBy: tasks.approvedBy,
   party: tasks.party,
   phase: tasks.phase,
-  case_link: tasks.caseLink,
+  caseLink: tasks.caseLink,
   project: tasks.project,
-  route_by: tasks.routeBy,
-  route_why: tasks.routeWhy,
+  routeBy: tasks.routeBy,
+  routeWhy: tasks.routeWhy,
   summary: tasks.summary,
-  copied: tasks.copied,
-  clearing: tasks.clearing,
+  copiedN: tasks.copiedN,
+  copiedTotal: tasks.copiedTotal,
+  clearingN: tasks.clearingN,
+  clearingTotal: tasks.clearingTotal,
 };
 
 // A case: someone else's conversation with the companion.
 const CASES = inArray(tasks.party, ['colleague', 'errand']);
-const ASKING = ['waiting_owner', 'waiting_answer'];
-const OPEN = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
+const ASKING: Phase[] = ['waiting_owner', 'waiting_answer'];
+const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
 
 // The cases a filter shows: needs you (asking you, or an item waiting on you), open (also working, or its DM copy
 // still being made or cleared), or all.
 function caseWhere(show: CaseShow): SQL {
-  const waiting = sql`${tasks.id} in (select ${items.task} from ${items} where ${items.state} = 'awaiting_owner')`;
+  const waiting = sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = 'awaiting_owner')`;
   if (show === 'you') return and(CASES, or(inArray(tasks.phase, ASKING), waiting)) ?? CASES;
   if (show === 'open') {
-    // copied is '81/144': still filling while the halves differ
-    const slash = sql`instr(${tasks.copied}, '/')`;
-    const filling = sql`(${slash} > 0 and substr(${tasks.copied}, 1, ${slash} - 1) != substr(${tasks.copied}, ${slash} + 1))`;
-    const busy = or(sql`${tasks.clearing} != ''`, filling);
+    const filling = sql`${tasks.copiedN} != ${tasks.copiedTotal}`;
+    const busy = or(sql`${tasks.clearingN} is not null`, filling);
     return and(CASES, or(inArray(tasks.phase, OPEN), waiting, busy)) ?? CASES;
   }
   return CASES;
@@ -209,7 +212,7 @@ export class CompanionDb {
         .select()
         .from(decisions)
         .where(inArray(decisions.state, ['waiting', 'deciding']))
-        .orderBy(asc(decisions.at))
+        .orderBy(asc(decisions.atMs))
         .all()
         .map(decisionRow),
       taskCount: db.select({ n: count() }).from(tasks).get()?.n ?? 0,
@@ -218,7 +221,7 @@ export class CompanionDb {
 
   // What waits for the owner's yes or no (and how the hub's answers turned out), oldest first.
   decisions(): DecisionRow[] {
-    return this.read([], (db) => db.select().from(decisions).orderBy(asc(decisions.at)).all().map(decisionRow));
+    return this.read([], (db) => db.select().from(decisions).orderBy(asc(decisions.atMs)).all().map(decisionRow));
   }
 
   // The newest tasks whose title or asker holds every word (any case), without their ledger: the hub's search.
@@ -364,9 +367,9 @@ export class CompanionDb {
       (db) =>
         new Set(
           db
-            .select({ chat: tasks.thread })
+            .select({ chat: tasks.threadId })
             .from(tasks)
-            .where(inArray(tasks.thread, [...chats]))
+            .where(inArray(tasks.threadId, [...chats]))
             .all()
             .map((r) => r.chat),
         ),
@@ -395,33 +398,65 @@ function readTasks(
 ): Task[] {
   const q = db.select(CARD).from(tasks).$dynamic();
   const filtered = where ? q.where(where) : q;
-  const rows = filtered.orderBy(desc(tasks.started), desc(tasks.id)).limit(limit).offset(offset).all();
+  const rows = filtered.orderBy(desc(tasks.createdMs), desc(tasks.id)).limit(limit).offset(offset).all();
   const ids = rows.map((r) => r.id);
   const ledgers = ledger ? readItems(db, ids) : new Map<string, Json[]>();
   const lines = ledger ? readLines(client, ids) : new Map<string, Json[]>();
-  return rows.map((r) => {
-    const card = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v ? String(v) : ''])) as Omit<
-      Task,
-      'items' | 'conversation'
-    >;
-    return { ...card, items: ledgers.get(r.id) ?? [], conversation: lines.get(r.id) ?? [] };
-  });
+  return rows.map((r) => ({
+    ...cardOf(r),
+    items: ledgers.get(r.id) ?? [],
+    conversation: lines.get(r.id) ?? [],
+  }));
 }
 
-// {task id: its ledger items, oldest first}: every message in and out and what waits on the owner.
+const iso = (ms: number | null): string => (ms ? new Date(ms).toISOString() : '');
+const fraction = (n: number | null, total: number | null): string => (n === null ? '' : `${n}/${total ?? n}`);
+
+function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Task, 'items' | 'conversation'> {
+  return {
+    id: r.id,
+    title: r.title,
+    kind: r.kind,
+    requester: r.requester,
+    status: r.status,
+    waiting: r.waiting,
+    outcome: r.outcome,
+    started: iso(r.createdMs),
+    ended: iso(r.endedMs),
+    thread: r.threadId,
+    slack: r.chatLink,
+    source: r.source,
+    resumes_at: r.resumesAtMs === null ? '' : String(r.resumesAtMs / 1000),
+    started_by: r.startedBy,
+    via: r.via,
+    approved_by: r.approvedBy,
+    party: r.party,
+    phase: r.phase,
+    case_link: r.caseLink,
+    project: r.project,
+    route_by: r.routeBy,
+    route_why: r.routeWhy,
+    summary: r.summary,
+    copied: fraction(r.copiedN, r.copiedTotal),
+    clearing: fraction(r.clearingN, r.clearingTotal),
+  };
+}
+
+// {task id: its ledger items as the hub may show them, oldest first}: every message in and out and what waits on
+// the owner.
 function readItems(db: Db, taskIds: string[]): Map<string, Json[]> {
   const out = new Map<string, Json[]>();
   if (!taskIds.length) return out;
   const rows = db
     .select()
-    .from(items)
-    .where(inArray(items.task, taskIds))
-    .orderBy(asc(items.task), asc(items.seq))
+    .from(ledgerItems)
+    .where(inArray(ledgerItems.taskId, taskIds))
+    .orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq))
     .all();
   for (const it of rows) {
-    const mine = out.get(it.task) ?? [];
-    mine.push({ ...it.data, seq: it.seq, kind: it.kind, state: it.state, at: it.at });
-    out.set(it.task, mine);
+    const mine = out.get(it.taskId) ?? [];
+    mine.push({ ...shownItem(it.data), seq: it.seq, kind: it.kind, state: it.state, at: it.atMs / 1000 });
+    out.set(it.taskId, mine);
   }
   return out;
 }
@@ -503,19 +538,18 @@ function readChannels(db: Db): Map<string, ChannelData> {
 }
 
 function decisionRow(r: typeof decisions.$inferSelect): DecisionRow {
-  const d = r.data;
   return {
     id: r.id,
     kind: r.kind,
     state: r.state,
-    at: r.at,
-    title: asText(d['title']),
-    body: asText(d['body']),
-    who: asText(d['who']),
-    task: asText(d['task']),
-    yes: asText(d['yes']),
-    no: asText(d['no']),
-    result: asText(d['result']),
-    change: d['change'] === true,
+    at: r.atMs / 1000,
+    title: r.title,
+    body: r.body,
+    who: r.who,
+    task: r.taskId ?? '',
+    yes: r.yes,
+    no: r.no,
+    result: r.result,
+    change: r.change,
   };
 }

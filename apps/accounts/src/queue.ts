@@ -4,11 +4,10 @@ import type { JobLink } from '@agentlab/core/jobs';
 import { defineJob } from '@agentlab/platform/queue';
 import { toAgent } from '@agentlab/core/docket-link';
 import { z } from 'zod';
-import { resume } from './features/waits/index.ts';
-import { AGENT } from './utils/queues.ts';
 
-export { AGENT };
+export const AGENT = 'agent';
 export const DOCKET = 'docket';
+export const MAX_TRIES = 5; // a "continue" T3 refused is tried again each minute, then given up
 
 // A job's T3 chat as its link (the hub makes it a link into this agent's T3); none before the chat started.
 function chat(thread: string): JobLink | undefined {
@@ -18,6 +17,25 @@ function chat(thread: string): JobLink | undefined {
 function short(text: string): string {
   return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
+
+// Say "continue" to a chat a usage limit stopped, once the limit has reset (a delayed job; its id names the stopped run,
+// so each stopped run gets one).
+export const resume = defineJob({
+  queue: AGENT,
+  name: 'resume',
+  schema: z.object({
+    run: z.string(),
+    thread: z.string(),
+    title: z.string(),
+    stopped: z.number(),
+    resetsAt: z.number().nullable(),
+    due: z.number(),
+    by: z.enum(['schedule', 'hub']),
+  }),
+  title: (d) => (d.title ? `Continue “${d.title}” after its usage limit` : 'Continue a chat after its usage limit'),
+  link: (d) => chat(d.thread),
+  options: { attempts: MAX_TRIES, backoff: { type: 'fixed', delay: 60_000 }, removeOnComplete: { age: 3 * 86400 } },
+});
 
 // A finished PR review's worktrees, dropped (they only read the code, so nothing in them is kept).
 export const release = defineJob({

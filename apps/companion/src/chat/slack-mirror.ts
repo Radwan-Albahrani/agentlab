@@ -4,7 +4,7 @@
 // (ThreadMessage.native).
 import { NAME, log } from '../config.ts';
 import { ATTACHMENT } from '../fsm.ts';
-import { hashed, type SlackCopies } from '../mirror.ts';
+import { mirror } from '../features/cases/index.ts';
 import type { Attachment, Json, Task } from '../shapes.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
@@ -36,7 +36,7 @@ export function sig(msg: Json): string {
     .filter((a) => !a['from_url'])
     .map((a) => a['text'] || (a['fallback'] ?? null));
   // hashed: the Python companion's signature, so the copies it made don't all read as edited after the upgrade
-  return hashed([msg['text'], msg['blocks'], notes, arr(msg['files']).map((f) => f['id'])]);
+  return mirror.hashed([msg['text'], msg['blocks'], notes, arr(msg['files']).map((f) => f['id'])]);
 }
 
 // [name, avatar URL or ''] of whoever wrote the message: a person, the companion, or another app.
@@ -376,4 +376,16 @@ export async function gone(here: readonly [string, string], copy: string, whoNam
   }
 }
 
-export const copies: SlackCopies = { skipped, sig, who, content, summary, head, body, plainBody, post, update, gone };
+export const copies: mirror.SlackCopies = {
+  skipped,
+  sig,
+  who,
+  content,
+  summary,
+  head,
+  body,
+  plainBody,
+  post,
+  update,
+  gone,
+};

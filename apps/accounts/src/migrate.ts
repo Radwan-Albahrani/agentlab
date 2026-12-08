@@ -4,27 +4,26 @@
 //
 // Carried over as they are, with no step: the bridge key, the docket-mcp key, settings.json (code mode),
 // companions.json, mcp.json, the env file, the onboarding mark. The Python resumer's chats still to be nudged become
-// waits with their delayed resume jobs. Of the Python Docket's files only the companion parts are read (its old companion list when
+// delayed resume jobs. Of the Python Docket's files only the companion parts are read (its old companion list when
 // companions.json was never made from it, the agent's own chats' tools, which chat speaks for which companion); its
 // boards (docket.db's cards, the runs/ hand-overs) are not carried over, and none of its files is changed or deleted.
 import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
-import { Effect } from 'effect';
 import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
+import { add } from '@agentlab/platform/queue';
 import { settings } from './codemode.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import { chats, type RunsDb } from './db/index.ts';
+import { bridgedThreads, grants, type RunsDb } from './db/index.ts';
 import { oldGrants } from './db/old-docket.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { toMs } from '@agentlab/platform/utils/time';
 import { writeText } from './files.ts';
-import { jobId, MAX_TRIES } from './features/waits/index.ts';
-import type { WaitsShape } from './layers.ts';
+import { MAX_TRIES, resume } from './queue.ts';
+import { jobId } from './resumer.ts';
 
 function record(ctx: Ctx): Record<string, string> {
   const got = readJsonLoose(join(ctx.paths.state, '.migrations.json'));
@@ -63,9 +62,9 @@ const OldNudge = z.object({
   by: z.enum(['schedule', 'hub']).catch('schedule'),
 });
 
-// The chats the Python resumer still had to nudge (scheduled, or failed and to be tried again) as waits with their
-// delayed resume jobs; final ones (sent, dropped, given up) were only shown for three days and are left in the backup.
-export async function nudgesToJobs(ctx: Ctx, queue: Queue, waits: WaitsShape): Promise<number> {
+// The chats the Python resumer still had to nudge (scheduled, or failed and to be tried again) as delayed resume jobs;
+// final ones (sent, dropped, given up) were only shown for three days and are left in the backup.
+export async function nudgesToJobs(ctx: Ctx, queue: Queue): Promise<number> {
   const path = ctx.paths.oldNudges;
   if (!existsSync(path)) return 0;
   const got = readJsonLoose(path);
@@ -74,10 +73,21 @@ export async function nudgesToJobs(ctx: Ctx, queue: Queue, waits: WaitsShape): P
     const n = OldNudge.safeParse(value);
     if (!n.success || (n.data.state !== 'scheduled' && n.data.state !== 'failed')) continue;
     const d = n.data;
-    const stopped = { run: d.run, thread: d.thread, title: d.title, stopped: d.stopped, resets_at: d.resets_at };
-    const kept = { attempts: Math.max(1, MAX_TRIES - d.tries), by: d.by };
-    await Effect.runPromise(waits.keep(stopped, toMs(d.due), toMs(ctx.now()), kept));
+    const data = {
+      run: d.run,
+      thread: d.thread,
+      title: d.title,
+      stopped: d.stopped,
+      resetsAt: d.resets_at,
+      due: d.due,
+      by: d.by,
+    };
     const id = jobId(d.run);
+    await add(queue, resume, data, {
+      jobId: id,
+      delay: Math.max(0, (d.due - ctx.now()) * 1000),
+      attempts: Math.max(1, MAX_TRIES - d.tries),
+    });
     if (!(await queue.getJob(id))) throw new Error(`the resume job for ${d.run} was not kept`);
     carried += 1;
   }
@@ -128,17 +138,14 @@ export function ownTools(ctx: Ctx): boolean {
 // tools and role; number of chats.
 export function grantsFromDocket(ctx: Ctx, db: RunsDb): number {
   const rows = oldGrants(ctx.paths.oldDocketDb);
-  for (const g of rows) {
-    const chat = { threadId: g.thread, purpose: 'bridge' as const, personaId: g.companion, createdMs: toMs(g.at) };
-    db.insert(chats).values(chat).onConflictDoNothing().run();
-  }
+  for (const g of rows) db.insert(grants).values(g).onConflictDoNothing().run();
   return rows.length;
 }
 
-export async function migrate(ctx: Ctx, agentQueue: Queue, waits: WaitsShape, db: RunsDb): Promise<void> {
+export async function migrate(ctx: Ctx, agentQueue: Queue, db: RunsDb): Promise<void> {
   const did = record(ctx);
   if (!did['nudges-to-jobs']) {
-    const carried = await nudgesToJobs(ctx, agentQueue, waits);
+    const carried = await nudgesToJobs(ctx, agentQueue);
     done(ctx, 'nudges-to-jobs');
     if (carried) ctx.log.info(`migrate: ${carried} chats still to be nudged are resume jobs now`);
   }
@@ -169,8 +176,8 @@ export async function migrate(ctx: Ctx, agentQueue: Queue, waits: WaitsShape, db
 // The host's list of the chats each companion bot started (agentctl reads them from the bot's own companion.db).
 const BridgedSeed = z.record(z.string(), z.array(z.string().min(1).max(200)));
 
-// The chats each companion bot started through the bridge before runs.db kept them, so the bot goes on sending to
-// them; one Docket granted to another companion's record stays out. Number of chats.
+// The chats each companion bot started through the bridge before bridged_threads kept them, so the bot goes on
+// sending to them; one Docket granted to another companion's record stays out. Number of chats.
 export function bridgedFromHost(ctx: Ctx, db: RunsDb): number {
   const seed = BridgedSeed.safeParse(readJsonLoose(ctx.paths.bridgedSeed));
   if (!seed.success) return 0;
@@ -180,15 +187,10 @@ export function bridgedFromHost(ctx: Ctx, db: RunsDb): number {
       if (!companions.CONTAINER.test(name)) continue;
       const record = companions.ofContainer(ctx, name)?.id;
       for (const thread of threads) {
-        const kept = tx.select().from(chats).where(eq(chats.threadId, thread)).get();
-        if (kept?.companionId || (kept?.personaId && kept.personaId !== record)) continue;
-        if (kept) {
-          tx.update(chats).set({ companionId: name }).where(eq(chats.threadId, thread)).run();
-        } else {
-          const row = { threadId: thread, purpose: 'bridge' as const, companionId: name, createdMs: toMs(ctx.now()) };
-          tx.insert(chats).values(row).run();
-        }
-        carried += 1;
+        const granted = tx.select().from(grants).where(eq(grants.thread, thread)).get()?.companion;
+        if (granted && granted !== record) continue;
+        const row = { thread, companion: name, at: ctx.now() };
+        carried += tx.insert(bridgedThreads).values(row).onConflictDoNothing().run().changes;
       }
     }
   });

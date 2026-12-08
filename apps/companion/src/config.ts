@@ -13,6 +13,8 @@ import {
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
+import { SettingsService } from './features/companions/index.ts';
+import { provide, useService } from './runtime.ts';
 
 const env = process.env;
 
@@ -229,15 +231,26 @@ export const SCHEMA: Field[] = [
 ];
 
 export const COMP = new CompanionStore({ name: ID, agent: AGENT, dir: DATA, schema: SCHEMA });
+provide({ db: COMP.db, dir: DATA, schema: SCHEMA });
 export const log = logger(`companion-${ID}`);
 
+// A setting's value as the settings rule reads it (else its default).
+export function setting(key: string): unknown {
+  return useService(SettingsService, (s) => s.value(key));
+}
+
+// The companion's own change of its settings (the owner's /allow in a chat, a group's new id).
+export function setSettings(values: Record<string, unknown>): void {
+  useService(SettingsService, (s) => s.set(values, 'companion'));
+}
+
 function text(key: string): string {
-  const v = COMP.setting(key);
+  const v = setting(key);
   return typeof v === 'string' ? v.trim() : '';
 }
 
 export function mode(): string {
-  return String(COMP.setting('mode'));
+  return String(setting('mode'));
 }
 
 export function config(): ConfigSnapshot {
@@ -373,7 +386,7 @@ export function dryRun(): boolean {
 }
 
 export function accessList(): string[] {
-  const v = COMP.setting('access');
+  const v = setting('access');
   return Array.isArray(v) ? v.map(String) : [];
 }
 
@@ -386,12 +399,12 @@ export function hasAccess(user: string | null | undefined): boolean {
 export function giveAccess(user: string, on: boolean): boolean {
   const people = accessList();
   if (people.includes(user) === on) return false;
-  COMP.setSettings({ access: on ? [...people, user] : people.filter((p) => p !== user) });
+  setSettings({ access: on ? [...people, user] : people.filter((p) => p !== user) });
   return true;
 }
 
 export function autoRetry(): boolean {
-  return COMP.setting('auto_retry') === true;
+  return setting('auto_retry') === true;
 }
 
 export function org(): string {
@@ -404,8 +417,8 @@ export function defaultProject(): string {
 
 // Rewrite the channel settings that hold `old` to `next` (a Telegram group that became a supergroup got a new id).
 export function replaceChannel(old: string, next: string): string[] {
-  const keys = SCHEMA.filter((f) => f.source === 'channels' && COMP.setting(f.key) === old).map((f) => f.key);
-  COMP.setSettings(Object.fromEntries(keys.map((k) => [k, next])));
+  const keys = SCHEMA.filter((f) => f.source === 'channels' && setting(f.key) === old).map((f) => f.key);
+  setSettings(Object.fromEntries(keys.map((k) => [k, next])));
   return keys;
 }
 
@@ -423,7 +436,7 @@ export function evidenceRepo(): string {
 
 // How many reviews run at once (hub setting, applies live: the reviews queue's global concurrency).
 export function reviewSlots(): number {
-  const n = Math.trunc(Number(COMP.setting('review_slots')));
+  const n = Math.trunc(Number(setting('review_slots')));
   return Number.isNaN(n) ? 4 : Math.max(1, n);
 }
 
@@ -451,13 +464,13 @@ export function githubUser(): string {
 }
 
 export function reviewRequests(): string {
-  return String(COMP.setting('review_requests'));
+  return String(setting('review_requests'));
 }
 
 // The chat app user id linked to this GitHub login (case-insensitive), or ''.
 export function slackForGithub(login: string | null | undefined): string {
   const want = (login ?? '').toLowerCase();
-  const pairs = COMP.setting('github_people') as GithubPair[];
+  const pairs = setting('github_people') as GithubPair[];
   return (want && pairs.find((p) => p.github.toLowerCase() === want)?.slack) || '';
 }
 

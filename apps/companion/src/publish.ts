@@ -1,26 +1,21 @@
-// Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, each chat app's connection, task cards, ledger
-// items, polls, decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
-import type {
-  CardRow,
-  ChannelData,
-  DecisionRow,
-  ItemRow,
-  PollRow,
-  PullRow,
-  TaskStatus,
-} from '@agentlab/platform/companion';
+// Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, each chat app's connection, task cards
+// (what changed with more than their task; a task's own change writes its card with it, state.save), polls,
+// decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
+import type { CardRow, ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
 import * as chat from './chat/index.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
 import * as decisions from './decisions.ts';
+import { TasksRepository } from './features/tasks/index.ts';
 import { CHANNEL, POLL } from './fsm.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './machine.ts';
-import * as mirror from './mirror.ts';
-import * as polls from './polls.ts';
+import { mirror } from './features/cases/index.ts';
+import { polls } from './features/posts/index.ts';
 import * as reviews from './reviews.ts';
+import { useService } from './runtime.ts';
 import type { Task } from './shapes.ts';
-import { reviewOf, state } from './state.ts';
+import { reviewOf, showWith, state, writeCards } from './state.ts';
 import * as t3 from './t3.ts';
 
 export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down
@@ -29,6 +24,7 @@ const EVERY = 5; // seconds between beats
 let last = 0;
 let writing: Promise<void> = Promise.resolve(); // one publish at a time; the next waits for it
 let lastMode: string | null = null;
+let lastDecisions = ''; // the decisions as last written
 const channelRows = new Map<string, ChannelData>(); // each app's connection as the last beat left it
 
 // The hub's coarse status of each phase (machine's PHASES).
@@ -56,6 +52,7 @@ export const WAITING: Readonly<Record<string, string>> = {
 export function reset(): void {
   last = 0;
   lastMode = null;
+  lastDecisions = '';
   channelRows.clear();
 }
 
@@ -99,6 +96,10 @@ export function card(k: string, t: Task): CardRow {
       : '';
   const c = t.case;
   const pause = machine.paused(t);
+  const resumes = phase === 'paused' ? pause?.resumes_at : null;
+  const [copiedN, copiedTotal] = t.mirror ? mirror.progress(t) : [null, null];
+  const clear = t.mirror?.clearing;
+  const ended = t.ended ? Date.parse(t.ended) : Number.NaN;
   return {
     id: k,
     title: t.headline || t.title || '', // a case's own title once written, else the ask's start
@@ -107,24 +108,26 @@ export function card(k: string, t: Task): CardRow {
     status,
     waiting: status === 'waiting' ? waiting(t) : signin ? 'signin' : '', // paused: 'signin' waits for the owner too
     outcome: poll && pollOpen ? polls.summary(poll) : outcome,
-    started: t.start || '',
-    ended: t.ended ?? '',
-    thread: t.thread || '',
-    slack: linkOf(t.channel || '', t.thread_ts || ''), // the hub's name, whatever the app
-    source: t.source ?? '',
-    resumes_at: phase === 'paused' ? (pause?.resumes_at ?? '') || '' : '',
-    started_by: by && !isOwner(by) ? nameOf(by) : '',
-    via: a?.via ?? '',
-    approved_by: a?.approved_by ? nameOf(a.approved_by) : '',
     party: p.kind,
     phase,
-    case_link: c ? linkOf(c.private.ch, c.private.ts) : '', // where the owner steers it
+    threadId: t.thread || '',
+    chatLink: linkOf(t.channel || '', t.thread_ts || ''),
+    source: t.source ?? '',
+    caseLink: c ? linkOf(c.private.ch, c.private.ts) : '', // where the owner steers it
     project: t.route.project,
-    route_by: t.route.by,
-    route_why: t.route.why,
+    routeBy: t.route.by,
+    routeWhy: t.route.why,
+    startedBy: by && !isOwner(by) ? nameOf(by) : '',
+    via: a?.via ?? '',
+    approvedBy: a?.approved_by ? nameOf(a.approved_by) : '',
     summary: t.summary?.text ?? '',
-    copied: copied(t),
-    clearing: clearing(t),
+    copiedN,
+    copiedTotal,
+    clearingN: clear ? clear.done : null,
+    clearingTotal: clear ? clear.total : null,
+    resumesAtMs: resumes ? Math.round(resumes * 1000) : null,
+    createdMs: Date.parse(t.start) || 0,
+    endedMs: Number.isFinite(ended) ? ended : null,
   };
 }
 
@@ -137,9 +140,9 @@ export async function tick(): Promise<void> {
 // Publish now instead of on the next beat.
 export async function now(): Promise<void> {
   last = Date.now() / 1000;
-  const run = writing.then(publish);
-  writing = run.catch(() => {});
-  await run;
+  const next = writing.then(publish);
+  writing = next.catch(() => {});
+  await next;
 }
 
 // The heartbeat first, on its own (its mtime is the container's healthcheck, so a row that fails to build never stops
@@ -147,11 +150,14 @@ export async function now(): Promise<void> {
 async function publish(): Promise<void> {
   await heartbeat();
   COMP.channels(channels(Date.now() / 1000));
-  const [cards, items, pollCards, decisionRows, pulls] = gather();
-  COMP.tasks(cards);
-  COMP.items(items);
+  const [cards, pollCards, decisionRows, pulls] = gather();
+  writeCards(cards);
   COMP.polls(pollCards);
-  COMP.decisions(decisionRows);
+  const decided = JSON.stringify(decisionRows);
+  if (decided !== lastDecisions) {
+    useService(TasksRepository, (r) => r.decisions(decisionRows));
+    lastDecisions = decided;
+  }
   COMP.pulls(pulls);
 }
 
@@ -208,30 +214,12 @@ function channelState(app: string, old: ChannelData, at: number): [ChannelState,
 }
 
 // Every row the hub shows (task cards, ledger items, polls, decisions, pull requests); the newest 300 cards.
-function gather(): [CardRow[], ItemRow[], PollRow[], DecisionRow[], PullRow[]] {
-  const cards = Object.entries(state.tasks)
-    .map(([k, t]) => card(k, t))
-    .sort((a, b) => (a.started < b.started ? 1 : a.started > b.started ? -1 : 0))
-    .slice(0, 300);
-  const shown = new Set(cards.map((c) => c.id));
-  const items = Object.entries(state.tasks)
-    .filter(([k]) => shown.has(k))
-    .flatMap(([, t]) => ledger.rows(t));
+function gather(): [CardRow[], PollRow[], DecisionRow[], PullRow[]] {
+  const cards = Object.entries(state.tasks).map(([k, t]) => card(k, t));
   const pollCards = Object.values(state.polls)
     .filter((p) => chat.attached(p.channel)) // its votes and voters live in its app
     .map((p) => polls.card(p));
-  return [cards, items, pollCards, decisions.rows(), reviews.rows(card)];
+  return [cards, pollCards, decisions.rows(), reviews.rows(card)];
 }
 
-// '700/8685' while an old copy thread is being deleted (mirror.clear), else ''.
-function clearing(t: Task): string {
-  const c = t.mirror?.clearing;
-  return c ? `${c.done}/${c.total}` : '';
-}
-
-// '81/144': messages copied into a case's copy thread, of those in the colleague's thread ('' outside cases).
-function copied(t: Task): string {
-  if (!t.mirror) return '';
-  const [done, total] = mirror.progress(t);
-  return `${done}/${total}`;
-}
+showWith(card);

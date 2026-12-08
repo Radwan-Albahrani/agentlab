@@ -27,7 +27,7 @@ export function earlier(
     const rows = d.db
       .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts, stage: runs.stage })
       .from(runs)
-      .orderBy(desc(runs.updatedMs))
+      .orderBy(desc(runs.updated))
       .all();
     for (const r of rows) {
       if (!sameIssue(r.runId, r.dispatch as Dispatch, runId, dispatch)) continue;

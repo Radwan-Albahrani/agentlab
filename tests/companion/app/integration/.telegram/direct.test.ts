@@ -16,9 +16,9 @@ import {
   tg,
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
-import * as cases from '#companion/src/cases.ts';
+import * as cases from '#companion/src/features/cases/utils/cases.ts';
 import * as machine from '#companion/src/machine.ts';
-import * as mirror from '#companion/src/mirror.ts';
+import * as mirror from '#companion/src/features/cases/utils/mirror.ts';
 import type { Task } from '#companion/src/shapes.ts';
 import { state } from '#companion/src/state.ts';
 import { user } from '@agentlab/platform/chat/telegram/fake';

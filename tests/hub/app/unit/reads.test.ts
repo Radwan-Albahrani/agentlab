@@ -1,6 +1,6 @@
 // What the hub derives and how it reads companions (hub/tests/test_hub.py HubReads, but the golden screens, which are
 // golden.test.ts): pulls' outcomes, the case filters, long threads, one read per companion, and the routes' display keys.
-import { items, tasks, thread } from '@agentlab/platform/companion';
+import { ledgerItems, tasks, thread } from '@agentlab/platform/companion';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,8 +35,8 @@ function card(id: string, at: number, over: Partial<Card> = {}): Card {
     status: 'done',
     party: 'colleague',
     phase: 'answered',
-    started: iso(at),
-    updated: at,
+    createdMs: Date.parse(iso(at)),
+    updatedMs: at * 1000,
     ...over,
   };
 }
@@ -44,12 +44,12 @@ function card(id: string, at: number, over: Partial<Card> = {}): Card {
 // A companion database of these rows in its own folder.
 function companionDb(
   name: string,
-  rows: { tasks: Card[]; items?: (typeof items.$inferInsert)[]; lines?: (typeof thread.$inferInsert)[] },
+  rows: { tasks: Card[]; items?: (typeof ledgerItems.$inferInsert)[]; lines?: (typeof thread.$inferInsert)[] },
 ): void {
   const made = emptyCompanionDb(join(t.env.companions, name, 'companion.db'));
   try {
     for (const r of rows.tasks) made.db.insert(tasks).values(r).run();
-    for (const r of rows.items ?? []) made.db.insert(items).values(r).run();
+    for (const r of rows.items ?? []) made.db.insert(ledgerItems).values(r).run();
     for (const r of rows.lines ?? []) made.db.insert(thread).values(r).run();
   } finally {
     made.close();
@@ -86,13 +86,24 @@ describe('what the hub derives', () => {
         card('ask', NOW - 10, { phase: 'waiting_answer' }), // asked you a question
         card('item', NOW - 20), // answered, but an item waits on you
         card('work', NOW - 30, { phase: 'working' }),
-        card('fill', NOW - 40, { party: 'errand', copied: '2/5' }), // its DM copy still filling
-        card('clear', NOW - 50, { clearing: '10/40' }), // an old copy being deleted
-        card('copied', NOW - 60, { copied: '5/5' }),
+        card('fill', NOW - 40, { party: 'errand', copiedN: 2, copiedTotal: 5 }), // its DM copy still filling
+        card('clear', NOW - 50, { clearingN: 10, clearingTotal: 40 }), // an old copy being deleted
+        card('copied', NOW - 60, { copiedN: 5, copiedTotal: 5 }),
         card('done', NOW - 70),
         card('mine', NOW - 5, { party: 'owner', phase: 'working' }), // not a case: your own task
       ],
-      items: [{ id: 'item#1', task: 'item', seq: 1, kind: 'approval', state: 'awaiting_owner', at: NOW, data: {} }],
+      items: [
+        {
+          id: 'item#1',
+          taskId: 'item',
+          seq: 1,
+          kind: 'approval',
+          state: 'awaiting_owner',
+          atMs: NOW * 1000,
+          updatedMs: NOW * 1000,
+          data: {},
+        },
+      ],
     });
     const db = t.hub.companions.db('casework');
     const all = db.cases('all', 25);

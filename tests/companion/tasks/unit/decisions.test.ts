@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import * as decisions from '#companion/src/decisions.ts';
 import * as drafts from '#companion/src/drafts.ts';
 import * as errands from '#companion/src/errands.ts';
+import { TasksRepository } from '#companion/src/features/tasks/repository.ts';
+import { useService } from '#companion/src/runtime.ts';
 import { DECISION, IllegalStateError } from '#companion/src/fsm.ts';
 import * as inbox from '#companion/src/inbox.ts';
 import { settled } from '#companion/src/later.ts';
@@ -89,6 +91,26 @@ test('a no from the hub sends nothing', async () => {
   expect(approvals(task)).toEqual(['rejected']);
   expect(followed[0]).toStartWith('REJECTED');
   expect(only(task).state).toBe('declined');
+});
+
+test("the hub's answers outlive a restart, and one the restart cut short fails so it can be answered again", async () => {
+  const { task } = await errand();
+  await agentSends(task, [APPROVAL]);
+  const row = only(task);
+  await answer(row.id, true);
+  const cut = { ...row, id: 'ask|C0REQ:9.1', kind: 'request', state: 'deciding', task: '' } as const;
+  try {
+    useService(TasksRepository, (r) => r.decisions([...decisions.rows(), cut]));
+    decisions.reset(); // the restart
+    decisions.restore();
+    expect(only(task)).toMatchObject({ state: 'approved', result: 'Approve: done.' });
+    expect(decisions.answers.get(cut.id)).toMatchObject({
+      state: 'failed',
+      result: expect.stringContaining('restarted') as string,
+    });
+  } finally {
+    useService(TasksRepository, (r) => r.decisions([]));
+  }
 });
 
 test('one decided in the chat app first is stale and nothing more happens', async () => {

@@ -14,31 +14,44 @@ import { join } from 'node:path';
 import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import * as buttons from './buttons.ts';
-import * as cases from './cases.ts';
+import { cases } from './features/cases/index.ts';
 import * as chat from './chat/index.ts';
 import { log } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as errands from './errands.ts';
+import * as tasks from './tasks.ts';
+import { TasksRepository } from './features/tasks/index.ts';
 import { ASK, DECISION, DRAFT } from './fsm.ts';
 import * as inbox from './inbox.ts';
 import { later } from './later.ts';
 import * as ledger from './ledger.ts';
-import * as posts from './posts.ts';
+import { posts } from './features/posts/index.ts';
+import { useService } from './runtime.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
 import { save, state } from './state.ts';
-import * as tasks from './tasks.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const KEEP_S = 86400; // how long a hub answer's outcome stays listed
-// the hub's answers by id: deciding, then how it turned out (memory only). Exported for tests.
+// the hub's answers by id: deciding, then how it turned out (written with the decisions, restored at start). Exported
+// for tests.
 export const answers = new Map<string, DecisionRow>();
 
 // Forgets the hub's answers (tests: they outlive a file otherwise).
 export function reset(): void {
   answers.clear();
+}
+
+// The hub's answers as companion.db kept them, so how one turned out outlives a restart (at start); one still deciding
+// stopped with the restart and fails, so the owner can answer it again.
+export function restore(): void {
+  answers.clear();
+  for (const r of useService(TasksRepository, (repo) => repo.answered)) {
+    if (r.state === 'deciding') move(r, 'failed', 'The companion restarted before it finished: answer again.');
+    answers.set(r.id, r);
+  }
 }
 const EMOJI = /:[a-z0-9_+-]+:\s?/g;
 // what change() can send back to be redone: not a login (nothing to reword) nor someone's ask (theirs, not ours)

@@ -10,7 +10,7 @@ import { stopCause } from '@agentlab/t3/ended';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
-import * as cases from './cases.ts';
+import { cases } from './features/cases/index.ts';
 import * as chat from './chat/index.ts';
 import * as config from './config.ts';
 import {
@@ -33,8 +33,7 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './machine.ts';
 import * as notices from './notices.ts';
-import * as polls from './polls.ts';
-import * as posts from './posts.ts';
+import { polls, posts } from './features/posts/index.ts';
 import * as projects from './projects.ts';
 import * as prompts from './prompts.ts';
 import {

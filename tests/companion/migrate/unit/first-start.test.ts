@@ -1,13 +1,14 @@
 // The first start of the TS companion on what the Python companion left (fixtures/python, written by its own code:
 // companion.db with a turn under way, an ended turn with the owner's next message waiting, a review queued while T3 was
 // down, the transports' rows; an untaken send.json; an untaken hub ask).
-import { COMPANION_DIR, fresh, t3Quiet } from '../../support/harness.ts';
+import { COMPANION_DIR, fresh, storedTasks, t3Quiet } from '../../support/harness.ts';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
-import { CompanionStore } from '@agentlab/platform/companion';
-import * as cases from '#companion/src/cases.ts';
+import { CompanionStore, tasks as tasksTable } from '@agentlab/platform/companion';
+import { isNotNull } from 'drizzle-orm';
+import * as cases from '#companion/src/features/cases/utils/cases.ts';
 import * as config from '#companion/src/config.ts';
 import { pythonStoreRows } from '#companion/src/db/fixtures.ts';
 import { COMP } from '#companion/src/config.ts';
@@ -15,6 +16,7 @@ import * as jobs from '#companion/src/jobs.ts';
 import { settled } from '#companion/src/later.ts';
 import { STEPS, backupDir, migrate } from '#companion/src/migrate.ts';
 import * as outbox from '#companion/src/outbox.ts';
+import type { Json } from '#companion/src/shapes.ts';
 import * as state from '#companion/src/state.ts';
 import * as tasks from '#companion/src/tasks.ts';
 
@@ -29,13 +31,33 @@ function pythonRows(): Record<string, unknown> {
   return pythonStoreRows(join(PYTHON, 'companion.db'));
 }
 
-test('the Python companion.db opens as it is: its rows kept, the new tables added, a copy kept aside', () => {
+// The store rows that stay store rows, and the task records (task:<id>) that become tasks rows.
+function split(rows: Record<string, unknown>): [Record<string, unknown>, Record<string, unknown>] {
+  const entries = Object.entries(rows);
+  return [
+    Object.fromEntries(entries.filter(([k]) => !k.startsWith('task:'))),
+    Object.fromEntries(entries.filter(([k]) => k.startsWith('task:')).map(([k, v]) => [k.slice('task:'.length), v])),
+  ];
+}
+
+test('the Python companion.db opens with its rows kept, its task records folded into tasks, a copy kept aside', () => {
   const dir = mkdtempSync(join(tmpdir(), 'companion-python-'));
   cpSync(join(PYTHON, 'companion.db'), join(dir, 'companion.db'));
-  const before = pythonRows();
+  const [kept, records] = split(pythonRows());
   const comp = new CompanionStore({ name: 'leafy', agent: 'agent', dir, schema: config.SCHEMA });
   try {
-    expect(comp.storeAll()).toEqual(before);
+    expect(comp.storeAll()).toEqual(kept);
+    const folded = comp.db
+      .select({ id: tasksTable.id, title: tasksTable.title })
+      .from(tasksTable)
+      .where(isNotNull(tasksTable.record))
+      .orderBy(tasksTable.id)
+      .all();
+    expect(folded).toEqual(
+      Object.entries(records)
+        .map(([id, r]) => ({ id, title: (r as { title: string }).title }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+    );
     expect(existsSync(join(dir, '.pre-ts', '0000_baseline', 'companion.db'))).toBe(true);
     comp.markDone('x');
     expect(comp.done('x')).toBe(true);
@@ -43,14 +65,16 @@ test('the Python companion.db opens as it is: its rows kept, the new tables adde
     comp.close();
   }
   const again = new CompanionStore({ name: 'leafy', agent: 'agent', dir, schema: config.SCHEMA });
-  expect(again.storeAll()).toEqual(before); // a second start changes nothing
+  expect(again.storeAll()).toEqual(kept); // a second start changes nothing
   again.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('the first start carries everything in flight into jobs, once, and the companion runs on', async () => {
   state.save(); // no task rows of earlier tests left in the store
-  const rows = pythonRows();
+  const [rows, records] = split(pythonRows());
   COMP.storePut(rows);
+  storedTasks(records as Record<string, Json>);
   cpSync(join(PYTHON, 'asks'), join(COMPANION_DIR, 'asks'), { recursive: true });
   rmSync(join(outbox.OUTBOX, 'C_TECH-3001'), { recursive: true, force: true });
   cpSync(join(PYTHON, 'outbox'), outbox.OUTBOX, { recursive: true });
@@ -88,6 +112,8 @@ test('the first start carries everything in flight into jobs, once, and the comp
     expect(JSON.parse(readFileSync(join(outbox.OUTBOX, 'C_TECH-3001', 'receipts.json'), 'utf8'))).toBeArray();
   } finally {
     COMP.storeDelete(Object.keys(rows));
+    state.state.tasks = {};
+    state.save();
     state.reload();
   }
 });

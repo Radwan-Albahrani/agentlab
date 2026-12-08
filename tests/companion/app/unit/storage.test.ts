@@ -2,8 +2,8 @@ import { COMPANION_DIR, ROUTE, fresh, setSettings } from '../../support/harness.
 import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { items as itemTable, store, tasks as taskTable } from '@agentlab/platform/companion';
-import { eq, gt } from 'drizzle-orm';
+import { decisions as decisionsTable, ledgerItems, store, tasks as taskTable } from '@agentlab/platform/companion';
+import { eq, gt, like } from 'drizzle-orm';
 import * as chat from '#companion/src/chat/index.ts';
 import * as config from '#companion/src/config.ts';
 import { COMP, FILES } from '#companion/src/config.ts';
@@ -24,19 +24,21 @@ afterEach(() => {
   projects.useProfiles(null);
 });
 
-function stored(key: string): number {
-  return COMP.db.select().from(store).where(eq(store.key, key)).get()?.updated ?? 0;
+// A task's row in companion.db.
+function row(id: string) {
+  return COMP.db.select().from(taskTable).where(eq(taskTable.id, id)).get();
 }
 
 test('save writes only the task that changed', async () => {
   const a = state.newTask('C1', '1.1', 'T1', 'First', 'f1', '1.1', null, ROUTE);
   state.newTask('C1', '2.1', 'T2', 'Second', 'f2', '2.1', null, ROUTE);
-  const before = Math.max(stored('task:C1:1.1'), stored('task:C1:2.1'));
+  const before = Math.max(row('C1:1.1')?.updatedMs ?? 0, row('C1:2.1')?.updatedMs ?? 0);
   await Bun.sleep(10);
   a.title = 'First (edited)';
   state.save();
-  const changed = COMP.db.select({ key: store.key }).from(store).where(gt(store.updated, before)).all();
-  expect(changed.map((r) => r.key)).toEqual(['task:C1:1.1']);
+  const changed = COMP.db.select({ id: taskTable.id }).from(taskTable).where(gt(taskTable.updatedMs, before)).all();
+  expect(changed.map((r) => r.id)).toEqual(['C1:1.1']);
+  expect(COMP.db.select().from(store).where(like(store.key, 'task:%')).all()).toEqual([]);
 });
 
 test('the page gets a heartbeat, the settings schema and task cards', async () => {
@@ -62,8 +64,8 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['advanced', 'default_project'],
     ['advanced', 'auto_retry'],
   ]);
-  const row = COMP.db.select().from(taskTable).where(eq(taskTable.id, 'C1:3.1')).get();
-  expect([row?.title, row?.status, row?.kind, row?.party, row?.phase]).toEqual([
+  const card = row('C1:3.1');
+  expect([card?.title, card?.status, card?.kind, card?.party, card?.phase]).toEqual([
     'Check the queue',
     'working',
     'task',
@@ -98,21 +100,21 @@ test('with no chat app attached the hub still gets the beat and the cards, with 
     await publish.now(); // threw "slack is not connected to this companion" on every beat
     expect(publish.channels(Date.now() / 1000)).toEqual([]);
     const card = publish.card('C1:6.1', t);
-    expect([card.slack, card.requester]).toEqual(['', 'octocat']);
-    expect(COMP.db.select().from(taskTable).where(eq(taskTable.id, 'C1:6.1')).get()?.title).toBe('Review this');
+    expect([card.chatLink, card.requester]).toEqual(['', 'octocat']);
+    expect(row('C1:6.1')?.title).toBe('Review this');
   } finally {
     for (const [k, transport] of plugged) if (transport) chat.use(k, transport);
   }
 });
 
-test('the ledger is published for the hub', async () => {
+test('the ledger is kept in its own table, which the hub reads', () => {
   const t = state.newTask('C1', '5.1', 'T5', 'x', 'f5', '5.1', null, ROUTE);
   machine.beginTurn(t, 'owner', 'thread');
   const it = ledger.add(t, 'message', null, { to: 'colleague', label: 'Alex', text: 'On it.' });
   ledger.move(t, it, 'sent');
-  await publish.tick();
-  const rows = COMP.db.select().from(itemTable).where(eq(itemTable.task, 'C1:5.1')).all();
+  const rows = COMP.db.select().from(ledgerItems).where(eq(ledgerItems.taskId, 'C1:5.1')).all();
   expect(rows.map((r) => [r.kind, r.state, r.seq])).toEqual([['message', 'sent', 1]]);
+  expect('items' in (row('C1:5.1')?.record ?? {})).toBe(false);
   const data = rows[0]?.data as { label: string; history: [string][] };
   expect(data.label).toBe('Alex');
   expect(data.history.map((h) => h[0])).toEqual(['received', 'sent']);
@@ -138,15 +140,19 @@ test('where the owner works and the default project are live settings', () => {
 test('a retired task field is dropped on load and on the next save', () => {
   state.newTask('C1', '7.1', 'T7', 'Old', 'f7', '7.1', null, ROUTE);
   state.save();
-  const row = COMP.storeAll()['task:C1:7.1'] as Record<string, unknown>;
-  COMP.storePut({ 'task:C1:7.1': { ...row, nudged: 2, told_t3: true, model: 'fast' } });
+  const record = row('C1:7.1')?.record ?? {};
+  COMP.db
+    .update(taskTable)
+    .set({ record: { ...record, nudged: 2, told_t3: true, model: 'fast' } })
+    .where(eq(taskTable.id, 'C1:7.1'))
+    .run();
   const restarted = state.reload();
   expect('nudged' in (restarted.tasks['C1:7.1'] ?? {})).toBe(false);
   expect('told_t3' in (restarted.tasks['C1:7.1'] ?? {})).toBe(false);
   expect(restarted.tasks['C1:7.1']?.model).toBe('standard'); // a chat on the retired fast model hands on alike
   expect(restarted.tasks['C1:7.1']?.title).toBe('Old');
   state.save();
-  expect('nudged' in (COMP.storeAll()['task:C1:7.1'] as Record<string, unknown>)).toBe(false);
+  expect('nudged' in (row('C1:7.1')?.record ?? {})).toBe(false);
 });
 
 test("transport rows survive a restart: Telegram's tg:* and WhatsApp's wa:*", () => {
@@ -169,7 +175,7 @@ test("transport rows survive a restart: Telegram's tg:* and WhatsApp's wa:*", ()
     expect(rows['tg:meta']).toEqual({ offset: 7 });
     expect(rows['tg:log:1:']).toEqual([{ text: 'hi' }]);
     for (const [k, v] of Object.entries(wa)) expect(rows[k]).toEqual(v);
-    expect((rows['task:C1:6.1'] as Task).title).toBe('Kept, renamed');
+    expect(row('C1:6.1')?.record?.['title']).toBe('Kept, renamed');
   } finally {
     COMP.storeDelete(['tg:meta', 'tg:log:1:', ...Object.keys(wa)]);
   }
@@ -197,29 +203,34 @@ test("the Python companion's review queue and a batch's start retries don't stop
   }
 });
 
-test('state.save writes changed keys and deletes gone tasks', () => {
+test('state.save writes changed tasks and deletes gone ones with their ledger', () => {
   const a = state.newTask('C1', '7.1', 'T7', 'Stays', 'f7', '7.1', null, ROUTE);
-  state.newTask('C1', '7.2', 'T7b', 'Goes', 'f7b', '7.2', null, ROUTE);
+  const b = state.newTask('C1', '7.2', 'T7b', 'Goes', 'f7b', '7.2', null, ROUTE);
+  ledger.add(b, 'in', null, { text: 'hi' });
   a.title = 'Stays, renamed';
   delete state.state.tasks['C1:7.2'];
   state.save();
-  const rows = COMP.storeAll();
-  expect((rows['task:C1:7.1'] as Task).title).toBe('Stays, renamed');
-  expect('task:C1:7.2' in rows).toBe(false);
+  expect(row('C1:7.1')?.record?.['title']).toBe('Stays, renamed');
+  expect(row('C1:7.2')).toBeUndefined();
+  expect(COMP.db.select().from(ledgerItems).where(eq(ledgerItems.taskId, 'C1:7.2')).all()).toEqual([]);
 });
 
-test("the store's rows: task:<key> per task, every other state key as itself", () => {
+test('a task is one row (its record, ledger and review apart), every other state key a store row of itself', () => {
   const t = state.newTask('C1', '8.1', 'T8', 'Golden', 'f8', '8.1', null, ROUTE);
+  ledger.add(t, 'in', null, { text: 'hi' });
+  t.review = { asked_by: ['octocat'] };
   state.state.drafts = { d1: { status: 'pending' } };
   state.state.inbox = {};
   try {
     state.save();
+    const { items, review, ...record } = JSON.parse(JSON.stringify(t)) as Task;
+    expect(row('C1:8.1')?.record).toEqual(record);
+    expect(state.reload().tasks['C1:8.1']).toEqual({ ...t, items, review } as Task);
     const rows = COMP.storeAll();
-    expect(rows['task:C1:8.1']).toEqual(JSON.parse(JSON.stringify(t)));
     expect(rows['drafts']).toEqual({ d1: { status: 'pending' } });
     expect(rows['inbox']).toEqual({});
     expect(rows['refused']).toEqual([]);
-    expect(Object.keys(rows).filter((k) => k.startsWith('task:') && !(k.slice(5) in state.state.tasks))).toEqual([]);
+    expect(Object.keys(rows).filter((k) => k.startsWith('task:'))).toEqual([]);
   } finally {
     state.state.drafts = {};
     delete state.state.inbox;
@@ -235,7 +246,7 @@ function waitingTask(): Task {
   return t;
 }
 
-test('the rows a publish hands the store', async () => {
+test('the rows a publish writes', async () => {
   const t = waitingTask();
   state.state.polls['p1'] = {
     id: 'p1',
@@ -251,34 +262,32 @@ test('the rows a publish hands the store', async () => {
     multiple: false,
   };
   const got: Record<string, unknown[]> = {};
-  for (const table of ['tasks', 'items', 'polls', 'decisions', 'pulls'] as const) {
+  for (const table of ['polls', 'pulls'] as const) {
     spyOn(COMP, table).mockImplementation((rows: readonly unknown[]) => {
       got[table] = [...rows];
     });
   }
+  t.title = 'Merge it now'; // a change the beat writes to the card
   await publish.tick();
-  const cards = got['tasks'] as ReturnType<typeof publish.card>[];
-  expect(cards).toHaveLength(1);
-  const c = cards[0];
-  expect([c?.id, c?.title, c?.kind, c?.status, c?.waiting, c?.phase, c?.party]).toEqual([
-    'C1:10.1',
-    'Merge it',
+  const c = row('C1:10.1');
+  expect([c?.title, c?.kind, c?.status, c?.waiting, c?.phase, c?.party]).toEqual([
+    'Merge it now',
     'task',
     'waiting',
     'approval',
     'waiting_owner',
     'owner',
   ]);
-  expect(c).toEqual(publish.card('C1:10.1', t));
-  const items = got['items'] as { id: string; kind: string; state: string; data: { action: string } }[];
-  expect(items.map((r) => [r.id, r.kind, r.state, r.data.action])).toEqual([
+  expect(c).toMatchObject(publish.card('C1:10.1', t));
+  const items = COMP.db.select().from(ledgerItems).where(eq(ledgerItems.taskId, 'C1:10.1')).all();
+  expect(items.map((r) => [r.id, r.kind, r.state, r.data['action']])).toEqual([
     ['C1:10.1#1', 'approval', 'awaiting_owner', 'Merge'],
   ]);
   const polls = got['polls'] as { id: string; open: boolean; options: { label: string }[] }[];
   expect(polls.map((p) => [p.id, p.open, p.options.map((o) => o.label)])).toEqual([['p1', true, ['Pizza', 'Soup']]]);
-  const decisions = got['decisions'] as { id: string; kind: string; state: string; title: string; yes: string }[];
-  expect(decisions.map((d) => [d.id, d.kind, d.state, d.title, d.yes])).toEqual([
-    ['item|C1:10.1|1', 'approval', 'waiting', 'Merge', 'Approve'],
+  const decisions = COMP.db.select().from(decisionsTable).all();
+  expect(decisions.map((d) => [d.id, d.kind, d.state, d.title, d.yes, d.taskId])).toEqual([
+    ['item|C1:10.1|1', 'approval', 'waiting', 'Merge', 'Approve', 'C1:10.1'],
   ]);
   expect(got['pulls']).toEqual([]);
 });
@@ -353,7 +362,7 @@ test('a paused app is paused from the start', () => {
 });
 
 test('settings.json and receipts.json keep their bytes', () => {
-  COMP.setSettings({ org: 'Café Ölmüller' });
+  config.setSettings({ org: 'Café Ölmüller' });
   expect(readFileSync(join(COMPANION_DIR, 'settings.json'), 'utf8')).toBe(
     '{\n "org": "Caf\\u00e9 \\u00d6lm\\u00fcller"\n}\n',
   );
