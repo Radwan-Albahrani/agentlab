@@ -164,10 +164,11 @@ export function refusal(b: Budget, what: string, adding = 0): string | null {
   const fitsPool = b.used + adding <= b.budget;
   const fitsWsl = !b.wsl || b.wsl.free - adding >= BLOCK_FREE;
   if (b.level !== 'block' && fitsPool && fitsWsl) return null;
-  const why =
-    b.level === 'block'
-      ? `${fullness(b)}; the limit for new work is ${BLOCK_AT}%`
-      : `it needs about ${gb(adding)} and ${fitsPool ? (b.wsl ? `the WSL disk has ${gb(b.wsl.free)} free` : '') : `agentlab's pool uses ${gb(b.used)} of its ${gb(b.budget)} budget`}`;
+  let why = `${fullness(b)}; the limit for new work is ${BLOCK_AT}%`;
+  if (b.level !== 'block' && !fitsPool)
+    why = `it needs about ${gb(adding)} and agentlab's pool uses ${gb(b.used)} of its ${gb(b.budget)} budget`;
+  else if (b.level !== 'block' && b.wsl)
+    why = `it needs about ${gb(adding)} and the WSL disk has ${gb(b.wsl.free)} free`;
   return `${what} refused: ${why}. Largest: ${largest(b)}. Free space (sudo agentctl storage clean) or raise [storage] budget.`;
 }
 

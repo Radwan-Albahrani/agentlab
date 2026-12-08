@@ -44,9 +44,9 @@ die() { echo "error: $*" >&2; exit 1; }
 # instead, so the pool's cap holds it.
 cache_volume() {
   if [ -n "${AGENTLAB_CHECK_VOLUMES:-}" ]; then
-    mkdir -p "${AGENTLAB_CHECK_VOLUMES}/$1" &&
-      docker volume create --label agentlab.check=1 --label agentlab.pool=1 --opt type=none --opt o=bind \
-        --opt "device=${AGENTLAB_CHECK_VOLUMES}/$1" "$1" >/dev/null 2>&1 || true
+    mkdir -p "${AGENTLAB_CHECK_VOLUMES}/$1"
+    docker volume create --label agentlab.check=1 --label agentlab.pool=1 --opt type=none --opt o=bind \
+      --opt "device=${AGENTLAB_CHECK_VOLUMES}/$1" "$1" >/dev/null 2>&1 || true
   else
     docker volume create --label agentlab.check=1 "$1" >/dev/null 2>&1 || true
   fi
