@@ -180,6 +180,7 @@ test('comment and @mention: the teammate gets it on Docket @one-theme', async ({
   // sara: Needs you has the mention as its own row, with what was written
   const sara = await asSara(browser);
   await sara.page.goto('/');
+  await sara.page.getByRole('radio', { name: 'Other' }).click();
   await expect(sara.page.getByText(/mentioned you: Can you try it on an iPad, @sara \? Safari first\./)).toBeVisible();
   await sara.context.close();
   expect(errors).toEqual([]);
@@ -707,7 +708,7 @@ for (const phone of [false, true]) {
     for (const width of widths) {
       await page.setViewportSize({ width, height: phone ? 844 : 900 });
       await page.goto('/');
-      await expect(page.getByRole('main').getByText("You're all caught up")).toBeVisible();
+      await expect(page.getByRole('main').getByText('No unread notifications')).toBeVisible();
       if (shots) await page.screenshot({ path: `${shots}/needs-empty-${width}-${theme}.png`, fullPage: true });
     }
     expect(errors).toEqual([]);

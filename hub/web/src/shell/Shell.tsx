@@ -4,6 +4,7 @@ import { useDecisions } from '../api/actions';
 import { useNav, useOverview } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import { HOLD } from '../lib/decision';
+import { awake, inboxRows, unreadCounts } from '../lib/inbox';
 import { useNewVersion, type Offer } from '../lib/newVersion';
 import { useNow } from '../lib/useNow';
 import { usePresentingSwitch } from '../api/usePresentingSwitch';
@@ -102,7 +103,7 @@ export function Shell() {
   const { pathname } = useLocation();
   const navQuery = useNav();
   const nav = navQuery.data;
-  const waiting = useOverview().data?.needs?.reduce((n, x) => n + x.count, 0) ?? nav?.attention ?? 0;
+  const overview = useOverview().data;
   const [scheme, toggleScheme] = useScheme();
   const [bar, setBar] = useState<BarConfig>({ title: '' });
   const largeTitle = useRef<HTMLHeadingElement>(null);
@@ -121,6 +122,10 @@ export function Shell() {
     useCallback((text, _a, undo) => say(text, { undo, for: HOLD, id: `decision ${_a.d.id}` }), []),
     useCallback((why: string) => sayError(why), []),
   );
+  // the nav badge is the inbox's one count: what is unread on Priority
+  const waiting = overview?.needs
+    ? unreadCounts(awake(inboxRows(overview.needs, decisions.stateOf), overview.snoozed ?? {}, now)).priority
+    : (nav?.attention ?? 0);
   const openPalette = useCallback(() => {
     setPalette(true);
   }, []);

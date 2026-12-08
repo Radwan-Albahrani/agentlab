@@ -113,13 +113,22 @@ function show(needs: NeedItem[]) {
 }
 
 afterEach(() => {
+  localStorage.clear(); // the tab and show-read the inbox keeps
   posted.length = 0;
 });
 
 describe('Needs you', () => {
-  it('says all caught up only when nothing waits', async () => {
-    show([mention]);
+  it('says all caught up, with the empty inbox, only when nothing is unread', async () => {
+    show([{ ...mention, notice: { id: 7, read: true } }]);
     await expect(screen.findByText('All caught up')).resolves.toBeTruthy();
+    expect(screen.getByText('No unread notifications')).toBeTruthy();
+  });
+
+  it('counts a notice as unread on Other only, and leaves Priority empty', async () => {
+    show([mention]);
+    await expect(screen.findByRole('radio', { name: 'Other 1' })).resolves.toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Priority' })).toBeTruthy();
+    expect(screen.getByText('No unread notifications')).toBeTruthy();
   });
 
   it('a Docket plan is its own row: the issue, who asks what, and it opens at the ask', async () => {
@@ -144,8 +153,9 @@ describe('Needs you', () => {
     });
   });
 
-  it('a mention is worth a look, unread until opened, and opening it reads it', async () => {
+  it('a mention is under Other, unread until opened, and opening it reads it', async () => {
     show([mention]);
+    fireEvent.click(await screen.findByRole('radio', { name: /^Other/ }));
     const row = await screen.findByRole('link', { name: /Sign in with a passkey/ });
     expect(row.getAttribute('href')).toBe('/docket/ENG-9#comment-c7');
     expect(within(row).getByText('Mentioned you, unread')).toBeTruthy();
@@ -153,14 +163,6 @@ describe('Needs you', () => {
     fireEvent.click(row);
     await waitFor(() => {
       expect(posted).toEqual([{ path: '/api/docket/mark-notice', body: { notice: 7, read: true } }]);
-    });
-  });
-
-  it('every notice is read at once', async () => {
-    show([mention]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
-    await waitFor(() => {
-      expect(posted).toEqual([{ path: '/api/docket/read-inbox', body: {} }]);
     });
   });
 });
