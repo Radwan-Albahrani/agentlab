@@ -22,7 +22,7 @@
   "dependencies": {
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-query": "5.108.4",
-    "@tanstack/react-virtual": "3.14.26",
+    "@tanstack/react-virtual": "3.14.31",
     "@ui-sdk/core": "0.1.0-beta.19",
     "@ui-sdk/react": "0.1.0-beta.19",
     "liquid-glass-ui-sdk": "github:Radwan-Albahrani/liquid-glass-ui#v0.3.6",
@@ -48,7 +48,7 @@
     "genie-react": "1.1.1",
     "jsdom": "31.0.1",
     "lightningcss": "1.33.0",
-    "oxlint": "1.95.0",
+    "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
     "vite": "8.4.0",
     "vitest": "5.1.2"
