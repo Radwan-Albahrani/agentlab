@@ -1,0 +1,41 @@
+// JSON as Python's json.dumps writes it, so files and signatures the Python services wrote keep their bytes.
+
+export interface PyDumpsOptions {
+  indent?: number; // json.dumps(indent=n); none: one line with ', ' and ': '
+  sortKeys?: boolean; // sort_keys=True
+  ascii?: boolean; // ensure_ascii (Python's default, so true unless false): past printable ASCII as \uXXXX
+}
+
+const NOT_ASCII = /[\u007F-￿]/g; // Python escapes everything outside ' '..'~'; JSON escapes below ' ' already
+
+function text(s: string, ascii: boolean): string {
+  const quoted = JSON.stringify(s);
+  return ascii ? quoted.replace(NOT_ASCII, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : quoted;
+}
+
+function walk(value: unknown, o: Required<PyDumpsOptions> & { pretty: boolean }, depth: number): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'string') return text(value, o.ascii);
+  if (typeof value === 'number')
+    return Number.isNaN(value) ? 'NaN' : Number.isFinite(value) ? String(value) : value > 0 ? 'Infinity' : '-Infinity';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'bigint') return text(value.toString(), o.ascii); // default=str
+  if (typeof value !== 'object') return 'null';
+  if (value instanceof Date) return text(value.toISOString(), o.ascii); // as JSON.stringify writes one
+  const inner = o.pretty ? `\n${' '.repeat(o.indent * (depth + 1))}` : '';
+  const outer = o.pretty ? `\n${' '.repeat(o.indent * depth)}` : '';
+  const comma = o.pretty ? ',' : ', ';
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    return `[${inner}${value.map((v: unknown) => walk(v, o, depth + 1)).join(comma + inner)}${outer}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined);
+  if (o.sortKeys) entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entries.length === 0) return '{}';
+  const parts = entries.map(([k, v]) => `${text(k, o.ascii)}: ${walk(v, o, depth + 1)}`);
+  return `{${inner}${parts.join(comma + inner)}${outer}}`;
+}
+
+export function pyDumps(value: unknown, { indent, sortKeys = false, ascii = true }: PyDumpsOptions = {}): string {
+  return walk(value, { indent: indent ?? 0, sortKeys, ascii, pretty: indent !== undefined }, 0);
+}

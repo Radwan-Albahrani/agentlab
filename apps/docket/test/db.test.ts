@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_PIPELINE, LINEAR_OFF } from '../src/boards.ts';
 import { MIGRATIONS, openDb } from '../src/db/index.ts';
-import { boards, comments, runs } from '../src/db/schema.ts';
+import { boards, comments, notices, runs } from '../src/db/schema.ts';
 
 describe('the database', () => {
   test('a new one is made private and migrated; opening it again changes nothing and copies nothing', () => {
@@ -162,5 +162,53 @@ describe('the database', () => {
       'before-halts': 'stopped',
     });
     db.$client.close();
+  });
+
+  test('a notice keeps its issue alone and an invitation its board; one whose issue or board is gone goes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    try {
+      const before = join(dir, 'before');
+      const all = readdirSync(MIGRATIONS).sort();
+      for (const m of all.slice(0, all.indexOf('20261208025244_notices_by_issue'))) {
+        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      }
+      const path = join(dir, 'docket.db');
+      const old = openDb(path, 1, before);
+      const board = { kind: 'team', name: 'B', owner: 'sara@example.com', linear: LINEAR_OFF, created: 1 } as const;
+      old
+        .insert(boards)
+        .values({ ...board, id: 'b1', key: 'ENG', pipeline: DEFAULT_PIPELINE })
+        .run();
+      old
+        .insert(boards)
+        .values({ ...board, id: 'b2', key: 'OPS', pipeline: DEFAULT_PIPELINE })
+        .run();
+      // the issue moved from b1 to b2 after its notice was made
+      old.$client.run(
+        `insert into issues (id, board, number, title, status, position, labels, creator, created, updated, entered,
+           linearSync)
+         values ('i1', 'b2', 1, 'Moved', 's1', 1, '[]', '{"kind":"person","email":"sara@example.com"}', 1, 1, 1,
+           '{"state":"off","note":""}')`,
+      );
+      const notice = (id: number, board: string, issue: string) =>
+        old.$client.run(
+          `insert into notices (id, person, board, issue, kind, by, at) values (?, 'omar@example.com', ?, ?, 'mention',
+             'person:sara@example.com', 1)`,
+          [id, board, issue],
+        );
+      notice(1, 'b1', 'i1');
+      notice(2, 'b2', '');
+      notice(3, 'b1', 'gone');
+      notice(4, 'gone', '');
+      old.$client.close();
+      const db = openDb(path, 2);
+      expect(db.select().from(notices).all()).toMatchObject([
+        { id: 1, board: null, issue: 'i1' },
+        { id: 2, board: 'b2', issue: null },
+      ]);
+      db.$client.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

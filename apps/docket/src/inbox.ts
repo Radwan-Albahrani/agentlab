@@ -37,7 +37,7 @@ export function unreadOf(ctx: Ctx, email: string): number {
     .from(notices)
     .where(and(eq(notices.person, email), eq(notices.read, false)))
     .all()
-    .filter((n) => n.kind !== 'ask' || stillAsks(ctx, n.issue)).length;
+    .filter((n) => n.kind !== 'ask' || (n.issue !== null && stillAsks(ctx, n.issue))).length;
 }
 
 // A notice for `person`, unless they did it themselves; the hub hears of it through a notify job.
@@ -59,8 +59,8 @@ export async function addNotice(
     .insert(notices)
     .values({
       person: n.person,
-      board: n.issue ? '' : n.board.id, // an issue's notice finds its board through the issue, which may move
-      issue: n.issue?.id ?? '',
+      board: n.issue ? null : n.board.id, // an issue's notice finds its board through the issue, which may move
+      issue: n.issue?.id ?? null,
       kind: n.kind,
       comment: n.comment ?? '',
       canceled: n.canceled ?? false,
@@ -130,11 +130,8 @@ export function excerptOf(body: string): string {
 
 function noticeView(ctx: Ctx, n: typeof notices.$inferSelect): Notice {
   const issue = n.issue ? ctx.db.select().from(issues).where(eq(issues.id, n.issue)).get() : undefined;
-  const board = ctx.db
-    .select()
-    .from(boards)
-    .where(eq(boards.id, issue?.board ?? n.board))
-    .get();
+  const boardId = issue?.board ?? n.board;
+  const board = boardId ? ctx.db.select().from(boards).where(eq(boards.id, boardId)).get() : undefined;
   const said = n.comment ? ctx.db.select().from(comments).where(eq(comments.id, n.comment)).get() : undefined;
   return {
     id: n.id,

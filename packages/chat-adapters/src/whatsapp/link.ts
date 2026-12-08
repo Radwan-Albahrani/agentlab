@@ -2,8 +2,9 @@
 // API as one device, its statics, and the signature of its webhook. Only the routes in ENDPOINTS are ever called (no
 // polls, scheduled sends, groups, receipts or presence). No handling: who may call it, where it may write and what it
 // answers is the transport's (the companion's).
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { basename } from 'node:path';
+import { sameKey } from '@agentlab/platform/auth';
 import { scalarText as str } from '../text.ts';
 
 type Json = Record<string, unknown>;
@@ -163,9 +164,7 @@ export class GowaLink {
   signed(body: Uint8Array | string, header: string): boolean {
     const key = this.keys()['WHATSAPP_WEBHOOK_SECRET'] ?? '';
     if (!key) return false;
-    const want = Buffer.from(`sha256=${createHmac('sha256', key).update(body).digest('hex')}`);
-    const got = Buffer.from(header.trim());
-    return want.length === got.length && timingSafeEqual(want, got);
+    return sameKey(header.trim(), `sha256=${createHmac('sha256', key).update(body).digest('hex')}`);
   }
 
   // GOWA serves several devices: create this one once; true when it was just created.

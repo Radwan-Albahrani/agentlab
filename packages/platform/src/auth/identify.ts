@@ -14,6 +14,14 @@ export interface Trust {
 
 export type Identity = { ok: true; viewer: Viewer } | { ok: false; why: string };
 
+// A request's headers as identify reads them: a header sent twice counts once, the first.
+export function headerOf(headers: Readonly<Record<string, string | string[] | undefined>>) {
+  return (name: string): string | undefined => {
+    const v = headers[name];
+    return Array.isArray(v) ? v[0] : v;
+  };
+}
+
 export function identify(
   cluster: ClusterJson,
   header: (name: string) => string | undefined,

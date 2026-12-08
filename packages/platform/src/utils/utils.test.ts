@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { backoffMs } from './backoff.ts';
 import { prLinks, prRef } from './github-ref.ts';
 import { errorText, escapeRegExp, namesWord } from './text.ts';
-import { stamp } from './time.ts';
+import { pyDumps } from './json.ts';
+import { fromIso, stamp } from './time.ts';
+import { withTimeout } from './timeout.ts';
 
 test('errorText reads an error, a plain value and an object', () => {
   const cycle: Record<string, unknown> = {};
@@ -38,6 +40,29 @@ test('backoff doubles from its base up to its cap', () => {
   ]);
 });
 
-test('stamp writes epoch seconds as ISO time', () => {
+test('stamp writes epoch seconds as ISO time; fromIso reads ISO time as ms', () => {
   expect(stamp(0)).toBe('1970-01-01T00:00:00.000Z');
+  expect(fromIso('1970-01-01T00:00:01.500Z')).toBe(1500);
+  expect(fromIso('')).toBe(0);
+  expect(fromIso('soon')).toBe(0);
+});
+
+test("pyDumps writes Python json.dumps's bytes", () => {
+  const value = { b: [1, 'é'], a: { c: null, gone: undefined }, e: [], f: {} };
+  expect(pyDumps(value)).toBe('{"b": [1, "\\u00e9"], "a": {"c": null}, "e": [], "f": {}}');
+  expect(pyDumps(value, { sortKeys: true })).toBe('{"a": {"c": null}, "b": [1, "\\u00e9"], "e": [], "f": {}}');
+  expect(pyDumps({ k: [1, 2], s: 'x' }, { indent: 1 })).toBe('{\n "k": [\n  1,\n  2\n ],\n "s": "x"\n}');
+  expect(pyDumps(['é😀', '\u007F'], { ascii: false })).toBe('["é😀", "\u007F"]');
+  expect(pyDumps('😀\u007F')).toBe('"\\ud83d\\ude00\\u007f"');
+  expect(pyDumps([Infinity, -Infinity, Number.NaN, 2n, new Date(0)])).toBe(
+    '[Infinity, -Infinity, NaN, "2", "1970-01-01T00:00:00.000Z"]',
+  );
+  expect(pyDumps({ a: 1 }, { indent: 1 })).toBe(JSON.stringify({ a: 1 }, null, 1));
+});
+
+test('withTimeout answers with the work, or fails with its words once the time is up', async () => {
+  expect(await withTimeout(Promise.resolve(3), 1000, () => 'late')).toBe(3);
+  const never = new Promise<number>(() => undefined);
+  const late = await withTimeout(never, 5, () => 'no answer in 0.005s').catch((error: unknown) => errorText(error));
+  expect(late).toBe('no answer in 0.005s');
 });

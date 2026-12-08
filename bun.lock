@@ -54,7 +54,6 @@
         "@agentlab/platform": "workspace:*",
         "@agentlab/t3": "workspace:*",
         "effect": "4.1.7",
-        "evlog": "2.38.0",
         "xstate": "5.33.4",
         "zod": "4.6.7",
       },

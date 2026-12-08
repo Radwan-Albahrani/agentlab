@@ -2,6 +2,7 @@
 // deploys (GitHub Deployments, an Actions workflow, Releases or tags through the agent's own GitHub sign-in, or a
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
+import { fromIso } from '@agentlab/platform/utils/time';
 import { checksOf, pulls, records as list, viewed } from '../utils/github.ts';
 import { trustOf, type Mcp } from './mcp.ts';
 import { at, parsed } from './read.ts';
@@ -46,10 +47,13 @@ async function api(gh: Gh, path: string): Promise<unknown> {
 
 const s = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-function epoch(v: unknown): number {
+// GitHub's ISO times as epoch seconds, 0 when it gave none.
+const seconds = (v: unknown): number => fromIso(s(v)) / 1000;
+
+// A connected tool's deploy time, which the hand-over allows as ISO or an epoch number (seconds or ms by its size).
+function deployedAt(v: unknown): number {
   if (typeof v === 'number') return v > 1e12 ? v / 1000 : v;
-  const t = Date.parse(s(v));
-  return Number.isFinite(t) ? t / 1000 : 0;
+  return seconds(v);
 }
 
 const FIELDS = [
@@ -82,8 +86,8 @@ export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrIn
     state: state === 'MERGED' || state === 'CLOSED' ? state : 'OPEN',
     mergeSha: s(merge?.oid),
     files: list(got['files']).map((f) => s(f['path'])),
-    openedAt: epoch(got['createdAt']),
-    mergedAt: epoch(got['mergedAt']),
+    openedAt: seconds(got['createdAt']),
+    mergedAt: seconds(got['mergedAt']),
     review:
       decision === 'APPROVED'
         ? 'approved'
@@ -131,7 +135,7 @@ export async function deploys(
         if (last && s(last['state']) === 'success') {
           out.push({
             sha: s(d['sha']),
-            at: epoch(last['created_at']),
+            at: seconds(last['created_at']),
             label: `deployment ${String(d['id'])} to ${signal.environment}`,
           });
         }
@@ -149,7 +153,7 @@ export async function deploys(
       };
       return list(got.workflow_runs).map((r) => ({
         sha: s(r['head_sha']),
-        at: epoch(r['updated_at']),
+        at: seconds(r['updated_at']),
         label: `${signal.workflow} run ${String(r['run_number'] ?? r['id'])}`,
       }));
     }
@@ -162,7 +166,7 @@ export async function deploys(
         const commit = (await api(gh, `repos/${repo}/commits/${encodeURIComponent(s(r['tag_name']))}`)) as {
           sha?: unknown;
         };
-        out.push({ sha: s(commit.sha), at: epoch(r['published_at']), label: `release ${s(r['tag_name'])}` });
+        out.push({ sha: s(commit.sha), at: seconds(r['published_at']), label: `release ${s(r['tag_name'])}` });
       }
       return out;
     }
@@ -190,7 +194,7 @@ export async function deploys(
           const target = t['target'] as { oid?: unknown; committedDate?: unknown; target?: unknown } | undefined;
           const commit = (target?.oid ? target : target?.target) as
             { oid?: unknown; committedDate?: unknown } | undefined;
-          return { sha: s(commit?.oid), at: epoch(commit?.committedDate), label: `tag ${s(t['name'])}` };
+          return { sha: s(commit?.oid), at: seconds(commit?.committedDate), label: `tag ${s(t['name'])}` };
         })
         .filter((d) => d.sha)
         .sort((a, b) => b.at - a.at);
@@ -206,7 +210,7 @@ export async function deploys(
       const doc = parsed(await mcp.call(signal.server, signal.tool, signal.args));
       const rows = at(doc, signal.rows);
       return list(rows)
-        .map((r) => ({ sha: s(at(r, signal.sha)), at: epoch(at(r, signal.at)), label: `${signal.server} deploy` }))
+        .map((r) => ({ sha: s(at(r, signal.sha)), at: deployedAt(at(r, signal.at)), label: `${signal.server} deploy` }))
         .filter((d) => d.sha)
         .sort((a, b) => b.at - a.at);
     }

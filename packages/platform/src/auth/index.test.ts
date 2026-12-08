@@ -1,14 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { exampleCluster } from '../cluster/testing.ts';
 import {
+  bearerIs,
   check,
   derive,
+  headerOf,
   identify,
   keyBytes,
   LOCAL,
   owns,
   ownsCompanion,
   proof,
+  sameKey,
   sees,
   seesAgent,
   viewerOf,
@@ -119,5 +122,27 @@ describe('identify', () => {
     expect(local.ok && local.viewer).toBe(LOCAL);
     const published = identify(cluster, headers({}), { ...trust, publishedOwner: 'adam@example.com' });
     expect(published.ok && published.viewer.admin).toBe(true);
+  });
+
+  test("a request's headers: one sent twice counts once, the first", () => {
+    const read = headerOf({ 'x-agentlab-user': ['sara@example.com', 'eve@example.com'], host: 'hub' });
+    expect([read('x-agentlab-user'), read('host'), read('x-agentlab-proof')]).toEqual([
+      'sara@example.com',
+      'hub',
+      undefined,
+    ]);
+  });
+});
+
+describe('keys', () => {
+  test('the same key in constant time; no key set matches nothing', () => {
+    expect(sameKey('k1', 'k1')).toBe(true);
+    expect(sameKey('k1', 'k2')).toBe(false);
+    expect(sameKey('k', 'k1')).toBe(false);
+    expect(sameKey('', '')).toBe(false);
+    expect(sameKey(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
+    expect(bearerIs('Bearer k1', 'k1')).toBe(true);
+    expect(bearerIs('Bearer k1', 'k2')).toBe(false);
+    expect(bearerIs('Bearer ', '')).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 // Start the gate; auth.mode "none" needs GATE_ALLOW_NONE=1 so a test config can't open a real server.
-import { logger } from '@agentlab/platform/log';
+import { initWideEvents, logger } from '@agentlab/platform/log';
 import { buildGate, LOCAL, noneAllowed, type Gate } from './app.ts';
 import { GateConfig } from './cluster.ts';
 import { Provider, SignIn } from './oidc.ts';
@@ -52,6 +52,7 @@ export async function main(): Promise<number> {
 }
 
 if (import.meta.main) {
+  initWideEvents('gate'); // the T3 sign-in's wide events
   const code = await main();
   if (code !== 0) process.exit(code);
 }

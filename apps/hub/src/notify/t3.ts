@@ -18,7 +18,7 @@ import { limited, limitStops, settled, type Limited } from '@agentlab/t3/db/stop
 import { lastTexts, runErrors, watch, type WatchAsk, type Watched } from '@agentlab/t3/db/watch';
 import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
-import { dumps } from '../store/pyjson.ts';
+import { pyDumps } from '@agentlab/platform/utils/json';
 import { short, lastQuestion, plain } from './text.ts';
 import type { LiveAsk } from './t3worker.ts';
 
@@ -554,7 +554,7 @@ export function describeApproval(item: Json): [string, string] {
       break;
     }
     if (typeof v === 'object' && v !== null && (Array.isArray(v) ? v.length : Object.keys(v).length)) {
-      what = dumps(v).slice(0, 400);
+      what = pyDumps(v).slice(0, 400);
       break;
     }
   }

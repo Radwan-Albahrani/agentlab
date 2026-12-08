@@ -12,7 +12,7 @@ import {
   closeSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { dumps } from './pyjson.ts';
+import { pyDumps } from '@agentlab/platform/utils/json';
 
 export type Json = Record<string, unknown>;
 
@@ -53,7 +53,7 @@ export function readJsonl(path: string, limit: number): Json[] {
 
 // Whole or not at all, 0644, in the format the Python hub wrote (json.dumps, indent 1; null: on one line).
 export function writeJson(path: string, data: unknown, indent: number | null = 1): void {
-  writeFileAtomic(path, dumps(data, indent ?? undefined));
+  writeFileAtomic(path, pyDumps(data, indent === null ? {} : { indent }));
 }
 
 // Overwrites the same inode, so containers that bind-mount the file see the change (and its owner and mode stay).

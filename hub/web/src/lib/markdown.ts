@@ -1,4 +1,4 @@
-import { EMOJI } from './emoji';
+import { EMOJI } from '@agentlab/core/emoji';
 
 /** :shortcodes: as emoji; one it doesn't know stays as typed. */
 export const emojify = (s: string) => s.replace(/:([a-z0-9_+-]+):/g, (code, name: string) => EMOJI[name] ?? code);

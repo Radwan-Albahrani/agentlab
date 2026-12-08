@@ -1,5 +1,6 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
+import { initWideEvents } from '@agentlab/platform/log';
 import * as address from './address.ts';
 import * as agents from './agents.ts';
 import * as apply from './apply.ts';
@@ -26,7 +27,6 @@ import * as sizing from './sizing.ts';
 import * as status from './status.ts';
 import * as steps from './steps.ts';
 import * as storagegc from './storagegc.ts';
-import { initT3Log } from './t3.ts';
 import * as update from './update.ts';
 import {
   clock,
@@ -738,7 +738,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
 }
 
 if (import.meta.main) {
-  initT3Log();
+  initWideEvents('agentctl', { quietInTerminal: true });
   let interrupted = false;
   process.on('SIGINT', () => {
     if (interrupted) process.exit(130);

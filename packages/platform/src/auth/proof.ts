@@ -1,5 +1,6 @@
 // X-Agentlab-Proof '<expiry>.<HMAC>': the gate signs who it let in, the hub checks it. One implementation for both.
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { sameKey } from './keys.ts';
 
 export const TTL = 120; // s a proof stays valid
 const LABEL = 'agentlab proof v1';
@@ -44,7 +45,5 @@ export function check(
   const exp = dot < 0 ? value : value.slice(0, dot);
   const given = dot < 0 ? '' : value.slice(dot + 1);
   if (key.length === 0 || !/^\d+$/.test(exp) || Number(exp) < now) return false;
-  const want = Buffer.from(mac(key, user, admin, agent, exp));
-  const got = Buffer.from(given);
-  return got.length === want.length && timingSafeEqual(got, want);
+  return sameKey(given, mac(key, user, admin, agent, exp));
 }

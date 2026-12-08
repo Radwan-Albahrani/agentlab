@@ -5,6 +5,7 @@
 // of live threads for anything those missed. On Slack a copy shows the message's own blocks (chat/slack-mirror.ts);
 // elsewhere its words as Markdown under a head line.
 import { createHash } from 'node:crypto';
+import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/companion-store';
 import * as attachments from './attachments.ts';
 import * as chat from './chat/index.ts';
@@ -328,25 +329,12 @@ function skipped(msg: ThreadMessage, where: string): boolean {
   return sm ? sm.skipped(native(msg)) : msg.notice;
 }
 
-// Python's json.dumps(sort_keys=True, default=str): the same signature as the Python companion computed.
-function pyJson(value: unknown): string {
-  if (value === null || value === undefined) return 'null';
-  if (typeof value === 'string')
-    return JSON.stringify(value).replace(/[\u0080-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  if (typeof value === 'number' || typeof value === 'boolean') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(pyJson).join(', ')}]`;
-  if (typeof value === 'object') {
-    const o = value as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .sort()
-      .map((k) => `${pyJson(k)}: ${pyJson(o[k])}`)
-      .join(', ')}}`;
-  }
-  return pyJson(typeof value === 'bigint' ? value.toString() : '');
-}
-
+// The same signature as the Python companion computed (json.dumps(sort_keys=True, default=str)).
 export function hashed(value: unknown): string {
-  return createHash('sha1').update(pyJson(value)).digest('hex').slice(0, 16);
+  return createHash('sha1')
+    .update(pyDumps(value, { sortKeys: true }))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 // What the message says, as its copy shows it (and its files). A change is an edit.

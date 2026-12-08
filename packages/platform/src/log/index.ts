@@ -65,7 +65,19 @@ export class Failing {
 }
 
 // Once, at a service's start, for its evlog wide events (one per request, job or step): pretty in a terminal (dev), one
-// JSON line per event otherwise.
-export function initWideEvents(service: string): void {
-  initLogger({ env: { service }, pretty: process.stderr.isTTY });
+// JSON line per event otherwise. `quietInTerminal` (a CLI that says what happened in its own words): nothing in a
+// terminal, and one JSON line per event on stderr elsewhere (under systemd, the journal's).
+export function initWideEvents(service: string, { quietInTerminal = false } = {}): void {
+  if (!quietInTerminal) {
+    initLogger({ env: { service }, pretty: process.stderr.isTTY });
+    return;
+  }
+  const quiet = process.stderr.isTTY;
+  initLogger({
+    env: { service },
+    silent: true,
+    drain: ({ event }) => {
+      if (!quiet) process.stderr.write(`${JSON.stringify(event)}\n`);
+    },
+  });
 }
