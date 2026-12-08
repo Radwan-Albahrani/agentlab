@@ -498,7 +498,7 @@ export const relations = sqliteTable(
   'relations',
   {
     id: text().primaryKey(),
-    issue: text().notNull(), // the one that blocks, or is the duplicate
+    issue: text().notNull(), // the one that blocks, or is the duplicate; '' when only Linear has it
     type: text().$type<'blocks' | 'related' | 'duplicate'>().notNull(),
     to: text().notNull(),
     ref: text({ mode: 'json' }).$type<LinearRef>(),
@@ -539,6 +539,15 @@ export const comments = sqliteTable(
     parent: text().notNull().default(''), // the thread's first comment ('' : it starts one); one level
     body: text().notNull(),
     author: text({ mode: 'json' }).$type<CommentAuthor>().notNull(),
+    // what the author says, read out of it for queries: an agent's comment is found by these
+    authorKind: text('author_kind').generatedAlwaysAs(sql`json_extract(author, '$.kind')`, { mode: 'virtual' }),
+    authorAgent: text('author_agent').generatedAlwaysAs(sql`json_extract(author, '$.agent')`, { mode: 'virtual' }),
+    authorCompanion: text('author_companion').generatedAlwaysAs(
+      sql`coalesce(json_extract(author, '$.companion'), '')`,
+      {
+        mode: 'virtual',
+      },
+    ),
     created: integer().notNull(),
     edited: integer().notNull().default(0),
     deleted: integer({ mode: 'boolean' }).notNull().default(false),
@@ -550,7 +559,11 @@ export const comments = sqliteTable(
     resolvedBy: text().notNull().default(''), // who resolved it, an actor key
     linearResolved: integer({ mode: 'boolean' }).notNull().default(false), // the thread as Linear has it, last seen or sent
   },
-  (t) => [index('comments_issue').on(t.issue, t.created), index('comments_linear').on(t.linearId)],
+  (t) => [
+    index('comments_issue').on(t.issue, t.created),
+    index('comments_parent').on(t.issue, t.parent),
+    index('comments_linear').on(t.linearId),
+  ],
 );
 
 export const reactions = sqliteTable(
@@ -615,9 +628,13 @@ export const mentionRuns = sqliteTable(
   'mention_runs',
   {
     id: text().primaryKey(),
-    issue: text().notNull(),
-    comment: text().notNull(),
-    root: text().notNull(),
+    issue: ofIssue(),
+    comment: text()
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    root: text()
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
     agent: text().notNull(),
     companion: text().notNull(), // '' : the agent itself
     by: text().notNull(), // the person who asked
@@ -628,7 +645,7 @@ export const mentionRuns = sqliteTable(
     asked: integer().notNull(),
     ended: integer().notNull().default(0),
   },
-  (t) => [index('mention_runs_issue').on(t.issue)],
+  (t) => [index('mention_runs_issue').on(t.issue), index('mention_runs_thread').on(t.issue, t.root, t.by, t.asked)],
 );
 
 export const REQUEST_KINDS = ['start', 'stop', 'decide', 'resume', 'steer'] as const;

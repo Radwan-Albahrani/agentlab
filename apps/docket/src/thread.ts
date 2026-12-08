@@ -41,7 +41,7 @@ export function insertComment(
   if (!body) throw new DocketError('Write something first.');
   if (opts.id && (!/^[\w-]{8,64}$/.test(opts.id) || commentById(ctx, opts.id)))
     throw new DocketError('That comment exists.');
-  const row: CommentRow = {
+  const values: typeof comments.$inferInsert = {
     id: opts.id ?? newId(),
     issue: issue.id,
     parent: rootOf(ctx, issue.id, parent),
@@ -58,7 +58,7 @@ export function insertComment(
     resolvedBy: '',
     linearResolved: false,
   };
-  ctx.db.insert(comments).values(row).run();
+  const row: CommentRow = ctx.db.insert(comments).values(values).returning().get();
   // a reply opens its resolved thread again
   if (row.parent) ctx.db.update(comments).set({ resolved: 0, resolvedBy: '' }).where(eq(comments.id, row.parent)).run();
   const name = author.kind === 'linear' ? author.name : authorKey(author);
