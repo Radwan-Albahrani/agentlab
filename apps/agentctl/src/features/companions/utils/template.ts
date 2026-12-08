@@ -51,7 +51,7 @@ export const PREBUILT = join(REPO, 'dist', 'companion-template'); // the release
 // What of the template a checkout never gets
 export const IGNORED = new Set(['node_modules', '.git', 'dist', 'Dockerfile']);
 export const START_TIMEOUT_S = 300; // a changed lock means an install before the bot starts
-export const SETTLE_S = 5; // running this long after the restart without failing counts as started
+export const SETTLE_S = 2; // running this long after the restart without failing counts as started (it reports running once wired)
 export const POLL_S = 1;
 export const AUTHOR = ['-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost', '-c', 'commit.gpgsign=false'];
 

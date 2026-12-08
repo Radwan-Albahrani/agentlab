@@ -16,6 +16,7 @@ import type { JobState, JobView } from '@agentlab/core/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
 import type { Ctx } from '../ctx.ts';
 import type { JobInfo, Jobs } from '../docket.ts';
+import { failureLine } from './failure.ts';
 import {
   linearImport,
   linearPush,
@@ -287,7 +288,7 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
     { concurrency: 8 },
   );
   worker.on('failed', (job, error) => {
-    ctx.log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed:`, error.message);
+    ctx.log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed:`, failureLine(error));
     // out of tries, a call to an agent is counted for its owner (Needs you) and shown on its issue: no row says so
     if (job?.name !== dispatch.name) return;
     const data = job.data as DispatchData;

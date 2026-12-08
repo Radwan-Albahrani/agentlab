@@ -23,7 +23,8 @@ beforeEach(() => {
 
 afterEach(() => {
   mock.restore();
-  for (const k of ['AGENTLAB_HELD', 'AGENTLAB_UPDATE_FROM', 'AGENTLAB_RELEASE_FROM']) delete process.env[k];
+  for (const k of ['AGENTLAB_HELD', 'AGENTLAB_UPDATE_FROM', 'AGENTLAB_RELEASE_FROM', 'AGENTLAB_UPDATE_STARTED'])
+    delete process.env[k];
   done();
 });
 
@@ -46,4 +47,14 @@ test('nothing newer: the hold is recorded and nothing deploys', async () => {
   const out = await update.runUpdate(cfg, '/dev/null');
   expect(out.result).toBe('held');
   expect(rerun).not.toHaveBeenCalled();
+});
+
+test('the code that takes over times the run from when it began, not from the hand-over', async () => {
+  spyOn(update, 'pull').mockReturnValue(['aaa', 'bbb']);
+  spyOn(update, 'rerun').mockImplementation(() => {
+    throw new Rerun();
+  });
+  spyOn(util.clock, 'now').mockReturnValueOnce(1000).mockReturnValue(9000);
+  await update.runUpdate(cfg, '/dev/null').catch(() => undefined);
+  expect(process.env['AGENTLAB_UPDATE_STARTED']).toBe('1000');
 });

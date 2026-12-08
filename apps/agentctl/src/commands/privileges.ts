@@ -102,9 +102,10 @@ export function sudoArgv(args: Args, argv: string[]): string[] {
 
 export type Exec = (cmd: string[]) => never;
 
-// Replace this process with `cmd` (Bun has no exec: the child inherits the terminal, and its exit is ours).
+// Replace this process with `cmd` (Bun has no exec: the child inherits the terminal, and its exit is ours). The
+// environment is passed as it is now: without `env`, Bun hands the child the one this process started with.
 export function exec(cmd: string[]): never {
-  const p = Bun.spawnSync(cmd, { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+  const p = Bun.spawnSync(cmd, { env: process.env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
   process.exit(p.success ? 0 : p.exitCode || 1);
 }
 

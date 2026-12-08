@@ -195,20 +195,22 @@ describe('Finding each place', () => {
     const pin = pins.codeIndexVersion(pins.builds(cfg));
     spyOn(deploy, 'containers').mockImplementation((_c, stack) => [`${stack}-c1`]);
     spyOn(deploy, 'imageLag').mockReturnValue('runs an older agentlab/agent:latest');
-    spyOn(codeindex.probe, 'image').mockReturnValue(`codebase-memory-mcp ${pin}`);
+    spyOn(codeindex.probe, 'image').mockResolvedValue(`codebase-memory-mcp ${pin}`);
     spyOn(codeindex.probe, 'container').mockImplementation((id) =>
-      id.includes('sara') ? 'codebase-memory-mcp 0.1.0' : null,
+      Promise.resolve(id.includes('sara') ? 'codebase-memory-mcp 0.1.0' : null),
     );
     spyOn(codeindex.probe, 'host').mockReturnValue(`codebase-memory-mcp ${pin}`);
     spyOn(codeindex.probe, 'hostCache').mockReturnValue('');
     spyOn(codeindex.probe, 'key').mockImplementation((_c, id) => `key-${id}`);
     spyOn(codeindex.probe, 'containerSummary').mockImplementation((id, key) => {
       asked.push(`${id} ${key}`);
-      return { codeIndex: health() };
+      return Promise.resolve({ codeIndex: health() });
     });
     spyOn(codeindex.probe, 'hostSummary').mockImplementation((_cfg, key) => {
       asked.push(`host ${key}`);
-      return asked.filter((a) => a.startsWith('host')).length < 2 ? null : { codeIndex: health({ building: 1 }) };
+      return Promise.resolve(
+        asked.filter((a) => a.startsWith('host')).length < 2 ? null : { codeIndex: health({ building: 1 }) },
+      );
     });
     return { cfg, asked };
   }
@@ -235,13 +237,38 @@ describe('Finding each place', () => {
     );
     expect(places[1]?.fix).toBe('agentctl update --resume'); // apply recreates it on the current image, even mid-turn
     expect(places[2]?.fix).toBe(`put codebase-memory-mcp ${pin} in its image example/agent:1`);
-    expect(asked).toEqual([
-      'agentlab-agent-sara-c1 key-sara',
+    // asked side by side, so in no fixed order
+    expect(asked.toSorted()).toEqual([
       'agentlab-agent-omar-c1 key-omar',
+      'agentlab-agent-sara-c1 key-sara',
       'host key-host',
       'host key-host',
     ]);
     expect(slept).toEqual([codeindex.RETRY_S]);
+  });
+
+  test('the image and every agent are asked at once, not one after the other', async () => {
+    const { cfg } = faked();
+    const pin = pins.codeIndexVersion(pins.builds(cfg));
+    // each answers only once all three have been asked: one at a time, none would
+    let asked = 0;
+    const all = Promise.withResolvers<undefined>();
+    const answer = async (version: string): Promise<string> => {
+      if (++asked === 3) all.resolve(undefined);
+      await all.promise;
+      return version;
+    };
+    spyOn(codeindex.probe, 'image').mockImplementation(() => answer(`codebase-memory-mcp ${pin}`));
+    spyOn(codeindex.probe, 'container').mockImplementation(() => answer(`codebase-memory-mcp ${pin}`));
+    const sleep = (): Promise<void> => Promise.resolve();
+    const got = await Promise.race([codeindex.survey(cfg, { tries: 3, sleep }), Bun.sleep(3000).then(() => 'serial')]);
+    expect(got).not.toBe('serial');
+    expect((got as codeindex.Place[]).map((p) => p.id)).toEqual([
+      'code-index-image',
+      'code-index-sara',
+      'code-index-omar',
+      'host-agent-code-index',
+    ]);
   });
 
   test("doctor says why the host agent's code index fails when codebase-memory-mcp refuses its cache", async () => {
@@ -318,23 +345,23 @@ describe('Finding each place', () => {
     expect(plain.items.map((x) => [x.id, x.severity])).toEqual([['code-index', 'warning']]);
   });
 
-  test('the Accounts key goes in on stdin, never on a command line; the host agent is asked from the hub', () => {
+  test('the Accounts key goes in on stdin, never on a command line; the host agent is asked from the hub', async () => {
     const cfg = resolve(ONE);
     const calls: [string[], string | undefined][] = [];
-    spyOn(util, 'run').mockImplementation((cmd, opts) => {
-      if (cmd[1] === 'ps') return [0, 'hub1\n'];
+    spyOn(util, 'run').mockImplementation((cmd) => (cmd[1] === 'ps' ? [0, 'hub1\n'] : [1, '']));
+    spyOn(util, 'runAsync').mockImplementation((cmd, opts) => {
       calls.push([cmd, opts?.input]);
-      return [0, JSON.stringify({ codeIndex: health() })];
+      return Promise.resolve([0, JSON.stringify({ codeIndex: health() })]);
     });
-    expect(codeindex.indexOf(codeindex.probe.containerSummary('c1', 'secret'))).toEqual(health());
-    expect(codeindex.indexOf(codeindex.probe.hostSummary(cfg, 'secret'))).toEqual(health());
+    expect(codeindex.indexOf(await codeindex.probe.containerSummary('c1', 'secret'))).toEqual(health());
+    expect(codeindex.indexOf(await codeindex.probe.hostSummary(cfg, 'secret'))).toEqual(health());
     for (const [cmd] of calls) expect(cmd.join(' ')).not.toContain('secret');
     expect(calls.map(([, input]) => input)).toEqual(['x-accounts-key: secret\n', 'secret']);
     expect(calls[0]?.[0].slice(0, 7)).toEqual(['docker', 'exec', '-i', '-u', 'agent', 'c1', 'curl']);
     // its firewall lets in the edge network only, so the hub's container asks it
     expect(calls[1]?.[0].slice(0, 5)).toEqual(['docker', 'exec', '-i', 'hub1', 'bun']);
     expect(calls[1]?.[0].join(' ')).toContain('http://10.207.0.1:8790/api/summary');
-    expect(codeindex.probe.hostSummary(cfg, '')).toBeNull(); // no key yet: nothing asked
+    expect(await codeindex.probe.hostSummary(cfg, '')).toBeNull(); // no key yet: nothing asked
     expect(images.CODE_INDEX_IN_IMAGE).toBe('/usr/local/bin/codebase-memory-mcp');
   });
 });

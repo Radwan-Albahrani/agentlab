@@ -289,11 +289,33 @@ function imageId(image: string): string {
   return rc ? '' : out.trim();
 }
 
+const codeIndexVersionCommand = (image: string): string[] => [
+  'docker',
+  'run',
+  '--rm',
+  '--network',
+  'none',
+  '--entrypoint',
+  CODE_INDEX_IN_IMAGE,
+  image,
+  '--version',
+];
+
 // What the image's codebase-memory-mcp prints for --version, or null when it has none or it does not run.
 export function codeIndexVersion(image: string): string | null {
-  const cmd = ['docker', 'run', '--rm', '--network', 'none', '--entrypoint', CODE_INDEX_IN_IMAGE, image, '--version'];
   try {
-    const [rc, out] = run(cmd, { check: false, timeout: 120 });
+    const [rc, out] = run(codeIndexVersionCommand(image), { check: false, timeout: 120 });
+    return rc ? null : out.trim();
+  } catch (error) {
+    if (error instanceof TimeoutExpired) return null;
+    throw error;
+  }
+}
+
+// The same, side by side with other places' checks.
+export async function codeIndexVersionAsync(image: string): Promise<string | null> {
+  try {
+    const [rc, out] = await runAsync(codeIndexVersionCommand(image), { check: false, timeout: 120 });
     return rc ? null : out.trim();
   } catch (error) {
     if (error instanceof TimeoutExpired) return null;

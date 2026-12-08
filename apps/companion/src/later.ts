@@ -4,6 +4,7 @@
 import * as background from '@agentlab/platform/chat/later';
 import { log } from './config.ts';
 import { touched } from './flush.ts';
+import * as t3 from './t3.ts';
 
 export const settled = background.settled;
 
@@ -18,12 +19,23 @@ function touching(fn: () => unknown): () => Promise<unknown> {
   };
 }
 
+// The agent away for a restart is no failure of the work that reached it: it tries again on its next pass.
+function whileAway(fn: () => unknown): () => Promise<void> {
+  return async () => {
+    try {
+      await fn();
+    } catch (error) {
+      if (!(await t3.restarting(error))) throw error;
+    }
+  };
+}
+
 export function guarded(label: string, fn: () => unknown): Promise<void> {
-  return background.guarded(log, label, touching(fn));
+  return background.guarded(log, label, whileAway(touching(fn)));
 }
 
 export function later(label: string, fn: () => unknown): void {
-  background.later(log, label, touching(fn));
+  background.later(log, label, whileAway(touching(fn)));
 }
 
 const REFUSED = /ECONNREFUSED|ConnectionRefused|Unable to connect/i;

@@ -40,13 +40,7 @@ export class Pass {
   async step(name: string, fn: () => unknown, label = ''): Promise<number> {
     const began = performance.now();
     // an agent away for a restart is no failure: the next pass tries again (t3.restarting says it once, at info)
-    await guarded(label || name, async () => {
-      try {
-        await fn();
-      } catch (error) {
-        if (!(await t3.restarting(error))) throw error;
-      }
-    });
+    await guarded(label || name, fn);
     const took = (performance.now() - began) / 1000;
     this.took.set(name, (this.took.get(name) ?? 0) + took);
     return took;

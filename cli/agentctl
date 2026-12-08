@@ -150,9 +150,15 @@ fi
 if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -x "$BUN_ROOT/current/bun" ]; then
   need_root "agentctl's release for ${commit%"${commit#????????????}"} is not built yet" "$@"
   mkdir -p "$RELEASES" "$BUN_ROOT"
+  # Bun's package cache in a folder of our own: it is HOME's otherwise, which a service or unit may not have, and every
+  # install then downloads all its packages again (30 s instead of 3)
+  BUN_INSTALL_CACHE_DIR=${AGENTLAB_BUN_CACHE:-$BUN_ROOT/cache}
+  export BUN_INSTALL_CACHE_DIR
   exec 9>"$RELEASES/.lock"
   flock 9
   if [ ! -f "$RELEASES/$name/.built" ]; then
+    mkdir -p "$BUN_INSTALL_CACHE_DIR"
+    t_start=$(date +%s)
     rm -rf "$RELEASES/$name.tmp"
     mkdir -p "$RELEASES/$name.tmp"
     git -C "$CHECKOUT" archive HEAD | tar -x -C "$RELEASES/$name.tmp"
@@ -171,10 +177,13 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     wanted=$(version_of "$RELEASES/$name.tmp")
     at_least "$wanted" "$floor" || wanted=$floor
     use_bun "$wanted"
+    t_unpacked=$(date +%s)
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" install --frozen-lockfile --production --silent) ||
       die "bun install failed in $RELEASES/$name.tmp"
+    t_installed=$(date +%s)
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/utils/prebuild.ts) ||
       die "the companion template could not be built in $RELEASES/$name.tmp"
+    t_prebuilt=$(date +%s)
     # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says
     # containers may mount this release (release.ts)
     finish_args="apps/agentctl/src/features/stacks/utils/release.ts finish $RELEASES/$name.tmp"
@@ -185,6 +194,8 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     touch "$RELEASES/$name.tmp/.built"
     rm -rf "${RELEASES:?}/${name:?}"
     mv "$RELEASES/$name.tmp" "$RELEASES/$name"
+    t_end=$(date +%s)
+    say "built release ${name%"${name#????????}"} in $((t_end - t_start))s (unpack $((t_unpacked - t_start))s, install $((t_installed - t_unpacked))s, template $((t_prebuilt - t_installed))s, web and commands $((t_end - t_prebuilt))s)"
   fi
   use_bun "$(version_of "$RELEASES/$name")"
   ln -sfn "$name" "$RELEASES/current.new"
@@ -205,8 +216,12 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     done
   # the same for Bun: the one current runs on and the one used before it
   bun_now=$(readlink "$BUN_ROOT/current")
-  find "$BUN_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name "$bun_now" -printf '%T@ %p\n' | sort -rn | tail -n +2 |
-    cut -d' ' -f2- | while read -r old; do rm -rf "$old"; done
+  find "$BUN_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name "$bun_now" ! -name cache -printf '%T@ %p\n' | sort -rn |
+    tail -n +2 | cut -d' ' -f2- | while read -r old; do rm -rf "$old"; done
+  # the package cache this launcher keeps is dropped when it passes 2 GB (the next install downloads again)
+  if [ "$(du -sk "$BUN_ROOT/cache" 2>/dev/null | cut -f1)" -gt 2097152 ] 2>/dev/null; then
+    rm -rf "${BUN_ROOT:?}/cache"
+  fi
   flock -u 9
 fi
 

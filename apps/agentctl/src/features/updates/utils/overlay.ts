@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { workspaceMembers } from '@agentlab/platform/workspace';
+import { manifests } from './manifests.ts';
 
 // The commit's own dependency files in a release built with an overlay (apps/host deps' accept() reads them).
 export const BASE = '.deps-base';
@@ -88,11 +88,6 @@ export const reader =
   (root: string): Reader =>
   (rel) =>
     existsSync(join(root, rel)) ? readFileSync(join(root, rel), 'utf8') : undefined;
-
-// The workspace's manifests in a tree, relative to it.
-function manifests(root: string): string[] {
-  return ['package.json', ...workspaceMembers(root).map((m) => `${m.dir}/package.json`)];
-}
 
 // An image reference's or a build pin's version: traefik:v3.8.0 -> v3.8.0, 0.4.2@sha256:... -> 0.4.2.
 export function short(version: string): string {
@@ -177,6 +172,48 @@ export function skippedIn(release: string, dir: string): Record<string, string> 
   return fit(overlay, readFileSync(lock)).skipped;
 }
 
+// What was said about packages left out, kept beside the overlay: the same leaving-out is said once, and the deps job
+// is asked once to make them again, not on every deploy that follows (each would say it again, and a job that restarts
+// with every deploy never finishes).
+export const STALE = 'stale.json';
+const STALE_LINE = "deps: main's bun.lock moved on";
+type Said = 'reported' | 'asked';
+
+const stalePath = (dir: string): string => join(dirname(dir), STALE);
+
+function saidAbout(dir: string, key: string): Record<Said, boolean> {
+  try {
+    const got = JSON.parse(readFileSync(stalePath(dir), 'utf8')) as { key?: string } & Partial<Record<Said, boolean>>;
+    if (got.key === key) return { reported: got.reported === true, asked: got.asked === true };
+  } catch {
+    // none yet, or one that can't be read: nothing was said
+  }
+  return { reported: false, asked: false };
+}
+
+// A key for what the overlay leaves out of a release with bun.lock `lock`: the packages and both locks; null when it
+// leaves nothing out.
+export function staleKey(dir: string, lock: string | Uint8Array): string | null {
+  const got = read(dir);
+  const { skipped } = got ? fit(got, lock) : { skipped: {} };
+  if (!got || !Object.keys(skipped).length) return null;
+  return lockHash(JSON.stringify([got.baseLock, lockHash(lock), skipped]));
+}
+
+export function staleKeyIn(release: string, dir: string): string | null {
+  const lock = join(release, BASE, 'bun.lock');
+  return existsSync(lock) ? staleKey(dir, readFileSync(lock)) : null;
+}
+
+export function said(dir: string, key: string, what: Said): boolean {
+  return saidAbout(dir, key)[what];
+}
+
+export function say(dir: string, key: string, what: Said): void {
+  mkdirSync(dirname(stalePath(dir)), { recursive: true });
+  writeFileSync(stalePath(dir), `${JSON.stringify({ key, ...saidAbout(dir, key), [what]: true })}\n`);
+}
+
 export interface ApplyOptions {
   before?: string; // the release the install runs now
   record?: boolean; // keep the pins as this install's (the launcher; the deps job's trial base does not)
@@ -188,6 +225,7 @@ export function apply(release: string, dir: string, opts: ApplyOptions = {}): st
   const file = reader(release);
   const { pins, take, lines } = plan(file, dir, opts.before && existsSync(opts.before) ? reader(opts.before) : null);
   if (!pins) return lines;
+  const stale = opts.record ? staleKey(dir, file('bun.lock') ?? '') : null; // before the overlay's own lock is copied in
   const own = pinsOf(file);
   const versionsChanged =
     JSON.stringify({ images: pins.images, builds: pins.builds }) !==
@@ -214,6 +252,8 @@ export function apply(release: string, dir: string, opts: ApplyOptions = {}): st
     const path = pinsPath(dir);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify(pins, null, 2)}\n`); // under the launcher's release lock
+    if (stale && said(dir, stale, 'reported')) return lines.filter((l) => !l.startsWith(STALE_LINE));
+    if (stale) say(dir, stale, 'reported');
   }
   return lines;
 }

@@ -2,6 +2,7 @@
 // put an in-memory Linear behind the same interface.
 import { LinearClient } from '@linear/sdk';
 import type { Cycle, LinearPerson, LinearRef, LinkPr } from '../../db/schema.ts';
+import { fromHost } from '../../jobs/failure.ts';
 import { ISSUE, issueOf, PERSON, personOf, type RawIssue, type RawPerson } from './utils/linear-parse.ts';
 
 export interface LinearTeam {
@@ -135,6 +136,7 @@ export interface LinearUploadTarget {
   headers: { key: string; value: string }[];
 }
 
+const LINEAR_HOST = 'api.linear.app'; // where the sdk sends its requests
 const PAGE = 50;
 const MAX_PAGES = 100;
 
@@ -151,7 +153,9 @@ export class SdkLinear implements LinearApi {
   }
 
   private async ask<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
-    const res = await this.gql.rawRequest<T, Record<string, unknown>>(query, variables);
+    const res = await this.gql.rawRequest<T, Record<string, unknown>>(query, variables).catch((error: unknown) => {
+      throw error instanceof Error ? fromHost(error, LINEAR_HOST) : error; // the job's log says where it went
+    });
     if (!res.data) throw new Error('Linear answered without data');
     return res.data;
   }
