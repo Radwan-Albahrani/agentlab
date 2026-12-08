@@ -20,7 +20,17 @@ export function gowaHost(channel: string): string {
 // A channel's id: cluster-unique, a companion name's rules (leafy-slack, work-whatsapp).
 export const ChannelId = z.string().regex(CHANNEL_ID);
 export const CompanionName = z.string().regex(COMPANION_NAME);
-export const Trigger = z.string().regex(/^\/[\p{L}\p{N}_-]{1,30}$/u);
+export const MAX_TRIGGERS = 5;
+export const Trigger = z.string().regex(/^\/[\p{L}\p{N}_-]{1,30}$/u, {
+  error: (issue) => `${String(issue.input)}: a trigger is a / and up to 30 letters, digits, _ or -.`,
+});
+export const Triggers = z.array(Trigger).max(MAX_TRIGGERS, 'Five trigger words at most.');
+
+// Why these triggers can't be saved ('' when they can), in the words every caller refuses with.
+export function triggerProblem(triggers: readonly string[]): string {
+  const parsed = Triggers.safeParse(triggers);
+  return parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Not valid trigger words.');
+}
 
 // --- the lifecycle (apps/channels/src/machine.ts) -----------------------------------------------------------------
 

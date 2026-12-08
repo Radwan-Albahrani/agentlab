@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHAT_APPS, COMPANION_NAME } from '@agentlab/cluster';
-import { ChannelId, Trigger } from '@agentlab/contracts/channels';
+import { ChannelId, Triggers } from '@agentlab/contracts/channels';
 import { writeFileAtomic } from '@agentlab/files';
 import { z } from 'zod';
 
@@ -51,7 +51,7 @@ export const ChannelRequest = z.discriminatedUnion('action', [
     companion: z.string().regex(COMPANION_NAME),
     name: z.string().trim().max(60),
     default: z.boolean(),
-    triggers: z.array(Trigger).max(5),
+    triggers: Triggers,
     access: z.array(z.string().min(1).max(121)).max(200),
   }),
   channelBase.extend({ action: z.literal('channel-detach'), companion: z.string().regex(COMPANION_NAME) }),

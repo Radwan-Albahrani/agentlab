@@ -59,7 +59,8 @@ test('triggers take their / and come once each', () => {
 test('triggers are refused as the hub would', () => {
   expect(triggerProblem(['/a', '/b'])).toBe('');
   expect(triggerProblem(['/a', '/b', '/c', '/d', '/e', '/f'])).toBe('Five trigger words at most.');
-  expect(triggerProblem(['/no-dash'])).toBe('/no-dash: a trigger is a / and up to 30 letters or digits.');
+  expect(triggerProblem(['/my-bot', '/ليفي', '/a_b'])).toBe('');
+  expect(triggerProblem(['/no.dot'])).toBe('/no.dot: a trigger is a / and up to 30 letters, digits, _ or -.');
 });
 
 test('access ids split on commas, spaces and lines', () => {

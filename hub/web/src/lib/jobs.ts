@@ -39,27 +39,9 @@ export function groupOf(j: JobView): JobGroup {
   }
 }
 
-/** What the viewer may do to a job of theirs, the likeliest first; nothing for another person's. */
+/** What the viewer may do to a job of theirs, the likeliest first (as its queue sends it); nothing for another person's. */
 export function actionsFor(j: HubJob): JobAction[] {
-  if (!j.owned) return [];
-  switch (j.state) {
-    case 'active':
-      return ['cancel'];
-    case 'waiting':
-      return ['pause', 'cancel'];
-    case 'paused':
-      return ['resume', 'cancel'];
-    case 'delayed':
-      return ['run-now', 'pause', 'cancel'];
-    case 'retrying':
-      return ['run-now', 'cancel'];
-    case 'failed':
-      return ['retry', 'dismiss'];
-    case 'cancelling':
-    case 'completed':
-    case 'cancelled':
-      return [];
-  }
+  return j.owned ? (j.actions ?? []) : [];
 }
 
 export const ACTION_LOOK: Record<JobAction, { label: string; icon: string }> = {

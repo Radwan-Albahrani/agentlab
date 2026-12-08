@@ -35,7 +35,11 @@ function shown(value: unknown): string {
 // [the value as its field's type keeps it, why each part of it was refused]. A choice that is not an option reads as the
 // field's default; people and links keep their good entries (a value that is no list: none); bool is any value as a
 // bool; text is taken as it is. `app` names the chat app in the reasons.
-export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown, string[]] {
+export function normalise(
+  field: Partial<Pick<Field, 'type' | 'default' | 'options'>>,
+  value: unknown,
+  app = 'Slack',
+): [unknown, string[]] {
   switch (field.type) {
     case 'choice':
       if ((field.options ?? []).some((o) => o.value === value)) return [value, []];
@@ -61,8 +65,10 @@ export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown
       return [pairs, refused];
     }
     case 'text':
+    case undefined:
       return [value, []];
   }
+  return [value, []]; // a type this rule does not know (a schema written by hand): taken as it is
 }
 
 // Python's bool(): empty text, 0, empty lists and objects, null are false.

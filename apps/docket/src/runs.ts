@@ -6,6 +6,7 @@ import {
   actorKey,
   canHalt,
   canMove,
+  isClosedType,
   RESUME_WORDS,
   ROLE_OF_STAGE,
   RUNNING,
@@ -174,8 +175,7 @@ export function closed(
   issue: Pick<IssueRow, 'board' | 'status'>,
   statusOf: StatusOf = (board, id) => statusById(ctx, board, id),
 ): boolean {
-  const type = statusOf(issue.board, issue.status)?.type;
-  return type === 'completed' || type === 'canceled';
+  return isClosedType(statusOf(issue.board, issue.status)?.type);
 }
 
 // The open issues that block this one, by identifier: on the board (not archived or closed), or only in Linear (by

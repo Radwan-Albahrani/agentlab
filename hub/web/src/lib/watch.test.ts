@@ -11,7 +11,6 @@ import {
   askLine,
   stagesOf,
   watchesLine,
-  watchesWaiting,
   watchLine,
   watchPill,
   WATCH_STATE,
@@ -205,24 +204,12 @@ describe('a watch in words', () => {
   it('says who waits', () => {
     const need = { kind: 'confirm' as const, server: '', detail: '' };
     const all = [watch('watching'), watch('needs_you', { need }), watch('done')];
-    expect([watchesWaiting(all), watchesLine(all), watchesLine([]), watchesLine([watch('done')])]).toEqual([
-      1,
+    expect([watchesLine(all, 1), watchesLine([], 0), watchesLine([watch('done')], 0)]).toEqual([
       '2 running: #7 A change +1 · 1 needs you',
       'None yet',
       'None running',
     ]);
-    // a watch held on a need with a fix waiting too is two asks, as Needs you lists them
-    const fix = {
-      state: 'waiting_owner' as const,
-      summary: '',
-      pr: null,
-      review: '' as const,
-      reviewUrl: '',
-      why: '',
-      sha: '',
-    };
-    const both = watch('needs_you', { need, hits: [hit({ fix })] });
-    expect([watchesWaiting([both]), watchesLine([both])]).toEqual([2, '1 running: #7 A change · 2 need you']);
+    expect(watchesLine([watch('needs_you', { need })], 2)).toBe('1 running: #7 A change · 2 need you');
   });
 
   it('draws a partly verified watch in the warning colour, apart from one that didn’t work', () => {

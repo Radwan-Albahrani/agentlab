@@ -20,6 +20,10 @@ export const JOB_STATES = [
 export const JobState = z.enum(JOB_STATES);
 export type JobState = z.infer<typeof JobState>;
 
+export const JOB_ACTIONS = ['cancel', 'pause', 'resume', 'run-now', 'retry', 'dismiss'] as const;
+export const JobAction = z.enum(JOB_ACTIONS);
+export type JobAction = z.infer<typeof JobAction>;
+
 // What was done to a job, a queue or a schedule: by a person (their email), or by agentlab itself ('agentlab').
 export const AuditEntry = z.object({
   at: z.number(), // epoch ms
@@ -45,6 +49,7 @@ export const JobView = z.object({
   link: JobLink.optional(),
   schedule: z.string().optional(), // the schedule that added it
   state: JobState,
+  actions: z.array(JobAction).optional(), // ACTIONS_BY_STATE of its state: what its owner may do to it
   attempt: z.number().int(), // tries made so far
   attempts: z.number().int(), // tries it gets
   nextTryAt: z.number().nullable(), // epoch ms, when delayed or retrying
@@ -85,9 +90,18 @@ export const ScheduleView = z.object({
 });
 export type ScheduleView = z.infer<typeof ScheduleView>;
 
-export const JOB_ACTIONS = ['cancel', 'pause', 'resume', 'run-now', 'retry', 'dismiss'] as const;
-export const JobAction = z.enum(JOB_ACTIONS);
-export type JobAction = z.infer<typeof JobAction>;
+// What a person may do to a job in each state, the likeliest first; the queue's controls refuse the rest.
+export const ACTIONS_BY_STATE = {
+  active: ['cancel'],
+  waiting: ['pause', 'cancel'],
+  paused: ['resume', 'cancel'],
+  delayed: ['run-now', 'pause', 'cancel'],
+  retrying: ['run-now', 'cancel'],
+  failed: ['retry', 'dismiss'],
+  cancelling: [],
+  completed: [],
+  cancelled: [],
+} as const satisfies Record<JobState, readonly JobAction[]>;
 
 export const JobRef = z.object({ queue: z.string().min(1), id: z.string().min(1) });
 export type JobRef = z.infer<typeof JobRef>;

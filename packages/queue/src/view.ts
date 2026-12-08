@@ -1,7 +1,16 @@
 // A job as UIs see it (contracts' JobView), read live from the queue: cards never keep a copy of a job's state.
-import type { JobLink, JobState, JobView } from '@agentlab/contracts/jobs';
+import { ACTIONS_BY_STATE, type JobLink, type JobState, type JobView } from '@agentlab/contracts/jobs';
 import type { Job, JobType, Queue } from 'bullmq';
-import { auditOf, cancelledJob, cancelledJobs, pausedJob, pausedJobs, type Cancelled, type Paused } from './control.ts';
+import {
+  auditOf,
+  cancelledJob,
+  cancelledJobs,
+  nextTry,
+  pausedJob,
+  pausedJobs,
+  type Cancelled,
+  type Paused,
+} from './control.ts';
 import { reasonText } from './stalled.ts';
 
 // BullMQ's state -> ours: 'retrying' is a delayed job with a failed try behind it.
@@ -16,13 +25,6 @@ export function stateOf(bull: string, attemptsMade: number): JobState {
     default:
       return 'waiting'; // waiting, prioritized, waiting-children, and a job between lists
   }
-}
-
-// When a delayed job runs next: its score in the delayed set (BullMQ keeps time * 0x1000 + a counter).
-async function nextTry(queue: Queue, id: string): Promise<number | null> {
-  const client = await queue.backend.client;
-  const score = await client.zscore(queue.keys.delayed ?? '', id);
-  return score === null ? null : Math.floor(Number(score) / 0x1000);
 }
 
 function progressOf(progress: unknown): JobView['progress'] {
@@ -89,6 +91,7 @@ export async function viewOf(
     ...(link ? { link } : {}),
     ...(schedule ? { schedule } : {}),
     state,
+    actions: [...ACTIONS_BY_STATE[state]],
     attempt: job.attemptsMade,
     attempts: job.opts.attempts ?? 1,
     nextTryAt: state === 'delayed' || state === 'retrying' ? await nextTry(queue, id) : null,
@@ -109,6 +112,7 @@ export function cancelledView(queue: Queue, id: string, c: Cancelled): JobView {
     queue: queue.name,
     id,
     state: 'cancelled',
+    actions: [],
     nextTryAt: null,
     failedReason: `Cancelled by ${c.by}`,
     finishedAt: c.at,

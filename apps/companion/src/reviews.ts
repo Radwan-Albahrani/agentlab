@@ -17,7 +17,7 @@ import type {
   RunPos,
 } from '@agentlab/companion-store';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { defineJob, delayUntil, handle, idle, reasonText, waitOutUsageLimit } from '@agentlab/queue';
+import { defineJob, delayUntil, handle, idle, nextTry, reasonText, stateOf, waitOutUsageLimit } from '@agentlab/queue';
 import { addFlow } from '@agentlab/queue/flow';
 import { stamp } from '@agentlab/t3db';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
@@ -674,14 +674,14 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   if (!job) return { state: 'gone', ahead: 0, nextTryAt: null, reason: '' };
   const bull = await job.getState();
   const reason = reasonText(job.failedReason) ?? '';
-  if (bull === 'delayed') {
-    const client = await q.backend.client;
-    const score = await client.zscore(q.keys['delayed'] ?? '', id);
-    const nextTryAt = score === null ? null : Math.floor(Number(score) / 0x1000) / 1000;
-    return { state: job.attemptsMade > 0 ? 'retrying' : 'waiting', ahead: 0, nextTryAt, reason };
+  const state = stateOf(bull, job.attemptsMade);
+  if (state === 'delayed' || state === 'retrying') {
+    const at = await nextTry(q, id);
+    const nextTryAt = at === null ? null : at / 1000;
+    return { state: state === 'retrying' ? 'retrying' : 'waiting', ahead: 0, nextTryAt, reason };
   }
-  if (bull === 'active' || bull === 'failed' || bull === 'completed')
-    return { state: bull, ahead: 0, nextTryAt: null, reason };
+  if (state === 'active' || state === 'failed' || state === 'completed')
+    return { state, ahead: 0, nextTryAt: null, reason };
   const waiting = (await q.getWaiting(0, -1)).filter((j) => j.name === reviewJob.name && j.timestamp < job.timestamp);
   return { state: 'waiting', ahead: waiting.length, nextTryAt: null, reason };
 }

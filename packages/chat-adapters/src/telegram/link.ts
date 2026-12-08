@@ -2,6 +2,7 @@
 // long poll's getUpdates. No handling: what an update means and what to answer is the transport's (the companion's).
 import { randomUUID } from 'node:crypto';
 import type { Logger } from '@agentlab/log';
+import { onlyText as str } from '../text.ts';
 
 export const API = 'https://api.telegram.org';
 export const POLL_SECONDS = 50;
@@ -41,10 +42,6 @@ export interface TelegramLinkOptions {
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
 }
 
 function multipart(params: Json, files: NonNullable<CallOptions['files']>): [Uint8Array, string] {
