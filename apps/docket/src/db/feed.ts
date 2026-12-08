@@ -12,9 +12,12 @@ const byIssue = (table: string): Watch => ({ table, topic: 'issue', id: (row) =>
 
 export const WATCHES: readonly Watch[] = [
   { table: 'people', topic: 'person', id: (row) => `${row}."email"` },
-  // `linear` holds the sync's cursor and last pull besides its settings; `nextNumber` moves with each new issue
-  { table: 'boards', topic: 'board', id: (row) => `${row}."id"`, ignore: ['linear', 'nextNumber'] },
+  // `nextNumber` moves with each new issue
+  { table: 'boards', topic: 'board', id: (row) => `${row}."id"`, ignore: ['nextNumber'] },
   { table: 'board_pipeline', topic: 'board', id: (row) => `${row}."board"` },
+  // the sync's cursor, its last good pull and its re-sync version are stamps, not settings
+  { ...byBoard('board_linear'), ignore: ['last_ok_ms', 'cursor_ms', 'repaired'] },
+  byBoard('board_linear_teams'),
   byBoard('statuses'),
   byBoard('labels'),
   byBoard('projects'),
@@ -24,7 +27,9 @@ export const WATCHES: readonly Watch[] = [
   byBoard('members'),
   byBoard('invites'),
   byBoard('grants'),
-  { table: 'issues', topic: 'issue', id: (row) => `${row}."id"`, ignore: ['linearSeen'] },
+  { table: 'issues', topic: 'issue', id: (row) => `${row}."id"` },
+  // Linear's time of the issue and the revision counter are stamps: a pull that changed nothing changes nothing here
+  { ...byIssue('issue_linear'), ignore: ['seen_ms', 'rev'] },
   byIssue('issue_labels'),
   byIssue('relations'),
   byIssue('links'),

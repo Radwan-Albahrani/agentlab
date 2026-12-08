@@ -15,6 +15,7 @@ import { createBoard, setGrant, setPipeline, statusesOf } from '#docket/src/feat
 import { readEnv, trustOf } from '#docket/src/env.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
+import { saveLink } from '#docket/src/db/linear.ts';
 import { createIssue, moveIssue } from '#docket/src/features/issues/index.ts';
 import { report, runOf } from '#docket/src/runs.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/helpers.ts';
@@ -302,8 +303,9 @@ describe('a board’s closed issues', () => {
     await moveIssue(w.ctx, person(SARA), 'ENG-2', done(w, board.id));
     await moveIssue(w.ctx, person(SARA), 'ENG-4', done(w, board.id));
     // pulled closed today, but Linear last changed it 30 days ago
-    const linearSeen = new Date(w.ctx.now() - 30 * DAY).toISOString();
-    w.ctx.db.update(issues).set({ linearSeen }).where(eq(issues.number, 4)).run();
+    const linearSeen = w.ctx.now() - 30 * DAY;
+    const four = w.ctx.db.select({ id: issues.id }).from(issues).where(eq(issues.number, 4)).get();
+    saveLink(w.ctx.db, four?.id ?? '', { linearSeen });
     const a = app(w);
     const shown = (await get(a, '/api/docket/board?board=ENG', as(OMAR))).body;
     expect(ids(shown)).toEqual(['ENG-1', 'ENG-2']);

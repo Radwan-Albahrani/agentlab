@@ -17,21 +17,14 @@ import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, typ
 import type { Ctx } from '../ctx.ts';
 import type { JobInfo, Jobs } from '../docket.ts';
 import {
-  DEFS,
-  QUEUE,
-  dispatch,
   linearImport,
   linearPush,
   linearRepair,
   linearResync,
   linearSync,
-  mergeOk,
-  notify,
   RESYNC_PATTERN,
-  runStuck,
-  type DispatchData,
-  type NotifyData,
-} from './defs.ts';
+} from '../features/linear-sync/index.ts';
+import { DEFS, QUEUE, dispatch, mergeOk, notify, runStuck, type DispatchData, type NotifyData } from './defs.ts';
 
 const STATES: JobType[] = ['waiting', 'prioritized', 'delayed', 'active', 'failed'];
 const LIMIT = 500;

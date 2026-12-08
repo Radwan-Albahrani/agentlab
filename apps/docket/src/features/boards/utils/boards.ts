@@ -35,6 +35,7 @@ import {
   boards,
   grants,
   invites,
+  issueLinear,
   issues,
   labels,
   members,
@@ -42,24 +43,12 @@ import {
   redirects,
   statuses,
   views,
-  type LinearSettings,
   type PipelineSettings,
 } from '../../../db/schema.ts';
+import { LINEAR_OFF } from '../../../db/linear.ts';
 import { log } from '../../../history.ts';
 import { addNotice } from '../../../inbox.ts';
 import { projectsOf, statusesOf, viewsFor } from './reads.ts';
-
-export const LINEAR_OFF: LinearSettings = {
-  on: false,
-  team: '',
-  label: '',
-  comments: true,
-  state: 'off',
-  note: '',
-  at: 0,
-  cursor: '',
-  teams: [],
-};
 
 // Linear's default workflow colours.
 const DEFAULT_STATUSES: { name: string; type: StatusType; color: string; role: StatusRole }[] = [
@@ -565,10 +554,6 @@ export function setPipeline(
   return pipeline;
 }
 
-export function setLinear(ctx: Ctx, board: BoardRow, linear: LinearSettings): void {
-  ctx.db.update(boards).set({ linear }).where(eq(boards.id, board.id)).run();
-}
-
 // The next number of a board's issues (ENG-12), taken; one a synced issue already shows as its Linear key is skipped.
 export function takeNumber(ctx: Ctx, board: string): number {
   const row = ctx.db.select({ n: boards.nextNumber, key: boards.key }).from(boards).where(eq(boards.id, board)).get();
@@ -577,7 +562,8 @@ export function takeNumber(ctx: Ctx, board: string): number {
     ctx.db
       .select({ id: issues.id })
       .from(issues)
-      .where(and(eq(issues.board, board), eq(issues.linearKey, `${row?.key ?? ''}-${k}`)))
+      .innerJoin(issueLinear, eq(issueLinear.issue, issues.id))
+      .where(and(eq(issues.board, board), eq(issueLinear.linearKey, `${row?.key ?? ''}-${k}`)))
       .get() !== undefined;
   while (shown(n)) n++;
   ctx.db

@@ -8,7 +8,7 @@ import type { BoardRow, IssueRow } from './access.ts';
 import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boardById, issueById } from './db/rows.ts';
-import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
+import { boards, comments, issueLinear, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
@@ -19,7 +19,10 @@ const EXCERPT = 160; // characters of a comment a notice carries
 export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
 
 // An issue's key: Linear's (ENG-5514) when it is synced, else the board's key and its number (ENG-73). Both find it.
-export function identifier(board: BoardRow | { key: string }, issue: { number: number; linearKey?: string }): string {
+export function identifier(
+  board: BoardRow | { key: string },
+  issue: { number: number; linearKey?: string | null },
+): string {
   return issue.linearKey || `${board.key}-${issue.number}`;
 }
 
@@ -200,8 +203,9 @@ function stuckRuns(ctx: Ctx, agents: string[]) {
 // An issue as a Needs-you row names it: identifier, board key and title ('' when it is gone).
 function needIssue(ctx: Ctx, id: string): { issue: string; board: string; title: string } | undefined {
   const issue = ctx.db
-    .select({ number: issues.number, linearKey: issues.linearKey, title: issues.title, board: issues.board })
+    .select({ number: issues.number, linearKey: issueLinear.linearKey, title: issues.title, board: issues.board })
     .from(issues)
+    .leftJoin(issueLinear, eq(issueLinear.issue, issues.id))
     .where(eq(issues.id, id))
     .get();
   const board = issue && ctx.db.select({ key: boards.key }).from(boards).where(eq(boards.id, issue.board)).get();

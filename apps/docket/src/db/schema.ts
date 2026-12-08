@@ -60,7 +60,7 @@ export interface LinearSettings {
   state: 'off' | 'setup' | 'ok' | 'error';
   note: string;
   at: number; // the last pull that worked
-  cursor: string; // Linear's updatedAt of the newest issue pulled
+  cursor: number; // Linear's updatedAt (ms) of the newest issue pulled
   teams: { id: string; key: string; name: string }[];
   by?: string; // the person whose key it is: Linear's "me" is them here
   me?: LinearPerson | null; // the key's own Linear user
@@ -170,7 +170,6 @@ export const boards = sqliteTable('boards', {
   owner: text().notNull(), // a private board's person; a team board's maker
   nextNumber: integer().notNull().default(1),
   estimates: text().$type<EstimateScale>().notNull().default('fibonacci'),
-  linear: text({ mode: 'json' }).$type<LinearSettings>().notNull(),
   archived: integer({ mode: 'boolean' }).notNull().default(false),
   created: integer().notNull(),
 });
@@ -179,6 +178,63 @@ const board = () =>
   text()
     .notNull()
     .references(() => boards.id, { onDelete: 'cascade' });
+
+export const LINEAR_STATES = ['off', 'setup', 'ok', 'error'] as const;
+export const LINEAR_JOB_KINDS = ['import', 'repair'] as const;
+export const LINEAR_JOB_STATES = ['running', 'done', 'error'] as const;
+export const SYNC_STATES = ['ok', 'pending', 'error'] as const;
+
+// A board's Linear sync: its settings and how the sync stands. No row: never connected (the sync is off).
+export const boardLinear = sqliteTable(
+  'board_linear',
+  {
+    board: text()
+      .primaryKey()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    on: integer({ mode: 'boolean' }).notNull().default(false),
+    team: text().notNull().default(''), // the team's id
+    label: text().notNull().default(''), // '' : every issue of the team
+    comments: integer({ mode: 'boolean' }).notNull().default(false),
+    state: text().$type<(typeof LINEAR_STATES)[number]>().notNull().default('off'),
+    note: text().notNull().default(''),
+    lastOkMs: integer('last_ok_ms').notNull().default(0), // the last pull that worked
+    cursorMs: integer('cursor_ms').notNull().default(0), // Linear's updatedAt of the newest issue pulled
+    keyBy: text('key_by').notNull().default(''), // the person whose key it is ('' : the board's owner)
+    meId: text('me_id').notNull().default(''), // the key's own Linear user ('' : not asked yet)
+    meName: text('me_name').notNull().default(''),
+    meEmail: text('me_email').notNull().default(''),
+    meAvatar: text('me_avatar').notNull().default(''),
+    repaired: integer().notNull().default(0), // the re-sync of every linked issue that last ran to the end (REPAIR_VERSION)
+  },
+  (t) => [oneOf('board_linear_state', t.state, LINEAR_STATES)],
+);
+
+// The teams the board's key sees, as of when it was pasted.
+export const boardLinearTeams = sqliteTable(
+  'board_linear_teams',
+  { board: board(), id: text().notNull(), key: text().notNull(), name: text().notNull() },
+  (t) => [primaryKey({ columns: [t.board, t.id] })],
+);
+
+// A board's long jobs against Linear as they go (import or re-sync); the queue holds the job itself.
+export const linearJobs = sqliteTable(
+  'linear_jobs',
+  {
+    board: board(),
+    kind: text().$type<(typeof LINEAR_JOB_KINDS)[number]>().notNull(),
+    state: text().$type<(typeof LINEAR_JOB_STATES)[number]>().notNull(),
+    done: integer().notNull().default(0),
+    total: integer().notNull().default(0),
+    changed: integer().notNull().default(0), // issues it corrected
+    atMs: integer('at_ms').notNull(),
+    note: text().notNull().default(''),
+  },
+  (t) => [
+    primaryKey({ columns: [t.board, t.kind] }),
+    oneOf('linear_jobs_kind', t.kind, LINEAR_JOB_KINDS),
+    oneOf('linear_jobs_state', t.state, LINEAR_JOB_STATES),
+  ],
+);
 
 // A board's pipeline settings: how its agents start, plan, merge and how many runs at once.
 export const boardPipeline = sqliteTable(
@@ -340,24 +396,12 @@ export const issues = sqliteTable(
     created: integer().notNull(),
     updated: integer().notNull(),
     entered: integer().notNull(),
-    linearId: text().notNull().default(''),
-    linearKey: text().notNull().default(''),
-    linearUrl: text().notNull().default(''),
-    linearSeen: text().notNull().default(''), // Linear's updatedAt when last pulled or pushed
-    linearSync: text({ mode: 'json' }).$type<LinearSync>().notNull(),
-    linearAssignee: text({ mode: 'json' }).$type<LinearPerson>(), // Linear's assignee when they are not on the board
-    linearParent: text({ mode: 'json' }).$type<LinearRef>(), // a parent in Linear that is not on the board
     cycle: text().references(() => cycles.id, { onDelete: 'set null' }),
     milestone: text().references(() => milestones.id, { onDelete: 'set null' }),
   },
   (t) => [
     uniqueIndex('issues_number').on(t.board, t.number),
     index('issues_board').on(t.board, t.status),
-    index('issues_linear').on(t.linearId),
-    index('issues_linear_key').on(t.linearKey),
-    uniqueIndex('issues_linear_once')
-      .on(t.board, t.linearId)
-      .where(sql`"linearId" <> ''`), // one issue per Linear's
     index('issues_parent').on(t.parent),
     index('issues_part')
       .on(t.part)
@@ -388,6 +432,56 @@ export const issueLabels = sqliteTable(
       .references(() => labels.id, { onDelete: 'cascade' }),
   },
   (t) => [primaryKey({ columns: [t.issue, t.label] }), index('issue_labels_label').on(t.label)],
+);
+
+// An issue's link to Linear: the Linear issue it is (none yet while its first push waits) and where its sync stands.
+// No row: the issue never touched Linear.
+export const issueLinear = sqliteTable(
+  'issue_linear',
+  {
+    issue: text()
+      .primaryKey()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    linearId: text('linear_id'),
+    linearKey: text('linear_key'), // Linear's identifier (ENG-12); a rename in Linear is written here and nowhere else
+    url: text(),
+    seenMs: integer('seen_ms').notNull().default(0), // Linear's updatedAt when last pulled or pushed
+    sync: text().$type<(typeof SYNC_STATES)[number]>().notNull().default('ok'),
+    note: text().notNull().default(''),
+    rev: integer().notNull().default(0), // grows with each change waiting to go: a push settles only the one it read
+    assigneeId: text('assignee_id'), // Linear's assignee when they are not on the board
+    assigneeName: text('assignee_name'),
+    assigneeEmail: text('assignee_email'),
+    assigneeAvatar: text('assignee_avatar'),
+    parentId: text('parent_id'), // a parent in Linear that is not on the board
+    parentKey: text('parent_key'),
+    parentTitle: text('parent_title'),
+    parentUrl: text('parent_url'),
+    parentState: text('parent_state'),
+    parentType: text('parent_type'),
+  },
+  (t) => [
+    index('issue_linear_id').on(t.linearId),
+    index('issue_linear_key').on(t.linearKey),
+    oneOf('issue_linear_sync', t.sync, SYNC_STATES),
+  ],
+);
+
+// Every value Docket sent to Linear and when, with Linear's own clock for it: a pulled change equal to one of these, no
+// newer than its remote time, is Docket's own echo (or older than it), never someone's move.
+export const linearPushes = sqliteTable(
+  'linear_pushes',
+  {
+    issue: ofIssue(),
+    field: text().notNull(),
+    value: text().notNull(),
+    pushedMs: integer('pushed_ms').notNull(),
+    remoteUpdatedMs: integer('remote_updated_ms').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.issue, t.field, t.pushedMs] }),
+    index('linear_pushes_recent').on(t.issue, t.field, sql`${t.pushedMs} desc`),
+  ],
 );
 
 // The keys an issue had on boards it was moved from (ENG-12): they still find it.

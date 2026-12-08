@@ -12,7 +12,7 @@ import { boardFor, boardsOf, issueLevel, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { comments, issues, links } from './db/schema.ts';
 import { addLink, issueFor } from './features/issues/index.ts';
-import { keyOf, type LinearDeps } from './linear/sync.ts';
+import { keyOf, type LinearDeps } from './features/linear-sync/index.ts';
 
 export const LINEAR_FILE_MAX = 25 * 1024 * 1024; // bytes of one Linear file Docket shows
 export const CACHE_MAX = 256 * 1024 * 1024; // bytes of Linear files kept; the oldest go first

@@ -33,7 +33,7 @@ import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf }
 import { comment, react, resolveThread } from '../comments.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { issuesWhere } from '../db/rows.ts';
-import { companions, issues, members } from '../db/schema.ts';
+import { companions, issueLinear, issues, members } from '../db/schema.ts';
 import { actorName } from '../history.ts';
 import { identifier } from '../inbox.ts';
 import {
@@ -582,12 +582,13 @@ export const DEFS: Record<string, Def> = {
         }
         const linear = new Map<string, string>();
         const synced = ctx.db
-          .select({ assignee: issues.assigneeKind, linear: issues.linearAssignee })
+          .select({ assignee: issues.assigneeKind, id: issueLinear.assigneeId, name: issueLinear.assigneeName })
           .from(issues)
+          .innerJoin(issueLinear, eq(issueLinear.issue, issues.id))
           .where(eq(issues.board, b.id))
           .all();
         for (const i of synced) {
-          if (!i.assignee && i.linear) linear.set(i.linear.id, i.linear.name);
+          if (!i.assignee && i.id) linear.set(i.id, i.name ?? '');
         }
         for (const name of new Set(linear.values()))
           out.push({ kind: 'linear', name, note: 'in Linear only: shown, not assignable' });

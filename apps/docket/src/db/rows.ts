@@ -1,26 +1,29 @@
 // Boards and issues as the service works with them, read from and written to their columns and child tables: the only
 // place that knows how an issue's assignee, pending start, labels, cycle, milestone and due day are stored, and how a
-// board's pipeline is. Everything else reads and writes these shapes.
+// board's pipeline and Linear settings and an issue's Linear link are. Everything else reads and writes these shapes.
 import type { Actor } from '@agentlab/core/docket-model';
 import { and, eq, inArray, notInArray, sql, type SQL } from 'drizzle-orm';
-import type { Db } from './index.ts';
+import { LINK_KEYS, linkOf, saveLink, saveSettings, settingsOfBoards, type IssueLink } from './linear.ts';
+import type { Writer } from './index.ts';
 import {
   boardPipeline,
   boards,
   cycles,
   issueLabels,
+  issueLinear,
   issues,
   labels,
   milestones,
   type Cycle,
+  type LinearSettings,
   type PendingStart,
   type PipelineSettings,
 } from './schema.ts';
 
-export type Writer = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
+export type { Writer };
 
 export type BoardColumns = typeof boards.$inferSelect;
-export type BoardRow = BoardColumns & { pipeline: PipelineSettings };
+export type BoardRow = BoardColumns & { pipeline: PipelineSettings; linear: LinearSettings };
 
 export type IssueColumns = typeof issues.$inferSelect;
 export interface Milestone {
@@ -44,16 +47,17 @@ export type IssueRow = Omit<
   | 'startAboutWho'
   | 'cycle'
   | 'milestone'
-> & {
-  project: string; // '' : none
-  due: string; // YYYY-MM-DD ('' : none)
-  parent: string; // '' : none
-  assignee: Actor | null;
-  start: PendingStart | null;
-  labels: string[]; // its labels' names, by name
-  cycle: Cycle | null; // Linear's, read-only
-  milestone: Milestone | null; // its project's in Linear, read-only
-};
+> &
+  IssueLink & {
+    project: string; // '' : none
+    due: string; // YYYY-MM-DD ('' : none)
+    parent: string; // '' : none
+    assignee: Actor | null;
+    start: PendingStart | null;
+    labels: string[]; // its labels' names, by name
+    cycle: Cycle | null; // Linear's, read-only
+    milestone: Milestone | null; // its project's in Linear, read-only
+  };
 export type IssueValues = Partial<Omit<IssueRow, 'id'>>;
 
 export const DEFAULT_PIPELINE: PipelineSettings = {
@@ -74,7 +78,10 @@ const byName = (a: string, b: string) => a.toLowerCase().localeCompare(b.toLower
 
 // --- boards -------------------------------------------------------------------------------------------------------
 
-function boardOf(row: { board: BoardColumns; pipeline: typeof boardPipeline.$inferSelect | null }): BoardRow {
+function boardOf(
+  row: { board: BoardColumns; pipeline: typeof boardPipeline.$inferSelect | null },
+  linear: LinearSettings,
+): BoardRow {
   const p = row.pipeline;
   const pipeline = p
     ? {
@@ -89,17 +96,21 @@ function boardOf(row: { board: BoardColumns; pipeline: typeof boardPipeline.$inf
         autoPickup: p.autoPickup,
       }
     : DEFAULT_PIPELINE;
-  return { ...row.board, pipeline };
+  return { ...row.board, pipeline, linear };
 }
 
 export function boardsWhere(db: Writer, where?: SQL): BoardRow[] {
-  return db
+  const rows = db
     .select({ board: boards, pipeline: boardPipeline })
     .from(boards)
     .leftJoin(boardPipeline, eq(boardPipeline.board, boards.id))
     .where(where)
-    .all()
-    .map(boardOf);
+    .all();
+  const linear = settingsOfBoards(
+    db,
+    rows.map((r) => r.board.id),
+  );
+  return rows.map((r) => boardOf(r, linear.get(r.board.id) as LinearSettings));
 }
 
 export function boardById(db: Writer, id: string): BoardRow | undefined {
@@ -107,9 +118,10 @@ export function boardById(db: Writer, id: string): BoardRow | undefined {
 }
 
 export function insertBoard(db: Writer, row: BoardRow): void {
-  const { pipeline, ...columns } = row;
+  const { pipeline, linear, ...columns } = row;
   db.insert(boards).values(columns).run();
   savePipeline(db, row.id, pipeline);
+  saveSettings(db, row.id, linear);
 }
 
 export function savePipeline(db: Writer, board: string, pipeline: PipelineSettings): void {
@@ -149,6 +161,7 @@ interface Joined {
   issue: IssueColumns;
   cycle: typeof cycles.$inferSelect | null;
   milestone: typeof milestones.$inferSelect | null;
+  link: typeof issueLinear.$inferSelect | null;
 }
 
 // The columns an issue keeps as they are.
@@ -169,13 +182,6 @@ const PLAIN = [
   'created',
   'updated',
   'entered',
-  'linearId',
-  'linearKey',
-  'linearUrl',
-  'linearSeen',
-  'linearSync',
-  'linearAssignee',
-  'linearParent',
 ] as const satisfies readonly (keyof IssueColumns & keyof IssueRow)[];
 type Plain = Pick<IssueColumns, (typeof PLAIN)[number]>;
 
@@ -192,6 +198,7 @@ function issueOf(row: Joined, names: string[]): IssueRow {
   const m = row.milestone;
   return {
     ...(plainOf(i) as Plain),
+    ...linkOf(row.link),
     id: i.id,
     project: i.project ?? '',
     due: dueOf(i.dueMs),
@@ -232,10 +239,11 @@ export function labelNames(db: Writer, ids: string[]): Map<string, string[]> {
 
 export function issuesWhere(db: Writer, where?: SQL): IssueRow[] {
   const rows = db
-    .select({ issue: issues, cycle: cycles, milestone: milestones })
+    .select({ issue: issues, cycle: cycles, milestone: milestones, link: issueLinear })
     .from(issues)
     .leftJoin(cycles, eq(cycles.id, issues.cycle))
     .leftJoin(milestones, eq(milestones.id, issues.milestone))
+    .leftJoin(issueLinear, eq(issueLinear.issue, issues.id))
     .where(where)
     .orderBy(sql`"issues".rowid`) // as made, whichever index the query uses
     .all();
@@ -342,12 +350,19 @@ export function insertIssue(db: Writer, row: IssueRow): void {
       created: row.created,
       updated: row.updated,
       entered: row.entered,
-      linearSync: row.linearSync,
       cycle: cycleId(db, board, row.cycle),
       milestone: milestoneId(db, board, row.milestone),
     })
     .run();
   saveLabels(db, id, board, row.labels);
+  saveLink(db, id, linkValues(row));
+}
+
+// The values of the Linear link the issue's values hold (those left undefined left out).
+function linkValues(from: IssueValues): Partial<IssueLink> {
+  const out: Partial<IssueLink> = {};
+  for (const key of LINK_KEYS) if (from[key] !== undefined) Object.assign(out, { [key]: from[key] });
+  return out;
 }
 
 // Changes the issue's values (any of them); `board`: the board it is on after the change.
@@ -359,6 +374,13 @@ export function saveIssue(db: Writer, id: string, values: IssueValues): void {
   if (values.milestone !== undefined) set.milestone = milestoneId(db, board, values.milestone);
   if (Object.keys(set).length) db.update(issues).set(set).where(eq(issues.id, id)).run();
   if (values.labels !== undefined) saveLabels(db, id, board, values.labels);
+  const link = linkValues(values);
+  if (Object.keys(link).length) saveLink(db, id, link);
+}
+
+// The issue of a board that is Linear's issue `linearId`.
+export function issueOfLinear(db: Writer, board: string, linearId: string): IssueRow | undefined {
+  return issuesWhere(db, and(eq(issues.board, board), eq(issueLinear.linearId, linearId)))[0];
 }
 
 // A new row's id: 16 hex characters.

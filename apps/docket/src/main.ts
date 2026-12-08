@@ -13,8 +13,7 @@ import { readEnv, trustOf } from './env.ts';
 import { FileStore } from './files.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './jobs/queue.ts';
 import { Links } from './link/dialer.ts';
-import { sdkLinear } from './linear/api.ts';
-import { linearBoards, unrepaired } from './linear/sync.ts';
+import { LinearSyncService, sdkLinear } from './features/linear-sync/index.ts';
 import { Mcp } from './mcp/server.ts';
 import { contextOf, featuresOf } from './services.ts';
 import { followRuns, scheduleQueued } from './stuck.ts';
@@ -56,11 +55,12 @@ async function main(): Promise<void> {
     },
   });
   const linear = { secrets: env.secrets, api: sdkLinear };
-  const worker = startWorker(conn, ctx, workers(ctx, links, linear, env.hub));
+  const sync = new LinearSyncService(ctx, linear);
+  const worker = startWorker(conn, ctx, workers(ctx, links, sync, env.hub));
   const recovered = await recoverStalled(queue);
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
-  for (const board of linearBoards(ctx)) await ctx.jobs.linearSchedule(board, true);
-  for (const board of unrepaired(ctx)) await ctx.jobs.linearRepair(board);
+  for (const board of sync.syncedBoards()) await ctx.jobs.linearSchedule(board, true);
+  for (const board of sync.unrepairedBoards()) await ctx.jobs.linearRepair(board);
   links.sync(ctx.cluster());
   const watch = setInterval(() => {
     links.sync(ctx.cluster());

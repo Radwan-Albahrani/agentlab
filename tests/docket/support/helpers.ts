@@ -4,7 +4,8 @@ import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
 import type { PersonWho, AgentWho } from '#docket/src/access.ts';
-import { createBoard, LINEAR_OFF, setMember } from '#docket/src/features/boards/index.ts';
+import { createBoard, setMember } from '#docket/src/features/boards/index.ts';
+import { LINEAR_OFF } from '#docket/src/db/linear.ts';
 import type { Ctx } from '#docket/src/ctx.ts';
 import { openDb, type Db } from '#docket/src/db/index.ts';
 import { DEFAULT_PIPELINE } from '#docket/src/db/rows.ts';
@@ -74,7 +75,7 @@ export function oldBoard(
       b.key,
       SARA,
       JSON.stringify(b.pipeline ?? DEFAULT_PIPELINE),
-      JSON.stringify(LINEAR_OFF),
+      JSON.stringify({ ...LINEAR_OFF, cursor: '' }),
       b.archived ? 1 : 0,
       b.created ?? 1,
     ],

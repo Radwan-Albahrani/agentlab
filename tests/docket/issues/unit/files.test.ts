@@ -3,7 +3,6 @@
 // as the issue's attachment, and the names people go by.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { proof } from '@agentlab/platform/auth';
-import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +12,8 @@ import { createBoard, setMember } from '#docket/src/features/boards/index.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { FileStore, safeName, sniff } from '#docket/src/files.ts';
 import { createIssue, linksOf } from '#docket/src/features/issues/index.ts';
-import type { LinearDeps } from '#docket/src/linear/sync.ts';
+import type { LinearDeps } from '#docket/src/features/linear-sync/utils/deps.ts';
+import { saveLink } from '#docket/src/db/linear.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/helpers.ts';
 import { boardOf, connected } from '../../support/linear-fake.ts';
 
@@ -279,7 +279,7 @@ describe('uploads on a board synced with Linear', () => {
     s.deps.fetch = host.fetch;
     const board = boardOf(s.w, s.board);
     const made = await createIssue(s.w.ctx, person(SARA), board, { title: 'Linked' });
-    s.w.ctx.db.update(issues).set({ linearId: 'lin-9' }).where(eq(issues.id, made.id)).run();
+    saveLink(s.w.ctx.db, made.id, { linearId: 'lin-9' });
     const a = app(s.w, s.deps, new FileStore(temp()));
     const up = await send(a, SARA, `board=ENG&issue=${made.id}&name=shot.png`, PNG);
     expect(up.status).toBe(200);

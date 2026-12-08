@@ -36,10 +36,20 @@ import {
   saveIssue,
   type IssueValues,
 } from '../../../db/rows.ts';
-import { companions, history, issues, links, relations, subscribers, type LinearRef } from '../../../db/schema.ts';
+import {
+  companions,
+  history,
+  issueLinear,
+  issues,
+  links,
+  relations,
+  subscribers,
+  type LinearRef,
+} from '../../../db/schema.ts';
 import { log, nameOf } from '../../../history.ts';
 import { identifier, tellClosed } from '../../../inbox.ts';
-import { prOf } from '../../../linear/api.ts';
+import { NO_LINK } from '../../../db/linear.ts';
+import { prOf } from '../../../utils/pr.ts';
 import { positionBefore } from '../../../positions.ts';
 import {
   archived,
@@ -261,13 +271,8 @@ export async function createIssue(
     created: now,
     updated: now,
     entered: now,
+    ...NO_LINK,
     linearId: opts.linearId ?? '',
-    linearKey: '',
-    linearUrl: '',
-    linearSeen: '',
-    linearSync: { state: '', note: '' },
-    linearAssignee: null,
-    linearParent: null,
     cycle: null,
     milestone: null,
   };
@@ -367,7 +372,7 @@ export async function applyMove(
   log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause });
   const after = get(ctx, issue.id);
   await tellClosed(ctx, after, board, from, to, by);
-  await moved(ctx, after, board, to.role, who);
+  await moved(ctx, after, board, to.role, who, cause);
   if (!fromLinear) await pushLinear(ctx, board, after);
   return get(ctx, issue.id);
 }
@@ -399,9 +404,10 @@ export function archivedOf(ctx: Ctx, board: BoardRow) {
       number: issues.number,
       title: issues.title,
       updated: issues.updated,
-      linearKey: issues.linearKey,
+      linearKey: issueLinear.linearKey,
     })
     .from(issues)
+    .leftJoin(issueLinear, eq(issueLinear.issue, issues.id))
     .where(and(eq(issues.board, board.id), eq(issues.archived, true)))
     .all()
     .map((i) => {

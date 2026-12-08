@@ -5,7 +5,7 @@ import { ownedBoard, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { boards, issues, mentionRuns, relations, runs } from './db/schema.ts';
 import type { FileStore } from './files.ts';
-import { dropKey, type LinearDeps } from './linear/sync.ts';
+import { dropKey, type LinearDeps } from './features/linear-sync/index.ts';
 import { isRunning } from './runs.ts';
 
 // Whether `typed` names the board: its key (any case) or its name.

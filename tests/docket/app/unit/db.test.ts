@@ -12,7 +12,9 @@ import {
   cycles,
   history,
   issueLabels,
+  issueLinear,
   labels,
+  linearPushes,
   milestones,
   notices,
   runs,
@@ -329,6 +331,115 @@ describe('the database', () => {
       check(again);
       again.$client.close();
       expect(readdirSync(join(dir, 'backups'))).toEqual(['docket-2.db']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('Linear’s settings, links and sync states become tables of their own with nothing lost, and a second open changes nothing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    try {
+      const before = join(dir, 'before');
+      const all = readdirSync(MIGRATIONS).sort();
+      for (const m of all.slice(0, all.indexOf('20261209090000_linear_tables'))) {
+        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      }
+      const path = join(dir, 'docket.db');
+      const old = openDb(path, 1, before);
+      const run = (sql: string, ...values: (string | number)[]) => old.$client.run(sql, values);
+      const settings = {
+        on: true,
+        team: 'team-1',
+        label: 'agent',
+        comments: false,
+        state: 'ok' as const,
+        note: '',
+        at: 1_700_000_000_000,
+        cursor: '2026-12-08T10:00:00.000Z',
+        teams: [{ id: 'team-1', key: 'LIN', name: 'Linear team' }],
+        by: 'sara@example.com',
+        me: { id: 'u-me', name: 'Sara', email: 'sara@work.example', avatar: '' },
+        repair: { state: 'running', done: 3, total: 9, changed: 1, at: 7, note: '' },
+        repaired: 3,
+      };
+      const board = (id: string, key: string, linear: object) =>
+        run(
+          `insert into boards (id, kind, key, name, owner, linear, archived, created)
+           values (?, 'team', ?, 'B', 'sara@example.com', ?, 0, 1)`,
+          id,
+          key,
+          JSON.stringify(linear),
+        );
+      board('b1', 'ENG', settings);
+      board('b2', 'OPS', { ...settings, on: false, state: 'off', cursor: '', teams: [], me: null, repair: undefined });
+      run(
+        `insert into statuses (id, board, name, type, color, position) values ('s1', 'b1', 'Todo', 'unstarted', '#000', 1)`,
+      );
+      const issue = (id: string, number: number, linear: Record<string, string>) =>
+        run(
+          `insert into issues (id, board, number, title, status, position, creator, created, updated, entered,
+             linearId, linearKey, linearUrl, linearSeen, linearSync, linearAssignee, linearParent)
+           values (?, 'b1', ?, ?, 's1', 1, '{"kind":"person","email":"sara@example.com"}', 1, 1, 1,
+             ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          number,
+          `Issue ${id}`,
+          linear['id'] ?? '',
+          linear['key'] ?? '',
+          linear['url'] ?? '',
+          linear['seen'] ?? '',
+          linear['sync'] ?? '{"state":"","note":""}',
+          linear['assignee'] ?? 'null',
+          linear['parent'] ?? 'null',
+        );
+      issue('i1', 1, {
+        id: 'lin-1',
+        key: 'LIN-1',
+        url: 'https://linear.app/x/issue/LIN-1',
+        seen: '2026-12-08T10:00:00.000Z',
+        sync: '{"state":"ok","note":""}',
+        assignee: '{"id":"u-j","name":"Jordan","email":"j@x","avatar":""}',
+        parent:
+          '{"id":"lin-0","identifier":"LIN-0","title":"Epic","url":"https://linear.app/x/issue/LIN-0","state":"Started","type":"started"}',
+      });
+      issue('i2', 2, { sync: '{"state":"pending","note":"sending"}' }); // a push in flight when it stopped
+      issue('i3', 3, { sync: '{"state":"error","note":"Rate limited"}', id: 'lin-3', key: 'LIN-3' });
+      issue('i4', 4, {}); // never touched Linear
+      old.$client.close();
+
+      const check = (db: ReturnType<typeof openDb>) => {
+        const [eng, ops] = boardsWhere(db);
+        expect(eng?.linear).toEqual({
+          ...settings,
+          cursor: Date.parse('2026-12-08T10:00:00.000Z'),
+          repair: { state: 'running', done: 3, total: 9, changed: 1, at: 7, note: '' },
+        });
+        expect(ops?.linear).toMatchObject({ on: false, state: 'off', cursor: 0, teams: [] });
+        expect(issueById(db, 'i1')).toMatchObject({
+          linearId: 'lin-1',
+          linearKey: 'LIN-1',
+          linearUrl: 'https://linear.app/x/issue/LIN-1',
+          linearSeen: Date.parse('2026-12-08T10:00:00.000Z'),
+          linearSync: { state: 'ok', note: '' },
+          linearAssignee: { id: 'u-j', name: 'Jordan', email: 'j@x', avatar: '' },
+          linearParent: { id: 'lin-0', identifier: 'LIN-0', title: 'Epic', type: 'started' },
+        });
+        expect(issueById(db, 'i2')?.linearSync).toEqual({ state: 'pending', note: '' });
+        expect(issueById(db, 'i3')).toMatchObject({
+          linearId: 'lin-3',
+          linearSync: { state: 'error', note: 'Rate limited' },
+        });
+        expect(issueById(db, 'i4')?.linearSync.state).toBe('');
+        expect(db.select().from(issueLinear).all()).toHaveLength(3);
+        expect(db.select().from(linearPushes).all()).toEqual([]);
+        expect(orphans(db)).toEqual([]);
+      };
+      const db = openDb(path, 2);
+      check(db);
+      db.$client.close();
+      const again = openDb(path, 3);
+      check(again);
+      again.$client.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

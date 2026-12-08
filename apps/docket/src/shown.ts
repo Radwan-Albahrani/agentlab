@@ -227,7 +227,7 @@ export const CLOSED_PAGE = 50;
 // When a closed issue was closed: when it came into its status, or Linear's last change of it when that was sooner
 // (one pulled from Linear came into its status when it was pulled).
 function closedAt(issue: IssueRow): number {
-  const linear = issue.linearSeen ? Date.parse(issue.linearSeen) : Number.NaN;
+  const linear = issue.linearSeen || Number.NaN;
   return Number.isNaN(linear) ? issue.entered : Math.min(issue.entered, linear);
 }
 

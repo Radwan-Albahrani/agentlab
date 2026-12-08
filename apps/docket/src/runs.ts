@@ -13,6 +13,7 @@ import {
   stuckQueued,
   UNDO_MS,
   type Ask,
+  type MoveCause,
   type Resumable,
   type Stage,
   type StatusRole,
@@ -35,6 +36,7 @@ import {
   boards,
   comments,
   history,
+  issueLinear,
   issues,
   links,
   relations,
@@ -44,6 +46,7 @@ import {
 } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice, identifier, tellClosed } from './inbox.ts';
+import { markPending } from './db/linear.ts';
 import { positionBefore } from './positions.ts';
 
 export type RunRow = typeof runs.$inferSelect;
@@ -123,11 +126,7 @@ async function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, 
 // A synced board's issue changed here: it goes to Linear as its own job.
 export async function pushLinear(ctx: Ctx, board: BoardRow, issue: IssueRow): Promise<void> {
   if (!board.linear.on || !board.linear.team) return;
-  ctx.db
-    .update(issues)
-    .set({ linearSync: { state: 'pending', note: '' } })
-    .where(eq(issues.id, issue.id))
-    .run();
+  markPending(ctx.db, issue.id);
   await ctx.jobs.linearPush(board.id, issue.id);
 }
 
@@ -207,10 +206,11 @@ export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]
         board: issues.board,
         status: issues.status,
         number: issues.number,
-        linearKey: issues.linearKey,
+        linearKey: issueLinear.linearKey,
         archived: issues.archived,
       })
       .from(issues)
+      .leftJoin(issueLinear, eq(issueLinear.issue, issues.id))
       .where(inArray(issues.id, rows.map((r) => r.issue).filter(Boolean)))
       .all()
       .map((i) => [i.id, i]),
@@ -509,14 +509,7 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
     busy++;
     saveIssue(ctx.db, issue.id, { assignee: { kind: 'agent', agent }, updated: ctx.now() });
     log(ctx, issue.id, 'picked', `agent:${agent}`, '', agent, `Picked up by ${agent} from Ready`);
-    if (board.linear.on && issue.linearId) {
-      ctx.db
-        .update(issues)
-        .set({ linearSync: { state: 'pending', note: '' } })
-        .where(eq(issues.id, issue.id))
-        .run();
-      await ctx.jobs.linearPush(board.id, issue.id);
-    }
+    if (issue.linearId) await pushLinear(ctx, board, issue);
     await assigned(ctx, issue, fresh(ctx, issue.id), board, by);
   }
 }
@@ -796,8 +789,10 @@ export async function decide(
     }
     setStart(ctx, issue, null);
     const backlog = roleStatus(ctx, board.id, 'backlog');
-    ctx.db.update(issues).set({ status: backlog.id, entered: ctx.now() }).where(eq(issues.id, issue.id)).run();
+    const now = ctx.now();
+    ctx.db.update(issues).set({ status: backlog.id, entered: now, updated: now }).where(eq(issues.id, issue.id)).run();
     log(ctx, issue.id, 'moved', by, '', backlog.name, 'not started', { cause: 'run' });
+    await pushLinear(ctx, board, issue); // else Linear keeps Ready
     return `Moved to ${backlog.name}.`;
   }
   const run = runOf(ctx, issue);
@@ -822,7 +817,7 @@ export async function decide(
   }
   if (kind === 'stop') {
     ctx.db.update(runs).set({ ask: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
-    if (yes) await stopRun(ctx, issue, by, 'taken off the agent');
+    if (yes) await stopRun(ctx, issue, by, 'stopped on its owner’s word');
     return yes ? 'Stopping its T3 chat.' : 'It finishes this run.';
   }
   // its chat went quiet: yes nudges it (the agent sends a "continue"), no stops the run here at once, freeing its slot
@@ -868,11 +863,16 @@ export async function moved(
   board: BoardRow,
   role: StatusRole | null,
   by: Who,
+  cause?: MoveCause,
 ): Promise<void> {
   const was = runOf(ctx, issue);
   const key = whoKey(by);
   if (isRunning(was) && ROLE_OF_STAGE[was.stage] !== role) {
-    await stopRun(ctx, issue, key, `moved to ${statusById(ctx, board.id, issue.status)?.name ?? 'another status'}`);
+    const to = statusById(ctx, board.id, issue.status)?.name ?? 'another status';
+    // a move made in Linear never stops a run: its owner is asked, Stop or Keep
+    if (cause === 'linear')
+      await askStop(ctx, was, issue, board, `It was moved to ${to} in Linear while it works on it. Stop the run?`, by);
+    else await stopRun(ctx, issue, key, `moved to ${to}`);
   }
   if (issue.start && role !== 'ready') setStart(ctx, issue, null);
   const run = runOf(ctx, issue);
@@ -884,22 +884,40 @@ export async function moved(
   if (closed(ctx, issue)) await released(ctx, issue.id);
 }
 
+// The run's agent's owner is asked whether to stop it (the card offers Stop or Keep) and told.
+async function askStop(ctx: Ctx, run: RunRow, issue: IssueRow, board: BoardRow, text: string, by: Who): Promise<void> {
+  const ask = { kind: 'stop' as const, text, at: ctx.now() };
+  ctx.db.update(runs).set({ ask, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
+  const owner = ownerOf(ctx, run.agent);
+  if (owner) await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by });
+}
+
 // What follows a new assignee: the agent taken off a running run stops it (its owner's call when someone else did it);
 // whoever it is for now is told; an agent given an issue in Ready may start it.
-export async function assigned(ctx: Ctx, before: IssueRow, after: IssueRow, board: BoardRow, by: Who): Promise<void> {
+export async function assigned(
+  ctx: Ctx,
+  before: IssueRow,
+  after: IssueRow,
+  board: BoardRow,
+  by: Who,
+  cause?: MoveCause,
+): Promise<void> {
   const run = runOf(ctx, before);
   const key = whoKey(by);
   if (isRunning(run) && !(after.assignee?.kind === 'agent' && after.assignee.agent === run.agent)) {
     const owner = ownerOf(ctx, run.agent);
-    if (by.kind === 'person' && by.email === owner) await stopRun(ctx, before, key, 'taken off the agent');
-    else {
-      const ask = {
-        kind: 'stop' as const,
-        text: 'It was taken off the agent while it works on it. Stop the run?',
-        at: ctx.now(),
-      };
-      ctx.db.update(runs).set({ ask, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
-      if (owner) await addNotice(ctx, { person: owner, board, issue: after, kind: 'ask', by });
+    if (cause !== 'linear' && by.kind === 'person' && by.email === owner) {
+      await stopRun(ctx, before, key, 'taken off the agent');
+    } else {
+      const where = cause === 'linear' ? ' in Linear' : '';
+      await askStop(
+        ctx,
+        run,
+        after,
+        board,
+        `It was taken off the agent${where} while it works on it. Stop the run?`,
+        by,
+      );
     }
   } else if (isRunning(run) && run.ask?.kind === 'stop') {
     ctx.db.update(runs).set({ ask: null, updated: ctx.now() }).where(eq(runs.id, run.id)).run();

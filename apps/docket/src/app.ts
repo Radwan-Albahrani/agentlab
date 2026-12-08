@@ -9,7 +9,7 @@ import { unreadOf } from './inbox.ts';
 import type { DispatchData } from './jobs/defs.ts';
 import type { Workers } from './jobs/queue.ts';
 import type { Links } from './link/dialer.ts';
-import { linearBoards, pull, push, repair, runImport, type LinearDeps } from './linear/sync.ts';
+import type { LinearSyncService } from './features/linear-sync/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from './history.ts';
 import { mergeOkRan, startMissed } from './runs.ts';
@@ -55,7 +55,7 @@ export async function callAgent(ctx: Ctx, links: Links, d: DispatchData): Promis
   }
 }
 
-export function workers(ctx: Ctx, links: Links, linear: LinearDeps, hub: string): Workers {
+export function workers(ctx: Ctx, links: Links, sync: LinearSyncService, hub: string): Workers {
   return {
     call: (d) => callAgent(ctx, links, d),
     unreached: (d, reason) => unreached(ctx, d, reason),
@@ -70,18 +70,12 @@ export function workers(ctx: Ctx, links: Links, linear: LinearDeps, hub: string)
         { base: hub, timeoutMs: 15_000 },
       );
     },
-    linearSync: async (board) => {
-      await pull(ctx, linear, board);
-    },
-    linearPush: (board, issue) => push(ctx, linear, board, issue),
-    linearImport: async (board, last, progress) => {
-      await runImport(ctx, linear, board, last, progress);
-    },
-    linearRepair: async (board, progress) => {
-      await repair(ctx, linear, board, progress);
-    },
+    linearSync: (board) => sync.pull(board),
+    linearPush: (board, issue) => sync.push(board, issue),
+    linearImport: (board, last, progress) => sync.runImport(board, last, progress),
+    linearRepair: (board, progress) => sync.repair(board, progress),
     linearResync: async (board) => {
-      if (linearBoards(ctx).includes(board)) await ctx.jobs.linearRepair(board); // its sync was turned off meanwhile
+      if (sync.syncedBoards().includes(board)) await ctx.jobs.linearRepair(board); // its sync was turned off meanwhile
     },
     runStuck: (runId) => {
       stuckRan(ctx, runId);

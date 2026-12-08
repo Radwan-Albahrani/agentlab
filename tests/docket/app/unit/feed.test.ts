@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { buildApp } from '#docket/src/app.ts';
 import { comment } from '#docket/src/comments.ts';
 import { MIGRATIONS, openDb } from '#docket/src/db/index.ts';
-import { issues } from '#docket/src/db/schema.ts';
+import { issueLinear } from '#docket/src/db/schema.ts';
+import { saveLink } from '#docket/src/db/linear.ts';
 import { createIssue } from '#docket/src/features/issues/index.ts';
 import { OMAR, oldBoard, person, teamBoard, world } from '../../support/helpers.ts';
 
@@ -62,8 +63,12 @@ describe("Docket's changes feed", () => {
     await comment(w.ctx, person(OMAR), issue.id, 'Looks good');
     const after = changesOf(w, commented);
     expect(after).toContainEqual({ topic: 'issue', id: issue.id });
+    saveLink(w.ctx.db, issue.id, { linearId: 'lin-1' });
     const stamped = seqOf(w);
-    w.ctx.db.update(issues).set({ linearSeen: '2026-12-08T10:00:00.000Z' }).run();
+    w.ctx.db
+      .update(issueLinear)
+      .set({ seenMs: Date.parse('2026-12-08T10:00:00.000Z') })
+      .run();
     expect(seqOf(w)).toBe(stamped);
   });
 
