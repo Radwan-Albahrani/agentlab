@@ -15,6 +15,7 @@ import { ReviewsService } from '../reviews/index.ts';
 import { RunsRepository } from './repository.ts';
 import { DocketRefused, GitHubFailed, LinkDown, T3Unreachable, type DocketError } from './errors.ts';
 import { failed, type Fields } from './utils/log.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 const CALL_TIMEOUT = Duration.seconds(30);
 // a blip, tried again at once inside the same try: 1 s, 2 s, 4 s
@@ -79,7 +80,7 @@ function linkCall<A>(d: PipelineDeps, label: string, run: (client: ToDocket) => 
       catch: (e): LinkDown | DocketRefused =>
         e instanceof CallError && e.status === 409
           ? DocketRefused.of(`${label}: ${e.message}`.slice(0, 300))
-          : LinkDown.of(`${label}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300)),
+          : LinkDown.of(`${label}: ${errorText(e)}`.slice(0, 300)),
     });
   });
   return call<A, LinkDown | DocketRefused>(label, work, (why) => LinkDown.of(why));

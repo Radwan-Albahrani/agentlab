@@ -20,7 +20,7 @@ import type {
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { defineJob, delayUntil, handle, idle, nextTry, reasonText, stateOf } from '@agentlab/platform/queue';
 import { addFlow } from '@agentlab/platform/queue/flow';
-import { prLinks } from '@agentlab/platform/utils/github-ref';
+import { prLinks, prUrl } from '@agentlab/core/pull-rules';
 import { errorText, plural } from '@agentlab/platform/utils/text';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
@@ -859,7 +859,7 @@ export const reviewJob = defineJob({
   schema: ReviewData,
   title: (d) => `Review ${d.id}`,
   // its chat once it started, else the PR
-  link: (d) => taskChat(d.task) ?? { label: d.id, href: `https://github.com/${d.repo}/pull/${d.number}` },
+  link: (d) => taskChat(d.task) ?? { label: d.id, href: prUrl(d) },
 });
 
 const BatchData = z.object({ first: z.string() });
@@ -1204,7 +1204,7 @@ async function joinBatch(item: Queued, jobId: string | null = null): Promise<Rev
   }
   const e: ReviewEntry = {
     id: item.id,
-    url: `https://github.com/${item.repo}/pull/${item.number}`,
+    url: prUrl(item),
     title: (state.pulls ?? []).find((p) => p.id === item.id)?.title ?? '',
     state: REVIEW.first('queued'),
     job: jobId ?? jobIdFor(item),
@@ -1583,7 +1583,7 @@ async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   delete e.ended;
   if (was === 'asked') return; // the owner answered its question: the run goes on as before
   const [repo = '', number = ''] = (e.id ?? '').split('#');
-  const pr = `[${e.id}](${e.url || `https://github.com/${repo}/pull/${number}`})`;
+  const pr = `[${e.id}](${e.url || prUrl({ repo, number: Number(number) })})`;
   await chat.post(b.channel ?? '', threadOf(b), `Back on it: ${e.id}`, {
     md: `:mag: **Back on it:** ${pr}${e.title ? ` ${clip(e.title, 60)}` : ''} runs again`,
   });
@@ -1969,7 +1969,7 @@ export async function tellAuthor(
   if (!who || config.isOwner(who) || asked.has(who) || mine || config.dryRun() || told[r.id ?? ''] === r.head) return;
   told[r.id ?? ''] = r.head ?? '';
   save();
-  const url = `https://github.com/${r.repo}/pull/${r.number}`; // r.url is the review's by now
+  const url = prUrl({ repo: r.repo ?? '', number: r.number ?? 0 }); // r.url is the review's by now
   const word = VERDICTS[verdict as Verdict][1].toLowerCase();
   let md = `:mag: ${NAME} reviewed your pull request [${short(r.id ?? '')}](${url}): ${word}`;
   md += ` · ${r.summary}${link !== url ? ` — [see the review](${link})` : ''}`;

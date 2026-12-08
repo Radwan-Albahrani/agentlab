@@ -1,6 +1,7 @@
 // The hub's asks (contracts' hubCompanion.ask): each is an `ask` job on the asks queue, its id the hub's, so an ask the
 // hub sends again is taken once; a task ask starts the agent in the owner's DM with the companion.
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { prUrl } from '@agentlab/core/pull-rules';
 import { join } from 'node:path';
 import { HubAsk } from '@agentlab/core/hub-companion';
 import { defineJob, handle } from '@agentlab/platform/queue';
@@ -39,7 +40,7 @@ export const askJob = defineJob({
   title: (d) => askTitle(d.ask),
   link: (d) =>
     d.ask.type === 'review'
-      ? { label: `${d.ask.repo}#${d.ask.number}`, href: `https://github.com/${d.ask.repo}/pull/${d.ask.number}` }
+      ? { label: `${d.ask.repo}#${d.ask.number}`, href: prUrl(d.ask) }
       : d.ask.type === 'remirror'
         ? taskChat(d.ask.task)
         : undefined,

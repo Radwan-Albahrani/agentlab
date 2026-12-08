@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useStorage } from '../../../shared/api/queries';
 import type { Convert, Pool } from '@agentlab/core/hub-parts';
+import { person } from '@agentlab/core/person-rules';
 import type { DiskImage, DiskScan, PersonDisk, Storage as Data } from '@agentlab/core/hub-system';
 import { CONVERTING, convertLine, fsLine } from '../../../shared/utils/convert';
 import { ago, dateLabel, gb, pct, plural, toneFor } from '../../../shared/utils/format';
@@ -29,12 +30,6 @@ const back = { label: 'System', to: '/system' };
 const ALERT_AT = 80; // the Needs you alert's line
 
 const mounted = (p: PersonDisk): p is PersonDisk & Pool => !!p.size;
-// a person's disk name, as agentctl makes it (config.person)
-const slug = (email: string) =>
-  email
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
 
 const usedTone = (p: number) => (toneFor(p) === 'ok' ? undefined : toneFor(p));
 
@@ -125,7 +120,7 @@ export default function Storage() {
                   name={
                     c.disk === 'pool'
                       ? 'Agents pool'
-                      : (d.people.find((p) => slug(p.email) === c.disk)?.email ?? c.disk)
+                      : (d.people.find((p) => person(p.email) === c.disk)?.email ?? c.disk)
                   }
                 />
               ))}
@@ -134,7 +129,7 @@ export default function Storage() {
           {!shared && d.people.length > 0 && (
             <Group header="Disks" footer="One per person, shared by their agents.">
               {d.people.map((p) => (
-                <PersonRow key={p.email} p={p} convert={d.converts?.find((c) => c.disk === slug(p.email))} />
+                <PersonRow key={p.email} p={p} convert={d.converts?.find((c) => c.disk === person(p.email))} />
               ))}
             </Group>
           )}

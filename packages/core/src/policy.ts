@@ -1,10 +1,11 @@
 // Where a notice to the owner goes, and which routing rules apply to a piece of work: pure decisions, made by the
-// companion and dry-run by the hub with this same code. Imports nothing. An answer is never a notice: it goes back
+// companion and dry-run by the hub with this same code. Imports only core's json. An answer is never a notice: it goes back
 // where it was asked.
 //
 // A destination is 'origin' (where the work started: the case's private thread, the task's own thread, or the owner's
 // DM in that app), 'home' (the app the owner made home), or an app id. A rule is when (a Match) and then (an Action);
 // for each kind of action the first enabled rule that matches decides, and a notify rule beats the kind's preference.
+import { isRecord } from './json.ts';
 
 export const KINDS = ['approval', 'question', 'finished', 'failed', 'review'] as const;
 export type NoticeKind = (typeof KINDS)[number];
@@ -61,10 +62,6 @@ export interface Destination {
 
 const MATCH_KEYS = new Set(['came_in_on', 'work', 'by', 'project', 'words']);
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
 function includes<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v);
 }
@@ -91,7 +88,7 @@ export function rule(raw: Readonly<Record<string, unknown>>, apps: readonly stri
   const why: string[] = [];
   const m = raw['match'];
   const a = raw['action'];
-  if (!isObject(m) || !isObject(a)) return [null, ['a rule needs a match and an action']];
+  if (!isRecord(m) || !isRecord(a)) return [null, ['a rule needs a match and an action']];
   const match: Match = {};
   for (const key of Object.keys(m)) {
     if (!MATCH_KEYS.has(key)) why.push(`unknown match part '${key}'`);

@@ -10,6 +10,7 @@ import { connectorAddress, forget, report } from '../hub/index.ts';
 import { selfCommand, Service } from '../service/index.ts';
 import { startBackground } from '../setup/index.ts';
 import { current, lastLines } from '../../utils/running.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 const NOT_SET_UP = 'Not set up yet: run the command from the hub’s “Connect your computer” sheet.';
 
@@ -79,7 +80,7 @@ export const rotate = Effect.gen(function* rotateToken() {
   const next = { ...c, token: newToken() };
   yield* Effect.tryPromise({
     try: () => report(c, { url: tunnel, why: '', token: next.token }),
-    catch: (e) => new Error(`the hub did not take the new token: ${e instanceof Error ? e.message : String(e)}`),
+    catch: (e) => new Error(`the hub did not take the new token: ${errorText(e)}`),
   });
   saveConfig(next);
   yield* (yield* Service).stop();

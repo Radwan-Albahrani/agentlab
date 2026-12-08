@@ -2,6 +2,7 @@
 // still at hand: Slack's auth.test (bot and user tokens) and apps.connections.open (the app-level token), Telegram's
 // getMe, Discord's users/@me. The answer says what the token is (workspace, bot), never the token.
 import { adapter } from '@agentlab/core/chat-apps';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export interface Apis {
   slack: string;
@@ -73,7 +74,7 @@ export async function check(key: string, value: string, apis = APIS, f: typeof f
   try {
     return await checkOnce(key, value, apis, f);
   } catch (error) {
-    const said = scrub(error instanceof Error ? error.message : String(error), value);
+    const said = scrub(errorText(error), value);
     return { ok: false, why: `could not reach the app to check it (${said}); nothing was set, try again` };
   }
 }

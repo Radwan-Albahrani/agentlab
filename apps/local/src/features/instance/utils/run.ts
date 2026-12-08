@@ -11,6 +11,7 @@ import { clearRunning, current, log, writeRunning, type Running } from '../../..
 import { connectorAddress, HubRefused, report } from '../../hub/index.ts';
 import { Tunnel, type Checked, type Opened } from '../../tunnel/index.ts';
 import { Server, serverCommand, telemetryOff } from '../../server/index.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 const RECHECK_MS = 10 * 60_000; // a working address, checked again
 const RETRY = Duration.minutes(1); // a failed check, tried again
@@ -92,7 +93,7 @@ export function runInstance(
           await report(c, { url: opened.address, why });
           return true;
         } catch (e) {
-          const text = e instanceof Error ? e.message : String(e);
+          const text = errorText(e);
           said(`could not tell the hub: ${text}`);
           // a hub that no longer knows this computer will not take it until the command is run again
           if (e instanceof HubRefused && (e.status === 401 || e.status === 404)) {

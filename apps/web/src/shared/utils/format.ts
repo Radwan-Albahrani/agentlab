@@ -1,3 +1,5 @@
+import { gigabytes } from '@agentlab/core/size-rules';
+
 // every clock time follows the reader's locale (12 or 24 h), never seconds
 const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const DAY_TIME = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -56,7 +58,7 @@ export function span(sec: number): string {
   return `${Math.max(1, m)} min`;
 }
 
-export const gb = (bytes: number | null | undefined, digits = 1) => `${((bytes || 0) / 2 ** 30).toFixed(digits)} GB`;
+export const gb = (bytes: number | null | undefined, digits = 1) => `${gigabytes(bytes || 0, digits)} GB`;
 
 /** Megabytes (the hub's memory figures) as gigabytes, the number alone: 1536 -> "1.5". */
 export const gbFromMB = (mb: number, digits = 1) => (mb / 1024).toFixed(digits);

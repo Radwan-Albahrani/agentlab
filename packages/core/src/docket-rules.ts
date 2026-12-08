@@ -15,6 +15,24 @@ export function roleAtLeast(role: BoardRole | undefined, needed: BoardRole): boo
 export const STATUS_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const;
 export type StatusType = (typeof STATUS_TYPES)[number];
 
+// Statuses as Linear shows them: by type, then position within it, then name.
+export function compareStatuses(
+  a: { type: StatusType; position: number; name?: string },
+  b: { type: StatusType; position: number; name?: string },
+): number {
+  return (
+    STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) ||
+    a.position - b.position ||
+    (a.name ?? '').localeCompare(b.name ?? '')
+  );
+}
+
+// Whether `typed` names the board: its key in any case, or its name in any case.
+export function namesBoard(board: { key: string; name: string }, typed: string): boolean {
+  const t = typed.trim().replace(/\s+/g, ' ');
+  return t.toUpperCase() === board.key || t.toLowerCase() === board.name.toLowerCase();
+}
+
 // A closed issue's status: done or canceled. Agents never start it.
 export const isClosedType = (type: string | undefined): boolean => type === 'completed' || type === 'canceled';
 

@@ -39,6 +39,7 @@ import {
   type Sent,
 } from '@agentlab/core/channels';
 import type { Logger } from '../../log/index.ts';
+import { errorText } from '../../utils/text.ts';
 
 // How the RemoteTransport reaches its channel: production (link.ts) over HTTP, the queue and a worker thread; tests
 // straight into an in-process service.
@@ -475,7 +476,7 @@ export class RemoteTransport implements Transport {
     try {
       got = await this.o.link.send(send);
     } catch (error) {
-      got = { ts: null, thread: null, refused: `not sent: ${error instanceof Error ? error.message : String(error)}` };
+      got = { ts: null, thread: null, refused: `not sent: ${errorText(error)}` };
     }
     this.learn(got.lookups ?? []);
     this.failedWhy = got.refused ?? '';

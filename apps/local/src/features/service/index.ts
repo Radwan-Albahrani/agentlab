@@ -11,6 +11,7 @@ import { configDir, logFile, system } from '../../utils/paths.ts';
 import { run } from '../../utils/proc.ts';
 import { alive, clearRunning, current, readRunning, type Running } from '../../utils/running.ts';
 import { LABEL, launchdPlist, systemdUnit, TASK, windowsTask } from './utils/units.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export type Kind = 'systemd' | 'launchd' | 'task' | 'detached';
 
@@ -176,8 +177,7 @@ export interface Services {
 export class Service extends Context.Service<Service, Services>()('local/Service') {}
 
 export const ServiceLive = Layer.succeed(Service, {
-  start: () =>
-    Effect.tryPromise({ try: start, catch: (e) => ServiceFailed.of(e instanceof Error ? e.message : String(e)) }),
+  start: () => Effect.tryPromise({ try: start, catch: (e) => ServiceFailed.of(errorText(e)) }),
   settled: (since) => Effect.promise(() => settled(since)),
   stop: () => Effect.promise(stop),
 });

@@ -13,6 +13,7 @@ import { TunnelLive } from './features/tunnel/index.ts';
 import { loadConfig } from './utils/config.ts';
 import { log } from './utils/running.ts';
 import { failed } from './utils/say.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 import pkg from '../package.json' with { type: 'json' };
 
 const HELP = `${LOCAL_BIN} ${pkg.version}: let your agentlab agent use this computer
@@ -136,7 +137,7 @@ async function main(argv: string[]): Promise<void> {
     if (p.foreground) await Effect.runPromise(foreground());
     else await Effect.runPromise(program(p.command, p.args).pipe(Effect.provide(ServiceLive)));
   } catch (e) {
-    failed(e instanceof Error ? e.message : String(e));
+    failed(errorText(e));
   }
 }
 

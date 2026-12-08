@@ -9,6 +9,7 @@ import { existsSync, statfsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import { gigabytes } from '@agentlab/core/size-rules';
 import type { CleanupItem } from '@agentlab/core/host';
 import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/platform/storage/wsl';
 import { runtime } from '@agentlab/core/runtime';
@@ -17,6 +18,7 @@ import type { Host } from '../../../utils/context.ts';
 import type { WatchFolder } from '../../../utils/watch-folder.ts';
 import { agentContainer } from '../../stacks/index.ts';
 import { isMount, scannedRows } from '../../storage/index.ts';
+import { DAY } from './age.ts';
 import { trimCaches } from './caches.ts';
 import { dedupe } from './dedupe.ts';
 import { T3_TREES, tidyHostAgent } from './hostagent.ts';
@@ -35,7 +37,6 @@ export const TURBO_DAYS = 3; // a Turborepo cache entry (.turbo/cache) this old 
 export const TRANSCRIPT_DAYS = 30; // Claude's and Codex's own session files this old go (T3 keeps each chat's record)
 export const TRANSCRIPT_FULL_DAYS = 14; // the same while storage fills
 const TRANSCRIPTS = ['home/.claude/projects', 'home/.codex/sessions']; // under the agent's folder
-const DAY = 86400;
 
 export const DOCKER_PRUNE = `docker info >/dev/null 2>&1 || exit 0
 docker container prune -f --filter until=24h >/dev/null
@@ -277,7 +278,7 @@ function used(path: string): [number, number] {
   return [(s.blocks - s.bfree) * s.bsize, s.blocks * s.bsize];
 }
 
-const gb = (bytes: number): string => (bytes / 1e9).toFixed(1);
+const gb = (bytes: number): string => gigabytes(bytes, 1, 'decimal');
 
 // The worktrees agent-worktree-remove's last line names: "removed 2 worktrees: app/a app/b (why); kept: app/c (why)".
 export function worktreeItems(agent: string, line: string): CleanupItem[] {

@@ -14,6 +14,7 @@ import { HubRefused, pair, relayOrigin } from '../hub/index.ts';
 import { freePort } from '../server/index.ts';
 import { Service } from '../service/index.ts';
 import { ensureCloudflared } from '../tunnel/index.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 // what the command line says (everything is optional: a saved setup answers the rest)
 export interface Connect {
@@ -96,7 +97,7 @@ export const connect = (a: Connect) =>
       const got = yield* Effect.tryPromise({
         try: () =>
           pair(hub, { code: a.code, agent: a.agent, name: wants.name, ...(saved ? { token: saved.token } : {}) }),
-        catch: (e) => (e instanceof HubRefused ? e : new Error(e instanceof Error ? e.message : String(e))),
+        catch: (e) => (e instanceof HubRefused ? e : new Error(errorText(e))),
       });
       c = { ...wants, hub, id: got.id, token: got.token };
     } else {
@@ -122,7 +123,7 @@ export const connect = (a: Connect) =>
     if (running) yield* (yield* Service).stop();
     yield* Effect.tryPromise({
       try: () => ensureCloudflared(say),
-      catch: (e) => new Error(e instanceof Error ? e.message : String(e)),
+      catch: (e) => new Error(errorText(e)),
     });
     if (yield* startBackground(c)) say('Done.');
   });

@@ -1,5 +1,6 @@
 // Ledger messages for a channel or people (with a poll, maybe) and edits of messages sent before: previewed for the
 // owner unless they go to the task's own channel or review is off. Each preview card belongs to one ledger item.
+import { isRecord } from '@agentlab/core/json';
 import * as attachments from '../../../attachments.ts';
 import * as buttons from '../../../buttons.ts';
 import { cases } from '../../cases/index.ts';
@@ -24,7 +25,7 @@ export function inChannel(task: Task): boolean {
 }
 
 function isJson(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+  return isRecord(v);
 }
 
 // files: it carries files, so it may have no text.

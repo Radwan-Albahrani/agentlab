@@ -5,7 +5,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { isRecord } from '@agentlab/core/json';
 import { writeJsonAtomic } from '@agentlab/platform/files';
+import { errorText } from '@agentlab/platform/utils/text';
 
 type Message = Record<string, unknown>;
 
@@ -47,7 +49,7 @@ interface Handshake {
 }
 
 function isMessage(value: unknown): value is Message {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return isRecord(value);
 }
 
 export class LazyServer {
@@ -316,7 +318,7 @@ export class LazyServer {
     try {
       await this.dispatch(msg);
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
+      const why = errorText(error);
       this.log(`error on ${String(msg['method'])}: ${why}`);
       if (msg['id'] !== undefined && msg['id'] !== null) {
         this.toClient({ jsonrpc: '2.0', id: msg['id'], error: { code: -32603, message: `browser tool: ${why}` } });

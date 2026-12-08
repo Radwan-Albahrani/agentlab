@@ -17,6 +17,7 @@ import {
 import { say } from '@agentlab/platform/chat/when';
 import { epoch } from '@agentlab/platform/utils/time';
 import { AGENT_RESTART_S, BRIDGE, ID, log, secret } from './config.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export type { Snapshot };
 
@@ -78,7 +79,7 @@ export function useFetch(f: typeof fetch | undefined): void {
 
 function why(error: unknown): string {
   if (error instanceof CallError) return error.message;
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 function failed(error: unknown): Reply {

@@ -32,6 +32,7 @@ import {
   type MentionSnapshot,
 } from '../machine.ts';
 import type { MentionsRepository } from '../repository.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export type Mention = z.output<typeof mentionRun.schema>;
 type Checkpoint = (patch: Partial<Mention>) => Promise<void>;
@@ -325,7 +326,7 @@ async function stopChat(d: MentionDeps, m: Mention, run: MentionSnapshot): Promi
   try {
     await d.chats.stop(thread);
   } catch (error) {
-    return advance(d, m, { type: 'interrupt_failed', why: error instanceof Error ? error.message : String(error) });
+    return advance(d, m, { type: 'interrupt_failed', why: errorText(error) });
   }
   return advance(d, m, { type: 'interrupt_sent', why: 'T3 took the stop' });
 }

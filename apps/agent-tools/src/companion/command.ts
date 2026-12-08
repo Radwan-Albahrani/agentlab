@@ -22,6 +22,7 @@ import {
 import type { z } from 'zod';
 import SLACK_TEMPLATE from '@agentlab/platform/chat/slack/manifest.yml' with { type: 'text' };
 import { LIVE, names } from './live.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const USAGE = `companion: create, change and look after your companions. Each is one record on this agent (its name,
 @handle, role and prompt, model, Docket tools and connectors), kept by the Accounts app and edited the same from the
@@ -264,7 +265,7 @@ export class Command {
     try {
       every = (await this.d.records.list()).companions;
     } catch (error) {
-      this.say(`(their records are not readable right now: ${error instanceof Error ? error.message : String(error)})`);
+      this.say(`(their records are not readable right now: ${errorText(error)})`);
     }
     const bots = this.names();
     if (!bots.length && !every.length) {
@@ -475,9 +476,7 @@ export class Command {
     try {
       settings = JSON.parse(spec.startsWith('@') ? readFileSync(spec.slice(1), 'utf8') : spec);
     } catch (error) {
-      fail(
-        `settings must be a JSON object or @file with one (${error instanceof Error ? error.message : String(error)})`,
-      );
+      fail(`settings must be a JSON object or @file with one (${errorText(error)})`);
     }
     if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) {
       fail('settings must be a JSON object');

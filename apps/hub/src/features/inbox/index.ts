@@ -8,7 +8,6 @@ export { snoozes } from './schema.ts';
 export { InboxService, MAX_DAYS, type InboxApi } from './service.ts';
 export {
   count,
-  DAY,
   needs,
   retryWords,
   secretNeeds,

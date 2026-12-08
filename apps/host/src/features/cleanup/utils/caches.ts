@@ -4,10 +4,10 @@
 import { join } from 'node:path';
 import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
 import type { CleanupItem } from '@agentlab/core/host';
+import { DAY } from './age.ts';
 import { open } from './walk.ts';
 
 export const CACHE_DAYS = 14; // an entry untouched this long goes; while the home is past its cap, at once
-const DAY = 86400;
 
 export interface Cache {
   path: string; // in the home

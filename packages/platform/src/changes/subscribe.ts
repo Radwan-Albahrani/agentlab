@@ -7,6 +7,7 @@ import { Effect, Schedule } from 'effect';
 import { set, useLogger, withLogger } from 'evlog/effect';
 import { CHANGE_EVENT, ChangeEvent, CHANGES_STREAM_PATH, RESET_EVENT } from '@agentlab/core/changes';
 import { FeedUnreachable } from './errors.ts';
+import { errorText } from '../utils/text.ts';
 
 export interface Follower {
   change(event: ChangeEvent): void;
@@ -90,7 +91,7 @@ export function follow(base: string, to: Follower, options: FollowOptions = {}):
         }
         return got;
       },
-      catch: (e) => FeedUnreachable.of(`${base}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300)),
+      catch: (e) => FeedUnreachable.of(`${base}: ${errorText(e)}`.slice(0, 300)),
     });
   const once = Effect.gen(function* connect() {
     const log = yield* useLogger();

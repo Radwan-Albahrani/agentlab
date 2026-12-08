@@ -2,6 +2,7 @@
 // board with the pipeline on, the agent has room, its owner OKs it where the pipeline asks, no open issue blocks it),
 // what follows a new assignee, and when a run stops. Each is a request to the agent; the run itself lives there.
 import { canMove, RUNNING, type MoveCause } from '@agentlab/core/docket-model';
+import { priorityRank } from '@agentlab/core/docket-rules';
 import { and, desc, eq, gte } from 'drizzle-orm';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type Who } from '../../../access.ts';
 import { DocketError, type Ctx } from '../../../ctx.ts';
@@ -256,7 +257,7 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
         !waitingOn(ctx, i.id).length &&
         !takenSince(i),
     )
-    .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.position - b.position);
   const by: Who = { kind: 'agent', agent, owner };
   for (const issue of free) {
     if (busy >= board.pipeline.wip) return;
@@ -278,7 +279,7 @@ function inLine(ctx: Ctx, agent: string, board: string): IssueRow[] {
       eq(issues.archived, false),
       eq(issues.startState, 'wip'),
     ),
-  ).sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
+  ).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.position - b.position);
 }
 
 // How many of its agent's issues start before this one, which waits for a free slot.

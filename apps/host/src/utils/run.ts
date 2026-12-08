@@ -1,4 +1,6 @@
 // Commands the host runs, always as an argument list (never a shell line), with their exit code and combined output.
+import { runProgram, type RunOptions as ProgramOptions } from '@agentlab/platform/utils/process';
+
 export interface Ran {
   code: number;
   out: string; // stdout then stderr, trimmed
@@ -13,82 +15,23 @@ export interface RunOptions {
   signal?: AbortSignal; // a cancelled job: the command is killed
 }
 
-const STOP_WAIT_MS = 5_000; // how long a cancelled command gets to exit after SIGTERM, and again after SIGKILL
-
-const exitsWithin = async (exited: Promise<number>, ms: number): Promise<boolean> =>
-  Promise.race([exited.then(() => true), Bun.sleep(ms).then(() => false)]);
-
-// stdout's text, handing each finished line to `onLine` on the way.
-async function lines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<string> {
-  const decoder = new TextDecoder();
-  let all = '';
-  let partial = '';
-  for await (const chunk of stream) {
-    const text = decoder.decode(chunk, { stream: true });
-    all += text;
-    const parts = (partial + text).split('\n');
-    partial = parts.pop() ?? '';
-    for (const line of parts) onLine(line);
-  }
-  const rest = decoder.decode();
-  all += rest;
-  if (partial + rest) onLine(partial + rest);
-  return all;
-}
+const STOP_WAIT_S = 5; // how long a cancelled command gets to exit after SIGTERM, and again after SIGKILL
 
 export type Run = (cmd: readonly string[], opts?: RunOptions) => Promise<Ran>;
 
 export const run: Run = async (cmd, opts = {}) => {
-  let proc: Bun.Subprocess<'pipe' | 'ignore', 'pipe', 'pipe'>;
-  try {
-    proc = Bun.spawn([...cmd], {
-      stdin: opts.stdin === undefined ? 'ignore' : 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-      ...(opts.cwd ? { cwd: opts.cwd } : {}),
-    });
-  } catch (error) {
-    return { code: 1, out: `${(error as Error).name}: ${(error as Error).message}` };
-  }
-  if (opts.stdin !== undefined && proc.stdin && typeof proc.stdin !== 'number') {
-    await proc.stdin.write(opts.stdin);
-    await proc.stdin.end();
-  }
   const limit = opts.timeoutMs ?? 120_000;
-  const reader = opts.onLine ? lines(proc.stdout, opts.onLine) : new Response(proc.stdout).text();
-  const reading = Promise.all([reader, new Response(proc.stderr).text(), proc.exited]);
-  let timer: Timer | undefined;
-  // on a timeout the command is killed and not waited for further: a child it left behind may hold its output open
-  const timedOut = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => {
-      proc.kill('SIGKILL');
-      resolve('timeout');
-    }, limit);
-  });
-  let onAbort = (): void => undefined;
-  const cancelled = new Promise<'cancelled'>((resolve) => {
-    onAbort = () => {
-      proc.kill('SIGTERM');
-      resolve('cancelled');
-    };
-    if (opts.signal?.aborted) onAbort();
-    else opts.signal?.addEventListener('abort', onAbort, { once: true });
-  });
-  const got = await Promise.race([reading, timedOut, cancelled]);
-  clearTimeout(timer);
-  opts.signal?.removeEventListener('abort', onAbort);
-  if (got === 'timeout') return { code: 1, out: `TimeoutExpired: ${cmd.join(' ')} took over ${limit / 1000} s` };
-  if (got === 'cancelled') {
-    if (await exitsWithin(proc.exited, STOP_WAIT_MS))
-      return { code: 1, out: `Cancelled: ${cmd.join(' ')} was stopped` };
-    proc.kill('SIGKILL');
-    const killed = await exitsWithin(proc.exited, STOP_WAIT_MS);
-    const end = killed ? 'was killed' : 'was sent SIGKILL and has not exited yet';
-    return { code: 1, out: `Cancelled: ${cmd.join(' ')} ignored SIGTERM for ${STOP_WAIT_MS / 1000} s and ${end}` };
+  const options: ProgramOptions = { ...opts, timeoutMs: limit };
+  if (opts.env) options.env = { ...process.env, ...opts.env };
+  const got = await runProgram(cmd, options);
+  const line = cmd.join(' ');
+  if (got.timedOut) return { code: 1, out: `TimeoutExpired: ${line} took over ${limit / 1000} s` };
+  if (got.aborted === 'stopped') return { code: 1, out: `Cancelled: ${line} was stopped` };
+  if (got.aborted) {
+    const end = got.aborted === 'killed' ? 'was killed' : 'was sent SIGKILL and has not exited yet';
+    return { code: 1, out: `Cancelled: ${line} ignored SIGTERM for ${STOP_WAIT_S} s and ${end}` };
   }
-  const [stdout, stderr, code] = got;
-  return { code, out: (stdout + stderr).trim() };
+  return { code: got.code, out: got.out };
 };
 
 export async function unitActive(runner: Run, unit: string): Promise<boolean> {

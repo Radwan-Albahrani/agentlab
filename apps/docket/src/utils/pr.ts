@@ -1,5 +1,5 @@
 // A GitHub pull request as an issue's link shows it.
-import { prRef } from '@agentlab/platform/utils/github-ref';
+import { prRef } from '@agentlab/core/pull-rules';
 import type { LinkPr } from '../db/schema.ts';
 
 // A GitHub pull request's link: its repository and number.

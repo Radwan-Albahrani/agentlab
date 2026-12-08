@@ -53,7 +53,7 @@ import {
   type WebhookTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
-import { escapeRegExp } from '../../utils/text.ts';
+import { errorText, escapeRegExp } from '../../utils/text.ts';
 import { adapter } from '@agentlab/core/chat-apps';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
@@ -173,7 +173,7 @@ function callOf(e: Entry): CallStatusState | undefined {
 type Results = Json;
 
 function why(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 // The store row naming the GOWA device a session was linked under, when it was linked elsewhere first (a companion's
@@ -575,7 +575,7 @@ export class WhatsappTransport implements WebhookTransport {
     try {
       await this.ensureDevice();
     } catch (error) {
-      this.status.error = error instanceof Error ? error.message : String(error);
+      this.status.error = errorText(error);
       this.log.warn('whatsapp: its bridge is not ready:', this.status.error);
     }
     await this.refresh();
@@ -1328,7 +1328,7 @@ export class WhatsappTransport implements WebhookTransport {
       try {
         got = await this.call('POST', route, { body, ...(files ? { files } : {}), ids: { id: msg } });
       } catch (error) {
-        this.failedWhy = error instanceof Error ? error.message : String(error);
+        this.failedWhy = errorText(error);
         this.log.warn('whatsapp send failed:', this.failedWhy);
         return null;
       }

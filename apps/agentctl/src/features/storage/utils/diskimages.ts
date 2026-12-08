@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { gigabytes } from '@agentlab/core/size-rules';
 import { person, type Cluster } from '../../../utils/config.ts';
 import * as convert from './convert.ts';
 import * as disks from './disks.ts';
@@ -50,7 +51,7 @@ export function removeCommand(name: string): string {
 }
 
 export function gib(n: number): string {
-  return `${(n / 2 ** 30).toFixed(1)} GiB`;
+  return `${gigabytes(n, 1)} GiB`;
 }
 
 export function day(t: number): string {

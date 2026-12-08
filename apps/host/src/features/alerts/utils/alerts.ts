@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/platform/cluster';
+import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import * as disk from '@agentlab/core/storage';
@@ -28,6 +29,7 @@ import {
 } from '../../../utils/settings.ts';
 import { now } from '../../../utils/watch-folder.ts';
 import { hostAgentFolder, sharesOf, usageOf, type Share } from '../../storage/index.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export interface Text {
   title: string;
@@ -182,9 +184,8 @@ function open(file: AlertsFile, kind: AlertKind): string[] {
 }
 
 const MB = 2 ** 20;
-const GB = 2 ** 30;
-const gb = (bytes: number): string => `${(bytes / GB).toFixed(1)} GB`;
-const size = (bytes: number): string => (bytes >= GB ? gb(bytes) : `${Math.round(bytes / MB)} MB`);
+const gb = (bytes: number): string => `${gigabytes(bytes, 1)} GB`;
+const size = (bytes: number): string => (bytes >= GIB ? gb(bytes) : `${Math.round(bytes / MB)} MB`);
 
 export interface MemoryFiles {
   pressure: string;
@@ -810,7 +811,7 @@ export async function tellAgents(host: Host, tell: Tell): Promise<void> {
     if (!reach) continue;
     const why = await askAccounts(host, reach.agentId, reach.cid, runtime.notice, { text: tell.text }).then(
       () => '',
-      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      (error: unknown) => errorText(error),
     );
     if (why) host.events.record('alert', `Could not tell ${id} in T3`, why, false);
   }

@@ -18,6 +18,7 @@ import { keyOf, save, state } from '../../../state.ts';
 import * as summary from './summary.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const SWEEP_EVERY = 60;
 export const ALIVE = 24 * 3600; // a thread quiet this long is no longer swept; its next message syncs it again
@@ -451,7 +452,7 @@ async function copy(
     ts = await post(task, here, there, msg, files);
   } catch (error) {
     outcome = 'failed';
-    note = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+    note = errorText(error).slice(0, 200);
   }
   m.copies[msg.ts] = {
     ts: msg.ts,

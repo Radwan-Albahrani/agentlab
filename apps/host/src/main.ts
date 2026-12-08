@@ -45,6 +45,7 @@ import {
 } from './utils/settings.ts';
 import { WatchFolder } from './utils/watch-folder.ts';
 import { join } from 'node:path';
+import { errorText } from '@agentlab/platform/utils/text';
 
 // cluster.json once it is readable: a host service waits for it rather than crash-looping.
 async function clusterOf(log: Logger): Promise<ClusterFile> {
@@ -235,9 +236,7 @@ async function main(argv: string[]): Promise<number> {
 if (import.meta.main) {
   const code = await main(process.argv.slice(2)).catch((error: unknown) => {
     // a chore's job reads why from this line (jobs/worker.ts), never from Bun's crash report
-    process.stderr.write(
-      `${FAILED}${(error instanceof Error ? error.message : String(error)).replaceAll('\n', ' ')}\n`,
-    );
+    process.stderr.write(`${FAILED}${errorText(error).replaceAll('\n', ' ')}\n`);
     if (error instanceof Error && error.stack) process.stderr.write(`${error.stack}\n`);
     return 1;
   });

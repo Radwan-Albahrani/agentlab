@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { trustOf, type Mcp, type Tool } from '#accounts/src/features/watches/utils/mcp-pool.ts';
-import { prLinks, prRef } from '@agentlab/platform/utils/github-ref';
+import { prLinks, prRef } from '@agentlab/core/pull-rules';
 import {
   contains,
   deploys,

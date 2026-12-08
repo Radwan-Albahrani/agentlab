@@ -18,6 +18,7 @@ import { add, defineJob, handle, queueOf, workerOf, type JobDef } from '@agentla
 import { UnrecoverableError, type ConnectionOptions, type Queue, type Worker } from 'bullmq';
 import { NotLive } from './errors.ts';
 import type { Sink } from './runtime.service.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export function inboundJob(companion: string): JobDef<typeof Inbound> {
   return defineJob({
@@ -78,7 +79,7 @@ export function sendWorker(
           return await send(data);
         } catch (error) {
           if (error instanceof NotLive) throw error;
-          throw new UnrecoverableError(error instanceof Error ? error.message : String(error));
+          throw new UnrecoverableError(errorText(error));
         }
       }),
     ],

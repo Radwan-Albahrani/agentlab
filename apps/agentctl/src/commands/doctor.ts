@@ -1,5 +1,6 @@
 // `agentctl doctor`: every check the cluster depends on, each with its fix.
 import { publicCluster } from '@agentlab/platform/cluster';
+import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import { BLOCK_AT, type Budget, gb, type Level, levelOf, overCap } from '@agentlab/core/storage';
 import { du, measure, placesOf } from '@agentlab/platform/storage/measure';
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -49,8 +50,6 @@ export const UNITS = [
   'agentlab-queue.service',
   'agentlab-firewall.service',
 ];
-
-const GIB = 2 ** 30;
 
 // What doctor reads from the host; tests replace these.
 export const host = {
@@ -195,7 +194,7 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
   c.add(
     'memory',
     total && want <= total - config.reserved(reserve, total),
-    `limits.total_memory ${cfg.limits.total_memory} of ${(total / GIB).toFixed(0)} GiB RAM`,
+    `limits.total_memory ${cfg.limits.total_memory} of ${gigabytes(total, 0)} GiB RAM`,
     `leave [limits] host_reserve (${reserve}) to the host: lower total_memory, or set it to "auto"`,
     want > total ? 'error' : 'warning',
   );
@@ -364,7 +363,7 @@ export function storage(cfg: Cluster, c: Checks): void {
       'storage',
       true,
       `shared folder ${cfg.data}/agents on the host disk: ` +
-        `${(fs.used / GIB).toFixed(0)} of ${(fs.size / GIB).toFixed(0)} GiB used`,
+        `${gigabytes(fs.used, 0)} of ${gigabytes(fs.size, 0)} GiB used`,
     );
     return;
   }
@@ -373,8 +372,8 @@ export function storage(cfg: Cluster, c: Checks): void {
   c.add(
     'storage-budget',
     promised - taken <= fs.avail,
-    `storage images may grow by ${((promised - taken) / GIB).toFixed(0)} GiB; ` +
-      `${(fs.avail / GIB).toFixed(0)} GiB free on the host disk`,
+    `storage images may grow by ${gigabytes(promised - taken, 0)} GiB; ` +
+      `${gigabytes(fs.avail, 0)} GiB free on the host disk`,
     'lower [storage] pool_size / person_size, or free space on the host',
     'warning',
   );
@@ -389,8 +388,8 @@ export function storage(cfg: Cluster, c: Checks): void {
       `storage-${u.name}`,
       use !== null,
       `${u.name} disk mounted at ${u.mount}` +
-        (use ? `: ${(use.used / GIB).toFixed(1)} of ${(use.size / GIB).toFixed(0)} GiB used` : '') +
-        (use && mine ? `, its agents store ${(mine / GIB).toFixed(1)} GiB (last scan)` : '') +
+        (use ? `: ${gigabytes(use.used, 1)} of ${gigabytes(use.size, 0)} GiB used` : '') +
+        (use && mine ? `, its agents store ${gigabytes(mine, 1)} GiB (last scan)` : '') +
         (i ? ` (image ${diskimages.gib(i.real)} on the host disk)` : ''),
       'agentctl apply',
     );
@@ -400,8 +399,8 @@ export function storage(cfg: Cluster, c: Checks): void {
       c.add(
         `storage-${u.name}-size`,
         big <= want + GIB,
-        `${u.name} disk: filesystem ${(use.size / GIB).toFixed(0)} GiB, image ${((i?.size ?? 0) / GIB).toFixed(0)} GiB; ` +
-          `its size is ${(want / GIB).toFixed(0)} GiB`,
+        `${u.name} disk: filesystem ${gigabytes(use.size, 0)} GiB, image ${gigabytes(i?.size ?? 0, 0)} GiB; ` +
+          `its size is ${gigabytes(want, 0)} GiB`,
         'sudo agentctl apply (it resizes the filesystem, then the image; never by hand)',
         'warning',
       );
@@ -1101,7 +1100,7 @@ export function safeguards(cfg: Cluster, c: Checks): void {
 }
 
 const size = (bytes: number): string =>
-  bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`;
+  bytes >= GIB ? `${gigabytes(bytes, 1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`;
 
 // The zram swap the kernel has on (/proc/swaps; some kernels list it as /zram0) and what it holds, from the device.
 export function zram(c: Checks): void {

@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { system } from './paths.ts';
+import { runProgram } from '@agentlab/platform/utils/process';
 
 // Where a CLI is: on PATH, or where its installer puts it when that is not on PATH.
 export function which(name: string, also: string[] = []): string | undefined {
@@ -18,19 +19,12 @@ export async function run(
   args: string[],
   opts: { env?: Record<string, string>; timeoutMs?: number } = {},
 ): Promise<Ran> {
-  try {
-    const proc = Bun.spawn([command, ...args], {
-      env: { ...process.env, ...opts.env },
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: opts.timeoutMs ?? 30_000,
-    });
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    return { code: await proc.exited, out: `${out}${err}`.trim() };
-  } catch (error) {
-    return { code: 127, out: error instanceof Error ? error.message : String(error) };
-  }
+  const got = await runProgram([command, ...args], {
+    env: { ...process.env, ...opts.env },
+    group: true,
+    timeoutMs: opts.timeoutMs ?? 30_000,
+  });
+  return { code: got.code, out: got.out };
 }
 
 // A long-running child whose output is read line by line (both streams); it ends when this process does.

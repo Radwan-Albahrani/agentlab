@@ -35,6 +35,7 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { writeText } from '../../../utils/files.ts';
 import { codeIndex, codeIndexNightly } from '../jobs.ts';
 import { t3Userdata } from '../../../t3.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
 export const NIGHTLY = '30 3 * * *';
@@ -231,7 +232,7 @@ export const spawnRunner =
       });
     } catch (error) {
       rmSync(runtime, { recursive: true, force: true });
-      return { code: EXIT_MISSING, out: error instanceof Error ? error.message : String(error) };
+      return { code: EXIT_MISSING, out: errorText(error) };
     }
     const stop = (): void => {
       for (const pid of [-proc.pid, ...runPids(run)]) {
@@ -311,7 +312,7 @@ export async function runIndex(
   try {
     return await build(ctx, repo, cancelled, runner);
   } catch (error) {
-    const text = error instanceof Error ? error.message : String(error);
+    const text = errorText(error);
     remember(ctx, repo, { fingerprint: '', ok: false, error: text, version: (await version(ctx)) ?? '' });
     return `failed: ${text}`;
   }

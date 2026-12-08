@@ -30,7 +30,7 @@ import {
   type ApiTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
-import { escapeRegExp } from '../../utils/text.ts';
+import { errorText, escapeRegExp } from '../../utils/text.ts';
 
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
@@ -44,7 +44,7 @@ const UNTOUCHED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?:\/\/\S+/g;
 
 function errorOf(e: unknown): string {
   const data = rec(rec(e)['data']);
-  return str(data['error']) || (e instanceof Error ? e.message : String(e));
+  return str(data['error']) || errorText(e);
 }
 
 // The manifest's `bot` or `user` scopes.

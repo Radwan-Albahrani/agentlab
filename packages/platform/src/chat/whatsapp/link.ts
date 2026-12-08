@@ -6,6 +6,7 @@ import { createHmac } from 'node:crypto';
 import { basename } from 'node:path';
 import { sameKey } from '../../auth/index.ts';
 import { asRecord as rec, asScalarString as str } from '../../utils/json.ts';
+import { errorText } from '../../utils/text.ts';
 
 type Json = Record<string, unknown>;
 export type Files = Record<string, [name: string, data: Uint8Array]>;
@@ -49,7 +50,7 @@ export interface GowaOptions {
 }
 
 function why(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 export class GowaLink {

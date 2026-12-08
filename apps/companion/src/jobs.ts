@@ -7,6 +7,7 @@ import type { z } from 'zod';
 import { log } from './config.ts';
 import { touched } from './flush.ts';
 import { away } from './later.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const QUEUES = {
   turns: 'turns', // a message to T3 for a task: start its chat or send to it
@@ -125,7 +126,7 @@ export async function enqueue<S extends z.ZodType>(
   try {
     await handler.run(checked, inlineJob(def, id, checked), new AbortController().signal);
   } catch (error) {
-    run.error = error instanceof Error ? error.message : String(error);
+    run.error = errorText(error);
     if (!(await away(error))) log.warn(`${def.name} ${id} failed:`, run.error);
   }
   return id;

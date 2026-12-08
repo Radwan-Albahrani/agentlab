@@ -18,6 +18,7 @@ import * as connectors from './connectors.ts';
 import type { Ctx } from '../../../utils/ctx.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { writeText } from '../../../utils/files.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const PORT = 8792;
 export const URL = `http://127.0.0.1:${PORT}/mcp`;
@@ -148,7 +149,7 @@ export class Connector {
       this.tools = tools.filter((t) => !needsOwner(t));
     } catch (error) {
       await this.stop();
-      this.error = error instanceof Error ? error.message : String(error);
+      this.error = errorText(error);
       return false;
     }
     this.serverInfo = { ...client.getServerVersion() };
@@ -206,7 +207,7 @@ export class Connector {
       const args = isRecord(params['arguments']) ? params['arguments'] : {};
       return await client.callTool({ name, arguments: args }, undefined, { timeout: TIMES.callMs });
     } catch (error) {
-      return refused(`${this.key} did not answer: ${error instanceof Error ? error.message : String(error)}`);
+      return refused(`${this.key} did not answer: ${errorText(error)}`);
     }
   }
 

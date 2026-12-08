@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import { gigabytes } from '@agentlab/core/size-rules';
 import type { Usage, Use } from '@agentlab/core/host';
 import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_S, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
@@ -87,7 +88,7 @@ export async function alert(host: Host, state: StorageState, key: string, label:
     host.events.record(
       'alert',
       `💾 ${label} ${pct.toFixed(0)}% full`,
-      `${(use.avail / 1e9).toFixed(0)} GB left`,
+      `${gigabytes(use.avail, 0, 'decimal')} GB left`,
       false,
     );
     if (change[1] >= JANITOR_AT) {

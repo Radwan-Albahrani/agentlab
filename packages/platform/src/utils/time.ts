@@ -6,6 +6,8 @@ export function fromIso(text: string): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+export const DAY = 86400; // seconds in a day
+
 // Epoch seconds as whole epoch ms, the unit every table keeps.
 export const toMs = (seconds: number): number => Math.round(seconds * 1000);
 
