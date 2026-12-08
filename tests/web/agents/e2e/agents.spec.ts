@@ -195,43 +195,65 @@ test('connect your computer: the guide, a token connector added, and one offline
     });
 });
 
-for (const width of [390, 320])
-  test(`connect your computer on a phone at ${width}: the command fits, and the add form rides the keyboard @phone @keyboard`, async ({
-    page,
-  }, info) => {
-    test.skip(!isPhone(info));
-    const errors = await guard(page);
-    await fakeKeyboard(page);
+// one page at both phone widths: resized, not loaded again
+test('connect your computer on a phone at 390 and 320: the whole command shows, nothing sideways @phone', async ({
+  page,
+}, info) => {
+  test.skip(!isPhone(info));
+  const errors = await guard(page);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto('/agents/admin/accounts');
+  await settled(page);
+  await group(page, /^Connectors/)
+    .getByRole('button', { name: /^Connect your computer/ })
+    .tap();
+  const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+  await guide.getByRole('radio', { name: 'macOS' }).tap();
+  // the whole command shows, wrapped: nothing of it is out of sight sideways
+  const command = guide.locator('pre[aria-label="Run this in a terminal"]');
+  await expect(command).toContainText(`install.sh | sh -s ${hubArg(page)}`);
+  for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 700 });
-    await page.goto('/agents/admin/accounts');
-    await settled(page);
-    await group(page, /^Connectors/)
-      .getByRole('button', { name: /^Connect your computer/ })
-      .tap();
-    const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
-    await guide.getByRole('radio', { name: 'macOS' }).tap();
-    // the whole command shows, wrapped: nothing of it is out of sight sideways
-    const command = guide.locator('pre[aria-label="Run this in a terminal"]');
-    await expect(command).toContainText(`install.sh | sh -s ${hubArg(page)}`);
     expect(await command.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (shots) {
       await still(guide);
       await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-${width}`) });
     }
-    await guide.getByRole('button', { name: /Set it up by hand/ }).tap();
-    await expect(guide).toContainText('1 · Run the server on your computer');
-    if (shots) {
+  }
+  await guide.getByRole('button', { name: /Set it up by hand/ }).tap();
+  await expect(guide).toContainText('1 · Run the server on your computer');
+  if (shots)
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
       await still(guide);
       await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-by-hand-${width}`) });
     }
-    await guide
-      .getByRole('button', { name: /^Add your computer/ })
-      .first()
-      .tap();
-    const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
-    await form.getByRole('textbox', { name: 'Address' }).fill('https://laptop.example.com/mcp');
-    await expect(form.getByRole('textbox', { name: 'Address' })).toBeFocused();
+  await guide
+    .getByRole('button', { name: /^Add your computer/ })
+    .first()
+    .tap();
+  await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
+  expect(errors).toEqual([]);
+});
+
+// the form straight from agentlab-local's link: one sheet to open, which keeps the keyboard check cheap in WebKit too
+test('the computer form on a phone at 320 and 390 rides the keyboard: its fields and Add stay in sight @phone @keyboard', async ({
+  page,
+}, info) => {
+  test.skip(!isPhone(info));
+  const errors = await guard(page);
+  await fakeKeyboard(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  const link = { connect: '1', name: 'laptop', url: 'https://laptop.example.com/mcp', token: 'ab'.repeat(32) };
+  await page.goto(`/agents/admin/accounts#${new URLSearchParams(link).toString()}`);
+  // visible, not opened(): WebKit keeps a sheet open from the first render in its starting style for seconds after it
+  // is in place, and the sheet's own position is what the checks below wait on
+  const form = page.getByRole('dialog', { name: 'Your computer', exact: true });
+  await expect(form).toBeVisible();
+  await form.getByRole('textbox', { name: 'Address' }).focus();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 700 });
     await keyboard(page, 300);
     // the whole sheet, its fields and its Add sit above the keyboard
     await expect.poll(async () => bottom(await form.boundingBox())).toBeLessThanOrEqual(700 - 300);
@@ -249,8 +271,9 @@ for (const width of [390, 320])
       await still(form);
       await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-form-${width}`) });
     }
-    expect(errors).toEqual([]);
-  });
+  }
+  expect(errors).toEqual([]);
+});
 
 test('agentlab-local’s link opens the add form filled in, and its token leaves the address bar (intercepted) @one-theme', async ({
   page,
