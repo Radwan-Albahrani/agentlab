@@ -912,19 +912,20 @@ minutes on a first start.
 - An update that changes nothing costs seconds. Which images are stale is read from the files' hashes and one call to
   Docker (an image's label holds the hash of its inputs and build arguments), so a current image is never built or
   asked about again; the disk budget is the host watcher's last measurement while it is fresh (`STALE_S`), not a new
-  `du`; and `apply` is left out when a full one already saw the same inputs (the release, `cluster.toml`, every rendered
-  file, the images' ids, and this boot) within a day and every stack runs its images' newest builds
+  `du`; and `apply` is left out when a full one already saw the same inputs (the files `apply.ts` reaches through its imports,
+  `cluster.toml`, every rendered file, the images' ids, and this boot) within a day and every stack runs its images' newest builds
   (`<data>/state/verified/`; `agentctl apply` always runs in full, and so does the update after a day, a reboot or any
   change). Inside `apply`, one look at Docker's containers and image tags answers every stack's question, and the WSL
-  task query (a PowerShell start) waits for a day or a changed script. The key of the release in it is the code that
-  `apply` reads (the workspace files and `apps/agentctl` with what it imports), so a code-only change that touches
-  none of it is left out too. The code-index survey asks the image, every agent and the host agent at once.
+  task query (a PowerShell start) waits for a day or a changed script. The code in the key is what `apply` can run: the
+  files `apply.ts` reaches through its imports (in agentctl and the packages), without the update's own steps (the
+  in-place reload, the companion templates), so a change to the rest of agentctl, how a release is built (`release.ts`)
+  or any other app leaves it out. `apply` names its phases that took a second or more, on the update's step line. The code-index survey asks the image, every agent and the host agent at once.
 - A release the launcher builds installs from a Bun cache of its own (`<bun root>/cache`, `AGENTLAB_BUN_CACHE`), not the
   caller's home, so a deploy run by the watcher's systemd unit installs warm (about 3 s instead of 28 s); it is
   dropped above 2 GB, and the launcher prints where its time went. One update runs at a time, from the launcher through
   its end: the hand-over to the pulled code and a rollback's re-run take the lock their parent holds, never a second.
   A release takes what the previous one built when its inputs (a hash) did not change: the companion template, the web
-  app and the agent commands each copy the last release's, so a code-only release spends its seconds on the install
+  app and each agent command (by the files its entry imports) copy the last release's, so a code-only release spends its seconds on the install
   alone, from the warm cache; a lock change downloads only the packages it changed. The summary of an update counts from
   when the launcher began (`AGENTLAB_LAUNCHED`), so the build of the release is in the time it says.
 - A build that died on its way (a cancelled export, a builder that went away) is the machine's: it runs once more, from

@@ -21,7 +21,7 @@ import type { ClusterChannel } from '@agentlab/platform/cluster';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import * as compose from './compose.ts';
-import * as release from './release.ts';
+import * as release from './layout.ts';
 import { exists, isDir, readText, writeAtomic, type Plan } from '../../../utils/util.ts';
 import type { Doc } from '../../../utils/yaml.ts';
 

@@ -67,6 +67,7 @@ describe('Launcher', () => {
         expect(first.out).toMatch(/agentctl: built release [0-9a-f]{8} in \d+s \(unpack \d+s, install \d+s, /);
         expect(first.out).toContain('built, web and commands');
         expect(first.out).toContain('web app built, ');
+        expect(first.out).toMatch(/agent commands \(\d+ built, 0 reused\)/);
         // the packages are cached in the install's own folder, not HOME's: every build then finds them
         expect(readdirSync(`${d}/bun/cache`).length).toBeGreaterThan(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
@@ -86,7 +87,7 @@ describe('Launcher', () => {
         // the next release of the same code takes the last one's template, web app and agent commands
         expect(second.out).toContain('reused, web and commands');
         expect(second.out).toContain('web app reused, ');
-        expect(second.out).toContain('agent commands reused');
+        expect(second.out).toMatch(/agent commands \(0 built, \d+ reused\)/);
         expect(existsSync(`${d}/rel/${readlinkSync(`${d}/rel/current`)}/bin/agent-worker`)).toBe(true);
         const full = readlinkSync(`${d}/rel/current`);
         expect(full).toMatch(new RegExp(`^${head}-[0-9a-f]{12}$`));

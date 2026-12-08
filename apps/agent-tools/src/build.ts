@@ -1,5 +1,5 @@
 // Builds one bundle per command (dist/<command>), as the agent image installs them in /usr/local/bin: run by the Bun
-// the image carries. Usage: bun src/build.ts [out dir]
+// the image carries. Usage: bun src/build.ts [out dir [command...]] (the commands named, else all)
 import { chmodSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -11,9 +11,9 @@ export const COMMANDS = readdirSync(BIN)
   .map((f) => basename(f, '.ts'))
   .toSorted();
 
-export async function build(out: string): Promise<string[]> {
+export async function build(out: string, only: readonly string[] = COMMANDS): Promise<string[]> {
   const built: string[] = [];
-  for (const command of COMMANDS) {
+  for (const command of COMMANDS.filter((c) => only.includes(c))) {
     const result = await Bun.build({
       entrypoints: [join(BIN, `${command}.ts`)],
       target: 'bun',
@@ -31,5 +31,6 @@ export async function build(out: string): Promise<string[]> {
 
 if (import.meta.main) {
   const out = process.argv[2] ?? join(import.meta.dir, '..', 'dist');
-  for (const command of await build(out)) process.stdout.write(`built ${join(out, command)}\n`);
+  for (const command of await build(out, process.argv.length > 3 ? process.argv.slice(3) : COMMANDS))
+    process.stdout.write(`built ${join(out, command)}\n`);
 }

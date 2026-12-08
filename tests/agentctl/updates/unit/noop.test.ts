@@ -139,31 +139,41 @@ describe('an apply that already saw the same inputs', () => {
     expect(verified.fresh(cfg, 'apply', key, util.clock.now() + verified.MAX_AGE_S + 1)).toBe(false);
   });
 
-  test('is the same for a release that changed only what agentctl does not run, and not for one that changed agentctl', () => {
+  test('is the same for a release that changed only what apply does not run, and not for one that changed what it does', () => {
     const cfg = cluster();
     const rel = `${tmp}/releases`;
     const write = (path: string, text: string): void => {
       mkdirSync(join(rel, 'current', path, '..'), { recursive: true });
       writeFileSync(join(rel, 'current', path), text);
     };
+    const src = 'apps/agentctl/src';
     write('package.json', '{"workspaces":["apps/*","packages/*"]}');
-    write(
-      'apps/agentctl/package.json',
-      '{"name":"@agentlab/agentctl","dependencies":{"@agentlab/core":"workspace:*"}}',
-    );
+    write('apps/agentctl/package.json', '{"name":"@agentlab/agentctl"}');
     write('packages/core/package.json', '{"name":"@agentlab/core"}');
     write('apps/hub/package.json', '{"name":"@agentlab/hub"}');
-    write('apps/agentctl/src/a.ts', 'one');
-    write('apps/hub/src/h.ts', 'one');
+    write(`${src}/commands/apply.ts`, `import '../utils/a.ts';\nimport '@agentlab/core/src/c.ts';`);
+    write(`${src}/utils/a.ts`, 'export const a = 1;');
+    write(`${src}/commands/update.ts`, `import './apply.ts';\nexport const u = 1;`); // runs apply, apply never runs it
+    write(`${src}/features/updates/utils/reload.ts`, 'export const r = 1;'); // an update's own step
+    write(`${src}/features/companions/utils/template.ts`, 'export const t = 1;'); // and another
+    write('packages/core/src/c.ts', 'export const c = 1;');
+    write('apps/hub/src/h.ts', 'export const h = 1;');
     safe.releases.dir = rel;
     const before = sameKey(cfg);
-    write('apps/hub/src/h.ts', 'two');
-    expect(sameKey(cfg)).toBe(before);
-    write('packages/core/src/c.ts', 'two');
-    expect(sameKey(cfg)).not.toBe(before); // agentctl imports it
-    const withCore = sameKey(cfg);
-    write('apps/agentctl/src/a.ts', 'two');
-    expect(sameKey(cfg)).not.toBe(withCore);
+    for (const [path, text] of [
+      ['apps/hub/src/h.ts', 'export const h = 2;'],
+      [`${src}/commands/update.ts`, `import './apply.ts';\nexport const u = 2;`],
+      [`${src}/features/updates/utils/reload.ts`, 'export const r = 2;'],
+      [`${src}/features/companions/utils/template.ts`, 'export const t = 2;'],
+    ] as const) {
+      write(path, text);
+      expect(sameKey(cfg)).toBe(before);
+    }
+    write(`${src}/utils/a.ts`, 'export const a = 2;');
+    const withA = sameKey(cfg);
+    expect(withA).not.toBe(before); // apply imports it
+    write('packages/core/src/c.ts', 'export const c = 2;');
+    expect(sameKey(cfg)).not.toBe(withA); // and this one of a package
   });
 
   test('is not left out when a stack is not running, or an input changed', async () => {
