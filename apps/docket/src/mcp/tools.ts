@@ -13,7 +13,7 @@ import {
   type Assignee,
   type Tool,
 } from '@agentlab/core/docket-model';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   agentBoards,
@@ -33,6 +33,7 @@ import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf }
 import { comment, react, resolveThread } from '../comments.ts';
 import { companionsOf } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
+import { issuesWhere } from '../db/rows.ts';
 import { companions, issues, members } from '../db/schema.ts';
 import { actorName } from '../history.ts';
 import { identifier } from '../inbox.ts';
@@ -174,12 +175,9 @@ function fieldsOf(ctx: Ctx, who: AgentWho, board: BoardRow, args: Args, issue: I
 // The issues the agent sees: every issue of its boards, and those assigned to it anywhere.
 function visible(ctx: Ctx, who: AgentWho): IssueRow[] {
   const ids = new Set(agentBoards(ctx, who.agent).map((b) => b.board.id));
-  return ctx.db
-    .select()
-    .from(issues)
-    .where(eq(issues.archived, false))
-    .all()
-    .filter((i) => ids.has(i.board) || (assignedTo(i, who.agent) && issueLevel(ctx, who, i, boardOf(ctx, i))));
+  return issuesWhere(ctx.db, eq(issues.archived, false)).filter(
+    (i) => ids.has(i.board) || (assignedTo(i, who.agent) && issueLevel(ctx, who, i, boardOf(ctx, i))),
+  );
 }
 
 // The boards the agent knows: those it was given, and those of issues assigned to it (as far as those go).
@@ -500,12 +498,7 @@ export const DEFS: Record<string, Def> = {
     input: z.object({ board: BOARD }),
     run: (ctx, who, args) =>
       perBoard(ctx, who, args, 'projects', (b) => {
-        const all = ctx.db
-          .select()
-          .from(issues)
-          .where(eq(issues.board, b.id))
-          .all()
-          .filter((i) => !i.archived);
+        const all = issuesWhere(ctx.db, and(eq(issues.board, b.id), eq(issues.archived, false)));
         return projectsOf(ctx, b.id).map((p) => {
           const its = all.filter((i) => i.project === p.id);
           const done = its.filter((i) => closed(ctx, i)).length;
@@ -528,7 +521,7 @@ export const DEFS: Record<string, Def> = {
       perBoard(ctx, who, args, 'cycles', (b) => {
         const today = new Date(ctx.now()).toISOString().slice(0, 10);
         const seen = new Map<string, { cycle: NonNullable<IssueRow['cycle']>; open: number; closed: number }>();
-        for (const i of ctx.db.select().from(issues).where(eq(issues.board, b.id)).all()) {
+        for (const i of issuesWhere(ctx.db, eq(issues.board, b.id))) {
           if (!i.cycle || i.archived) continue;
           const row = seen.get(i.cycle.id) ?? { cycle: i.cycle, open: 0, closed: 0 };
           if (closed(ctx, i)) row.closed++;
@@ -590,8 +583,13 @@ export const DEFS: Record<string, Def> = {
           }
         }
         const linear = new Map<string, string>();
-        for (const i of ctx.db.select().from(issues).where(eq(issues.board, b.id)).all()) {
-          if (!i.assignee && i.linearAssignee) linear.set(i.linearAssignee.id, i.linearAssignee.name);
+        const synced = ctx.db
+          .select({ assignee: issues.assigneeKind, linear: issues.linearAssignee })
+          .from(issues)
+          .where(eq(issues.board, b.id))
+          .all();
+        for (const i of synced) {
+          if (!i.assignee && i.linear) linear.set(i.linear.id, i.linear.name);
         }
         for (const name of new Set(linear.values()))
           out.push({ kind: 'linear', name, note: 'in Linear only: shown, not assignable' });

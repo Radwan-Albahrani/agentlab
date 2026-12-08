@@ -240,6 +240,8 @@ describe('archive and followers', () => {
     const deleted = await comment(w.ctx, person(SARA), gone.id, 'oauth again');
     await deleteComment(w.ctx, person(SARA), deleted.comment.id);
     expect(searchText(w.ctx, board, 'OAUTH').sort()).toEqual([inBody.id, inComment.id].sort());
+    // shorter than the index's three letters: a scan
+    expect(searchText(w.ctx, board, 'Au').sort()).toEqual([inBody.id, inComment.id].sort());
     const other = await teamBoard(w, 'OPS');
     expect(searchText(w.ctx, other, 'oauth')).toEqual([]);
   });

@@ -6,8 +6,8 @@ import type { z } from 'zod';
 import type { toDocket } from '@agentlab/core/docket-link';
 import { ownerOf } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
+import { issueById, issuesWhere, newId } from './db/rows.ts';
 import { issues, relations, runs } from './db/schema.ts';
-import { newId } from './boards.ts';
 import { log } from './history.ts';
 import { identifier } from './inbox.ts';
 import { createIssue } from './issues.ts';
@@ -19,7 +19,7 @@ export async function split(ctx: Ctx, agent: string, input: Split): Promise<{ is
   const run = ctx.db.select().from(runs).where(eq(runs.id, input.runId)).get();
   const owner = ownerOf(ctx, agent);
   if (!run || run.agent !== agent || !owner) throw new DocketError(`No run ${input.runId} of ${agent}.`, 404);
-  const parent = ctx.db.select().from(issues).where(eq(issues.id, run.issue)).get();
+  const parent = issueById(ctx.db, run.issue);
   if (!parent) throw new DocketError('The run has no issue.', 404);
   const board = boardRow(ctx, parent.board);
   const who = { kind: 'agent' as const, agent, owner };
@@ -27,7 +27,7 @@ export async function split(ctx: Ctx, agent: string, input: Split): Promise<{ is
   const made: string[] = [];
   let before = parent.id;
   for (const part of input.parts) {
-    const known = ctx.db.select().from(issues).where(eq(issues.part, part.key)).get();
+    const known = issuesWhere(ctx.db, eq(issues.part, part.key))[0];
     const issue =
       known ??
       (await createIssue(

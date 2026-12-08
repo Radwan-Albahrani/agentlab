@@ -5,6 +5,7 @@ import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow, typ
 import { projectsOf, statusById } from '../boards.ts';
 import { commentsOf } from '../comments.ts';
 import { hubLink, type Ctx } from '../ctx.ts';
+import { issueById, issuesWhere } from '../db/rows.ts';
 import { issues } from '../db/schema.ts';
 import { actorName, historyOf, nameOf } from '../history.ts';
 import { followers, identifier } from '../inbox.ts';
@@ -32,7 +33,7 @@ export function when(ms: number): string {
 }
 
 function fetchIssue(ctx: Ctx, id: string): IssueRow | undefined {
-  return id ? ctx.db.select().from(issues).where(eq(issues.id, id)).get() : undefined;
+  return id ? issueById(ctx.db, id) : undefined;
 }
 
 export function assigneeView(ctx: Ctx, issue: IssueRow): Out | null {
@@ -250,11 +251,7 @@ export interface WholeOpts {
 
 // The whole issue in one answer: what get_issue returns.
 export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow, opts: WholeOpts): Out {
-  const kids = ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.parent, issue.id), eq(issues.archived, false)))
-    .all()
+  const kids = issuesWhere(ctx.db, and(eq(issues.parent, issue.id), eq(issues.archived, false)))
     .filter((k) => canRead(ctx, who, k))
     .sort((a, b) => a.number - b.number);
   const run = runOf(ctx, issue);
@@ -268,7 +265,12 @@ export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow,
     board: tidy({ key: board.key, name: board.name, kind: board.kind }),
     project: project ? tidy({ name: project.name, repo: project.repo, milestone: issue.milestone?.name ?? '' }) : null,
     cycle: issue.cycle
-      ? tidy({ number: issue.cycle.number, name: issue.cycle.name, starts: issue.cycle.starts, ends: issue.cycle.ends })
+      ? tidy({
+          number: issue.cycle.number,
+          name: issue.cycle.name,
+          starts: issue.cycle.starts.slice(0, 10),
+          ends: issue.cycle.ends.slice(0, 10),
+        })
       : null,
     creator: actorName(ctx, issue.creator),
     created: when(issue.created),

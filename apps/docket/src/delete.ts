@@ -3,27 +3,7 @@
 import { eq, inArray, or } from 'drizzle-orm';
 import { ownedBoard, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
-import {
-  boards,
-  comments,
-  grants,
-  history,
-  invites,
-  issues,
-  labels,
-  links,
-  members,
-  mentionRuns,
-  notices,
-  projects,
-  reactions,
-  redirects,
-  relations,
-  runs,
-  statuses,
-  subscribers,
-  views,
-} from './db/schema.ts';
+import { boards, issues, mentionRuns, relations, runs } from './db/schema.ts';
 import type { FileStore } from './files.ts';
 import { dropKey, type LinearDeps } from './linear/sync.ts';
 import { isRunning } from './runs.ts';
@@ -64,28 +44,12 @@ export async function deleteBoard(
 
   const ofBoard = ctx.db.select({ id: issues.id }).from(issues).where(eq(issues.board, board.id));
   ctx.db.transaction((tx) => {
-    const commentsOf = tx.select({ id: comments.id }).from(comments).where(inArray(comments.issue, ofBoard));
-    tx.delete(reactions).where(inArray(reactions.comment, commentsOf)).run();
-    tx.delete(comments).where(inArray(comments.issue, ofBoard)).run();
-    tx.delete(history).where(inArray(history.issue, ofBoard)).run();
-    tx.delete(links).where(inArray(links.issue, ofBoard)).run();
-    tx.delete(subscribers).where(inArray(subscribers.issue, ofBoard)).run();
+    // runs, mention runs and relations have no foreign key yet; everything else goes with the board by cascade
     tx.delete(runs).where(inArray(runs.issue, ofBoard)).run();
     tx.delete(mentionRuns).where(inArray(mentionRuns.issue, ofBoard)).run();
-    tx.delete(redirects).where(inArray(redirects.issue, ofBoard)).run();
-    tx.delete(notices).where(inArray(notices.issue, ofBoard)).run();
     tx.delete(relations)
       .where(or(inArray(relations.issue, ofBoard), inArray(relations.to, ofBoard)))
       .run();
-    tx.delete(issues).where(eq(issues.board, board.id)).run();
-    tx.delete(statuses).where(eq(statuses.board, board.id)).run();
-    tx.delete(labels).where(eq(labels.board, board.id)).run();
-    tx.delete(projects).where(eq(projects.board, board.id)).run();
-    tx.delete(views).where(eq(views.board, board.id)).run();
-    tx.delete(members).where(eq(members.board, board.id)).run();
-    tx.delete(invites).where(eq(invites.board, board.id)).run();
-    tx.delete(grants).where(eq(grants.board, board.id)).run();
-    tx.delete(notices).where(eq(notices.board, board.id)).run(); // its invitations: an issue's notice has no board
     tx.delete(boards).where(eq(boards.id, board.id)).run();
   });
 

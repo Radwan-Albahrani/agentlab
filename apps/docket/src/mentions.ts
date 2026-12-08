@@ -6,9 +6,9 @@ import type { toDocket } from '@agentlab/core/docket-link';
 import { and, desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { BoardRow, IssueRow } from './access.ts';
-import { newId } from './boards.ts';
 import { DocketError, type Ctx } from './ctx.ts';
-import { boards, comments, issues, mentionRuns } from './db/schema.ts';
+import { boardById, issueById, newId } from './db/rows.ts';
+import { comments, mentionRuns } from './db/schema.ts';
 import { actorName, log } from './history.ts';
 import { addNotice } from './inbox.ts';
 import { brief } from './runs.ts';
@@ -81,8 +81,8 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
   const run = ctx.db.select().from(mentionRuns).where(eq(mentionRuns.id, input.mentionId)).get();
   if (!run || run.agent !== agent) throw new DocketError(`No mention run ${input.mentionId} of ${agent}.`, 404);
   if (run.state === 'answered' || run.state === 'failed') return; // a report sent again
-  const issue = ctx.db.select().from(issues).where(eq(issues.id, run.issue)).get();
-  const board = issue ? ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get() : undefined;
+  const issue = issueById(ctx.db, run.issue);
+  const board = issue ? boardById(ctx.db, issue.board) : undefined;
   const actor = run.companion
     ? { kind: 'agent' as const, agent, companion: run.companion }
     : { kind: 'agent' as const, agent };

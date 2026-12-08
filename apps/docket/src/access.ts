@@ -4,10 +4,10 @@
 import { actorKey, roleAtLeast, type Actor, type BoardRole } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
 import { DocketError, type Ctx } from './ctx.ts';
+import { boardById, boardsWhere, type BoardRow, type IssueRow } from './db/rows.ts';
 import { boards, grants, issues, members } from './db/schema.ts';
 
-export type BoardRow = typeof boards.$inferSelect;
-export type IssueRow = typeof issues.$inferSelect;
+export type { BoardRow, IssueRow };
 export type Level = 'read' | 'work'; // read: see, comment, react; work: also create, edit, move
 
 export interface PersonWho {
@@ -50,10 +50,7 @@ export function agentsOf(ctx: Ctx, email: string): string[] {
 
 export function findBoard(ctx: Ctx, ref: string): BoardRow | undefined {
   const key = ref.trim();
-  return (
-    ctx.db.select().from(boards).where(eq(boards.id, key)).get() ??
-    ctx.db.select().from(boards).where(eq(boards.key, key.toUpperCase())).get()
-  );
+  return boardById(ctx.db, key) ?? boardsWhere(ctx.db, eq(boards.key, key.toUpperCase()))[0];
 }
 
 export function roleOn(ctx: Ctx, board: BoardRow, email: string): BoardRole | undefined {
@@ -98,11 +95,11 @@ export function agentWorkLevel(ctx: Ctx, board: BoardRow, agent: string): Level 
   const granted = agentLevel(ctx, board, agent);
   if (granted === 'work' || board.archived) return granted;
   const open = ctx.db
-    .select()
+    .select({ id: issues.id })
     .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
-    .all();
-  if (!open.some((i) => assignedTo(i, agent))) return granted;
+    .where(and(eq(issues.assigneeAgent, agent), eq(issues.board, board.id), eq(issues.archived, false)))
+    .get();
+  if (!open) return granted;
   return cap(roleOn(ctx, board, ownerOf(ctx, agent) ?? '')) ?? granted;
 }
 
@@ -140,7 +137,7 @@ export function ownedBoard(ctx: Ctx, who: PersonWho, ref: string): BoardRow {
 }
 
 export function boardOf(ctx: Ctx, issue: IssueRow): BoardRow {
-  const board = ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
+  const board = boardById(ctx.db, issue.board);
   if (!board) throw new DocketError('No such issue.', 404);
   return board;
 }
@@ -168,7 +165,7 @@ export function need(ctx: Ctx, who: Who, issue: IssueRow, needed: Level): BoardR
 // The boards a person is on (private ones are theirs), newest first.
 export function boardsOf(ctx: Ctx, email: string): { board: BoardRow; role: BoardRole }[] {
   const out: { board: BoardRow; role: BoardRole }[] = [];
-  for (const board of ctx.db.select().from(boards).where(eq(boards.archived, false)).all()) {
+  for (const board of boardsWhere(ctx.db, eq(boards.archived, false))) {
     const role = roleOn(ctx, board, email);
     if (role) out.push({ board, role });
   }
@@ -179,7 +176,7 @@ export function boardsOf(ctx: Ctx, email: string): { board: BoardRow; role: Boar
 export function agentBoards(ctx: Ctx, agent: string): { board: BoardRow; level: Level }[] {
   const out: { board: BoardRow; level: Level }[] = [];
   for (const g of ctx.db.select().from(grants).where(eq(grants.agent, agent)).all()) {
-    const board = ctx.db.select().from(boards).where(eq(boards.id, g.board)).get();
+    const board = boardById(ctx.db, g.board);
     const level = board ? agentLevel(ctx, board, agent) : undefined;
     if (board && level) out.push({ board, level });
   }

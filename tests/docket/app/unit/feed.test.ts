@@ -8,12 +8,11 @@ import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#docket/src/app.ts';
-import { DEFAULT_PIPELINE, LINEAR_OFF } from '#docket/src/boards.ts';
 import { comment } from '#docket/src/comments.ts';
 import { MIGRATIONS, openDb } from '#docket/src/db/index.ts';
-import { boards, issues } from '#docket/src/db/schema.ts';
+import { issues } from '#docket/src/db/schema.ts';
 import { createIssue } from '#docket/src/issues.ts';
-import { OMAR, person, teamBoard, world } from '../../support/helpers.ts';
+import { OMAR, oldBoard, person, teamBoard, world } from '../../support/helpers.ts';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -39,25 +38,9 @@ describe("Docket's changes feed", () => {
     }
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);
-    const board = {
-      kind: 'team',
-      name: 'B',
-      owner: 'sara@example.com',
-      linear: LINEAR_OFF,
-      pipeline: DEFAULT_PIPELINE,
-    } as const;
-    old
-      .insert(boards)
-      .values({ ...board, id: 'b-open', key: 'OPEN', created: 1 })
-      .run();
-    old
-      .insert(boards)
-      .values({ ...board, id: 'b-gone', key: 'GONE', created: 2, archived: true })
-      .run();
-    old
-      .insert(boards)
-      .values({ ...board, id: 'b-new', key: 'NEW', created: 3 })
-      .run();
+    oldBoard(old, { id: 'b-open', key: 'OPEN', created: 1 });
+    oldBoard(old, { id: 'b-gone', key: 'GONE', created: 2, archived: true });
+    oldBoard(old, { id: 'b-new', key: 'NEW', created: 3 });
     old.$client.close();
     const db = openDb(path, 2);
     const rows = db.$client.query('select seq, topic, id from changes order by seq').all();

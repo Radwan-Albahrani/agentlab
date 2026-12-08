@@ -206,6 +206,10 @@ export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
 
 // What a run asks its agent's owner before it goes on; question: a blocked run's question, answered in words;
 // stalled: its chat showed no activity for STALL_S (yes: Nudge, a short "continue" into the chat; no: Stop the run).
+// Why an issue changed status: a person, an agent, the Linear sync, its run, or the board (its status was removed).
+export const MOVE_CAUSES = ['person', 'agent', 'linear', 'run', 'board'] as const;
+export type MoveCause = (typeof MOVE_CAUSES)[number];
+
 export const ASKS = ['plan', 'merge', 'start', 'stop', 'question', 'stalled'] as const;
 export const Ask = z.enum(ASKS);
 export type Ask = z.infer<typeof Ask>;

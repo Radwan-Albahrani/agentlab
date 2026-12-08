@@ -4,9 +4,20 @@ import { describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_PIPELINE, LINEAR_OFF } from '#docket/src/boards.ts';
-import { MIGRATIONS, openDb } from '#docket/src/db/index.ts';
-import { boards, comments, notices, runs } from '#docket/src/db/schema.ts';
+import { MIGRATIONS, openDb, orphans } from '#docket/src/db/index.ts';
+import { boardsWhere, DEFAULT_PIPELINE, issueById } from '#docket/src/db/rows.ts';
+import {
+  boards,
+  comments,
+  cycles,
+  history,
+  issueLabels,
+  labels,
+  milestones,
+  notices,
+  runs,
+} from '#docket/src/db/schema.ts';
+import { oldBoard } from '../../support/helpers.ts';
 
 describe('the database', () => {
   test('a new one is made private and migrated; opening it again changes nothing and copies nothing', () => {
@@ -62,20 +73,16 @@ describe('the database', () => {
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);
     const pipeline = { ...DEFAULT_PIPELINE, repo: 'acme/app' };
-    const board = { kind: 'team', name: 'B', owner: 'sara@example.com', linear: LINEAR_OFF, created: 1 } as const;
     for (const [id, wip] of [
       ['one', 1],
       ['two', 2],
       ['five', 5],
     ] as const) {
-      old
-        .insert(boards)
-        .values({ ...board, id, key: id.toUpperCase(), pipeline: { ...pipeline, wip } })
-        .run();
+      oldBoard(old, { id, key: id.toUpperCase(), pipeline: { ...pipeline, wip } });
     }
     old.$client.close();
     const db = openDb(path, 2);
-    const rows = db.select().from(boards).all();
+    const rows = boardsWhere(db);
     expect(Object.fromEntries(rows.map((b) => [b.id, b.pipeline.wip]))).toEqual({ one: 3, two: 2, five: 5 });
     expect(rows.find((b) => b.id === 'one')?.pipeline).toEqual({ ...pipeline, wip: 3 });
     db.$client.close();
@@ -174,15 +181,8 @@ describe('the database', () => {
       }
       const path = join(dir, 'docket.db');
       const old = openDb(path, 1, before);
-      const board = { kind: 'team', name: 'B', owner: 'sara@example.com', linear: LINEAR_OFF, created: 1 } as const;
-      old
-        .insert(boards)
-        .values({ ...board, id: 'b1', key: 'ENG', pipeline: DEFAULT_PIPELINE })
-        .run();
-      old
-        .insert(boards)
-        .values({ ...board, id: 'b2', key: 'OPS', pipeline: DEFAULT_PIPELINE })
-        .run();
+      oldBoard(old, { id: 'b1', key: 'ENG' });
+      oldBoard(old, { id: 'b2', key: 'OPS' });
       // the issue moved from b1 to b2 after its notice was made
       old.$client.run(
         `insert into issues (id, board, number, title, status, position, labels, creator, created, updated, entered,
@@ -207,6 +207,128 @@ describe('the database', () => {
         { id: 2, board: 'b2', issue: null },
       ]);
       db.$client.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('issues’ JSON becomes columns and rows of their own, every move gets its cause, and a second open changes nothing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    try {
+      const before = join(dir, 'before');
+      const all = readdirSync(MIGRATIONS).sort();
+      for (const m of all.slice(0, all.indexOf('20261208120933_issue_columns'))) {
+        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      }
+      const path = join(dir, 'docket.db');
+      const old = openDb(path, 1, before);
+      oldBoard(old, { id: 'b1', key: 'ENG', pipeline: { ...DEFAULT_PIPELINE, repo: 'acme/app', wip: 2 } });
+      const run = (sql: string, ...values: (string | number)[]) => old.$client.run(sql, values);
+      run(
+        `insert into statuses (id, board, name, type, color, position) values ('s1', 'b1', 'Todo', 'unstarted', '#000', 1)`,
+      );
+      run(`insert into labels (board, name, color) values ('b1', 'Bug', '#f00'), ('b1', 'bug', '#0f0')`);
+      run(`insert into projects (id, board, name) values ('p1', 'b1', 'Auth')`);
+      const issue = (id: string, number: number, fields: Record<string, string>) =>
+        run(
+          `insert into issues (id, board, number, title, status, position, labels, creator, created, updated, entered,
+             linearSync, project, due, parent, assignee, start, cycle, milestone)
+           values (?, 'b1', ?, ?, 's1', 1, ?, '{"kind":"person","email":"sara@example.com"}', 1, 1, 1,
+             '{"state":"off","note":""}', ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          number,
+          `Issue ${id}`,
+          fields['labels'] ?? '[]',
+          fields['project'] ?? '',
+          fields['due'] ?? '',
+          fields['parent'] ?? '',
+          fields['assignee'] ?? 'null',
+          fields['start'] ?? 'null',
+          fields['cycle'] ?? 'null',
+          fields['milestone'] ?? 'null',
+        );
+      const cycle = {
+        id: 'c12',
+        number: 12,
+        name: 'Sprint',
+        starts: '2026-05-25T00:00:00.000Z',
+        ends: '2026-06-07T00:00:00.000Z',
+      };
+      const start = { state: 'ask', by: 'pipeline', at: 5, why: 'w', about: { reason: 'readied', who: 'sara' } };
+      issue('i1', 1, {
+        labels: '["Bug","Frontend"]',
+        project: 'p1',
+        due: '2026-12-24',
+        assignee: '{"kind":"agent","agent":"omar","companion":"leafy"}',
+        start: JSON.stringify(start),
+        cycle: JSON.stringify(cycle),
+        milestone: '{"id":"m1","name":"Beta"}',
+      });
+      issue('i2', 2, {
+        parent: 'i1',
+        project: 'gone',
+        assignee: '{"kind":"person","email":"omar@example.com"}',
+        cycle: JSON.stringify(cycle),
+      });
+      run(
+        `insert into comments (id, issue, body, author, created, mentions)
+         values ('c1', 'i1', 'Which provider sends the magic link?', '{"kind":"person","email":"sara@example.com"}', 2, '[]')`,
+      );
+      const moved = (by: string, detail: string) =>
+        run(`insert into history (issue, at, kind, by, detail) values ('i1', 1, 'moved', ?, ?)`, by, detail);
+      moved('linear', '');
+      moved('person:sara@example.com', '');
+      moved('agent:omar', '');
+      moved('pipeline', '');
+      moved('person:sara@example.com', 'its status was removed');
+      run(`insert into history (issue, at, kind, by) values ('i1', 1, 'commented', 'person:sara@example.com')`);
+      old.$client.close();
+
+      const check = (db: ReturnType<typeof openDb>) => {
+        expect(boardsWhere(db)[0]?.pipeline).toEqual({ ...DEFAULT_PIPELINE, repo: 'acme/app', wip: 2 });
+        expect(issueById(db, 'i1')).toMatchObject({
+          project: 'p1',
+          due: '2026-12-24',
+          parent: '',
+          assignee: { kind: 'agent', agent: 'omar', companion: 'leafy' },
+          start,
+          cycle,
+          milestone: { id: 'm1', name: 'Beta' },
+        });
+        expect(issueById(db, 'i1')?.labels.map((l) => l.toLowerCase())).toEqual(['bug', 'frontend']);
+        expect(issueById(db, 'i2')).toMatchObject({
+          project: '', // its project was gone
+          parent: 'i1',
+          assignee: { kind: 'person', email: 'omar@example.com' },
+          start: null,
+          labels: [],
+          cycle,
+          milestone: null,
+        });
+        expect(db.select().from(labels).all()).toHaveLength(2);
+        expect(db.select().from(issueLabels).all()).toHaveLength(2);
+        expect(db.select().from(cycles).all()).toHaveLength(1);
+        expect(db.select().from(milestones).all()).toHaveLength(1);
+        expect(
+          db
+            .select()
+            .from(history)
+            .all()
+            .map((h) => h.cause),
+        ).toEqual(['linear', 'person', 'agent', 'run', 'board', '']);
+        const found = db.$client
+          .query(`select rowid from issue_search where issue_search match '"magic link"'`)
+          .all() as { rowid: number }[];
+        expect(found).toHaveLength(1);
+        expect(orphans(db)).toEqual([]);
+      };
+      const db = openDb(path, 2);
+      check(db);
+      db.$client.close();
+      const again = openDb(path, 3);
+      check(again);
+      again.$client.close();
+      expect(readdirSync(join(dir, 'backups'))).toEqual(['docket-2.db']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

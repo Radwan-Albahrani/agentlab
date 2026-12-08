@@ -8,9 +8,10 @@ import {
   isClosedType,
   type Actor,
   type Assignee,
+  type MoveCause,
   type Priority,
 } from '@agentlab/core/docket-model';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import {
   actorOf,
   agentsOf,
@@ -26,20 +27,11 @@ import {
   type PersonWho,
   type Who,
 } from './access.ts';
-import { newId, projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
+import { projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
 import { DocketError, type Ctx, type Jobs } from './ctx.ts';
-import {
-  boards,
-  comments,
-  companions,
-  history,
-  issues,
-  links,
-  redirects,
-  relations,
-  subscribers,
-  type LinearRef,
-} from './db/schema.ts';
+import { boardById, insertIssue, issueById, issuesWhere, newId, saveIssue, type IssueValues } from './db/rows.ts';
+import { searchMatch } from './db/search.ts';
+import { companions, history, issues, links, redirects, relations, subscribers, type LinearRef } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { identifier, tellClosed } from './inbox.ts';
 import { prOf } from './linear/api.ts';
@@ -49,28 +41,21 @@ import { archived, assigned, closed, isRunning, moved, pushLinear, runOf, stopRu
 
 export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
   const text = ref.trim();
-  const byId = ctx.db.select().from(issues).where(eq(issues.id, text)).get();
+  const byId = issueById(ctx.db, text);
   if (byId) return byId;
   const ident = identifierOf(text);
   if (!ident) return undefined;
-  const synced = ctx.db
-    .select()
-    .from(issues)
-    .where(eq(issues.linearKey, text.toUpperCase()))
-    .all()
-    .sort((a, b) => Number(a.archived) - Number(b.archived))[0];
+  const synced = issuesWhere(ctx.db, eq(issues.linearKey, text.toUpperCase())).sort(
+    (a, b) => Number(a.archived) - Number(b.archived),
+  )[0];
   if (synced) return synced;
   const board = findBoard(ctx, ident.key);
   const numbered = board
-    ? ctx.db
-        .select()
-        .from(issues)
-        .where(and(eq(issues.board, board.id), eq(issues.number, ident.number)))
-        .get()
+    ? issuesWhere(ctx.db, and(eq(issues.board, board.id), eq(issues.number, ident.number)))[0]
     : undefined;
   if (numbered) return numbered;
   const moved = ctx.db.select().from(redirects).where(eq(redirects.key, text.toUpperCase())).get();
-  return moved ? ctx.db.select().from(issues).where(eq(issues.id, moved.issue)).get() : undefined;
+  return moved ? issueById(ctx.db, moved.issue) : undefined;
 }
 
 // An issue `who` may see (read) or change (work); one they may not know of is "No such issue." either way.
@@ -86,7 +71,7 @@ export function issueFor(
 }
 
 export function get(ctx: Ctx, id: string): IssueRow {
-  const row = ctx.db.select().from(issues).where(eq(issues.id, id)).get();
+  const row = issueById(ctx.db, id);
   if (!row) throw new DocketError('No such issue.', 404);
   return row;
 }
@@ -296,7 +281,7 @@ export async function createIssue(
   };
   // a person's own words; Linear's may be anyone's
   if (creator.kind === 'person' && !opts.linearId) row.approved = { by: creator.email, text: textOf(row) };
-  ctx.db.insert(issues).values(row).run();
+  insertIssue(ctx.db, row);
   log(ctx, row.id, 'created', actorKey(creator), '', status.name, row.title);
   if (creator.kind === 'person') subscribe(ctx, row.id, creator.email);
   const follows = follower(ctx, row.assignee);
@@ -328,23 +313,19 @@ export async function applyEdit(
   by: string,
   fromLinear = false,
 ): Promise<IssueRow> {
-  const set: Record<string, unknown> = {};
+  const set: IssueValues = {};
   for (const f of FIELDS) {
     if (values[f] === undefined) continue;
     const value = checked(ctx, board, issue, f, values[f]);
     if (JSON.stringify(value) === JSON.stringify(issue[f])) continue;
     log(ctx, issue.id, 'edited', by, said(ctx, issue[f]), said(ctx, value), f);
-    set[f] = value;
+    Object.assign(set, { [f]: value });
   }
   if (!Object.keys(set).length) return issue;
   if (('title' in set || 'body' in set) && who.kind === 'person' && !fromLinear) {
-    set['approved'] = { by: who.email, text: textOf({ ...issue, ...set }) };
+    set.approved = { by: who.email, text: textOf({ ...issue, ...set }) };
   }
-  ctx.db
-    .update(issues)
-    .set({ ...set, updated: ctx.now() })
-    .where(eq(issues.id, issue.id))
-    .run();
+  saveIssue(ctx.db, issue.id, { ...set, updated: ctx.now() });
   const after = get(ctx, issue.id);
   if ('assignee' in set) {
     const follows = follower(ctx, after.assignee);
@@ -363,6 +344,7 @@ export async function moveIssue(ctx: Ctx, who: Who, ref: string, statusId: strin
   return applyMove(ctx, who, issue, board, statusId, before, whoKey(who));
 }
 
+// The move itself; `cause`: who or what moved it (the history keeps it), a person or an agent unless the Linear sync.
 export async function applyMove(
   ctx: Ctx,
   who: Who,
@@ -371,8 +353,9 @@ export async function applyMove(
   statusId: string,
   before: string | undefined,
   by: string,
-  fromLinear = false,
+  cause: MoveCause = who.kind,
 ): Promise<IssueRow> {
+  const fromLinear = cause === 'linear';
   const to = statusById(ctx, board.id, statusId);
   if (!to) throw new DocketError('Not a status of this board.');
   const beforeId = before ? findIssue(ctx, before)?.id : undefined;
@@ -389,7 +372,7 @@ export async function applyMove(
     .set({ status: to.id, position, entered: now, updated: now })
     .where(eq(issues.id, issue.id))
     .run();
-  log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
+  log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause });
   const after = get(ctx, issue.id);
   await tellClosed(ctx, after, board, from, to, by);
   await moved(ctx, after, board, to.role, who);
@@ -419,7 +402,13 @@ function lastArchive(ctx: Ctx, issue: string): { by: string; at: number } {
 // The board's archived issues, last archived first, with who archived them.
 export function archivedOf(ctx: Ctx, board: BoardRow) {
   return ctx.db
-    .select()
+    .select({
+      id: issues.id,
+      number: issues.number,
+      title: issues.title,
+      updated: issues.updated,
+      linearKey: issues.linearKey,
+    })
     .from(issues)
     .where(and(eq(issues.board, board.id), eq(issues.archived, true)))
     .all()
@@ -457,22 +446,15 @@ export async function unarchiveIssue(ctx: Ctx, who: Who, ref: string): Promise<I
 
 // The board's live issues whose description or comments hold `q` (any case); titles and keys the page matches itself.
 export function searchText(ctx: Ctx, board: BoardRow, q: string): string[] {
-  const words = q.trim().toLowerCase();
-  const holds = (column: typeof issues.body | typeof comments.body) => sql`instr(lower(${column}), ${words}) > 0`;
-  const inBodies = ctx.db
+  const words = q.trim();
+  if (!words) return [];
+  return ctx.db
     .select({ id: issues.id })
     .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false), holds(issues.body)))
-    .all();
-  const inComments = ctx.db
-    .selectDistinct({ id: issues.id })
-    .from(comments)
-    .innerJoin(issues, eq(issues.id, comments.issue))
-    .where(
-      and(eq(issues.board, board.id), eq(issues.archived, false), eq(comments.deleted, false), holds(comments.body)),
-    )
-    .all();
-  return [...new Set([...inBodies, ...inComments].map((r) => r.id))].slice(0, 500);
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false), searchMatch(words)))
+    .limit(500)
+    .all()
+    .map((r) => r.id);
 }
 
 // Someone left a team board: their agents may no longer work its issues, so those runs stop and the issues go back to
@@ -481,8 +463,7 @@ export async function dropAgentsOf(ctx: Ctx, who: PersonWho, board: BoardRow, em
   const theirs = agentsOf(ctx, email);
   if (!theirs.length) return;
   const by = whoKey(who);
-  for (const issue of ctx.db.select().from(issues).where(eq(issues.board, board.id)).all()) {
-    if (issue.assignee?.kind !== 'agent' || !theirs.includes(issue.assignee.agent)) continue;
+  for (const issue of issuesWhere(ctx.db, and(eq(issues.board, board.id), inArray(issues.assigneeAgent, theirs)))) {
     await stopRun(ctx, issue, by, `its owner left ${board.name}`);
     await applyEdit(ctx, who, get(ctx, issue.id), board, { assignee: null }, by);
   }
@@ -551,9 +532,9 @@ export async function unrelate(ctx: Ctx, who: Who, ref: string, relationId: stri
 
 // The other end of a relation, or a parent, as people see it: an issue on the board, or one only Linear has.
 export function refView(ctx: Ctx, id: string, ref: LinearRef | null) {
-  const other = id ? ctx.db.select().from(issues).where(eq(issues.id, id)).get() : undefined;
+  const other = id ? issueById(ctx.db, id) : undefined;
   if (other) {
-    const board = ctx.db.select().from(boards).where(eq(boards.id, other.board)).get();
+    const board = boardById(ctx.db, other.board);
     return {
       issue: other.id,
       identifier: board ? identifier(board, other) : other.id,

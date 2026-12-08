@@ -4,6 +4,7 @@ import { RUNNING } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import { ownerOf } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
+import { issueById } from './db/rows.ts';
 import { issues, mentionRuns, runs } from './db/schema.ts';
 import { log } from './history.ts';
 import { addNotice } from './inbox.ts';
@@ -16,7 +17,7 @@ function runById(ctx: Ctx, id: string) {
 }
 
 export async function unreached(ctx: Ctx, d: DispatchData, reason: string): Promise<void> {
-  const issue = ctx.db.select().from(issues).where(eq(issues.id, d.issue)).get();
+  const issue = issueById(ctx.db, d.issue);
   const why = reason.slice(0, 300);
   switch (d.call) {
     case 'startRun': {

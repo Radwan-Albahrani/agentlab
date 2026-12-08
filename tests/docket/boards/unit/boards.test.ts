@@ -2,6 +2,8 @@
 // statuses with each role once, labels, projects, saved views, pipeline settings and people's handles.
 import { describe, expect, test } from 'bun:test';
 import { actorKey } from '@agentlab/core/docket-model';
+import { eq } from 'drizzle-orm';
+import { history } from '#docket/src/db/schema.ts';
 import { agentLevel, boardFor, issueLevel } from '#docket/src/access.ts';
 import {
   answerInvite,
@@ -239,6 +241,8 @@ describe('statuses', () => {
     const now = statusesOf(w.ctx, board.id);
     expect(now.map((s) => s.name)).toEqual(['Backlog', 'Ready', 'Review', 'In progress', 'Done', 'Canceled']);
     expect(get(w.ctx, issue.id).status).toBe(now.find((s) => s.role === 'working')?.id ?? '');
+    const moves = w.ctx.db.select().from(history).where(eq(history.issue, issue.id)).all();
+    expect(moves.filter((h) => h.kind === 'moved').map((h) => h.cause)).toEqual(['board']);
     expect(() => {
       setStatuses(w.ctx, person(OMAR), board.id, kept);
     }).toThrow('Only the board’s owners');
