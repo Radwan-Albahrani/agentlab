@@ -2,9 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "e70e6cfb-8c22-439a-8d95-505fb04b7a1e",
-  "prevIds": [
-    "169410b9-6406-4921-8caa-e2b5dd06b361"
-  ],
+  "prevIds": ["169410b9-6406-4921-8caa-e2b5dd06b361"],
   "ddl": [
     {
       "name": "agents",
@@ -2289,13 +2287,9 @@
     {
       "table": "notices",
       "name": "fk_notices_board_boards_id_fk",
-      "columns": [
-        "board"
-      ],
+      "columns": ["board"],
       "tableTo": "boards",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2304,13 +2298,9 @@
     {
       "table": "notices",
       "name": "fk_notices_issue_issues_id_fk",
-      "columns": [
-        "issue"
-      ],
+      "columns": ["issue"],
       "tableTo": "issues",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2319,233 +2309,175 @@
     {
       "table": "companions",
       "name": "companions_pk",
-      "columns": [
-        "agent",
-        "handle"
-      ],
+      "columns": ["agent", "handle"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "grants",
       "name": "grants_pk",
-      "columns": [
-        "board",
-        "agent"
-      ],
+      "columns": ["board", "agent"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "invites",
       "name": "invites_pk",
-      "columns": [
-        "board",
-        "email"
-      ],
+      "columns": ["board", "email"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "labels",
       "name": "labels_pk",
-      "columns": [
-        "board",
-        "name"
-      ],
+      "columns": ["board", "name"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "members",
       "name": "members_pk",
-      "columns": [
-        "board",
-        "email"
-      ],
+      "columns": ["board", "email"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "reactions",
       "name": "reactions_pk",
-      "columns": [
-        "comment",
-        "emoji",
-        "who"
-      ],
+      "columns": ["comment", "emoji", "who"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "subscribers",
       "name": "subscribers_pk",
-      "columns": [
-        "issue",
-        "email"
-      ],
+      "columns": ["issue", "email"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "agents",
       "name": "agents_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "boards",
       "name": "boards_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "changes",
       "name": "changes_pk",
-      "columns": [
-        "seq"
-      ],
+      "columns": ["seq"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "comments",
       "name": "comments_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "history",
       "name": "history_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "issues",
       "name": "issues_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "links",
       "name": "links_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "mention_runs",
       "name": "mention_runs_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "notices",
       "name": "notices_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "people",
       "name": "people_pk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "projects",
       "name": "projects_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "redirects",
       "name": "redirects_pk",
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "relations",
       "name": "relations_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "runs",
       "name": "runs_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "statuses",
       "name": "statuses_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "views",
       "name": "views_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "boards",
       "name": "boards_key_unique",
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "uniques"
     },
     {
       "table": "people",
       "name": "people_handle_unique",
-      "columns": [
-        "handle"
-      ],
+      "columns": ["handle"],
       "nameExplicit": false,
       "entityType": "uniques"
     }
