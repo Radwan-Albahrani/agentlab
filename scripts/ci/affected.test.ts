@@ -57,14 +57,15 @@ test('the lint checks the members a change reaches and scripts/, never for the w
   expect(select(['bun.lock'], ws).lint).toBe('all');
 });
 
-test('a member’s tests under tests/ run and lint with it, and a change to them reaches it like its source', () => {
+test('a member’s tests under tests/ run and lint with it, and a change to them alone reaches only them', () => {
   const testDirs = ['tests/core', 'tests/hub'];
   const s = select(['packages/core/src/ids.ts'], ws, testDirs);
   expect(s.tests).toBe('apps/gate apps/hub packages/core packages/queue tests/core tests/hub');
   expect(s.lint).toBe('apps/gate apps/hub packages/core packages/queue scripts tests/core tests/hub');
   const t = select(['tests/hub/screens/unit/screens.test.ts'], ws, testDirs);
-  expect(t.tests).toBe('apps/hub tests/hub');
-  expect(t.lint).toBe('apps/hub scripts tests/hub');
+  expect(t.tests).toBe('tests/hub');
+  expect(t.lint).toBe('tests/hub');
+  expect(t.e2e).toBe(false);
   // a folder under tests/ that no member is named after is outside every member: every test
   expect(select(['tests/support/fake.ts'], ws, testDirs).tests).toBe('all');
 });

@@ -10,7 +10,7 @@
 //   e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
-// change in a member reaches every member that depends on it; a member's tests are its folder and tests/<x>/. A test
+// change in a member reaches every member that depends on it and their tests in tests/<x>/ (a change there alone, only those). A test
 // that reads a file outside its own folder (cluster.example.json, host/, cli/...) is why any change outside apps/<x>/,
 // packages/<x>/ and tests/<x>/ selects every test: those reads are invisible to the graph.
 import { execFileSync } from 'node:child_process';
@@ -81,20 +81,20 @@ const GLOBAL = [
 export function select(files: string[], all: Member[], testDirs: string[] = []): Selection {
   if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
   const dirs = new Set(all.map((m) => m.dir));
-  const ownTests = new Map(all.filter((m) => testDirs.includes(testsOf(m.dir))).map((m) => [testsOf(m.dir), m.dir]));
-  // the member holding `f` (packages/platform holds packages/platform/src/changes/table.ts and tests/platform/...)
-  const memberOf = (f: string) =>
-    [...dirs].find((d) => f.startsWith(`${d}/`)) ?? [...ownTests].find(([t]) => f.startsWith(`${t}/`))?.[1] ?? '';
-  // the folders a member's tests and lint cover: its own and its tests under tests/
-  const withTests = (members: string[]) =>
-    members.flatMap((d) => (ownTests.get(testsOf(d)) === d ? [d, testsOf(d)] : [d]));
+  // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
+  const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
+  // a member's tests under tests/ run and lint with it; a change to them alone reaches only them
+  const ownTests = new Set(all.map((m) => testsOf(m.dir)).filter((t) => testDirs.includes(t)));
+  const withTests = (members: string[]) => members.flatMap((d) => (ownTests.has(testsOf(d)) ? [d, testsOf(d)] : [d]));
+  const testsIn = (f: string) => [...ownTests].find((t) => f.startsWith(`${t}/`)) ?? '';
+  const touched = [...new Set(files.map(testsIn).filter(Boolean))];
   // the web app and its design system are members whose checks are the web output's (Vitest, their own lint), never
   // the workspace's bun test
   const webApp = (f: string) => f.startsWith(`${WEB}/`) || f.startsWith(`${UI}/`);
   const webTests = (f: string) => /^tests\/(web|ui)\//.test(f) || f === '.oxlintrc.web.json';
   const browser = (f: string) => /^tests\/web\/([^/]+\/e2e|support)\/|^tests\/web\/playwright\.config\.ts$/.test(f);
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
-  const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webTests(f));
+  const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webTests(f) && !testsIn(f));
   const inMembers = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
   if (files.some((f) => f.startsWith(`${WEB}/`))) inMembers.add('apps/hub');
   const hit = reached(all, inMembers);
@@ -102,12 +102,12 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
   const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f))
     ? 'all'
-    : withTests(workspace(hit)).sort().join(' ');
+    : [...new Set([...withTests(workspace(hit)), ...touched])].sort().join(' ');
   // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any
   const changed = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
   const linted = withTests(workspace(reached(all, changed)));
   if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
-  const lint = linted.sort().join(' ');
+  const lint = [...new Set([...linted, ...touched])].sort().join(' ');
   const web = hit.has(WEB) || files.some(webTests);
   const e2e = files.some((f) => webApp(f) || browser(f)) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
   const shell = files.some(
