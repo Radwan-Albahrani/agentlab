@@ -1,9 +1,8 @@
 // Where a run of an issue can go back to: the chat an earlier run (or this one, before it was queued again) holds its
 // plan in, while T3 still has it. A run goes back to it, never to a new chat that must plan again.
-import { desc } from 'drizzle-orm';
 import { Effect } from 'effect';
 import type { Resumable } from '@agentlab/core/docket-model';
-import { runs } from '../../db/index.ts';
+import { RunsRepository } from '../repository.ts';
 import {
   approvedIn,
   branchOf,
@@ -13,22 +12,17 @@ import {
   type Dispatch,
   type Earlier,
   type Facts,
-} from '../pipeline.ts';
-import type { T3Unreachable } from './errors.ts';
-import { Deps, T3 } from './services.ts';
+} from './pipeline.ts';
+import type { T3Unreachable } from '../errors.ts';
+import { T3 } from '../layer.ts';
 
 export function earlier(
   runId: string,
   dispatch: Dispatch,
-): Effect.Effect<Earlier | undefined, T3Unreachable, Deps | T3> {
+): Effect.Effect<Earlier | undefined, T3Unreachable, RunsRepository | T3> {
   return Effect.gen(function* earlier() {
-    const d = yield* Deps;
     const t3 = yield* T3;
-    const rows = d.db
-      .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts, stage: runs.stage })
-      .from(runs)
-      .orderBy(desc(runs.updatedMs))
-      .all();
+    const rows = yield* (yield* RunsRepository).recent();
     for (const r of rows) {
       if (!sameIssue(r.runId, r.dispatch as Dispatch, runId, dispatch)) continue;
       if (r.stage === 'merged' || (r.runId !== runId && !isOver(r.stage as never))) continue;
@@ -59,7 +53,7 @@ export function resumableOf(
   runId: string,
   dispatch: Dispatch,
   facts?: Facts,
-): Effect.Effect<Resumable, T3Unreachable, Deps | T3> {
+): Effect.Effect<Resumable, T3Unreachable, RunsRepository | T3> {
   return Effect.map(earlier(runId, dispatch), (back) => {
     if (!back) return '';
     const now = facts && back.thread === (facts.planThread || facts.thread) ? { ...back, facts } : back;

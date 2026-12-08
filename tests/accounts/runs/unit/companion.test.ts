@@ -1,10 +1,10 @@
 // A run's review by the owner's companion (a hand-over in runs.db the bridge serves), or by the agent's own review
 // chat on the review ladder; and the merge, always the owner's.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { companion, handed, toReview } from '#accounts/src/docket/core/flows.ts';
-import { decide, startRun, stopRun } from '#accounts/src/docket/core/owner.ts';
+import { decide, startRun, stopRun } from '#accounts/src/features/runs/utils/owner.ts';
 import { CLAUDE, tiersOf } from '../../../support/t3-models.ts';
-import { dispatch, loudLog, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import { companion, handed, toReview } from '../../../support/accounts/flows.ts';
+import { dispatch, loudLog, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

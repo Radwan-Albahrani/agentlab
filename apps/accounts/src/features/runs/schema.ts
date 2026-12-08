@@ -1,15 +1,11 @@
 // runs.db's Docket runs: each run's record and the effects its moves owe (the agent owns a run's execution).
 import { sql } from 'drizzle-orm';
 import { check, index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { EFFECT_LANES, EFFECT_STATES, type Owed } from '../../docket/owed.ts';
+import { RESUME_TO, STOP_CAUSES, type ResumeTo, type StopCause } from '@agentlab/core/docket-model';
 import { oneOf } from '@agentlab/platform/db';
+import { EFFECT_LANES, EFFECT_STATES, type Owed } from './utils/owed.ts';
 
-// Where an over run can be taken back to, saved once as it ends ('': nowhere).
-export const RESUME_TO = ['', 'plan', 'work', 'review'] as const;
-export type ResumeTo = (typeof RESUME_TO)[number];
-// Why a run is over ('' while it is not): the person who stopped it, Docket's stop, a usage limit, a failure, agentlab.
-export const STOP_CAUSES = ['', 'person', 'docket', 'limit', 'failed', 'agentlab'] as const;
-export type StopCause = (typeof STOP_CAUSES)[number];
+export { RESUME_TO, STOP_CAUSES, type ResumeTo, type StopCause };
 
 // A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot.
 export const runs = sqliteTable(
@@ -33,7 +29,7 @@ export const runs = sqliteTable(
   ],
 );
 
-// What a Docket run's moves owe, kept until done (docket/core/effects.ts): saved with the move that owes it, so a
+// What a Docket run's moves owe, kept until done (utils/effects.ts): saved with the move that owes it, so a
 // restart between deciding and doing does it then; each is idempotent under its key. A lane's rows are done in id order.
 export const effects = sqliteTable(
   'effects',

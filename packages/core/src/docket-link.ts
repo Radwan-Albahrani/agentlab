@@ -1,7 +1,7 @@
 // The Docket link: the Docket service opens one WebSocket into each agent's Accounts app (ws://agent-<id>:8790 +
 // LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
 // service dialled, so an agent can never speak for another; what it may see is decided by the service.
-import { Actor, Ask, HANDLE, Halt, Resumable, RunWait, Stage, Tool } from './docket-model.ts';
+import { Actor, Ask, HANDLE, Halt, RESUME_TO, Resumable, RunWait, STOP_CAUSES, Stage, Tool } from './docket-model.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -80,6 +80,11 @@ export const toDocket = {
         wait: RunWait.nullable().optional(),
         // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
         resumable: Resumable.optional(),
+        // the same, and why the run is over and by whom, kept by the agent's run as it ends (none: an agent from before;
+        // the service still works these out itself until every agent says them)
+        resumeTo: z.enum(RESUME_TO).optional(),
+        stopCause: z.enum(STOP_CAUSES).optional(),
+        stopBy: z.string().max(300).optional(), // the person (email) or the service that ended it
       }),
     ),
     output: Done,

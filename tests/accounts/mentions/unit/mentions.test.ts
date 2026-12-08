@@ -7,15 +7,16 @@ import * as companions from '#accounts/src/companions.ts';
 import { eq } from 'drizzle-orm';
 import { mentions as rows, openRuns } from '#accounts/src/db/index.ts';
 import { HALT_TRIES } from '@agentlab/core/docket-model';
-import { freshMention, mentionState } from '#accounts/src/docket/mention-machine.ts';
+import { freshMention, mentionState } from '#accounts/src/features/mentions/machine.ts';
 import { ReleasedError } from '@agentlab/platform/queue';
 import { stopAll, testCtx, until, within, type TestCtx } from '#accounts/src/testing.ts';
-import type { Chats, Turn } from '#accounts/src/docket/chats.ts';
+import type { Chats, Turn } from '#accounts/src/utils/chats.ts';
 import { ChatsService } from '#accounts/src/features/chats/index.ts';
 import type { ChatsShape } from '#accounts/src/layers.ts';
-import { RunsDatabase } from '#accounts/src/utils/db.ts';
+import { MentionsRepository } from '#accounts/src/features/mentions/index.ts';
+import { RunsDatabase, type RunsDb } from '#accounts/src/utils/db.ts';
 import { Effect, Layer } from 'effect';
-import * as mentions from '#accounts/src/docket/mentions.ts';
+import * as mentions from '#accounts/src/features/mentions/utils/run.ts';
 
 const closers: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -38,6 +39,7 @@ class World implements Chats {
   paused: number | undefined;
   readonly ctx: TestCtx;
   readonly owners: ChatsShape;
+  readonly db: RunsDb;
   readonly deps: mentions.MentionDeps;
   readonly stopping = new AbortController();
   jobs: Promise<void>[] = []; // every mention run started, ended before the database closes
@@ -49,9 +51,15 @@ class World implements Chats {
     this.owners = Effect.runSync(
       ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Layer.succeed(RunsDatabase, db))),
     );
+    this.db = db;
     this.deps = {
       ctx: this.ctx,
-      db,
+      repo: Effect.runSync(
+        MentionsRepository.pipe(
+          Effect.provide(MentionsRepository.layer),
+          Effect.provide(Layer.succeed(RunsDatabase, db)),
+        ),
+      ),
       chats: this,
       owners: this.owners,
       pausedUntil: () => Promise.resolve(this.paused),
@@ -218,13 +226,14 @@ describe('mention runs', () => {
       (n) => n === 1,
     ); // waiting on its chat, reading the run each pollMs
     let reads = 0;
-    const db = w.deps.db;
-    w.deps.db = new Proxy(db, {
-      get: (target, key, receiver) => {
-        if (key === 'select') reads += 1;
-        return Reflect.get(target, key, receiver) as unknown;
+    const repo = w.deps.repo;
+    w.deps.repo = {
+      ...repo,
+      get: (id) => {
+        reads += 1;
+        return repo.get(id);
       },
-    });
+    };
     await until(
       () => reads,
       (n) => n > 0,
@@ -488,7 +497,7 @@ describe('mention runs', () => {
     const m = mention('m1');
     mentions.dispatched(w.deps, m);
     const context = { thread: 't5', started: 1, reply: '', why: '' };
-    w.deps.db
+    w.db
       .update(rows)
       .set({ state: 'overdue' as 'stopping', context })
       .where(eq(rows.mentionId, 'm1'))
@@ -505,7 +514,7 @@ describe('mention runs', () => {
     const m = mention('m1');
     mentions.dispatched(w.deps, m);
     const context = { thread: 't7', started: 1, reply: 'kept', why: '' };
-    w.deps.db.update(rows).set({ state: 'replied', context }).where(eq(rows.mentionId, 'm1')).run();
+    w.db.update(rows).set({ state: 'replied', context }).where(eq(rows.mentionId, 'm1')).run();
     await w.run(m);
     expect(w.started).toHaveLength(0);
     expect(w.mcp.find((x) => x.message['method'] === 'tools/call')?.thread).toBe('t7');
@@ -520,7 +529,7 @@ describe('mention runs', () => {
     maya(w.ctx);
     const m = mention('m1');
     mentions.dispatched(w.deps, m);
-    w.deps.db
+    w.db
       .update(rows)
       .set({ state: 'started', thread: 't9', context: null, at: w.ctx.now() })
       .where(eq(rows.mentionId, 'm1'))

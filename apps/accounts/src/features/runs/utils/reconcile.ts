@@ -5,20 +5,19 @@
 // look again soon, never a move.
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { desc, eq } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '../pipeline-machine.ts';
-import { coveredBy, readPlan, readReview, readWork } from '../handoff.ts';
-import { follow, observed, restoreTurn, saveTurn } from '../turn-machine.ts';
+import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '../machine.ts';
+import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
+import { follow, observed, restoreTurn, saveTurn } from '../turn.machine.ts';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/platform/review/triage';
 import { endedBy } from '@agentlab/t3';
-import { handovers, runs } from '../../db/index.ts';
+import { RunsRepository, type RunSummary } from '../repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { seen } from '../chats.ts';
-import { handoverOver, moveHandover } from '../handover-machine.ts';
+import { seen } from '../../../utils/chats.ts';
+import { handoverOver, ReviewsService } from '../../reviews/index.ts';
 import {
   chatOf,
   folder,
@@ -32,16 +31,16 @@ import {
   type Loaded,
   type PipelineDeps,
   type Report,
-} from '../pipeline.ts';
-import { pick } from '../repos.ts';
+} from './pipeline.ts';
+import { pick } from '../../workspace/index.ts';
 import { chatsOf } from './effects.ts';
-import type { GitHubFailed, T3Unreachable } from './errors.ts';
-import { prState } from './github.ts';
+import type { GitHubFailed, T3Unreachable } from '../errors.ts';
+import { prState } from './pr.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner.ts';
 import { earlier } from './resume.ts';
-import { Deps, locked, nowS, T3, type Services } from './services.ts';
-import { apply, loadWith, note, patch } from './store.ts';
+import { Deps, locked, nowS, T3, type Services } from '../layer.ts';
+import { apply, load, note, patch } from './moves.ts';
 
 export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running again this often (a cheap read)
 const OWNER_LOOK_MS = 5 * 60_000; // a run waiting on its owner's answer looks again this often (their call kicks it)
@@ -57,7 +56,7 @@ export function tick(runId: string): Effect.Effect<number | undefined, never, Se
     `tick:${runId}`,
     Effect.gen(function* tick() {
       const d = yield* Deps;
-      const run = loadWith(d, runId);
+      const run = yield* load(runId);
       if (!run) return undefined;
       yield* set({
         run: { id: runId, attempt: run.snapshot.context.attempt },
@@ -187,34 +186,40 @@ export function projectOf(
   d: PipelineDeps,
   runId: string,
   dispatch: Dispatch,
-): Effect.Effect<{ folder: string; why: string } | { error: string }> {
-  return Effect.promise(async () => {
-    const repos = await d.workspace.repos();
-    const where = d.ctx.env.workspace;
-    const listed = repos.map((r) => r.folder).join(', ') || 'none';
-    const set = dispatch.settings.repo ?? '';
-    if (set) {
-      const found = repoFolder(set, repos);
-      if (found) return { folder: found, why: '' };
-      return {
-        error: `The repository set for it, ${set}, is not in ${where} (there: ${listed}). Clone it there or change the setting.`,
-      };
-    }
-    const history = d.db
-      .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts })
-      .from(runs)
-      .orderBy(desc(runs.updatedMs))
-      .all()
-      .filter((r) => r.runId !== runId && (r.dispatch as Dispatch).issue.board.id === dispatch.issue.board.id)
-      .map((r) => str((r.facts as Partial<Facts>).project))
-      .filter(Boolean);
-    const hints = (dispatch as Partial<Dispatch>).hints ?? { comments: [], links: [] }; // none on a run from before them
-    const picked = await pick(d.workspace, (prompt) => d.ask(prompt), { issue: dispatch.issue, hints, history });
-    if (picked) return picked;
-    return {
-      error: `Couldn't tell which repository this is for (in ${where}: ${listed}). Name a file or the repository in the issue, or set the board's repository.`,
-    };
+): Effect.Effect<{ folder: string; why: string } | { error: string }, never, RunsRepository> {
+  return Effect.gen(function* projectOf() {
+    const all = yield* (yield* RunsRepository).recent();
+    return yield* Effect.promise(() => projectIn(d, runId, dispatch, all));
   });
+}
+
+async function projectIn(
+  d: PipelineDeps,
+  runId: string,
+  dispatch: Dispatch,
+  all: readonly RunSummary[],
+): Promise<{ folder: string; why: string } | { error: string }> {
+  const repos = await d.workspace.repos();
+  const where = d.ctx.env.workspace;
+  const listed = repos.map((r) => r.folder).join(', ') || 'none';
+  const set = dispatch.settings.repo ?? '';
+  if (set) {
+    const found = repoFolder(set, repos);
+    if (found) return { folder: found, why: '' };
+    return {
+      error: `The repository set for it, ${set}, is not in ${where} (there: ${listed}). Clone it there or change the setting.`,
+    };
+  }
+  const history = all
+    .filter((r) => r.runId !== runId && (r.dispatch as Dispatch).issue.board.id === dispatch.issue.board.id)
+    .map((r) => str((r.facts as Partial<Facts>).project))
+    .filter(Boolean);
+  const hints = (dispatch as Partial<Dispatch>).hints ?? { comments: [], links: [] }; // none on a run from before them
+  const picked = await pick(d.workspace, (prompt) => d.ask(prompt), { issue: dispatch.issue, hints, history });
+  if (picked) return picked;
+  return {
+    error: `Couldn't tell which repository this is for (in ${where}: ${listed}). Name a file or the repository in the issue, or set the board's repository.`,
+  };
 }
 
 // --- a chat stage ----------------------------------------------------------------------------------------------------
@@ -514,7 +519,8 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
   return Effect.gen(function* companionReview() {
     const ctx = run.snapshot.context;
     const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
-    let row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
+    const reviews = yield* ReviewsService;
+    let row = yield* reviews.get(id);
     if (!row) return d.pollMs; // its startReview effect makes it
     if (!handoverOver(row.state)) {
       const now = yield* nowS;
@@ -530,9 +536,7 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
             `the companion did not pick it up within ${Math.round(d.pickupS / 60)} minutes`
           : now - (row.taken ?? row.created) - held >= d.companionWaitS && 'no answer from the companion';
       if (!late) return d.pollMs;
-      const state = moveHandover(row.state, { type: 'refuse' });
-      d.db.update(handovers).set({ state, problem: late, answered: now }).where(eq(handovers.id, id)).run();
-      row = { ...row, state, problem: late };
+      row = yield* reviews.refuse(row, late, now);
     }
     if (row.state === 'withdrawn') {
       // the owner stopped the review: final, so the run holds; their Nudge hands the PR over again

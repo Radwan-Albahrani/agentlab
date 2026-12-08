@@ -1,6 +1,5 @@
 // How an over run is kept in runs.db's columns: where it can be taken back to, and why it is over and by whom.
-import type { Resumable } from '@agentlab/core/docket-model';
-import type { ResumeTo, StopCause } from '../schema.ts';
+import type { Resumable, ResumeTo, StopCause } from '@agentlab/core/docket-model';
 
 const RESUME_TO_OF: Record<Resumable, ResumeTo> = { '': '', plan: 'plan', approved: 'work', review: 'review' };
 const STOPPED_BY = 'stopped by ';

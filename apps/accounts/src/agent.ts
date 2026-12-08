@@ -13,18 +13,12 @@ import { releaseWorktrees, triage } from './bridge.ts';
 import { modelSettingsOf, t3Of } from './t3.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import { runs, type RunsDb } from './db/index.ts';
-import { realChats, type Chats } from './docket/chats.ts';
+import type { RunsDb } from './utils/db.ts';
+import { realChats, type Chats } from './utils/chats.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
-import * as mentions from './docket/mentions.ts';
-import { drain, pendingRuns } from './docket/core/effects.ts';
-import { NotWaiting } from './docket/core/errors.ts';
-import * as owner from './docket/core/owner.ts';
-import { tick } from './docket/core/reconcile.ts';
-import { run as runDocket } from './docket/core/services.ts';
-import { loadWith } from './docket/core/store.ts';
-import * as pipeline from './docket/pipeline.ts';
-import { realWorkspace, type Workspace } from './docket/repos.ts';
+import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from './features/runs/index.ts';
+import type { Mention, MentionDeps } from './features/mentions/index.ts';
+import type { Workspace } from './features/workspace/index.ts';
 import { due, enqueue, runIndex } from './codeindex-job.ts';
 import {
   AGENT,
@@ -41,7 +35,15 @@ import {
   release,
 } from './queue.ts';
 import { postpone, resume, SCAN_MS } from './features/waits/index.ts';
-import { featuresOf, type Features } from './layers.ts';
+import {
+  featuresOf,
+  mentionsOf,
+  runsOf,
+  workspaceOf,
+  type Features,
+  type MentionsShape,
+  type RunsShape,
+} from './layers.ts';
 import { shQuote } from './shell.ts';
 import * as pool from './pool.ts';
 import { SignIns } from './signin.ts';
@@ -62,24 +64,17 @@ export interface Agent {
   watchQueue: Queue;
   lookQueue: Queue; // the watch's looks into claims, on their own lane
   watch: watchEngine.WatchDeps;
-  pipeline: pipeline.PipelineDeps;
-  mentions: mentions.MentionDeps;
+  pipeline: PipelineDeps;
+  runs: RunsShape; // what the agent does for a Docket run (src/features/runs)
+  mentions: MentionsShape; // a companion's @mention runs (src/features/mentions)
   stop(): void; // the service stops: pipeline steps, mention runs and watch steps waiting on their chats let go
 }
 
 const POOL_LOOK_S = 30; // how long one read of the pool's usage serves
 const STEP_SLOTS = 16; // the Docket worker's concurrency: steps and mentions running at once
 
-export function workspaceOf(ctx: Ctx): Workspace {
-  return realWorkspace(ctx.env.workspace, ctx.sh);
-}
-
 // What the Docket service knows of this agent's companions, its own chats' tools and its workspace's repositories.
-export async function tellCompanions(
-  ctx: Ctx,
-  client: ToDocket,
-  workspace: Workspace = workspaceOf(ctx),
-): Promise<void> {
+export async function tellCompanions(ctx: Ctx, client: ToDocket, workspace: Workspace): Promise<void> {
   await client.companions({
     own: companions.ownTools(ctx),
     repos: await workspace.repos(),
@@ -104,12 +99,13 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       if (r.code) ctx.log.warn('the agent notes were not updated:', r.out.slice(0, 200));
     },
   });
-  const workspace = workspaceOf(ctx);
+  const workspace = workspaceOf(ctx.env.workspace, ctx.sh).plain;
   const link = new DocketLink(ctx, async (client) => {
     await tellCompanions(ctx, client, workspace);
-    for (const p of pendingRuns(pipe)) if (p.lane === 'link') await pipe.drain(p.runId, 'link'); // reports held while it was down
+    // reports held while it was down
+    for (const p of await Effect.runPromise(runs.pending)) if (p.lane === 'link') await pipe.drain(p.runId, 'link');
     // runs that ended before Docket knew what they can go back to
-    await runDocket(pipe, 'resumables', {}, owner.reportResumables()).catch(() => undefined);
+    await Effect.runPromise(runs.reportResumables).catch(() => undefined);
   });
   let poolSeen: [number, number | undefined] | undefined; // when the pool was last read, and when it frees Claude
   const poolFreeAt = async () => {
@@ -127,11 +123,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   let reports = 0; // a mention's reports, for their job ids
   const stopping = new AbortController();
   // its Docket card, for people reading a run's jobs
-  const cardOf = (runId: string) => {
-    const issue = loadWith(pipe, runId)?.dispatch.issue;
-    return { card: issue?.identifier ?? '', cardUrl: issue?.url ?? '' };
-  };
-  const pipe: pipeline.PipelineDeps = {
+  const cardOf = (runId: string) => Effect.runPromise(runs.card(runId));
+  const pipe: PipelineDeps = {
     ctx,
     db,
     chats,
@@ -139,10 +132,16 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       const r = await ctx.sh.exec(['gh', ...args], { cwd: ctx.env.workspace, timeoutMs: 120_000 });
       return { code: r.code, out: (r.stdout || r.stderr).trim() };
     },
-    kick: (runId, delayMs = 0) =>
-      schedule(docketQueue, docketTick, `tick-${safe(runId)}`, { runId, ...cardOf(runId) }, delayMs),
-    drain: (runId, lane, delayMs = 0) =>
-      schedule(docketQueue, docketEffects, `fx-${safe(runId)}-${lane}`, { runId, lane, ...cardOf(runId) }, delayMs),
+    kick: async (runId, delayMs = 0) =>
+      schedule(docketQueue, docketTick, `tick-${safe(runId)}`, { runId, ...(await cardOf(runId)) }, delayMs),
+    drain: async (runId, lane, delayMs = 0) =>
+      schedule(
+        docketQueue,
+        docketEffects,
+        `fx-${safe(runId)}-${lane}`,
+        { runId, lane, ...(await cardOf(runId)) },
+        delayMs,
+      ),
     link: () => link.client,
     role: (handle) => roleOf(ctx, handle),
     hasBot: () => companions.hasBot(ctx),
@@ -155,13 +154,13 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
     modelSettings: () => modelSettingsOf(ctx),
     pollMs: 5000,
-    pickupS: pipeline.PICKUP_S,
+    pickupS: PICKUP_S,
     companionWaitS: 3 * 3600,
     stallS: STALL_S,
   };
-  const ment: mentions.MentionDeps = {
+  const runs = runsOf(pipe);
+  const ment: Omit<MentionDeps, 'repo'> = {
     ctx,
-    db,
     chats,
     owners: features.chats,
     pausedUntil,
@@ -180,7 +179,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     },
     pollMs: 5000,
     checkMs: HALT_CHECK_MS,
-    retryMs: pipeline.HALT_RETRY_S * 1000,
+    retryMs: HALT_RETRY_S * 1000,
     stopped: stopping.signal,
   };
   const watch: watchEngine.WatchDeps = {
@@ -210,7 +209,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     lookQueue,
     watch,
     pipeline: pipe,
-    mentions: ment,
+    runs,
+    mentions: mentionsOf(db, ment),
     stop: () => {
       stopping.abort();
     },
@@ -229,32 +229,27 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
     if (error instanceof NotWaiting) throw refuse(409, error.why);
     throw error;
   };
-  const d = a.pipeline;
-  const fields = (runId: string) => ({ run: { id: runId } });
   return {
     hello: () => Promise.resolve({ agent: a.ctx.env.agentId }),
     runMention: async (input) => {
-      if (!mentions.fromOwner(a.ctx, input.comment.by))
-        throw refuse(403, "only this agent's owner starts its companions");
-      mentions.dispatched(a.mentions, input);
+      if (!a.mentions.fromOwner(input.comment.by)) throw refuse(403, "only this agent's owner starts its companions");
+      await Effect.runPromise(a.mentions.dispatched(input));
       await add(a.docketQueue, mentionRun, input, { jobId: `mention-${safe(input.mentionId)}` });
       return { ok: true as const };
     },
     startRun: async (input) => {
-      await runDocket(d, 'start', fields(input.runId), owner.startRun(input));
+      await Effect.runPromise(a.runs.start(input));
       return { ok: true as const };
     },
     decide: async (input) => {
-      await runDocket(d, 'decide', fields(input.runId), owner.decide(input)).catch(refused);
+      await Effect.runPromise(a.runs.decide(input)).catch(refused);
       return { ok: true as const };
     },
     stopRun: async (input) => {
-      await runDocket(d, 'stop', fields(input.runId), owner.stopRun(input.runId, input.by));
+      await Effect.runPromise(a.runs.stop(input.runId, input.by));
       return { ok: true as const };
     },
-    steer: async (input) => ({
-      taken: await runDocket(d, 'steer', fields(input.runId), owner.steer(input.runId, input.text)),
-    }),
+    steer: async (input) => ({ taken: await Effect.runPromise(a.runs.steer(input.runId, input.text)) }),
   };
 }
 
@@ -320,18 +315,16 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
     DOCKET,
     [
       handle(docketTick, async (data, job, cancelled) => {
-        const d = a.pipeline;
         // cancelled by its owner: the run stops, as its card's Stop does
         cancelled.addEventListener('abort', () => {
           const by = String(cancelled.reason);
-          void runDocket(d, 'stop', { run: { id: data.runId } }, owner.stopRun(data.runId, by)).catch(() => undefined);
+          void Effect.runPromise(a.runs.stop(data.runId, by)).catch(() => undefined);
         });
-        const next = await runDocket(d, 'tick', { run: { id: data.runId } }, tick(data.runId), cancelled);
+        const next = await Effect.runPromise(a.runs.tick(data.runId), { signal: cancelled });
         await again(job.id, next === undefined ? undefined : Date.now() + next, 'the next look');
       }),
       handle(docketEffects, async (data, job, cancelled) => {
-        const fields = { run: { id: data.runId }, effect: { lane: data.lane } };
-        const due = await runDocket(a.pipeline, 'effects', fields, drain(data.runId, data.lane), cancelled);
+        const due = await Effect.runPromise(a.runs.drain(data.runId, data.lane), { signal: cancelled });
         await again(job.id, due, 'its next try');
       }),
       handle(pipelineStep, (data) => a.pipeline.kick(data.runId)),
@@ -340,17 +333,20 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
         stopChatOn(cancelled, ctx, a.mentions.chats, () => (job.data as { thread?: string }).thread);
         // cancelled by its owner: its machine stops the chat in a job of its own, which sees T3 settle it
         cancelled.addEventListener('abort', () => {
-          void mentions.cancel(a.mentions, job.data as typeof data, String(cancelled.reason)).catch(() => undefined);
+          void Effect.runPromise(a.mentions.cancel(job.data as Mention, String(cancelled.reason))).catch(
+            () => undefined,
+          );
         });
         let kept = data;
-        return mentions.runMention(
-          a.mentions,
-          data,
-          async (change) => {
-            kept = { ...kept, ...change };
-            await job.updateData(kept);
-          },
-          cancelled,
+        return Effect.runPromise(
+          a.mentions.run(
+            data,
+            async (change) => {
+              kept = { ...kept, ...change };
+              await job.updateData(kept);
+            },
+            cancelled,
+          ),
         );
       }),
       handle(docketReport, async (data) => {
@@ -391,7 +387,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   return [agentWorker, docketWorker, indexWorker, ...watchWorkers(ctx, a.watch, connection)];
 }
 
-export function roleOf(ctx: Ctx, handle: string | undefined): ReturnType<pipeline.PipelineDeps['role']> {
+export function roleOf(ctx: Ctx, handle: string | undefined): ReturnType<PipelineDeps['role']> {
   const c = handle ? companions.find(ctx, handle) : undefined;
   return c ? { name: c.name, role: c.role, prompt: c.prompt } : undefined;
 }
@@ -400,10 +396,9 @@ export function roleOf(ctx: Ctx, handle: string | undefined): ReturnType<pipelin
 // before the reconciler left none of its jobs; a crash may have lost a kick).
 export async function docketSweep(a: Agent): Promise<void> {
   const d = a.pipeline;
-  const done = new Set(['stopped', 'merged']); // a failed run may still be halting its chats
-  const going = d.db.select({ runId: runs.runId, stage: runs.stage }).from(runs).all();
-  for (const r of going) if (!done.has(r.stage)) await d.kick(r.runId);
-  for (const p of pendingRuns(d)) await d.drain(p.runId, p.lane);
+  // a failed run may still be halting its chats
+  for (const runId of await Effect.runPromise(a.runs.going)) await d.kick(runId);
+  for (const p of await Effect.runPromise(a.runs.pending)) await d.drain(p.runId, p.lane);
 }
 
 // Each minute: a repository cloned into the workspace or removed from it reaches the Docket service.

@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ReleasedError } from '@agentlab/platform/queue';
 import { handovers, openRuns, watchHits, watchReads, watchRepos, watchTools } from '#accounts/src/db/index.ts';
-import type { Chats } from '#accounts/src/docket/chats.ts';
+import type { Chats } from '#accounts/src/utils/chats.ts';
 import { testCtx, within, type TestCtx } from '#accounts/src/testing.ts';
 import { APPROVAL_REQUIRED, type Pending, type WatchChats } from '#accounts/src/watch/chats.ts';
 import * as engine from '#accounts/src/watch/engine.ts';

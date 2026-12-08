@@ -3,11 +3,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { effects, runs } from '#accounts/src/db/index.ts';
-import { drain, RETRY_S } from '#accounts/src/docket/core/effects.ts';
-import { approved, toReview } from '#accounts/src/docket/core/flows.ts';
-import { decide, reportResumables, startRun, stopRun } from '#accounts/src/docket/core/owner.ts';
-import { tick } from '#accounts/src/docket/core/reconcile.ts';
-import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import { drain, RETRY_S } from '#accounts/src/features/runs/utils/effects.ts';
+import { decide, reportResumables, startRun, stopRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { tick } from '#accounts/src/features/runs/utils/reconcile.ts';
+import { approved, toReview } from '../../../support/accounts/flows.ts';
+import { dispatch, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

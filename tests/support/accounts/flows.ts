@@ -1,9 +1,9 @@
 // The common ways into a run for the core's tests: to its review, to its approved plan, a companion's answer.
 import { eq } from 'drizzle-orm';
-import { handovers } from '../../db/index.ts';
-import { moveHandover, type HandoverEvent } from '../handover-machine.ts';
-import { decide, startRun } from './owner.ts';
-import { dispatch, PLAN, PR, type World } from './testing.ts';
+import { handovers } from '#accounts/src/db/index.ts';
+import { moveHandover, type HandoverEvent } from '#accounts/src/features/reviews/handover.machine.ts';
+import { decide, startRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { dispatch, PLAN, PR, type World } from './world.ts';
 
 // From a fresh start to its review: the review chat running, or the PR handed to the companion.
 export async function toReview(w: World, d = dispatch()): Promise<void> {

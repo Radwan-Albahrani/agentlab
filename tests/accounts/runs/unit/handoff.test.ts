@@ -1,7 +1,7 @@
 // What a run's chat hands over, read once its turn finished: a plan (one PR, or split into parts), the work against
 // the plan's steps (the completion guard), a fix round, a review verdict, or a question for the owner.
 import { describe, expect, test } from 'bun:test';
-import { coveredBy, partsOf, readPlan, readReview, readWork } from '#accounts/src/docket/handoff.ts';
+import { coveredBy, partsOf, readPlan, readReview, readWork } from '#accounts/src/features/runs/utils/handoff.ts';
 
 const PLAN = ['Read the redirect', 'Fix it', 'Test it'];
 const DONE = [1, 2, 3].map((step) => ({ step, done: true }));

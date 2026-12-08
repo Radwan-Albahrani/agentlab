@@ -27,20 +27,20 @@ import {
   type RunWait,
   type Stage,
 } from '@agentlab/core/docket-model';
-import { stageOf, type Effect as Owes, type PipelineSnapshot } from './pipeline-machine.ts';
+import { stageOf, type Effect as Owes, type PipelineSnapshot } from '../machine.ts';
 import type { Finding, Part } from './handoff.ts';
-import type { SavedTurn } from './turn-machine.ts';
+import type { SavedTurn } from '../turn.machine.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
-import type { Ctx } from '../ctx.ts';
-import type { RunsDb } from '../db/index.ts';
-import type { Services } from './core/services.ts';
-import type { ToDocket } from './link.ts';
+import type { Ctx } from '../../../ctx.ts';
+import type { RunsDb } from '../../../utils/db.ts';
+import type { Services } from '../layer.ts';
+import type { ToDocket } from '../../../docket/link.ts';
 import type { Lane } from './owed.ts';
-import type { Chats } from './chats.ts';
-import type { Workspace } from './repos.ts';
-import { brief as reviewBrief } from './review-plan.ts';
+import type { Chats } from '../../../utils/chats.ts';
+import type { Workspace } from '../../workspace/index.ts';
+import { reviewBrief } from '../../reviews/index.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
 export type Decision = z.output<typeof toAgent.decide.input>;

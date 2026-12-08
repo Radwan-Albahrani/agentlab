@@ -6,12 +6,15 @@ import { CallError } from '@agentlab/core';
 import { Clock, Context, Duration, Effect, Layer, Schedule, Semaphore } from 'effect';
 import { withLogger } from 'evlog/effect';
 import { T3, type T3Client } from '@agentlab/t3';
-import type { PipelineDeps } from '../pipeline.ts';
-import type { ToDocket } from '../link.ts';
-import type { Lane } from '../owed.ts';
+import type { PipelineDeps } from './utils/pipeline.ts';
+import type { ToDocket } from '../../docket/link.ts';
+import type { Lane } from './utils/owed.ts';
 import { t3Of } from '../../t3.ts';
+import { RunsDatabase, type RunsDb } from '../../utils/db.ts';
+import { ReviewsService } from '../reviews/index.ts';
+import { RunsRepository } from './repository.ts';
 import { DocketRefused, GitHubFailed, LinkDown, T3Unreachable, type DocketError } from './errors.ts';
-import { failed, type Fields } from './log.ts';
+import { failed, type Fields } from './utils/log.ts';
 
 const CALL_TIMEOUT = Duration.seconds(30);
 // a blip, tried again at once inside the same try: 1 s, 2 s, 4 s
@@ -39,7 +42,11 @@ export interface RunJobs {
 }
 export class Jobs extends Context.Service<Jobs, RunJobs>()('docket/Jobs') {}
 
-export type Services = Deps | T3 | Link | GitHub | Jobs;
+export type Services = Deps | T3 | Link | GitHub | Jobs | RunsRepository | ReviewsService;
+
+// The runs' and the hand-overs' rows, on runs.db.
+export const storageLayer = (db: RunsDb): Layer.Layer<RunsRepository | ReviewsService> =>
+  Layer.mergeAll(RunsRepository.layer, ReviewsService.layer).pipe(Layer.provide(Layer.succeed(RunsDatabase, db)));
 
 // One call out: a timeout, a few quick tries for a blip, the rest typed.
 function call<A, E extends DocketError>(
@@ -113,6 +120,7 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
       kick: (runId, delayMs) => Effect.promise(() => d.kick(runId, delayMs)),
       drain: (runId, lane, delayMs) => Effect.promise(() => d.drain(runId, lane, delayMs)),
     }),
+    storageLayer(d.db),
   );
 }
 
@@ -131,8 +139,16 @@ export function locked<A, E, R>(key: string, work: Effect.Effect<A, E, R>): Effe
   return lock.withPermits(1)(work);
 }
 
-// Runs a unit of the core as one wide event (`docket.<action>`), with the live services or the test's; a cancel of
-// `signal` interrupts it. Its typed failure rejects, after the event logged its why and fix.
+// A unit of the core as one wide event (`docket.<action>`); its typed failure is logged with its why and fix, then fails.
+export function unit<A, E extends DocketError, R>(
+  action: string,
+  fields: Fields,
+  program: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  return program.pipe(Effect.tapError(failed), withLogger(`docket.${action}`, { fields }));
+}
+
+// The same, run with the live services or the test's; a cancel of `signal` interrupts it. Its failure rejects.
 export function run<A>(
   d: PipelineDeps,
   action: string,
@@ -140,6 +156,6 @@ export function run<A>(
   program: Effect.Effect<A, DocketError, Services>,
   signal?: AbortSignal,
 ): Promise<A> {
-  const unit = program.pipe(Effect.tapError(failed), Effect.provide(d.layer ?? liveLayer(d)));
-  return Effect.runPromise(unit.pipe(withLogger(`docket.${action}`, { fields })), signal ? { signal } : undefined);
+  const provided = unit(action, fields, program).pipe(Effect.provide(d.layer ?? liveLayer(d)));
+  return Effect.runPromise(provided, signal ? { signal } : undefined);
 }

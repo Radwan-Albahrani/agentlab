@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { expect } from 'bun:test';
 import type { T3Client } from '@agentlab/t3';
 import { Effect } from 'effect';
-import { t3Of } from '../../t3.ts';
-import { folder } from '../pipeline.ts';
-import { decide, startRun } from './owner.ts';
-import { liveT3 } from './services.ts';
+import { t3Of } from '#accounts/src/t3.ts';
+import { folder } from '#accounts/src/features/runs/utils/pipeline.ts';
+import { decide, startRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { liveT3 } from '#accounts/src/features/runs/layer.ts';
 import { T3Sim } from './t3-sim.ts';
-import { dispatch, PLAN, PR, World } from './testing.ts';
+import { dispatch, PLAN, PR, World } from './world.ts';
 
 const opened: { w: World; sim: T3Sim }[] = [];
 

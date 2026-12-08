@@ -13,7 +13,7 @@ import {
   stuckOf,
   type PipelineEvent,
   type PipelineSettings,
-} from '#accounts/src/docket/pipeline-machine.ts';
+} from '#accounts/src/features/runs/machine.ts';
 import { CHAT_STAGES, HALT_CHECKS, HALT_TRIES, STAGES } from '@agentlab/core/docket-model';
 
 const SETTINGS: PipelineSettings = { plans: 'risky', merge: 'ask', rounds: 3 };

@@ -1,17 +1,26 @@
-// The features already shaped as Effect services, built once from what the app opened: runs.db, the agent queue, T3 and
-// the models feature's files. The rest of the app reaches them through the shapes this gives.
+// The features shaped as Effect services, built once from what the app opened: runs.db, the agent queue, T3 and the
+// models feature's files; the workspace from where it is; the runs' and mentions' services from the agent's wiring (the
+// link, chats and queues they run on). The rest of the app reaches them through the shapes this gives.
 import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
 import { ChatsService } from './features/chats/index.ts';
+import { MentionHost, MentionsService, type MentionDeps } from './features/mentions/index.ts';
 import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from './features/models/index.ts';
+import { ReviewsService } from './features/reviews/index.ts';
+import { liveLayer, RunReviews, RunsService, type PipelineDeps } from './features/runs/index.ts';
 import { WaitsController, WaitsService } from './features/waits/index.ts';
+import { WorkspaceHost, WorkspaceService } from './features/workspace/index.ts';
+import type { Shell } from './shell.ts';
 import { RunsDatabase, type RunsDb } from './utils/db.ts';
 import { AgentQueue } from './utils/queues.ts';
 
 export type ChatsShape = Context.Service.Shape<typeof ChatsService>;
 export type WaitsShape = Context.Service.Shape<typeof WaitsService>;
 export type ModelsShape = Context.Service.Shape<typeof ModelsService>;
+export type WorkspaceShape = Context.Service.Shape<typeof WorkspaceService>;
+export type RunsShape = Context.Service.Shape<typeof RunsService>;
+export type MentionsShape = Context.Service.Shape<typeof MentionsService>;
 
 export interface Features {
   chats: ChatsShape;
@@ -19,6 +28,8 @@ export interface Features {
   waitsController: Context.Service.Shape<typeof WaitsController>;
   models: ModelsShape;
   modelsController: Context.Service.Shape<typeof ModelsController>;
+  reviews: Context.Service.Shape<typeof ReviewsService>;
+  runReviews: Context.Service.Shape<typeof RunReviews>;
 }
 
 // What the models feature reads and writes, and how the agent's notes are rewritten; none: it touches no file.
@@ -43,7 +54,14 @@ export function featuresLayer(db: RunsDb, agentQueue: Queue, t3: T3Client, model
       ),
     ),
   );
-  return Layer.mergeAll(ChatsService.layer, WaitsService.layer, WaitsController.layer, modelsLayer).pipe(
+  return Layer.mergeAll(
+    ChatsService.layer,
+    WaitsService.layer,
+    WaitsController.layer,
+    ReviewsService.layer,
+    RunReviews.layer,
+    modelsLayer,
+  ).pipe(
     Layer.provide(
       Layer.mergeAll(Layer.succeed(RunsDatabase, db), Layer.succeed(AgentQueue, agentQueue), Layer.succeed(T3, t3)),
     ),
@@ -58,7 +76,40 @@ export function featuresOf(db: RunsDb, agentQueue: Queue, t3: T3Client, models?:
       waitsController: yield* WaitsController,
       models: yield* ModelsService,
       modelsController: yield* ModelsController,
+      reviews: yield* ReviewsService,
+      runReviews: yield* RunReviews,
     };
   });
   return Effect.runSync(services.pipe(Effect.provide(featuresLayer(db, agentQueue, t3, models))));
+}
+
+// The agent's workspace: the folder its repositories are cloned in, read through the shell.
+export function workspaceOf(root: string, sh: Shell): WorkspaceShape {
+  const workspace = Effect.gen(function* workspace() {
+    return yield* WorkspaceService;
+  });
+  return Effect.runSync(
+    workspace.pipe(
+      Effect.provide(WorkspaceService.layer.pipe(Layer.provide(Layer.succeed(WorkspaceHost, { root, sh })))),
+    ),
+  );
+}
+
+// What the agent does for a Docket run, on the services the run's deps give (the live ones, or a test's).
+export function runsOf(d: PipelineDeps): RunsShape {
+  const runs = Effect.gen(function* runs() {
+    return yield* RunsService;
+  });
+  return Effect.runSync(runs.pipe(Effect.provide(RunsService.layer.pipe(Layer.provide(d.layer ?? liveLayer(d))))));
+}
+
+// A companion's @mention runs, on runs.db and the agent's wiring.
+export function mentionsOf(db: RunsDb, host: Omit<MentionDeps, 'repo'>): MentionsShape {
+  const mentions = Effect.gen(function* mentions() {
+    return yield* MentionsService;
+  });
+  const layer = MentionsService.layer.pipe(
+    Layer.provide(Layer.mergeAll(Layer.succeed(RunsDatabase, db), Layer.succeed(MentionHost, host))),
+  );
+  return Effect.runSync(mentions.pipe(Effect.provide(layer)));
 }

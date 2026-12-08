@@ -9,21 +9,19 @@
 // machine's (mention-machine.ts), kept on its row; each step here does one side effect and sends the machine its fact.
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
-import { Effect } from 'effect';
+import { Effect, type Context } from 'effect';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/core/accounts';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
-import type { Ctx } from '../ctx.ts';
-import * as companions from '../companions.ts';
-import { mentions, type RunsDb } from '../db/index.ts';
+import type { Ctx } from '../../../ctx.ts';
+import * as companions from '../../../companions.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import type { mentionRun } from '../queue.ts';
-import { seen, type Chats } from './chats.ts';
-import type { ChatsShape } from '../layers.ts';
-import { going, pause } from './stopping.ts';
+import type { mentionRun } from '../../../queue.ts';
+import { seen, type Chats } from '../../../utils/chats.ts';
+import type { ChatsService } from '../../chats/index.ts';
+import { going, pause } from '../../../utils/stopping.ts';
 import {
   freshMention,
   mentionState,
@@ -32,7 +30,8 @@ import {
   restoreMention,
   type MentionEvent,
   type MentionSnapshot,
-} from './mention-machine.ts';
+} from '../machine.ts';
+import type { MentionsRepository } from '../repository.ts';
 
 export type Mention = z.output<typeof mentionRun.schema>;
 type Checkpoint = (patch: Partial<Mention>) => Promise<void>;
@@ -40,24 +39,23 @@ type Checkpoint = (patch: Partial<Mention>) => Promise<void>;
 export const GIVE_UP_S = 3600; // a chat that has not answered by then has failed
 export const MAX_CHATS = 2; // companions' chats at work at once; another mention waits for a slot
 
-const starting = new WeakMap<RunsDb, number>(); // chats being opened, not yet in the table as started
+type Repo = Context.Service.Shape<typeof MentionsRepository>;
+const starting = new WeakMap<Repo, number>(); // chats being opened, not yet in the table as started
 
-function chatsAtWork(d: MentionDeps): number {
-  return (
-    (starting.get(d.db) ?? 0) +
-    d.db
-      .select({ id: mentions.mentionId })
-      .from(mentions)
-      .where(inArray(mentions.state, ['started', 'reminded', 'stopping', 'confirming']))
-      .all().length
-  );
+// Takes a slot when one is free; the count and the claim follow each other with no wait between, so none is taken twice.
+async function claimSlot(d: MentionDeps): Promise<boolean> {
+  const started = await Effect.runPromise(d.repo.atWork());
+  const opening = starting.get(d.repo) ?? 0;
+  if (opening + started >= MAX_CHATS) return false;
+  starting.set(d.repo, opening + 1);
+  return true;
 }
 
 export interface MentionDeps {
   ctx: Ctx;
-  db: RunsDb;
+  repo: Repo; // the mentions' rows
   chats: Chats;
-  owners: ChatsShape; // whose each chat is (src/features/chats)
+  owners: Context.Service.Shape<typeof ChatsService>; // whose each chat is (src/features/chats)
   pausedUntil(): Promise<number | undefined>;
   report(
     mentionId: string,
@@ -153,9 +151,8 @@ function rootOf(m: Pick<Mention, 'root' | 'comment'>): string {
 // Noted as soon as the service's dispatch arrives, so a re-sent one is seen as the same.
 export function dispatched(d: MentionDeps, m: Pick<Mention, 'mentionId' | 'issue' | 'root' | 'comment' | 'companion'>) {
   const first = freshMention();
-  d.db
-    .insert(mentions)
-    .values({
+  Effect.runSync(
+    d.repo.add({
       mentionId: m.mentionId,
       issue: m.issue.identifier,
       root: rootOf(m),
@@ -163,14 +160,13 @@ export function dispatched(d: MentionDeps, m: Pick<Mention, 'mentionId' | 'issue
       state: mentionState(first),
       context: first.context,
       at: d.ctx.now(),
-    })
-    .onConflictDoNothing()
-    .run();
+    }),
+  );
 }
 
 // The run's machine as its row keeps it; a row from before machines comes back in its state, its chat from the row.
 export function mentionOf(d: MentionDeps, mentionId: string): MentionSnapshot | undefined {
-  const row = d.db.select().from(mentions).where(eq(mentions.mentionId, mentionId)).get();
+  const row = Effect.runSync(d.repo.get(mentionId));
   if (!row) return undefined;
   return restoreMention(row.state, row.context ?? { thread: row.thread, started: row.at, reply: '', why: '' });
 }
@@ -181,11 +177,9 @@ async function advance(d: MentionDeps, m: Mention, event: MentionEvent): Promise
   const before = mentionOf(d, m.mentionId) ?? freshMention();
   const after = moveMention(before, event);
   const state = mentionState(after);
-  d.db
-    .update(mentions)
-    .set({ state, context: after.context, thread: after.context.thread, at: d.ctx.now() })
-    .where(eq(mentions.mentionId, m.mentionId))
-    .run();
+  Effect.runSync(
+    d.repo.update(m.mentionId, { state, context: after.context, thread: after.context.thread, at: d.ctx.now() }),
+  );
   const told = reportOf(after);
   if (told && state !== mentionState(before)) {
     const { thread } = after.context;
@@ -197,20 +191,8 @@ async function advance(d: MentionDeps, m: Mention, event: MentionEvent): Promise
 
 // The chat this companion already has in this thread, when it takes the follow-up.
 async function earlier(d: MentionDeps, m: Mention): Promise<string> {
-  const row = d.db
-    .select({ thread: mentions.thread })
-    .from(mentions)
-    .where(
-      and(
-        eq(mentions.root, rootOf(m)),
-        eq(mentions.companion, m.companion ?? ''),
-        ne(mentions.thread, ''),
-        ne(mentions.mentionId, m.mentionId),
-      ),
-    )
-    .orderBy(desc(mentions.at))
-    .get();
-  if (row && (await d.chats.send(row.thread, followup(d.ctx, m))).ok) return row.thread;
+  const thread = await Effect.runPromise(d.repo.threadOf(rootOf(m), m.companion ?? '', m.mentionId));
+  if (thread && (await d.chats.send(thread, followup(d.ctx, m))).ok) return thread;
   return '';
 }
 
@@ -257,12 +239,11 @@ async function startChat(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Pr
     await waitOutUsageLimit(until * 1000); // its slot is free until the reset
     await pause(d.stopped, Math.max(d.pollMs, 1000));
   }
-  while (chatsAtWork(d) >= MAX_CHATS) await pause(d.stopped, Math.max(d.pollMs, 1000));
-  starting.set(d.db, (starting.get(d.db) ?? 0) + 1);
+  while (!(await claimSlot(d))) await pause(d.stopped, Math.max(d.pollMs, 1000));
   try {
     return await openChat(d, m, who, checkpoint);
   } finally {
-    starting.set(d.db, (starting.get(d.db) ?? 1) - 1);
+    starting.set(d.repo, (starting.get(d.repo) ?? 1) - 1);
   }
 }
 

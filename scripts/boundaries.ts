@@ -60,7 +60,7 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern: /server-runtime\.json/,
-    allowed: ['packages/t3/**', 'apps/accounts/src/docket/core/t3-sim.ts'],
+    allowed: ['packages/t3/**', 'tests/support/accounts/t3-sim.ts'],
     why: 'when T3 restarted is read by @agentlab/t3 (serverStarted, its restart rule) alone',
   },
   {

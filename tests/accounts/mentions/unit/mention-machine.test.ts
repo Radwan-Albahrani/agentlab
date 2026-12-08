@@ -9,7 +9,7 @@ import {
   reportOf,
   restoreMention,
   type MentionEvent,
-} from '#accounts/src/docket/mention-machine.ts';
+} from '#accounts/src/features/mentions/machine.ts';
 
 function run(events: MentionEvent[]) {
   return events.reduce(moveMention, freshMention());

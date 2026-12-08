@@ -2,11 +2,11 @@
 // a Nudge says continue, a Stop halts the chat.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { STALL_S } from '@agentlab/core/docket-model';
-import { folder } from '#accounts/src/docket/pipeline.ts';
-import type { NotWaiting } from '#accounts/src/docket/core/errors.ts';
-import { companion, toReview } from '#accounts/src/docket/core/flows.ts';
-import { decide, startRun, steer } from '#accounts/src/docket/core/owner.ts';
-import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import { folder } from '#accounts/src/features/runs/utils/pipeline.ts';
+import type { NotWaiting } from '#accounts/src/features/runs/errors.ts';
+import { decide, startRun, steer } from '#accounts/src/features/runs/utils/owner.ts';
+import { companion, toReview } from '../../../support/accounts/flows.ts';
+import { dispatch, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

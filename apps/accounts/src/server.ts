@@ -89,7 +89,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
-  serveBridge(app, { ctx, db: a.db, features: a.features, agentQueue: a.agentQueue, watch: a.watch });
+  serveBridge(app, { ctx, features: a.features, agentQueue: a.agentQueue, watch: a.watch });
   await serveLink(app, ctx, a.link);
   return app;
 }

@@ -5,9 +5,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
 import { FakeT3Db, type FakeMessage } from '@agentlab/t3/db/fake';
-import type { Exec, ExecOptions } from '../../shell.ts';
-import { fakeT3Mcp, type FakeMcp } from '../../testing.ts';
-import type { World } from './testing.ts';
+import type { Exec, ExecOptions } from '#accounts/src/shell.ts';
+import { fakeT3Mcp, type FakeMcp } from '#accounts/src/testing.ts';
+import type { World } from './world.ts';
 
 const DOWN = 'T3 server is not running';
 const CUT_S = 5; // how long a restart that cut a call keeps T3 down
