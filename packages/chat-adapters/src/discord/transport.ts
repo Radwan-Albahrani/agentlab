@@ -22,7 +22,7 @@ import { adapter, qualify, rawId } from '@agentlab/cluster';
 import type { Channel } from '@agentlab/companion-store';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
-import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
+import { EMOJI, cap, freeName, head, scalarText as str, emoji as shortcodes } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
@@ -129,10 +129,6 @@ type Job = () => Promise<void>;
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'bigint' ? String(v) : '';
 }
 
 function arr(v: unknown): Json[] {

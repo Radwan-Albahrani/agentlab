@@ -7,7 +7,7 @@ import type { Channel } from '@agentlab/companion-store';
 import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
-import { toSlack, withoutMention } from '../text.ts';
+import { onlyText as str, toSlack, withoutMention } from '../text.ts';
 import { say } from '../when.ts';
 import {
   type Action,
@@ -42,10 +42,6 @@ const UNTOUCHED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?:\/\/\S+/g;
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
 }
 
 function arr(v: unknown): Json[] {

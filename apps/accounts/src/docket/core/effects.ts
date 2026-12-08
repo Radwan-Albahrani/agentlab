@@ -40,6 +40,7 @@ import {
   type T3Refused,
   type T3Unreachable,
 } from './errors.ts';
+import { pulls } from '../../utils/github.ts';
 import { prState } from './github.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner.ts';
@@ -382,7 +383,7 @@ function prReady(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFaile
     const pr = run.facts.pr;
     if (pr && (yield* prState(run.facts))?.draft !== false) {
       const github = yield* GitHub;
-      const r = yield* github.gh(['pr', 'ready', String(pr.number), '-R', pr.repo]); // out of draft: the review starts
+      const r = yield* github.gh(pulls.ready(pr)); // out of draft: the review starts
       if (r.code && (yield* prState(run.facts))?.draft !== false) {
         return yield* Effect.fail(GitHubFailed.of(`gh pr ready: ${r.out.slice(0, 200)}`));
       }
@@ -484,8 +485,15 @@ function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed,
       const why = now.ci === 'failing' ? 'failing' : 'still running after an hour';
       return yield* refused(`Not merged: CI is ${why}. Merge it on GitHub once it is green (${link}).`, now.ci);
     }
+    const head = run.facts.review.head;
+    if (!head) return yield* refused(`Ready to merge: merge it on GitHub (${link}). No reviewed commit to pin it to.`);
+    if (now && now.head && now.head !== head) {
+      return yield* refused(
+        `Not merged: ${link} has commits pushed after its review (${head.slice(0, 12)}). Review it again or merge it on GitHub.`,
+      );
+    }
     const github = yield* GitHub;
-    const r = yield* github.gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash']);
+    const r = yield* github.gh(pulls.merge(pr, head));
     if (r.code) {
       if ((yield* prState(run.facts))?.state === 'MERGED') return yield* merged('merged on GitHub');
       // no right to merge (the GitHub sign-in can't), or GitHub refused: the owner merges, the run follows

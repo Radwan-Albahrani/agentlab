@@ -3,6 +3,9 @@
 // link when the target does not sync Linear. An issue its agent is working on stays.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   createBoard,
   labelsOf,
@@ -13,8 +16,12 @@ import {
   statusById,
   statusesOf,
 } from '../src/boards.ts';
+import { comment } from '../src/comments.ts';
 import { issues } from '../src/db/schema.ts';
+import { deleteBoard } from '../src/delete.ts';
+import { FileStore } from '../src/files.ts';
 import { historyOf } from '../src/history.ts';
+import { inbox } from '../src/inbox.ts';
 import { createIssue, findIssue, get, linksOf, moveIssue } from '../src/issues.ts';
 import { push, setKey } from '../src/linear/sync.ts';
 import { moveIssues } from '../src/move.ts';
@@ -63,6 +70,24 @@ describe('moving issues to another board', () => {
     expect(findIssue(s.w.ctx, 'SARA-1')?.id).toBe(issue.id);
     expect(findIssue(s.w.ctx, 'ENG-1')?.id).toBe(issue.id);
     expect(historyOf(s.w.ctx, issue.id)[0]).toMatchObject({ kind: 'moved_board', from: 'SARA-1', to: 'ENG-1' });
+  });
+
+  test('a notice follows its issue to the new board, and deleting the old board keeps it', async () => {
+    const s = await boards();
+    const ops = await teamBoard(s.w, 'OPS');
+    const issue = await createIssue(s.w.ctx, person(SARA), ops, { title: 'Passkeys' });
+    await comment(s.w.ctx, person(SARA), issue.id, '@omar a look?');
+    const mention = () => inbox(s.w.ctx, OMAR).items.filter((n) => n.kind === 'mention');
+    expect(mention()).toMatchObject([{ issue: 'OPS-1', board: 'OPS' }]);
+    await moveIssues(s.w.ctx, person(SARA), [issue.id], 'ENG');
+    expect(mention()).toMatchObject([{ issue: 'ENG-1', board: 'ENG', title: 'Passkeys' }]);
+    const files = mkdtempSync(join(tmpdir(), 'docket-files-'));
+    try {
+      await deleteBoard(s.w.ctx, { files: new FileStore(files), linear: s.deps }, person(SARA), ops.id, 'OPS');
+    } finally {
+      rmSync(files, { recursive: true, force: true });
+    }
+    expect(mention()).toMatchObject([{ issue: 'ENG-1', board: 'ENG' }]);
   });
 
   test('the caller edits both boards; an issue its agent is working on stays, saying why', async () => {

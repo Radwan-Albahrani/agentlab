@@ -442,7 +442,9 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
-  await page.route(/\/api\/agents\/admin\/watches$/, (route) => route.fulfill({ json: { watches: [], connectors: [] } }));
+  await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
+    route.fulfill({ json: { watches: [], connectors: [], waiting: 0 } }),
+  );
   await page.goto('/agents/admin#watches');
   await settled(page);
   await expect(page.getByRole('main').getByText('No PR watches yet')).toBeVisible();

@@ -139,7 +139,13 @@ describe.skipIf(!socket)('on a real queue', () => {
       async () => viewOf(queue, (await queue.getJob(job.id ?? '')) ?? job, 'x'),
       (v) => v.state === 'retrying',
     );
-    expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, attempts: 3, failedReason: 'T3 did not answer' });
+    expect(retrying).toMatchObject({
+      state: 'retrying',
+      actions: ['run-now', 'cancel'],
+      attempt: 1,
+      attempts: 3,
+      failedReason: 'T3 did not answer',
+    });
     expect(retrying.nextTryAt).toBeGreaterThan(Date.now() - 100);
     const done = await until(
       () => job.getState(),

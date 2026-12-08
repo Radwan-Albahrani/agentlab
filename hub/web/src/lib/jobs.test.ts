@@ -39,13 +39,10 @@ function job(id: string, state: HubJob['state'], extra: Partial<HubJob> = {}): H
 }
 
 describe('jobs', () => {
-  it('offers each state its controls, and none on another person’s job', () => {
-    expect(actionsFor(job('a', 'active'))).toEqual(['cancel']);
-    expect(actionsFor(job('a', 'delayed'))).toEqual(['run-now', 'pause', 'cancel']);
-    expect(actionsFor(job('a', 'paused'))).toEqual(['resume', 'cancel']);
-    expect(actionsFor(job('a', 'failed'))).toEqual(['retry', 'dismiss']);
+  it('offers the controls its queue sends, and none on another person’s job', () => {
+    expect(actionsFor(job('a', 'delayed', { actions: ['run-now', 'pause', 'cancel'] }))).toEqual(['run-now', 'pause', 'cancel']);
     expect(actionsFor(job('a', 'completed'))).toEqual([]);
-    expect(actionsFor(job('a', 'failed', { owned: false }))).toEqual([]);
+    expect(actionsFor(job('a', 'failed', { actions: ['retry', 'dismiss'], owned: false }))).toEqual([]);
   });
 
   it('groups in the page’s order, paused with waiting, cancelled with done', () => {

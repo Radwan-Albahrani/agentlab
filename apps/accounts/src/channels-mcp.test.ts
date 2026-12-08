@@ -109,6 +109,9 @@ test('a bot channel takes one companion and no triggers; a self channel shares w
   expect((await tools.attach('work-slack', 'scout', { access: ['U0X'] })).isError).toBeUndefined();
   expect((await tools.attach('my-whatsapp', 'scout', { triggers: ['/scout'] })).isError).toBeUndefined();
   expect(text(await tools.attach('my-whatsapp', 'scout', { triggers: ['scout'] }))).toContain('a trigger is a /');
+  // the same five-word limit as the hub, agentctl and the request files
+  const six = ['/a', '/b', '/c', '/d', '/e', '/f'];
+  expect(text(await tools.attach('my-whatsapp', 'scout', { triggers: six }))).toContain('Five trigger words at most.');
   expect(text(await tools.move('my-whatsapp', 'scout'))).toContain('attach and detach');
   expect((await tools.move('taken-slack', 'scout')).isError).toBeUndefined();
   expect((await tools.rename('work-slack', 'Day job')).isError).toBeUndefined();

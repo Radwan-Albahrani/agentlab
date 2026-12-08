@@ -2,6 +2,7 @@
 // deploys (GitHub Deployments, an Actions workflow, Releases or tags through the agent's own GitHub sign-in, or a
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
+import { checksOf, pulls, records as list, viewed } from '../utils/github.ts';
 import { trustOf, type Mcp } from './mcp.ts';
 import { at, parsed } from './read.ts';
 import type { ReleaseSignal } from './spec.ts';
@@ -43,8 +44,6 @@ async function api(gh: Gh, path: string): Promise<unknown> {
   return JSON.parse(r.out) as unknown;
 }
 
-const list = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object') : [];
 const s = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 function epoch(v: unknown): number {
@@ -61,22 +60,27 @@ export function prRef(text: string): { repo: string; number: number } | undefine
   return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
 }
 
-const FIELDS =
-  'title,url,state,mergeCommit,files,createdAt,mergedAt,reviewDecision,statusCheckRollup,author,isDraft,headRefOid';
-
-// The PR's checks as one: any failing, else any still running, else passing ('' with none).
-function checksOf(rollup: unknown): PrInfo['checks'] {
-  const each = list(rollup).map((c) => s(c['conclusion']) || s(c['state']) || s(c['status']));
-  if (!each.length) return '';
-  if (each.some((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED'].includes(c))) return 'failing';
-  if (each.some((c) => !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c))) return 'pending';
-  return 'passing';
-}
+const FIELDS = [
+  'title',
+  'url',
+  'state',
+  'mergeCommit',
+  'files',
+  'createdAt',
+  'mergedAt',
+  'reviewDecision',
+  'statusCheckRollup',
+  'author',
+  'isDraft',
+  'headRefOid',
+];
 
 export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrInfo> {
-  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', FIELDS]);
+  const r = await gh(pulls.view({ repo, number }, FIELDS));
   if (r.code) throw new Error(`GitHub did not show ${repo}#${number}: ${r.out.slice(0, 200)}`);
-  const got = JSON.parse(r.out) as Record<string, unknown>;
+  const got = viewed(r.out);
+  if (!got) throw new Error(`GitHub's answer for ${repo}#${number} could not be read`);
+  const checks = checksOf(got['statusCheckRollup']);
   const state = s(got['state']);
   const merge = got['mergeCommit'] as { oid?: unknown } | null;
   const decision = s(got['reviewDecision']);
@@ -96,7 +100,7 @@ export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrIn
           : decision === 'REVIEW_REQUIRED'
             ? 'pending'
             : '',
-    checks: checksOf(got['statusCheckRollup']),
+    checks: checks === 'running' ? 'pending' : checks,
     author: s((got['author'] as { login?: unknown } | null)?.login),
     draft: got['isDraft'] === true,
     head: s(got['headRefOid']),
@@ -105,7 +109,7 @@ export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrIn
 
 // The PR's diff for the exploration, cut to `max` characters.
 export async function prDiff(gh: Gh, repo: string, number: number, max = 60_000): Promise<string> {
-  const r = await gh(['pr', 'diff', String(number), '-R', repo]);
+  const r = await gh(pulls.diff({ repo, number }));
   if (r.code) return '';
   return r.out.length > max ? `${r.out.slice(0, max)}\n… (cut: the diff goes on)` : r.out;
 }

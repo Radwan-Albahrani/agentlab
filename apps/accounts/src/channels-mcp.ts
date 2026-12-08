@@ -7,7 +7,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { adapter, ADAPTERS, isChatApp, SECRETS, sharable } from '@agentlab/cluster';
-import { Trigger } from '@agentlab/contracts/channels';
+import { triggerProblem } from '@agentlab/contracts/channels';
 import { newRequestId, Result, RESULTS_DIR, writeRequest, type ChannelRequest } from '@agentlab/requests';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -242,8 +242,8 @@ export class ChannelTools {
             '(move swaps it; a new companion gets a new channel)',
         );
     }
-    for (const t of triggers)
-      if (!Trigger.safeParse(t).success) return refused(`'${t}': a trigger is a / and up to 30 letters or digits`);
+    const bad = triggerProblem(triggers);
+    if (bad) return refused(bad);
     const request: ChannelRequest = {
       ...this.base(c.id),
       action: 'channel-attach',

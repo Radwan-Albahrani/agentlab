@@ -20,6 +20,7 @@ import * as connectors from '../connectors.ts';
 import type { Ctx } from '../ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../db/index.ts';
 import type { Chats } from '../docket/chats.ts';
+import { pulls, records, viewed } from '../utils/github.ts';
 import { handoverOver, moveHandover } from '../docket/handover-machine.ts';
 import type { Workspace } from '../docket/repos.ts';
 import { going, pause } from '../docket/stopping.ts';
@@ -325,19 +326,17 @@ export async function explore(
 
 // The PR's description and its linked issues' text, for the claims (data, quoted to the chat).
 async function prBody(gh: Gh, repo: string, number: number): Promise<string> {
-  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', 'body,closingIssuesReferences']);
+  const r = await gh(pulls.view({ repo, number }, ['body', 'closingIssuesReferences']));
   if (r.code) return '';
-  const got = JSON.parse(r.out) as { body?: unknown; closingIssuesReferences?: unknown };
+  const got = viewed(r.out) ?? {};
   const text = (v: unknown) => (typeof v === 'string' ? v : '');
-  const issues = Array.isArray(got.closingIssuesReferences) ? (got.closingIssuesReferences as unknown[]) : [];
-  const linked = issues
-    .map((i) => {
-      const x = i as { number?: unknown; title?: unknown; body?: unknown };
-      const n = typeof x.number === 'number' ? x.number : 0;
-      return `Linked issue #${n}: ${text(x.title)}\n${text(x.body).slice(0, 3000)}`;
+  const linked = records(got['closingIssuesReferences'])
+    .map((x) => {
+      const n = typeof x['number'] === 'number' ? x['number'] : 0;
+      return `Linked issue #${n}: ${text(x['title'])}\n${text(x['body']).slice(0, 3000)}`;
     })
     .join('\n\n');
-  return `${text(got.body).slice(0, 8000)}${linked ? `\n\n${linked}` : ''}`;
+  return `${text(got['body']).slice(0, 8000)}${linked ? `\n\n${linked}` : ''}`;
 }
 
 // The exploration's hand-over: its claims and what else to look for stored for validation, or why it can't watch.
@@ -1134,7 +1133,7 @@ export async function fix(
   }
   if (hit?.fixState === 'pr_open' && hit.fixContext?.pr) {
     const pr = hit.fixContext.pr;
-    await d.gh(['pr', 'ready', String(pr.number), '-R', pr.repo]);
+    await d.gh(pulls.ready(pr));
     if (!d.hasBot()) {
       store.moveFixRow(d, hit.id, { type: 'review_skipped', why: 'no companion with a GitHub App' });
       offer(d, w.id, hit.id);
@@ -1252,9 +1251,7 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'run' }); // from here an Undo is refused
-  const r = await d
-    .gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash', '--match-head-commit', sha])
-    .catch((error: unknown) => ({ code: 1, out: why(error) }));
+  const r = await d.gh(pulls.merge(pr, sha)).catch((error: unknown) => ({ code: 1, out: why(error) }));
   if (r.code) {
     mergeFailed(d, w, hit.id, r.out || 'GitHub refused it', /head|match/i.test(r.out));
     return;

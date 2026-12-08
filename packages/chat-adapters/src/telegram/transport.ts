@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
-import { cap, emoji, freeName, split } from '../text.ts';
+import { cap, emoji, freeName, onlyText as str, split } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
@@ -242,10 +242,6 @@ type Job = () => Promise<void>;
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
 }
 
 function arr(v: unknown): Json[] {

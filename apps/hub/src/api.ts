@@ -7,6 +7,7 @@ import { ActInput } from '@agentlab/contracts/watch';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/contracts/accounts';
 import { apps, chatApps, companions, displayName } from './cluster.ts';
+import { watchAsks } from './needs.ts';
 import { cancelledRuns } from './notify/t3.ts';
 import { mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
@@ -166,6 +167,7 @@ export const GET: readonly Route[] = [
     const link = (thread: string) => (thread ? v.hub.t3.threadLink(id, thread) : '');
     return {
       ...r,
+      waiting: watchAsks(r.watches),
       watches: r.watches.map((w) => ({
         ...w,
         link: link(w.thread),

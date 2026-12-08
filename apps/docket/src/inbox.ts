@@ -15,7 +15,7 @@ import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
-import { RUNNING, stuckQueued, type Actor } from '@agentlab/docket';
+import { RUNNING, isClosedType, stuckQueued, type Actor } from '@agentlab/docket';
 
 type Needs = Output<typeof docket.needs>;
 const DAY_MS = 86_400_000;
@@ -28,12 +28,22 @@ export function identifier(board: BoardRow | { key: string }, issue: { number: n
   return issue.linearKey || `${board.key}-${issue.number}`;
 }
 
+// Whether the issue still asks its agent's owner: a start waiting for their OK, or its running run's ask.
+function stillAsks(ctx: Ctx, issue: string): boolean {
+  const row = ctx.db.select({ start: issues.start }).from(issues).where(eq(issues.id, issue)).get();
+  if (row?.start?.state === 'ask') return true;
+  const asking = and(eq(runs.issue, issue), isNotNull(runs.ask), inArray(runs.stage, [...RUNNING]));
+  return ctx.db.select({ id: runs.id }).from(runs).where(asking).get() !== undefined;
+}
+
+// An ask notice counts while its ask is open: answering it anywhere (Needs you, the issue, a chat) clears it.
 export function unreadOf(ctx: Ctx, email: string): number {
   return ctx.db
-    .select({ id: notices.id })
+    .select({ kind: notices.kind, issue: notices.issue })
     .from(notices)
     .where(and(eq(notices.person, email), eq(notices.read, false)))
-    .all().length;
+    .all()
+    .filter((n) => n.kind !== 'ask' || stillAsks(ctx, n.issue)).length;
 }
 
 // A notice for `person`, unless they did it themselves; the hub hears of it through a notify job.
@@ -55,7 +65,7 @@ export async function addNotice(
     .insert(notices)
     .values({
       person: n.person,
-      board: n.board.id,
+      board: n.issue ? '' : n.board.id, // an issue's notice finds its board through the issue, which may move
       issue: n.issue?.id ?? '',
       kind: n.kind,
       comment: n.comment ?? '',
@@ -93,7 +103,7 @@ export async function tellClosed(
   to: { type: string },
   by: string,
 ): Promise<void> {
-  if ((to.type !== 'completed' && to.type !== 'canceled') || from?.type === to.type) return;
+  if (!isClosedType(to.type) || from?.type === to.type) return;
   for (const email of followers(ctx, issue.id)) {
     if (!canRead(ctx, { kind: 'person', email, admin: false }, issue)) continue;
     await addNotice(ctx, { person: email, board, issue, kind: 'status', by, canceled: to.type === 'canceled' });
@@ -125,8 +135,12 @@ export function excerptOf(body: string): string {
 }
 
 function noticeView(ctx: Ctx, n: typeof notices.$inferSelect): Notice {
-  const board = ctx.db.select().from(boards).where(eq(boards.id, n.board)).get();
   const issue = n.issue ? ctx.db.select().from(issues).where(eq(issues.id, n.issue)).get() : undefined;
+  const board = ctx.db
+    .select()
+    .from(boards)
+    .where(eq(boards.id, issue?.board ?? n.board))
+    .get();
   const said = n.comment ? ctx.db.select().from(comments).where(eq(comments.id, n.comment)).get() : undefined;
   return {
     id: n.id,

@@ -75,8 +75,8 @@ export interface Facts {
   risk: 'low' | 'normal' | 'high';
   reasons: string[];
   touches: string[];
-  // url: the companion's review on GitHub, where its findings are
-  review: { summary: string; findings: Finding[]; url: string };
+  // url: the companion's review on GitHub, where its findings are; head: the commit it reviewed, the one a merge pins
+  review: { summary: string; findings: Finding[]; url: string; head: string };
   ci: '' | 'passing' | 'failing' | 'running';
   note: string;
   ended: string; // what stopped or failed it, as its card says while its chats halt
@@ -115,7 +115,7 @@ export function freshFacts(): Facts {
     risk: 'normal',
     reasons: [],
     touches: [],
-    review: { summary: '', findings: [], url: '' },
+    review: { summary: '', findings: [], url: '', head: '' },
     ci: '',
     note: '',
     ended: '',
@@ -136,7 +136,8 @@ export function freshFacts(): Facts {
 
 // The facts of a run saved before the outbox: its step counter becomes its report counter.
 export function factsFrom(saved: Partial<Facts> & { seq?: number }): Facts {
-  const facts = { ...freshFacts(), ...saved };
+  const fresh = freshFacts();
+  const facts = { ...fresh, ...saved, review: { ...fresh.review, ...saved.review } };
   if (saved.reports === undefined) facts.reports = saved.seq ?? 0;
   // a run from before hand-overs were kept had its PR only once its work was taken: it was handed over whole
   if (saved.handed === undefined && saved.pr) facts.handed = 'complete';

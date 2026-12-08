@@ -29,7 +29,7 @@ import { GowaLink, WhatsAppError, type Fetcher, type Files } from './link.ts';
 import type { Channel } from '@agentlab/companion-store';
 import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
 import * as background from '../later.ts';
-import { EMOJI } from '../text.ts';
+import { EMOJI, scalarText as str } from '../text.ts';
 import { say } from '../when.ts';
 import { writer } from '../writer.ts';
 import * as fmt from './format.ts';
@@ -172,11 +172,6 @@ type Results = Json;
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function str(v: unknown): string {
-  if (typeof v === 'string') return v;
-  return typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
 }
 
 function why(error: unknown): string {

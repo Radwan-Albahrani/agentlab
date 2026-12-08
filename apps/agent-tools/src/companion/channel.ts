@@ -1,7 +1,7 @@
 // channel: change the owner's channels (their chat-app connections, run by their channels service) and which of this
 // agent's companions listen on each. Like `companion`, every change is a request file the host's watcher acts on.
 import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp } from '@agentlab/cluster';
-import { ChannelId, Trigger } from '@agentlab/contracts/channels';
+import { ChannelId, triggerProblem } from '@agentlab/contracts/channels';
 import { newRequestId, type ChannelRequest } from '@agentlab/requests';
 import { Command, Exit, type Deps } from './command.ts';
 import { APIS, check, type Apis } from './tokens.ts';
@@ -60,9 +60,8 @@ export function attachFlags(rest: readonly string[]): AttachFlags {
     else if (flag === '--access') out.access.push(value);
     else throw new Exit(USAGE);
   }
-  for (const t of out.triggers)
-    if (!Trigger.safeParse(t).success) fail(`'${t}': a trigger is a / and up to 30 letters or digits`);
-  if (out.triggers.length > 5) fail('five triggers at most');
+  const bad = triggerProblem(out.triggers);
+  if (bad) fail(bad);
   return out;
 }
 

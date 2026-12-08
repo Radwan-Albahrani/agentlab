@@ -4,6 +4,7 @@
 // answers is the transport's (the companion's).
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { basename } from 'node:path';
+import { scalarText as str } from '../text.ts';
 
 type Json = Record<string, unknown>;
 export type Files = Record<string, [name: string, data: Uint8Array]>;
@@ -48,11 +49,6 @@ export interface GowaOptions {
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function str(v: unknown): string {
-  if (typeof v === 'string') return v;
-  return typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
 }
 
 function why(error: unknown): string {

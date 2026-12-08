@@ -469,7 +469,7 @@ function handedOver(
     yield* reviewed(runId, run, review.verdict, review.summary, (f) => {
       read(f);
       if (f.reviewPlan && review.advised > 0) f.reviewPlan = { ...f.reviewPlan, advised: review.advised };
-      f.review = { summary: review.summary, findings: review.findings, url: '' };
+      f.review = { summary: review.summary, findings: review.findings, url: '', head: '' };
     });
     yield* done;
   });
@@ -511,6 +511,8 @@ function reviewed(
       { detail: `${word} ${summary}${plan ? `\n${ladderLine(plan)}` : ''}`.slice(0, 2000), ask },
       (f) => {
         change(f);
+        // the agent's own review chat read the PR as it was at the verdict
+        if (verdict === 'approve' && !f.review.head) f.review.head = pr?.head ?? '';
         f.ci = pr?.ci ?? f.ci;
         f.autoTried = false;
       },
@@ -562,9 +564,9 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
       return HELD_LOOK_MS;
     }
     if (row.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes')) {
-      const { summary, url } = row;
+      const { summary, url, head } = row;
       yield* reviewed(runId, run, row.verdict, summary, (f) => {
-        f.review = { summary, findings: [], url }; // its findings are on GitHub, in its published review
+        f.review = { summary, findings: [], url, head }; // its findings are on GitHub, in its published review
       });
       return d.pollMs;
     }

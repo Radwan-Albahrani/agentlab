@@ -198,18 +198,20 @@ export async function cancelJob(
   }
 }
 
+// When a delayed job runs next (epoch ms): its score in the delayed set (BullMQ keeps time * 0x1000 + a counter).
+export async function nextTry(queue: Queue, id: string): Promise<number | null> {
+  const client = await queue.backend.client;
+  const score = await client.zscore(queue.keys.delayed ?? '', id);
+  return score === null ? null : Math.floor(Number(score) / 0x1000);
+}
+
 // Holds a job in line until a person resumes it; a running job can only be cancelled.
 export async function pauseJob(queue: Queue, id: string, by: string): Promise<void> {
   const { job, state } = await found(queue, id);
   if (state === 'active') throw new Refused('It is running: cancel it instead.');
   if (!LINE.has(state)) throw new Refused('It already ended.');
   if (await pausedJob(queue, id)) return;
-  let until: number | null = null;
-  if (state === 'delayed') {
-    const client = await queue.backend.client;
-    const score = await client.zscore(queue.keys.delayed ?? '', id);
-    until = score === null ? null : Math.floor(Number(score) / 0x1000);
-  }
+  const until = state === 'delayed' ? await nextTry(queue, id) : null;
   const client = await queue.backend.client;
   await client.hset(key(queue, 'paused'), { [id]: JSON.stringify({ by, at: Date.now(), until } satisfies Paused) });
   if (state === 'delayed') await job.changeDelay(PARK_MS);

@@ -159,6 +159,7 @@
       "name": "@agentlab/host",
       "dependencies": {
         "@agentlab/cluster": "workspace:*",
+        "@agentlab/companion-store": "workspace:*",
         "@agentlab/contracts": "workspace:*",
         "@agentlab/files": "workspace:*",
         "@agentlab/log": "workspace:*",

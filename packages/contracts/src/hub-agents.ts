@@ -133,5 +133,9 @@ export const AgentWatch = WatchView.extend({
   checks: WatchView.shape.checks.extend({ link: ChatLink }),
 });
 export type AgentWatch = z.infer<typeof AgentWatch>;
-export const WatchesPage = z.object({ watches: z.array(AgentWatch), connectors: z.array(z.string()) });
+export const WatchesPage = z.object({
+  watches: z.array(AgentWatch),
+  connectors: z.array(z.string()),
+  waiting: z.number().int(), // asks that wait on the owner, as Needs you lists them: each need and each fix to merge
+});
 export type WatchesPage = z.infer<typeof WatchesPage>;

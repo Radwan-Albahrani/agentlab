@@ -328,6 +328,7 @@ export class FakeGitHub {
   };
   prFiles = [{ filename: 'src/app.ts', status: 'modified', additions: 3, deletions: 1, patch: '@@ -1 +1 @@' }];
   mergeOk = true;
+  merges: string[][] = []; // each `gh pr merge` whole
 
   answer(args: string[]): { code: number; out: string } {
     this.calls.push(args.slice(0, 2));
@@ -342,6 +343,7 @@ export class FakeGitHub {
       };
     }
     if (args[0] === 'pr' && args[1] === 'merge') {
+      this.merges.push(args);
       if (!this.mergeOk) return { code: 1, out: 'Resource not accessible by integration' };
       this.pr.state = 'MERGED';
     }

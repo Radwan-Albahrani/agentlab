@@ -3,7 +3,7 @@
 // agent. A person turns tools on by grant (the Tool names their hub shows); each MCP tool says which grants list it,
 // and none does more than its grant did. Merging, archiving, deleting, stopping a run and the owner's decisions are
 // never tools.
-import { READ_TOOLS, REACTIONS, ESTIMATES, TOOLS, type Assignee, type Tool } from '@agentlab/docket';
+import { READ_TOOLS, REACTIONS, ESTIMATES, TOOLS, isClosedType, type Assignee, type Tool } from '@agentlab/docket';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -476,7 +476,7 @@ export const DEFS: Record<string, Def> = {
     run: (ctx, who, args) =>
       perBoard(ctx, who, args, 'statuses', (b) =>
         statusesOf(ctx, b.id).map((s) =>
-          tidy({ name: s.name, type: s.type, role: s.role, closed: s.type === 'completed' || s.type === 'canceled' }),
+          tidy({ name: s.name, type: s.type, role: s.role, closed: isClosedType(s.type) }),
         ),
       ),
   },

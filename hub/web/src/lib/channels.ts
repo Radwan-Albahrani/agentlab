@@ -38,7 +38,8 @@ export const changing = (page: Pick<ChannelsPage, 'mine'> | undefined) =>
 /** The required secrets a channel still needs. */
 export const missingSecrets = (c: Pick<MyChannel, 'secrets'>) => c.secrets.filter((s) => s.required && !s.set).length;
 
-const TRIGGER = /^\/[A-Za-z0-9]{1,30}$/;
+// The contract's Trigger and MAX_TRIGGERS (@agentlab/contracts/channels): the web takes types only until packages/core.
+const TRIGGER = /^\/[\p{L}\p{N}_-]{1,30}$/u;
 export const MAX_TRIGGERS = 5;
 
 /** Trigger words as typed ("helper, /h"): each with its /, once each, in the order written. */
@@ -54,7 +55,7 @@ export function triggersOf(text: string): string[] {
 export function triggerProblem(triggers: string[]): string {
   if (triggers.length > MAX_TRIGGERS) return 'Five trigger words at most.';
   const bad = triggers.find((t) => !TRIGGER.test(t));
-  return bad ? `${bad}: a trigger is a / and up to 30 letters or digits.` : '';
+  return bad ? `${bad}: a trigger is a / and up to 30 letters, digits, _ or -.` : '';
 }
 
 /** People's ids as typed or pasted (commas, spaces or lines between them), once each. */

@@ -34,6 +34,11 @@ export const ROLE_TYPE: Record<StatusRole, StatusType> = {
   canceled: 'canceled',
 };
 
+// A status of one of these types closes its issue (done or canceled): agents never start it.
+export function isClosedType(type: string | undefined): boolean {
+  return type === 'completed' || type === 'canceled';
+}
+
 export const PRIORITIES = [0, 1, 2, 3, 4] as const; // Linear's: 0 none, 1 urgent, 2 high, 3 medium, 4 low
 export const Priority = z.literal(PRIORITIES);
 export type Priority = z.infer<typeof Priority>;
@@ -209,6 +214,14 @@ export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
 export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
 export const IDENTIFIER = /^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/; // ENG-12: a board's key and the issue's number
+
+// An identifier as typed (eng-12 or ENG-12) -> its board key and number; undefined when it is not one.
+export function identifierOf(text: string): { key: string; number: number } | undefined {
+  const upper = text.trim().toUpperCase();
+  if (!IDENTIFIER.test(upper)) return undefined;
+  const [key = '', number = ''] = upper.split('-');
+  return { key, number: Number(number) };
+}
 
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 const AgentId = z.string().regex(AGENT_ID);

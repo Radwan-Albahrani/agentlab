@@ -12,7 +12,7 @@ import { fsLine } from '../lib/convert';
 import { groupOf } from '../lib/jobs';
 import { capitalize, gb, gbFromMB, named, pct, plural } from '../lib/format';
 import { agentName, HOST_AGENT_WHERE } from '../lib/hostAgent';
-import { watchesLine, watchesWaiting } from '../lib/watch';
+import { watchesLine } from '../lib/watch';
 import { useCanSee } from '../api/useCanSee';
 import {
   AgentMark,
@@ -497,15 +497,16 @@ function OwnRows({ name, host }: { name: string; host: boolean }) {
   const devices = useDevices(name).data?.devices;
   const restarts = useRestartsLine(name);
   // the host agent runs no Accounts watches: its chats are its whole work
-  const watches = useWatches(name, !host).data?.watches;
-  const waiting = watches ? watchesWaiting(watches) : 0;
+  const read = useWatches(name, !host).data;
+  const watches = read?.watches;
+  const waiting = read?.waiting ?? 0;
   return (
     <>
       {!host && (
         <Row
           icon={<GlyphTile icon="eye" tone={waiting ? 'warn' : undefined} />}
           title="PR watches"
-          detail={watches ? watchesLine(watches) : undefined}
+          detail={watches ? watchesLine(watches, waiting) : undefined}
           chevron
           render={page(`/agents/${name}#watches`)}
         />

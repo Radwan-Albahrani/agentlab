@@ -1,7 +1,7 @@
 // The Docket link: the Docket service opens one WebSocket into each agent's Accounts app (ws://agent-<id>:8790 +
 // LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
 // service dialled, so an agent can never speak for another; what it may see is decided by the service.
-import { Actor, Ask, Halt, Resumable, RunWait, Stage, Tool } from '@agentlab/docket';
+import { Actor, Ask, HANDLE, Halt, Resumable, RunWait, Stage, Tool } from '@agentlab/docket';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -9,7 +9,7 @@ export const LINK_PATH = '/api/docket/link';
 export const KEY_HEADER = 'x-docket-key'; // ~/.config/agent/docket-link-key, compared in constant time
 export const REFUSED = 4401; // the close code an agent answers a wrong key with: the service stops dialling it
 
-const Handle = z.string().regex(/^[a-z][a-z0-9_-]{1,29}$/);
+const Handle = z.string().regex(HANDLE);
 const Id = z.string().min(1).max(100);
 const JsonRpc = z.record(z.string(), z.unknown()); // one MCP message, passed through as is
 

@@ -4,7 +4,7 @@
 import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, LABEL } from '@agentlab/cluster';
 import { Budget } from '@agentlab/storage';
 import { z } from 'zod';
-import { ChannelId, Trigger } from './channels.ts';
+import { ChannelId, Triggers } from './channels.ts';
 import { call, Done } from './rpc.ts';
 
 // Values that end up on agentctl's command line: each fully matched, so none can be read as an option.
@@ -79,7 +79,7 @@ export const Manage = z.discriminatedUnion('op', [
     companion: Companion,
     name: Words,
     default: z.boolean(),
-    triggers: z.array(Trigger).max(5),
+    triggers: Triggers,
     access: z.array(z.string().regex(PERSON_ID, 'not a person on a chat app')).max(200),
   }),
   z.object({ op: z.literal('channel.detach'), id: ChannelId, companion: Companion }),

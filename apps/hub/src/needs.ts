@@ -724,11 +724,20 @@ const WATCH_NEED: Record<NeedKind, (w: WatchView) => [title: string, detail: str
   error: (w) => [`#${w.number}’s watch stopped on an error`, 'Open it to see why, and retry.'],
 };
 
+// A watch asks its owner twice over: held on a need, and for each fix ready to merge; each is one Needs-you row.
+const heldOnNeed = (w: WatchView) => w.state === 'needs_you' && Boolean(w.need);
+const fixesToMerge = (w: WatchView) => w.hits.filter((h) => h.fix?.state === 'waiting_owner');
+
+// How many asks the watches put to their owner, as Needs you lists them.
+export function watchAsks(watches: readonly WatchView[]): number {
+  return watches.reduce((n, w) => n + (heldOnNeed(w) ? 1 : 0) + fixesToMerge(w).length, 0);
+}
+
 function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
   for (const [agent, list] of watches) {
     const open = link('Open', `/agents/${agent}#watches`, 'arrow');
     for (const w of list) {
-      if (w.state === 'needs_you' && w.need) {
+      if (heldOnNeed(w) && w.need) {
         const [title, detail] = WATCH_NEED[w.need.kind](w);
         yield item(`own.${agent}`, 'warn', 'eye', title, detail, [open], {
           badge: 'question',
@@ -738,8 +747,8 @@ function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
           since: w.created,
         });
       }
-      for (const h of w.hits) {
-        if (h.fix?.state !== 'waiting_owner') continue;
+      for (const h of fixesToMerge(w)) {
+        if (!h.fix) continue;
         const fix = h.fix.pr ? `${w.repo}#${h.fix.pr.number}` : 'its fix';
         yield item(`own.${agent}`, 'warn', 'branch', w.title, `${agent} asks: merge ${fix}?`, [open], {
           key: `watch:fix:${w.repo}#${w.number}:${h.fix.pr?.number ?? ''}`,

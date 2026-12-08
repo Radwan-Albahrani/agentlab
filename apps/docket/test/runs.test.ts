@@ -100,10 +100,14 @@ describe('starting a run', () => {
     expect((await needs(w.ctx, OMAR)).asks).toMatchObject([
       { issue: 'ENG-1', title: 'A', kind: 'start', text: 'Sara readied it.', by: { kind: 'agent', agent: 'omar' } },
     ]);
+    const unread = inbox(w.ctx, OMAR).unread;
+    expect(inbox(w.ctx, OMAR).items[0]).toMatchObject({ kind: 'ask', read: false });
     await refused(decide(w.ctx, person(SARA), get(w.ctx, a.id), board, true, ''), 'Only omar@');
     expect(await decide(w.ctx, person(OMAR), get(w.ctx, a.id), board, true, '')).toBe('Started: it plans first.');
     expect(w.jobs.calls('startRun')).toHaveLength(1);
     expect((await needs(w.ctx, OMAR)).asks).toEqual([]);
+    // answered from Needs you: its ask notice no longer counts, though nobody opened it
+    expect(inbox(w.ctx, OMAR).unread).toBe(unread - 1);
 
     const b = await createIssue(w.ctx, person(SARA), board, { title: 'B', assignee: OMARS, status: role('ready') });
     expect(await decide(w.ctx, person(OMAR), get(w.ctx, b.id), board, false, '')).toBe('Moved to Backlog.');

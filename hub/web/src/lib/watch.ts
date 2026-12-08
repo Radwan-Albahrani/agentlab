@@ -269,18 +269,10 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
 /** Over: done, stopped or ended (the list's second group). */
 export const watchOver = (w: Pick<Watch, 'state'>) => OVER.has(w.state);
 
-/** How many asks wait on the owner: one per watch held for a need, one per fix ready to merge (as Needs you counts). */
-export const watchesWaiting = (watches: Watch[]) =>
-  watches.reduce(
-    (n, w) => n + (w.state === 'needs_you' && w.need ? 1 : 0) + w.hits.filter((h) => h.fix?.state === 'waiting_owner').length,
-    0,
-  );
-
-/** The agent page's row detail: how many are live, which PRs, and how many wait on the owner. */
-export function watchesLine(watches: Watch[]): string {
+/** The agent page's row detail: how many are live, which PRs, and how many asks wait on the owner (the hub's count). */
+export function watchesLine(watches: Watch[], you: number): string {
   const live = watches.filter((w) => !watchOver(w));
   if (!live.length) return watches.length ? 'None running' : 'None yet';
-  const you = watchesWaiting(live);
   const count = `${live.length} running: ${named(live.map((w) => `#${w.number} ${w.title}`))}`;
   return [count, you && `${you} need${you === 1 ? 's' : ''} you`].filter(Boolean).join(' · ');
 }
