@@ -1,7 +1,7 @@
 // agentlab's BuildKit in the agents' pool: its state volume bound to the pool's build-cache folder, its GC at the
 // cache's share, the builder made once; the environment builds and the host agent's checks get.
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as builder from '../src/builder.ts';
 import * as util from '../src/util.ts';
 import { OUT, Plan } from '../src/util.ts';
@@ -15,14 +15,31 @@ const pooled = (d: string, pool = '100G') =>
   resolve(ONE, { cluster__data: d, storage__pool_size: pool, storage__budget: '100G' });
 
 test('builds and checks use it only on a shared pool image', () => {
-  const cfg = pooled('/d');
-  expect(builder.env(cfg)).toEqual({
-    BUILDX_CONFIG: '/d/state/buildx',
-    BUILDX_BUILDER: 'agentlab',
-    AGENTLAB_CHECK_VOLUMES: '/d/agents/.agentlab/volumes',
-  });
-  expect(builder.env(pooled('/d', ''))).toEqual({});
-  expect(builder.buildkitd(8 * 2 ** 30)).toContain('maxUsedSpace = "8589MB"');
+  const [d, done] = tempDir();
+  try {
+    const cfg = pooled(d);
+    mkdirSync(`${d}/state/buildx/instances`, { recursive: true });
+    writeFileSync(`${d}/state/buildx/instances/agentlab`, '{}');
+    mkdirSync(`${d}/agents/.agentlab/volumes`, { recursive: true });
+    expect(builder.env(cfg)).toEqual({
+      BUILDX_CONFIG: `${d}/state/buildx`,
+      BUILDX_BUILDER: 'agentlab',
+      AGENTLAB_CHECK_VOLUMES: `${d}/agents/.agentlab/volumes`,
+    });
+    expect(builder.env(pooled(d, ''))).toEqual({});
+    expect(builder.buildkitd(8 * 2 ** 30)).toContain('maxUsedSpace = "8589MB"');
+  } finally {
+    done();
+  }
+});
+
+test("an update before apply made the builder builds with Docker's own, and checks skip volumes not yet in the pool", () => {
+  const [d, done] = tempDir();
+  try {
+    expect(builder.env(pooled(d))).toEqual({});
+  } finally {
+    done();
+  }
 });
 
 test('made once its folder is in the pool: the state volume bound there, then the builder; then left alone', async () => {
