@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as safe from '#agentctl/src/safeupdate.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as health from '#agentctl/src/health.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Failed } from '#agentctl/src/util.ts';
+import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as health from '#agentctl/src/features/stacks/utils/health.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Failed } from '#agentctl/src/utils/util.ts';
 import { quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let done: () => void = () => undefined;

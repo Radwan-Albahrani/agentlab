@@ -9,11 +9,9 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { withAgentFolder } from './agentfolder.ts';
-import type { Cluster, CompanionCfg } from './config.ts';
-import * as deploy from './deploy.ts';
-import { memberDirs } from './images.ts';
-import * as render from './render.ts';
+import { withAgentFolder } from './features/agents/index.ts';
+import type { Cluster, CompanionCfg } from './utils/config.ts';
+import { deploy, memberDirs, render } from './features/stacks/index.ts';
 import {
   AGENT_UID,
   clock,
@@ -31,7 +29,7 @@ import {
   writeJson,
   type Json,
   type Plan,
-} from './util.ts';
+} from './utils/util.ts';
 
 export type Outcome = 'up-to-date' | 'merged' | 'conflict' | 'skipped' | 'reverted' | 'would-update';
 

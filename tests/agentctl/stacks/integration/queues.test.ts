@@ -5,10 +5,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
-import * as backup from '#agentctl/src/backup.ts';
-import * as channels from '#agentctl/src/channels.ts';
-import * as config from '#agentctl/src/config.ts';
-import * as queues from '#agentctl/src/queues.ts';
+import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
+import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
 import { BASE, raw, tempDir } from '../../support/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

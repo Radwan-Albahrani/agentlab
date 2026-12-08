@@ -1,18 +1,18 @@
 // Ported from cli/tests/test_cli.py: AgentCompanions, AgentNative, Revive and StatusOfCompanions.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/apply.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
 import * as companions from '#agentctl/src/companions.ts';
-import * as config from '#agentctl/src/config.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as disks from '#agentctl/src/disks.ts';
-import * as images from '#agentctl/src/images.ts';
-import * as lock from '#agentctl/src/lock.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
+import * as images from '#agentctl/src/features/stacks/utils/images.ts';
+import * as lock from '#agentctl/src/utils/lock.ts';
 import { main } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/privileges.ts';
-import * as status from '#agentctl/src/status.ts';
-import * as util from '#agentctl/src/util.ts';
-import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/util.ts';
+import * as privileges from '#agentctl/src/commands/privileges.ts';
+import * as status from '#agentctl/src/commands/status.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 

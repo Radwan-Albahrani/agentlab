@@ -12,15 +12,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { sign, verify } from 'node:crypto';
-import * as apply from '#agentctl/src/apply.ts';
-import * as channels from '#agentctl/src/channels.ts';
-import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/config.ts';
-import * as doctor from '#agentctl/src/doctor.ts';
-import { Checks, type Check } from '#agentctl/src/health.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
+import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/utils/config.ts';
+import * as doctor from '#agentctl/src/commands/doctor.ts';
+import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/hostagent.ts';
-import * as render from '#agentctl/src/render.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/template.ts';
-import { Plan } from '#agentctl/src/util.ts';
+import { Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

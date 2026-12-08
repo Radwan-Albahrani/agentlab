@@ -1,19 +1,19 @@
 // Ported from cli/tests/test_cli.py: Rendering, Yaml, TomlEdits, and Migration's rendering cases (bark, hub mounts).
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/apply.ts';
-import * as channels from '#agentctl/src/channels.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as cloudflare from '#agentctl/src/cloudflare.ts';
-import * as config from '#agentctl/src/config.ts';
-import * as coolify from '#agentctl/src/coolify.ts';
-import * as pins from '#agentctl/src/pins.ts';
-import * as render from '#agentctl/src/render.ts';
-import * as tomledit from '#agentctl/src/tomledit.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as util from '#agentctl/src/util.ts';
-import { OUT, Plan } from '#agentctl/src/util.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
+import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import * as tomledit from '#agentctl/src/utils/tomledit.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/wslhost.ts';
-import * as yaml from '#agentctl/src/yaml.ts';
+import * as yaml from '#agentctl/src/utils/yaml.ts';
 import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 beforeAll(() => {

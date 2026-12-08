@@ -1,5 +1,5 @@
 #!/bin/bash
-# A release folder of this checkout, for the runtime-only images to mount (apps/agentctl/src/release.ts): the tracked and
+# A release folder of this checkout, for the runtime-only images to mount (apps/agentctl/src/features/stacks/utils/release.ts): the tracked and
 # new files, the production install and the web app, built in the pinned Bun container like agentctl builds one on a host.
 #   release.sh <folder>   (the folder is made; only Docker is needed on the machine)
 set -euo pipefail
@@ -17,6 +17,6 @@ git -C "$REPO" ls-files -z --cached --others --exclude-standard |
     set -e
     tar -xf -
     bun install --frozen-lockfile --production --silent
-    bun apps/agentctl/src/release.ts finish /out >/dev/null
+    bun apps/agentctl/src/features/stacks/utils/release.ts finish /out >/dev/null
     chmod -R a+rX /out
     chown -R "$OWNER" /out'

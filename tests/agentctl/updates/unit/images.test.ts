@@ -4,14 +4,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import * as images from '#agentctl/src/images.ts';
-import { needed } from '#agentctl/src/images.ts';
-import { PLAIN } from '#agentctl/src/look.ts';
-import * as pins from '#agentctl/src/pins.ts';
-import * as reload from '#agentctl/src/reload.ts';
-import { Steps } from '#agentctl/src/steps.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Plan } from '#agentctl/src/util.ts';
+import * as images from '#agentctl/src/features/stacks/utils/images.ts';
+import { needed } from '#agentctl/src/features/stacks/utils/images.ts';
+import { PLAIN } from '#agentctl/src/utils/look.ts';
+import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
+import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
+import { Steps } from '#agentctl/src/utils/steps.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve } from '../../support/helpers.ts';
 
 describe('needed', () => {

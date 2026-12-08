@@ -3,16 +3,16 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as deps from '#agentctl/src/deps.ts';
-import * as health from '#agentctl/src/health.ts';
-import * as images from '#agentctl/src/images.ts';
-import * as pins from '#agentctl/src/pins.ts';
-import * as render from '#agentctl/src/render.ts';
-import * as rollout from '#agentctl/src/rollout.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Plan } from '#agentctl/src/util.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
+import * as health from '#agentctl/src/features/stacks/utils/health.ts';
+import * as images from '#agentctl/src/features/stacks/utils/images.ts';
+import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import * as rollout from '#agentctl/src/features/updates/utils/rollout.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let dir = '';

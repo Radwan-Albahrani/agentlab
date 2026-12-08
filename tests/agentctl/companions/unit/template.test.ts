@@ -16,13 +16,13 @@ import {
 import { dirname, join, relative } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
 import { replaceFile } from '@agentlab/platform/files/safe';
-import * as apply from '#agentctl/src/apply.ts';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as render from '#agentctl/src/render.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/template.ts';
-import * as util from '#agentctl/src/util.ts';
-import { AGENT_UID, OUT, Plan } from '#agentctl/src/util.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { AGENT_UID, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { companion, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];

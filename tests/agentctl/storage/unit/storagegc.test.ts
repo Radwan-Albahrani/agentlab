@@ -4,9 +4,9 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { summarize } from '@agentlab/core/storage';
 import { SystemDf } from '@agentlab/platform/storage/docker';
-import * as gc from '#agentctl/src/storagegc.ts';
-import * as util from '#agentctl/src/util.ts';
-import { OUT, Plan } from '#agentctl/src/util.ts';
+import * as gc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { quiet, resolve } from '../../support/helpers.ts';
 
 const G = 2 ** 30;

@@ -3,11 +3,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as doctor from '#agentctl/src/doctor.ts';
-import { type Check, Checks } from '#agentctl/src/health.ts';
-import { IllegalStateError } from '#agentctl/src/machine.ts';
-import { clock, OUT, Plan, REPO } from '#agentctl/src/util.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as doctor from '#agentctl/src/commands/doctor.ts';
+import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
+import { clock, OUT, Plan, REPO } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/wslhost.ts';
 import { problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
 

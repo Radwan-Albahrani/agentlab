@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as deploy from '#agentctl/src/deploy.ts';
-import { parseStatus } from '#agentctl/src/agentreload.ts';
-import * as reload from '#agentctl/src/reload.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Failed, Plan } from '#agentctl/src/util.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts';
+import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Failed, Plan } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let dir = '';

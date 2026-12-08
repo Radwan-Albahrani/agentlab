@@ -12,18 +12,18 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import * as apply from '#agentctl/src/apply.ts';
-import * as backup from '#agentctl/src/backup.ts';
-import * as coolify from '#agentctl/src/coolify.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
+import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
+import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
 import { columnValues, holdLock, makeDatabase, walWriter } from '#agentctl/src/db/sqlite.ts';
-import * as deploy from '#agentctl/src/deploy.ts';
-import * as doctor from '#agentctl/src/doctor.ts';
-import { type Check, Checks } from '#agentctl/src/health.ts';
-import * as lock from '#agentctl/src/lock.ts';
+import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as doctor from '#agentctl/src/commands/doctor.ts';
+import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import * as lock from '#agentctl/src/utils/lock.ts';
 import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
 import * as preflight from '#agentctl/src/preflight.ts';
-import * as util from '#agentctl/src/util.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/util.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/wslhost.ts';
 import { BASE, byId, ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 

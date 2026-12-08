@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
-import { HelpShown, ParseError } from '#agentctl/src/args.ts';
+import { HelpShown, ParseError } from '#agentctl/src/utils/args.ts';
 import { globalFirst, main, parseArgs } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/privileges.ts';
-import * as util from '#agentctl/src/util.ts';
-import { LAUNCHER, NEEDS, Needs } from '#agentctl/src/util.ts';
+import * as privileges from '#agentctl/src/commands/privileges.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { LAUNCHER, NEEDS, Needs } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

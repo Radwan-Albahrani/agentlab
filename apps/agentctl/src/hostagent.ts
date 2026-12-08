@@ -24,12 +24,10 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
-import * as builder from './builder.ts';
-import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './config.ts';
-import type { Checks } from './health.ts';
+import { builder, buildArgs, builds, codeIndexVersion, names, render } from './features/stacks/index.ts';
+import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './utils/config.ts';
+import type { Checks } from './features/stacks/index.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
-import { buildArgs, builds, codeIndexVersion, names } from './pins.ts';
-import * as render from './render.ts';
 import {
   differs,
   exists,
@@ -49,7 +47,7 @@ import {
   say,
   warn,
   writeAtomic,
-} from './util.ts';
+} from './utils/util.ts';
 
 export const UNIT = 'agentlab-host-agent.service';
 export const UNIT_PATH = `/etc/systemd/system/${UNIT}`;

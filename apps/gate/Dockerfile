@@ -1,5 +1,5 @@
 # The gate's runtime (Traefik's forwardAuth): Bun and the gate's user. Its code is not in the image: it is the current
-# release, which the stack mounts read-only and starts the program from (apps/agentctl/src/release.ts). Built by agentctl:
+# release, which the stack mounts read-only and starts the program from (apps/agentctl/src/features/stacks/utils/release.ts). Built by agentctl:
 # docker build -f apps/gate/Dockerfile .
 ARG BUN_VERSION=1.4.5
 FROM oven/bun:${BUN_VERSION}-slim

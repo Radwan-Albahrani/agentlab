@@ -2,9 +2,9 @@
 // cache's share, the builder made once; the environment builds and the host agent's checks get.
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import * as builder from '#agentctl/src/builder.ts';
-import * as util from '#agentctl/src/util.ts';
-import { OUT, Plan } from '#agentctl/src/util.ts';
+import * as builder from '#agentctl/src/features/stacks/utils/builder.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 afterEach(() => {

@@ -2,19 +2,19 @@
 // (the private network through the Cloudflare One client, against a fake account).
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/apply.ts';
+import * as apply from '#agentctl/src/commands/apply.ts';
 import * as cloudflare from '#agentctl/src/cloudflare.ts';
-import * as config from '#agentctl/src/config.ts';
-import type { Cluster } from '#agentctl/src/config.ts';
-import * as doctor from '#agentctl/src/doctor.ts';
-import { Checks } from '#agentctl/src/health.ts';
+import * as config from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as doctor from '#agentctl/src/commands/doctor.ts';
+import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as install from '#agentctl/src/install.ts';
-import * as machine from '#agentctl/src/machine.ts';
-import { IllegalStateError } from '#agentctl/src/machine.ts';
-import * as render from '#agentctl/src/render.ts';
+import * as machine from '#agentctl/src/utils/machine.ts';
+import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as setup from '#agentctl/src/setup.ts';
-import * as util from '#agentctl/src/util.ts';
-import { OUT, Plan } from '#agentctl/src/util.ts';
+import * as util from '#agentctl/src/utils/util.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { FakeCloudflare } from '../../support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '../../support/helpers.ts';
 

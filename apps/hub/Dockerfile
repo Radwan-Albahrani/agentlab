@@ -1,5 +1,5 @@
 # The hub's runtime: Bun. Its code and its web app are not in the image: they are the current release, which the stack
-# mounts read-only and starts the program from (apps/agentctl/src/release.ts). Built by agentctl:
+# mounts read-only and starts the program from (apps/agentctl/src/features/stacks/utils/release.ts). Built by agentctl:
 # docker build -f apps/hub/Dockerfile .
 ARG BUN_VERSION=1.4.5
 FROM oven/bun:${BUN_VERSION}-slim
