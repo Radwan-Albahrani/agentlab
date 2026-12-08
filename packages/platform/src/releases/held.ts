@@ -49,10 +49,11 @@ export function readManifest(path: string): Manifest {
 const EXACT = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
 
 // {package: the version it is pinned at} across the workspace (the highest, if two manifests differ); workspace links
-// and ranges are not ours to move.
+// and ranges are not ours to move, nor the web app's pins (dependabot moves those, as liquid-glass-ui pins ui-sdk).
 export function pinned(root: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const rel of manifests(root)) {
+    if (rel === 'apps/web/package.json') continue;
     const m = readManifest(join(root, rel));
     for (const [name, version] of Object.entries({ ...m.dependencies, ...m.devDependencies })) {
       if (!EXACT.test(version)) continue;

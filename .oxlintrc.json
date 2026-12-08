@@ -18,7 +18,9 @@
   "ignorePatterns": [
     "node_modules",
     "dist",
-    "hub/web",
+    "apps/web",
+    "tests/web",
+    "tests/ui",
     "**/drizzle/meta"
   ],
   "rules": {

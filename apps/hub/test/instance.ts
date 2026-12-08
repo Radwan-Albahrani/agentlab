@@ -1,4 +1,4 @@
-// A throwaway hub for the browser suite (hub/test.sh instance): the example data (fixtures.ts) in <folder>, the fake
+// A throwaway hub for the browser suite (apps/web/test.sh instance): the example data (fixtures.ts) in <folder>, the fake
 // upstreams (fake.ts) and an in-memory queue, serving the built web app (HUB_STATIC) on HUB_PORT, sign-in off.
 // Usage: bun apps/hub/test/instance.ts <folder>
 import { logger } from '@agentlab/platform/log';

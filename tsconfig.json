@@ -28,5 +28,6 @@
     "apps/*/test/.*/*.ts",
     "scripts/*.ts",
     "scripts/ci/*.ts"
-  ]
+  ],
+  "exclude": ["apps/web"]
 }

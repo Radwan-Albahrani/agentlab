@@ -105,7 +105,7 @@ export { SOURCE_LABEL };
 const RUNS: Record<ImageName, string[]> = {
   agent: ['apps/accounts', 'apps/agent-tools'],
   gate: ['apps/gate'],
-  hub: ['apps/hub'],
+  hub: ['apps/hub', 'apps/web'], // the web app is built in the hub's image and served by it
   docket: ['apps/docket'],
   channels: ['apps/channels'],
   companion: [],
@@ -114,7 +114,7 @@ const RUNS: Record<ImageName, string[]> = {
 const ALSO: Record<ImageName, string[]> = {
   agent: ['image'],
   gate: [],
-  hub: ['hub/web'],
+  hub: [],
   docket: [],
   channels: [],
   companion: ['dist/companion-template', 'apps/companion/launcher/launcher.ts'],

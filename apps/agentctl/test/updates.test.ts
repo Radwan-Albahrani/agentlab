@@ -460,7 +460,7 @@ describe('Waiting', () => {
 });
 
 describe('MachineTable', () => {
-  // The Machine behaviour table, the same in host, cli and companion tests and hub/web lib/machine.test.ts:
+  // The Machine behaviour table, the same in host, cli and companion tests and tests/web/shared/unit/utils/machine.test.ts:
   // [state, new, what moveTo returns, or the IllegalStateError it raises ('' for any message)]
   const MOVES = { idle: ['running'], running: ['done', 'idle'], done: [] };
   const TABLE: [string, 'idle' | 'running' | 'done', string | null, string | null][] = [

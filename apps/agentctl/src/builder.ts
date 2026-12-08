@@ -1,7 +1,7 @@
 // agentlab's Docker in the agents' pool. Its BuildKit (@agentlab/platform/storage/docker BUILDER): a docker-container
 // builder whose state, the build cache, is the build-cache folder in the pool, so the pool's cap holds it and its own
 // GC keeps it to its share; agentctl's builds and the host agent's go through it. And the checks' cache volumes
-// (scripts/check.sh, hub/test.sh), bound to folders in the pool's volumes folder. Where the pool can't hold them,
+// (scripts/check.sh, apps/web/test.sh), bound to folders in the pool's volumes folder. Where the pool can't hold them,
 // Docker's own builder and store.
 import { caps, gb, poolFolders } from '@agentlab/core/storage';
 import { BUILDER, BUILDER_VOLUME, POOL_LABEL } from '@agentlab/platform/storage/docker';

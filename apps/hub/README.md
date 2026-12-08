@@ -1,7 +1,7 @@
 # hub
 
 The cluster's dashboard at `hub_domain`: a Fastify backend (`src/server.ts`, JSON API in `src/api.ts`) serving the
-React app built from [`hub/web`](../../hub/README.md). Everyone with an agent uses it, scoped to their own agents and
+React app built from [`apps/web`](../web/README.md). Everyone with an agent uses it, scoped to their own agents and
 those agents' companions; admins see everything plus the cluster screens (Services, Configs, Secrets, Notifications,
 Display). See [docs/architecture.md](../../docs/architecture.md) → "Your hub". Its own queue (`push`, `asks`) carries
 web pushes, Bark pings and asks to companions.
@@ -65,4 +65,4 @@ recorded in `<data>/.migrations.json`), its tables unchanged and the Python file
 
 `bun test apps/hub` (the queue tests need a Valkey at `AGENTLAB_TEST_QUEUE`; without one they are skipped).
 `test/golden.test.ts` holds the screens to what the Python hub sent (`test/fixtures/python/golden_screens.json`). `test/instance.ts` is the
-throwaway hub the browser suite clicks through (`hub/test.sh instance`).
+throwaway hub the browser suite clicks through (`apps/web/test.sh instance`).

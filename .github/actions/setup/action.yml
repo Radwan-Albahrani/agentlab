@@ -1,11 +1,12 @@
 # A job's setup after its checkout: Bun, what the diff reaches (scripts/ci/affected.ts: a pull request's diff,
-# everything otherwise) and the installed node_modules it asks for. node_modules are cached whole, keyed by their lockfiles; main
-# saves them, so a pull request restores main's and installs only when it changes a lockfile.
+# everything otherwise) and the workspace's installed node_modules (one root, one bun.lock: the web app and its tests
+# too). node_modules are cached whole, keyed by the lockfile and the manifests; main saves them, so a pull request
+# restores main's and installs only when it changes one.
 name: setup
 description: Bun, the diff's selection and cached node_modules
 inputs:
   modules:
-    description: 'the node_modules to restore: any of root, web, e2e (space-separated), or none'
+    description: "the node_modules to restore: 'root' or 'none'"
     default: root
   when:
     description: "skip the install unless this selection output is true or non-empty (tests, lint, web, e2e, images), or 'always'"
@@ -75,38 +76,6 @@ runs:
       with:
         path: node_modules
         key: ${{ steps.root.outputs.cache-primary-key }}
-
-    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'web')
-      id: web
-      uses: actions/cache/restore@v6.1.0
-      with:
-        path: hub/web/node_modules
-        key: modules-web-${{ runner.os }}-${{ hashFiles('.bun-version', 'hub/web/bun.lock', 'hub/web/package.json') }}
-    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'web') && steps.web.outputs.cache-hit != 'true'
-      shell: bash
-      working-directory: hub/web
-      run: bun install --frozen-lockfile
-    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'web') && steps.web.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-      uses: actions/cache/save@v6.1.0
-      with:
-        path: hub/web/node_modules
-        key: ${{ steps.web.outputs.cache-primary-key }}
-
-    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'e2e')
-      id: e2e
-      uses: actions/cache/restore@v6.1.0
-      with:
-        path: hub/web/e2e/node_modules
-        key: modules-e2e-${{ runner.os }}-${{ hashFiles('.bun-version', 'hub/web/e2e/bun.lock', 'hub/web/e2e/package.json') }}
-    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'e2e') && steps.e2e.outputs.cache-hit != 'true'
-      shell: bash
-      working-directory: hub/web/e2e
-      run: bun install --frozen-lockfile
-    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'e2e') && steps.e2e.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-      uses: actions/cache/save@v6.1.0
-      with:
-        path: hub/web/e2e/node_modules
-        key: ${{ steps.e2e.outputs.cache-primary-key }}
 
     # a tool's first start reads it from the just-restored cache (up to 4 s on a cold runner): setup's time, not a check's
     - if: steps.needed.outputs.needed == 'true' && inputs.start != ''

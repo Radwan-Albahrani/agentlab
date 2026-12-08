@@ -33,7 +33,7 @@ test('every systemd-run agentlab builds names agentlab.slice, a MemoryMax and no
 });
 
 test('every container the check scripts start joins the pool with a memory cap on an agentlab host', () => {
-  for (const script of ['scripts/check.sh', 'hub/test.sh']) {
+  for (const script of ['scripts/check.sh', 'apps/web/test.sh']) {
     const text = readFileSync(join(ROOT, script), 'utf8');
     const pool = /\[ -d \/sys\/fs\/cgroup\/agentlab\.slice \] &&\s+POOL=\(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(pool).toContain('--cgroup-parent=agentlab.slice');

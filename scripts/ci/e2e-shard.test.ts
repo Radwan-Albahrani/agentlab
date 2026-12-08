@@ -9,6 +9,21 @@ test("a test's key drops its line and column, which move as the spec is edited",
   );
 });
 
+test('a test keeps its measured time when its spec moves to another folder', () => {
+  const moved = '[phone-light] › app/e2e/shell.spec.ts:274:3 › a tap is handled @phone';
+  expect(key(moved)).toBe('[phone-light] › shell.spec.ts › a tap is handled @phone');
+  const shards = deal(
+    [moved, line('dark', 1, 'a'), line('dark', 2, 'b')],
+    {
+      '[phone-light] › e2e/shell.spec.ts › a tap is handled @phone': 30_000,
+      [key(line('dark', 1, 'a'))]: 1000,
+      [key(line('dark', 2, 'b'))]: 1000,
+    },
+    2,
+  );
+  expect(shards.find((s) => s.includes(moved))).toEqual([moved]);
+});
+
 test('every test lands in exactly one shard, new tests too', () => {
   const tests = Array.from({ length: 23 }, (_, i) => line('dark', i + 1, `t${i}`));
   const shards = deal(tests, { [key(tests[0] ?? '')]: 30_000 }, 5);
@@ -25,6 +40,20 @@ test('the long tests are spread over the shards, not put side by side', () => {
   ]) as Record<string, number>;
   const shards = deal([...long, ...short], times, 4);
   for (const shard of shards) expect(shard.filter((t) => long.includes(t))).toHaveLength(1);
+});
+
+test('on four workers a shard with a long test gets less beside it, as that test may start last', () => {
+  const long = line('phone-webkit', 1, 'long');
+  const short = Array.from({ length: 12 }, (_, i) => line('dark', i + 10, `s${i}`));
+  const times = Object.fromEntries([[key(long), 30_000], ...short.map((t) => [key(t), 4000])]) as Record<
+    string,
+    number
+  >;
+  // one worker: the totals even out (30 + 2 × 4 against 10 × 4); four: the long test's share is its wall time
+  expect(deal([long, ...short], times, 2).map((s) => s.length)).toEqual([3, 10]);
+  const [withLong = [], other = []] = deal([long, ...short], times, 2, 4);
+  expect(withLong).toContain(long);
+  expect(withLong.length).toBeLessThan(other.length);
 });
 
 test("a report's times are keyed as the list names its tests, describes included", () => {
