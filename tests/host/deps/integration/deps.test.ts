@@ -362,7 +362,20 @@ test('pinned versions across the workspace, the highest where two differ; links 
   expect(versionsOf(root).images['valkey']).toBe('valkey/valkey:9.2.0-alpine');
 });
 
-const OVERLAY_TS = join(import.meta.dir, '..', '..', '..', '..', 'apps', 'agentctl', 'src', 'overlay.ts');
+const OVERLAY_TS = join(
+  import.meta.dir,
+  '..',
+  '..',
+  '..',
+  '..',
+  'apps',
+  'agentctl',
+  'src',
+  'features',
+  'updates',
+  'utils',
+  'overlay.ts',
+);
 
 // A run's base: the fixture copied into the run's base folder.
 function withBase(env: DepsEnv, root = release()): DepsEnv {

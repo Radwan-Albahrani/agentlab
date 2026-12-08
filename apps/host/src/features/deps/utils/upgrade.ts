@@ -675,7 +675,7 @@ async function buildBase(host: Host, env: DepsEnv): Promise<void> {
   checkoutRelease(env.release, tree);
   const overlay = join(env.dir, 'overlay');
   if (!existsSync(join(overlay, 'overlay.json')) && !existsSync(join(env.dir, PINS))) return;
-  const script = join(env.release, 'apps', 'agentctl', 'src', 'overlay.ts');
+  const script = join(env.release, 'apps', 'agentctl', 'src', 'features', 'updates', 'utils', 'overlay.ts');
   const ran = await host.run([env.bun, script, tree, overlay]);
   if (ran.code !== 0) throw new Error(`the accepted upgrades could not be applied to the release: ${why(ran)}`);
   for (const l of ran.out.split('\n').filter((x) => x.includes('deps:'))) host.log.info(l.trim());
