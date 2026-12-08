@@ -1,4 +1,5 @@
 // Stacks grouped by agent: its own stack (agentlab-agent-<id>) plus its companions' (agentlab-companion-<name>).
+import { agentKey } from './utils/display.ts';
 import { AGENT_STACK, COMPANION_STACK, type ClusterJson } from '@agentlab/platform/cluster';
 import { agents, companions, displayName, ids } from './cluster.ts';
 import { shown, type Ctx } from './ctx.ts';
@@ -78,7 +79,7 @@ export function byDomain(ctx: Ctx, stackIds: string[]): [string | null, string[]
     const mine = stackIds.filter((s) => domainOf(c, s)[0] === a);
     // stable: the agent's own stack first, the rest as given
     mine.sort((x, y) => Number(domainOf(c, x)[1] !== 'agent') - Number(domainOf(c, y)[1] !== 'agent'));
-    if (mine.length && shown(ctx, `profile.${a}`)) out.push([a, mine]);
+    if (mine.length && shown(ctx, agentKey(a))) out.push([a, mine]);
   }
   const rest = stackIds
     .filter((s) => !domainOf(c, s)[0])

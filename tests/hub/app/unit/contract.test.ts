@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
 import { ADAPTERS } from '@agentlab/core/chat-apps';
-import { b64 } from '#hub/src/notify/webpush.ts';
+import { b64 } from '#hub/src/features/push/index.ts';
 import { get, post, proved, testHub, type TestHub } from '../../support/harness.ts';
 
 const ADMIN = proved('admin@example.com');

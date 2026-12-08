@@ -2,8 +2,8 @@
 // notice raised while the hub was down still goes, old ones never; the kinds are an admin's switches.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { AlertNotice } from '@agentlab/core/host';
-import { Alerts, BACKLOG_S } from '#hub/src/notify/alerts.ts';
-import type { Ping } from '#hub/src/notify/bark.ts';
+import { Alerts, BACKLOG_S } from '#hub/src/features/alerts/index.ts';
+import type { Ping } from '#hub/src/features/push/index.ts';
 import { get, post, proved, testHub, type Answer, type TestHub } from '../../support/harness.ts';
 
 const ADMIN = proved('admin@example.com');
@@ -30,7 +30,8 @@ function notice(id: string, at: number, over: Partial<AlertNotice> = {}): AlertN
 function alertsWith(list: AlertNotice[], admins = ['admin@example.com', 'boss@example.com']): [Alerts, Ping[]] {
   const sent: Ping[] = [];
   const a = new Alerts({
-    settings: t.hub.phones,
+    settings: t.hub.push,
+    sent: t.hub.sent,
     notices: () => Promise.resolve(list),
     admins: () => admins,
     deliver: (p) => {
@@ -43,7 +44,7 @@ function alertsWith(list: AlertNotice[], admins = ['admin@example.com', 'boss@ex
 
 describe('the alert loop', () => {
   test('each notice once, to linked admins only, with a recovery note', async () => {
-    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey' });
+    t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
     const now = 10_000_000;
     const list = [notice('a', now - 5)];
     const [alerts, sent] = alertsWith(list);
@@ -59,7 +60,7 @@ describe('the alert loop', () => {
   });
 
   test('a quiet notice goes without breaking through Focus', async () => {
-    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey' });
+    t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
     const now = 10_000_000;
     const [alerts, sent] = alertsWith([
       notice('q', now, {
@@ -75,7 +76,7 @@ describe('the alert loop', () => {
   });
 
   test('a first start sends what was raised lately (the host just came back), not old backlog', async () => {
-    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey' });
+    t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
     const now = 10_000_000;
     const [alerts, sent] = alertsWith([
       notice('old', now - BACKLOG_S - 60),
@@ -86,13 +87,13 @@ describe('the alert loop', () => {
   });
 
   test('muted, or the kind switched off: nothing goes', async () => {
-    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey', muted: true });
+    t.hub.push.update('admin@example.com', { device_key: 'AdminKey', muted: true });
     const now = 10_000_000;
     const [alerts, sent] = alertsWith([notice('a', now)]);
     await alerts.round(now);
-    t.hub.phones.update('admin@example.com', { muted: false });
-    const off = { ...t.hub.phones.load('admin@example.com').alerts, memory: false };
-    t.hub.phones.update('admin@example.com', { alerts: off });
+    t.hub.push.update('admin@example.com', { muted: false });
+    const off = { ...t.hub.push.settings('admin@example.com').alerts, memory: false };
+    t.hub.push.update('admin@example.com', { alerts: off });
     const [later, more] = alertsWith([notice('b', now + 1)]);
     await later.round(now + 2);
     expect([...sent, ...more]).toEqual([]);
@@ -100,7 +101,7 @@ describe('the alert loop', () => {
 
   test('a phone Bark has no push token for: nothing goes until it is fixed', async () => {
     const reregister = { at: 1, reason: 'failed to get device token: device token invalid' };
-    t.hub.phones.update('admin@example.com', { device_key: 'AdminKey', reregister });
+    t.hub.push.update('admin@example.com', { device_key: 'AdminKey', reregister });
     const now = 10_000_000;
     const [alerts, sent] = alertsWith([notice('a', now)]);
     await alerts.round(now);

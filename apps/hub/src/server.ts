@@ -13,17 +13,16 @@ import { readFileSync } from 'node:fs';
 import { GET, POST } from './api.ts';
 import { requestHost } from './cluster.ts';
 import type { Ctx } from './ctx.ts';
-import { loadDisplay } from './display.ts';
+import { notifyDocket } from './features/inbox/index.ts';
+import { changes } from './features/overview/index.ts';
+import { OPEN_T3, openT3, type Opened } from './features/pairing/index.ts';
 import type { Hub } from './hub.ts';
 import { relayRoutes } from './relay.ts';
 import { Forbidden, NotFound, resolve, type Json } from './routes.ts';
 import type { View } from './screens/common.ts';
-import { changes } from './screens/home.ts';
 import { Refusal } from './store/files.ts';
-import { OPEN_T3, openT3, type Opened } from './t3open.ts';
 import { screensOf, type Told } from './upstream/changes.ts';
 import { identityOf } from './upstream/docket.ts';
-import { notifyDocket } from './notify/docket.ts';
 import { isRefused, json, sameOrigin, send, staticFile } from './utils/http.ts';
 
 export const EVENTS_EVERY = 2500; // ms between looks for changes on /api/events (screens no changes feed tells)
@@ -60,7 +59,7 @@ function ctxOf(h: Hub, req: FastifyRequest, viewer: Viewer): Ctx {
     cluster: h.cluster(),
     viewer,
     host: requestHost(headerOf(req.headers)('host')),
-    display: loadDisplay(h.displayFile),
+    display: h.display.load(),
   };
 }
 
@@ -230,7 +229,7 @@ function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions): Fast
   const look = Effect.tryPromise({
     try: async () => {
       // the cluster and display settings as they are now: someone's access can change while their tab is open
-      const ctx = { ...v.ctx, cluster: h.cluster(), display: loadDisplay(h.displayFile) };
+      const ctx = { ...v.ctx, cluster: h.cluster(), display: h.display.load() };
       const fresh = await changes({ ...v, ctx });
       const changed = seen ? Object.keys(fresh).filter((k) => seen?.[k] !== fresh[k]) : [];
       seen = fresh;

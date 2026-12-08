@@ -4,18 +4,16 @@
 import { Failing, initWideEvents, logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { LOCAL } from '@agentlab/platform/auth';
-import { Effect } from 'effect';
+import { Effect, PubSub } from 'effect';
 import { ids, owner } from './cluster.ts';
 import { as } from './ctx.ts';
-import { loadDisplay } from './display.ts';
 import { readEnv } from './env.ts';
 import { makeHub } from './hub.ts';
 import { migrate } from './migrate.ts';
-import { Alerts, POLL as ALERTS_POLL } from './notify/alerts.ts';
-import { Pusher, POLL as PUSH_POLL } from './notify/pusher.ts';
-import { POLL as PING_POLL, Watcher } from './notify/watcher.ts';
-import { Queues, workers } from './queue.ts';
-import { waitingCases } from './screens/home.ts';
+import { Alerts, ALERTS_POLL } from './features/alerts/index.ts';
+import { Queues, workers } from './features/jobs/index.ts';
+import { waitingCases } from './features/overview/index.ts';
+import { PING_POLL, Pusher, SWEEP, Watcher } from './features/push/index.ts';
 import { buildInternal, buildServer } from './server.ts';
 
 const log = logger('hub');
@@ -27,7 +25,7 @@ const queueConnection = connection(env.queue);
 const queues = new Queues(queueConnection);
 const hub = makeHub(env, { background: queues, log });
 const failing = new Failing(log);
-const senders = { webpush: hub.webpush, bark: hub.bark, phones: hub.phones, askBox: hub.companionApi };
+const senders = { push: hub.push, webpush: hub.webpush, bark: hub.bark, askBox: hub.companionApi };
 
 const running = workers(queueConnection, senders);
 for (const w of running) {
@@ -41,6 +39,7 @@ for (const q of queues.all) {
 }
 const stop = async (): Promise<void> => {
   await stopWorkers(running); // a job cut short goes back in line, not left to stall
+  hub.close();
   process.exit(0);
 };
 process.on('SIGTERM', () => void stop());
@@ -62,14 +61,16 @@ async function loop(label: string, everyMs: number, round: () => Promise<void>):
 if (env.barkUrl) {
   const watcher = new Watcher(
     hub.t3,
-    hub.phones,
+    hub.push,
+    hub.sent,
     (p) => owner(hub.cluster(), p),
     (p) => queues.bark(p),
   );
   hub.watcher = watcher;
   void loop('phone pings', PING_POLL * 1000, () => watcher.round(ids(hub.cluster())));
   const alerts = new Alerts({
-    settings: hub.phones,
+    settings: hub.push,
+    sent: hub.sent,
     notices: async () => (await hub.host.api.alerts({})).notices,
     admins: () => hub.cluster().auth.admins,
     deliver: (p) => queues.bark(p),
@@ -79,15 +80,40 @@ if (env.barkUrl) {
   });
 }
 
-const pusher = new Pusher(hub.webpush, queues, (person) => {
-  const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: loadDisplay(hub.displayFile) }, person);
+const pusher = new Pusher(hub.push, hub.sent, queues, (person) => {
+  const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: hub.display.load() }, person);
   // no sign-in to show Docket: only the published port's one person, on Docket's listener for them, gets its rows
   return Promise.resolve(waitingCases({ hub, ctx, identity: {}, docket: hub.publishedDocket ?? hub.docket }, person));
 });
-void loop('web push', PUSH_POLL * 1000, () =>
-  pusher.round((person, error) => {
-    failing.failed(`web push for ${person}`, error);
-  }),
+// one look at a time, so a change and the sweep never send a case twice
+let looking: Promise<void> = Promise.resolve();
+const look = (): Promise<void> => {
+  looking = looking.then(() =>
+    pusher.round((person, error) => {
+      failing.failed(`web push for ${person}`, error);
+    }),
+  );
+  return looking;
+};
+void loop('web push', SWEEP * 1000, look);
+
+// a change of Docket's looks again at once (a burst is one look); the sweep covers the sources that tell nothing yet
+let kicked = false;
+Effect.runFork(
+  Effect.scoped(
+    Effect.gen(function* pushOnChange() {
+      const feed = yield* hub.changes.subscribe;
+      for (;;) {
+        yield* PubSub.take(feed);
+        if (kicked) continue;
+        kicked = true;
+        setTimeout(() => {
+          kicked = false;
+          void look();
+        }, 200);
+      }
+    }),
+  ),
 );
 
 void loop('channel settings', 30_000, () => hub.settings.refresh());

@@ -360,7 +360,6 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     `${data}/rendered:/etc/agentlab:ro`,
     `${data}/rendered:/rendered:ro`,
     `${data}/hub/data:/data`,
-    `${data}/hub/watch:/watch`,
     `${data}/hub:/host:ro`, // the host API's socket (host.sock), which the watcher makes again on each start
     `${data}/companions:/companions`,
     `${data}/secrets:/secrets`,

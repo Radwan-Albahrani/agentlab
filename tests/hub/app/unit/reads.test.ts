@@ -9,7 +9,8 @@ import { GET, POST } from '#hub/src/api.ts';
 import { emptyCompanionDb } from '#hub/src/db/testing.ts';
 import { LINES_SHOWN, TASKS_SHOWN } from '#hub/src/db/companion.ts';
 import { companionCases, outcome, type Outcome } from '#hub/src/screens/companion.ts';
-import { agent, agents, nav, overview } from '#hub/src/screens/home.ts';
+import { agent, agents } from '#hub/src/features/agents/index.ts';
+import { nav, overview } from '#hub/src/features/overview/index.ts';
 import type { Companion } from '#hub/src/store/companions.ts';
 import { COMPANION, iso, NOW, OTHER } from '../../support/fixtures.ts';
 import { editCluster, get, post, proved, refusal, testHub, viewAs, type TestHub } from '../../support/harness.ts';
@@ -237,7 +238,7 @@ describe('how screens read', () => {
 
   test('only the scope, the routes and the display settings decide what is shown', () => {
     const src = join(import.meta.dir, '..', '..', '..', '..', 'apps', 'hub', 'src');
-    const allowed = new Set(['ctx.ts', 'routes.ts', 'display.ts']);
+    const allowed = new Set(['ctx.ts', 'routes.ts', 'utils/display.ts']);
     const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
     for (const f of files) {
       if (allowed.has(f)) continue;

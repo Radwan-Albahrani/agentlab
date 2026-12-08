@@ -90,6 +90,9 @@ export function apps(c: ClusterJson, name: string): ChatApp[] {
   return [...new Set(ordered.map((a) => a.app))].filter(isChatApp);
 }
 
+// Each chat app's name, by id.
+export const APPS: Readonly<Record<string, string>> = Object.fromEntries(ADAPTERS.map((a) => [a.id, a.name]));
+
 // The chat apps as the web app names and draws them: the registry's public facts, without id rules, secrets or setup.
 export function chatApps(): { apps: ChatAppInfo[] } {
   return {

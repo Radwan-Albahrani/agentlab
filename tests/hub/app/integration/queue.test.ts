@@ -3,10 +3,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { add, connection } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Worker } from 'bullmq';
+import { Effect } from 'effect';
 import { createECDH } from 'node:crypto';
-import { askJob, HOLD_MS, holdId, Queues, webPushJob, workers, type Senders } from '#hub/src/queue.ts';
+import { HOLD_MS, Queues, askJob, holdId, type Senders, workers } from '#hub/src/features/jobs/index.ts';
+import { b64, webPushJob, type Subscription } from '#hub/src/features/push/index.ts';
 import type { HubAsk } from '#hub/src/upstream/asks.ts';
-import { b64, type Subscription } from '#hub/src/notify/webpush.ts';
 import { testHub, type TestHub } from '../../support/harness.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
@@ -60,7 +61,7 @@ function senders(fetcher: typeof fetch): Senders {
       return Promise.resolve();
     },
   };
-  return { webpush: t.hub.webpush, bark: t.hub.bark, phones: t.hub.phones, askBox, fetch: fetcher };
+  return { webpush: t.hub.webpush, bark: t.hub.bark, push: t.hub.push, askBox, fetch: fetcher };
 }
 
 async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 15_000): Promise<T> {
@@ -168,7 +169,7 @@ describe.skipIf(!conn)('the hub queue', () => {
       endpoint: 'https://push.example.com/send/gone',
       keys: { p256dh: b64(ecdh.getPublicKey()), auth: b64(Buffer.from('0123456789abcdef')) },
     } as Subscription;
-    t.hub.webpush.subscribe('admin@example.com', sub);
+    Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
     for (const w of running) await w.close();
     running = workers(conn as ConnectionOptions, senders(answering(410)));
     const job = added(
@@ -186,7 +187,7 @@ describe.skipIf(!conn)('the hub queue', () => {
     const failed = await queues.push.getJob(job.id ?? '');
     expect(failed?.attemptsMade).toBe(1);
     expect(failed?.failedReason).toContain('gone (410)');
-    expect(t.hub.webpush.subscriptions('admin@example.com')).toEqual([]);
+    expect(t.hub.push.subscriptions('admin@example.com')).toEqual([]);
   });
 
   test('data the job does not take fails at once with the reason', async () => {

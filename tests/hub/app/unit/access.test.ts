@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { shortHost } from '#hub/src/actions.ts';
 import { accountsUrl } from '#hub/src/cluster.ts';
-import { agent, agents, nav, overview } from '#hub/src/screens/home.ts';
+import { agent, agents } from '#hub/src/features/agents/index.ts';
+import { nav, overview } from '#hub/src/features/overview/index.ts';
 import { manage } from '#hub/src/screens/system.ts';
 import { buildServer } from '#hub/src/server.ts';
 import {

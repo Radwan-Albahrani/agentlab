@@ -5,15 +5,14 @@ import type { Logger } from '@agentlab/platform/log';
 import { keyBytes, LOCAL, proof, viewerOf, type Viewer } from '@agentlab/platform/auth';
 import { setDefaultTimeout } from 'bun:test';
 import type { FastifyInstance } from 'fastify';
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ctx } from '#hub/src/ctx.ts';
-import { loadDisplay } from '#hub/src/display.ts';
 import { readEnv, type Env } from '#hub/src/env.ts';
 import { makeHub, type Hub } from '#hub/src/hub.ts';
-import type { Ping } from '#hub/src/notify/bark.ts';
-import type { Background, WebPushData, Whose } from '#hub/src/queue.ts';
+import type { Background, Whose } from '#hub/src/features/jobs/index.ts';
+import type { Ping, WebPushData } from '#hub/src/features/push/index.ts';
 import type { View } from '#hub/src/screens/common.ts';
 import { buildInternal, buildServer } from '#hub/src/server.ts';
 import type { HubAsk } from '#hub/src/upstream/asks.ts';
@@ -104,7 +103,6 @@ export function testEnv(root: string, more: Record<string, string> = {}): Env {
     HUB_HOST_SOCKET: join(root, 'host.sock'),
     HUB_GATE_KEY: join(root, 'gate-session.key'),
     HUB_STATIC: join(root, 'static'),
-    WATCH_DIR: join(root, 'watch'),
     RENDERED_DIR: join(root, 'rendered'),
     COMPANIONS_DIR: join(root, 'companions'),
     SECRETS_DIR: join(root, 'secrets'),
@@ -134,7 +132,21 @@ export function testHub(more: Record<string, string> = {}): TestHub {
     },
   };
   const hub = makeHub(env, { background, fetch: up.fetch, log: silent });
-  return { root, env, hub, up, background, logged, app: buildServer(hub), internal: buildInternal(hub) };
+  const made = { root, env, hub, up, background, logged, app: buildServer(hub), internal: buildInternal(hub) };
+  open.push(made);
+  while (open.length > OPEN_HUBS) retire(open.shift());
+  return made;
+}
+
+const OPEN_HUBS = 8; // a hub of an earlier test is closed (hub.db, its folder) once this many are newer
+const open: TestHub[] = [];
+
+function retire(old: TestHub | undefined): void {
+  if (!old) return;
+  void old.app.close();
+  void old.internal.close();
+  old.hub.close();
+  rmSync(old.root, { recursive: true, force: true });
 }
 
 // The headers the gate sends after a sign-in: who, and its proof over them (it lowercases the email).
@@ -151,7 +163,7 @@ export function proved(user = 'admin@example.com', admin = '0', agent = ''): Rec
 export function viewAs(t: TestHub, email = ''): View {
   const cluster = t.hub.cluster();
   const viewer: Viewer = email ? viewerOf(cluster, email) : LOCAL;
-  const ctx: Ctx = { cluster, viewer, host: '', display: loadDisplay(t.hub.displayFile) };
+  const ctx: Ctx = { cluster, viewer, host: '', display: t.hub.display.load() };
   return { hub: t.hub, ctx, identity: email ? proved(email) : {}, docket: t.hub.docket };
 }
 

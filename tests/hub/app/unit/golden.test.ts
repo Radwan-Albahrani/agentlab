@@ -9,7 +9,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { companionCases, companionPage } from '#hub/src/screens/companion.ts';
-import { agent, agents, nav, overview } from '#hub/src/screens/home.ts';
+import { agent, agents } from '#hub/src/features/agents/index.ts';
+import { nav, overview } from '#hub/src/features/overview/index.ts';
 import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from '../../support/fixtures.ts';
 import { testHub, viewAs, type TestHub } from '../../support/harness.ts';
 

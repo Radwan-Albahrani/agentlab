@@ -4,7 +4,6 @@ import { join } from 'node:path';
 
 export interface Env {
   config: string; // cluster.json (re-read when it changes)
-  watch: string; // the host watcher's output: usage, containers, events, logs, peeks
   rendered: string; // <data>/rendered (read-only): the compose files the Configs screen shows
   companions: string; // <data>/companions: what each companion publishes, and the config.db the hub writes
   secrets: string; // <data>/secrets
@@ -37,7 +36,6 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
   const data = env['NOTIFY_DATA'] ?? '/data';
   return {
     config: env['HUB_CONFIG'] ?? '/etc/agentlab/cluster.json',
-    watch: env['WATCH_DIR'] ?? '/watch',
     rendered: env['RENDERED_DIR'] ?? '/rendered',
     companions: env['COMPANIONS_DIR'] ?? '/companions',
     secrets: env['SECRETS_DIR'] ?? '/secrets',

@@ -9,7 +9,7 @@
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { CompanionConfig } from './db/config.ts';
+import { CompanionConfig } from './features/routing-rules/index.ts';
 import { readObject } from './store/files.ts';
 
 export const CONFIG_STEP = 'config-db-drizzle';

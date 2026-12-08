@@ -1,11 +1,13 @@
 // What several screens read the same way: the viewer's agents and companions, their states, chat links, disks.
+import { agentKey } from '../utils/display.ts';
 import type { Usage } from '@agentlab/core/host';
 import type { WatchView } from '@agentlab/core/watch';
 import { companions, ids, isHostAgent, links } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import { agentState, type AgentState } from '../domains.ts';
 import type { Hub } from '../hub.ts';
-import { peopleDisks, type Asking, type Disk, type FailedJobs } from '../needs.ts';
+import type { Asking, FailedJobs } from '../features/inbox/index.ts';
+import { peopleDisks, type Disk } from '../utils/disks.ts';
 import type { Companion } from '../store/companions.ts';
 import type { Summary } from '../upstream/agents.ts';
 import type { Docket, DocketNeeds } from '../upstream/docket.ts';
@@ -19,7 +21,7 @@ export interface View {
 }
 
 export function shownProfiles(v: View): string[] {
-  return ids(v.ctx.cluster).filter((p) => shown(v.ctx, `profile.${p}`));
+  return ids(v.ctx.cluster).filter((p) => shown(v.ctx, agentKey(p)));
 }
 
 // The viewer's companions (one agent's, or all) as list screens show them: each read once, without its ledger.

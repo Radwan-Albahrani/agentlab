@@ -8,9 +8,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ids, owner } from '#hub/src/cluster.ts';
 import { addT3, type T3Rows } from '../../support/t3db.ts';
-import type { Ping } from '#hub/src/notify/bark.ts';
-import { requestItem, T3Activity, type Live } from '#hub/src/notify/t3.ts';
-import { Watcher } from '#hub/src/notify/watcher.ts';
+import { T3Activity, requestItem, type Live } from '#hub/src/features/chats/index.ts';
+import { Watcher, type Ping } from '#hub/src/features/push/index.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '../../support/harness.ts';
 
 // thread payloads as T3 writes them: started by the owner, by a tool (a worker), or a subagent of another chat
@@ -60,10 +59,11 @@ describe('pings', () => {
   let watcher: Watcher;
   beforeEach(() => {
     sent = [];
-    t.hub.phones.update('sara@example.com', { device_key: 'sarakey' }); // lab's owner linked her iPhone
+    t.hub.push.update('sara@example.com', { device_key: 'sarakey' }); // lab's owner linked her iPhone
     watcher = new Watcher(
       t.hub.t3,
-      t.hub.phones,
+      t.hub.push,
+      t.hub.sent,
       () => 'sara@example.com',
       (p) => {
         sent.push(p);
@@ -83,7 +83,7 @@ describe('pings', () => {
     await watcher.check('lab');
     expect(sent.map((p) => p.person)).toEqual(['sara@example.com']); // hers, nobody else's
     sent.length = 0;
-    t.hub.phones.update('sara@example.com', { device_key: '' });
+    t.hub.push.update('sara@example.com', { device_key: '' });
     await watcher.check('lab');
     add({ runs: [{ runId: 'r2', threadId: 't', status: 'completed', requestedAt: ago(900), completedAt: ago(1) }] });
     await watcher.check('lab');
@@ -443,13 +443,14 @@ describe("an agent's T3 through its Accounts app", () => {
     editCluster(t, (conf) => {
       conf['host_agent'] = { ...HOST, host: true };
     });
-    t.hub.phones.update('admin@example.com', { device_key: 'adminkey' });
+    t.hub.push.update('admin@example.com', { device_key: 'adminkey' });
     const host = t3Db(t, 'on-the-host');
     t.up.t3['host'] = { db: host, environment: 'env-h' };
     const sent: Ping[] = [];
     const watcher = new Watcher(
       t.hub.t3,
-      t.hub.phones,
+      t.hub.push,
+      t.hub.sent,
       (id) => owner(t.hub.cluster(), id),
       (p) => {
         sent.push(p);
@@ -494,7 +495,8 @@ describe("an agent's T3 through its Accounts app", () => {
     addT3(host, {});
     const watcher = new Watcher(
       files,
-      t.hub.phones,
+      t.hub.push,
+      t.hub.sent,
       () => 'admin@example.com',
       () => Promise.resolve(),
     );

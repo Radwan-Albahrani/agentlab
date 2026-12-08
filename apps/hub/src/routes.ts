@@ -3,8 +3,7 @@
 import type { Ctx } from './ctx.ts';
 import { inScope } from './ctx.ts';
 import { companions, ids } from './cluster.ts';
-import { seesCompanion } from '@agentlab/platform/auth';
-import { visible } from './display.ts';
+import { visible } from './utils/display.ts';
 import type { View } from './screens/common.ts';
 
 export type Method = 'GET' | 'POST';
@@ -36,10 +35,14 @@ export function route(method: Method, path: string, keys: string | readonly stri
   };
 }
 
+// The keys a route names for the agent or companion in its path: the agent or companion itself, and its owner's alone.
+export const OWN = (extra: string[] = []): string[] => ['agent:{0}', 'own.{0}', ...extra];
+export const COMPANION_OWN = (extra: string[] = []): string[] => ['companion:{0}', 'owncompanion.{0}', ...extra];
+
 function known(ctx: Ctx, key: string, groups: string[]): boolean {
   const first = groups[0] ?? '';
-  if (key === 'profile.{0}' || key === 'own.{0}') return ids(ctx.cluster).includes(first);
-  if (key === 'companion.{0}' || key === 'owncompanion.{0}') return companions(ctx.cluster).has(first);
+  if (key === 'agent:{0}' || key === 'own.{0}') return ids(ctx.cluster).includes(first);
+  if (key === 'companion:{0}' || key === 'owncompanion.{0}') return companions(ctx.cluster).has(first);
   return true;
 }
 
@@ -53,9 +56,7 @@ export function resolve(table: readonly Route[], ctx: Ctx, method: Method, path:
     for (const key of r.keys) {
       const k = key.replace(/\{(\d)\}/g, (_, i: string) => groups[Number(i)] ?? '');
       if (!known(ctx, key, groups) || !visible(ctx.cluster, k, ctx.display)) throw new NotFound();
-      // a companion by its name: one named like a part of the page ('ask') is still only its owner's
-      const ok = key === 'companion.{0}' ? seesCompanion(ctx.cluster, ctx.viewer, groups[0] ?? '') : inScope(ctx, k);
-      if (!ok) throw new Forbidden();
+      if (!inScope(ctx, k)) throw new Forbidden();
     }
     return [r.handler, groups];
   }

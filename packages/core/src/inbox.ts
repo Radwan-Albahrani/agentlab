@@ -1,5 +1,5 @@
 // Hub -> web app: one row of Needs you, the inbox (GET /api/overview `needs`). Docket makes its rows' parts
-// (apps/docket/src/inbox.ts), the hub merges them with its own (apps/hub/src/needs.ts), the web app draws them.
+// (apps/docket/src/inbox.ts), the hub merges them with its own (apps/hub/src/features/inbox/utils/needs.ts), the web app draws them.
 import { z } from 'zod';
 import { Decision } from './hub-companions.ts';
 import { Action, ChatAppId, Seconds } from './hub-parts.ts';

@@ -2,9 +2,10 @@
 // there): requests pass through with the gate's proof and nothing else, Home's rows come from Docket's counts for the
 // viewer alone, and Docket's notices become pushes that never carry an issue's text.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { createECDH } from 'node:crypto';
-import { b64 } from '#hub/src/notify/webpush.ts';
-import { overview } from '#hub/src/screens/home.ts';
+import { overview } from '#hub/src/features/overview/index.ts';
+import { b64 } from '#hub/src/features/push/index.ts';
 import { buildInternal, buildServer } from '#hub/src/server.ts';
 import { DOCKET_PUBLISHED_HOST } from '../../support/fake.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from '../../support/harness.ts';
@@ -314,7 +315,7 @@ describe("Home's Docket rows", () => {
 
 describe("Docket's notices", () => {
   test("one push to each of the person's devices, naming the issue but never its text", async () => {
-    t.hub.webpush.subscribe('sara@example.com', subscription());
+    Effect.runSync(t.hub.push.subscribe('sara@example.com', subscription()));
     const notice = { person: 'Sara@example.com', kind: 'mention', issue: 'ENG-12', board: 'eng', unread: 4 };
     const r = await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: notice });
     expect(r.statusCode).toBe(200);
@@ -347,7 +348,7 @@ describe("Docket's notices", () => {
   });
 
   test('an ask (a run waiting on its owner) also pings their iPhone once, with no text of the issue', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey' });
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
     const ask = { person: 'sara@example.com', kind: 'ask', issue: 'ENG-12', board: 'eng', unread: 1 };
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
     expect(t.background.pings).toHaveLength(1);
@@ -365,9 +366,9 @@ describe("Docket's notices", () => {
   test('an ask pings nobody whose phone is muted, unlinked or needs registering again', async () => {
     const ask = { person: 'sara@example.com', kind: 'ask', issue: 'ENG-12', board: 'eng', unread: 1 };
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask }); // unlinked
-    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey', muted: true });
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey', muted: true });
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: ask });
-    t.hub.phones.update('sara@example.com', {
+    t.hub.push.update('sara@example.com', {
       muted: false,
       reregister: { at: 1, reason: 'device token invalid' },
     });
@@ -376,7 +377,7 @@ describe("Docket's notices", () => {
   });
 
   test("only Docket's own address is heard: an agent on the same network pushes to nobody", async () => {
-    t.hub.webpush.subscribe('sara@example.com', subscription());
+    Effect.runSync(t.hub.push.subscribe('sara@example.com', subscription()));
     const notice = { person: 'sara@example.com', kind: 'mention', issue: 'ENG-12', board: 'eng', unread: 1 };
     const elsewhere = buildInternal(t.hub, '192.0.2.10');
     const refused = await elsewhere.inject({ method: 'POST', url: '/api/docket-notify', payload: notice });
@@ -397,7 +398,7 @@ describe("Docket's notices", () => {
   });
 
   test('a notice the contract refuses sends nothing', async () => {
-    t.hub.webpush.subscribe('sara@example.com', subscription());
+    Effect.runSync(t.hub.push.subscribe('sara@example.com', subscription()));
     const bad = { person: 'sara@example.com', kind: 'gossip', issue: 'ENG-12', board: 'eng', unread: 1 };
     expect((await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: bad })).statusCode).toBe(400);
     expect(t.background.pushes).toEqual([]);

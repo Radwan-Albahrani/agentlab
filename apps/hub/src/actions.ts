@@ -1,20 +1,16 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
 import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
-import * as policy from '@agentlab/core/policy';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import { AlertKind } from '@agentlab/core/host';
-import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
-import { mineCompanion, person, type Ctx } from './ctx.ts';
+import { agents, APPS, apps, companions, displayName, fixedOwner } from './cluster.ts';
+import { mineCompanion, type Ctx } from './ctx.ts';
 import { containerNames } from './domains.ts';
-import { loadDisplay, setMode, setPresenting } from './display.ts';
+import { HOLD_MS } from './features/jobs/index.ts';
 import type { Hub } from './hub.ts';
-import { ping, type Result } from './notify/bark.ts';
 import { Refusal } from './store/files.ts';
-import { APPS, checked, DMS, whatsappPerson } from './store/companions.ts';
+import { checked, DMS, whatsappPerson } from './store/companions.ts';
 import type { HubAsk } from './upstream/asks.ts';
 import { NO_WATCHER } from './upstream/host.ts';
-import { HOLD_MS } from './queue.ts';
-import { now, text } from './shapes.ts';
+import { text } from './shapes.ts';
 
 type Json = Record<string, unknown>;
 
@@ -85,18 +81,6 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       await restartCompanion(h, name); // the companion reads which apps are paused when it starts
       return `${APPS[app] ?? app} is ${paused ? 'paused' : 'on again'}; ${nice} restarts in a moment.`;
     }
-    case 'notice': {
-      const kind = str(b['kind']);
-      const dest = str(b['dest']);
-      config.setNotice(list, nice, kind, dest, ctx.viewer.email);
-      const where = dest === 'origin' ? 'where the work started' : dest === 'home' ? 'its home' : (APPS[dest] ?? dest);
-      return `Saved: ${kind} notices go to ${where}. ${nice} follows it within seconds.`;
-    }
-    case 'rule': {
-      const isNew = !b['id'];
-      config.saveRule(list, b, ctx.viewer.email);
-      return `Rule ${isNew ? 'added' : 'saved'}. ${nice} follows it within seconds.`;
-    }
     case 'feature': {
       const app = str(b['app']);
       const key = str(b['key']);
@@ -109,15 +93,6 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       config.setFeature(app, key, value, ctx.viewer.email);
       return `${field.label}: ${value === true ? 'on' : value === false ? 'off' : str(value)}.`;
     }
-    case 'instructions':
-      config.setInstructions(list, nice, str(b['scope']), str(b['text']), ctx.viewer.email);
-      return `Saved. ${nice} follows them from its next new conversation.`;
-    case 'rule-delete':
-      config.deleteRule(str(b['id']));
-      return 'Rule deleted.';
-    case 'rule-move':
-      config.moveRule(str(b['id']), b['up'] ? -1 : 1);
-      return 'Moved.';
     case 'test': {
       const app = str(b['app']);
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);
@@ -375,117 +350,3 @@ export async function diskImage(h: Hub, ctx: Ctx, disk: string, what: keyof type
   await h.host.manage(ctx.viewer.email, { op, disk });
   return said;
 }
-
-export function secret(h: Hub, what: string, b: Json): string {
-  const name = str(b['name']);
-  if (what === 'save')
-    return h.secrets.save(name, str(b['value'])) ? `${name} saved; it applies within 30 s.` : 'No change.';
-  if (what === 'create') {
-    h.secrets.save(name, str(b['value']), true);
-    return `${name} added.`;
-  }
-  if (what === 'delete') {
-    h.secrets.delete(name);
-    return `${name} deleted (a copy stays in its versions).`;
-  }
-  if (typeof b['version'] !== 'string') throw new Refusal('Which version?');
-  h.secrets.restore(name, b['version']);
-  return `${name} restored; it applies within 30 s.`;
-}
-
-// The signed-in person's own iPhone (Bark) settings.
-export async function notification(h: Hub, ctx: Ctx, act: string, b: Json): Promise<string> {
-  const who = person(ctx);
-  const known = ['test', 'mute', 'encrypt', 'minutes', 'enckey', 'key', 'unlink', 'alert'];
-  if (!known.includes(act)) throw new Refusal('Unknown action.');
-  if (!who) throw new Refusal('Sign in to set up notifications: they go to the phone of the person signed in.');
-  const phones = h.phones;
-  const test = async (): Promise<Result> => {
-    const first = [...ctx.viewer.agents][0] ?? '';
-    const url = first ? h.t3.newestChatLink(first) : '';
-    const body = 'If you can read this, agent notifications work.';
-    const p = ping({
-      person: who,
-      title: 'Agents · Test',
-      body,
-      subtitle: 'Sent from the hub',
-      level: 'timeSensitive',
-      group: 'test',
-      url,
-    });
-    return h.bark.send(p);
-  };
-  switch (act) {
-    case 'test': {
-      const [ok, detail] = await test();
-      return ok ? 'Test sent.' : `Not sent: ${detail}`;
-    }
-    case 'mute':
-      return phones.update(who, { muted: !phones.load(who).muted }).muted ? 'Muted.' : 'Unmuted.';
-    case 'encrypt':
-      return phones.update(who, { encrypt: !phones.load(who).encrypt }).encrypt ? 'Encryption on.' : 'Encryption off.';
-    case 'minutes': {
-      const n = Math.trunc(Number(b['minutes']) || 3);
-      phones.update(who, { min_minutes: Math.max(0, Math.min(240, n)) });
-      return 'Saved.';
-    }
-    case 'alert': {
-      // homelab alerts are ops: an admin's alone
-      if (!ctx.viewer.admin) throw new Refusal('Homelab alerts go to admins only.');
-      const kind = AlertKind.safeParse(b['kind']);
-      if (!kind.success) throw new Refusal('Which alert?');
-      const alerts = phones.load(who).alerts;
-      const on = !alerts[kind.data];
-      phones.update(who, { alerts: { ...alerts, [kind.data]: on } });
-      return on ? 'Alert on.' : 'Alert off.';
-    }
-    case 'enckey': {
-      const key = str(b['key']).trim();
-      if (key.length !== 16) throw new Refusal('The key is 16 characters.');
-      phones.update(who, { enc_key: key });
-      return 'Key saved.';
-    }
-    case 'key': {
-      // links the person's iPhone: the key must be one this Bark server gave out, and a test push follows at once
-      const key =
-        str(b['deviceKey'])
-          .trim()
-          .replace(/^https?:\/\/[^/]+\//, '')
-          .split('/')[0] ?? '';
-      if (!key) throw new Refusal('Paste the key the Bark app shows under this server.');
-      if (/^[0-9a-f]{64}$/.test(key)) {
-        throw new Refusal("That is the phone's Apple push token. Paste the short key shown under the server in Bark.");
-      }
-      const known = await h.bark.check(key);
-      if (known === 'unknown') {
-        throw new Refusal(
-          "This server doesn't know that key. Add the server in Bark first (step 2), then copy its key.",
-        );
-      }
-      if (known === 'no-token') {
-        // linked all the same: the page then says what to fix, and a test push checks it
-        phones.update(who, { device_key: key, reregister: { at: now(), reason: 'device token invalid' } });
-        return 'iPhone linked, but Bark on it has no push token. Open Bark, allow notifications, then add this server again.';
-      }
-      phones.update(who, { device_key: key, reregister: null });
-      const [ok, detail] = await test();
-      return ok ? 'iPhone linked. A test push is on its way.' : `iPhone linked, but the test push failed: ${detail}`;
-    }
-    default:
-      phones.update(who, { device_key: '', reregister: null });
-      return 'iPhone unlinked: nothing is sent until you link one again.';
-  }
-}
-
-export function displayMode(h: Hub, ctx: Ctx, b: Json): string {
-  setMode(h.displayFile, ctx.cluster, str(b['key']), b['value']);
-  return 'Saved.';
-}
-
-export function presenting(h: Hub, b: Json): string {
-  const on = b['toggle'] ? !loadDisplay(h.displayFile).presenting : Boolean(b['on']);
-  setPresenting(h.displayFile, on);
-  return 'Done.';
-}
-
-export { policy };
