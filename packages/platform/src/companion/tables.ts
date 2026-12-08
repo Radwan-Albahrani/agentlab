@@ -1,7 +1,6 @@
 // The companion <-> hub contract: every table of companion.db (the companion writes, the hub reads) and config.db (the
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
-import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type {
   ChannelState,
   DecisionKind,
@@ -208,22 +207,6 @@ export const meta = sqliteTable('meta', {
 });
 
 // --- config.db (the hub writes, the companion reads; rollback journal, so a read-only reader needs no -shm) ----------
-
-export const channelSettings = sqliteTable(
-  'channel_settings',
-  {
-    app: text('app').primaryKey(),
-    home: integer('home', { mode: 'boolean' }).notNull().default(false),
-    paused: integer('paused', { mode: 'boolean' }).notNull().default(false),
-    updated: real('updated').notNull(),
-    by: text('by').notNull().default(''),
-  },
-  (t) => [
-    uniqueIndex('channel_settings_home')
-      .on(t.home)
-      .where(sql`home = 1`),
-  ],
-);
 
 // Where one kind of notice to the owner goes (policy.ts; no row: where the work started).
 export const noticePrefs = sqliteTable('notice_prefs', {
@@ -498,8 +481,6 @@ export interface ChannelData {
 }
 
 export interface ConfigSnapshot {
-  home: string;
-  paused: string[];
   notices: Record<string, string>;
   rules: Json[];
   instructions: Record<string, string>;

@@ -9,7 +9,7 @@ import {
   MAX_BACKOFF_MS,
   RETRY_CAP,
   type ChannelEvent,
-} from '#channels/src/machine.ts';
+} from '#channels/src/features/channels/machine.ts';
 
 // How to reach each state from a new channel.
 const PATHS: Record<ChannelState, ChannelEvent[]> = {

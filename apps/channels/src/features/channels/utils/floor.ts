@@ -9,7 +9,7 @@
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { isHeld, type ChannelState, type Send } from '@agentlab/core/channels';
 
-export const CONTACT_WINDOW = 24 * 3600;
+export const CONTACT_WINDOW_MS = 24 * 3_600_000;
 export const PER_MINUTE = 30;
 export const NEW_PER_HOUR = 5;
 
@@ -23,15 +23,15 @@ export interface FloorInput {
   state: ChannelState;
   own: readonly string[]; // the owner's own conversations on the app: their self chat, their DMs with the bot
   send: Send;
-  contacted: (conversation: string, since: number) => boolean;
+  contacted: (conversation: string, sinceMs: number) => boolean;
 }
 
 export class Floor {
-  private sent: number[] = []; // epoch seconds of this channel's sends in the last minute
+  private sent: number[] = []; // epoch ms of this channel's sends in the last minute
   private opened: number[] = []; // ...of its writes into uncontacted conversations in the last hour
 
   // '' when the send may go out, else why not (said back to the companion as the send's refusal).
-  check(input: FloorInput, at = Date.now() / 1000): string {
+  check(input: FloorInput, at = Date.now()): string {
     const { send } = input;
     if (isHeld(input.state)) {
       return `not sent: this channel is ${input.state}`;
@@ -39,14 +39,14 @@ export class Floor {
     if (SILENT.has(send.op)) return '';
     const writes = WRITES.has(send.op) && !(send.op === 'slackApi' && send.method === 'chat.update');
     const own = input.own.includes(send.conversation);
-    const heard = input.contacted(send.conversation, at - CONTACT_WINDOW);
+    const heard = input.contacted(send.conversation, at - CONTACT_WINDOW_MS);
     if (input.app === 'whatsapp' && !own && !heard) {
       return 'not sent: on WhatsApp a companion writes only in a chat that wrote to it';
     }
-    this.sent = this.sent.filter((t) => at - t < 60);
+    this.sent = this.sent.filter((t) => at - t < 60_000);
     if (writes && this.sent.length >= PER_MINUTE)
       return `not sent: more than ${PER_MINUTE} messages a minute on this channel`;
-    this.opened = this.opened.filter((t) => at - t < 3600);
+    this.opened = this.opened.filter((t) => at - t < 3_600_000);
     const opens = writes && !own && !heard;
     if (opens && this.opened.length >= NEW_PER_HOUR) {
       return `not sent: more than ${NEW_PER_HOUR} new conversations an hour on this channel`;

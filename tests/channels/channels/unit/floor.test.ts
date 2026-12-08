@@ -3,9 +3,15 @@
 import { expect, test } from 'bun:test';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { ChannelState, Send } from '@agentlab/core/channels';
-import { CONTACT_WINDOW, Floor, NEW_PER_HOUR, PER_MINUTE, type FloorInput } from '#channels/src/floor.ts';
+import {
+  CONTACT_WINDOW_MS,
+  Floor,
+  NEW_PER_HOUR,
+  PER_MINUTE,
+  type FloorInput,
+} from '#channels/src/features/channels/utils/floor.ts';
 
-const NOW = 1_800_000_000;
+const NOW = 1_800_000_000_000;
 const SELF = '966500000001@s.whatsapp.net';
 
 function post(conversation: string): Send {
@@ -37,9 +43,9 @@ test('WhatsApp: the self chat always, another chat only within a day of it writi
   const floor = new Floor();
   expect(floor.check(input('whatsapp', post(SELF)), NOW)).toBe('');
   expect(floor.check(input('whatsapp', post('friend@s.whatsapp.net')), NOW)).toContain('only in a chat that wrote');
-  const heard = { 'friend@s.whatsapp.net': NOW - 60 };
+  const heard = { 'friend@s.whatsapp.net': NOW - 60_000 };
   expect(floor.check(input('whatsapp', post('friend@s.whatsapp.net'), { heard }), NOW)).toBe('');
-  const old = { 'friend@s.whatsapp.net': NOW - CONTACT_WINDOW - 1 };
+  const old = { 'friend@s.whatsapp.net': NOW - CONTACT_WINDOW_MS - 1 };
   expect(floor.check(input('whatsapp', post('friend@s.whatsapp.net'), { heard: old }), NOW)).not.toBe('');
 });
 
@@ -52,7 +58,7 @@ test('at most PER_MINUTE new messages a minute per channel, then room again a mi
   const floor = new Floor();
   for (let i = 0; i < PER_MINUTE; i++) expect(floor.check(input('slack', post('D_OWNER')), NOW)).toBe('');
   expect(floor.check(input('slack', post('D_OWNER')), NOW)).toContain('a minute');
-  expect(floor.check(input('slack', post('D_OWNER')), NOW + 61)).toBe('');
+  expect(floor.check(input('slack', post('D_OWNER')), NOW + 61_000)).toBe('');
 });
 
 test("edits and reactions don't count towards it (a thinking line is edited every few seconds)", () => {
@@ -70,10 +76,10 @@ test('bookkeeping that writes nothing passes, but not on a paused channel', () =
 
 test('never bulk: at most NEW_PER_HOUR conversations an hour that did not write first', () => {
   const floor = new Floor();
-  for (let i = 0; i < NEW_PER_HOUR; i++) expect(floor.check(input('slack', post(`C_${i}`)), NOW + i)).toBe('');
-  expect(floor.check(input('slack', post('C_MORE')), NOW + 10)).toContain('new conversations');
+  for (let i = 0; i < NEW_PER_HOUR; i++) expect(floor.check(input('slack', post(`C_${i}`)), NOW + i * 1000)).toBe('');
+  expect(floor.check(input('slack', post('C_MORE')), NOW + 10_000)).toContain('new conversations');
   // where someone wrote, and the owner's own chats, don't count
-  expect(floor.check(input('slack', post('C_HEARD'), { heard: { C_HEARD: NOW } }), NOW + 11)).toBe('');
-  expect(floor.check(input('slack', post('D_OWNER')), NOW + 12)).toBe('');
-  expect(floor.check(input('slack', post('C_MORE')), NOW + 3601)).toBe('');
+  expect(floor.check(input('slack', post('C_HEARD'), { heard: { C_HEARD: NOW } }), NOW + 11_000)).toBe('');
+  expect(floor.check(input('slack', post('D_OWNER')), NOW + 12_000)).toBe('');
+  expect(floor.check(input('slack', post('C_MORE')), NOW + 3_601_000)).toBe('');
 });

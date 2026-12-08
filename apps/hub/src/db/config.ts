@@ -4,14 +4,13 @@
 import { Database } from 'bun:sqlite';
 import {
   channelFeatures,
-  channelSettings,
   CONFIG_MIGRATIONS,
   instructions as instructionsTable,
   noticePrefs,
   routingRules,
 } from '@agentlab/platform/companion';
 import * as policy from '@agentlab/core/policy';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { randomBytes } from 'node:crypto';
@@ -21,9 +20,12 @@ import { text } from '../shapes.ts';
 
 type Json = Record<string, unknown>;
 
-export interface Settings {
-  home: string; // the app the owner made home, else the first of its apps
-  paused: string[]; // the apps the owner turned off
+// A row of the channel_settings table an older hub kept (the channels service keeps these now).
+export interface LegacySetting {
+  app: string;
+  home: number;
+  paused: number;
+  by: string;
 }
 
 export interface Broken {
@@ -76,9 +78,8 @@ export class CompanionConfig {
     }
   }
 
-  // config.db for writing: made (or brought to the current schema, a copy of the Python hub's file kept first) with
-  // its home seeded with the first of its apps (the home before there was one to pick). A second open changes nothing.
-  private writing<T>(firstApp: string, write: (db: SQLiteBunDatabase) => T): T {
+  // config.db for writing: made (or brought to the current schema, a copy of the Python hub's file kept first).
+  private writing<T>(write: (db: SQLiteBunDatabase) => T): T {
     mkdirSync(this.dir, { recursive: true });
     const existed = existsSync(this.path);
     const client = new Database(this.path, { create: true });
@@ -86,9 +87,6 @@ export class CompanionConfig {
       const db = upgraded(client, existed, this.dir);
       let out: { value: T } | undefined;
       db.transaction((tx) => {
-        if (!tx.select({ app: channelSettings.app }).from(channelSettings).limit(1).get()) {
-          tx.insert(channelSettings).values({ app: firstApp, home: true, updated: now(), by: '' }).run();
-        }
         out = { value: write(tx) };
       });
       if (!out) throw new Error('config.db: the write did not run');
@@ -98,7 +96,7 @@ export class CompanionConfig {
     }
   }
 
-  // An existing config.db brought to the current schema now (nothing seeded); false when there is none yet.
+  // An existing config.db brought to the current schema now; false when there is none yet.
   upgrade(): boolean {
     if (!existsSync(this.path)) return false;
     const client = new Database(this.path);
@@ -110,14 +108,28 @@ export class CompanionConfig {
     }
   }
 
-  // What the owner set, as the companion reads it; a home that is no longer among its apps reads as the first app.
-  read(apps: readonly string[]): Settings {
-    const [home, paused] = this.reading<[string, string[]]>(['', []], (db, tables) => {
-      if (!tables.has('channel_settings')) return ['', []];
-      const rows = db.select().from(channelSettings).all();
-      return [rows.find((r) => r.home)?.app ?? '', rows.filter((r) => r.paused).map((r) => r.app)];
-    });
-    return { home: apps.includes(home) ? home : (apps[0] ?? ''), paused: apps.filter((a) => paused.includes(a)) };
+  // The home and paused rows an older hub kept here, which the channels service keeps now on each attachment; null
+  // when there is no such table (a config.db made since, or none yet).
+  legacySettings(): LegacySetting[] | null {
+    return this.reading<LegacySetting[] | null>(null, (db, tables) =>
+      tables.has('channel_settings')
+        ? db.all<LegacySetting>(sql`select app, home, paused, by from channel_settings order by app`)
+        : null,
+    );
+  }
+
+  // Drops the legacy table once the channels service has its rows, a copy of config.db as it was kept first.
+  dropLegacySettings(): void {
+    if (!existsSync(this.path)) return;
+    const client = new Database(this.path);
+    try {
+      client.run('pragma busy_timeout = 3000');
+      if (!tablesOf(client).has('channel_settings')) return;
+      keepCopy(client, join(this.dir, '.pre-channels-v2'));
+      client.run('drop table channel_settings');
+    } finally {
+      client.close();
+    }
   }
 
   // Where each kind of notice goes, as the companion reads it (unset, or an app it no longer runs, is where the work
@@ -146,7 +158,7 @@ export class CompanionConfig {
 
   // Adds a rule at the end, or replaces the one with raw's id; refused with why when the policy refuses it. Its id.
   saveRule(apps: readonly string[], raw: Json, by: string): string {
-    return this.writing(apps[0] ?? '', (db) => {
+    return this.writing((db) => {
       const rows = db.select().from(routingRules).orderBy(asc(routingRules.position)).all();
       const old = rows.find((r) => r.id === raw['id']);
       if (!old && rows.length >= policy.MAX_RULES) {
@@ -171,8 +183,8 @@ export class CompanionConfig {
     });
   }
 
-  deleteRule(apps: readonly string[], id: string): void {
-    this.writing(apps[0] ?? '', (db) => {
+  deleteRule(id: string): void {
+    this.writing((db) => {
       db.delete(routingRules).where(eq(routingRules.id, id)).run();
       renumber(
         db,
@@ -187,8 +199,8 @@ export class CompanionConfig {
   }
 
   // Moves a rule one place up (step -1) or down (+1); at either end it stays.
-  moveRule(apps: readonly string[], id: string, step: number): void {
-    this.writing(apps[0] ?? '', (db) => {
+  moveRule(id: string, step: number): void {
+    this.writing((db) => {
       const ids = db
         .select()
         .from(routingRules)
@@ -207,7 +219,7 @@ export class CompanionConfig {
   setNotice(apps: readonly string[], display: string, kind: string, dest: string, by: string): void {
     if (!(policy.KINDS as readonly string[]).includes(kind)) throw new Refused('That is not a kind of notice.');
     if (![policy.ORIGIN, policy.HOME, ...apps].includes(dest)) throw new Refused(`${display} is not on that app.`);
-    this.writing(apps[0] ?? '', (db) => {
+    this.writing((db) => {
       db.insert(noticePrefs)
         .values({ kind, dest, updated: now(), by })
         .onConflictDoUpdate({ target: noticePrefs.kind, set: { dest, updated: now(), by } })
@@ -236,7 +248,7 @@ export class CompanionConfig {
     if (scope !== 'companion' && !apps.includes(scope)) throw new Refused(`${display} is not on that app.`);
     if (text.length > policy.MAX_TEXT) throw new Refused(`That is longer than ${policy.MAX_TEXT} characters.`);
     const kept = text.trim();
-    this.writing(apps[0] ?? '', (db) => {
+    this.writing((db) => {
       db.insert(instructionsTable)
         .values({ scope, text: kept, updated: now(), by })
         .onConflictDoUpdate({ target: instructionsTable.scope, set: { text: kept, updated: now(), by } })
@@ -254,34 +266,14 @@ export class CompanionConfig {
     });
   }
 
-  setFeature(apps: readonly string[], app: string, feature: string, value: unknown, by: string): void {
-    this.writing(apps[0] ?? '', (db) => {
+  setFeature(app: string, feature: string, value: unknown, by: string): void {
+    this.writing((db) => {
       db.insert(channelFeatures)
         .values({ app, feature, value, updated: now(), by })
         .onConflictDoUpdate({
           target: [channelFeatures.app, channelFeatures.feature],
           set: { value, updated: now(), by },
         })
-        .run();
-    });
-  }
-
-  // Makes `app` the home: the one home moves (the table allows one).
-  setHome(apps: readonly string[], app: string, by: string): void {
-    this.writing(apps[0] ?? '', (db) => {
-      db.update(channelSettings).set({ home: false, updated: now(), by }).where(eq(channelSettings.home, true)).run();
-      db.insert(channelSettings)
-        .values({ app, home: true, paused: false, updated: now(), by })
-        .onConflictDoUpdate({ target: channelSettings.app, set: { home: true, updated: now(), by } })
-        .run();
-    });
-  }
-
-  setPaused(apps: readonly string[], app: string, paused: boolean, by: string): void {
-    this.writing(apps[0] ?? '', (db) => {
-      db.insert(channelSettings)
-        .values({ app, home: false, paused, updated: now(), by })
-        .onConflictDoUpdate({ target: channelSettings.app, set: { paused, updated: now(), by } })
         .run();
     });
   }
@@ -311,8 +303,11 @@ function upgraded(client: Database, existed: boolean, dir: string): SQLiteBunDat
 // A copy of the Python hub's config.db before the TypeScript hub first changes it: <dir>/.pre-ts-hub/<step>/config.db.
 // Not the companion's own .pre-ts: a folder the hub (root) made there would keep the companion from adding to it.
 function backup(client: Database, dir: string): void {
-  const step = CONFIG_MIGRATIONS[0]?.name ?? 'baseline';
-  const folder = join(dir, '.pre-ts-hub', step);
+  keepCopy(client, join(dir, '.pre-ts-hub', CONFIG_MIGRATIONS[0]?.name ?? 'baseline'));
+}
+
+// A copy of config.db as it is, kept at <folder>/config.db (never replaced once there).
+function keepCopy(client: Database, folder: string): void {
   const target = join(folder, 'config.db');
   if (existsSync(target)) return;
   mkdirSync(folder, { recursive: true, mode: 0o700 });

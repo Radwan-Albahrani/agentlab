@@ -14,10 +14,10 @@ import {
   type Inbound as InboundData,
   type Sent,
 } from '@agentlab/core/channels';
-import { add, defineJob, handle, queueOf, stopWorkers, workerOf, type JobDef } from '@agentlab/platform/queue';
+import { add, defineJob, handle, queueOf, workerOf, type JobDef } from '@agentlab/platform/queue';
 import { UnrecoverableError, type ConnectionOptions, type Queue, type Worker } from 'bullmq';
-import type { Sink } from './actor.ts';
 import { NotLive } from './errors.ts';
+import type { Sink } from './runtime.service.ts';
 
 export function inboundJob(companion: string): JobDef<typeof Inbound> {
   return defineJob({
@@ -86,5 +86,3 @@ export function sendWorker(
     { concurrency: 1 },
   );
 }
-
-export { stopWorkers };

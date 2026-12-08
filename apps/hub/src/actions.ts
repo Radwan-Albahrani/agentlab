@@ -1,6 +1,7 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
 import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
 import * as policy from '@agentlab/core/policy';
+import type { ChatApp } from '@agentlab/core/chat-apps';
 import { AlertKind } from '@agentlab/core/host';
 import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
 import { mineCompanion, person, type Ctx } from './ctx.ts';
@@ -73,19 +74,14 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
     case 'home': {
       const app = str(b['app']);
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);
-      if (config.read(list).paused.includes(app)) throw new Refusal('Turn it on first: a paused app cannot be home.');
-      config.setHome(list, app, ctx.viewer.email);
+      await h.settings.change(name, app as ChatApp, { set: 'home' }, ctx.viewer.email);
       return `${APPS[app] ?? app} is home: what belongs to no conversation reaches you there.`;
     }
     case 'pause': {
       const app = str(b['app']);
       const paused = b['paused'] !== false;
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);
-      const now = config.read(list);
-      if (paused && app === now.home) throw new Refusal('That is its home: make another app home first.');
-      if (paused && !list.some((a) => a !== app && !now.paused.includes(a)))
-        throw new Refusal('That is the last app it is on: it needs one.');
-      config.setPaused(list, app, paused, ctx.viewer.email);
+      await h.settings.change(name, app as ChatApp, { set: 'paused', paused }, ctx.viewer.email);
       await restartCompanion(h, name); // the companion reads which apps are paused when it starts
       return `${APPS[app] ?? app} is ${paused ? 'paused' : 'on again'}; ${nice} restarts in a moment.`;
     }
@@ -110,17 +106,17 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);
       if (field.type === 'bool' && typeof b['value'] !== 'boolean') throw new Refusal('Say on or off.');
       const value = checked(field, b['value']);
-      config.setFeature(list, app, key, value, ctx.viewer.email);
+      config.setFeature(app, key, value, ctx.viewer.email);
       return `${field.label}: ${value === true ? 'on' : value === false ? 'off' : str(value)}.`;
     }
     case 'instructions':
       config.setInstructions(list, nice, str(b['scope']), str(b['text']), ctx.viewer.email);
       return `Saved. ${nice} follows them from its next new conversation.`;
     case 'rule-delete':
-      config.deleteRule(list, str(b['id']));
+      config.deleteRule(str(b['id']));
       return 'Rule deleted.';
     case 'rule-move':
-      config.moveRule(list, str(b['id']), b['up'] ? -1 : 1);
+      config.moveRule(str(b['id']), b['up'] ? -1 : 1);
       return 'Moved.';
     case 'test': {
       const app = str(b['app']);
@@ -181,7 +177,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
         review: b['review'] !== false && b['review'] !== 0 && b['review'] !== '',
       });
       // it works in your DM in the app it posts to, else its home app
-      const app = picked ? picked.app || list[0] : config.read(list).home;
+      const app = picked ? picked.app || list[0] : h.companions.settingsOf(name).home;
       return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? DMS['slack'] ?? ''}.`;
     }
     case 'settings': {

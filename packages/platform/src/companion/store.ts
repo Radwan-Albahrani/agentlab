@@ -15,7 +15,6 @@ import { COMPANION_MIGRATIONS } from './migrations.ts';
 import {
   WHATSAPP_LINK,
   channelFeatures,
-  channelSettings,
   channels,
   events,
   instructions,
@@ -41,7 +40,7 @@ import {
 export const CONFIG_EVERY = 2_000; // ms a read of config.db is reused
 
 export function noConfig(): ConfigSnapshot {
-  return { home: '', paused: [], notices: {}, rules: [], instructions: {}, features: {} };
+  return { notices: {}, rules: [], instructions: {}, features: {} };
 }
 
 export function writeJson(path: string, data: unknown, indent?: number): void {
@@ -398,11 +397,6 @@ export function readConfig(path: string): ConfigSnapshot {
       ),
     );
     const snap = noConfig();
-    if (names.has('channel_settings')) {
-      const rows = db.select().from(channelSettings).all();
-      snap.home = rows.find((r) => r.home)?.app ?? '';
-      snap.paused = rows.filter((r) => r.paused).map((r) => r.app);
-    }
     if (names.has('notice_prefs')) {
       for (const p of db.select().from(noticePrefs).all()) snap.notices[p.kind] = p.dest;
     }

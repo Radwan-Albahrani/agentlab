@@ -2,7 +2,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { EFFECT_LANES, EFFECT_STATES, type Owed } from '../../docket/owed.ts';
-import { oneOf } from '../../utils/sql.ts';
+import { oneOf } from '@agentlab/platform/db';
 
 // Where an over run can be taken back to, saved once as it ends ('': nowhere).
 export const RESUME_TO = ['', 'plan', 'work', 'review'] as const;

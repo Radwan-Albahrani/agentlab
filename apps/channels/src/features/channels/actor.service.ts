@@ -1,13 +1,13 @@
 // One channel, run: its transport (the adapter from the registry), its lifecycle machine, what it hears routed to one
 // attached companion's inbound queue, and the sends its companions queue, checked by their hooks and then the floor.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { Context } from 'effect';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   canLink,
   hasApi,
   hasWebhook,
   type Action,
-  type Button,
   type ChannelContext,
   type Json,
   type Message,
@@ -18,17 +18,13 @@ import {
 import { loadAdapter } from '@agentlab/platform/chat/registry';
 import { writingAs } from '@agentlab/platform/chat/writer';
 import { adapter as registered } from '@agentlab/core/chat-apps';
-import { signApproval } from '@agentlab/platform/auth/approval';
 import {
   isHeld,
   jobKey,
-  WhatsappLink,
   type Attachment,
   type Channel,
   type ChannelStatus,
   type Directory,
-  type FailReason,
-  type Inbound,
   type Lookup,
   type LookupCall,
   type Policy,
@@ -37,25 +33,15 @@ import {
   type Sent,
 } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
-import { eq } from 'drizzle-orm';
-import { channelContext, type Paths } from './context.ts';
-import {
-  channels,
-  contacted,
-  contactedSince,
-  links,
-  now,
-  ownThread,
-  policyOf,
-  postedButton,
-  postedButtons,
-  setPolicy,
-  threadOwner,
-  type Db,
-} from './db/index.ts';
+import type { ChannelsRepository } from './repository.ts';
+import type { ConversationsService } from './conversations.service.ts';
 import { NotLive, Refused } from './errors.ts';
-import { Floor } from './floor.ts';
-import type { Hooks } from './hooks.ts';
+import type { PoliciesRepository } from './policies.repository.ts';
+import type { Opener, Runtime } from './runtime.service.ts';
+import type { StoreRepository } from './store.repository.ts';
+import { fatalReason, lookOf, QUIET, threadOf, WRITES_THREAD, type Look } from './utils/actor.ts';
+import { channelContext } from './utils/context.ts';
+import { Floor } from './utils/floor.ts';
 import {
   aboutConversation,
   aboutHeard,
@@ -64,94 +50,23 @@ import {
   aboutThread,
   answers,
   directoryOf,
-} from './lookups.ts';
+} from './utils/lookups.ts';
 import { backoffMs, Lifecycle, RETRY_CAP, type ChannelEvent } from './machine.ts';
-import { route, type Incoming } from './routing.ts';
-import { Spool, STAGING } from './spool.ts';
+import { route, type Incoming } from './utils/routing.ts';
+import { Spool, STAGING } from './utils/spool.ts';
 
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
 export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
 export const CONNECT_MS = 90_000; // a transport not up (nor waiting on the person) by then has dropped
 
-// Where inbound events go: the attached companion's queue, deduplicated by job id.
-export interface Sink {
-  deliver(companion: string, inbound: Inbound, jobId: string): Promise<void>;
-}
-
-export type Opener = (ctx: ChannelContext) => Promise<Transport>;
-
 export const openAdapter: Opener = async (ctx) => (await loadAdapter(ctx.app)).transport(ctx);
 
-export interface ActorDeps {
-  db: Db;
-  paths: Paths;
-  log: Logger;
-  hooks: Hooks;
-  sink: Sink;
-  // signs the approval a press of a watch's button by the person carries (@agentlab/platform/auth/approval), or says why
-  // it can't (no key installed)
-  approve?: (button: { action: string; value: string }) => { approval: string } | { unsigned: string };
-  open?: Opener;
-  watchMs?: number;
-  connectMs?: number;
-}
-
-export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update';
-
-// ActorDeps.approve with the private key at `path`, read at each press (a key apply makes later works without a
-// restart). With no key there the press says so, and the log, instead of going on unsigned.
-export function keyApprover(path: string, log: Logger): NonNullable<ActorDeps['approve']> {
-  return (button) => {
-    let pem: string;
-    try {
-      pem = readFileSync(path, 'utf8');
-    } catch (error) {
-      log.error(`${NO_APPROVAL_KEY} (${path}: ${error instanceof Error ? error.message : String(error)})`);
-      return { unsigned: NO_APPROVAL_KEY };
-    }
-    return { approval: signApproval(pem, 'chat', button) };
-  };
-}
-
-// The reason a connect error means the person has to act, or null when trying again may help.
-export function fatalReason(error: unknown): Exclude<FailReason, 'retries_exhausted'> | null {
-  const text = String(error instanceof Error ? error.message : error).toLowerCase();
-  if (/disallowed intents|intents/.test(text)) return 'intents_missing';
-  if (text.includes('banned')) return 'banned';
-  if (text.includes('locked')) return 'locked';
-  if (/invalid_auth|token_revoked|account_inactive|not_authed|unauthorized|401/.test(text)) return 'token_revoked';
-  return null;
-}
-
-type Look = NonNullable<Extract<Send, { op: 'update' }>['look']>;
-
-// A send's look as the transport's post options, its Markdown signed like its text.
-function lookOf(l: Look | undefined, sign: (md: string) => string): PostOptions {
-  return {
-    ...(l?.md ? { md: sign(l.md) } : {}),
-    ...(l?.note ? { note: l.note } : {}),
-    ...(l?.buttons ? { buttons: l.buttons.map((b): Button => [b[0], b[1], b[2], b[3]]) } : {}),
-    ...(l?.aloud ? { aloud: l.aloud } : {}),
-  };
-}
-
-// Sends that answer with no message (their ts is what they acted on, or none): never "not sent" for that.
-const QUIET = new Set<Send['op']>([
-  'keep',
-  'guestClosed',
-  'lines',
-  'renameThread',
-  'turnEnded',
-  'endLine',
-  'reactDone',
-]);
-// Sends that write into a thread the sender then owns.
-const WRITES_THREAD = new Set<Send['op']>(['post', 'startThread', 'upload', 'noteOnly', 'slackApi']);
-
-function threadOf(send: Send): string | null {
-  if ('thread' in send && typeof send.thread === 'string') return send.thread;
-  if (send.op === 'slackApi' && typeof send.args['thread_ts'] === 'string') return send.args['thread_ts'];
-  return null;
+// What an actor works with: the service's runtime and the repositories' shapes, which each hold their own rows.
+export interface ActorDeps extends Runtime {
+  channels: Context.Service.Shape<typeof ChannelsRepository>;
+  conversations: Context.Service.Shape<typeof ConversationsService>;
+  policies: Context.Service.Shape<typeof PoliciesRepository>;
+  store: Context.Service.Shape<typeof StoreRepository>;
 }
 
 export class ChannelActor {
@@ -175,20 +90,13 @@ export class ChannelActor {
     this.channel = channel;
     this.deps = deps;
     this.log = deps.log;
-    const row = deps.db.select().from(channels).where(eq(channels.id, channel.id)).get();
-    this.life = new Lifecycle(row?.snapshot, (snapshot) => {
+    this.life = new Lifecycle(deps.channels.snapshotOf(channel.id), (snapshot) => {
       this.save(snapshot);
     });
-    this.save(null);
   }
 
   private save(snapshot: unknown): void {
-    const values = { config: this.channel, updated: now(), ...(snapshot ? { snapshot } : {}) };
-    this.deps.db
-      .insert(channels)
-      .values({ id: this.channel.id, ...values })
-      .onConflictDoUpdate({ target: channels.id, set: values })
-      .run();
+    this.deps.channels.saveSnapshot(this.channel.id, snapshot, Date.now());
   }
 
   status(): ChannelStatus {
@@ -198,8 +106,6 @@ export class ChannelActor {
     let detail = '';
     if (t && state === 'pairing') detail = t.pairingDetail();
     else if (t && (state === 'offline' || state === 'connecting')) detail = t.connectionError();
-    const row = this.deps.db.select().from(links).where(eq(links.channel, this.channel.id)).get();
-    const link = WhatsappLink.safeParse(row?.link);
     return {
       id: this.channel.id,
       app: this.channel.app,
@@ -208,7 +114,7 @@ export class ChannelActor {
       retries,
       attached: this.channel.attach.map((a) => a.companion),
       detail,
-      link: link.success ? link.data : null,
+      link: this.deps.channels.link(this.channel.id),
     };
   }
 
@@ -240,10 +146,8 @@ export class ChannelActor {
 
   private context(): ChannelContext {
     return channelContext(
-      this.deps.db,
+      this.deps,
       () => this.channel,
-      this.deps.paths,
-      this.log,
       (companion, user, on) => {
         void this.grant(companion, user, on);
       },
@@ -367,7 +271,7 @@ export class ChannelActor {
         break;
       case 'RESTART':
         if (this.life.state === 'failed' || this.life.state === 'offline') this.move({ type: 'RESTART' });
-        else if (this.life.state !== 'connecting') throw new Refused(`a ${this.life.state} channel has no Restart`);
+        else if (this.life.state !== 'connecting') throw Refused.of(`a ${this.life.state} channel has no Restart`);
         await this.connect();
         break;
       case 'REMOVE':
@@ -409,7 +313,7 @@ export class ChannelActor {
 
   // A companion's sync calls the transport answers now (the `lookup` query).
   lookup(companion: string, calls: LookupCall[]): Lookup[] {
-    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    if (!this.attachment(companion)) throw Refused.of(`${companion} is not attached to ${this.channel.id}`);
     return this.about(calls, companion);
   }
 
@@ -463,8 +367,8 @@ export class ChannelActor {
 
   // A companion's policy for this channel (its settings changed, or it just started).
   policy(companion: string, policy: Policy): void {
-    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
-    setPolicy(this.deps.db, this.channel.id, companion, policy);
+    if (!this.attachment(companion)) throw Refused.of(`${companion} is not attached to ${this.channel.id}`);
+    this.deps.policies.set(this.channel.id, companion, policy, Date.now());
   }
 
   // GOWA's webhook call for this channel, from the service's webhook server.
@@ -478,10 +382,10 @@ export class ChannelActor {
   // is linked or it expires; the hub shows it from status().link. Started here, never awaited by the caller.
   startLink(phone: string): Promise<void> {
     const t = this.transport;
-    if (!t || !canLink(t)) return Promise.reject(new Refused(`${this.channel.id} is not linked to a phone`));
+    if (!t || !canLink(t)) return Promise.reject(Refused.of(`${this.channel.id} is not linked to a phone`));
     const state = this.life.state;
     if (state !== 'pairing' && state !== 'connecting' && state !== 'live')
-      return Promise.reject(new Refused(`a ${state} channel can't be linked now`));
+      return Promise.reject(Refused.of(`a ${state} channel can't be linked now`));
     void t.linkDevice(phone).catch((error: unknown) => {
       this.log.warn(`${this.channel.id}: linking failed:`, String(error));
     });
@@ -510,7 +414,7 @@ export class ChannelActor {
   // The channel as routing sees it: each attachment's access list with its companion's own (unless in dry run).
   private withPolicies(): Channel {
     const attach = this.channel.attach.map((a) => {
-      const p = policyOf(this.deps.db, this.channel.id, a.companion);
+      const p = this.deps.policies.of(this.channel.id, a.companion);
       return { ...a, access: [...new Set([...a.access, ...(p && !p.dryRun ? p.access : [])])] };
     });
     return { ...this.channel, attach };
@@ -527,11 +431,11 @@ export class ChannelActor {
       channel: this.withPolicies(),
       message,
       owner: this.owner(),
-      threadOwner: (thread) => threadOwner(this.deps.db, this.channel.id, m.channel, thread),
+      threadOwner: (thread) => this.deps.conversations.ownerOf(this.channel.id, m.channel, thread),
     });
     if (!routed) return null;
-    contacted(this.deps.db, this.channel.id, m.channel);
-    ownThread(this.deps.db, this.channel.id, m.channel, m.thread ?? m.ts, routed.companion);
+    this.deps.conversations.heard(this.channel.id, m.channel);
+    this.deps.conversations.own(this.channel.id, m.channel, m.thread ?? m.ts, routed.companion);
     await this.deps.sink.deliver(
       routed.companion,
       {
@@ -549,8 +453,8 @@ export class ChannelActor {
   async pressed(a: Action): Promise<string | null> {
     if (this.life.state === 'paused') return null;
     const owner =
-      threadOwner(this.deps.db, this.channel.id, a.channel, a.thread ?? a.ts) ??
-      threadOwner(this.deps.db, this.channel.id, a.channel, a.ts);
+      this.deps.conversations.ownerOf(this.channel.id, a.channel, a.thread ?? a.ts) ??
+      this.deps.conversations.ownerOf(this.channel.id, a.channel, a.ts);
     if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return null;
     // the person's own press of a watch button this service posted on that message carries their approval of it;
     // anyone else's, or one on a button it never posted (a companion's own), carries none
@@ -559,7 +463,7 @@ export class ChannelActor {
       a.user !== '' &&
       a.user === this.owner() &&
       a.action.startsWith('watch_') &&
-      postedButton(this.deps.db, this.channel.id, a.channel, a.ts, button);
+      this.deps.conversations.postedHere(this.channel.id, a.channel, a.ts, button);
     const signed = mine ? this.deps.approve?.(button) : undefined;
     await this.deps.sink.deliver(
       owner,
@@ -579,7 +483,7 @@ export class ChannelActor {
   }
 
   private async changed(conversation: string, ts: string): Promise<void> {
-    const owner = threadOwner(this.deps.db, this.channel.id, conversation, ts);
+    const owner = this.deps.conversations.ownerOf(this.channel.id, conversation, ts);
     if (!owner) return;
     const key = jobKey(this.channel.id, conversation, ts, 'change', String(Date.now()));
     await this.deps.sink
@@ -634,7 +538,7 @@ export class ChannelActor {
     if (isHeld(state)) {
       return refused(`not sent: this channel is ${state}`);
     }
-    if (state !== 'live' || !this.transport) throw new NotLive(state);
+    if (state !== 'live' || !this.transport) throw new NotLive({ state });
     let send = original;
     const before = await this.deps.hooks.ask(a.hooks, { hook: 'beforeSend', channel: this.channel.id, send });
     if (before) {
@@ -649,7 +553,8 @@ export class ChannelActor {
       state: this.life.state,
       own: this.own(),
       send,
-      contacted: (conversation, since) => contactedSince(this.deps.db, this.channel.id, conversation, since),
+      contacted: (conversation, sinceMs) =>
+        this.deps.conversations.contactedSince(this.channel.id, conversation, sinceMs),
     });
     if (why) return refused(why);
     const t = this.transport;
@@ -659,15 +564,15 @@ export class ChannelActor {
     if (!sent.ts && !sent.refused && !unsaid) return refused(t.lastError() || 'not sent');
     if (sent.ts && WRITES_THREAD.has(send.op)) {
       const thread = sent.thread ?? threadOf(send) ?? sent.ts;
-      ownThread(this.deps.db, this.channel.id, send.conversation, thread, companion);
-      if (thread !== sent.ts) ownThread(this.deps.db, this.channel.id, send.conversation, sent.ts, companion);
+      this.deps.conversations.own(this.channel.id, send.conversation, thread, companion);
+      if (thread !== sent.ts) this.deps.conversations.own(this.channel.id, send.conversation, sent.ts, companion);
     }
     // the watch buttons it rendered itself: the only ones whose press it signs (pressed)
     const watchButtons = ('look' in send ? (send.look?.buttons ?? []) : [])
       .filter((b) => b[0].startsWith('watch_'))
       .map((b) => ({ action: b[0], value: b[2] }));
     if (sent.ts && watchButtons.length)
-      postedButtons(this.deps.db, this.channel.id, send.conversation, sent.ts, watchButtons);
+      this.deps.conversations.posted(this.channel.id, send.conversation, sent.ts, watchButtons);
     const lookups = sent.ts ? this.about(aboutMessage(send.conversation, sent.ts)) : [];
     return { ...sent, lookups };
   }
@@ -814,7 +719,7 @@ export class ChannelActor {
     saved: (got: T) => string[],
   ): Promise<[T, string[]]> {
     const spool = new Spool(join(this.deps.paths.spool, companion));
-    if (!spool.holds(folder)) throw new Refused('files go into its own spool folder only');
+    if (!spool.holds(folder)) throw Refused.of('files go into its own spool folder only');
     const dir = this.stagingFolder();
     try {
       const got = await read(relative(this.deps.paths.spool, dir));
@@ -822,7 +727,7 @@ export class ChannelActor {
         const file = resolve(p);
         if (dirname(file) !== dir) throw new Error(`${p} is not in its staging folder`);
         const rel = spool.write(folder, basename(file), readFileSync(file));
-        if (rel === null) throw new Refused('files go into its own spool folder only');
+        if (rel === null) throw Refused.of('files go into its own spool folder only');
         return rel;
       });
       return [got, files];
@@ -835,11 +740,11 @@ export class ChannelActor {
 
   // A read, with the sync answers about what it returned.
   async query(companion: string, q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
-    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    if (!this.attachment(companion)) throw Refused.of(`${companion} is not attached to ${this.channel.id}`);
     const t = this.transport;
     if (q.op === 'directory') return { result: this.directory(), lookups: [] };
     if (q.op === 'lookup') return { result: null, lookups: this.lookup(companion, q.calls) };
-    if (!t || this.life.state !== 'live') throw new NotLive(this.life.state);
+    if (!t || this.life.state !== 'live') throw new NotLive({ state: this.life.state });
     const result = await this.read(t, companion, q);
     let lookups: Lookup[] = [];
     if (q.op === 'replies' || q.op === 'threadMessages') {
@@ -907,7 +812,7 @@ export class ChannelActor {
       case 'threadFor':
         return t.threadFor(q.conversation, q.ts, q.title);
       case 'slackApi': {
-        if (!hasApi(t)) throw new Refused(`${this.channel.app} has no raw API`);
+        if (!hasApi(t)) throw Refused.of(`${this.channel.app} has no raw API`);
         return t.api(q.method, q.args, q.owner);
       }
     }

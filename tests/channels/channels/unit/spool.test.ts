@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearStaging, Spool, STAGING, STAGING_KEPT_MS } from '#channels/src/spool.ts';
+import { clearStaging, Spool, STAGING, STAGING_KEPT_MS } from '#channels/src/features/channels/utils/spool.ts';
 
 const base = mkdtempSync(join(tmpdir(), 'spool-'));
 let dir = '';

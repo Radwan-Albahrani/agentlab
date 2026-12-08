@@ -8,9 +8,7 @@ import { secretsIn } from '@agentlab/platform/chat/secret';
 import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
-import type { Logger } from '@agentlab/platform/log';
-import { and, eq, inArray } from 'drizzle-orm';
-import { links, now, owners, policyOf, setPolicy, store, type Db } from './db/index.ts';
+import type { ActorDeps } from '../actor.service.ts';
 
 export const GUEST_HOLD = 8;
 
@@ -21,52 +19,32 @@ export interface Paths {
 
 // channels.db rows of one channel, as the transport's store.
 export class DbStore implements ChannelStore {
-  private readonly db: Db;
+  private readonly deps: Pick<ActorDeps, 'store' | 'channels' | 'log'>;
   private readonly channel: string;
-  private readonly log: Logger;
 
-  constructor(db: Db, channel: string, log: Logger) {
-    this.db = db;
+  constructor(deps: Pick<ActorDeps, 'store' | 'channels' | 'log'>, channel: string) {
+    this.deps = deps;
     this.channel = channel;
-    this.log = log;
   }
 
   storeAll(): Record<string, unknown> {
-    const rows = this.db.select().from(store).where(eq(store.channel, this.channel)).all();
-    return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    return this.deps.store.all(this.channel);
   }
 
   storePut(values: Readonly<Record<string, unknown>>): void {
-    this.db.transaction((tx) => {
-      for (const [key, value] of Object.entries(values)) {
-        tx.insert(store)
-          .values({ channel: this.channel, key, value })
-          .onConflictDoUpdate({ target: [store.channel, store.key], set: { value } })
-          .run();
-      }
-    });
+    this.deps.store.put(this.channel, values);
   }
 
   storeDelete(keys: readonly string[]): void {
-    if (!keys.length) return;
-    this.db
-      .delete(store)
-      .where(and(eq(store.channel, this.channel), inArray(store.key, [...keys])))
-      .run();
+    this.deps.store.remove(this.channel, keys);
   }
 
   event(kind: string, title: string, opts: { detail?: string; ok?: boolean } = {}): void {
-    this.log.info(`${kind}: ${title}`, opts.detail ?? '');
+    this.deps.log.info(`${kind}: ${title}`, opts.detail ?? '');
   }
 
   whatsappLink(link: WhatsappLink | null): void {
-    if (link) {
-      this.db
-        .insert(links)
-        .values({ channel: this.channel, link, at: now() })
-        .onConflictDoUpdate({ target: links.channel, set: { link, at: now() } })
-        .run();
-    } else this.db.delete(links).where(eq(links.channel, this.channel)).run();
+    this.deps.channels.setLink(this.channel, link);
   }
 }
 
@@ -80,7 +58,7 @@ export function deciding(channel: Channel): Attachment | null {
 // pushed (policies), so an attach, a detach or a changed setting applies at once. `granted` tells the deciding companion
 // about access the owner gave or took back in the chat, so its own settings keep it.
 export function channelPolicy(
-  db: Db,
+  deps: Pick<ActorDeps, 'channels' | 'policies'>,
   current: () => Channel,
   secrets: ChannelContext['secret'],
   granted: (companion: string, user: string, on: boolean) => void = () => undefined,
@@ -92,16 +70,16 @@ export function channelPolicy(
     const raw = file ? secrets.optional(file).trim() : '';
     return raw ? qualify(app, raw) : '';
   };
-  const owner = (): string => db.select().from(owners).where(eq(owners.channel, id())).get()?.owner ?? fromFile();
+  const owner = (): string => deps.channels.appOwner(id()) || fromFile();
   const decider = (): Policy | null => {
     const a = deciding(current());
-    return a ? policyOf(db, id(), a.companion) : null;
+    return a ? deps.policies.of(id(), a.companion) : null;
   };
   // everyone some attachment admits: its applied list, and its companion's own (not while that one is in dry run)
   const accessList = (): string[] => [
     ...new Set(
       current().attach.flatMap((a) => {
-        const p = policyOf(db, id(), a.companion);
+        const p = deps.policies.of(id(), a.companion);
         return [...a.access, ...(p && !p.dryRun ? p.access : [])];
       }),
     ),
@@ -109,22 +87,17 @@ export function channelPolicy(
   return {
     owner,
     learnOwner: (uid) => {
-      if (uid) {
-        db.insert(owners)
-          .values({ channel: id(), owner: uid })
-          .onConflictDoUpdate({ target: owners.channel, set: { owner: uid } })
-          .run();
-      } else db.delete(owners).where(eq(owners.channel, id())).run();
+      deps.channels.learnOwner(id(), uid);
     },
     hasAccess: (uid) => Boolean(uid) && (uid === owner() || accessList().includes(uid ?? '')),
     accessList,
     giveAccess: (uid, on) => {
       const a = deciding(current());
       if (!a) return false;
-      const had = policyOf(db, id(), a.companion) ?? { access: [], dryRun: false, features: {} };
+      const had = deps.policies.of(id(), a.companion) ?? { access: [], dryRun: false, features: {} };
       if (had.access.includes(uid) === on) return false;
       const access = on ? [...had.access, uid] : had.access.filter((u) => u !== uid);
-      setPolicy(db, id(), a.companion, { ...had, access });
+      deps.policies.set(id(), a.companion, { ...had, access }, Date.now());
       granted(a.companion, uid, on);
       return true;
     },
@@ -145,14 +118,12 @@ export function connectionOf(channel: Channel): Connection | undefined {
 
 // The transport's whole context for `current()`.
 export function channelContext(
-  db: Db,
+  deps: ActorDeps,
   current: () => Channel,
-  paths: Paths,
-  log: Logger,
   granted?: (companion: string, user: string, on: boolean) => void,
 ): ChannelContext {
   const channel = current();
-  const secret = secretsIn(join(paths.secrets, channel.id));
+  const secret = secretsIn(join(deps.paths.secrets, channel.id));
   const sole = channel.attach.length === 1 ? channel.attach[0] : undefined;
   const ctx: ChannelContext = {
     app: channel.app,
@@ -160,12 +131,12 @@ export function channelContext(
     // the signature of what the transport writes on its own (a companion's sends carry its own): its only companion's
     // name, else the channel's label
     name: sole?.name ?? (channel.label || channel.id),
-    log,
+    log: deps.log,
     secret,
-    files: paths.spool, // a read names the companion's folder in it (actor.ts spoolFolder)
-    agentFiles: paths.spool,
-    store: new DbStore(db, channel.id, log),
-    policy: channelPolicy(db, current, secret, granted),
+    files: deps.paths.spool, // a read names the companion's folder in it (actor.service.ts spoolFolder)
+    agentFiles: deps.paths.spool,
+    store: new DbStore(deps, channel.id),
+    policy: channelPolicy(deps, current, secret, granted),
   };
   const connection = connectionOf(channel);
   return connection ? { ...ctx, connection } : ctx;

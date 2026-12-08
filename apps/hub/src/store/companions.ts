@@ -17,6 +17,7 @@ import { statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentDir, app, apps, companions, displayName } from '../cluster.ts';
 import { CompanionConfig } from '../db/config.ts';
+import type { ChannelSettings, Settings } from './channel-settings.ts';
 import { CompanionDb, type Board, type EventRow, type Json, type Task } from '../db/companion.ts';
 import { now, text } from '../shapes.ts';
 import { readJson, readObject, Refusal } from './files.ts';
@@ -92,11 +93,25 @@ export class Companions {
   private readonly agentsDir: string;
   private readonly secrets: Secrets;
 
-  constructor(root: string, cluster: () => ClusterJson, agentsDir: string, secrets: Secrets) {
+  private readonly channelSettings: ChannelSettings;
+
+  constructor(
+    root: string,
+    cluster: () => ClusterJson,
+    agentsDir: string,
+    secrets: Secrets,
+    channelSettings: ChannelSettings,
+  ) {
     this.root = root;
     this.cluster = cluster;
     this.agentsDir = agentsDir;
     this.secrets = secrets;
+    this.channelSettings = channelSettings;
+  }
+
+  // Which of its apps the owner made home, and which they turned off (the channels service's, as last asked).
+  settingsOf(name: string): Settings {
+    return this.channelSettings.read(name, this.apps(name));
   }
 
   folder(name: string): string {
@@ -141,7 +156,7 @@ export class Companions {
     const running = stateOf(heartbeat) !== 'offline' && runner.state !== 'not configured';
     const config = this.config(name);
     const list = this.apps(name);
-    const chosen = config.read(list);
+    const chosen = this.settingsOf(name);
     const features = config.features();
     return list.map((a) => {
       const row = rows.get(a);

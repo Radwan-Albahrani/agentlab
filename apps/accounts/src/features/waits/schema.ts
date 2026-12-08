@@ -1,7 +1,7 @@
 // runs.db's waits: a chat a usage limit stopped, waiting for the limit to reset. The wait is kept here; its resume job
 // is only its timer, so a cancelled nudge never ends the wait.
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { oneOf } from '../../utils/sql.ts';
+import { oneOf } from '@agentlab/platform/db';
 
 // waiting: until it is due; sent: "continue" went; dropped: its chat went on, or was settled, before it was due
 export const WAIT_STATES = ['waiting', 'sent', 'dropped'] as const;

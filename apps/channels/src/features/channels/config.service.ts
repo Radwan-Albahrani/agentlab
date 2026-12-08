@@ -5,7 +5,6 @@ import { readFileSync, statSync } from 'node:fs';
 import { Channel } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
 import { z } from 'zod';
-import type { ChannelsService } from './service.ts';
 
 export const CHECK_EVERY_MS = 5_000;
 
@@ -13,15 +12,15 @@ export const ChannelsFile = z.strictObject({ channels: z.array(Channel) });
 
 export class ConfigFile {
   private readonly path: string;
-  private readonly service: ChannelsService;
+  private readonly apply: (list: readonly Channel[]) => Promise<void>;
   private readonly log: Logger;
   private seen = ''; // the mtime and size last applied (or refused)
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> = Promise.resolve();
 
-  constructor(path: string, service: ChannelsService, log: Logger) {
+  constructor(path: string, apply: (list: readonly Channel[]) => Promise<void>, log: Logger) {
     this.path = path;
-    this.service = service;
+    this.apply = apply;
     this.log = log;
   }
 
@@ -49,7 +48,7 @@ export class ConfigFile {
       return;
     }
     try {
-      await this.service.apply(parsed.channels);
+      await this.apply(parsed.channels);
       this.log.info(`applied ${parsed.channels.length} channel(s) from ${this.path}`);
     } catch (error) {
       this.log.warn(`${this.path} was refused; nothing changed:`, String(error));

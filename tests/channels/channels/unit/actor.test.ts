@@ -25,13 +25,20 @@ import {
 } from '@agentlab/core/channels';
 import type { Worker } from 'bullmq';
 import { logger } from '@agentlab/platform/log';
-import { ChannelActor, keyApprover, NO_APPROVAL_KEY, type Opener, type Sink } from '#channels/src/actor.ts';
-import { buildApp } from '#channels/src/api.ts';
-import { openDb, ownThread, threadOwner, type Db } from '#channels/src/db/index.ts';
-import { NotLive } from '#channels/src/errors.ts';
-import { NO_HOOKS, type Hooks } from '#channels/src/hooks.ts';
-import { RETRY_CAP } from '#channels/src/machine.ts';
-import { ChannelsService } from '#channels/src/service.ts';
+import {
+  ChannelActor,
+  keyApprover,
+  NO_APPROVAL_KEY,
+  NotLive,
+  RETRY_CAP,
+  type Opener,
+  type Sink,
+} from '#channels/src/features/channels/index.ts';
+import { featuresOf } from '#channels/src/layers.ts';
+import { NO_HOOKS, type Hooks } from '#channels/src/features/channels/utils/hooks.ts';
+import { depsOf, openMemory, seedChannel, type Memory } from '../../support/db.ts';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Effect } from 'effect';
 
 const log = logger('channels-test', () => {});
 
@@ -59,18 +66,22 @@ function attach(companion: string, more: Partial<Attachment> = {}): Attachment {
 }
 
 interface World {
-  db: Db;
+  memory: Memory;
   sink: MemorySink;
   dir: string;
   deps: ConstructorParameters<typeof ChannelActor>[1];
 }
 
+const worlds: World[] = [];
+
 function world(open: Opener, hooks: Hooks = NO_HOOKS): World {
   const dir = mkdtempSync(join(tmpdir(), 'channels-'));
-  const db = openDb('');
+  const memory = openMemory();
   const sink = new MemorySink();
   const paths = { secrets: join(dir, 'secrets'), spool: join(dir, 'spool') };
-  return { db, sink, dir, deps: { db, log, sink, hooks, open, paths, watchMs: 60_000 } };
+  const w = { memory, sink, dir, deps: depsOf(memory.db, { log, sink, hooks, open, paths, watchMs: 60_000 }) };
+  worlds.push(w);
+  return w;
 }
 
 function secrets(w: World, channel: string, files: Record<string, string>): void {
@@ -83,9 +94,17 @@ const running: ChannelActor[] = [];
 afterEach(async () => {
   await settled();
   for (const a of running.splice(0)) await a.stop();
+  for (const app of apps.splice(0)) await app.close();
+  for (const w of worlds.splice(0)) {
+    w.memory.close();
+    rmSync(w.dir, { recursive: true, force: true });
+  }
 });
 
+const apps: FastifyInstance[] = [];
+
 function run(c: Channel, w: World): ChannelActor {
+  seedChannel(w.deps, c);
   const actor = new ChannelActor(c, w.deps);
   running.push(actor);
   return actor;
@@ -332,6 +351,7 @@ test("on a shared channel whose transport doesn't sign, each send is signed once
   const post = (text: string) => ({ op: 'post' as const, conversation: 'D_OWNER', thread: null, text });
   await actor.send('leafy', post('alone'));
   actor.channel = { ...self, attach: [...self.attach, attach('sage', { triggers: ['/sage'] })] };
+  seedChannel(w.deps, actor.channel); // what applying the new attachments writes
   await actor.send('sage', post('shared'));
   await actor.send('leafy', post('shared too'));
   expect(s.posts).toEqual(['alone', 'Sage: shared', 'Leafy: shared too']);
@@ -815,17 +835,41 @@ describe('the service and its API: attach and detach live', () => {
   // a channel on the owner's own account, which companions share through trigger words
   const SELF: Channel = { ...SLACK, id: 'home-self', app: 'whatsapp' };
 
-  function service(): [ChannelsService, ReturnType<typeof buildApp>, Script, World] {
+  // the service as the tests drive it: its actors, and apply and stop as promises
+  interface Svc {
+    get: (id: string) => ChannelActor;
+    apply: (list: readonly Channel[]) => Promise<void>;
+    stop: () => Promise<void>;
+  }
+
+  function serviceOf(w: World, runtime: ConstructorParameters<typeof ChannelActor>[1]): [Svc, FastifyInstance] {
+    const features = featuresOf(w.memory.db, runtime);
+    const app = Fastify({ logger: false });
+    features.controller.routes(app, () => KEYS);
+    apps.push(app);
+    const svc: Svc = {
+      get: (id) => {
+        const actor = features.service.actors.get(id);
+        if (!actor) throw new Error(`no channel ${id}`);
+        return actor;
+      },
+      apply: (list) => Effect.runPromise(features.service.apply(list)),
+      stop: () => Effect.runPromise(features.service.stop()),
+    };
+    return [svc, app];
+  }
+
+  function service(): [Svc, FastifyInstance, Script, World] {
     const [open, s] = scripted();
     const w = world(open);
     secrets(w, 'home-slack', SLACK_SECRETS);
     secrets(w, 'home-self', { 'whatsapp-gowa.env': 'APP_BASIC_AUTH=channels:x\n' });
-    const svc = new ChannelsService(w.deps);
-    return [svc, buildApp(svc, () => KEYS), s, w];
+    const [svc, app] = serviceOf(w, w.deps);
+    return [svc, app, s, w];
   }
 
   const bearer = (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` });
-  const applying = (app: ReturnType<typeof buildApp>, channels: Channel[]) =>
+  const applying = (app: FastifyInstance, channels: Channel[]) =>
     app.inject({ method: 'POST', url: '/api/channels/apply', headers: bearer(KEYS.control), payload: { channels } });
 
   test('applying attaches Sage to a running channel at once, without reconnecting; detaching stops its routing', async () => {
@@ -855,8 +899,7 @@ describe('the service and its API: attach and detach live', () => {
     expect((await applying(app, [SLACK])).statusCode).toBe(200);
     const actor = svc.get('home-slack');
     running.push(actor);
-    ownThread(w.db, 'home-slack', 'C_TEAM', '1.1', 'leafy');
-    ownThread(w.db, 'home-other', 'C_TEAM', '1.1', 'leafy');
+    w.deps.conversations.own('home-slack', 'C_TEAM', '1.1', 'leafy');
     const told: string[][] = [];
     spyOn(actor, 'tellDirectory').mockImplementation(() => {
       told.push(actor.channel.attach.map((a) => a.companion));
@@ -864,8 +907,7 @@ describe('the service and its API: attach and detach live', () => {
     });
     expect((await applying(app, [{ ...SLACK, attach: [attach('sage', { default: true })] }])).statusCode).toBe(200);
     expect(svc.get('home-slack')).toBe(actor);
-    expect(threadOwner(w.db, 'home-slack', 'C_TEAM', '1.1')).toBeNull();
-    expect(threadOwner(w.db, 'home-other', 'C_TEAM', '1.1')).toBe('leafy');
+    expect(w.deps.conversations.ownerOf('home-slack', 'C_TEAM', '1.1')).toBeNull();
     expect(await actor.heard(slackMessage('and this?', { channel: 'C_TEAM', ts: '1.2', thread: '1.1' }))).toBe('sage');
     expect(told).toEqual([['sage']]);
     await svc.stop();
@@ -877,7 +919,7 @@ describe('the service and its API: attach and detach live', () => {
     secrets(w, 'home-slack', SLACK_SECRETS);
     secrets(w, 'home-self', { 'whatsapp-gowa.env': 'APP_BASIC_AUTH=channels:x\n' });
     const workers: { channel: string; companion: string; closed: boolean }[] = [];
-    const svc = new ChannelsService({
+    const [svc] = serviceOf(w, {
       ...w.deps,
       worker: (actor, companion) => {
         const it = { channel: actor.channel.id, companion, closed: false };

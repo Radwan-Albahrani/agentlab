@@ -4,10 +4,10 @@
 // leave it to the default.
 import { describe, expect, test } from 'bun:test';
 import { collision, type Attachment, type Channel, type HookAnswer, type HookAsk } from '@agentlab/core/channels';
-import type { AnswerOf, AskOf, Hooks } from '#channels/src/hooks.ts';
-import { NO_HOOKS } from '#channels/src/hooks.ts';
-import { addressed, route, type Incoming, type RouteInput } from '#channels/src/routing.ts';
-import { invalid } from '#channels/src/service.ts';
+import type { AnswerOf, AskOf, Hooks } from '#channels/src/features/channels/utils/hooks.ts';
+import { NO_HOOKS } from '#channels/src/features/channels/utils/hooks.ts';
+import { addressed, route, type Incoming, type RouteInput } from '#channels/src/features/channels/utils/routing.ts';
+import { invalid } from '#channels/src/features/channels/utils/invalid.ts';
 
 const OWNER = 'U_OWNER';
 
