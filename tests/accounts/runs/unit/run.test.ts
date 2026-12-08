@@ -433,7 +433,7 @@ describe('stopping', () => {
     expect(w.link.last()?.halt).toEqual({ state: 'requesting', why: '' });
     await w.later('5 minutes');
     const halts = w.outbox().filter((r) => r.effect.effect === 'haltChats');
-    expect(halts.map((r) => r.due && r.due - r.at)).toEqual([0, 15, 30]);
+    expect(halts.map((r) => r.dueMs && (r.dueMs - r.atMs) / 1000)).toEqual([0, 15, 30]);
     expect(w.stage()).toBe('stopping'); // never stopped: T3 was not seen to settle it
     expect(w.link.last()?.halt).toEqual({
       state: 'stuck',

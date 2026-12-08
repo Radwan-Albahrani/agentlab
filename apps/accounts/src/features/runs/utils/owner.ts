@@ -62,7 +62,6 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           dispatch,
           saved: save(begin(settings)),
           facts: freshFacts(),
-          stage: 'queued',
           updatedMs: toMs(now),
         });
       }
@@ -179,15 +178,9 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
 // (or while the link was down) become resumable too.
 export function reportResumables(): Effect.Effect<void, T3Unreachable, Services> {
   return Effect.gen(function* reportResumables() {
-    const rows = yield* (yield* RunsRepository).recent();
-    const seen = new Set<string>();
-    for (const r of rows) {
-      const dispatch = r.dispatch as Dispatch;
-      const key = dispatch.issue.id ?? `${dispatch.issue.board.id}/${dispatch.issue.identifier}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+    for (const r of yield* (yield* RunsRepository).newestPerIssue()) {
       if (r.stage !== 'failed' && r.stage !== 'stopped') continue;
-      const resumable = yield* resumableOf(r.runId, dispatch);
+      const resumable = yield* resumableOf(r.runId, r.dispatch as Dispatch);
       yield* note(r.runId, { resumable });
     }
   });

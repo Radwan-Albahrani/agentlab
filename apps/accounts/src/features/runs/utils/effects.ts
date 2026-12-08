@@ -11,7 +11,7 @@ import { haltOf, stageOf, stuckOf } from '../machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '../turn.machine.ts';
 import { NO_MODELS } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
-import { RunsRepository, type EffectRow, type RunSummary } from '../repository.ts';
+import { RunsRepository, type EffectRow } from '../repository.ts';
 import { seen, type ChatRuns } from '../../../utils/chats.ts';
 import type { Lane, Owed } from './owed.ts';
 import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
@@ -27,6 +27,7 @@ import {
 import { pulls } from '../../../utils/github.ts';
 import { prState } from './pr.ts';
 import { handled, set } from './log.ts';
+import { toMs } from '@agentlab/platform/utils/time';
 import { fail } from './owner.ts';
 import { Deps, GitHub, Jobs, Link, locked, nowS, T3, type Services } from '../layer.ts';
 import { apply, load, note, patch, withdrawReviews } from './moves.ts';
@@ -50,13 +51,13 @@ export function drain(runId: string, lane: Lane): Effect.Effect<number | undefin
         const row = yield* repo.nextOwed(runId, lane);
         if (!row) return undefined;
         const now = yield* nowS;
-        if (row.due > now) return row.due * 1000;
+        if (row.dueMs > toMs(now)) return row.dueMs;
         const outcome = yield* performOne(runId, row);
         const said = Object.keys(outcome)[0] ?? '';
         yield* set({ effect: { kind: row.effect.effect, key: row.key, lane, try: row.tries + 1, outcome: said } });
         if ('done' in outcome) yield* repo.putOwed(row.id, { state: 'done', why: '' });
         else if ('dropped' in outcome) yield* repo.putOwed(row.id, { state: 'dropped' });
-        else if ('later' in outcome) yield* repo.putOwed(row.id, { due: now + outcome.later });
+        else if ('later' in outcome) yield* repo.putOwed(row.id, { dueMs: toMs(now + outcome.later) });
         else yield* failed(row, outcome.retry);
         yield* jobs.kick(runId);
       }
@@ -76,7 +77,7 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     yield* (yield* RunsRepository).putOwed(row.id, {
       tries,
       why: error.why,
-      ...(holds ? { state: 'held' } : { due: now + wait }),
+      ...(holds ? { state: 'held' } : { dueMs: toMs(now + wait) }),
     });
     yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${wait} s`);
     if (row.effect.effect === 'report') return;
@@ -242,7 +243,7 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
       prompt,
       model: { kind: 'tier', tier: d.modelSettings().uses.docket },
       tree: { branch },
-      key: { key: row.key, since: row.at },
+      key: { key: row.key, since: row.atMs / 1000 },
     });
     yield* set({ chat: { thread, purpose: 'work' } });
     yield* patch(runId, (f) => {
@@ -282,7 +283,7 @@ function startReview(
       const kept = yield* keptReview(run.facts);
       const reviews = yield* ReviewsService;
       yield* reviews.handOver(
-        { id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: now },
+        { id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', createdMs: toMs(now) },
         kept,
         now,
       );
@@ -330,10 +331,10 @@ function startReview(
       ...(plan?.reviewer ? { model: { kind: 'tier', tier: plan.reviewer.model, effort: plan.reviewer.effort } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
       tree: {
-        branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.at)}`,
+        branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.atMs / 1000)}`,
         base: run.facts.branch || branchOf(run.dispatch),
       },
-      key: { key: row.key, since: row.at },
+      key: { key: row.key, since: row.atMs / 1000 },
     });
     yield* set({ chat: { thread, purpose: 'review' } });
     yield* patch(runId, (f) => {
@@ -367,23 +368,18 @@ export interface ReadChat {
 // The run's chats as T3 shows them; one a later run of the issue went back to is that run's, not this one's to stop.
 export function chatsOf(runId: string, run: Loaded): Effect.Effect<ReadChat[], T3Unreachable, RunsRepository | T3> {
   return Effect.gen(function* chatsOf() {
-    const all = yield* (yield* RunsRepository).recent();
+    const repo = yield* RunsRepository;
     const t3 = yield* T3;
     const chats = [
       { name: 'the chat', thread: run.facts.thread },
       { name: 'the review chat', thread: run.facts.reviewThread },
-    ].filter((c) => c.thread && !reused(all, runId, c.thread));
+    ];
     const out: ReadChat[] = [];
-    for (const c of chats) out.push({ ...c, runs: yield* t3.runs(c.thread) });
+    for (const c of chats) {
+      if (c.thread && !(yield* repo.threadReused(runId, c.thread))) out.push({ ...c, runs: yield* t3.runs(c.thread) });
+    }
     return out;
   });
-}
-
-function reused(others: readonly RunSummary[], runId: string, thread: string): boolean {
-  const over = new Set(['stopping', 'stopped', 'failed', 'merged']);
-  return others.some(
-    (r) => r.runId !== runId && !over.has(r.stage) && (r.facts as { thread?: string }).thread === thread,
-  );
 }
 
 // T3's stop for each of the run's chats a read shows running (none: they are settled), as one fact for its machine.

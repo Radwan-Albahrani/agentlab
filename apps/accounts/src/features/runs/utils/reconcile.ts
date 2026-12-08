@@ -13,9 +13,9 @@ import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/platform/review/triage';
 import { endedBy } from '@agentlab/t3';
-import { RunsRepository, type RunSummary } from '../repository.ts';
+import { RunsRepository } from '../repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
-import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { isRecord } from '@agentlab/platform/utils/json';
 import { seen } from '../../../utils/chats.ts';
 import { handoverOver, ReviewsService } from '../../reviews/index.ts';
 import {
@@ -188,16 +188,15 @@ export function projectOf(
   dispatch: Dispatch,
 ): Effect.Effect<{ folder: string; why: string } | { error: string }, never, RunsRepository> {
   return Effect.gen(function* projectOf() {
-    const all = yield* (yield* RunsRepository).recent();
-    return yield* Effect.promise(() => projectIn(d, runId, dispatch, all));
+    const history = yield* (yield* RunsRepository).projectsOnBoard(runId, dispatch.issue.board.id);
+    return yield* Effect.promise(() => projectIn(d, dispatch, history));
   });
 }
 
 async function projectIn(
   d: PipelineDeps,
-  runId: string,
   dispatch: Dispatch,
-  all: readonly RunSummary[],
+  history: string[],
 ): Promise<{ folder: string; why: string } | { error: string }> {
   const repos = await d.workspace.repos();
   const where = d.ctx.env.workspace;
@@ -210,10 +209,6 @@ async function projectIn(
       error: `The repository set for it, ${set}, is not in ${where} (there: ${listed}). Clone it there or change the setting.`,
     };
   }
-  const history = all
-    .filter((r) => r.runId !== runId && (r.dispatch as Dispatch).issue.board.id === dispatch.issue.board.id)
-    .map((r) => str((r.facts as Partial<Facts>).project))
-    .filter(Boolean);
   const hints = (dispatch as Partial<Dispatch>).hints ?? { comments: [], links: [] }; // none on a run from before them
   const picked = await pick(d.workspace, (prompt) => d.ask(prompt), { issue: dispatch.issue, hints, history });
   if (picked) return picked;
@@ -532,9 +527,9 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
       }).pipe(Effect.ignore);
       const late =
         row.state === 'open'
-          ? now - row.created >= d.pickupS &&
+          ? now - row.createdMs / 1000 >= d.pickupS &&
             `the companion did not pick it up within ${Math.round(d.pickupS / 60)} minutes`
-          : now - (row.taken ?? row.created) - held >= d.companionWaitS && 'no answer from the companion';
+          : now - (row.takenMs ?? row.createdMs) / 1000 - held >= d.companionWaitS && 'no answer from the companion';
       if (!late) return d.pollMs;
       row = yield* reviews.refuse(row, late, now);
     }

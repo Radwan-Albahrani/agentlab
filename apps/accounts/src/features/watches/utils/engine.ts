@@ -10,6 +10,7 @@
 // claims and the fix run in the watch's own chat on the strongest configured model, set on each of those turns.
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { toMs } from '@agentlab/platform/utils/time';
 import { eq } from 'drizzle-orm';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
@@ -1141,7 +1142,7 @@ export async function fix(
         repo: pr.repo,
         number: pr.number,
         state: 'open',
-        created: d.ctx.now(),
+        createdMs: toMs(d.ctx.now()),
       })
       .onConflictDoNothing()
       .run();
@@ -1198,8 +1199,8 @@ export async function review(d: WatchDeps, data: { watchId: string; hitId: strin
   if (row && !handoverOver(row.state)) {
     const late =
       row.state === 'open'
-        ? d.ctx.now() - row.created >= PICKUP_S && 'the companion did not pick it up'
-        : d.ctx.now() - (row.taken ?? row.created) >= REVIEW_WAIT_S && 'no answer from the companion';
+        ? d.ctx.now() - row.createdMs / 1000 >= PICKUP_S && 'the companion did not pick it up'
+        : d.ctx.now() - (row.takenMs ?? row.createdMs) / 1000 >= REVIEW_WAIT_S && 'no answer from the companion';
     const ended = watchOver(must(d, data.watchId).state) && 'the watch ended';
     if (!late && !ended) {
       await d.jobs.add('watch-review', data, reviewJob(d, hit.id));
@@ -1207,7 +1208,11 @@ export async function review(d: WatchDeps, data: { watchId: string; hitId: strin
     }
     d.db
       .update(handovers)
-      .set({ state: moveHandover(row.state, { type: 'refuse' }), problem: late || ended || '', answered: d.ctx.now() })
+      .set({
+        state: moveHandover(row.state, { type: 'refuse' }),
+        problem: late || ended || '',
+        answeredMs: toMs(d.ctx.now()),
+      })
       .where(eq(handovers.id, id))
       .run();
     row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();

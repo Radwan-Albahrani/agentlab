@@ -49,7 +49,7 @@ export class MentionsRepository extends Context.Service<
                   ne(mentions.mentionId, except),
                 ),
               )
-              .orderBy(desc(mentions.at))
+              .orderBy(desc(mentions.atMs))
               .get()?.thread,
         ),
     };

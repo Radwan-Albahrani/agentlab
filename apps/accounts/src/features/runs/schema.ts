@@ -1,13 +1,11 @@
 // runs.db's Docket runs: each run's record and the effects its moves owe (the agent owns a run's execution).
 import { sql } from 'drizzle-orm';
-import { check, index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { RESUME_TO, STOP_CAUSES, type ResumeTo, type StopCause } from '@agentlab/core/docket-model';
-import { oneOf } from '@agentlab/platform/db';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { EFFECT_LANES, EFFECT_STATES, type Owed } from './utils/owed.ts';
 
-export { RESUME_TO, STOP_CAUSES, type ResumeTo, type StopCause };
-
-// A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot.
+// A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot. What is read from
+// them (its stage, issue, board and chat) is a generated column of the JSON that holds it, so each fact is stored once;
+// why a run is over and where it resumes to come from its stage and facts (utils/over.ts), never from a column.
 export const runs = sqliteTable(
   'runs',
   {
@@ -15,17 +13,23 @@ export const runs = sqliteTable(
     dispatch: text('dispatch', { mode: 'json' }).$type<unknown>().notNull(), // toAgent.startRun's input
     saved: text('saved', { mode: 'json' }).$type<unknown>().notNull(), // the machine's stage and context
     facts: text('facts', { mode: 'json' }).$type<unknown>().notNull(), // its chats, plan, pull request, notes
-    stage: text('stage').notNull(),
-    resumeTo: text('resume_to', { enum: RESUME_TO }).notNull().default(''),
-    stopCause: text('stop_cause', { enum: STOP_CAUSES }).notNull().default(''),
-    stopBy: text('stop_by').notNull().default(''), // the person (email) or the service that ended it
+    stage: text('stage')
+      .notNull()
+      .generatedAlwaysAs(sql`json_extract(saved, '$.stage')`, { mode: 'virtual' }),
+    issueId: text('issue_id').generatedAlwaysAs(sql`json_extract(dispatch, '$.issue.id')`, { mode: 'virtual' }),
+    board: text('board').generatedAlwaysAs(sql`json_extract(dispatch, '$.issue.board.id')`, { mode: 'virtual' }),
+    identifier: text('identifier').generatedAlwaysAs(sql`json_extract(dispatch, '$.issue.identifier')`, {
+      mode: 'virtual',
+    }),
+    thread: text('thread').generatedAlwaysAs(sql`json_extract(facts, '$.thread')`, { mode: 'virtual' }),
     updatedMs: integer('updated_ms').notNull(),
   },
   (t) => [
     index('runs_updated').on(t.updatedMs),
     index('runs_open').on(t.stage).where(sql.raw(`stage not in ('merged', 'stopped', 'failed')`)),
-    check('runs_resume_to', oneOf('resume_to', RESUME_TO)),
-    check('runs_stop_cause', oneOf('stop_cause', STOP_CAUSES)),
+    index('runs_issue').on(t.issueId),
+    index('runs_issue_ref').on(t.board, t.identifier),
+    index('runs_thread').on(t.thread),
   ],
 );
 
@@ -43,9 +47,9 @@ export const effects = sqliteTable(
     effect: text('effect', { mode: 'json' }).$type<Owed>().notNull(),
     state: text('state', { enum: EFFECT_STATES }).notNull(),
     tries: integer('tries').notNull().default(0),
-    due: real('due').notNull().default(0), // not before (epoch s)
+    dueMs: integer('due_ms').notNull().default(0), // not before
     why: text('why').notNull().default(''), // the last try's failure
-    at: real('at').notNull(),
+    atMs: integer('at_ms').notNull(),
   },
   (t) => [index('effects_drain').on(t.runId, t.lane, t.state, t.id)],
 );

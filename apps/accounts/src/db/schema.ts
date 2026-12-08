@@ -68,7 +68,9 @@ export const watchClaims = sqliteTable(
   'watch_claims',
   {
     id: text('id').primaryKey(), // <watch>/<claim>
-    watchId: text('watch_id').notNull(),
+    watchId: text('watch_id')
+      .notNull()
+      .references(() => watches.id, { onDelete: 'cascade' }),
     spec: text('spec', { mode: 'json' }).$type<Claim>().notNull(),
     state: text('state', { enum: CLAIM_STATES }).notNull(),
     context: text('context', { mode: 'json' }).$type<ClaimContext>().notNull(),
@@ -81,7 +83,9 @@ export const watchChecks = sqliteTable(
   'watch_checks',
   {
     id: text('id').primaryKey(), // <watch>/<at>
-    watchId: text('watch_id').notNull(),
+    watchId: text('watch_id')
+      .notNull()
+      .references(() => watches.id, { onDelete: 'cascade' }),
     thread: text('thread').notNull(), // its check chat
     model: text('model').notNull().default(''),
     runId: text('run_id').notNull().default(''),
@@ -100,7 +104,9 @@ export const watchHits = sqliteTable(
   'watch_hits',
   {
     id: text('id').primaryKey(), // <watch>/claim/<claim> or <watch>/broke/<title hash>
-    watchId: text('watch_id').notNull(),
+    watchId: text('watch_id')
+      .notNull()
+      .references(() => watches.id, { onDelete: 'cascade' }),
     claim: text('claim').notNull().default(''), // the claim whose failure it is; '' for something new that broke
     isNew: integer('is_new', { mode: 'boolean' }).notNull().default(false), // never seen before release
     title: text('title').notNull(), // the check's words (the hub's), sent to chat apps only made plain
@@ -171,7 +177,9 @@ export const watchNotices = sqliteTable(
   'watch_notices',
   {
     id: text('id').primaryKey(),
-    watchId: text('watch_id').notNull(),
+    watchId: text('watch_id')
+      .notNull()
+      .references(() => watches.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: NOTICE_KINDS }).notNull(),
     text: text('text').notNull(),
     called: text('called', { mode: 'json' }).$type<Called | null>(),
