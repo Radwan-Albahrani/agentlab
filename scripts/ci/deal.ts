@@ -4,7 +4,8 @@
 //   bun scripts/ci/deal.ts <n> <me> [--times <file>] <path...>   prints shard me's paths
 //   bun scripts/ci/deal.ts measure <path...>                     prints each path's lint time, as a times file
 // A path's weight: with a times file (main's, from `measure`), its lint time less the fastest path's (the start every
-// oxlint run pays once, whatever it lints), and the median for a path not measured; without one, its TypeScript files.
+// oxlint run pays once, whatever it lints), and the median for a path not measured; without one, its TypeScript files
+// and a start per path.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -152,7 +153,9 @@ function measure(units: string[]): Times {
   return { version: 1, ms };
 }
 
-const unitFiles = (unit: string) => pathsOf(unit).reduce((sum, path) => sum + tsFiles(path), 0);
+// each path also pays the start of its own program, about what seven files cost
+const PATH_START = 7;
+const unitFiles = (unit: string) => pathsOf(unit).reduce((sum, path) => sum + tsFiles(path) + PATH_START, 0);
 
 // --split <n>: folders over n TypeScript files are dealt in pieces (see unitsOf).
 function split(args: string[]): { max: number; rest: string[] } {
