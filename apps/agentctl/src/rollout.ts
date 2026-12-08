@@ -187,13 +187,20 @@ export function holdBuilds(cfg: Cluster, before: Record<string, string>, check: 
   return held;
 }
 
-// Build our images not yet built from this release; when the agent image doesn't build with build pins newer than the
-// last image's, hold those and build it again on the previous ones. The images built.
+// Build our images not yet built from this release. A build that failed in a step of its own, with build pins newer
+// than the last image's, holds those and builds the agent image again on the previous ones. A build that died on its
+// way (a cancelled export, a builder that went away) is the machine's: the same build runs once more, from its cache,
+// and holds nothing. A timeout is thrown as it is. The images built.
 export async function build(cfg: Cluster, plan: Plan, before: Record<string, string> | null): Promise<string[]> {
   try {
     return await images.build(cfg, plan, undefined, 'stale');
   } catch (error) {
-    if (!(error instanceof Failed) || !before) throw error;
+    if (!(error instanceof Failed)) throw error;
+    if (!pins.buildBlamesPins(error.message)) {
+      warn(`the images did not build (${error.message.slice(-200)}): not the versions' doing, building once more`);
+      return await images.build(cfg, plan, undefined, 'stale');
+    }
+    if (!before) throw error;
     const held = holdBuilds(cfg, before, 'build', error.message);
     if (!held.length) throw error;
     warn(`the agent image did not build with ${held.join(', ')}: held, building it on the versions before`);

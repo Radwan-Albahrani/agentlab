@@ -117,8 +117,18 @@ export function agentJobs(cfg: Cluster, dir: string): Job[] {
             (n) => !PROGRAMS.find((p) => p.name === n)?.optional || seen[n]?.state === 'RUNNING',
           );
           if (!names.length) return '';
-          const [rc, out] = await runAsync(supervisor(container, 'restart', ...names), { check: false, timeout: 120 });
-          if (rc) return `restarting ${names.join(', ')} in agent ${a.id} failed: ${out.slice(-300)}`;
+          // side by side: one restart of several programs stops and starts them one after another, each stop waiting
+          // for its program to end (up to its stopwaitsecs)
+          const results = await Promise.all(
+            names.map(async (n): Promise<[string, number, string]> => {
+              const [rc, out] = await runAsync(supervisor(container, 'restart', n), { check: false, timeout: 120 });
+              return [n, rc, out];
+            }),
+          );
+          const failed = results.filter(([, rc]) => rc);
+          if (failed.length) {
+            return `restarting ${failed.map(([n]) => n).join(', ')} in agent ${a.id} failed: ${failed.map(([, , out]) => out.slice(-300)).join('; ')}`;
+          }
           return await ready(container, names, sleep);
         },
       };

@@ -140,14 +140,97 @@ export function containers(cfg: Cluster, stack: string, service?: string, allSta
   return rc === 0 ? out.split(/\s+/).filter(Boolean) : []; // Docker's error (or a missing docker) names no container
 }
 
+// A container as one look at the host shows it.
+interface Seen {
+  id: string;
+  project: string;
+  running: boolean;
+  ref: string; // the image as the container names it
+  image: string; // the id of the image it runs
+}
+
+// Every container and image tag, looked at once: asking Docker about each stack and each of its containers took about a
+// second a stack, and a pass over the stacks asks about every one.
+interface Look {
+  containers: Seen[];
+  tags: Map<string, string>; // tag -> image id
+}
+
+function lookAtHost(): Look | null {
+  const [prc, ids] = run(['docker', 'ps', '-aq', '--no-trunc'], { check: false });
+  if (prc !== 0) return null;
+  const all = ids.split(/\s+/).filter(Boolean);
+  const format =
+    '{{.Id}}\t{{index .Config.Labels "com.docker.compose.project"}}\t{{.State.Running}}\t{{.Config.Image}}\t{{.Image}}';
+  const found: Seen[] = [];
+  if (all.length) {
+    const [irc, out] = run(['docker', 'inspect', '-f', format, ...all], { check: false });
+    if (irc !== 0) return null; // one went meanwhile: ask about each as before
+    for (const line of out.split('\n').filter(Boolean)) {
+      const [id = '', project = '', running = '', ref = '', image = ''] = line.split('\t');
+      found.push({ id, project, running: running === 'true', ref, image });
+    }
+  }
+  const [lrc, listing] = run(['docker', 'image', 'ls', '--no-trunc', '--format', '{{.Repository}}:{{.Tag}}\t{{.ID}}'], {
+    check: false,
+  });
+  if (lrc !== 0) return null;
+  const tags = new Map<string, string>();
+  for (const line of listing.split('\n').filter(Boolean)) {
+    const [tag = '', id = ''] = line.split('\t');
+    tags.set(tag, id);
+  }
+  return { containers: found, tags };
+}
+
+let looking: { look: Look | null } | null = null;
+
+// Run `fn` with whyDeploy and staleImages reading one look at the host, taken when first asked and again after any
+// deploy (which changes what runs).
+export async function observing<T>(fn: () => Promise<T>): Promise<T> {
+  looking = { look: null };
+  try {
+    return await fn();
+  } finally {
+    looking = null;
+  }
+}
+
+function forgetLook(): void {
+  if (looking) looking.look = null;
+}
+
+function seen(): Look | null {
+  if (!looking) return null;
+  looking.look ??= lookAtHost();
+  return looking.look;
+}
+
+function withTag(ref: string): string | null {
+  if (ref.includes('@')) return null;
+  return ref.slice(ref.lastIndexOf('/') + 1).includes(':') ? ref : `${ref}:latest`;
+}
+
+// The containers of a stack from the look, or null without one.
+function stackSeen(cfg: Cluster, stack: string, allStates: boolean): Seen[] | null {
+  const look = seen();
+  if (!look) return null;
+  const name = project(cfg, stack);
+  return look.containers.filter((c) => c.project === name && (allStates || c.running));
+}
+
 // Image tags that name another image than running containers use; by id, since a cached build keeps its old
 // creation time.
 export function staleImages(cfg: Cluster, stack: string): string[] {
+  const look = seen();
+  const lagOf = (c: Seen): string => {
+    const id = look?.tags.get(withTag(c.ref) ?? '');
+    if (id === undefined) return imageLag(c.id); // gone, or named by its digest: Docker says which
+    return id === c.image ? '' : `runs an older ${c.ref}`;
+  };
+  const lags = stackSeen(cfg, stack, false)?.map(lagOf) ?? containers(cfg, stack).map(imageLag);
   const out = new Set<string>();
-  for (const cid of containers(cfg, stack)) {
-    const lag = imageLag(cid);
-    if (lag.startsWith('runs an older ')) out.add(lag.slice('runs an older '.length));
-  }
+  for (const lag of lags) if (lag.startsWith('runs an older ')) out.add(lag.slice('runs an older '.length));
   return [...out].sort();
 }
 
@@ -232,7 +315,7 @@ export function whyDeploy(cfg: Cluster, stack: string, text: string, force = fal
   if (force) return new Reason('asked');
   if (changedSinceDeploy(cfg, stack, text)) return new Reason('changed');
   // Stopped containers count as deployed, so apply never restarts a companion stopped on purpose.
-  if (!containers(cfg, stack, undefined, true).length) return new Reason('stopped');
+  if (!(stackSeen(cfg, stack, true) ?? containers(cfg, stack, undefined, true)).length) return new Reason('stopped');
   const stale = staleImages(cfg, stack);
   if (!stale.length) return new Reason('current');
   const agent = agentOf(cfg, stack);
@@ -287,6 +370,7 @@ export async function deploy(
   }
   if (!plan.dry) {
     DEPLOYED.add(stack);
+    forgetLook();
     markDeployed(cfg, stack, text);
     const retry = api
       ? async (stuck: string[]): Promise<void> => {

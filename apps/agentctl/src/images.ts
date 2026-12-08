@@ -175,11 +175,24 @@ export function sourceKey(name: ImageName, args: readonly string[], repo: string
   return hashTree(repo, inputs(name, repo), [DOCKERFILES[name], args]);
 }
 
-function labelOf(image: string, label: string): string {
-  const [rc, out] = run(['docker', 'image', 'inspect', '-f', `{{index .Config.Labels "${label}"}}`, image], {
-    check: false,
-  });
-  return rc === 0 ? out.trim() : '';
+// {image: its id and source label} for those of `images` that are on the host, asked of Docker in one call.
+function onHost(images: readonly string[]): Map<string, { id: string; label: string }> {
+  const format = `{{join .RepoTags " "}}\t{{.Id}}\t{{index .Config.Labels "${SOURCE_LABEL}"}}`;
+  const [, out] = run(['docker', 'image', 'inspect', '-f', format, ...images], { check: false });
+  const found = new Map<string, { id: string; label: string }>();
+  for (const line of out.split('\n')) {
+    const [tags, id, label] = line.split('\t');
+    if (id === undefined || label === undefined) continue; // Docker's complaint about an image that is not there
+    for (const tag of (tags ?? '').split(' ')) if (images.includes(tag)) found.set(tag, { id, label: label.trim() });
+  }
+  return found;
+}
+
+// The id of each image the cluster needs ('' for one not on the host), in the order of needed(): what a deploy runs.
+export function ids(cfg: Cluster): string[] {
+  const names = needed(cfg);
+  const there = onHost(names.map((n) => ref(cfg, n)));
+  return names.map((n) => there.get(ref(cfg, n))?.id ?? '');
 }
 
 // agentlab/valkey:<version>, the Valkey the agent image copies.
@@ -209,15 +222,21 @@ function buildArgs(cfg: Cluster, name: ImageName): string[] {
   return args;
 }
 
-// Whether the image on the host was built from these files with today's build arguments (the agent image's weekly
-// REFRESH among them, so its system packages still renew once a week).
-export function current(cfg: Cluster, name: ImageName): boolean {
-  return labelOf(ref(cfg, name), SOURCE_LABEL) === sourceKey(name, buildArgs(cfg, name));
+// The images (of `names`, else those the cluster needs) that are not on the host at all.
+export function absent(cfg: Cluster, names?: ImageName[]): ImageName[] {
+  const all = names ?? needed(cfg);
+  const there = onHost(all.map((n) => ref(cfg, n)));
+  return all.filter((n) => !there.has(ref(cfg, n)));
 }
 
-// The images the cluster needs that aren't built from this code yet.
+// The images (of `names`, else those the cluster needs) not built from this code yet: an image is built from these
+// files with today's build arguments (the agent image's weekly REFRESH among them, so its system packages still renew
+// once a week) when its label says so. The keys come from the files and one call to Docker, so an image that is
+// current costs no build.
 export function stale(cfg: Cluster, names?: ImageName[]): ImageName[] {
-  return (names ?? needed(cfg)).filter((n) => !current(cfg, n));
+  const all = names ?? needed(cfg);
+  const there = onHost(all.map((n) => ref(cfg, n)));
+  return all.filter((n) => there.get(ref(cfg, n))?.label !== sourceKey(n, buildArgs(cfg, n)));
 }
 
 // agentlab/valkey:<version>: Valkey built from source, static (host/valkey/Dockerfile); the agent image copies it.
@@ -238,7 +257,7 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
   ];
   const what = `build ${image} from host/valkey/Dockerfile`;
   if (plan.dry) await plan.do(what, cmd);
-  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
+  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg), timeout: BUILD_TIMEOUT_S }));
   return image;
 }
 
@@ -287,6 +306,16 @@ function checkCodeIndex(cfg: Cluster, image: string, before: string): void {
 // Builds at once: Docker runs each one's own stages side by side already, and the host's memory has to hold them all.
 export const BUILDS_AT_ONCE = 2;
 
+// One image build's limit: the agent image from cold takes over runAsync's default 10 minutes on a busy host.
+export const BUILD_TIMEOUT_S = 3600;
+
+// [step, of] from a line of `docker build --progress=plain` that starts a Dockerfile step ("#57 [stage-5 31/31] RUN ..."),
+// else null.
+export function buildStep(line: string): [number, number] | null {
+  const m = /^#\d+ \[[^\]]*?(\d+)\/(\d+)\]/.exec(line);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
 // Build the images: those missing (force false), every one (true), or those not built from this code ('stale'), up to
 // BUILDS_AT_ONCE at a time. The images it built, in the order asked; the first failure once the builds running end.
 export async function build(
@@ -295,9 +324,8 @@ export async function build(
   names?: ImageName[],
   force: boolean | 'stale' = false,
 ): Promise<ImageName[]> {
-  const todo = (names ?? needed(cfg)).filter((name) =>
-    force === false ? !present(ref(cfg, name)) : force !== 'stale' || !current(cfg, name),
-  );
+  const all = names ?? needed(cfg);
+  const todo = force === 'stale' ? stale(cfg, all) : force ? all : absent(cfg, all);
   const built = new Set<ImageName>();
   let next = 0;
   const failures: Error[] = [];
@@ -313,7 +341,14 @@ export async function build(
     const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
     const what = `build ${image} from ${DOCKERFILES[name]}`;
     if (plan.dry) await plan.do(what, cmd);
-    else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
+    else {
+      // the step Docker is at, so a long build shows it is going on
+      const onLine = (line: string): void => {
+        const step = buildStep(line);
+        if (step) progress({ done: built.size, total: todo.length, item: `${name} step ${step[0]}/${step[1]}` });
+      };
+      await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg), timeout: BUILD_TIMEOUT_S, onLine }));
+    }
     if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
     built.add(name);
     progress({ done: built.size, total: todo.length, item: name });
@@ -433,7 +468,7 @@ export async function ensure(cfg: Cluster, plan: Plan, force = false): Promise<v
     await build(cfg, plan, undefined, force);
     return;
   }
-  const missing = needed(cfg).filter((n) => force || !present(ref(cfg, n)));
+  const missing = force ? needed(cfg) : absent(cfg);
   if (missing.length) await pull(cfg, plan, missing);
   else say('  images present');
 }

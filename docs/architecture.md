@@ -895,6 +895,19 @@ minutes on a first start.
   came (busy) keeps its own code until its update. A companion's code is its checkout, to which `update` merges the
   template and restarts it (every companion side by side, after the services they reach have restarted); its image
   holds only the dependencies, so it is rebuilt only when the template's manifests or lock change.
+- An update that changes nothing costs seconds. Which images are stale is read from the files' hashes and one call to
+  Docker (an image's label holds the hash of its inputs and build arguments), so a current image is never built or
+  asked about again; the disk budget is the host watcher's last measurement while it is fresh (`STALE_S`), not a new
+  `du`; and `apply` is left out when a full one already saw the same inputs (the release, `cluster.toml`, every rendered
+  file, the images' ids, and this boot) within a day and every stack runs its images' newest builds
+  (`<data>/state/verified/`; `agentctl apply` always runs in full, and so does the update after a day, a reboot or any
+  change). Inside `apply`, one look at Docker's containers and image tags answers every stack's question, and the WSL
+  task query (a PowerShell start) waits for a day or a changed script.
+- A build that died on its way (a cancelled export, a builder that went away) is the machine's: it runs once more, from
+  its cache, and holds no build pin; only a failed Dockerfile step (or a missing base image) blames the pins. An image
+  build's limit is an hour, and its progress line says the Dockerfile step it is at.
+- A companion whose agent restarts (a reload or a recreate) logs the agent going away and coming back once each, at
+  info, and its ticks wait quietly; an agent gone longer than five minutes is an outage and warns again.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
 - Its output is a line per step with a short result and how long it took, and a closing summary with the total (`rollback armed` only when a last good

@@ -53,7 +53,20 @@ export function holdBack(
   writeJson(rolledBackPath(cfg), all, 2);
 }
 
-// Drop the holds a newer pin has replaced (a newer version came out and is tried instead).
+// A step of the Dockerfile failing is the versions' doing (a missing package, a new version that breaks its install, a
+// base image that is not there)...
+const BUILD_STEP_FAILED =
+  /did not complete successfully|returned a non-zero code|failed to resolve source metadata|does not run codebase-memory-mcp/;
+// ...unless the build was cancelled on its way (the export at its end, a builder that went away): the machine's doing.
+const BUILD_CANCELLED = /\bCANCELED\b|\bCanceled:|context canceled/;
+
+// Whether a failed build's message blames the build pins it was built with.
+export function buildBlamesPins(message: string): boolean {
+  return BUILD_STEP_FAILED.test(message) && !BUILD_CANCELLED.test(message);
+}
+
+// Drop the holds a newer pin has replaced (a newer version came out and is tried instead), and the build holds made
+// by a build that only died on its way.
 export function pruneRolledBack(cfg: Cluster): void {
   const all = rolledBack(cfg);
   const v = versions();
@@ -61,7 +74,9 @@ export function pruneRolledBack(cfg: Cluster): void {
     const [kind, name] = key.split(':') as [string, string];
     return kind === 'image' ? v.images[name as PinnedImage] : v.builds[name as BuildPin];
   };
-  const kept = Object.fromEntries(Object.entries(all).filter(([k, h]) => pinned(k) === h.version));
+  const wrong = (key: string, h: { check: string; log: string }): boolean =>
+    key.startsWith('build:') && h.check === 'build' && !buildBlamesPins(h.log);
+  const kept = Object.fromEntries(Object.entries(all).filter(([k, h]) => pinned(k) === h.version && !wrong(k, h)));
   if (Object.keys(kept).length !== Object.keys(all).length) writeJson(rolledBackPath(cfg), kept, 2);
 }
 

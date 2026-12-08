@@ -307,6 +307,12 @@ describe('the agents', () => {
     const running = docker({ running: ['code-mode'] });
     await reload.reload(c, new Plan(false), sleep, dir);
     expect(programs(running, 'sara')).toEqual(['accounts', 'code-mode']);
+    // one restart each, asked together: a restart of several stops and starts them one after another
+    const asked = running.restarted.filter((r) => r[0] === 'c-agentlab-agent-sara-agent');
+    expect(asked.map((r) => r.slice(r.indexOf('restart')))).toEqual([
+      ['restart', 'accounts'],
+      ['restart', 'code-mode'],
+    ]);
   });
 
   test('an agent whose container does not mount the releases yet keeps its own code and is left for its own update', async () => {
