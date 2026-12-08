@@ -149,6 +149,9 @@ jobs:
           key: test-timings-${{ github.sha }}
           restore-keys: test-timings-
       - if: steps.setup.outputs.needed == 'true'
+        # a pull request's moved test files, or main's last merge's, keep the times measured at their old paths
+        run: bun scripts/ci/timings-moved.ts .test-timings.json "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
+      - if: steps.setup.outputs.needed == 'true'
         name: test
         env:
           TESTS: ${{ steps.setup.outputs.tests }}
