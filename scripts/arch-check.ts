@@ -5,9 +5,10 @@
 // Usage: bun scripts/arch-check.ts [root] [--record]   (--record writes the current total as the new count)
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
+import { BACKEND_TARGETS } from './lint/agentlab-plugin.ts';
 
 export type Rule =
-  'extra-app' | 'loose-file' | 'no-service' | 'not-effect' | 'console' | 'entry-import' | 'deep-import';
+  'extra-app' | 'loose-file' | 'unmerged' | 'no-service' | 'not-effect' | 'console' | 'entry-import' | 'deep-import';
 
 export interface Violation {
   place: string; // the app (apps/<x>) or package the violation is in
@@ -109,14 +110,29 @@ function backendFeatures(root: string, app: string): Violation[] {
   if (!existsSync(join(root, dir))) return out;
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const own = readdirSync(join(root, dir, entry.name), { withFileTypes: true }).filter((e) => e.isFile());
     const base = { place: `apps/${app}`, feature: entry.name };
-    if (!own.some((e) => SERVICE_FILE.test(e.name)))
-      out.push({ ...base, rule: 'no-service', file: `${dir}/${entry.name}`, why: 'the feature has no service' });
-    for (const e of own.filter((f) => SERVICE_FILE.test(f.name) || REPOSITORY_FILE.test(f.name))) {
-      const file = `${dir}/${entry.name}/${e.name}`;
-      if (!EFFECT_SERVICE.test(readFileSync(join(root, file), 'utf8')))
-        out.push({ ...base, rule: 'not-effect', file, why: 'declares no Context.Service class' });
+    const folder = `${dir}/${entry.name}`;
+    const inFolder = readdirSync(join(root, folder), { withFileTypes: true });
+    // a folder of one target's own code (features/<f>/<target>/), until the feature is merged for all of them
+    const sides = inFolder.filter((e) => e.isDirectory() && BACKEND_TARGETS.has(e.name)).map((e) => e.name);
+    for (const side of sides)
+      out.push({
+        ...base,
+        rule: 'unmerged',
+        file: `${folder}/${side}`,
+        why: `the ${side} target's code sits beside the feature's; merge it into the feature`,
+      });
+    // the feature itself, and each folder of a target's code as the feature that target had
+    for (const where of [folder, ...sides.map((s) => `${folder}/${s}`)]) {
+      if (where === folder && sides.length > 0) continue;
+      const own = readdirSync(join(root, where), { withFileTypes: true }).filter((e) => e.isFile());
+      if (!own.some((e) => SERVICE_FILE.test(e.name)))
+        out.push({ ...base, rule: 'no-service', file: where, why: 'the feature has no service' });
+      for (const e of own.filter((f) => SERVICE_FILE.test(f.name) || REPOSITORY_FILE.test(f.name))) {
+        const file = `${where}/${e.name}`;
+        if (!EFFECT_SERVICE.test(readFileSync(join(root, file), 'utf8')))
+          out.push({ ...base, rule: 'not-effect', file, why: 'declares no Context.Service class' });
+      }
     }
   }
   return out;
@@ -138,7 +154,9 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
 function imports(root: string, app: string, file: string): Violation[] {
   const out: Violation[] = [];
   const here = featureOf(file);
-  const entry = /^apps\/backend\/src\/entry\/([\w-]+)\.ts$/.exec(file)?.[1];
+  // an entry is src/entry/<target>.ts, or one of the agent commands, src/entry/agent-tools/<command>.ts
+  const named = /^apps\/backend\/src\/entry\/(?:(agent-tools)\/[\w-]+|([\w-]+))\.ts$/.exec(file);
+  const entry = named?.[1] ?? named?.[2];
   // the web app's shell loads a feature's screen lazily, by its path
   const lazy = file.startsWith('apps/web/src/app/');
   for (const { path, kind } of transpilerFor(file).scanImports(readFileSync(join(root, file), 'utf8'))) {
@@ -146,7 +164,11 @@ function imports(root: string, app: string, file: string): Violation[] {
     const there = to ? featureOf(to) : undefined;
     if (!there || (here && here.app === there.app && here.feature === there.feature)) continue;
     const base = { place: `apps/${app}`, feature: here?.feature ?? '(outside features)', file };
-    if (!/^(?:index(?:\.tsx?)?)?$/.test(there.inner) && !(lazy && kind === 'dynamic-import'))
+    // a target's folder in a feature (features/<f>/<target>/) has its own index
+    const [first = '', ...more] = there.inner.split('/');
+    const inner =
+      there.app === 'backend' && BACKEND_TARGETS.has(first) && more.length > 0 ? more.join('/') : there.inner;
+    if (!/^(?:index(?:\.tsx?)?)?$/.test(inner) && !(lazy && kind === 'dynamic-import'))
       out.push({
         ...base,
         rule: 'deep-import',

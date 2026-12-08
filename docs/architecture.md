@@ -29,17 +29,19 @@ This page is the contract every part of the repo follows. Change it first, then 
 ```
 
 Every service is TypeScript on Bun, in one workspace: `apps/` are the programs, `packages/` the code more than one of
-them runs (see [packages/README.md](../packages/README.md)); each app is its own deploy target.
+them runs (see [packages/README.md](../packages/README.md)). The backend is one app, `apps/backend`: its code is in
+features, and each deploy target below (hub, Docket, accounts, companion, channels, gate, host and the agent's
+commands) is an entry file, `apps/backend/src/entry/<target>.ts`, that runs only what that target serves.
 
 | Part        | Folder                                          | What it is                                                                                                                                                                                                                                                                              |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agentctl`  | `apps/agentctl/`, `cli/agentctl`                | The CLI. Reads `cluster.toml`, installs host prerequisites, renders everything into `<data>/rendered/`, deploys (Coolify or plain Compose), manages agents, Cloudflare and backups. `cli/agentctl` is its launcher: it installs Bun and runs agentctl from a release (below).           |
-| agent image | `image/`, `apps/accounts/`, `apps/agent-tools/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts app (`apps/accounts`), the agent's commands and its worker (`apps/agent-tools`), its own queue, throttle shims.                |
-| gate        | `apps/gate/`                                    | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker.                                                                                                                            |
-| hub         | `apps/hub/`, `apps/web/`                        | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens.                                                                                                                                                                                        |
-| Docket      | `apps/docket/`                                  | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync.                                                                                                                                                                                                  |
-| companion   | `apps/companion/`                               | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout.                                                                                                                           |
-| host        | `apps/host/`, `host/`                           | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                                  |
+| agent image | `image/`, `entry/accounts.ts`, `entry/agent-tools/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts app (`entry/accounts.ts`), the agent's commands and its worker (`entry/agent-tools/`), its own queue, throttle shims.                |
+| gate        | `entry/gate.ts`                                 | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker.                                                                                                                            |
+| hub         | `entry/hub.ts`, `apps/web/`                     | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens.                                                                                                                                                                                        |
+| Docket      | `entry/docket.ts`                               | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync.                                                                                                                                                                                                  |
+| companion   | `entry/companion.ts`                            | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout.                                                                                                                           |
+| host        | `entry/host.ts`, `host/`                        | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                                  |
 | skill       | `skills/agentlab/`                              | Instructions for an AI agent that installs and operates a cluster over SSH.                                                                                                                                                                                                             |
 | local       | `apps/local/`                                   | `agentlab-local`, run on a person's own computer, not the cluster: an MCP server for their files (or terminal) behind a token, reached through a Cloudflare quick tunnel and the hub's relay, running in the background. The hub's "Connect your computer" sheet gives its one command. |
 
@@ -154,7 +156,7 @@ of its own, started by the systemd unit `agentlab-host-agent.service` (enabled, 
 without a login):
 
 - `t3`: T3 on `[host_agent] address:port` (the published ports' address unless set; e.g. the tailnet address);
-- `accounts`: the image's Accounts app (`apps/accounts`, run from the current release) on `10.207.0.1:8790`, the
+- `accounts`: the image's Accounts app (`apps/backend/src/entry/accounts.ts`, run from the current release) on `10.207.0.1:8790`, the
   host's side of `agentlab-edge`, where the hub reaches it;
 - `pool`: its own TeamClaude on the host's `127.0.0.1:3456`, started by the Accounts app once it holds an account.
 
@@ -220,7 +222,7 @@ An integration that is off, or a path that names none, is a 404. **Published por
 
 **agentlab-local's relay** (`hooks_domain`, the same host, so it is off with the webhooks). The person's computer runs a
 Cloudflare quick tunnel (no account; its address changes on every start), so the agent's connector never points at the
-tunnel: it points at `https://<hooks_domain>/local/<id>/mcp`, the hub's relay (`apps/hub/src/relay.ts`). The sheet makes
+tunnel: it points at `https://<hooks_domain>/local/<id>/mcp`, the hub's relay (`apps/backend/src/hub/relay.ts`). The sheet makes
 a one-time pairing code (15 minutes, wrong tries throttled); the command it shows redeems it (`POST /local/pair`) for the
 computer's id and token, and the computer then reports its tunnel address on every (re)start and every minute
 (`POST /local/<id>/report`, bearer: the token; only a `https://*.trycloudflare.com` address is taken), and may forget
@@ -374,7 +376,7 @@ Nobody orchestrates the cluster from outside, so each person's own agent (Claude
 customize its companions: add a feature, change the persona, remove a behaviour.
 
 - **One record per companion, on its agent.** `~/.config/agent/companions.json`, written only by the Accounts app
-  (`apps/accounts/src/companions.ts`): name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
+  (`apps/backend/src/accounts/companions.ts`): name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
   connectors it may use, and `container` (its bot's name on the cluster, or empty). The hub (the owner's Docket
   routes), the image's `companion` command (through the Accounts app on `127.0.0.1:8790`, with the agent's Accounts key) and the `/companion` skill
   all edit this one record. A companion's chat apps are never stored there or anywhere of the companion's: they are
@@ -385,7 +387,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   puts it on a channel, and `companion remove` drops the record (and the bot).
 - **Docket's MCP server decides each chat's tools.** The Docket service serves the board's operations as tools
   (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge, archive, delete or
-  stop; `apps/docket/src/mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
+  stop; `apps/backend/src/docket/mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
   each message to the Accounts app on `127.0.0.1:8793` with the agent's key (`~/.config/agent/docket-mcp-key`, 0600;
   another agent's key is refused) and the chat's T3 thread (`T3CODE_THREAD_ID`, which T3 sets in every chat's
   environment); the Accounts app sends it on over its Docket link, saying which companion the chat speaks for. Docket grants a thread to a companion as it starts
@@ -396,11 +398,11 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
 - **The `channels` MCP server sets up the owner's channels from the agent's own chats.** `/usr/local/bin/channels-mcp`
-  is the same relay, to `127.0.0.1:8793/mcp/channels`; the Accounts app serves it (`apps/accounts/src/channels-mcp.ts`)
+  is the same relay, to `127.0.0.1:8793/mcp/channels`; the Accounts app serves it (`apps/backend/src/accounts/channels-mcp.ts`)
   to a thread granted to no companion and started by none through the bridge only (a companion's chat is refused,
   with a record or not). Its tools (`apps`, `list`, `status`, `create`, `attach`, `detach`, `move`, `rename`, `whatsapp_link`, `wait_live`, `people`) are request files like the
   `channel` command's; the host answers the reads (`channel-list`, `channel-people`, `channel-link`) at intake from the
-  owner's channels service (`apps/host/src/features/channels/utils/reads.ts`), with the result's `data`. The person is always
+  owner's channels service (`apps/backend/src/features/channels/host/utils/reads.ts`), with the result's `data`. The person is always
   the asking agent's owner, never a tool argument, and another person's channel is refused in the words of a missing
   one. Secrets never pass through a tool: `channel secret <id> <key>` takes the value on stdin (a T3 `request_secret`
   file), checks it with the app first (Slack `auth.test` / `apps.connections.open`, Telegram `getMe`, Discord
@@ -409,7 +411,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
 - **The code lives in the agent's workspace.** `agentctl apply` seeds `/workspace/companions/<name>/` (host:
   `<agent path>/workspace/companions/<name>/`) once from the companion template as a git repo (initial commit
   "from agentlab <version>", branch `template` at that commit, remote `upstream` = the repo) and never overwrites it.
-  The template is `apps/companion` with the workspace packages it imports under `packages/` and its own `bun.lock`
+  The template is the companion's part of `apps/backend` (its entry file and what that imports) with the workspace packages it imports under `packages/` and its own `bun.lock`
   (the release build's `dist/companion-template`), so a checkout is a small Bun workspace of its own.
 - **Template changes arrive as merge commits** (`agentctl apply`, so also every `agentctl update`): a changed
   template becomes a new snapshot commit on the checkout's `template` branch (git plumbing, the working tree is
@@ -426,12 +428,12 @@ customize its companions: add a feature, change the persona, remove a behaviour.
 - **The companion runs that code.** `agentlab/companion` is a base image (Bun + the template's dependencies, installed
   from its `bun.lock`); the container mounts the checkout read-only at `/app`, and its launcher runs a copy of it with the
   image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its chat apps are the
-  channels it is attached to on its person's channels service (`apps/channels`), passed as `COMPANION_CHANNELS`
+  channels it is attached to on its person's channels service (`entry/channels.ts`), passed as `COMPANION_CHANNELS`
   (defaults first): one bot, a remote transport per channel. The service holds every connection and chat secret
   (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge per
   channel that agentctl runs beside the service on a network only the two share; the bridge is a linked device of the
   owner's own number, so a companion writes only in their self chat or a chat they called it in:
-  `apps/companion/README.md`, "WhatsApp"). Which of its apps is home and which the owner turned off are the service's
+  `apps/backend/docs/companion.md`, "WhatsApp"). Which of its apps is home and which the owner turned off are the service's
   too (on each attachment, `GET /api/channels/settings` and `POST /api/channels/setting`): the hub reads and asks, the
   companion asks at start and is told of each change. The hub's wording and Slack-only settings (errands, team mode, dry run:
   they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
@@ -495,7 +497,7 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 
 ## Watching a PR after release
 
-The owner asks their agent to watch a PR once it reaches production (`apps/accounts/src/watch`). One T3 turn writes
+The owner asks their agent to watch a PR once it reaches production (`apps/backend/src/features/watches/accounts`). One T3 turn writes
 down the PR's claims (each with how production shows it and the connectors that show it) and what else could break;
 scheduled checks then judge them, each a turn of the watch's read-only check chat on T3's quick model.
 
@@ -594,7 +596,7 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
   never the message itself. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
   Bark iPhone, once per ask, as every other thing waiting on them does.
-- **Docket** is its own service (`apps/docket`, stack `agentlab-docket`): team boards their members share and each
+- **Docket** is its own service (`entry/docket.ts`, stack `agentlab-docket`): team boards their members share and each
   person's private boards. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
   or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
@@ -608,9 +610,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   own moves go to Linear too, and Linear's state is taken only when it changed after Docket's last move: a pull or
   re-sync that read Linear before Docket's move reached it never undoes it, and a state no person set (an integration,
   an automation) never moves an issue a run works on. Only a person's move in Linear stops a run.
-  The agent drives its runs with a reconciler (`apps/accounts/src/features/runs`): a `docket-tick` job per run reads T3's
+  The agent drives its runs with a reconciler (`apps/backend/src/features/runs/accounts`): a `docket-tick` job per run reads T3's
   database, the chat's hand-over files, the companion's hand-over and the PR, moves the run's state machine
-  (`apps/accounts/src/features/runs/machine.ts`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
+  (`apps/backend/src/features/runs/accounts/machine.ts`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
   carry out per lane (T3, GitHub, the Docket link), each effect idempotent by its key, so a restart of T3, the agent or
   Docket at any moment repeats nothing and loses nothing. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
@@ -697,10 +699,14 @@ packages/
              changes feed, auth and scope, cluster config, file helpers
 apps/
   web/       the hub's frontend: src/app, src/features/<f>/{screens,hooks,api,state,utils,components}, src/shared
-  hub  docket  accounts  companion  channels  gate  host  agentctl  agent-tools  local
-             backend apps: src/main.ts, src/features/<f>/ and src/utils for what several features of the app share
+  backend/   every service: src/features/<f>/ (each feature once), src/utils for what several features share, and
+             src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
+             agent-tools/<command>.ts); docker/ (the services' Dockerfiles), drizzle/<target>/ (their migrations),
+             docs/. Until the features are merged, a target's own code sits in src/<target>/ or in
+             src/features/<f>/<target>/ (scripts/arch-check.ts counts them)
+  agentctl  local   the two CLIs
 tests/
-  <app or package>/<feature>/{unit,integration,e2e,fixtures}, <app>/support, support (the harness), arch (the scripts')
+  <app or package>/<feature>/{unit,integration,e2e,fixtures}, backend/support/<target>, support (the harness), arch (the scripts')
 ```
 
 - **Layers.** A feature's files are its roles: `controller` (auth, then the service, then error mapping), `service`
@@ -708,7 +714,7 @@ tests/
   `jobs` (BullMQ), and `utils/` for helpers longer than one expression. Ingress runs edge, gate, controller, service.
   Backend code is Effect: services are `Context.Service` classes with a static layer, errors are
   `Schema.TaggedError`, one `Effect.provide` at `main`, and one evlog wide event per operation.
-- **Imports.** `web` imports only `ui` and `core`; no app imports another app; only `accounts` imports `t3`; a package
+- **Imports.** `web` imports only `ui` and `core`; no app imports another app; only the `accounts` entry reaches `t3`, and a deploy target never imports another target's code; a package
   never imports an app; a feature reaches another feature only through its `index.ts` and never its `utils/`; shared
   `src/utils` sits below the features and a feature never imports the app. Tests import an app through the root's
   `#<app>/*`; a test reaches only its own app's tests and `tests/support`; none sits beside the code it tests.
@@ -831,7 +837,7 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 | `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents can't open connections to shared services or the host)                                                                                  |
 | `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                |
 
-The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/host/src/main.ts
+The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/backend/src/entry/host.ts
 <command>`). The watcher's schedules are jobs in the host queue, shown and run again from the hub's Manage page:
 
 | Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -936,7 +942,7 @@ minutes on a first start.
 - **Code runs from the release, not the image.** The gate's, hub's, Docket's and channels' images hold only Bun (and
   the gate's user); they change only with their Dockerfile or the Bun version. Each stack mounts
   `/opt/agentlab/releases` read-only and starts its program from `releases/current` (the hub's web app is built into
-  the release, `apps/hub/static`). After the launcher switches `current`, `update` restarts, in place and side by side,
+  the release, `apps/backend/static`). After the launcher switches `current`, `update` restarts, in place and side by side,
   each service whose code key (a hash of the files it runs, `reload.ts`) moved since it last started, each behind its own
   health gate (up, healthy and steady for a few seconds): the container is never recreated, so it needs no Coolify
   deploy. A failed gate rolls `current` back and restarts the same services onto the release before. A release built
@@ -1081,7 +1087,7 @@ Two layers, both of which never cut off a running T3 turn by default:
 
 - **Inside each agent**, the `agent-worker` program's `update` schedule (in the agent's own queue) moves each CLI in
   the agent's home (Claude Code, T3, herdr, Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude;
-  `apps/agent-tools/src/features/toolbox/utils/tools.ts`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`) to its newest
+  `apps/backend/src/features/toolbox/utils/tools.ts`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`) to its newest
   release that has been out for 7 days (npm's publish time, or the GitHub release's), through `image/tools.sh`'s
   installers. Each is then checked (it reports that version, and runs); a failed check installs the version before
   again and holds the new one until a newer release is out. `~/.config/agent/tools.json` keeps the versions and
@@ -1113,7 +1119,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
 - **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are kept
-  current on every machine that runs agentlab by the host's daily `deps-upgrade` job (`apps/host/src/features/deps/`): each
+  current on every machine that runs agentlab by the host's daily `deps-upgrade` job (`apps/backend/src/features/deps/`): each
   machine upgrades, tests on itself (capped), and deploys through `update`. It needs no GitHub sign-in, push access
   or host agent. The repo itself is kept current by Dependabot (`.github/dependabot.yml`), whose pull requests CI
   checks like any other. The job keeps these promises:

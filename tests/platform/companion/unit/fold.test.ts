@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FOLD_STEP, fold, openCompanionDb } from '../../../../packages/platform/src/companion/index.ts';
 
-const PYTHON = join(import.meta.dir, '../../../companion/support/fixtures/python/companion.db');
+const PYTHON = join(import.meta.dir, '../../../backend/support/companion/fixtures/python/companion.db');
 
 const dirs: string[] = [];
 afterAll(() => {

@@ -25,7 +25,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
-import { builder, buildArgs, builds, codeIndexVersion, names, render } from '../../stacks/index.ts';
+import { builder, buildArgs, builds, codeIndexVersion, names, release, render } from '../../stacks/index.ts';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from '../../../utils/config.ts';
 import type { Checks } from '../../stacks/index.ts';
 import { BUN, HOST_VALKEY, RELEASE } from '../../setup/index.ts';
@@ -234,7 +234,7 @@ export function supervisord(cfg: Cluster): string {
     'redirect_stderr=true\n' +
     '\n' +
     '[program:accounts]\n' +
-    `command=${BUN} ${RELEASE}/apps/accounts/src/main.ts\n` +
+    `command=${BUN} ${RELEASE}/${release.entry('accounts')}\n` +
     `directory=${ha.workspace}\n` +
     'autorestart=true\n' +
     'startretries=1000\n' + // the edge network's address exists once Docker has started

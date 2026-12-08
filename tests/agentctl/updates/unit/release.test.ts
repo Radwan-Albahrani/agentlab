@@ -13,22 +13,27 @@ import { tempDir } from '../../support/helpers.ts';
 let dir = '';
 let done: () => void = () => undefined;
 
-// A folder of a small workspace: the web app, the packages it is built from, and the hub that serves it.
+const TOOLS = 'apps/backend/src/agent-tools';
+const COMMANDS = 'apps/backend/src/entry/agent-tools';
+const HUB = 'apps/backend/src/entry/hub.ts';
+const BACKEND_MANIFEST = 'apps/backend/package.json';
+
+// A folder of a small workspace: the web app, the packages it is built from, and the backend with the agent commands
+// and the hub's entry.
 function tree(name: string, edits: Record<string, string> = {}): string {
   const files: Record<string, string> = {
     'package.json': '{"workspaces":["apps/*","packages/*"]}',
     'bun.lock': 'lock',
     'bunfig.toml': '',
     'apps/web/package.json': '{"name":"@agentlab/web"}',
-    'apps/agent-tools/package.json': '{"name":"@agentlab/agent-tools","dependencies":{"@agentlab/core":"workspace:*"}}',
-    'apps/agent-tools/src/bin/agent-worker.ts': 'import "../worker.ts";\nimport "@agentlab/core/src/index.ts";',
-    'apps/agent-tools/src/worker.ts': 'export const w = 1;',
-    'apps/agent-tools/src/bin/watch.ts': 'import "../helper.ts";',
-    'apps/agent-tools/src/helper.ts': 'export const h = 1;',
-    'apps/agent-tools/src/bin/helper.test.ts': 'a test is no command',
+    [BACKEND_MANIFEST]: '{"name":"@agentlab/backend","dependencies":{"@agentlab/core":"workspace:*"}}',
+    [`${COMMANDS}/agent-worker.ts`]: 'import "../../agent-tools/worker.ts";\nimport "@agentlab/core/src/index.ts";',
+    [`${TOOLS}/worker.ts`]: 'export const w = 1;',
+    [`${COMMANDS}/watch.ts`]: 'import "../../agent-tools/helper.ts";',
+    [`${TOOLS}/helper.ts`]: 'export const h = 1;',
+    [`${COMMANDS}/helper.test.ts`]: 'a test is no command',
     'apps/web/src/main.tsx': 'web',
-    'apps/hub/package.json': '{"name":"@agentlab/hub"}',
-    'apps/hub/src/main.ts': 'hub',
+    [HUB]: 'hub();',
     'packages/core/package.json': '{"name":"@agentlab/core"}',
     'packages/core/src/index.ts': 'export const core = 1;',
     'packages/ui/package.json': '{"name":"@agentlab/ui"}',
@@ -54,7 +59,7 @@ function fakeBun(fails = false, commandsFail = false): string {
     : 'out="$2"; shift 2; mkdir -p "$out"; for c in "$@"; do echo "command $c" > "$out/$c"; echo map > "$out/$c.map"; done';
   writeFileSync(
     path,
-    `#!/bin/sh\ncase "$1" in\n  --bun) ${build} ;;\n  apps/agent-tools/src/build.ts) ${commands} ;;\nesac\nexit 0\n`,
+    `#!/bin/sh\ncase "$1" in\n  --bun) ${build} ;;\n  ${TOOLS}/build.ts) ${commands} ;;\nesac\nexit 0\n`,
     { mode: 0o755 },
   );
   return path;
@@ -71,11 +76,11 @@ afterEach(() => {
 describe('the key of the web app', () => {
   test('it moves with the web sources, the lock and a manifest, and not with the hub', () => {
     const a = release.webKey(tree('a'));
-    expect(release.webKey(tree('hub', { 'apps/hub/src/main.ts': 'hub 2' }))).toBe(a);
+    expect(release.webKey(tree('hub', { [HUB]: 'hub(2);' }))).toBe(a);
     expect(release.webKey(tree('web', { 'apps/web/src/main.tsx': 'web 2' }))).not.toBe(a);
     expect(release.webKey(tree('ui', { 'packages/ui/src/index.ts': 'ui 2' }))).not.toBe(a);
     expect(release.webKey(tree('lock', { 'bun.lock': 'lock 2' }))).not.toBe(a);
-    expect(release.webKey(tree('manifest', { 'apps/hub/package.json': '{"name":"@agentlab/hub","x":1}' }))).not.toBe(a);
+    expect(release.webKey(tree('manifest', { [BACKEND_MANIFEST]: '{"name":"@agentlab/backend","x":1}' }))).not.toBe(a);
   });
 });
 
@@ -112,7 +117,7 @@ describe('the web app of a release', () => {
   test('a release whose web inputs did not change takes the last one, built or not', () => {
     const first = tree('r1');
     release.finish(first, null, fakeBun());
-    const second = tree('r2', { 'apps/hub/src/main.ts': 'hub 2' });
+    const second = tree('r2', { [HUB]: 'hub(2);' });
     expect(release.finish(second, first, fakeBun(true))).toBe('web app reused, 2 agent commands (0 built, 2 reused)'); // a bun that fails never builds the web app
     expect(readFileSync(join(second, layout.STATIC, 'index.html'), 'utf8')).toBe('page\n');
     expect(release.webKey(second)).toBe(readFileSync(join(second, layout.WEB_KEY), 'utf8').trim());
@@ -122,7 +127,7 @@ describe('the web app of a release', () => {
     const first = tree('r1');
     release.finish(first, null, fakeBun());
     // the hub changes, which no command imports: a bun that fails never bundles anything
-    const second = tree('r2', { 'apps/hub/src/main.ts': 'hub 2' });
+    const second = tree('r2', { [HUB]: 'hub(2);' });
     expect(release.finish(second, first, fakeBun(true, true))).toBe(
       'web app reused, 2 agent commands (0 built, 2 reused)',
     );
@@ -136,11 +141,11 @@ describe('the web app of a release', () => {
     expect(release.finish(first, null, fakeBun())).toBe('web app built, 2 agent commands (2 built, 0 reused)');
     expect(commands.commandNames(first)).toEqual(['agent-worker', 'watch']); // a test beside them is no command
     // a file only agent-worker imports
-    const worker = tree('worker', { 'apps/agent-tools/src/worker.ts': 'console.log("w2");' });
+    const worker = tree('worker', { [`${TOOLS}/worker.ts`]: 'console.log("w2");' });
     expect(release.finish(worker, first, fakeBun())).toBe('web app reused, 2 agent commands (1 built, 1 reused)');
     expect(readFileSync(join(worker, layout.BIN, 'watch'), 'utf8')).toBe('command watch\n');
     // a file only watch imports
-    const helper = tree('helper', { 'apps/agent-tools/src/helper.ts': 'export const h = 2;' });
+    const helper = tree('helper', { [`${TOOLS}/helper.ts`]: 'export const h = 2;' });
     expect(release.finish(helper, first, fakeBun())).toBe('web app reused, 2 agent commands (1 built, 1 reused)');
     // a package only agent-worker imports
     const core = tree('core', { 'packages/core/src/index.ts': 'export const core = 2;' });
@@ -154,13 +159,13 @@ describe('the web app of a release', () => {
     for (const [name, edits] of [
       ['lock', { 'bun.lock': 'lock 2' }],
       ['bun', { '.bun-version': '1.9.9\n' }],
-      ['manifest', { 'apps/hub/package.json': '{"name":"@agentlab/hub","x":1}' }],
+      ['manifest', { 'packages/ui/package.json': '{"name":"@agentlab/ui","x":1}' }],
     ] as const) {
       const other = commands.commandKeys(tree(name, edits));
       expect(other['agent-worker']).not.toBe(keys['agent-worker']);
       expect(other['watch']).not.toBe(keys['watch']);
     }
-    expect(commands.commandKeys(tree('hub', { 'apps/hub/src/main.ts': 'hub 2' }))).toEqual(keys);
+    expect(commands.commandKeys(tree('hub', { [HUB]: 'hub(2);' }))).toEqual(keys);
     // a previous release that has no commands, or kept them under the old single key, builds them all
     expect(release.finish(tree('r3'), tree('none'), fakeBun())).toBe(
       'web app built, 2 agent commands (2 built, 0 reused)',
@@ -211,14 +216,11 @@ describe('the agent commands bundled by the real Bun, release after release', ()
   // the commands as the agent's programs run them: a real bundle each, from the real build script
   const real = (name: string, edits: Record<string, string> = {}): string =>
     tree(name, {
-      'apps/agent-tools/src/build.ts': readFileSync(
-        join(import.meta.dir, '../../../../apps/agent-tools/src/build.ts'),
-        'utf8',
-      ),
-      'apps/agent-tools/src/bin/agent-worker.ts': 'import "../worker.ts";\nconsole.log("worker");',
-      'apps/agent-tools/src/bin/watch.ts': 'import "../helper.ts";\nconsole.log("watch");',
-      'apps/agent-tools/src/worker.ts': 'console.log("w1");',
-      'apps/agent-tools/src/helper.ts': 'console.log("h1");',
+      [`${TOOLS}/build.ts`]: readFileSync(join(import.meta.dir, '../../../..', TOOLS, 'build.ts'), 'utf8'),
+      [`${COMMANDS}/agent-worker.ts`]: 'import "../../agent-tools/worker.ts";\nconsole.log("worker");',
+      [`${COMMANDS}/watch.ts`]: 'import "../../agent-tools/helper.ts";\nconsole.log("watch");',
+      [`${TOOLS}/worker.ts`]: 'console.log("w1");',
+      [`${TOOLS}/helper.ts`]: 'console.log("h1");',
       ...edits,
     });
   const worker = { name: 'agent-worker', bin: 'agent-worker' };
@@ -227,7 +229,7 @@ describe('the agent commands bundled by the real Bun, release after release', ()
   test('a release where one command changed builds that one, and the others run on as before', () => {
     const first = real('r1');
     expect(commands.build(first, null, process.execPath)).toMatchObject({ built: 2, reused: 0 });
-    const second = real('r2', { 'apps/agent-tools/src/worker.ts': 'console.log("w2");' });
+    const second = real('r2', { [`${TOOLS}/worker.ts`]: 'console.log("w2");' });
     expect(commands.build(second, first, process.execPath)).toMatchObject({ count: 2, built: 1, reused: 1 });
     const bin = (root: string, name: string): string => readFileSync(join(root, layout.BIN, name), 'utf8');
     expect(bin(second, 'watch')).toBe(bin(first, 'watch'));

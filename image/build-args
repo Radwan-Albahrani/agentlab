@@ -14,7 +14,7 @@ pctx=$(pin pctx)
 cbm=$(pin codebase-memory-mcp)
 rtk=$(pin rtk-oss)
 commands=
-for f in "$(dirname "$0")"/../apps/agent-tools/src/bin/*.ts; do
+for f in "$(dirname "$0")"/../apps/backend/src/entry/agent-tools/*.ts; do
   c=$(basename "$f" .ts)
   case $c in *.test) ;; *) commands="$commands $c" ;; esac
 done

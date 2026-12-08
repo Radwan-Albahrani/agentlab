@@ -8,7 +8,7 @@ import { realpathSync } from 'node:fs';
 import { channels, deploy, release, render } from '../../stacks/index.ts';
 import type { Cluster } from '../../../utils/config.ts';
 import { agentJobs } from './agentreload.ts';
-import { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part } from './codekey.ts';
+import { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part, type Runs } from './codekey.ts';
 import { progress } from '../../../utils/steps.ts';
 import {
   clock,
@@ -26,24 +26,36 @@ import {
 
 export { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part };
 
-export interface Unit {
+export interface Unit extends Runs {
   id: string; // what code.json calls it: hub, gate, docket, channels-<person>
   stack: string;
   service: string;
-  runs: string[]; // the workspace members it runs
 }
 
 // The services of ours that run from the release. Docket and the hub are always there, a channels service per person.
 export function units(cfg: Cluster): Unit[] {
   return [
-    { id: 'gate', stack: 'agentlab-core', service: 'gate', runs: ['apps/gate'] },
-    { id: 'hub', stack: 'agentlab-core', service: 'hub', runs: ['apps/hub'] },
-    { id: 'docket', stack: render.DOCKET_STACK, service: 'docket', runs: ['apps/docket'] },
+    { id: 'gate', stack: 'agentlab-core', service: 'gate', entry: release.entry('gate'), reads: [] },
+    {
+      id: 'hub',
+      stack: 'agentlab-core',
+      service: 'hub',
+      entry: release.entry('hub'),
+      reads: [release.migrations('hub'), release.STATIC], // the web app's bundle is served from the release
+    },
+    {
+      id: 'docket',
+      stack: render.DOCKET_STACK,
+      service: 'docket',
+      entry: release.entry('docket'),
+      reads: [release.migrations('docket')],
+    },
     ...channels.people(cfg).map((who) => ({
       id: `channels-${who}`,
       stack: channels.stackName(who),
       service: 'channels',
-      runs: ['apps/channels'],
+      entry: release.entry('channels'),
+      reads: [release.migrations('channels')],
     })),
   ];
 }

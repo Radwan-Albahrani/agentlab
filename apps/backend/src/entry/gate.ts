@@ -1,0 +1,107 @@
+// Start the gate; auth.mode "none" needs GATE_ALLOW_NONE=1 so a test config can't open a real server.
+import { initWideEvents, logger, type Logger } from '@agentlab/platform/log';
+import { Effect, Layer } from 'effect';
+import type { FastifyInstance } from 'fastify';
+import { askBrowserSession, PairingClient, type BrowserSession } from '../features/pairing/gate/index.ts';
+import {
+  AccessKeys,
+  askDone,
+  ConfigService,
+  GateConfig,
+  LOCAL,
+  noneAllowed,
+  Onboarding,
+  OnboardingClient,
+  OidcService,
+  Provider,
+  SessionsController,
+  SessionsService,
+  SignIn,
+  TokensService,
+} from '../features/sessions/index.ts';
+
+export const DEFAULT_CONFIG = '/etc/agentlab/cluster.json';
+
+// What the gate is made of: each part is a service's layer below, so a test swaps it for a fake.
+export interface Parts {
+  config: GateConfig;
+  keys: AccessKeys;
+  onboarding: Onboarding;
+  pairing: BrowserSession; // asks the agent's Accounts app to sign a browser in to T3
+  signin: SignIn | undefined; // undefined without GATE_SECRETS: no proofs, no HTTPS sign-in
+  log: Logger;
+}
+
+// The gate as configured by its environment, or the exit code it refuses to start with.
+export function fromEnv(env: Record<string, string | undefined> = process.env): Parts | number {
+  const log = logger('gate');
+  const config = new GateConfig(env['GATE_CONFIG'] || DEFAULT_CONFIG, log);
+  const cfg = config.current();
+  if (cfg?.mode === 'none') {
+    if (!noneAllowed()) {
+      log.error('auth.mode is "none" but GATE_ALLOW_NONE is not 1: refusing to start');
+      return 2;
+    }
+    log.warn(`!!! auth.mode none: EVERY request is allowed as ${LOCAL}. Local testing only. !!!`);
+  } else if (!cfg || (cfg.mode === 'cloudflare-access' && (!cfg.team || !cfg.audience))) {
+    log.warn('auth.cloudflare.team / audience missing: every request will be denied until cluster.json has them');
+  }
+  const folder = env['GATE_SECRETS'] ?? '';
+  const signin = folder ? new SignIn(folder, new Provider(log)) : undefined;
+  if (cfg?.mode !== 'none' && !signin?.secrets.get('key')) {
+    log.warn('no session key in GATE_SECRETS: the hub trusts no answer of the gate until agentctl apply ran');
+  }
+  if (cfg?.https && !signin?.ready()) {
+    log.warn('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran');
+  }
+  const accountsKeys = env['GATE_ACCOUNTS_KEYS'] ?? '';
+  const onboarding = new Onboarding(log, askDone(accountsKeys));
+  return {
+    config,
+    keys: new AccessKeys(log),
+    onboarding,
+    pairing: askBrowserSession(accountsKeys),
+    signin,
+    log,
+  };
+}
+
+// The one place the services are put together.
+export function layerOf(parts: Parts): Layer.Layer<SessionsService> {
+  const around = Layer.mergeAll(
+    ConfigService.layer(parts.config),
+    TokensService.layer({ keys: parts.keys }),
+    OidcService.layer(parts.signin),
+    OnboardingClient.layer(parts.onboarding),
+    PairingClient.layer(parts.pairing),
+  );
+  return SessionsService.layer.pipe(Layer.provide(around));
+}
+
+export function buildGate(parts: Parts): Promise<FastifyInstance> {
+  const make = Effect.gen(function* building() {
+    return new SessionsController(yield* SessionsService).build();
+  });
+  return Effect.runPromise(make.pipe(Effect.provide(layerOf(parts))));
+}
+
+export async function main(): Promise<number> {
+  const parts = fromEnv();
+  if (typeof parts === 'number') return parts;
+  const port = Number(process.env['GATE_PORT'] || 8080);
+  const app = await buildGate(parts);
+  await app.listen({ host: '0.0.0.0', port });
+  parts.log.info(`gate listening on :${port}`);
+  const stop = (): void => {
+    void app.close().then(() => process.exit(0));
+  };
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  return 0;
+}
+
+if (import.meta.main) {
+  initWideEvents('gate'); // one wide event per request
+  const code = await main();
+  if (code !== 0) process.exit(code);
+}

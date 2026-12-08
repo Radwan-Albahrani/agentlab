@@ -338,7 +338,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [image, apps/gate, apps/hub, apps/docket, apps/companion, apps/channels]
+        image: [image, gate, hub, docket, companion, channels]
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
@@ -377,23 +377,23 @@ jobs:
               mapfile -t args < <(image/build-args)
               docker buildx build "${own[@]}" --build-context "agentlab/valkey:$valkey=oci-layout:///tmp/valkey" \
                 "${args[@]}" -f image/Dockerfile . ;;
-            apps/companion)  # from the companion template as a release builds it (dist/companion-template)
+            companion)  # from the companion template as a release builds it (dist/companion-template)
               bun apps/agentctl/src/features/companions/utils/prebuild.ts
-              docker buildx build "${own[@]}" -f apps/companion/Dockerfile . ;;
+              docker buildx build "${own[@]}" -f apps/backend/docker/companion.Dockerfile . ;;
             *)
-              docker buildx build "${own[@]}" -f "$IMAGE/Dockerfile" . ;;
+              docker buildx build "${own[@]}" -f "apps/backend/docker/$IMAGE.Dockerfile" . ;;
           esac
       # the channels image on a container network with its real transports against their far ends (fakes.ts)
-      - if: steps.pick.outputs.build == 'true' && matrix.image == 'apps/channels'
+      - if: steps.pick.outputs.build == 'true' && matrix.image == 'channels'
         name: live
         run: |
-          docker buildx build --load -t agentlab/channels:ci -f apps/channels/Dockerfile .
+          docker buildx build --load -t agentlab/channels:ci -f apps/backend/docker/channels.Dockerfile .
           # the image holds only the runtime: the code is a release folder of this checkout, mounted into it
           scripts/ci/release.sh "$RUNNER_TEMP/release"
           # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
           AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci AGENTLAB_CHANNELS_RELEASE="$RUNNER_TEMP/release" \
             scripts/ci/budget.sh 60 'channels live' -- \
-            bun test --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/channels/channels/e2e
+            bun test --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/backend/channels/e2e
 
   # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
   # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the
@@ -422,7 +422,7 @@ jobs:
           # the Bun test.sh hands the Playwright container (3.7 s to pull inside the browser budget otherwise)
           docker pull -q "oven/bun:$(cat .bun-version)" >/dev/null & pids+=($!)
           for app in hub docket; do
-            docker build -q -t "agentlab/$app:ci" -f "apps/$app/Dockerfile" . >/dev/null & pids+=($!)
+            docker build -q -t "agentlab/$app:ci" -f "apps/backend/docker/$app.Dockerfile" . >/dev/null & pids+=($!)
           done
           # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
           scripts/ci/release.sh "$RUNNER_TEMP/release" & pids+=($!)

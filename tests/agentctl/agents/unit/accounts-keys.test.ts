@@ -167,7 +167,7 @@ describe('the gate', () => {
   test('runs as the group the keys are readable by', () => {
     const gate = (render.core(cfg) as { services: Record<string, { user: string }> }).services['gate'];
     expect(gate?.user).toBe(`${render.GATE_UID}:${render.GATE_UID}`);
-    expect(readFileSync(`${REPO_ROOT}/apps/gate/Dockerfile`, 'utf8')).toContain(
+    expect(readFileSync(`${REPO_ROOT}/apps/backend/docker/gate.Dockerfile`, 'utf8')).toContain(
       `--uid ${render.GATE_UID} --gid ${render.GATE_UID}`,
     );
   });

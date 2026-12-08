@@ -7,8 +7,8 @@ Build: `agentctl images build agent`, or by hand from the repo root with the Val
 `versions.json` (Node base, git, ttyd, pctx): `mapfile -t args < <(image/build-args)`, then
 `docker build "${args[@]}" -f image/Dockerfile .`. Our programs are TypeScript
 on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun` is for its CLIs): the Accounts app
-([`apps/accounts`](../apps/accounts/README.md)) from `/opt/agentlab/app`, and each command a bundle in
-`/usr/local/bin` ([`apps/agent-tools`](../apps/agent-tools/README.md)). None of that is in the image: the container mounts
+([`accounts`](../apps/backend/docs/accounts.md)) from `/opt/agentlab/app`, and each command a bundle in
+`/usr/local/bin` ([`agent-tools`](../apps/backend/docs/agent-tools.md)). None of that is in the image: the container mounts
 the current release (`/opt/agentlab/releases`, read-only), `/opt/agentlab/app` links to its `current`, and each command
 links to its bundle in the release's `bin/`. A code deploy restarts only the supervisor programs whose files changed
 (`agentctl reload`), so the container, T3 and the chats keep running.
@@ -134,8 +134,8 @@ take none.
 
 ## Docket
 
-Docket, the cluster's issue tracker, is its own service ([`apps/docket`](../apps/docket/README.md)). The agent's side of
-it lives in the Accounts app (`apps/accounts/src/docket/`): the Docket link (the service dials
+Docket, the cluster's issue tracker, is its own service ([`docket`](../apps/backend/docs/docket.md)). The agent's side of
+it lives in the Accounts app (`apps/backend/src/accounts/docket/`): the Docket link (the service dials
 `ws://agent-<id>:8790/api/docket/link` with the agent's link key, since an agent may not open connections to shared
 services), the MCP relay above, mention runs (`@qa` on an issue starts a T3 chat here in that companion's role, its
 answer posted back as a reply), and the card pipeline: for an issue assigned to this agent, a plan (the owner's OK when
@@ -232,5 +232,5 @@ Isolation: under `sysbox-runc` no extra options are needed; under `unconfined` (
 
 ## Tests
 
-`bun test apps/agent-tools apps/accounts` (`scripts/check.sh tests` runs them with a Valkey and gcc for the
+`TESTS=tests/backend/toolbox scripts/check.sh tests` (and the accounts entry's features' folders; it runs them with a Valkey and gcc for the
 emulator's preload). The image itself is built in CI.

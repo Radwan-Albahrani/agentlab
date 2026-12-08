@@ -1,6 +1,6 @@
 // What a change can reach, so its checks run only that: a pull request's diff, or a dependency change between two
-// trees (the host's deps-upgrade job: its base and a candidate, apps/host/src/features/deps); a merge group and main run
-// everything.
+// trees (the host's deps-upgrade job: its base and a candidate, apps/backend/src/features/deps); a merge group and main
+// run everything.
 // Usage: bun scripts/ci/affected.ts [base | --deps-dirs <before> <after>]   (base: the PR's base branch; neither
 // means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
 //   tests   the folders under tests/ whose tests run ("all", or a space-separated list, or "" for none)
@@ -18,12 +18,15 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // by path: this runs before anything is installed
+import { importGraph } from '../../packages/platform/src/imports.ts';
 import { workspaceMembers, type Member } from '../../packages/platform/src/workspace.ts';
 
 export type { Member };
 
 const ROOT = join(import.meta.dir, '..', '..');
-const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion', 'apps/channels'] as const;
+// the agent image (image/Dockerfile) and the services' images (apps/backend/docker/<name>.Dockerfile)
+const IMAGES = ['image', 'gate', 'hub', 'docket', 'companion', 'channels'] as const;
+const BACKEND = 'apps/backend';
 const WEB = 'apps/web';
 const UI = 'packages/ui';
 
@@ -82,9 +85,32 @@ const GLOBAL = [
 
 const ARCH = 'tests/arch';
 
+// The files a deploy target of the backend runs: its entry file's imports, and the folders it reads at run time.
+export type Reach = (target: string) => { files: ReadonlySet<string>; folders: string[] };
+
+const entryOf = (target: string) => `${BACKEND}/src/entry/${target}.ts`;
+
+// The files each target's entry reaches in the checkout, read once per target.
+function entryReach(root = ROOT): Reach {
+  let graph: ReturnType<typeof importGraph> | undefined;
+  const seen = new Map<string, ReadonlySet<string>>();
+  return (target) => {
+    if (!seen.has(target)) {
+      graph ??= importGraph(root);
+      seen.set(target, new Set(graph.reach([entryOf(target)])));
+    }
+    return { files: seen.get(target) ?? new Set(), folders: [`${BACKEND}/drizzle/${target}/`] };
+  };
+}
+
 // `testDirs`: the test folders under tests/ (testFolders()); each belongs to the member it is named after, but
-// tests/arch, which tests scripts/.
-export function select(files: string[], all: Member[], testDirs: string[] = []): Selection {
+// tests/arch, which tests scripts/. `reach`: what a backend target runs (its entry's imports), read from the checkout.
+export function select(
+  files: string[],
+  all: Member[],
+  testDirs: string[] = [],
+  reach: Reach = entryReach(),
+): Selection {
   if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
   const dirs = new Set(all.map((m) => m.dir));
   // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
@@ -103,7 +129,7 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
   const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webTests(f) && !testsIn(f));
   const inMembers = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
-  if (files.some((f) => f.startsWith(`${WEB}/`))) inMembers.add('apps/hub');
+  if (files.some((f) => f.startsWith(`${WEB}/`))) inMembers.add(BACKEND);
   const hit = reached(all, inMembers);
   const workspace = (dirs: Iterable<string>) => [...dirs].filter((d) => d !== WEB && d !== UI);
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
@@ -120,7 +146,21 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
   }
   const lint = [...new Set([...linted, ...touched])].sort().join(' ');
   const web = hit.has(WEB) || files.some(webTests);
-  const e2e = files.some((f) => webApp(f) || browser(f)) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
+  const installs = files.some((f) => dirs.has(memberOf(f)) && f.endsWith('/package.json'));
+  const backendInstalls = files.some(
+    (f) => f.endsWith('/package.json') && (f.startsWith(`${BACKEND}/`) || f.startsWith('packages/')),
+  );
+  // a change reaches a backend target when it is in the files its entry imports or in a folder it reads
+  const backendFiles = files.filter(
+    (f) => (f.startsWith(`${BACKEND}/`) || f.startsWith('packages/')) && !f.endsWith('/package.json'),
+  );
+  const reaches = (target: string) => {
+    if (!backendFiles.length) return false;
+    const run = reach(target);
+    return backendFiles.some((f) => run.files.has(f) || run.folders.some((d) => f.startsWith(d)));
+  };
+  // the browser suite runs the hub and Docket
+  const e2e = files.some((f) => webApp(f) || browser(f)) || backendInstalls || ['hub', 'docket'].some(reaches);
   const shell = files.some(
     (f) => !f.endsWith('.ts') && !f.endsWith('.tsx') && !f.endsWith('.md') && !f.endsWith('.json'),
   );
@@ -129,22 +169,22 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
   // queue builds every image anyway. The browser suite builds the hub's and Docket's images whenever it runs. The
   // gate's, hub's, Docket's and channels' images hold only the runtime (their code is a release, release.ts): only their
   // Dockerfile builds them, and an install that changes is tried by the release the channels live test builds.
-  const installs = files.some((f) => dirs.has(memberOf(f)) && f.endsWith('/package.json'));
-  const runtimeOnly = new Set<(typeof IMAGES)[number]>(['apps/gate', 'apps/hub', 'apps/docket', 'apps/channels']);
+  const dockerfile = (name: string) => `${BACKEND}/docker/${name}.Dockerfile`;
+  const runtimeOnly = new Set<(typeof IMAGES)[number]>(['gate', 'hub', 'docket', 'channels']);
   const own: Record<(typeof IMAGES)[number], (f: string) => boolean> = {
     image: (f) => f.startsWith('image/') || f.startsWith('host/valkey/'),
-    'apps/gate': (f) => f === 'apps/gate/Dockerfile',
-    'apps/hub': (f) => f === 'apps/hub/Dockerfile',
-    'apps/docket': (f) => f === 'apps/docket/Dockerfile',
-    'apps/companion': (f) =>
-      f === 'apps/companion/Dockerfile' ||
-      f.startsWith('apps/companion/launcher/') ||
+    gate: (f) => f === dockerfile('gate'),
+    hub: (f) => f === dockerfile('hub'),
+    docket: (f) => f === dockerfile('docket'),
+    companion: (f) =>
+      f === dockerfile('companion') ||
+      f === `${BACKEND}/docker/companion-launcher.ts` ||
       f === 'apps/agentctl/src/features/companions/utils/prebuild.ts',
-    'apps/channels': (f) => f === 'apps/channels/Dockerfile',
+    channels: (f) => f === dockerfile('channels'),
   };
-  // the channels image is also run against its far ends (tests/channels/channels/e2e), over a release built from the
-  // checkout: for any change that reaches it, and for any install
-  const live = (img: (typeof IMAGES)[number]) => img === 'apps/channels' && (hit.has(img) || installs);
+  // the channels image is also run against its far ends (tests/backend/channels/e2e), over a release built from the
+  // checkout: for any change that reaches the channels entry, and for any install
+  const live = (img: (typeof IMAGES)[number]) => img === 'channels' && (reaches('channels') || installs);
   const images = IMAGES.filter((img) => (installs && !runtimeOnly.has(img)) || files.some(own[img]) || live(img));
   return { tests, lint, web, e2e, shell, images };
 }
@@ -245,6 +285,7 @@ export function upgrade(
   all: Member[],
   valkey: string[],
   testDirs: string[] = [],
+  reach?: Reach,
 ): Selection {
   return union(
     keyed(files, read, valkey),
@@ -252,6 +293,7 @@ export function upgrade(
       files.filter((f) => !KEYED.has(f)),
       all,
       testDirs,
+      reach,
     ),
   );
 }
@@ -288,7 +330,7 @@ export function dependencyDirs(before: string, after: string): Selection {
   const all = members(after);
   const manifests = [...members(before), ...all].map((m) => `${m.dir}/package.json`);
   const files = [...new Set([...KEYED, ...manifests])].filter((f) => read('before', f) !== read('after', f)).sort();
-  return upgrade(files, read, all, queueUsers(after), testFolders(after));
+  return upgrade(files, read, all, queueUsers(after), testFolders(after), entryReach(after));
 }
 
 if (import.meta.main) {

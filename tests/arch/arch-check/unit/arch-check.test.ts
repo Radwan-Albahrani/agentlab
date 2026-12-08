@@ -104,6 +104,25 @@ test('an entry composes only the features its target serves, and a feature is im
   ]);
 });
 
+test("a target's own folder in a feature is unmerged, and has its own index and service", () => {
+  const r = tree({
+    'apps/backend/src/entry/agent-tools/channel.ts': "import '../../features/watches/agent-tools/index.ts';\n",
+    'apps/backend/src/entry/hub.ts':
+      "import '../features/watches/hub/index.ts';\nimport '../features/watches/hub/service.ts';\n",
+    'apps/backend/src/features/watches/agent-tools/index.ts': 'export {};\n',
+    'apps/backend/src/features/watches/agent-tools/service.ts': service('Watches'),
+    'apps/backend/src/features/watches/hub/index.ts': 'export {};\n',
+    'apps/backend/src/features/watches/hub/service.ts': service('HubWatches'),
+  });
+  expect(rules(check(r))).toEqual([
+    'deep-import apps/backend/src/entry/hub.ts',
+    'entry-import apps/backend/src/entry/hub.ts',
+    'entry-import apps/backend/src/entry/hub.ts',
+    'unmerged apps/backend/src/features/watches/agent-tools',
+    'unmerged apps/backend/src/features/watches/hub',
+  ]);
+});
+
 test('the report groups by app and feature and ends with the rule totals', () => {
   const r = tree({ 'apps/hub/src/features/push/service.ts': 'export {};\n', 'apps/hub/src/main.ts': 'export {};\n' });
   expect(report(check(r))).toBe(

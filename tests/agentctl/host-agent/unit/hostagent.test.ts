@@ -608,7 +608,7 @@ describe('Rendering', () => {
     const cfg = on({ cluster__publish_address: '100.64.0.5' });
     const conf = hostagent.supervisord(cfg);
     expect(conf).toContain('command=/srv/agentlab/hostagent/home/.local/bin/t3 serve --host 100.64.0.5 --port 7181');
-    expect(conf).toContain('/apps/accounts/src/main.ts');
+    expect(conf).toContain('/apps/backend/src/entry/accounts.ts');
     expect(conf).toContain('command=/srv/agentlab/hostagent/bin/agent-teamclaude server --headless');
     expect(conf).toContain('ACCOUNTS_BIND="10.207.0.1"');
     expect(conf).toContain('AGENT_WORKSPACE="/srv/agentlab/hostagent/workspace"');

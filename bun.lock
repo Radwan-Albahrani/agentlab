@@ -13,38 +13,6 @@
         "oxlint-tsgolint": "7.0.2009",
       },
     },
-    "apps/accounts": {
-      "name": "@agentlab/accounts",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
-        "@fastify/websocket": "11.3.7",
-        "@modelcontextprotocol/sdk": "1.32.2",
-        "bullmq": "6.7.10",
-        "drizzle-orm": "1.0.0-rc.6",
-        "effect": "4.1.7",
-        "evlog": "2.38.0",
-        "fastify": "5.12.8",
-        "tldts": "7.6.3",
-        "xstate": "5.33.4",
-        "zod": "4.6.7",
-      },
-      "devDependencies": {
-        "@types/ws": "8.18.2",
-        "drizzle-kit": "1.0.0-rc.6",
-      },
-    },
-    "apps/agent-tools": {
-      "name": "@agentlab/agent-tools",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
-        "bullmq": "6.7.10",
-        "drizzle-orm": "1.0.0-rc.6",
-        "zod": "4.6.7",
-      },
-    },
     "apps/agentctl": {
       "name": "@agentlab/agentctl",
       "dependencies": {
@@ -55,101 +23,31 @@
         "zod": "4.6.7",
       },
     },
-    "apps/channels": {
-      "name": "@agentlab/channels",
+    "apps/backend": {
+      "name": "@agentlab/backend",
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@slack/bolt": "5.1.0",
-        "@slack/web-api": "8.5.0",
-        "bullmq": "6.7.10",
-        "discord.js": "14.28.1",
-        "drizzle-orm": "1.0.0-rc.6",
-        "effect": "4.1.7",
-        "evlog": "2.38.0",
-        "fastify": "5.12.8",
-        "xstate": "5.33.4",
-        "zod": "4.6.7",
-      },
-      "devDependencies": {
-        "drizzle-kit": "1.0.0-rc.6",
-      },
-    },
-    "apps/companion": {
-      "name": "@agentlab/companion",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
-        "@slack/bolt": "5.1.0",
-        "@slack/web-api": "8.5.0",
-        "bullmq": "6.7.10",
-        "discord.js": "14.28.1",
-        "drizzle-orm": "1.0.0-rc.6",
-        "effect": "4.1.7",
-        "fastify": "5.12.8",
-        "xstate": "5.33.4",
-        "zod": "4.6.7",
-      },
-    },
-    "apps/docket": {
-      "name": "@agentlab/docket-service",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
+        "@agentlab/t3": "workspace:*",
+        "@fastify/websocket": "11.3.7",
         "@linear/sdk": "104.0.0",
         "@modelcontextprotocol/sdk": "1.32.2",
+        "@slack/bolt": "5.1.0",
+        "@slack/web-api": "8.5.0",
         "bullmq": "6.7.10",
-        "drizzle-orm": "1.0.0-rc.6",
-        "effect": "4.1.7",
-        "evlog": "2.38.0",
-        "fastify": "5.12.8",
-        "xstate": "5.33.4",
-        "zod": "4.6.7",
-      },
-      "devDependencies": {
-        "drizzle-kit": "1.0.0-rc.6",
-      },
-    },
-    "apps/gate": {
-      "name": "@agentlab/gate",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
-        "effect": "4.1.7",
-        "evlog": "2.38.0",
-        "fastify": "5.12.8",
-        "jose": "6.2.18",
-        "xstate": "5.33.4",
-        "zod": "4.6.7",
-      },
-    },
-    "apps/host": {
-      "name": "@agentlab/host",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
-        "bullmq": "6.7.10",
-        "effect": "4.1.7",
-        "evlog": "2.38.0",
-        "fastify": "5.12.8",
-        "xstate": "5.33.4",
-        "zod": "4.6.7",
-      },
-    },
-    "apps/hub": {
-      "name": "@agentlab/hub",
-      "dependencies": {
-        "@agentlab/core": "workspace:*",
-        "@agentlab/platform": "workspace:*",
-        "bullmq": "6.7.10",
+        "discord.js": "14.28.1",
         "drizzle-orm": "1.0.0-rc.6",
         "effect": "4.1.7",
         "evlog": "2.38.0",
         "fastify": "5.12.8",
         "fastify-type-provider-zod": "7.0.0",
+        "jose": "6.2.18",
+        "tldts": "7.6.3",
+        "xstate": "5.33.4",
         "zod": "4.6.7",
       },
       "devDependencies": {
+        "@types/ws": "8.18.2",
         "drizzle-kit": "1.0.0-rc.6",
       },
     },
@@ -259,25 +157,11 @@
     },
   },
   "packages": {
-    "@agentlab/accounts": ["@agentlab/accounts@workspace:apps/accounts"],
-
-    "@agentlab/agent-tools": ["@agentlab/agent-tools@workspace:apps/agent-tools"],
-
     "@agentlab/agentctl": ["@agentlab/agentctl@workspace:apps/agentctl"],
 
-    "@agentlab/channels": ["@agentlab/channels@workspace:apps/channels"],
-
-    "@agentlab/companion": ["@agentlab/companion@workspace:apps/companion"],
+    "@agentlab/backend": ["@agentlab/backend@workspace:apps/backend"],
 
     "@agentlab/core": ["@agentlab/core@workspace:packages/core"],
-
-    "@agentlab/docket-service": ["@agentlab/docket-service@workspace:apps/docket"],
-
-    "@agentlab/gate": ["@agentlab/gate@workspace:apps/gate"],
-
-    "@agentlab/host": ["@agentlab/host@workspace:apps/host"],
-
-    "@agentlab/hub": ["@agentlab/hub@workspace:apps/hub"],
 
     "@agentlab/local": ["@agentlab/local@workspace:apps/local"],
 

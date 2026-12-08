@@ -28,11 +28,11 @@ export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket', 'chan
 export type ImageName = (typeof IMAGE_NAMES)[number];
 export const DOCKERFILES: Record<ImageName, string> = {
   agent: 'image/Dockerfile',
-  gate: 'apps/gate/Dockerfile',
-  hub: 'apps/hub/Dockerfile',
-  companion: 'apps/companion/Dockerfile',
-  docket: 'apps/docket/Dockerfile',
-  channels: 'apps/channels/Dockerfile',
+  gate: 'apps/backend/docker/gate.Dockerfile',
+  hub: 'apps/backend/docker/hub.Dockerfile',
+  companion: 'apps/backend/docker/companion.Dockerfile',
+  docket: 'apps/backend/docker/docket.Dockerfile',
+  channels: 'apps/backend/docker/channels.Dockerfile',
 };
 
 // The images that hold only their runtime: their code is the current release, mounted into the container (release.ts).
@@ -133,7 +133,7 @@ const ALSO: Record<ImageName, string[]> = {
   hub: [],
   docket: [],
   channels: [],
-  companion: ['apps/companion/launcher/launcher.ts'],
+  companion: ['apps/backend/docker/companion-launcher.ts'],
 };
 
 // What the companion image installs from: the template's manifests and lock. Its code is the companion's checkout
@@ -142,7 +142,13 @@ const TEMPLATE = 'dist/companion-template';
 function templateInstall(repo: string): string[] {
   const packages = join(repo, TEMPLATE, 'packages');
   const members = isDir(packages) ? readdirSync(packages).map((d) => `${TEMPLATE}/packages/${d}/package.json`) : [];
-  return [`${TEMPLATE}/package.json`, `${TEMPLATE}/bun.lock`, `${TEMPLATE}/bunfig.toml`, ...members];
+  return [
+    `${TEMPLATE}/package.json`,
+    `${TEMPLATE}/apps/backend/package.json`,
+    `${TEMPLATE}/bun.lock`,
+    `${TEMPLATE}/bunfig.toml`,
+    ...members,
+  ];
 }
 // Every workspace install reads these and each member's package.json.
 const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
@@ -211,10 +217,10 @@ function valkeyImage(cfg: Cluster): string {
   return `agentlab/valkey:${valkeyVersion(cfg)}`;
 }
 
-// The agent commands (apps/agent-tools/src/bin), whose bundles in the release the agent image links into
-// /usr/local/bin: the image is rebuilt when one is added or removed, never when one changes.
+// The agent commands (their entry files in apps/backend/src/entry/agent-tools), whose bundles in the release the agent
+// image links into /usr/local/bin: the image is rebuilt when one is added or removed, never when one changes.
 export function agentCommands(repo: string = REPO): string[] {
-  return readdirSync(join(repo, 'apps', 'agent-tools', 'src', 'bin'))
+  return readdirSync(join(repo, 'apps', 'backend', 'src', 'entry', 'agent-tools'))
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
     .map((f) => f.slice(0, -3))
     .toSorted();

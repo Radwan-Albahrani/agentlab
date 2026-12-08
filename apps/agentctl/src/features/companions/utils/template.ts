@@ -1,17 +1,30 @@
 // Merge template changes into companion checkouts only when clean and conflict-free; git runs as the checkout's owner,
 // never root (reaching a checkout under the root-only data folder through a bind mount, reachable).
 //
-// The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
-// makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
+// The template is the companion's part of apps/backend (its entry file and every file that reaches through its imports)
+// with the workspace packages it imports under packages/, and a root package.json that makes them one workspace: a
+// checkout is self-contained, so `companion test <name>` runs inside the agent.
 import { runtime } from '@agentlab/core/runtime';
 import { SafeFolder } from '@agentlab/platform/files/safe';
+import { workspaceMembers } from '@agentlab/platform/workspace';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { withAgentFolder } from '../../agents/index.ts';
 import type { Cluster, CompanionCfg } from '../../../utils/config.ts';
 import { deploy, memberDirs, render } from '../../stacks/index.ts';
+import { importGraph } from '@agentlab/platform/imports';
 import { hashTree } from '../../../utils/treehash.ts';
 import {
   clock,
@@ -48,7 +61,6 @@ export interface Result {
 }
 
 export const BRANCH = 'template';
-export const APP = join(REPO, 'apps', 'companion');
 export const PREBUILT = join(REPO, 'dist', 'companion-template'); // the release build's copy, with its bun.lock
 // What of the template a checkout never gets
 export const IGNORED = new Set(['node_modules', '.git', 'dist', 'Dockerfile']);
@@ -66,7 +78,7 @@ export function copyTree(src: string, dst: string): void {
   cpSync(src, dst, { recursive: true, filter: keep, verbatimSymlinks: true });
 }
 
-// The template tree in `dst`: the release's prebuilt copy, else assembled from apps/companion and its packages.
+// The template tree in `dst`: the release's prebuilt copy, else assembled from the companion's files and its packages.
 export function writeTemplate(dst: string): void {
   if (isDir(PREBUILT)) {
     copyTree(PREBUILT, dst);
@@ -75,14 +87,82 @@ export function writeTemplate(dst: string): void {
   assemble(dst);
 }
 
-// A hash of everything the prebuilt template is made of: the repo's lock, apps/companion, its tests and the packages it
-// imports, this file (how it is assembled) and the Bun that cuts the lock.
+const BACKEND = 'apps/backend';
+export const ENTRY = `${BACKEND}/src/entry/companion.ts`; // the program a companion runs
+const README = `${BACKEND}/docs/companion.md`; // the checkout's README ("Changing your companion")
+const TESTS = 'tests/backend';
+// What the companion's tests share, fixtures they read by path included
+const TEST_SUPPORT = `${TESTS}/support/companion`;
+// The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
+const TEST_GUARD = ['tests/support/guard.ts', 'scripts/test-watch.ts'];
+
+// What the template is made of, repo-relative.
+export interface Parts {
+  code: string[]; // the files of apps/backend the companion's entry reaches
+  packages: string[]; // the packages those files import (and the ones they use), as folders
+  tests: string[]; // the tests that reach nothing of the backend or the packages but those, and every file they reach
+  dependencies: Record<string, string>; // what the checkout installs: the backend's versions of what these files import
+}
+
+// The test files of the repo that the template can run (an e2e test needs built images).
+function testFiles(repo: string): string[] {
+  const root = join(repo, TESTS);
+  return readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.test.ts') && !f.split('/').includes('e2e') && !f.split('/').includes('node_modules'))
+    .map((f) => `${TESTS}/${f}`)
+    .sort();
+}
+
+export function parts(repo: string = REPO): Parts {
+  const graph = importGraph(repo);
+  const code = graph.reach([ENTRY]).filter((f) => f.startsWith(`${BACKEND}/`));
+  const own = new Set(code);
+  const packageOf = (f: string): string => /^packages\/[^/]+/.exec(f)?.[0] ?? '';
+  const packages = memberDirs(repo, [...new Set(graph.reach([ENTRY]).map(packageOf).filter(Boolean))]);
+  const inside = new Set(packages);
+  const shared = new Set<string>();
+  for (const test of testFiles(repo)) {
+    const reached = graph.reach([test]);
+    const only = reached.every((f) =>
+      f.startsWith(`${BACKEND}/`) ? own.has(f) : !packageOf(f) || inside.has(packageOf(f)),
+    );
+    if (!only) continue;
+    for (const f of reached) if (f.startsWith('tests/') && !f.startsWith(`${TEST_SUPPORT}/`)) shared.add(f);
+  }
+  const versions = (JSON.parse(readFileSync(join(repo, BACKEND, 'package.json'), 'utf8')) as Manifest).dependencies;
+  const names = new Map(workspaceMembers(repo).map((m) => [m.dir, m.name]));
+  const dependencies: Record<string, string> = {};
+  for (const dir of packages) dependencies[names.get(dir) ?? dir] = 'workspace:*';
+  for (const name of graph.packages([...code, ...shared])) {
+    const version = versions?.[name];
+    if (version) dependencies[name] = version;
+  }
+  return { code, packages, tests: [...shared].sort(), dependencies };
+}
+
+interface Manifest {
+  dependencies?: Record<string, string>;
+}
+
+// A hash of everything the prebuilt template is made of: the repo's lock, the companion's files and tests, the packages
+// they import, the README, this file (how it is assembled) and the Bun that cuts the lock.
 export function templateKey(repo: string = REPO): string {
-  const packages = memberDirs(repo, [relative(REPO, APP)]).filter((dir) => dir.startsWith('packages/'));
+  const p = parts(repo);
   const here = relative(REPO, import.meta.path);
   return hashTree(
     repo,
-    [relative(REPO, APP), 'bunfig.toml', 'bun.lock', ...TEST_GUARD, TESTS, ...packages, here],
+    [
+      ...p.code,
+      README,
+      `${BACKEND}/package.json`,
+      'bunfig.toml',
+      'bun.lock',
+      ...TEST_GUARD,
+      ...p.tests,
+      TEST_SUPPORT,
+      ...p.packages,
+      here,
+    ],
     ['template', Bun.version],
   );
 }
@@ -107,30 +187,34 @@ export function prebuild(dst: string, previous: string | null = null): 'built' |
   return 'built';
 }
 
-// The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
-const TEST_GUARD = ['tests/support/guard.ts', 'scripts/test-watch.ts'];
-// The companion's tests, as in the repo: they reach its code through #companion/*, which the template maps to its root
-const TESTS = 'tests/companion';
-
-// apps/companion at the root, its tests under tests/, the packages it imports under packages/, one workspace with the
-// repo's install and test settings.
+// The companion's files at the paths they have in the repo (the tests reach its code through #backend/*, which the root
+// package.json maps to apps/backend), the packages they import under packages/, one workspace with the repo's install
+// and test settings.
 function assemble(dst: string): void {
-  copyTree(APP, dst);
-  cpSync(join(REPO, 'bunfig.toml'), join(dst, 'bunfig.toml'));
-  for (const f of TEST_GUARD) cpSync(join(REPO, f), join(dst, f));
-  copyTree(join(REPO, TESTS), join(dst, TESTS));
-  const packages = memberDirs(REPO, [relative(REPO, APP)]).filter((dir) => dir.startsWith('packages/'));
-  for (const dir of packages) copyTree(join(REPO, dir), join(dst, dir));
-  const manifest = join(dst, 'package.json');
-  let pkg: Json = {};
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
-    if (isObject(parsed)) pkg = parsed;
-  } catch {
-    pkg = { name: '@agentlab/companion', private: true, type: 'module' };
-  }
-  const imports = { '#companion/*': './*' };
-  writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: packages, imports }, null, 2)}\n`);
+  const p = parts(REPO);
+  const put = (rel: string, as = rel): void => {
+    mkdirSync(dirname(join(dst, as)), { recursive: true });
+    cpSync(join(REPO, rel), join(dst, as));
+  };
+  for (const f of [...p.code, ...p.tests, ...TEST_GUARD, 'bunfig.toml']) put(f);
+  put(README, 'README.md');
+  copyTree(join(REPO, TEST_SUPPORT), join(dst, TEST_SUPPORT));
+  for (const dir of p.packages) copyTree(join(REPO, dir), join(dst, dir));
+  const manifest = (value: Json): string => `${JSON.stringify(value, null, 2)}\n`;
+  writeFileSync(
+    join(dst, 'package.json'),
+    manifest({
+      name: '@agentlab/companion',
+      private: true,
+      type: 'module',
+      workspaces: [BACKEND, ...p.packages],
+      imports: { '#backend/*': `./${BACKEND}/*` },
+    }),
+  );
+  writeFileSync(
+    join(dst, BACKEND, 'package.json'),
+    manifest({ name: '@agentlab/backend', private: true, type: 'module', dependencies: p.dependencies }),
+  );
 }
 
 // The one record of every companion's template update; in rendered/ so the hub reads it too (read-only).

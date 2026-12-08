@@ -2,7 +2,7 @@
 
 What `agentctl install` puts on the server itself, outside containers: the units (rendered from `systemd/` with the
 cluster's and the release's paths), the install steps, and the host's Valkey. The programs the units run are
-[`apps/host`](../apps/host/README.md), on Bun from the current release (`/opt/agentlab/releases/current`); every one
+[`apps/backend`](../apps/backend/docs/host.md), on Bun from the current release (`/opt/agentlab/releases/current`); every one
 reads `<data>/rendered/cluster.json` (`$AGENTLAB_CLUSTER`).
 
 | Folder | What |

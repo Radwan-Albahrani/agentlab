@@ -1,6 +1,6 @@
 #!/bin/bash
 # Check, build and click through the hub's web app, all in pinned containers (only Docker is needed on the machine).
-# The hub's backend (apps/hub) is checked with the rest of the TypeScript workspace (scripts/check.sh ts); the web
+# The backend (apps/backend) is checked with the rest of the TypeScript workspace (scripts/check.sh ts); the web
 # app's tests are tests/web (by feature: unit with Vitest, e2e with Playwright) and tests/ui.
 # Usage: apps/web/test.sh <command>
 #   check            web app: types, lint, format, unit tests, production build (FIX=1: autofix first)
@@ -9,8 +9,8 @@
 #                    (scripts/ci/release.sh; RELEASE=<folder> to use another); check it first with `check`
 #   clean [tag]      remove the images and release folder `build` made (default: this checkout's; `instance stop`
 #                    does it too)
-#   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (tests/hub/support/instance.ts),
-#                    with fake agents and host, a real seeded Docket of its own (tests/docket/support/instance.ts, on
+#   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (tests/backend/support/hub/instance.ts),
+#                    with fake agents and host, a real seeded Docket of its own (tests/backend/support/docket/instance.ts, on
 #                    7239), sign-in off and no phone pushes
 #                    (HUBS=<n>: n of them, on 7189 and up; SLOT=<k>: a separate set, on 7189+100k)
 #   e2e [url,...] [spec ...]   Playwright click-through, a worker per hub (default: the throwaway hubs and every
@@ -85,8 +85,8 @@ release_dir() { echo "${RELEASE:-${TMPDIR:-/tmp}/agentlab-release-${1}}"; }
 # shellcheck disable=SC2120  # the tag is optional: `all` builds the default one
 cmd_build() {
   local tag=${1:-${TEST_TAG}}
-  docker build -q --label agentlab.check=1 -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${tag}" "${REPO}" >/dev/null || return 1
-  docker build -q --label agentlab.check=1 -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  docker build -q --label agentlab.check=1 -f "${REPO}/apps/backend/docker/hub.Dockerfile" -t "${TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  docker build -q --label agentlab.check=1 -f "${REPO}/apps/backend/docker/docket.Dockerfile" -t "${DOCKET_TAG}:${tag}" "${REPO}" >/dev/null || return 1
   rm -rf "$(release_dir "${tag}")"
   "${REPO}/scripts/ci/release.sh" "$(release_dir "${tag}")" || return 1
   docker images "${TAG}:${tag}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
@@ -159,10 +159,10 @@ cmd_instance() {
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
         docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
-          -v "${release}:/app:ro" -w /app "${docket_image}" bun tests/docket/support/instance.ts >/dev/null &
+          -v "${release}:/app:ro" -w /app "${docket_image}" bun tests/backend/support/docket/instance.ts >/dev/null &
         docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
-          -v "${release}:/app:ro" -w /app "${image}" bun tests/hub/support/instance.ts /tmp/hub >/dev/null &
+          -v "${release}:/app:ro" -w /app "${image}" bun tests/backend/support/hub/instance.ts /tmp/hub >/dev/null &
       done
       wait
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
@@ -222,11 +222,11 @@ cmd_browser() {
   local run_tag=run-$$-${RANDOM}
   if [ -z "${IMAGE:-}" ]; then
     IMAGE=${TAG}:${run_tag} OWN+=("${IMAGE}")
-    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/hub/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
+    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/backend/docker/hub.Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
   fi
   if [ -z "${DOCKET_IMAGE:-}" ]; then
     DOCKET_IMAGE=${DOCKET_TAG}:${run_tag} OWN+=("${DOCKET_IMAGE}")
-    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
+    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/backend/docker/docket.Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
   fi
   # RELEASE given: the release folder is built already (CI builds it beside the images), left as it is
   if [ -z "${RELEASE:-}" ]; then

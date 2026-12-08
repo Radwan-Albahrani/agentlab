@@ -17,7 +17,13 @@ export const WEB_KEY = '.web-key';
 // {command: key} of the bundles in BIN: what each was made from (commands.ts).
 export const COMMANDS_KEY = '.commands-key';
 // Where the hub serves the web app from.
-export const STATIC = 'apps/hub/static';
+export const STATIC = 'apps/backend/static';
+// The entry file of a deploy target (hub, docket, accounts, companion, channels, gate, host) in a release.
+export const entry = (target: string): string => `apps/backend/src/entry/${target}.ts`;
+// The folder of a target's database migrations (hub, docket, accounts, channels), which its entry reads at start.
+export const migrations = (target: string): string => `apps/backend/drizzle/${target}`;
+// The folder of the agent commands' entry files, one per command (agent-tools).
+export const COMMAND_ENTRIES = 'apps/backend/src/entry/agent-tools';
 
 // The layout the release at `dir` was built with; 0 for one from before releases were mounted.
 export function layout(dir: string): number {

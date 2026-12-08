@@ -160,18 +160,18 @@ describe('an apply that already saw the same inputs', () => {
     write('package.json', '{"workspaces":["apps/*","packages/*"]}');
     write('apps/agentctl/package.json', '{"name":"@agentlab/agentctl"}');
     write('packages/core/package.json', '{"name":"@agentlab/core"}');
-    write('apps/hub/package.json', '{"name":"@agentlab/hub"}');
+    write('apps/backend/package.json', '{"name":"@agentlab/backend"}');
     write(`${src}/commands/apply.ts`, `import '../utils/a.ts';\nimport '@agentlab/core/src/c.ts';`);
     write(`${src}/utils/a.ts`, 'export const a = 1;');
     write(`${src}/commands/update.ts`, `import './apply.ts';\nexport const u = 1;`); // runs apply, apply never runs it
     write(`${src}/features/updates/utils/reload.ts`, 'export const r = 1;'); // an update's own step
     write(`${src}/features/companions/utils/template.ts`, 'export const t = 1;'); // and another
     write('packages/core/src/c.ts', 'export const c = 1;');
-    write('apps/hub/src/h.ts', 'export const h = 1;');
+    write('apps/backend/src/h.ts', 'export const h = 1;');
     safe.releases.dir = rel;
     const before = sameKey(cfg);
     for (const [path, text] of [
-      ['apps/hub/src/h.ts', 'export const h = 2;'],
+      ['apps/backend/src/h.ts', 'export const h = 2;'],
       [`${src}/commands/update.ts`, `import './apply.ts';\nexport const u = 2;`],
       [`${src}/features/updates/utils/reload.ts`, 'export const r = 2;'],
       [`${src}/features/companions/utils/template.ts`, 'export const t = 2;'],

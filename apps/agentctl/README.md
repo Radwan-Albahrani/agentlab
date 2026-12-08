@@ -45,7 +45,7 @@ dependency upgrades' accepted overlay (its packages only when it was made agains
 `<commit>-<overlay>-partial` takes its image, build and Bun pins alone), installs its production
 dependencies from the frozen lock, builds the companion template (`dist/companion-template`, with its own `bun.lock`),
 builds the hub's web app and each agent command (the previous release's when nothing it is built from changed; for a
-command, the files its entry imports; `release.ts`) into `apps/hub/static` and `bin/`, and marks the release as built for mounting (`.layout`), keeps the current release, the two used
+command, the files its entry imports; `release.ts`) into `apps/backend/static` and `bin/`, and marks the release as built for mounting (`.layout`), keeps the current release, the two used
 before it and any a running service still loaded (`releases/.inuse`; never pruning through the `current` link), and runs
 `apps/agentctl/src/main.ts` from `current`. Building needs root, through sudo like any host-changing command. Every
 host program (the watcher, the throttle broker, the disks unit, the host agent's Accounts app) runs from

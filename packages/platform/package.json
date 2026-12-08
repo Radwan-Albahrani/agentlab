@@ -21,6 +21,7 @@
     "./companion/*": "./src/companion/*.ts",
     "./files": "./src/files/index.ts",
     "./files/safe": "./src/files/safe.ts",
+    "./imports": "./src/imports.ts",
     "./log": "./src/log/index.ts",
     "./log/wide": "./src/log/wide.ts",
     "./queue": "./src/queue/index.ts",

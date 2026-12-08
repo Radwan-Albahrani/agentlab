@@ -645,8 +645,9 @@ export async function firewall(changed: string[], plan: Plan): Promise<void> {
 
 export const HOST_SERVICES = ['agentlab-watch.service', 'agentlab-throttle.service'];
 
-// When the host programs' code last changed: the newest source of apps/host and the packages it runs on.
-export function codeChangedAt(folders: string[] = [join(REPO, 'apps', 'host'), join(REPO, 'packages')]): number {
+// When the host programs' code last changed: the newest source of apps/backend (every deploy target's code, which a
+// development checkout can't tell from the host's own) and the packages it runs on.
+export function codeChangedAt(folders: string[] = [join(REPO, 'apps', 'backend'), join(REPO, 'packages')]): number {
   let newest = 0;
   const walk = (dir: string): void => {
     let names: string[];

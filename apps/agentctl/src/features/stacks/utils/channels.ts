@@ -228,7 +228,7 @@ export function stack(cfg: Cluster, who: string): Doc {
     init: true,
     user: `${CHANNELS_UID}:${COMPANION_GID}`,
     // files it saves for a companion stay its group's (the companion reads and clears them)
-    entrypoint: ['sh', '-c', `umask 007 && exec bun ${release.CURRENT}/apps/channels/src/main.ts`],
+    entrypoint: ['sh', '-c', `umask 007 && exec bun ${release.CURRENT}/${release.entry('channels')}`],
     working_dir: release.CURRENT,
     environment: {
       CHANNELS_PORT: String(CHANNELS_PORT),
