@@ -116,6 +116,16 @@ describe('observing', () => {
 describe('an apply that already saw the same inputs', () => {
   const sameKey = (cfg: ReturnType<typeof resolve>): string => update.applyKey(cfg, `${tmp}/cluster.toml`);
 
+  // a release of its own, as the host has one: apply's key reads the code of the release it is running from
+  beforeEach(() => {
+    const current = join(tmp, 'releases', 'current');
+    mkdirSync(join(current, 'apps/agentctl/src/commands'), { recursive: true });
+    writeFileSync(join(current, 'package.json'), '{"workspaces":["apps/*"]}');
+    writeFileSync(join(current, 'apps/agentctl/package.json'), '{"name":"@agentlab/agentctl"}');
+    writeFileSync(join(current, 'apps/agentctl/src/commands/apply.ts'), 'export const a = 1;');
+    safe.releases.dir = join(tmp, 'releases');
+  });
+
   function running(cfg: ReturnType<typeof resolve>, names: string[]): void {
     docker({
       containers: names.map((n, i) => ({
