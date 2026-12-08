@@ -1,14 +1,14 @@
 // The companion bridge: what a companion asks its agent's T3 (served by the agent's Accounts app on :8790, keyed by
 // that companion's own ~/.config/agent/bridge-keys/<name>.key, sent as X-Agent-Key and compared in constant time).
 import { z } from 'zod';
+import { effortOfStored, EFFORTS, ModelsView, tierOfStored, TIERS } from './models.ts';
 import { call, Done } from './rpc.ts';
 
 export const KEY_HEADER = 'x-agent-key';
-export const MAX_TRIAGE = 80_000; // characters of a triage prompt (the quick model gets 20 000, Sonnet a diff too)
+export const MAX_TRIAGE = 80_000; // characters of a triage prompt (the quick tier gets 20 000, the others a diff too)
 
-// The reasoning efforts a chat or child can be asked to run at, and the name of that option in each driver's settings.
-export const EFFORTS = ['low', 'medium', 'high'] as const;
-export const EFFORT_OPTION: Readonly<Record<string, string>> = { claudeAgent: 'effort', codex: 'reasoningEffort' };
+// An effort relative to the model's own levels; a companion of an older release may still send low, medium or high.
+const Effort = z.preprocess(effortOfStored, z.enum(EFFORTS));
 
 const Thread = z.object({ thread: z.string().min(1) });
 const Message = Thread.extend({ message: z.string() });
@@ -20,8 +20,8 @@ export const StartInput = z.object({
   title: z.string().max(120).optional(),
   message: z.string(),
   companion: z.string().optional(), // its name: the chat gets this companion's Docket tools and role
-  tier: z.enum(['default', 'standard']).default('default'), // standard: Sonnet on a Claude agent, else the default
-  effort: z.enum(EFFORTS).optional(), // the chat's reasoning effort; the model's own default when left out
+  tier: z.preprocess(tierOfStored, z.enum(['default', 'leafy', ...TIERS])).default('default'), // default: T3's default model; leafy: the owner's tier for tasks
+  effort: Effort.optional(), // the chat's reasoning effort; the model's own default when left out
 });
 
 // T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends
@@ -66,14 +66,16 @@ export const bridge = {
   }),
   // the chat's next turns run on the agent's default model, with the whole conversation
   escalate: call({ method: 'POST', path: '/api/t3/escalate', input: Thread, output: Done }),
-  // one quick read-only model call on the agent's own provider
+  // what each tier runs on, on the agent's own provider (from T3's settings, manifest and live listing)
+  models: call({ method: 'GET', path: '/api/t3/models', input: z.object({}), output: ModelsView }),
+  // one read-only model call on the agent's own provider
   triage: call({
     method: 'POST',
     path: '/api/t3/triage',
     input: z.object({
       message: z.string().max(MAX_TRIAGE),
-      model: z.enum(['quick', 'standard', 'deep']).default('quick'), // standard: Sonnet, deep: Opus (on a Claude agent)
-      effort: z.enum(['low', 'medium']).optional(), // the model's own default when left out
+      model: z.preprocess(tierOfStored, z.enum(TIERS)).optional(), // the owner's triage tier when left out
+      effort: Effort.optional(), // the model's own default when left out
     }),
     output: z.object({ text: z.string() }),
   }),

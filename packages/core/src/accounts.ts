@@ -4,6 +4,7 @@
 // the gate have: the agent's companions reach :8790 too. The hub scopes each call to the agent's owner before it
 // makes it.
 import { Tool } from './docket-model.ts';
+import { ModelSettings, ModelsView } from './models.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -343,6 +344,10 @@ export const accounts = {
     input: z.object({ cookie: z.string().default(''), userAgent: z.string().default(''), ip: z.string().default('') }),
     output: z.object({ cookies: z.array(z.string()) }),
   }),
+  // what each model tier runs on, on the agent's own provider, and the owner's model settings
+  models: call({ method: 'GET', path: '/api/models', input: z.object({}), output: ModelsView }),
+  // the owner's model settings, saved whole (Token efficiency mode, what each kind of work uses, the pinned tiers)
+  saveModels: call({ method: 'POST', path: '/api/models', input: ModelSettings, output: ModelsView }),
   nudges: call({
     method: 'GET',
     path: '/api/nudges',

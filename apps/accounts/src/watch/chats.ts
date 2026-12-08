@@ -21,7 +21,7 @@ export interface WatchChats {
   output(runId: string): Promise<unknown>; // the answer the run handed back, undefined when none
   compacted(thread: string): Promise<boolean>;
   settle(thread: string): Promise<void>;
-  strongest(thread: string): Promise<void>; // the chat's next turns on the strongest configured model
+  strongest(thread: string): Promise<void>; // the chat's next turns on the deep tier's model
   model(thread: string): Promise<string>; // the model its turns run on now
 }
 
@@ -52,9 +52,9 @@ export function realWatchChats(ctx: Ctx): WatchChats {
     settle: (thread) => t3(t3Of(ctx).settle(thread)),
     strongest: async (thread) => {
       const client = t3Of(ctx);
-      const selection = client.selection.strongest();
-      if (!selection) throw new Error('T3 has no default model');
-      await t3(client.configure(thread, selection));
+      const resolved = await t3(client.tiers);
+      if (!resolved) throw new Error('T3 reports no model');
+      await t3(client.configure(thread, { instanceId: resolved.instance, model: resolved.tiers.deep.model }));
     },
     model: (thread) => t3(t3Of(ctx).model(thread)),
   };

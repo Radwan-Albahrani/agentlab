@@ -1,6 +1,7 @@
 // An agent's PR watch asks for the menu's Needs you number: a light count, kept like the agent's card, and an agent
 // that hangs never holds the menu.
 import { expect, test } from 'bun:test';
+import { DEFAULT_SETTINGS } from '@agentlab/core/models';
 import { Agents } from '#hub/src/upstream/agents.ts';
 
 // An agent's Accounts app as fetch: the count it answers, or never an answer (only the request's own timeout ends it).
@@ -47,4 +48,30 @@ test('an agent that hangs answers its last count (0 at first) within the short t
   const started = performance.now();
   expect(await agents.watchAsks('a')).toBe(0);
   expect(performance.now() - started).toBeLessThan(1000);
+});
+
+test("an agent's model tiers are read, and the owner's model settings saved whole, on its Accounts app", async () => {
+  const seen: { method: string; path: string; body: unknown }[] = [];
+  const view = { tiers: null, settings: DEFAULT_SETTINGS };
+  const fetcher = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    seen.push({
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+    });
+    return Promise.resolve(Response.json(view));
+  }) as typeof fetch;
+  const agents = new Agents(
+    () => 'http://agent-a:8790',
+    () => 'key',
+    fetcher,
+  );
+  expect(await agents.get('a', 'models', {})).toEqual(view);
+  const off = { ...DEFAULT_SETTINGS, enabled: false };
+  await agents.post('a', 'saveModels', off);
+  expect(seen).toEqual([
+    { method: 'GET', path: '/api/models', body: null },
+    { method: 'POST', path: '/api/models', body: off },
+  ]);
 });

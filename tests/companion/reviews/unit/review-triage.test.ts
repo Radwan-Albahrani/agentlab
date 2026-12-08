@@ -7,23 +7,29 @@ import {
   choose,
   detailLine,
   everything,
+  fixed,
   judge,
   ladder,
   ladderLine,
   modelsLine,
   parse,
   parseVerdict,
+  Plan,
   prompt,
   sizePrompt,
   type Ask,
   type Judgement,
   type Pick,
-  type Plan,
   type Sized,
   type Size,
 } from '@agentlab/platform/review/triage';
 
-const MODELS = { haiku: 'm-haiku', sonnet: 'm-sonnet', opus: 'm-opus' };
+const scale = { option: 'effort', levels: ['low', 'medium', 'high'], default: 'medium' };
+const MODELS = {
+  quick: { model: 'm-haiku', effort: scale, level: null },
+  standard: { model: 'm-sonnet', effort: scale, level: null },
+  deep: { model: 'm-opus', effort: scale, level: null },
+};
 
 function facts(files: [path: string, add: number, del?: number, status?: string][] = [['src/a.ts', 3, 1]]): Facts {
   return {
@@ -70,7 +76,7 @@ const sized = (complexity: Size, over: Partial<Sized> = {}): Sized => ({
   guard: false,
   runnable: true,
   removes: false,
-  needsOpus: false,
+  needsDeep: false,
   ...over,
 });
 
@@ -85,7 +91,7 @@ const verdict = (over: Record<string, unknown> = {}): string =>
     guard: false,
     runnable: true,
     removes: false,
-    lead: 'sonnet',
+    lead: 'standard',
     ...over,
   });
 
@@ -132,10 +138,10 @@ describe('reading the models', () => {
       guard: false,
       runnable: true,
       removes: false,
-      lead: 'sonnet',
+      lead: 'standard',
     });
-    expect(parseVerdict(verdict({ lead: 'opus' }))?.lead).toBe('opus');
-    expect(parseVerdict(verdict({ lead: 'haiku' }))).toBeNull();
+    expect(parseVerdict(verdict({ lead: 'deep' }))?.lead).toBe('deep');
+    expect(parseVerdict(verdict({ lead: 'quick' }))).toBeNull();
     expect(parseVerdict(verdict({ sure: true }))).toBeNull();
     expect(parseVerdict(answer)).toBeNull();
     expect(parseVerdict('no idea')).toBeNull();
@@ -157,7 +163,7 @@ describe('reading the models', () => {
     expect(p).toContain('Fix the thing');
     expect(p).toContain('Diff:\n--- src/a.ts');
     expect(p).toContain('+new');
-    expect(p).toContain('"lead": "sonnet" | "opus"');
+    expect(p).toContain('"lead": "standard" | "deep"');
     expect(p).not.toContain('"sure"');
   });
 });
@@ -237,71 +243,72 @@ describe('the models and lanes for each size', () => {
     return out;
   };
 
-  test('plain: Sonnet leads at low effort for small diffs, medium above, no Opus anywhere', () => {
+  test('plain: Standard leads at low effort for small diffs, medium above, no Opus anywhere', () => {
     expect(table({})).toEqual({
-      trivial: 'sonnet/low | one pass | ctx - | verify -',
-      small: 'sonnet/low | a:sonnet/low c:haiku/low d:sonnet/low e:sonnet/low | ctx haiku/low | verify sonnet/low',
+      trivial: 'standard/lowest | one pass | ctx - | verify -',
+      small:
+        'standard/lowest | a:standard/lowest c:quick/lowest d:standard/lowest e:standard/lowest | ctx quick/lowest | verify standard/lowest',
       medium:
-        'sonnet/medium | a:sonnet/medium b:sonnet/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify sonnet/medium',
+        'standard/default | a:standard/default b:standard/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify standard/default',
       large:
-        'sonnet/medium | a:sonnet/medium b:sonnet/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx sonnet/low | verify sonnet/medium',
+        'standard/default | a:standard/default b:standard/default c:quick/lowest d:standard/default e:standard/default | ctx standard/lowest | verify standard/default',
     });
   });
 
   test('risky but not guarded: Sonnet at medium, with the advisor, and still no Opus pick', () => {
     expect(table({ risk: true })).toEqual({
-      trivial: 'sonnet/medium | one pass | ctx - | verify -',
+      trivial: 'standard/default | one pass | ctx - | verify -',
       small:
-        'sonnet/medium | a:sonnet/medium b:sonnet/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify sonnet/medium',
+        'standard/default | a:standard/default b:standard/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify standard/default',
       medium:
-        'sonnet/medium | a:sonnet/medium b:sonnet/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify sonnet/medium',
+        'standard/default | a:standard/default b:standard/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify standard/default',
       large:
-        'sonnet/medium | a:sonnet/medium b:sonnet/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx sonnet/low | verify sonnet/medium',
+        'standard/default | a:standard/default b:standard/default c:quick/lowest d:standard/default e:standard/default | ctx standard/lowest | verify standard/default',
     });
   });
 
-  test('guarded: Sonnet leads, Opus medium runs the correctness lanes and verify at any size', () => {
+  test('guarded: Standard leads, Opus medium runs the correctness lanes and verify at any size', () => {
     expect(table({ risk: true, guard: true })).toEqual({
-      trivial: 'opus/medium | one pass | ctx - | verify -',
+      trivial: 'deep/default | one pass | ctx - | verify -',
       small:
-        'sonnet/medium | a:opus/medium b:opus/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify opus/medium',
+        'standard/default | a:deep/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify deep/default',
       medium:
-        'sonnet/medium | a:opus/medium b:opus/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify opus/medium',
+        'standard/default | a:deep/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify deep/default',
       large:
-        'sonnet/medium | a:opus/medium b:opus/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx sonnet/low | verify opus/medium',
+        'standard/default | a:deep/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx standard/lowest | verify deep/default',
     });
   });
 
   test('when Sonnet cannot lead it: Opus medium leads, with the correctness lanes and verify', () => {
-    expect(table({ risk: true, needsOpus: true })).toEqual({
-      trivial: 'opus/medium | one pass | ctx - | verify -',
+    expect(table({ risk: true, needsDeep: true })).toEqual({
+      trivial: 'deep/default | one pass | ctx - | verify -',
       small:
-        'opus/medium | a:opus/medium b:opus/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify opus/medium',
+        'deep/default | a:deep/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify deep/default',
       medium:
-        'opus/medium | a:opus/medium b:opus/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx haiku/low | verify opus/medium',
+        'deep/default | a:deep/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify deep/default',
       large:
-        'opus/medium | a:opus/medium b:opus/medium c:haiku/low d:sonnet/medium e:sonnet/medium | ctx sonnet/low | verify opus/medium',
+        'deep/default | a:deep/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx standard/lowest | verify deep/default',
     });
   });
 
   test('docs, tests and config only run at low effort', () => {
     const p = choose(sized('medium', { runnable: false }));
-    expect(pk(p.reviewer)).toBe('sonnet/low');
-    expect(lanesOf(p)).toBe('a:sonnet/low b:sonnet/low c:haiku/low');
+    expect(pk(p.reviewer)).toBe('standard/lowest');
+    expect(lanesOf(p)).toBe('a:standard/lowest b:standard/lowest c:quick/lowest');
   });
 
   test('the advisor is always Opus at medium', () => {
-    for (const s of SIZES) expect(pk(choose(sized(s)).advisor)).toBe('opus/medium');
+    for (const s of SIZES) expect(pk(choose(sized(s)).advisor)).toBe('deep/default');
   });
 
   test('guard paths always get Opus correctness lanes, whoever sized the PR', () => {
     for (const path of ['src/auth/a.ts', 'db/migrations/1.sql', 'config/secrets.ts']) {
       for (const size of ['small', 'medium', 'large'] as const) {
-        const p = choose(judge(facts([[path, 1]]), said(size)), 'haiku');
+        const p = choose(judge(facts([[path, 1]]), said(size)), 'quick');
         expect(p.guard).toBe(true);
-        expect(lanesOf(p)).toContain('a:opus/medium');
-        expect(lanesOf(p)).toContain('b:opus/medium');
-        expect(pk(p.verify ?? p.advisor)).toBe('opus/medium');
+        expect(lanesOf(p)).toContain('a:deep/default');
+        expect(lanesOf(p)).toContain('b:deep/default');
+        expect(pk(p.verify ?? p.advisor)).toBe('deep/default');
       }
     }
   });
@@ -310,10 +317,10 @@ describe('the models and lanes for each size', () => {
     for (const size of SIZES) {
       for (const risk of [true, false]) {
         for (const guard of [true, false]) {
-          for (const needsOpus of [true, false]) {
+          for (const needsDeep of [true, false]) {
             for (const runnable of [true, false]) {
               for (const removes of [true, false]) {
-                const p = choose({ complexity: size, risk: risk || guard, guard, runnable, removes, needsOpus });
+                const p = choose({ complexity: size, risk: risk || guard, guard, runnable, removes, needsDeep });
                 const work = [
                   p.reviewer,
                   ...(p.context ? [p.context] : []),
@@ -321,16 +328,16 @@ describe('the models and lanes for each size', () => {
                   ...p.lanes,
                 ];
                 const picks = [...work, p.advisor];
-                expect(picks.every((x) => x.effort !== 'high')).toBe(true);
-                expect(picks.every((x) => x.model !== 'haiku' || x.effort === 'low')).toBe(true);
-                expect(picks.every((x) => x.model !== 'opus' || x.effort === 'medium')).toBe(true);
-                if (!guard && !needsOpus) expect(work.every((x) => x.model !== 'opus')).toBe(true);
-                if (size !== 'trivial' && (guard || needsOpus)) {
+                expect(picks.every((x) => x.effort !== 'highest')).toBe(true);
+                expect(picks.every((x) => x.model !== 'quick' || x.effort === 'lowest')).toBe(true);
+                expect(picks.every((x) => x.model !== 'deep' || x.effort === 'default')).toBe(true);
+                if (!guard && !needsDeep) expect(work.every((x) => x.model !== 'deep')).toBe(true);
+                if (size !== 'trivial' && (guard || needsDeep)) {
                   const correctness = p.lanes.filter((l) => 'ab'.includes(l.id));
-                  expect([...correctness, p.verify].every((x) => x?.model === 'opus')).toBe(true);
+                  expect([...correctness, p.verify].every((x) => x?.model === 'deep')).toBe(true);
                 }
-                if (needsOpus || (guard && size === 'trivial')) expect(p.reviewer.model).toBe('opus');
-                else expect(p.reviewer.model).toBe('sonnet');
+                if (needsDeep || (guard && size === 'trivial')) expect(p.reviewer.model).toBe('deep');
+                else expect(p.reviewer.model).toBe('standard');
               }
             }
           }
@@ -340,10 +347,12 @@ describe('the models and lanes for each size', () => {
   });
 
   test('lanes that cannot apply are dropped', () => {
-    expect(lanesOf(choose(sized('small', { runnable: false })))).toBe('a:sonnet/low c:haiku/low');
-    expect(lanesOf(choose(sized('medium', { runnable: false })))).toBe('a:sonnet/low b:sonnet/low c:haiku/low');
+    expect(lanesOf(choose(sized('small', { runnable: false })))).toBe('a:standard/lowest c:quick/lowest');
+    expect(lanesOf(choose(sized('medium', { runnable: false })))).toBe(
+      'a:standard/lowest b:standard/lowest c:quick/lowest',
+    );
     expect(lanesOf(choose(sized('small', { removes: true })))).toBe(
-      'a:sonnet/low c:haiku/low d:sonnet/low e:sonnet/low',
+      'a:standard/lowest c:quick/lowest d:standard/lowest e:standard/lowest',
     );
   });
 
@@ -365,7 +374,7 @@ describe('the ladder', () => {
     const asked: { rung: string; prompt: string }[] = [];
     const ask: Ask = (prompt, rung) => {
       asked.push({ rung, prompt });
-      return Promise.resolve({ haiku, sonnet, opus }[rung]);
+      return Promise.resolve({ quick: haiku, standard: sonnet, deep: opus }[rung]);
     };
     let reads = 0;
     const read = () => {
@@ -378,9 +387,9 @@ describe('the ladder', () => {
   test('step 1: when Haiku is sure its pick stands, and Sonnet is never asked nor the diff read', async () => {
     const r = rungs(sure, verdict());
     const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan.sized).toBe('haiku');
-    expect(pk(plan.reviewer)).toBe('sonnet/low');
-    expect(r.asked.map((a) => a.rung)).toEqual(['haiku']);
+    expect(plan.sized).toBe('quick');
+    expect(pk(plan.reviewer)).toBe('standard/lowest');
+    expect(r.asked.map((a) => a.rung)).toEqual(['quick']);
     expect(r.reads()).toBe(0);
   });
 
@@ -388,11 +397,11 @@ describe('the ladder', () => {
     const r = rungs(unsure, verdict({ complexity: 'large' }));
     const plan = await ladder(facts(), r.ask, r.read);
     expect(plan).toMatchObject({
-      sized: 'sonnet',
+      sized: 'standard',
       complexity: 'large',
-      reviewer: { model: 'sonnet', effort: 'medium' },
+      reviewer: { model: 'standard', effort: 'default' },
     });
-    expect(r.asked.map((a) => a.rung)).toEqual(['haiku', 'sonnet']);
+    expect(r.asked.map((a) => a.rung)).toEqual(['quick', 'standard']);
     expect(r.asked[1]?.prompt).toContain('+new');
     expect(r.reads()).toBe(1);
   });
@@ -400,30 +409,30 @@ describe('the ladder', () => {
   test('step 2 also runs when Haiku said nothing usable or failed', async () => {
     for (const haiku of ['standard', '', null]) {
       const r = rungs(haiku, verdict());
-      expect((await ladder(facts(), r.ask, r.read)).sized).toBe('sonnet');
-      expect(r.asked.map((a) => a.rung)).toEqual(['haiku', 'sonnet']);
+      expect((await ladder(facts(), r.ask, r.read)).sized).toBe('standard');
+      expect(r.asked.map((a) => a.rung)).toEqual(['quick', 'standard']);
     }
   });
 
   test('step 2 sends the PR to Opus only when Sonnet says it cannot lead it', async () => {
-    const r = rungs(unsure, verdict({ lead: 'opus', risk: true }));
+    const r = rungs(unsure, verdict({ lead: 'deep', risk: true }));
     const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan).toMatchObject({ sized: 'sonnet', reviewer: { model: 'opus', effort: 'medium' } });
-    expect(lanesOf(plan)).toContain('a:opus/medium b:opus/medium');
+    expect(plan).toMatchObject({ sized: 'standard', reviewer: { model: 'deep', effort: 'default' } });
+    expect(lanesOf(plan)).toContain('a:deep/default b:deep/default');
   });
 
   test("Sonnet's guard call puts Opus on the correctness lanes, still led by Sonnet", async () => {
     const r = rungs(unsure, verdict({ risk: true, guard: true }));
     const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan).toMatchObject({ sized: 'sonnet', guard: true, reviewer: { model: 'sonnet', effort: 'medium' } });
-    expect(lanesOf(plan)).toContain('a:opus/medium b:opus/medium');
+    expect(plan).toMatchObject({ sized: 'standard', guard: true, reviewer: { model: 'standard', effort: 'default' } });
+    expect(lanesOf(plan)).toContain('a:deep/default b:deep/default');
   });
 
   test("Haiku's guard call counts when it is sure, and so do the path rules", async () => {
     const r = rungs(sure.replace('"guard": false', '"guard": true'), null);
     const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan).toMatchObject({ sized: 'haiku', guard: true });
-    expect(lanesOf(plan)).toContain('a:opus/medium');
+    expect(plan).toMatchObject({ sized: 'quick', guard: true });
+    expect(lanesOf(plan)).toContain('a:deep/default');
     const paths = rungs(sure, null);
     expect((await ladder(facts([['src/auth/a.ts', 3]]), paths.ask, paths.read)).guard).toBe(true);
   });
@@ -433,27 +442,27 @@ describe('the ladder', () => {
       const r = rungs(unsure, sonnet, diff, verdict({ complexity: 'large' }));
       const plan = await ladder(facts(), r.ask, r.read);
       expect(plan).toMatchObject({
-        sized: 'opus',
+        sized: 'deep',
         complexity: 'large',
-        reviewer: { model: 'sonnet', effort: 'medium' },
+        reviewer: { model: 'standard', effort: 'default' },
       });
-      expect(r.asked.map((a) => a.rung)).toEqual(['haiku', 'sonnet', 'opus']);
+      expect(r.asked.map((a) => a.rung)).toEqual(['quick', 'standard', 'deep']);
       expect(r.asked[2]?.prompt).toContain('+new');
     }
   });
 
   test('Opus may also say it must lead, and then runs the correctness lanes and verify', async () => {
-    const r = rungs(null, null, diff, verdict({ lead: 'opus', risk: true }));
+    const r = rungs(null, null, diff, verdict({ lead: 'deep', risk: true }));
     const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan).toMatchObject({ sized: 'opus', reviewer: { model: 'opus', effort: 'medium' } });
-    expect(lanesOf(plan)).toContain('a:opus/medium b:opus/medium');
+    expect(plan).toMatchObject({ sized: 'deep', reviewer: { model: 'deep', effort: 'default' } });
+    expect(lanesOf(plan)).toContain('a:deep/default b:deep/default');
   });
 
   test('a diff over the cap, or one that cannot be read, skips Sonnet: Opus sizes it from the facts', async () => {
     const r = rungs(unsure, verdict(), null, verdict({ complexity: 'large' }));
     const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan.sized).toBe('opus');
-    expect(r.asked.map((a) => a.rung)).toEqual(['haiku', 'opus']);
+    expect(plan.sized).toBe('deep');
+    expect(r.asked.map((a) => a.rung)).toEqual(['quick', 'deep']);
     expect(r.asked[1]?.prompt).toContain('too big to include');
   });
 
@@ -461,15 +470,15 @@ describe('the ladder', () => {
     for (const opus of [null, 'unreadable', unsure]) {
       const r = rungs(null, null, diff, opus);
       const plan = await ladder(facts([['docs/a.md', 3]]), r.ask, r.read);
-      expect(r.asked.map((a) => a.rung)).toEqual(['haiku', 'sonnet', 'opus']);
-      expect(plan).toMatchObject({ sized: 'none', reviewer: { model: 'opus', effort: 'medium' } });
+      expect(r.asked.map((a) => a.rung)).toEqual(['quick', 'standard', 'deep']);
+      expect(plan).toMatchObject({ sized: 'none', reviewer: { model: 'deep', effort: 'default' } });
       expect(plan.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
-      expect(lanesOf(plan)).toContain('a:opus/medium b:opus/medium');
-      expect(pk(plan.verify ?? plan.advisor)).toBe('opus/medium');
+      expect(lanesOf(plan)).toContain('a:deep/default b:deep/default');
+      expect(pk(plan.verify ?? plan.advisor)).toBe('deep/default');
     }
     const nodiff = rungs(null, verdict(), null);
     expect((await ladder(facts(), nodiff.ask, nodiff.read)).sized).toBe('none');
-    expect(nodiff.asked.map((a) => a.rung)).toEqual(['haiku', 'opus']);
+    expect(nodiff.asked.map((a) => a.rung)).toEqual(['quick', 'deep']);
   });
 
   test('a ladder always ends in a plan, and never in a rung above medium', async () => {
@@ -483,7 +492,7 @@ describe('the ladder', () => {
       const r = rungs(answers[0], answers[1], diff, answers[2]);
       const plan = await ladder(facts(), r.ask, r.read);
       const picks = [plan.reviewer, plan.advisor, ...plan.lanes, ...(plan.context ? [plan.context] : [])];
-      expect(picks.every((x) => x.effort !== 'high')).toBe(true);
+      expect(picks.every((x) => x.effort !== 'highest')).toBe(true);
       expect(plan.lanes.length > 0 || plan.complexity === 'trivial').toBe(true);
     }
   });
@@ -498,33 +507,33 @@ describe('the ladder', () => {
 describe('what it says about a plan', () => {
   const small = choose(sized('small'));
 
-  test('the ladder line says who sized it, who leads and how often Opus advised', () => {
-    expect(ladderLine(small)).toBe('Haiku sized it · Sonnet lead');
-    expect(ladderLine({ ...small, sized: 'sonnet', advised: 2 })).toBe(
-      'Sonnet sized it · Sonnet lead · Opus advised 2×',
+  test('the ladder line says who sized it, who leads and how often Deep advised', () => {
+    expect(ladderLine(small)).toBe('Quick sized it · Standard lead');
+    expect(ladderLine({ ...small, sized: 'standard', advised: 2 })).toBe(
+      'Standard sized it · Standard lead · Deep advised 2×',
     );
-    expect(ladderLine({ ...small, sized: 'sonnet', advised: 0 })).toBe('Sonnet sized it · Sonnet lead');
-    expect(ladderLine({ ...small, sized: 'opus', reviewer: { model: 'opus', effort: 'medium' } })).toBe(
-      'Opus sized it · Opus lead',
+    expect(ladderLine({ ...small, sized: 'standard', advised: 0 })).toBe('Standard sized it · Standard lead');
+    expect(ladderLine({ ...small, sized: 'deep', reviewer: { model: 'deep', effort: 'default' } })).toBe(
+      'Deep sized it · Deep lead',
     );
-    expect(ladderLine({ ...small, sized: 'none', reviewer: { model: 'opus', effort: 'medium' } })).toBe(
-      'Sizing failed · Opus lead',
+    expect(ladderLine({ ...small, sized: 'none', reviewer: { model: 'deep', effort: 'default' } })).toBe(
+      'Sizing failed · Deep lead',
     );
   });
 
   test('the models line names each model with its effort', () => {
     expect(detailLine(small)).toBe(
-      'lead low · Haiku/low context · lanes Sonnet/low a d, Haiku/low c · Sonnet/low verify',
+      'lead lowest · Quick/lowest context · lanes Standard/lowest a d, Quick/lowest c · Standard/lowest verify',
     );
-    expect(detailLine(choose(sized('trivial')))).toBe('lead low · one pass');
-    expect(modelsLine({ ...small, sized: 'sonnet', advised: 2 })).toBe(
-      'Sonnet sized it · Sonnet lead · Opus advised 2× · lead low · Haiku/low context · lanes Sonnet/low a d, Haiku/low c · Sonnet/low verify',
+    expect(detailLine(choose(sized('trivial')))).toBe('lead lowest · one pass');
+    expect(modelsLine({ ...small, sized: 'standard', advised: 2 })).toBe(
+      'Standard sized it · Standard lead · Deep advised 2× · lead lowest · Quick/lowest context · lanes Standard/lowest a d, Quick/lowest c · Standard/lowest verify',
     );
   });
 
   test('the review body ends with the one models line', () => {
     expect(closing([], '', 'pass', '', modelsLine(choose(sized('trivial'))))).toBe(
-      '**Models:** Haiku sized it · Sonnet lead · lead low · one pass',
+      '**Models:** Quick sized it · Standard lead · lead lowest · one pass',
     );
     expect(closing([], '', 'pass', '')).toBe('');
   });
@@ -536,7 +545,7 @@ describe('the brief', () => {
 
   test('names the models and lanes to run, and passes each child its model and effort', () => {
     const text = lead(facts(), { ...opts, plan: choose(sized('medium')) });
-    expect(text).toContain('This chat runs on Sonnet');
+    expect(text).toContain('This chat runs on the standard tier (m-sonnet)');
     expect(text).toContain('- the context child: target.model "m-haiku", target.options {"effort": "low"}');
     expect(text).toContain('- lane a: target.model "m-sonnet", target.options {"effort": "medium"}');
     expect(text).toContain('- lane c: target.model "m-haiku", target.options {"effort": "low"}');
@@ -549,11 +558,11 @@ describe('the brief', () => {
   });
 
   test('says who sized the PR', () => {
-    expect(lead(facts(), { ...opts, plan: choose(sized('medium'), 'haiku') })).toContain(
+    expect(lead(facts(), { ...opts, plan: choose(sized('medium'), 'quick') })).toContain(
       "a quick triage read the PR's facts and sized it medium",
     );
-    expect(lead(facts(), { ...opts, plan: choose(sized('medium'), 'sonnet') })).toContain(
-      'Sonnet read its diff and sized it medium',
+    expect(lead(facts(), { ...opts, plan: choose(sized('medium'), 'standard') })).toContain(
+      'the standard tier (m-sonnet) read its diff and sized it medium',
     );
   });
 
@@ -564,7 +573,7 @@ describe('the brief', () => {
     expect(text).not.toContain('\nb. Correctness, traced.');
   });
 
-  test('names the Opus advisor with the exact model and options for delegate_task, and how to ask it', () => {
+  test('names the deep-tier advisor with the exact model and options for delegate_task, and how to ask it', () => {
     for (const s of SIZES) {
       const text = flat(lead(facts(), { ...opts, plan: choose(sized(s)) }));
       if (s !== 'trivial') {
@@ -587,29 +596,29 @@ describe('the brief', () => {
     }
   });
 
-  test('a plain PR has no Opus lane, verify or lead: Opus only advises', () => {
+  test('a plain PR has no deep lane, verify or lead: the deep tier only advises', () => {
     const text = lead(facts(), { ...opts, plan: choose(sized('large', { risk: true })) });
-    expect(text).toContain('This chat runs on Sonnet');
+    expect(text).toContain('This chat runs on the standard tier (m-sonnet)');
     expect(text).not.toContain('- lane a: target.model "m-opus"');
     expect(text).not.toContain('- lane b: target.model "m-opus"');
     expect(text).not.toContain('- the verify children: target.model "m-opus"');
     expect(text).not.toContain('run directly');
   });
 
-  test('a guarded PR puts its correctness lanes and verify on Opus at medium effort, led by Sonnet', () => {
+  test('a guarded PR puts its correctness lanes and verify on the deep tier at its default effort, led by standard', () => {
     const text = lead(facts(), { ...opts, plan: choose(sized('medium', { risk: true, guard: true })) });
-    expect(text).toContain('This chat runs on Sonnet');
+    expect(text).toContain('This chat runs on the standard tier (m-sonnet)');
     expect(flat(text)).toContain(
-      'its correctness lanes and verify run on Opus directly, since an advisor only sees what the lead noticed',
+      'its correctness lanes and verify run on the deep tier (m-opus) directly, since an advisor only sees what the lead noticed',
     );
     expect(text).toContain('- lane a: target.model "m-opus", target.options {"effort": "medium"}');
     expect(text).toContain('- lane b: target.model "m-opus", target.options {"effort": "medium"}');
     expect(text).toContain('- the verify children: target.model "m-opus", target.options {"effort": "medium"}');
   });
 
-  test('a PR Sonnet cannot lead runs on Opus', () => {
-    const text = lead(facts(), { ...opts, plan: choose(sized('medium', { risk: true, needsOpus: true }), 'sonnet') });
-    expect(text).toContain('This chat runs on Opus');
+  test('a PR the standard tier cannot lead runs on the deep tier', () => {
+    const text = lead(facts(), { ...opts, plan: choose(sized('medium', { risk: true, needsDeep: true }), 'standard') });
+    expect(text).toContain('This chat runs on the deep tier (m-opus)');
     expect(text).toContain('- lane a: target.model "m-opus"');
   });
 
@@ -643,12 +652,12 @@ describe('the brief', () => {
     }
   });
 
-  test('says who sized it when Opus did, or when nobody could', () => {
-    expect(lead(facts(), { ...opts, plan: choose(sized('medium'), 'opus') })).toContain(
-      'Opus read its diff and sized it medium',
+  test('says who sized it when the deep tier did, or when nobody could', () => {
+    expect(lead(facts(), { ...opts, plan: choose(sized('medium'), 'deep') })).toContain(
+      'the deep tier (m-opus) read its diff and sized it medium',
     );
     const none = lead(facts(), { ...opts, plan: everything(facts()) });
-    expect(none).toContain('This chat runs on Opus: no model could size it, so every lane runs');
+    expect(none).toContain('This chat runs on the deep tier (m-opus): no model could size it, so every lane runs');
     expect(none).toContain('Run only lanes a, b, c, d, e');
     expect(none).toContain('- lane a: target.model "m-opus", target.options {"effort": "medium"}');
   });
@@ -668,5 +677,35 @@ describe('the brief', () => {
     expect(text).not.toContain('target.model');
     expect(text).not.toContain('Advise, never hand over');
     expect(text).not.toContain('"advised"');
+  });
+});
+
+describe('plans stored before tiers', () => {
+  const stored = {
+    complexity: 'small',
+    risk: false,
+    guard: false,
+    sized: 'sonnet',
+    reviewer: { model: 'claude-sonnet-5-5', effort: 'medium' },
+    lanes: [{ id: 'a', model: 'haiku', effort: 'low' }],
+    context: null,
+    verify: { model: 'opus', effort: 'high' },
+    advisor: { model: 'opus', effort: 'medium' },
+  };
+
+  test('a plan that names Claude’s models and absolute efforts reads as its tiers', () => {
+    const plan = Plan.parse(stored);
+    expect(plan.sized).toBe('standard');
+    expect(plan.reviewer).toEqual({ model: 'standard', effort: 'default' });
+    expect(plan.lanes[0]).toEqual({ id: 'a', model: 'quick', effort: 'lowest' });
+    expect(plan.verify).toEqual({ model: 'deep', effort: 'highest' });
+  });
+
+  test('a tier the owner fixed for reviews runs every lane on it', () => {
+    const plan = fixed(facts(), 'standard');
+    expect(plan.sized).toBe('fixed');
+    expect([plan.reviewer, plan.advisor, plan.verify, ...plan.lanes].every((p) => p?.model === 'standard')).toBe(true);
+    expect(plan.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(ladderLine(plan)).toBe('Fixed tier · Standard lead');
   });
 });

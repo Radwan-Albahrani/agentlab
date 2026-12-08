@@ -1,4 +1,5 @@
 // A companion's @mention run in the agent: its chat, in the companion's role, and its reply back over the link.
+import type { Tier } from '@agentlab/core/models';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -24,7 +25,7 @@ afterEach(async () => {
 type Message = Record<string, unknown>;
 
 class World implements Chats {
-  started: { thread: string; project: string; title: string; message: string; fast: boolean }[] = [];
+  started: { thread: string; project: string; title: string; message: string; tier: Tier | undefined }[] = [];
   sent: [string, string][] = [];
   stopped: string[] = [];
   live = new Set<string>();
@@ -83,9 +84,9 @@ class World implements Chats {
     return run;
   }
 
-  start(project: string, title: string, message: string, fast = false) {
+  start(project: string, title: string, message: string, tier?: Tier) {
     const thread = `t${this.started.length + 1}`;
-    this.started.push({ thread, project, title, message, fast });
+    this.started.push({ thread, project, title, message, tier });
     this.live.add(thread);
     return Promise.resolve({ thread });
   }
@@ -253,7 +254,7 @@ describe('mention runs', () => {
     );
     const chat = w.started[0];
     expect(chat?.title).toBe('@maya on AGE-3 Flaky login test');
-    expect(chat?.fast).toBe(true);
+    expect(chat?.tier).toBe('quick');
     expect(chat?.project).toBe(w.ctx.env.workspace);
     expect(chat?.message).toContain('You are Maya, triager');
     expect(chat?.message).toContain('Keep the board tidy.');

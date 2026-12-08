@@ -10,6 +10,7 @@ import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
 import { haltOf, stageOf, stuckOf } from '../pipeline-machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '../turn-machine.ts';
+import { NO_MODELS } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
 import { effects, handovers, runs } from '../../db/index.ts';
 import { seen, type ChatRuns } from '../chats.ts';
@@ -251,7 +252,14 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
     const title = `${run.dispatch.issue.identifier} ${run.dispatch.issue.title}`;
     const project = `${d.ctx.env.workspace}/${run.facts.project}`;
     const branch = branchOf(run.dispatch);
-    const thread = yield* t3.start({ project, title, prompt, tree: { branch }, key: { key: row.key, since: row.at } });
+    const thread = yield* t3.start({
+      project,
+      title,
+      prompt,
+      model: { kind: 'tier', tier: d.modelSettings().uses.docket },
+      tree: { branch },
+      key: { key: row.key, since: row.at },
+    });
     yield* set({ chat: { thread, purpose: 'work' } });
     yield* patch(runId, (f) => {
       f.thread = thread;
@@ -333,7 +341,8 @@ function startReview(
       // its owner stopped it, or it is gone: a new review chat, never a message into the stopped one
       if (turn.state !== 'owner_stopped' && !turn.gone) {
         const key = `${row.key}-again`;
-        const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, run.dispatch, run.facts)}`;
+        const models = (yield* t3.tiers)?.tiers ?? NO_MODELS;
+        const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, run.dispatch, run.facts, models)}`;
         if (!(yield* t3.landed([key])).has(key)) yield* t3.message(again, text, key);
         yield* patch(runId, (f) => {
           f.reviewBy = 'agent';
@@ -343,9 +352,11 @@ function startReview(
         return DONE;
       }
     }
+    const tiers = (yield* t3.tiers)?.tiers;
+    const reviews = d.modelSettings().uses.reviews;
     const plan =
-      pr && d.claude()
-        ? yield* Effect.tryPromise(() => sizeReview((args) => d.gh(args), d.rung, pr)).pipe(
+      pr && tiers
+        ? yield* Effect.tryPromise(() => sizeReview((args) => d.gh(args), d.rung, pr, reviews)).pipe(
             Effect.orElseSucceed(() => null),
           )
         : null;
@@ -354,8 +365,8 @@ function startReview(
     const thread = yield* t3.start({
       project: `${d.ctx.env.workspace}/${run.facts.project}`,
       title,
-      prompt: reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }),
-      ...(plan?.reviewer ? { model: { kind: 'pick', pick: plan.reviewer } } : {}),
+      prompt: reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }, tiers ?? NO_MODELS),
+      ...(plan?.reviewer ? { model: { kind: 'tier', tier: plan.reviewer.model, effort: plan.reviewer.effort } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
       tree: {
         branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.at)}`,

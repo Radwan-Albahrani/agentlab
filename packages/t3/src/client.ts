@@ -21,15 +21,17 @@ import {
 } from './db/chats.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch, type WatchAsk, type Watched } from './db/watch.ts';
+import type { ModelSettings, Resolved } from '@agentlab/core/models';
 import type { Pick } from '@agentlab/platform/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';
 import { failure, NotSettled, T3Refused, T3Unreachable } from './errors.ts';
-import { claudeDefault, defaultSelection, modelArgs, modelId, strongestModel, type Model } from './models.ts';
+import { defaultSelection, modelArgs, modelId, type Model } from './models.ts';
 import { op } from './op.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { environmentId, serverStarted, type Json } from './runtime.ts';
+import { tiers } from './tiers.ts';
 
 export type { Pending, Turn, Watched, WatchAsk, Model, Pick };
 export type { Exec, ExecOptions, Run } from './cli.ts';
@@ -43,6 +45,7 @@ export interface Where {
 // Where T3 is and how to run it: enough for actions too.
 export interface Config extends Where, cli.Reach {
   state: string; // a private folder of agentlab's own, for files T3's CLI reads (a check's schema)
+  modelSettings?: () => ModelSettings; // the owner's model settings (Accounts' models feature); the defaults when none
 }
 
 export interface ChatRuns extends RunsRead {
@@ -128,9 +131,10 @@ export interface T3Client extends T3Reads {
   watched(ask: WatchAsk): Effect.Effect<Watched, T3Unreachable>; // a hub ping poll's read
   selection: {
     default: () => Json | undefined; // T3's default model
-    strongest: () => Json | undefined; // the strongest of its provider's models
-    claude: () => boolean; // the default runs on Claude
   };
+  // what each tier runs on, on the default's provider: from T3's settings, manifest and live listing (tiers.ts);
+  // undefined when T3 reports no model
+  tiers: Effect.Effect<Resolved | undefined>;
 }
 
 export class T3 extends Context.Service<T3, T3Client>()('agentlab/T3') {}
@@ -245,6 +249,8 @@ export function client(c: Config): T3Client {
     );
   const command = (label: string, cmd: Json) => call(label, () => cli.orchestrate(c, label, cmd));
 
+  const tiersOf = Effect.suspend(() => tiers(c));
+
   const defaultBase = (project: string) =>
     Effect.promise(async () => {
       const got = await c.exec(['git', '-C', project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
@@ -255,13 +261,16 @@ export function client(c: Config): T3Client {
 
   const startNew = (s: Start, prompt: string) =>
     Effect.gen(function* startNew() {
+      // T3's own default model needs no tiers unless an effort is asked for
+      const needsTiers = s.model && (s.model.kind === 'tier' || s.model.effort);
+      const model = s.model ? { asked: s.model, resolved: needsTiers ? yield* tiersOf : undefined } : undefined;
       const tree = s.tree
         ? ['--worktree', s.tree.base || (yield* defaultBase(s.project)), '--branch', s.tree.branch]
         : [];
       const args = cli.startArgs({
         project: s.project,
         title: s.title,
-        ...(s.model ? { model: modelArgs(c.userdata, s.model) } : {}),
+        ...(model ? { model: modelArgs(model.resolved, model.asked) } : {}),
         tree,
         ...(s.wait ? { wait: true } : {}),
       });
@@ -415,13 +424,14 @@ export function client(c: Config): T3Client {
         'start-check',
         { project },
         Effect.gen(function* startCheck() {
-          const thread = yield* start({ project, title, prompt: primer, model: { kind: 'fast' }, wait: true });
+          const quick: Model = { kind: 'tier', tier: 'quick', effort: 'lowest' };
+          const thread = yield* start({ project, title, prompt: primer, model: quick, wait: true });
           yield* command('watch check mode', {
             type: 'thread.runtime-mode.set',
             threadId: thread,
             runtimeMode: APPROVAL_REQUIRED,
           });
-          return { thread, model: modelId(c.userdata, { kind: 'fast' }) };
+          return { thread, model: modelId(yield* tiersOf, quick) };
         }),
       ),
     release: (thread) => op('release', { chat: thread }, release(thread)),
@@ -500,11 +510,8 @@ export function client(c: Config): T3Client {
         read('a ping poll', (db) => watch(db, ask)),
         'onError',
       ),
-    selection: {
-      default: () => defaultSelection(c.userdata),
-      strongest: () => strongestModel(c.userdata),
-      claude: () => claudeDefault(c.userdata),
-    },
+    selection: { default: () => defaultSelection(c.userdata) },
+    tiers: tiersOf,
   };
 }
 

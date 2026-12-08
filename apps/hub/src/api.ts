@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ActInput } from '@agentlab/core/watch';
+import { ModelSettings } from '@agentlab/core/models';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
 import { apps, chatApps, companions, displayName } from './cluster.ts';
@@ -134,6 +135,8 @@ export const GET: readonly Route[] = [
     }
   }),
   route('GET', `/api/agents/${AGENT}/onboarding`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'onboarding', {})),
+  // the model tiers as T3 reports them and the owner's model settings (Token efficiency mode)
+  route('GET', `/api/agents/${AGENT}/models`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'models', {})),
   route('GET', `/api/agents/${AGENT}/devices`, OWN(['agent.pairing']), (v, m) =>
     v.hub.agents.get(m[0] ?? '', 'devices', {}),
   ),
@@ -328,6 +331,12 @@ export const POST: readonly Route[] = [
   route('POST', `/api/agents/${AGENT}/nudges/restore`, OWN(), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'nudgeRestore', { run: str(b['run']) }), 'Scheduled again.'),
   ),
+  // the owner's model settings saved whole
+  route('POST', `/api/agents/${AGENT}/models`, OWN(), (v, m, b) => {
+    const settings = ModelSettings.safeParse(b);
+    if (!settings.success) throw new Refusal('Those model settings are not valid.');
+    return v.hub.agents.post(m[0] ?? '', 'saveModels', settings.data);
+  }),
   route('POST', `/api/agents/${AGENT}/devices/revoke`, OWN(['agent.pairing']), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'revokeDevice', { id: str(b['id']) }), 'Signed out.'),
   ),

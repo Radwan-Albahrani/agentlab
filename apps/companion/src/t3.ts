@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs';
 import { CallError, client, type Client } from '@agentlab/core';
 import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/core/bridge';
+import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
 import { readNow, reads, serverStarted as startedAt, type Where } from '@agentlab/t3';
 import { epoch, type T3 } from '@agentlab/t3/db';
 import {
@@ -147,15 +148,15 @@ export async function pauseClosed(tid: string): Promise<string> {
   }
 }
 
-// Start a chat (standard: on Sonnet, which hands bigger work to the default model) -> [threadId, error]. requestId
-// makes a retried start get the chat the first one opened.
+// Start a chat -> [threadId, error]: on T3's default model, on the owner's tier for Leafy's tasks (which hands bigger
+// work to the default model), or on a tier. requestId makes a retried start get the chat the first one opened.
 export async function startThread(
   project: string,
   title: string,
   message: string,
   requestId: string,
-  tier: 'standard' | 'default' = 'default',
-  effort?: 'low' | 'medium' | 'high',
+  tier: 'default' | 'leafy' | Tier = 'default',
+  effort?: Effort,
 ): Promise<[string | null, string]> {
   try {
     const { threadId } = await api().start({
@@ -201,20 +202,40 @@ export async function escalate(thread: string): Promise<Reply> {
   return done(() => api().escalate({ thread }));
 }
 
-// One model call on the agent's own provider: the quick model, or Sonnet (`standard`) or Opus (`deep`) with a larger
-// prompt; '' when it failed.
+// One model call on the agent's own provider: on the owner's triage tier unless a tier is asked for (a larger prompt
+// for the standard and deep ones); '' when it failed.
 export async function triage(
   prompt: string,
-  model: 'quick' | 'standard' | 'deep' = 'quick',
-  effort?: 'low' | 'medium',
+  model?: Tier,
+  effort?: Effort,
 ): Promise<{ ok: boolean; text: string; error: string }> {
   try {
-    const message = prompt.slice(0, model === 'quick' ? 20_000 : MAX_TRIAGE);
+    const message = prompt.slice(0, !model || model === 'quick' ? 20_000 : MAX_TRIAGE);
     const { text } = await api().triage({ message, model, ...(effort ? { effort } : {}) });
     return { ok: true, text, error: '' };
   } catch (error) {
     return { ok: false, text: '', error: why(error) };
   }
+}
+
+const MODELS_KEPT_MS = 60_000;
+let known: { view: ModelsView; at: number } | undefined;
+
+// What each tier runs on and the owner's model settings, as the agent's Accounts reports them (asked at most once a
+// minute); null when it does not answer.
+export async function models(): Promise<ModelsView | null> {
+  if (known && Date.now() - known.at < MODELS_KEPT_MS) return known.view;
+  try {
+    known = { view: await api().models({}), at: Date.now() };
+    return known.view;
+  } catch {
+    return null;
+  }
+}
+
+// Tests forget what was asked.
+export function forgetModels(): void {
+  known = undefined;
 }
 
 export async function handovers(): Promise<

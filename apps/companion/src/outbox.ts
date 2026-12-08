@@ -17,7 +17,7 @@
 //   {"type": "credential", "for", "service", "url", "username", "password", "note"}
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
-//   {"type": "escalate", "why": "..."}                      a chat on Sonnet hands on (tasks.escalate)
+//   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
 // review.json is a PR review's own hand-over (reviews.ts).
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { writeFileAtomic } from '@agentlab/platform/files';

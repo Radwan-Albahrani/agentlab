@@ -11,6 +11,8 @@ import type { Exec, ExecOptions } from '../../../../packages/t3/src/cli.ts';
 import { client, type Config, type T3Client } from '../../../../packages/t3/src/client.ts';
 import { RESTART_CUT_S } from '../../../../packages/t3/src/ended.ts';
 import { fakeT3Mcp, type FakeMcp } from '../../../../packages/t3/src/testing.ts';
+import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
+import { CLAUDE, listing, manifestFile } from '../../../support/t3-models.ts';
 
 const root = mkdtempSync(join(tmpdir(), 't3-client-'));
 let n = 0;
@@ -39,6 +41,7 @@ beforeEach(() => {
   refuseStop = '';
   answer = () => ok({});
   mcp = fakeT3Mcp({
+    orchestrator_capabilities: () => listing({ ...CLAUDE, instance: 'claude' }),
     'thread.stop': (args) => {
       if (refuseStop) return new Error(refuseStop);
       if (stopSettles) db.interrupt(stamp(now())); // the chat and the chats it started
@@ -68,6 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTiers();
   mcp.stop();
   db.close();
 });
@@ -88,13 +92,17 @@ describe('start', () => {
         providerInstances: { claude: { driver: 'claudeAgent' } },
       }),
     );
+    writeFileSync(
+      join(dir, 'userdata', 'model-manifest.json'),
+      JSON.stringify(manifestFile({ ...CLAUDE, instance: 'claude' })),
+    );
     answer = (argv) => (argv[0] === 'git' ? ok({}) : ok({ threadId: 't1' }));
     const thread = await run(
       t3.start({
         project: '/work/app',
         title: 'Fix the bug',
         prompt: 'Do it',
-        model: { kind: 'default', effort: 'high' },
+        model: { kind: 'default', effort: 'highest' },
         tree: { branch: 'fix/bug', base: 'origin/main' },
       }),
     );
@@ -111,7 +119,7 @@ describe('start', () => {
       '--model',
       'claude-opus-5-5',
       '--option',
-      'effort=high',
+      'effort=max',
       '--worktree',
       'origin/main',
       '--branch',
@@ -120,6 +128,35 @@ describe('start', () => {
       '-',
     ]);
     expect(start?.input).toBe('Do it');
+  });
+
+  test('a tier starts on the model T3 reports for it, resolved once and again only when T3 or the settings change', async () => {
+    const settings = join(dir, 'userdata', 'settings.json');
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        defaultModelSelection: { instanceId: 'claude', model: 'claude-opus-5-5' },
+        providerInstances: { claude: { driver: 'claudeAgent' } },
+      }),
+    );
+    writeFileSync(
+      join(dir, 'userdata', 'model-manifest.json'),
+      JSON.stringify(manifestFile({ ...CLAUDE, instance: 'claude' })),
+    );
+    answer = () => ok({ threadId: 't1' });
+    const asked = () => mcp.calls.filter((c) => c.tool === 'orchestrator_capabilities').length;
+    const start = () =>
+      run(t3.start({ project: 'p', title: 't', prompt: 'x', model: { kind: 'tier', tier: 'standard' } }));
+    await start();
+    await start();
+    expect(asked()).toBe(1);
+    expect(ran.find((r) => r.argv[1] === 'thread')?.argv).toContain('claude-sonnet-5-5');
+    writeFileSync(
+      settings,
+      JSON.stringify({ defaultModelSelection: { instanceId: 'claude', model: 'claude-sonnet-5-5' } }),
+    );
+    await start();
+    expect(asked()).toBe(2);
   });
 
   test('a keyed start finds the chat a cut-off start made instead of making another', async () => {

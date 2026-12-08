@@ -30,9 +30,10 @@ import {
 import { stageOf, type Effect as Owes, type PipelineSnapshot } from './pipeline-machine.ts';
 import type { Finding, Part } from './handoff.ts';
 import type { SavedTurn } from './turn-machine.ts';
+import type { ModelSettings } from '@agentlab/core/models';
+import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '../ctx.ts';
-import { REVIEW_MODELS } from '@agentlab/t3';
 import type { RunsDb } from '../db/index.ts';
 import type { Services } from './core/services.ts';
 import type { ToDocket } from './link.ts';
@@ -166,7 +167,7 @@ export interface PipelineDeps {
   workspace: Workspace;
   ask(prompt: string): Promise<string>; // one quick model call's answer ('' : none)
   rung: Rung; // one call to a rung of the review ladder (null: it failed or was too slow)
-  claude(): boolean; // the agent's default model is Claude's, which the ladder's models are
+  modelSettings(): ModelSettings; // the owner's model settings: which tier each kind of work starts on
   pollMs: number; // a working run's ticks
   pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
   companionWaitS: number; // so is one it picked up but has not handed back by then
@@ -278,13 +279,13 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
   );
 }
 
-export function reviewPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts): string {
+export function reviewPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts, models: Models): string {
   return reviewBrief({
     pr: facts.pr,
     issue: dispatch.issue,
     box: folder(d, runId),
     plan: facts.reviewPlan,
-    models: REVIEW_MODELS,
+    models,
   });
 }
 

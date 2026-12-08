@@ -23,7 +23,9 @@ import { keyOf, newTask, reload, reviewOf, save, state } from '#companion/src/st
 import * as t3 from '#companion/src/t3.ts';
 import * as tasks from '#companion/src/tasks.ts';
 import { say } from '@agentlab/platform/chat/when';
+import { DEFAULT_SETTINGS, type ModelsView } from '@agentlab/core/models';
 import { FakeGitHub, PATCH, REPO } from '../../support/fakes/github.ts';
+import { CLAUDE, tiersOf } from '../../../support/t3-models.ts';
 import { agentSends } from '../../support/helpers-decisions.ts';
 import { holdReviews, type ReviewQueue } from '../../support/helpers-reviews.ts';
 
@@ -386,6 +388,9 @@ describe('starting a review', () => {
   });
 });
 
+// What the agent's Accounts reports for a Claude agent (the fixtures' models).
+const claudeView = (): ModelsView => ({ tiers: tiersOf(CLAUDE), settings: DEFAULT_SETTINGS });
+
 describe('asking in a chat', () => {
   test('asking in slack reviews in that thread', async () => {
     await receive(
@@ -403,7 +408,7 @@ describe('asking in a chat', () => {
     const tiers: string[] = [];
     const briefs: string[] = [];
     const efforts: (string | undefined)[] = [];
-    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       return Promise.resolve({ ok: true, text: 'standard', error: '' });
@@ -421,8 +426,8 @@ describe('asking in a chat', () => {
       await receive(route, { channel: 'C1', ts, user: OWNER, text: `<@BCOMPANION> ${said}` }, true);
     }
     await poll();
-    expect(tiers).toEqual(['default', 'default']);
-    expect(efforts).toEqual(['medium', 'medium']);
+    expect(tiers).toEqual(['deep', 'deep']);
+    expect(efforts).toEqual(['default', 'default']);
     // each climbed the whole ladder: Haiku, Sonnet on the diff, Opus on the diff
     expect(asked.filter((m) => m === 'quick')).toHaveLength(2);
     expect(asked.filter((m) => m === 'standard')).toHaveLength(2);
@@ -433,34 +438,34 @@ describe('asking in a chat', () => {
       expect(b).toContain('e. What the PR takes away');
     }
     for (const t of Object.values(state.tasks)) {
-      expect(reviewOf(t).plan).toMatchObject({ sized: 'none', reviewer: { model: 'opus', effort: 'medium' } });
+      expect(reviewOf(t).plan).toMatchObject({ sized: 'none', reviewer: { model: 'deep', effort: 'default' } });
       expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
     }
   });
 
   test('when Sonnet fails, Opus at medium sizes the review', async () => {
     const asked: (string | undefined)[] = [];
-    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       if (model === 'standard') return Promise.resolve({ ok: false, text: '', error: 'down' });
       const facets = '"risk": false, "guard": false, "runnable": true, "removes": false';
       const text =
         model === 'deep'
-          ? `{"complexity": "small", ${facets}, "lead": "sonnet"}`
+          ? `{"complexity": "small", ${facets}, "lead": "standard"}`
           : `{"complexity": "small", ${facets}, "sure": false}`;
       return Promise.resolve({ ok: true, text, error: '' });
     });
     spyOn(t3, 'startThread').mockResolvedValue(['T_OPUS', '']);
     const t = await started();
     expect(asked).toEqual(['quick', 'standard', 'deep']);
-    expect(reviewOf(t).plan).toMatchObject({ sized: 'opus', reviewer: { model: 'sonnet', effort: 'low' } });
+    expect(reviewOf(t).plan).toMatchObject({ sized: 'deep', reviewer: { model: 'standard', effort: 'lowest' } });
   });
 
   test('a small review starts on Sonnet with the lanes its sizing chose, and keeps the plan', async () => {
     const tiers: string[] = [];
     const briefs: string[] = [];
-    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
     spyOn(t3, 'triage').mockResolvedValue({
       ok: true,
       text: '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": true}',
@@ -475,21 +480,21 @@ describe('asking in a chat', () => {
     });
     const t = await started();
     expect(tiers).toEqual(['standard']);
-    expect(efforts).toEqual(['low']);
+    expect(efforts).toEqual(['lowest']);
     expect(briefs[0]).toContain('claude-sonnet-5-5');
     expect(briefs[0]).toContain('- lane c: target.model "claude-haiku-5-5"');
-    expect(reviewOf(t).plan).toMatchObject({ complexity: 'small', reviewer: { model: 'sonnet', effort: 'low' } });
+    expect(reviewOf(t).plan).toMatchObject({ complexity: 'small', reviewer: { model: 'standard', effort: 'lowest' } });
     expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'c', 'd']);
   });
 
-  test('an unsure quick model sends the diff to Sonnet at medium effort, which sizes it and keeps the plan', async () => {
+  test('an unsure quick model sends the diff to the standard tier at its default effort, which sizes it and keeps the plan', async () => {
     const calls: [string, string | undefined, string | undefined][] = [];
-    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
     spyOn(t3, 'triage').mockImplementation((prompt, model, effort) => {
       calls.push([prompt, model, effort]);
       const text =
         model === 'standard'
-          ? '{"complexity": "medium", "risk": false, "guard": false, "runnable": true, "removes": false, "lead": "sonnet"}'
+          ? '{"complexity": "medium", "risk": false, "guard": false, "runnable": true, "removes": false, "lead": "standard"}'
           : '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": false}';
       return Promise.resolve({ ok: true, text, error: '' });
     });
@@ -500,26 +505,26 @@ describe('asking in a chat', () => {
     });
     const t = await started();
     expect(calls.map(([, model, effort]) => [model, effort])).toEqual([
-      ['quick', undefined],
-      ['standard', 'medium'],
+      ['quick', 'lowest'],
+      ['standard', 'default'],
     ]);
     expect(calls[1]?.[0]).toContain('Diff:');
     expect(tiers).toEqual(['standard']);
-    expect(reviewOf(t).plan).toMatchObject({ sized: 'sonnet', complexity: 'medium', guard: false });
-    expect(reviewOf(t).plan?.reviewer).toEqual({ model: 'sonnet', effort: 'medium' });
+    expect(reviewOf(t).plan).toMatchObject({ sized: 'standard', complexity: 'medium', guard: false });
+    expect(reviewOf(t).plan?.reviewer).toEqual({ model: 'standard', effort: 'default' });
   });
 
-  test('a review is not sized when the agent is not on Claude, and a saved old switch changes nothing', async () => {
+  test('a review is not sized when Accounts reports no models, and a saved old switch changes nothing', async () => {
     const asked: string[] = [];
     spyOn(t3, 'triage').mockImplementation((prompt) => {
       asked.push(prompt);
       return Promise.resolve({ ok: true, text: '{}', error: '' });
     });
     const empty = { title: '', body: '', files: [], changed: 0 } as never;
-    spyOn(config, 'claudeAgent').mockReturnValue(false);
+    spyOn(t3, 'models').mockResolvedValue(null);
     expect(await reviews.size(empty)).toBeNull();
     expect(asked).toEqual([]);
-    spyOn(config, 'claudeAgent').mockReturnValue(true);
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
     setSettings({ review_triage: false }); // the setting #175 had: a saved value is ignored, never an error
     expect((await reviews.size(empty))?.sized).toBe('none'); // asked, nothing usable came back: Opus leads every lane
     expect(asked.length).toBeGreaterThan(0);

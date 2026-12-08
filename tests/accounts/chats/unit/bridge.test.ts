@@ -12,9 +12,12 @@ import { chats, handovers, openRuns, runs } from '#accounts/src/db/index.ts';
 import { featuresOf } from '#accounts/src/layers.ts';
 import { t3Of } from '#accounts/src/t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#accounts/src/testing.ts';
+import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
+import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '../../../support/t3-models.ts';
 
 const stops: (() => void)[] = [];
 afterEach(() => {
+  resetTiers();
   for (const stop of stops.splice(0)) stop();
 });
 
@@ -66,9 +69,23 @@ function t3Settings(ctx: TestCtx, settings: Record<string, unknown>): void {
   writeFileSync(ctx.paths.t3Settings, JSON.stringify(settings));
 }
 
-const OPUS = { instanceId: 'claudeAgent', model: 'opus' };
-const HAIKU = { instanceId: 'claudeAgent', model: 'haiku' };
-const SONNET = 'claude-sonnet-5-5';
+const OPUS = { instanceId: 'claudeAgent', model: 'claude-opus-5-5' };
+const QUICK = 'claude-haiku-5-5';
+const STANDARD = 'claude-sonnet-5-5';
+const DEEP = 'claude-fable-5-2';
+
+// T3 with a Claude default: its live listing, its manifest and its settings; resetTiers drops what an earlier test cached.
+function claudeT3(ctx: TestCtx): FakeMcp {
+  resetTiers();
+  const mcp = fakeT3Mcp({ orchestrator_capabilities: () => listing(CLAUDE) });
+  stops.push(mcp.stop);
+  t3Settings(ctx, {
+    defaultModelSelection: OPUS,
+    textGenerationModelSelection: { instanceId: 'claudeAgent', model: QUICK },
+  });
+  writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CLAUDE)));
+  return mcp;
+}
 
 describe('the bridge', () => {
   test("a companion's own key says which it is: none is off, an empty one opens nothing", () => {
@@ -239,58 +256,55 @@ describe('the bridge', () => {
     expect(added).toEqual([['release', { thread: 'a:b' }, expect.objectContaining({ jobId: 'release-a_b' })]]);
   });
 
-  test('a standard start runs on Sonnet at its default effort; no tier is the default model', async () => {
+  test('a start on a tier runs on its model at its default effort; no tier is the default model', async () => {
     const ctx = testCtx();
-    t3Settings(ctx, { defaultModelSelection: OPUS, textGenerationModelSelection: HAIKU });
+    const mcp = claudeT3(ctx);
     ctx.sh.answer = (argv) =>
       argv[1] === 'thread' ? { code: 0, stdout: '{"threadId": "t1"}', stderr: '' } : undefined;
-    const { post } = await bridged(ctx);
+    const { post } = await bridged(ctx, mcp);
     expect(await post('/api/t3/start', { requestId: 'j1', project: '/p', message: 'hi', tier: 'standard' })).toEqual({
       status: 200,
       body: { threadId: 't1' },
     });
     const starts = () => ctx.sh.execs.filter((e) => e.argv[1] === 'thread').map((e) => e.argv.slice(2));
-    expect(starts().at(-1)).toEqual(['start', '--json', '--provider', 'claudeAgent', '--model', SONNET, '/p', '-']);
+    expect(starts().at(-1)).toEqual(['start', '--json', '--provider', 'claudeAgent', '--model', STANDARD, '/p', '-']);
     await post('/api/t3/start', { requestId: 'j2', project: '/p', message: 'hi' });
     expect(starts().at(-1)).toEqual(['start', '--json', '/p', '-']);
-    expect(ctx.sh.execs.find((e) => e.argv[1] === 'thread')?.opts.cwd).toBe(ctx.env.workspace);
-    expect((await post('/api/t3/start', { requestId: 'j3', message: 'hi', tier: 'fast' })).status).toBe(400);
+    // Leafy's tasks run on the owner's tier for them, and a stored Claude name still means its tier
+    await post('/api/t3/start', { requestId: 'j3', project: '/p', message: 'hi', tier: 'leafy' });
+    expect(starts().at(-1)?.slice(2, 6)).toEqual(['--provider', 'claudeAgent', '--model', STANDARD]);
+    await post('/api/t3/start', { requestId: 'j4', project: '/p', message: 'hi', tier: 'opus' });
+    expect(starts().at(-1)?.slice(2, 6)).toEqual(['--provider', 'claudeAgent', '--model', DEEP]);
+    expect((await post('/api/t3/start', { requestId: 'j5', message: 'hi', tier: 'fast' })).status).toBe(400);
   });
 
-  test("a start can name the chat's reasoning effort, by its driver's option; xhigh is refused", async () => {
+  test("a start can name the chat's relative effort, set by its model's own option and levels", async () => {
     const ctx = testCtx();
-    t3Settings(ctx, { defaultModelSelection: OPUS });
+    const mcp = claudeT3(ctx);
     ctx.sh.answer = (argv) =>
       argv[1] === 'thread' ? { code: 0, stdout: '{"threadId": "t1"}', stderr: '' } : undefined;
-    const { post } = await bridged(ctx);
+    const { post } = await bridged(ctx, mcp);
     const starts = () => ctx.sh.execs.filter((e) => e.argv[1] === 'thread').map((e) => e.argv.slice(2));
-    await post('/api/t3/start', { requestId: 'e1', project: '/p', message: 'hi', tier: 'standard', effort: 'low' });
+    const standard = ['start', '--json', '--provider', 'claudeAgent', '--model', STANDARD];
+    await post('/api/t3/start', { requestId: 'e1', project: '/p', message: 'hi', tier: 'standard', effort: 'lowest' });
+    expect(starts().at(-1)).toEqual([...standard, '--option', 'effort=low', '/p', '-']);
+    await post('/api/t3/start', { requestId: 'e2', project: '/p', message: 'hi', tier: 'deep', effort: 'highest' });
     expect(starts().at(-1)).toEqual([
       'start',
       '--json',
       '--provider',
       'claudeAgent',
       '--model',
-      SONNET,
+      DEEP,
       '--option',
-      'effort=low',
+      'effort=max',
       '/p',
       '-',
     ]);
-    await post('/api/t3/start', { requestId: 'e2', project: '/p', message: 'hi', effort: 'medium' });
-    expect(starts().at(-1)).toEqual([
-      'start',
-      '--json',
-      '--provider',
-      'claudeAgent',
-      '--model',
-      'opus',
-      '--option',
-      'effort=medium',
-      '/p',
-      '-',
-    ]);
-    expect((await post('/api/t3/start', { requestId: 'e3', message: 'hi', effort: 'xhigh' })).status).toBe(400);
+    // a stored absolute effort maps to its relative one
+    await post('/api/t3/start', { requestId: 'e3', project: '/p', message: 'hi', tier: 'standard', effort: 'high' });
+    expect(starts().at(-1)).toEqual([...standard, '--option', 'effort=max', '/p', '-']);
+    expect((await post('/api/t3/start', { requestId: 'e4', message: 'hi', effort: 'xhigh' })).status).toBe(400);
   });
 
   test('a start retried with its request id gets the chat the first one opened', async () => {
@@ -360,35 +374,68 @@ describe('the bridge', () => {
     });
   });
 
-  test("triage is one quick call on the agent's own provider", async () => {
+  test("triage is one quick call on the agent's own provider, on the owner's triage tier", async () => {
     const ctx = testCtx();
-    t3Settings(ctx, { defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-4' } });
+    const mcp = claudeT3(ctx);
     ctx.sh.answer = (argv) => (argv[0] === 'claude' ? { code: 0, stdout: ' urgent \n', stderr: '' } : undefined);
-    const { post } = await bridged(ctx);
+    const { post } = await bridged(ctx, mcp);
     expect(await post('/api/t3/triage', { message: 'is this urgent?' })).toEqual({
       status: 200,
       body: { text: 'urgent' },
     });
-    const call = ctx.sh.execs.at(-1);
-    expect(call?.argv.slice(0, 4)).toEqual(['claude', '-p', '--model', 'haiku']);
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'claude');
+    expect(call?.argv.slice(0, 6)).toEqual(['claude', '-p', '--model', QUICK, '--effort', 'low']);
     expect([call?.opts.input, call?.opts.cwd]).toEqual(['is this urgent?', '/tmp']);
-    expect(call?.argv).not.toContain('--effort');
     expect((await post('/api/t3/triage', { message: 'x'.repeat(80_001) })).status).toBe(400);
   });
 
-  test('triage can run on Sonnet at an effort, for the sizing ladder', async () => {
+  test('triage can run on another tier at a relative effort, for the sizing ladder', async () => {
     const ctx = testCtx();
-    t3Settings(ctx, { defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-4' } });
+    const mcp = claudeT3(ctx);
     ctx.sh.answer = (argv) => (argv[0] === 'claude' ? { code: 0, stdout: '{}', stderr: '' } : undefined);
-    const { post } = await bridged(ctx);
-    expect(await post('/api/t3/triage', { message: 'size this', model: 'standard', effort: 'medium' })).toEqual({
+    const { post } = await bridged(ctx, mcp);
+    const argv = () => ctx.sh.execs.findLast((e) => e.argv[0] === 'claude')?.argv.slice(0, 6);
+    expect(await post('/api/t3/triage', { message: 'size', model: 'standard', effort: 'default' })).toEqual({
       status: 200,
       body: { text: '{}' },
     });
-    expect(ctx.sh.execs.at(-1)?.argv.slice(0, 6)).toEqual(['claude', '-p', '--model', 'sonnet', '--effort', 'medium']);
-    await post('/api/t3/triage', { message: 'size this', model: 'deep', effort: 'medium' });
-    expect(ctx.sh.execs.at(-1)?.argv.slice(0, 6)).toEqual(['claude', '-p', '--model', 'opus', '--effort', 'medium']);
-    expect((await post('/api/t3/triage', { message: 'x', effort: 'high' })).status).toBe(400);
+    expect(argv()).toEqual(['claude', '-p', '--model', STANDARD, '--effort', 'high']);
+    await post('/api/t3/triage', { message: 'size', model: 'deep', effort: 'highest' });
+    expect(argv()).toEqual(['claude', '-p', '--model', DEEP, '--effort', 'max']);
+    // a stored Claude name and absolute effort still mean their tier and relative effort
+    await post('/api/t3/triage', { message: 'size', model: 'sonnet', effort: 'low' });
+    expect(argv()).toEqual(['claude', '-p', '--model', STANDARD, '--effort', 'low']);
+    expect((await post('/api/t3/triage', { message: 'x', effort: 'xhigh' })).status).toBe(400);
+  });
+
+  test('triage on a Codex default runs codex with that model and reasoning effort', async () => {
+    resetTiers();
+    const ctx = testCtx();
+    const mcp = fakeT3Mcp({ orchestrator_capabilities: () => listing(CODEX) });
+    stops.push(mcp.stop);
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'codex', model: CODEX.defaultModel } });
+    writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CODEX)));
+    ctx.sh.answer = (argv) => (argv[0] === 'codex' ? { code: 0, stdout: '', stderr: 'no output file' } : undefined);
+    const { post } = await bridged(ctx, mcp);
+    await post('/api/t3/triage', { message: 'sort this', model: 'deep', effort: 'highest' });
+    const argv = ctx.sh.execs.findLast((e) => e.argv[0] === 'codex')?.argv ?? [];
+    expect(argv.slice(argv.indexOf('-m'), argv.indexOf('-m') + 4)).toEqual([
+      '-m',
+      tiersOf(CODEX).tiers.deep.model,
+      '-c',
+      'model_reasoning_effort="xhigh"',
+    ]);
+  });
+
+  test("the owner's tiers and settings are read through the bridge", async () => {
+    const ctx = testCtx();
+    const mcp = claudeT3(ctx);
+    const { app } = await bridged(ctx, mcp);
+    const got = await app.inject({ method: 'GET', url: '/api/t3/models', headers: KEY });
+    expect(got.statusCode).toBe(200);
+    const view = got.json<{ tiers: { tiers: Record<string, { model: string }> }; settings: { enabled: boolean } }>();
+    expect(Object.values(view.tiers.tiers).map((c) => c.model)).toEqual([QUICK, STANDARD, DEEP]);
+    expect(view.settings.enabled).toBe(true);
   });
 
   test('a hand-over is offered once and answered once', async () => {

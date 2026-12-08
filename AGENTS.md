@@ -15,8 +15,13 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
 
 ## Models for helpers
 
-Run every delegate, subagent, child thread and workflow step on Sonnet, and triage (sorting, classifying, short checks,
-log and diff skims) on Haiku. Use another model for a helper only when the person you work for asks for it.
+Your session's instructions (your CLAUDE.md or AGENTS.md, written for this agent) list the concrete model and efforts of
+each tier on your provider. When Token efficiency mode is on there, run every delegate, subagent, child thread and
+workflow step on the **standard** tier and triage (sorting, classifying, short checks, log and diff skims) on the
+**quick** tier, at the efforts listed. A tier is a position among your provider's current models, so this holds for
+Claude, Codex or any provider: ask T3 (`orchestrator_capabilities`) when you have no list. Use the **deep** tier, or
+another model, for a helper only when the person you work for asks for it. Delegate what can be done alone and read back
+as a result; keep your own conversation on the model they picked.
 
 ## Tests clean up after themselves
 

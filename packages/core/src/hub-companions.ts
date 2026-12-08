@@ -10,6 +10,7 @@ import {
   PHASES,
   ROUTE_BY,
 } from './companion-model.ts';
+import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
 import { z } from 'zod';
 import { WhatsappLink } from './channels.ts';
@@ -295,12 +296,13 @@ export type PullOutcome = z.infer<typeof PullOutcome>;
 export const ReviewPlan = z.object({
   complexity: z.enum(['trivial', 'small', 'medium', 'large']),
   risk: z.boolean(),
-  guard: z.boolean(), // security, secrets, data loss or shared-state concurrency: Opus runs the correctness lanes
-  sized: z.enum(['haiku', 'sonnet', 'opus', 'none']), // none: no model could size it, Opus leads every lane
-  reviewer: z.enum(['sonnet', 'opus']),
-  advised: z.number().optional(), // questions the lead put to the Opus advisor
+  guard: z.boolean(), // security, secrets, data loss or shared-state concurrency: the deep tier runs the correctness lanes
+  // a review stored before tiers names its models by Claude's names: each reads as its tier
+  sized: z.preprocess(tierOfStored, z.enum([...TIERS, 'none', 'fixed'])), // none: no model could size it; fixed: the owner's tier
+  reviewer: z.preprocess(tierOfStored, z.enum(['standard', 'deep'])),
+  advised: z.number().optional(), // questions the lead put to the deep-tier advisor
   lanes: z.number(),
-  models: z.string(), // "lead low · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
+  models: z.string(), // "lead lowest · Quick/lowest context · lanes Quick/lowest c, Standard/lowest a d · Standard/lowest verify"
 });
 export type ReviewPlan = z.infer<typeof ReviewPlan>;
 

@@ -3,6 +3,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { companion, handed, toReview } from '#accounts/src/docket/core/flows.ts';
 import { decide, startRun, stopRun } from '#accounts/src/docket/core/owner.ts';
+import { CLAUDE, tiersOf } from '../../../support/t3-models.ts';
 import { dispatch, loudLog, quietLog, World } from '#accounts/src/docket/core/testing.ts';
 
 const worlds: World[] = [];
@@ -221,7 +222,7 @@ describe("the agent's own review chat on the ladder", () => {
   const SURE = '{"complexity":"small","risk":false,"guard":false,"runnable":true,"removes":false,"sure":true}';
 
   async function review(w: World) {
-    w.claude = true;
+    w.t3.tiers = tiersOf(CLAUDE);
     await toReview(w);
     const chat = w.t3.chats[1];
     if (!chat) throw new Error('no review chat');
@@ -230,45 +231,45 @@ describe("the agent's own review chat on the ladder", () => {
     return chat;
   }
 
-  test('Haiku sizes it, Sonnet leads on its effort, and the run says who sized, led and advised', async () => {
+  test('the quick tier sizes it, the standard tier leads on its effort, and the run says who sized, led and advised', async () => {
     const w = await world(false);
-    w.rungs = { haiku: SURE };
+    w.rungs = { quick: SURE };
     const chat = await review(w);
-    expect(w.asks).toEqual(['haiku']);
-    expect(chat.model).toEqual({ model: 'sonnet', effort: 'low' });
-    expect(chat.message).toContain('This chat runs on Sonnet');
+    expect(w.asks).toEqual(['quick']);
+    expect(chat.model).toEqual({ model: 'standard', effort: 'lowest' });
+    expect(chat.message).toContain('This chat runs on the standard tier (claude-sonnet-5-5)');
     expect(chat.message).toContain('the advisor');
     expect(chat.message).toContain('review.json');
-    expect(w.facts()?.reviewPlan).toMatchObject({ sized: 'haiku', advised: 2 });
+    expect(w.facts()?.reviewPlan).toMatchObject({ sized: 'quick', advised: 2 });
     const details = w.link.got.map((r) => r.detail);
-    expect(details.some((x) => x.startsWith('Haiku sized it · Sonnet lead'))).toBe(true);
-    expect(details.some((x) => x.includes('Haiku sized it · Sonnet lead · Opus advised 2×'))).toBe(true);
+    expect(details.some((x) => x.startsWith('Quick sized it · Standard lead'))).toBe(true);
+    expect(details.some((x) => x.includes('Quick sized it · Standard lead · Deep advised 2×'))).toBe(true);
   });
 
-  test('a guarded PR gets Opus on its correctness lanes, with Sonnet still the lead', async () => {
+  test('a guarded PR gets the deep tier on its correctness lanes, with the standard tier still the lead', async () => {
     const w = await world(false);
-    w.rungs = { haiku: SURE };
+    w.rungs = { quick: SURE };
     w.github.prFiles = [
       { filename: 'src/auth/session.ts', status: 'modified', additions: 5, deletions: 2, patch: '@@' },
     ];
     const chat = await review(w);
-    expect(typeof chat.model === 'object' && chat.model.model).toBe('sonnet');
+    expect(typeof chat.model === 'object' && chat.model.model).toBe('standard');
     expect(w.facts()?.reviewPlan?.guard).toBe(true);
-    expect(chat.message).toContain('run on Opus\ndirectly');
-    expect(chat.message).toContain('- lane a: target.model "claude-opus-5-5", target.options {"effort": "medium"}');
-    expect(chat.message).toContain('- lane b: target.model "claude-opus-5-5"');
+    expect(chat.message).toContain('run on the deep tier (claude-fable-5-2)\ndirectly');
+    expect(chat.message).toContain('- lane a: target.model "claude-fable-5-2", target.options {"effort": "medium"}');
+    expect(chat.message).toContain('- lane b: target.model "claude-fable-5-2"');
   });
 
-  test('when Haiku, Sonnet and Opus all fail, Opus leads with every lane', async () => {
+  test('when every rung fails, the deep tier leads with every lane', async () => {
     const w = await world(false);
     const chat = await review(w);
-    expect(w.asks).toEqual(['haiku', 'sonnet', 'opus']);
-    expect(chat.model).toEqual({ model: 'opus', effort: 'medium' });
+    expect(w.asks).toEqual(['quick', 'standard', 'deep']);
+    expect(chat.model).toEqual({ model: 'deep', effort: 'default' });
     expect(chat.message).toContain('no model could size it');
     expect(w.facts()?.reviewPlan?.sized).toBe('none');
   });
 
-  test('an agent that is not on Claude gets the plain brief on its default model', async () => {
+  test('an agent whose T3 reports no models gets the plain brief on its default model', async () => {
     const w = await world(false);
     await toReview(w);
     expect(w.asks).toEqual([]);

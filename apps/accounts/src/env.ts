@@ -90,6 +90,8 @@ export interface Paths {
   tools: string; // the tools updater's state: versions, and the releases it held back
   ghWired: string;
   flash: string;
+  modelSettings: string; // the owner's model settings (models feature)
+  modelTiers: string; // the tiers the agent's instructions were written from (agent-config reads it)
 }
 
 export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
@@ -136,5 +138,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     tools: join(config, 'tools.json'),
     ghWired: '/tmp/gh-post-done',
     flash: '/tmp/accounts-flash',
+    modelSettings: join(state, 'model-settings.json'),
+    modelTiers: join(config, 'model-tiers.json'),
   };
 }

@@ -1,0 +1,237 @@
+import { useState } from 'react';
+import { useParams } from 'react-router';
+import { useNav } from '../../../shared/api/queries';
+import { agentName } from '../../../shared/utils/hostAgent';
+import { TIERS, USES, type Tier, type Use } from '@agentlab/core/model-rules';
+import type { Chosen, ModelSettings, Resolved } from '@agentlab/core/models';
+import {
+  ChipMenu,
+  EmptyState,
+  FormSheet,
+  Group,
+  GlyphTile,
+  Icon,
+  page,
+  press,
+  Row,
+  Screen,
+  SkeletonRows,
+  Status,
+  Wraps,
+  SwitchRow,
+} from '@agentlab/ui';
+import { useModels, useSaveModels } from '../api/models';
+import { effortOptions, pinned, runLine, TIER_WORDS, USE_WORDS } from '../utils/tiers';
+
+const USE_ICONS: Record<Use, string> = {
+  helpers: 'branch',
+  triage: 'filter',
+  leafy: 'chat',
+  docket: 'checklist',
+  reviews: 'eye',
+};
+const tierOptions = TIERS.map((t) => ({ value: t, label: TIER_WORDS[t].title }));
+const reviewOptions = [{ value: 'ladder' as const, label: 'Ladder' }, ...tierOptions];
+
+/** Which model each kind of work runs on: one switch (Token efficiency mode), the three tiers as T3 reports them, and
+ * which tier each kind of work uses. */
+export default function Models() {
+  const { name = '' } = useParams();
+  const read = useModels(name);
+  const save = useSaveModels(name);
+  const host = useNav().data?.agents.find((a) => a.name === name)?.host;
+  const d = read.data;
+  return (
+    <Screen title="Models" back={{ label: agentName({ name, host }), to: `/agents/${name}` }} width="readable">
+      {read.isError && !d ? (
+        <EmptyState icon={<Icon name="alert" />} tone="warn" title="Can’t reach this agent">
+          {read.error.message}
+        </EmptyState>
+      ) : !d ? (
+        <SkeletonRows count={6} />
+      ) : (
+        <>
+          <Group footer="Run helpers and triage on lighter models, and compress command output (RTK), so your usage lasts longer.">
+            <SwitchRow
+              icon={<GlyphTile icon="bolt" />}
+              title="Token efficiency mode"
+              wrap
+              checked={d.settings.enabled}
+              onCheckedChange={(enabled) => void save({ ...d.settings, enabled })}
+            />
+          </Group>
+          {d.settings.enabled ? (
+            d.tiers ? (
+              <Tiers tiers={d.tiers} settings={d.settings} save={save} />
+            ) : (
+              <NoModels agent={name} />
+            )
+          ) : (
+            <Group footer="Everything runs on the agent’s own model and command output isn’t compressed. Its instructions say so.">
+              <Row
+                icon={<GlyphTile icon="sparkle" />}
+                title="Agent’s own model"
+                detail={d.tiers?.default ? runLine(d.tiers.default) : 'Whatever T3 chooses'}
+              />
+            </Group>
+          )}
+        </>
+      )}
+    </Screen>
+  );
+}
+
+function NoModels({ agent }: { agent: string }) {
+  return (
+    <>
+      <EmptyState icon={<Icon name="sparkle" />} title="No models yet">
+        T3 hasn’t reported any models for this agent. Sign in to Claude or Codex and they show up here.
+      </EmptyState>
+      <Group>
+        <Row
+          icon={<GlyphTile icon="key" />}
+          title="Sign-ins and connectors"
+          chevron
+          render={page(`/agents/${agent}/accounts`)}
+        />
+      </Group>
+    </>
+  );
+}
+
+type Save = (settings: ModelSettings) => Promise<boolean>;
+
+function Tiers({ tiers, settings, save }: { tiers: Resolved; settings: ModelSettings; save: Save }) {
+  const [editing, setEditing] = useState<Tier | null>(null);
+  const use = (key: Use, value: string) => void save({ ...settings, uses: { ...settings.uses, [key]: value } });
+  return (
+    <>
+      <Group
+        header="Tiers"
+        footer={`Auto follows the models T3 lists for ${tiers.driver}. Pin one to keep it, or set it back to auto.`}
+      >
+        {TIERS.map((t) => (
+          <Row
+            key={t}
+            icon={<GlyphTile icon="bolt" />}
+            title={TIER_WORDS[t].title}
+            detail={<Wraps>{runLine(tiers.tiers[t])}</Wraps>}
+            wrap
+            trailing={tiers.auto[t] ? <Status>Auto</Status> : <Status tone="info">Pinned</Status>}
+            chevron
+            render={press(() => {
+              setEditing(t);
+            })}
+          />
+        ))}
+      </Group>
+      <Group header="Used for">
+        {USES.map((u) => (
+          <Row
+            key={u}
+            title={USE_WORDS[u].title}
+            detail={<Wraps>{USE_WORDS[u].detail}</Wraps>}
+            icon={<GlyphTile icon={USE_ICONS[u]} />}
+            wrap
+            trailing={
+              <ChipMenu
+                label={USE_WORDS[u].title}
+                value={settings.uses[u]}
+                options={u === 'reviews' ? reviewOptions : tierOptions}
+                onChange={(v) => {
+                  use(u, v);
+                }}
+              />
+            }
+          />
+        ))}
+      </Group>
+      {editing && (
+        <TierSheet
+          key={editing}
+          tier={editing}
+          tiers={tiers}
+          settings={settings}
+          save={save}
+          onClose={() => {
+            setEditing(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function TierSheet({
+  tier,
+  tiers,
+  settings,
+  save,
+  onClose,
+}: {
+  tier: Tier;
+  tiers: Resolved;
+  settings: ModelSettings;
+  save: Save;
+  onClose: () => void;
+}) {
+  const now: Chosen = tiers.tiers[tier];
+  const [model, setModel] = useState(now.model);
+  const [effort, setEffort] = useState(now.level ?? '');
+  const efforts = effortOptions(tiers.models, model);
+  const changed = model !== now.model || effort !== (now.level ?? '');
+  const go = (next: ModelSettings) => {
+    void save(next).then((ok) => {
+      if (ok) onClose();
+    });
+  };
+  return (
+    <FormSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={`${TIER_WORDS[tier].title} tier`}
+      submit="Pin"
+      canSubmit={changed}
+      onSubmit={() => {
+        go(pinned(settings, tiers.instance, tier, { model, effort }));
+      }}
+    >
+      <Group
+        footer={
+          tiers.auto[tier] ? 'Auto picks this from what T3 lists.' : 'Pinned: it stays until you set it back to auto.'
+        }
+      >
+        <Row
+          title="Model"
+          trailing={
+            <ChipMenu
+              label="Model"
+              value={model}
+              options={tiers.models.map((m) => ({ value: m.model, label: m.model }))}
+              onChange={(m) => {
+                setModel(m);
+                setEffort('');
+              }}
+            />
+          }
+        />
+        <Row
+          title="Effort"
+          trailing={<ChipMenu label="Effort" value={effort} options={efforts} onChange={setEffort} />}
+        />
+        {!tiers.auto[tier] && (
+          <Row
+            icon={<GlyphTile icon="restart" />}
+            title="Set back to auto"
+            variant="action"
+            render={press(() => {
+              go(pinned(settings, tiers.instance, tier, null));
+            })}
+          />
+        )}
+      </Group>
+    </FormSheet>
+  );
+}
