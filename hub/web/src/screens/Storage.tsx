@@ -157,7 +157,14 @@ const BUDGET_FOOT = {
   block: 'New builds and heavy jobs are paused until space is freed.',
 };
 
-/** agentlab's one disk budget: how much of it is used, and each part against its own cap. */
+// How each part outside the pool is kept small, since it has no share of it.
+const KEPT_BY: Partial<Record<Budget['parts'][number]['key'], string>> = {
+  images: 'Current and previous only',
+  logs: 'Rotated',
+};
+
+/** agentlab's one disk budget, the agents' pool: how much of it is used, each part against its share, what is
+ *  outside it, and on WSL the disk they all live on. */
 function DiskBudget({ budget: b, fs }: { budget: Budget | undefined; fs?: string }) {
   if (!b)
     return (
@@ -165,29 +172,52 @@ function DiskBudget({ budget: b, fs }: { budget: Budget | undefined; fs?: string
         <Row icon={<GlyphTile icon="clock" />} title="Measuring…" detail="Every few minutes" />
       </Group>
     );
-  const tone = BUDGET_TONE[b.level];
+  const tone = BUDGET_TONE[b.pool];
   return (
     <>
-      <Group header="Disk budget" footer={`${BUDGET_FOOT[b.level]} Measured ${ago(b.at)}.`}>
+      <Group header="Disk budget" footer={`${BUDGET_FOOT[b.pool]} Measured ${ago(b.at)}.`}>
         <Row
-          icon={<GlyphTile icon={b.level === 'ok' ? 'disk' : 'alert'} tone={tone === 'ok' ? undefined : tone} />}
+          icon={<GlyphTile icon={b.pool === 'ok' ? 'disk' : 'alert'} tone={tone === 'ok' ? undefined : tone} />}
           title={`${gb(b.used, 0)} of ${gb(b.budget, 0)} used`}
-          detail={BUDGET_LINE[b.level](b)}
+          detail={BUDGET_LINE[b.pool](b)}
           last
         />
         <UsageBars windows={[{ label: 'Budget', used: b.pct, resets: '', tone }]} />
       </Group>
+      {b.wsl && <WslDisk disk={b.wsl} />}
       <BudgetParts header="In the pool" parts={b.parts.filter((p) => p.inPool)} fs={fs} />
       <BudgetParts
-        header="Outside the pool, counted against it"
-        footer="Each part has a cap; together they make up the budget."
+        footer="In Docker's store, shared with the host's other stacks; not part of the pool's %."
         parts={b.parts.filter((p) => !p.inPool)}
       />
     </>
   );
 }
 
-function BudgetParts({ header, footer, parts, fs }: { header: string; footer?: string; parts: Budget['parts']; fs?: string }) {
+type Wsl = NonNullable<Budget['wsl']>;
+const WSL_FOOT = {
+  ok: "The pool, Docker's images and Ubuntu share it. Warns at 80% or under 8 GB free; at 95% or under 4 GB new builds and heavy jobs pause.",
+  warn: 'At 95% or under 4 GB free new builds and heavy jobs pause until space is freed.',
+  block: 'New builds and heavy jobs are paused until space is freed.',
+};
+
+/** The WSL distro's disk: the pool's image, Docker's store and the OS fill it, so it can fill before the pool does. */
+function WslDisk({ disk: d }: { disk: Wsl }) {
+  const tone = BUDGET_TONE[d.level];
+  return (
+    <Group header="WSL disk" footer={WSL_FOOT[d.level]}>
+      <Row
+        icon={<GlyphTile icon={d.level === 'ok' ? 'disk' : 'alert'} tone={tone === 'ok' ? undefined : tone} />}
+        title={`${gb(d.free)} free`}
+        detail={`${gb(d.used, 0)} used of ${gb(d.size, 0)}`}
+        value={d.level === 'ok' ? `${d.pct.toFixed(0)}%` : undefined}
+        trailing={d.level === 'ok' ? undefined : <Status tone={tone}>{`${d.pct.toFixed(0)}%`}</Status>}
+      />
+    </Group>
+  );
+}
+
+function BudgetParts({ header, footer, parts, fs }: { header?: string; footer?: string; parts: Budget['parts']; fs?: string }) {
   if (!parts.length) return null;
   return (
     <Group header={header} footer={footer}>
@@ -196,12 +226,13 @@ function BudgetParts({ header, footer, parts, fs }: { header: string; footer?: s
         .toSorted((x, y) => y.bytes - x.bytes)
         .map((p) => {
           const over = p.cap > 0 && p.bytes > p.cap;
+          const detail = p.inPool ? `${over ? 'Over its share of' : 'Share'} ${gb(p.cap, 0)}` : KEPT_BY[p.key];
           return (
             <Row
               key={p.key}
               title={p.label}
               wrap
-              detail={`${over ? 'Over cap of' : 'Cap'} ${gb(p.cap, 0)}`}
+              detail={detail}
               value={over ? undefined : gb(p.bytes)}
               trailing={over ? <Status tone="warn">{gb(p.bytes)}</Status> : undefined}
             />

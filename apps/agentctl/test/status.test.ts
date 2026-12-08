@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { JobView } from '@agentlab/core';
 import { CHECKS, pinned } from '@agentlab/platform/releases/held';
-import { type Budget, summarize } from '@agentlab/core/storage';
+import { type Budget, type Disk, diskOf, summarize } from '@agentlab/core/storage';
 import type { Cluster } from '../src/config.ts';
 import * as convert from '../src/convert.ts';
 import * as deps from '../src/deps.ts';
@@ -178,8 +178,8 @@ describe('OldDocket', () => {
 
 describe('Budget', () => {
   const GB = 1e9;
-  const measured = (pool: number, buildCache = 0): Budget =>
-    summarize(100 * GB, { pool: pool * GB, images: 8 * GB, 'build-cache': buildCache * GB, logs: GB }, NOW / 1000);
+  const measured = (pool: number, buildCache = 0, wsl: Disk | null = null): Budget =>
+    summarize(100 * GB, { pool: pool * GB, images: 8 * GB, 'build-cache': buildCache * GB, logs: GB }, NOW / 1000, wsl);
   function checks(b: Budget): Record<string, Check> {
     spyOn(util, 'isRoot').mockReturnValue(true);
     spyOn(doctor.host, 'budget').mockReturnValue(b);
@@ -188,28 +188,36 @@ describe('Budget', () => {
     return byId(c.items);
   }
 
-  test('doctor shows used against the budget with the largest parts, ok below 80%', () => {
+  test('doctor shows the pool against the budget with its parts, the images outside it apart, ok below 80%', () => {
     const got = checks(measured(40));
     expect(got['budget']?.ok).toBe(true);
     expect(got['budget']?.message).toBe(
-      'disk budget: 49 GB of 100 GB (49%); in the pool: agents 40 GB; ' +
-        "outside the pool, counted against it: agentlab's docker images 8.0 GB, logs 1.0 GB",
+      "disk budget (the agents' pool): 40 GB of 100 GB (40%): agents 40 GB; " +
+        'also docker images (outside the pool) 8.0 GB, logs (outside the pool) 1.0 GB',
     );
+    expect(got['budget-wsl']).toBeUndefined(); // off WSL
   });
 
-  test('doctor warns from 80% and fails from 95%', () => {
-    expect(checks(measured(75))['budget']?.severity).toBe('warning');
+  test('doctor warns from 80% and fails from 95%, of the pool and of the WSL disk each', () => {
+    expect(checks(measured(80))['budget']?.severity).toBe('warning');
     mock.restore();
-    const full = checks(measured(90));
+    const full = checks(measured(95));
     expect(full['budget']?.severity).toBe('error');
     expect(full['budget']?.fix).toContain('new builds and heavy jobs are refused');
+    mock.restore();
+    const wsl = checks(measured(40, 0, diskOf(120 * GB, 3 * GB)));
+    expect(wsl['budget']?.ok).toBe(true);
+    expect(wsl['budget-wsl']).toMatchObject({
+      severity: 'error',
+      message: 'WSL disk: 3.0 GB free of 120 GB (97.5% full)',
+    });
   });
 
-  test('doctor warns for a part past its own cap', () => {
-    const got = checks(measured(10, 6));
+  test('doctor warns for a part past its share of the pool', () => {
+    const got = checks(measured(10, 9));
     expect(got['budget']?.ok).toBe(true);
     expect(got['budget-build-cache']?.severity).toBe('warning');
-    expect(got['budget-build-cache']?.message).toBe('Build cache: 6.0 GB, past its cap of 4.0 GB');
+    expect(got['budget-build-cache']?.message).toBe('Build cache: 9.0 GB, past its share of 8.0 GB');
   });
 
   test('doctor without root says it was not checked, and measures nothing', () => {
@@ -224,14 +232,15 @@ describe('Budget', () => {
   test('status reads the watcher’s last measurement, and says when there is none', () => {
     expect(disks.budget(cfg)).toBeNull();
     mkdirSync(`${tmp}/hub/watch`, { recursive: true });
-    writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ budget: measured(90) }));
+    writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ budget: measured(95) }));
     const b = disks.budget(cfg);
     expect(b?.level).toBe('block');
     expect(status.budgetLine(b as Budget, NOW / 1000 + 240)).toBe(
-      '99 GB of 100 GB (99%, new builds and heavy jobs paused), measured 4 min ago; past their cap: agents',
+      '95 GB of 100 GB (95%, new builds and heavy jobs paused), measured 4 min ago; past their share: agents',
     );
-    expect(status.budgetLine(measured(10, 6), NOW / 1000)).toBe(
-      '25 GB of 100 GB (25%), measured 0 min ago; past their cap: build cache',
+    expect(status.budgetLine(measured(10, 9, diskOf(120 * GB, 20 * GB)), NOW / 1000)).toBe(
+      '19 GB of 100 GB (19%); WSL disk 20 GB free of 120 GB, nearly full, measured 0 min ago; past their share: ' +
+        'build cache',
     );
   });
 });

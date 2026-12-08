@@ -258,7 +258,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     retire_tasks: [],
     retire_files: [],
     compact_time: 'auto', // an hour before the earlier of [backups] time and [updates] time
-    disk_headroom: '40G',
+    disk_headroom: '20G',
   },
 };
 const SECTIONS = new Set([
@@ -523,7 +523,7 @@ function storage(raw: Table, problems: string[]): Table {
     s['filesystem'] = 'btrfs';
   }
   if (s['pool_size']) s['pool_size'] = size(s['pool_size'], '[storage] pool_size', problems);
-  // the one disk budget every part's cap is a share of; the pool is it less the parts outside (@agentlab/core/storage)
+  // the one disk budget: the agents' pool is its size, and every part in it has a share of it (@agentlab/core/storage)
   const budget = str(s['budget']).toLowerCase();
   s['budget'] = budget === 'auto' || !budget ? '100g' : size(s['budget'], '[storage] budget', problems);
   s['person_size'] =

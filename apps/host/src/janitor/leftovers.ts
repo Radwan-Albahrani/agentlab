@@ -16,6 +16,7 @@ import {
   prunedBytes,
   SystemDf,
 } from '@agentlab/platform/storage/docker';
+import { buildCache } from '@agentlab/platform/storage/measure';
 import type { Host } from '../context.ts';
 import { labels, stacks } from '../watch/inventory.ts';
 import { MOUNTS } from '../watch/storage.ts';
@@ -196,7 +197,8 @@ export async function images(host: Host, dry: boolean): Promise<CleanupItem[]> {
     if (got.code === 0) for (const id of got.out.split('\n')) if (id.trim()) built.add(id.trim());
   }
   const cap = caps(sizeBytes(host.cluster().storage.budget || '100G'))['build-cache'];
-  const p = gcPlan(df, cap, built);
+  const cache = buildCache(host.cluster(), df);
+  const p = gcPlan(df, cap, built, cache.bytes);
   const items: CleanupItem[] = [];
   for (const r of p.images) {
     const done = { ...item('docker', r.name, 'cleaned', "agentlab's image, no container uses it"), bytes: r.bytes };
@@ -207,9 +209,9 @@ export async function images(host: Host, dry: boolean): Promise<CleanupItem[]> {
     const done = { ...item('docker', 'build cache', 'cleaned', why), bytes: p.cacheOver };
     if (dry) items.push(done);
     else {
-      let got = await host.run(pruneCache(cap), { timeoutMs: 600_000 });
+      let got = await host.run(pruneCache(cap, false, cache.builder), { timeoutMs: 600_000 });
       if (got.code && got.out.includes('unknown flag'))
-        got = await host.run(pruneCache(cap, true), { timeoutMs: 600_000 });
+        got = await host.run(pruneCache(cap, true, cache.builder), { timeoutMs: 600_000 });
       items.push(
         got.code
           ? { ...done, outcome: 'failed', why: got.out.trim().split('\n').at(-1)?.slice(0, 200) ?? '' }

@@ -358,9 +358,9 @@ describe('chores', () => {
   test('heavy jobs never start while the disk budget is at its block level: they fail at once with why', async () => {
     const fake = fakeHost();
     const at = Date.now() / 1000;
-    const part = { key: 'pool', label: 'Agents', bytes: 90e9, cap: 62e9 };
+    const part = { key: 'pool', label: 'Agents', bytes: 90e9, cap: 72e9, inPool: true };
     fake.host.store.dump('usage.json', {
-      budget: { at, budget: 100e9, used: 96e9, pct: 96, level: 'block', parts: [part] },
+      budget: { at, budget: 100e9, used: 96e9, pct: 96, pool: 'block', level: 'block', parts: [part] },
     });
     const all = handlers(fake.host, {});
     for (const [name, data, what] of [
@@ -370,7 +370,7 @@ describe('chores', () => {
     ] as const) {
       const error = await rejection(all.find((h) => h.def.name === name)?.run(data, fakeJob(`${name}-1`), live));
       expect(error).toBeInstanceOf(UnrecoverableError);
-      expect(error.message).toStartWith(`${what} refused: agentlab uses 96 GB of its 100 GB disk budget (96%`);
+      expect(error.message).toStartWith(`${what} refused: agentlab's pool uses 96 GB of its 100 GB budget (96%`);
     }
     expect(fake.calls).toEqual([]); // nothing ran
   });

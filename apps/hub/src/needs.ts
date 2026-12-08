@@ -3,6 +3,7 @@ import { adapter } from '@agentlab/core/chat-apps';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
 import type { Usage } from '@agentlab/core/host';
+import { gb } from '@agentlab/core/storage';
 import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
@@ -304,6 +305,16 @@ function* storage(ctx: Ctx, usage: Usage | null): Generator<Need> {
   const admin = adminDisk(ctx, usage);
   const budget = Boolean(usage.budget);
   if (admin) yield* full(admin, 'storage.manage', budget ? 'Disk budget' : 'Agents pool', budget);
+  const wsl = usage.budget?.wsl;
+  if (wsl && wsl.level !== 'ok') {
+    const actions = [post('Clean up now', '/api/storage/cleanup', 'broom'), link('Storage', '/storage', 'arrow')];
+    const detail = `${gb(wsl.free)} left of ${gb(wsl.size)}. Docker images and logs outside the pool fill it too.`;
+    const tone = wsl.level === 'block' ? 'bad' : 'warn';
+    yield item('storage.manage', tone, 'disk', `WSL disk ${Math.round(wsl.pct)}% full`, detail, actions, {
+      count: 1,
+      to: '/storage',
+    });
+  }
   if (ctx.cluster.storage.mode === 'shared') return;
   const disks = peopleDisks(usage);
   for (const email of owners(ctx.cluster).keys()) {

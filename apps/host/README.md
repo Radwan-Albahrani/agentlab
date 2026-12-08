@@ -11,7 +11,6 @@ One program, several units (`bun apps/host/src/main.ts <command>`):
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `watch`                   | the sensing loops (storage, secrets, containers every 30 s; agents' request folders every second), the host queue's workers, the schedules, and the host API for the hub on `<data>/hub/host.sock` |
 | `throttle`                | the heavy-job admission broker (a live service, not queued: it answers a waiting shim in milliseconds)                                                                                             |
-| `mount-storage`           | boot-time mounts of the storage images (`agentlab-disks.service`)                                                                                                                                  |
 | `scan`                    | the per-folder storage breakdown, run by the watcher in a unit of its own                                                                                                                          |
 | `janitor --dry`           | what a cleanup would remove, for a person at the terminal (and the hub's preview job); `--why <reason>` names the run in its record                                                                |
 | `janitor`, `deps-upgrade` | a chore's work, in a process its job starts (`nice -n 10 ionice -c 3`): its walks and copies are synchronous and would stall the watcher; it ends with a `result: <json>` line                     |
@@ -68,18 +67,18 @@ signature checked with `cli/bun-release-key.asc` from the release. `status.json`
 
 ## Files
 
-| File                                     | What                                                                                                                                          |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`                            | the commands above; `watch` migrates, starts workers, the API and the loops                                                                   |
-| `src/settings.ts`, `src/context.ts`      | paths and intervals; what every part works with (`Host`)                                                                                      |
-| `src/run.ts`, `src/store.ts`             | commands as argument lists; the watcher's JSON files and the activity log                                                                     |
-| `src/api/server.ts`                      | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group)                                                               |
-| `src/jobs/`                              | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                            |
-| `src/watch/`                             | storage (alerts, usage, conversions, the scan, btrfs stored sizes), secrets, inventory and network fixes, agents' requests, the settings rule |
-| `src/janitor/`                           | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe           |
-| `src/throttle/`                          | the broker, its scheduler, learned peaks, live facts, the spool                                                                               |
-| `src/deps/`                              | the dependency upgrade and where versions come from                                                                                           |
-| `src/mount-storage.ts`, `src/migrate.ts` | boot-time mounts; the first start after the Python watcher                                                                                    |
+| File                                | What                                                                                                                                          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`                       | the commands above; `watch` migrates, starts workers, the API and the loops                                                                   |
+| `src/settings.ts`, `src/context.ts` | paths and intervals; what every part works with (`Host`)                                                                                      |
+| `src/run.ts`, `src/store.ts`        | commands as argument lists; the watcher's JSON files and the activity log                                                                     |
+| `src/api/server.ts`                 | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group)                                                               |
+| `src/jobs/`                         | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                            |
+| `src/watch/`                        | storage (alerts, usage, conversions, the scan, btrfs stored sizes), secrets, inventory and network fixes, agents' requests, the settings rule |
+| `src/janitor/`                      | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe           |
+| `src/throttle/`                     | the broker, its scheduler, learned peaks, live facts, the spool                                                                               |
+| `src/deps/`                         | the dependency upgrade and where versions come from                                                                                           |
+| `src/migrate.ts`                    | the first start after the Python watcher                                                                                                      |
 
 ## Upgrading from the Python watcher
 

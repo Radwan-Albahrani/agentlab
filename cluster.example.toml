@@ -53,9 +53,9 @@ memory = "12g" # or "auto": all of [limits] total_memory (limits cap, they don't
 cpus = 4
 
 [storage]
-budget = "100G" # the one disk budget everything agentlab writes shares: the pool plus what counts against it
+budget = "100G" # the one disk budget: the agents' pool is this size and holds everything agentlab writes but its images
 mode = "shared" # "shared": one pool for all agents; "per-person": a capped disk per owner
-pool_size = "" # shared: "" = plain directory, or a size for a pool image: the budget less what lives outside it (77%) at most
+pool_size = "" # shared: "" = plain directory; any size turns on a pool image, which is always the budget's size
 pool_image = "" # shared with pool_size: the image file ("" = <data>/disks/pool.img)
 person_size = "80G" # per-person: each owner's disk (all their agents share it); "auto" splits the host disk evenly
 # host_reserve = "15%"             # per-person with "auto": kept for the host (a size or a share of the disk)
@@ -173,8 +173,8 @@ max_per_agent = 0 # 0 = no cap
 # retire_files = ['D:\scripts\x.sh'] # your own scripts kept as <name>.retired (a retired task's -File script goes too)
 # compact_time = "auto"             # HH:MM the boot task may compact the distro's disk (weekly, or after a big cleanup);
 #                                   # "auto": an hour before [backups] time or [updates] time, whichever is first
-# disk_headroom = "40G"             # the boot task caps the distro's disk (its ext4.vhdx) at [storage] budget + this
-#                                   # (the OS and the host's own Docker, like a media stack)
+# disk_headroom = "20G"             # the boot task caps the distro's disk (its ext4.vhdx) at [storage] budget + this
+#                                   # (the OS and Docker's shared store: images, logs, a media stack)
 
 # Optional: the host agent, T3 Code with Claude Code and Codex running as ROOT on this host (outside the containers)
 # for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins

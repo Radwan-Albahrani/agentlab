@@ -1,7 +1,7 @@
 // `agentctl status`: agents, health, memory and disk at a glance, plus the host's jobs and dependencies.
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core';
-import { type Budget, gb, overCap } from '@agentlab/core/storage';
+import { type Budget, gb, type Level, overCap } from '@agentlab/core/storage';
 import { withAgentFolder } from './agentfolder.ts';
 import * as config from './config.ts';
 import type { AgentCfg, Cluster } from './config.ts';
@@ -208,10 +208,13 @@ function jobLine(j: JobView): string {
 
 export function budgetLine(b: Budget, now = Date.now() / 1000): string {
   const over = overCap(b).map((p) => p.label.toLowerCase());
-  const level = b.level === 'block' ? ', new builds and heavy jobs paused' : b.level === 'warn' ? ', nearly full' : '';
+  const said = (l: Level): string =>
+    l === 'block' ? ', new builds and heavy jobs paused' : l === 'warn' ? ', nearly full' : '';
+  const wsl = b.wsl ? `; WSL disk ${gb(b.wsl.free)} free of ${gb(b.wsl.size)}${said(b.wsl.level)}` : '';
   return (
-    `${gb(b.used)} of ${gb(b.budget)} (${b.pct}%${level}), measured ${Math.max(0, Math.round((now - b.at) / 60))} min ago` +
-    (over.length ? `; past their cap: ${over.join(', ')}` : '')
+    `${gb(b.used)} of ${gb(b.budget)} (${b.pct}%${said(b.pool)})${wsl}, ` +
+    `measured ${Math.max(0, Math.round((now - b.at) / 60))} min ago` +
+    (over.length ? `; past their share: ${over.join(', ')}` : '')
   );
 }
 

@@ -1,6 +1,6 @@
 // `agentctl doctor`: every check the cluster depends on, each with its fix.
 import { publicCluster } from '@agentlab/platform/cluster';
-import { BLOCK_AT, type Budget, gb, IN_POOL, levelOf, overCap } from '@agentlab/core/storage';
+import { BLOCK_AT, type Budget, gb, type Level, levelOf, overCap } from '@agentlab/core/storage';
 import { du, measure, placesOf } from '@agentlab/platform/storage/measure';
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { release } from 'node:os';
@@ -435,30 +435,48 @@ export function storage(cfg: Cluster, c: Checks): void {
 
 const FREE_SPACE = 'free space (sudo agentctl storage clean) or raise [storage] budget';
 
-// The disk budget ([storage] budget; on WSL the whole virtual disk), measured now: a warning from 80%, a failure from
-// 95% (new builds and heavy jobs are refused), and a warning for each part past its own cap.
+// The disk budget ([storage] budget, the agents' pool's size), measured now, and on WSL the distro's disk: each a
+// warning from 80%, a failure from 95% (new builds and heavy jobs are refused), and a warning for each part of the pool
+// past its share.
 export function budget(cfg: Cluster, c: Checks): void {
   if (!isRoot()) {
-    c.sudo('budget', 'the disk budget (the agents’ pool, Docker, releases, queues and logs)');
+    c.sudo('budget', "the disk budget (the agents' pool and what is in it, Docker's images)");
     return;
   }
   const b = host.budget(cfg);
   const listed = (inPool: boolean): string =>
     b.parts
-      .filter((p) => IN_POOL.has(p.key) === inPool && p.bytes > 0)
+      .filter((p) => p.inPool === inPool && p.bytes > 0)
       .toSorted((x, y) => y.bytes - x.bytes)
       .map((p) => `${p.label.toLowerCase()} ${gb(p.bytes)}`)
       .join(', ') || 'nothing';
+  const failing = (level: Level) => (level === 'block' ? 'error' : 'warning');
+  const fix = (level: Level) =>
+    level === 'block' ? `new builds and heavy jobs are refused: ${FREE_SPACE}` : FREE_SPACE;
   c.add(
     'budget',
-    b.level === 'ok',
-    `disk budget: ${gb(b.used)} of ${gb(b.budget)} (${b.pct}%); in the pool: ${listed(true)}; ` +
-      `outside the pool, counted against it: ${listed(false)}`,
-    b.level === 'block' ? `new builds and heavy jobs are refused: ${FREE_SPACE}` : FREE_SPACE,
-    b.level === 'block' ? 'error' : 'warning',
+    b.pool === 'ok',
+    `disk budget (the agents' pool): ${gb(b.used)} of ${gb(b.budget)} (${b.pct}%): ${listed(true)}; ` +
+      `also ${listed(false)}`,
+    fix(b.pool),
+    failing(b.pool),
   );
+  if (b.wsl)
+    c.add(
+      'budget-wsl',
+      b.wsl.level === 'ok',
+      `WSL disk: ${gb(b.wsl.free)} free of ${gb(b.wsl.size)} (${b.wsl.pct}% full)`,
+      fix(b.wsl.level),
+      failing(b.wsl.level),
+    );
   for (const p of overCap(b)) {
-    c.add(`budget-${p.key}`, false, `${p.label}: ${gb(p.bytes)}, past its cap of ${gb(p.cap)}`, FREE_SPACE, 'warning');
+    c.add(
+      `budget-${p.key}`,
+      false,
+      `${p.label}: ${gb(p.bytes)}, past its share of ${gb(p.cap)}`,
+      FREE_SPACE,
+      'warning',
+    );
   }
 }
 

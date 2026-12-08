@@ -16,7 +16,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { SafeFolder } from '@agentlab/platform/files/safe';
-import { Budget, poolDisk } from '@agentlab/core/storage';
+import { Budget } from '@agentlab/core/storage';
 import { basename, dirname, join } from 'node:path';
 import { agentDir, notAFolder, refused } from './agentfolder.ts';
 import { person, type AgentCfg, type Cluster } from './config.ts';
@@ -100,11 +100,9 @@ export function autoSize(cfg: Cluster, owners: Set<string>): string {
   return `${share}g`;
 }
 
-// The shared pool's size: the storage budget less the caps of what lives outside it, or a smaller pool_size.
+// The shared pool's size: the storage budget, whole (pool_size only turns the pool image on).
 export function poolSize(cfg: Cluster): string {
-  const share = poolDisk(sizeBytes(cfg.storage.budget));
-  const set = cfg.storage.pool_size ? sizeBytes(cfg.storage.pool_size) : share;
-  return `${Math.floor(Math.min(set, share) / GIB)}g`;
+  return `${Math.floor(sizeBytes(cfg.storage.budget) / GIB)}g`;
 }
 
 // The images to keep mounted; [] for a plain shared folder.

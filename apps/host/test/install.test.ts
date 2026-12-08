@@ -1,13 +1,11 @@
 // Ported from host/tests/test_host.py: PickPackage, HostTunnel, SysboxInstall (host/install's shell steps, which stay
-// shell), ExampleCluster, and agentlab-mount-storage.
+// shell), ExampleCluster; and the boot-time mounts (host/bin/agentlab-disks).
 import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ClusterJson } from '@agentlab/platform/cluster';
-import { binds, mountStorage, units } from '../src/mount-storage.ts';
 import { pathsOf } from '../src/settings.ts';
-import type { Run } from '../src/run.ts';
 
 const REPO = join(import.meta.dir, '..', '..', '..');
 const INSTALL = join(REPO, 'host', 'install');
@@ -134,119 +132,83 @@ test.skipIf(!existsSync(example))("the host reads agentctl's cluster.json (clust
   expect(pathsOf(cfg.data).socket).toBe('/srv/agentlab/hub/host.sock');
 });
 
-describe('boot-time mounts (agentlab-mount-storage)', () => {
-  test('the shared pool, or one image per person', () => {
-    expect(units({ data: '/d', storage: { mode: 'shared', pool_size: '200g', pool_image: '/d/pool.img' } })).toEqual([
-      ['/d/pool.img', '/d/agents'],
-    ]);
-    expect(units({ data: '/d', storage: { mode: 'shared', pool_size: '' } })).toEqual([]);
-    expect(
-      units({
-        data: '/d',
-        storage: { mode: 'per-person' },
-        agents: [
-          { storage_unit: '/d/people/sara' },
-          { storage_unit: '/d/people/sara' },
-          { storage_unit: '/d/people/omar' },
-          {},
-        ],
-      }),
-    ).toEqual([
-      ['/d/disks/omar.img', '/d/people/omar'],
-      ['/d/disks/sara.img', '/d/people/sara'],
-    ]);
-  });
+const DISKS = join(REPO, 'host', 'bin', 'agentlab-disks');
 
-  test('mounts what is not mounted, btrfs compressed; a missing or mid-shrink image fails the unit', async () => {
-    const data = mkdtempSync(join(tmpdir(), 'mount-'));
-    mkdirSync(join(data, 'disks'));
-    for (const n of ['amy', 'ben', 'cal', 'dan']) writeFileSync(join(data, 'disks', `${n}.img`), '');
-    writeFileSync(join(data, 'disks', 'ben.img.shrink-undo'), '');
-    const cluster = join(data, 'cluster.json');
-    const people = ['amy', 'ben', 'cal', 'dan', 'eve'].map((n) => ({ storage_unit: join(data, 'people', n) }));
-    writeFileSync(cluster, JSON.stringify({ data, storage: { mode: 'per-person' }, agents: people }));
-    const calls: string[][] = [];
-    const run: Run = (cmd) => {
-      calls.push([...cmd]);
-      if (cmd[0] === 'blkid')
-        return Promise.resolve({ code: 0, out: cmd.at(-1)?.endsWith('amy.img') ? 'btrfs' : 'ext4' });
-      if (cmd[0] === 'mount' && cmd.at(-1)?.endsWith('cal')) return Promise.resolve({ code: 32, out: 'wrong fs type' });
-      return Promise.resolve({ code: 0, out: '' });
-    };
-    const said: string[] = [];
-    const warned: string[] = [];
-    const code = await mountStorage(
-      cluster,
-      run,
-      (l) => said.push(l),
-      (l) => warned.push(l),
-      (p) => p.endsWith('dan'),
-    );
-    expect(code).toBe(1);
-    expect(calls.filter((c) => c[0] === 'mount' || c[0] === 'modprobe')).toEqual([
-      ['modprobe', 'btrfs'],
-      ['mount', '-o', 'loop,noatime,compress=zstd:1', join(data, 'disks', 'amy.img'), join(data, 'people', 'amy')],
-      ['mount', '-o', 'loop,noatime', join(data, 'disks', 'cal.img'), join(data, 'people', 'cal')],
-    ]);
-    expect(said).toEqual([
-      `mounted ${join(data, 'disks', 'amy.img')} at ${join(data, 'people', 'amy')}`,
-      `${join(data, 'disks', 'cal.img')}: wrong fs type`,
-    ]);
-    expect(warned).toEqual([
-      `${join(data, 'disks', 'ben.img')} was mid-shrink: run agentctl apply, which checks it and rolls it back if needed`,
-      `${join(data, 'disks', 'eve.img')} missing: run agentctl apply`,
-    ]);
-    expect(existsSync(join(data, 'people', 'amy'))).toBe(true);
-  });
-
-  test('no cluster.json, nothing to mount', async () => {
-    const said: string[] = [];
-    expect(
-      await mountStorage(
-        '/nonexistent/cluster.json',
-        () => Promise.reject(new Error('no')),
-        (l) => said.push(l),
-        () => undefined,
-      ),
-    ).toBe(0);
-    expect(said[0]).toStartWith('no cluster.json');
-  });
-});
-
-describe("boot-time binds of the folders kept in the agents' pool", () => {
-  test('after the pool: each folder agentctl moved into it, bound where it belongs', async () => {
-    const data = mkdtempSync(join(tmpdir(), 'bind-'));
+describe.skipIf(!existsSync(DISKS))("boot-time mounts and binds (host/bin/agentlab-disks, agentctl's list)", () => {
+  // `mounted`: the mount points that are mounted already; blkid says btrfs for amy's image, ext4 for the rest; a mount
+  // at a path ending in "cal" fails
+  function boot(list: string, mounted: string[]): { code: number; out: string; err: string; calls: string[] } {
+    const bin = fakeBin({
+      mountpoint: `for m in ${mounted.map((m) => `"${m}"`).join(' ')}; do [ "$2" = "$m" ] && exit 0; done; exit 1`,
+      blkid: 'case "${@: -1}" in *amy.img) echo btrfs ;; *) echo ext4 ;; esac',
+      modprobe: 'echo "modprobe $*" >> $CALLS',
+      mount: 'echo "mount $*" >> $CALLS; case "${@: -1}" in *cal) echo "wrong fs type"; exit 32 ;; esac',
+    });
     try {
-      mkdirSync(join(data, 'agents', '.agentlab', 'host-agent'), { recursive: true });
-      const pool = { mode: 'shared', pool_size: '100G', pool_image: join(data, 'pool.img') };
-      const cfg = { data, storage: pool, host_agent: { folder: join(data, 'hostagent') } };
-      // the backups are not in the pool yet; nothing at all without a pool image
-      expect(binds(cfg)).toEqual([[join(data, 'agents', '.agentlab', 'host-agent'), join(data, 'hostagent')]]);
-      expect(binds({ ...cfg, storage: { mode: 'shared', pool_size: '' } })).toEqual([]);
-      const cluster = join(data, 'cluster.json');
-      writeFileSync(cluster, JSON.stringify(cfg));
-      const calls: string[][] = [];
-      const run: Run = (cmd) => {
-        calls.push([...cmd]);
-        return Promise.resolve({ code: 0, out: '' });
-      };
-      const said: string[] = [];
-      const pooled = (p: string): boolean => p === join(data, 'agents');
-      expect(
-        await mountStorage(
-          cluster,
-          run,
-          (l) => said.push(l),
-          () => undefined,
-          pooled,
-        ),
-      ).toBe(0);
-      expect(calls).toEqual([
-        ['mount', '--bind', join(data, 'agents', '.agentlab', 'host-agent'), join(data, 'hostagent')],
+      const p = Bun.spawnSync(['bash', DISKS, list], { env: { ...process.env, PATH: bin.path } });
+      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString(), calls: callsOf(bin.calls) };
+    } finally {
+      rmSync(bin.dir, { recursive: true, force: true });
+    }
+  }
+
+  test('mounts what is not mounted, btrfs compressed; a missing or mid-shrink image fails the unit', () => {
+    const data = mkdtempSync(join(tmpdir(), 'mount-'));
+    try {
+      mkdirSync(join(data, 'disks'));
+      for (const n of ['amy', 'ben', 'cal', 'dan']) writeFileSync(join(data, 'disks', `${n}.img`), '');
+      writeFileSync(join(data, 'disks', 'ben.img.shrink-undo'), '');
+      const at = (n: string): string => join(data, 'people', n);
+      const img = (n: string): string => join(data, 'disks', `${n}.img`);
+      const list = join(data, 'mounts');
+      writeFileSync(list, ['amy', 'ben', 'cal', 'dan', 'eve'].map((n) => `image\t${img(n)}\t${at(n)}\n`).join(''));
+      const got = boot(list, [at('dan')]);
+      expect(got.code).toBe(1);
+      expect(got.calls).toEqual([
+        'modprobe btrfs',
+        `mount -o loop,noatime,compress=zstd:1 ${img('amy')} ${at('amy')}`,
+        `mount -o loop,noatime ${img('cal')} ${at('cal')}`,
       ]);
-      expect(said).toEqual([`bound ${join(data, 'agents', '.agentlab', 'host-agent')} at ${join(data, 'hostagent')}`]);
+      expect(got.out.trim().split('\n')).toEqual([
+        `mounted ${img('amy')} at ${at('amy')}`,
+        `${img('cal')}: wrong fs type`,
+      ]);
+      expect(got.err.trim().split('\n')).toEqual([
+        `${img('ben')} was mid-shrink: run agentctl apply, which checks it and rolls it back if needed`,
+        `${img('eve')} missing: run agentctl apply`,
+      ]);
+      expect(existsSync(at('amy'))).toBe(true);
     } finally {
       rmSync(data, { recursive: true, force: true });
     }
+  });
+
+  test('after the pool: each folder moved into it, bound where it belongs; one not moved yet stays as it is', () => {
+    const data = mkdtempSync(join(tmpdir(), 'bind-'));
+    try {
+      const sub = (n: string): string => join(data, 'agents', '.agentlab', n);
+      mkdirSync(sub('host-agent'), { recursive: true });
+      mkdirSync(sub('releases'), { recursive: true });
+      const list = join(data, 'mounts');
+      writeFileSync(
+        list,
+        [
+          `image\t${join(data, 'pool.img')}\t${join(data, 'agents')}`,
+          `bind\t${sub('host-agent')}\t${join(data, 'hostagent')}`,
+          `bind\t${sub('backups')}\t${join(data, 'backups')}`,
+          `bind\t${sub('releases')}\t${join(data, 'releases')}`,
+        ].join('\n') + '\n',
+      );
+      const got = boot(list, [join(data, 'agents'), join(data, 'releases')]);
+      expect(got.code).toBe(0);
+      expect(got.calls).toEqual([`mount --bind ${sub('host-agent')} ${join(data, 'hostagent')}`]);
+    } finally {
+      rmSync(data, { recursive: true, force: true });
+    }
+  });
+
+  test('no list yet, nothing to mount', () => {
+    const got = boot('/nonexistent/mounts', []);
+    expect([got.code, got.out.trim()]).toEqual([0, 'no /nonexistent/mounts; nothing to mount']);
   });
 });

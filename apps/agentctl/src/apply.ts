@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentDir, NotAFolder, refused, withAgentFolder } from './agentfolder.ts';
+import * as builder from './builder.ts';
 import * as channels from './channels.ts';
 import * as cloudflare from './cloudflare.ts';
 import {
@@ -761,9 +762,11 @@ export async function apply(
   const files = render.allFiles(cfg);
   const changed = await render.writeRendered(cfg, plan);
   await firewall(changed, plan);
+  await poolfolders.writeMounts(cfg, plan); // before the units: agentlab-disks reads it
   install.units(cfg, configPath, plan);
   await hostServices(plan);
   const intoPool = await poolfolders.ensure(cfg, plan, configPath);
+  await builder.ensure(cfg, plan);
   await hostagent.ensure(cfg, plan, true, intoPool.has('host-agent'));
   await hostsfile.ensure([], plan);
   await wslhost.ensure(cfg, plan);

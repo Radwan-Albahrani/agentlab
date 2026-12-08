@@ -687,39 +687,46 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 
 ## Storage
 
-agentlab has **one disk budget**, `[storage] budget` (default `100G`), and never grows past it. The agents' pool is its
-hard cap: everything agentlab writes that can live in the pool does, and what can't (Docker's store, the releases
-agentctl runs from before the pool is mounted, the queues, the logs) counts against the same budget with a cap of its
-own. The pool's disk is the budget less those caps, so the pool and the rest never pass the budget together. Each
-part's cap is a share of the budget, and the shares add up to 100% (`@agentlab/core/storage`, `SHARES`):
+agentlab has **one disk budget**, `[storage] budget` (default `100G`), and **the agents' pool is that budget**: with a
+pool image (`pool_size` set, which only turns it on) the image is the budget's size, never smaller, and `apply` never
+shrinks a live pool below it. Everything agentlab writes that can live in the pool does, so one physical cap holds it
+all. Each part in the pool has a share of it, and the shares add up to 100% (`@agentlab/core/storage`, `SHARES`):
 
-| Part                      | Share | Where       | What                                                                                       |
-| ------------------------- | ----- | ----------- | ------------------------------------------------------------------------------------------ |
-| Agents                    | 62%   | in the pool | the agents' folders, their worktrees and caches                                            |
-| Host agent                | 12%   | in the pool | its folder: a subvolume `<data>/agents/.agentlab/hostagent`, bind-mounted at its path     |
-| Backups                   | 3%    | in the pool | `<data>/backups`, likewise moved in, rotated to stay under the cap                         |
-| agentlab's Docker images  | 14%   | outside     | its images (a stack's current tag and `agentlab/agent:previous` stay, the rest go)         |
-| Build cache               | 4%    | outside     | BuildKit's cache, pruned to its cap after every build                                      |
-| agentlab's Docker volumes | 2%    | outside     | its check caches, removed once unused                                                      |
-| Releases                  | 1%    | outside     | `/opt/agentlab/releases` (current and one other) and `/opt/agentlab/bun`                   |
-| Queues                    | 1%    | outside     | `<data>/queues`                                                                            |
-| Logs                      | 1%    | outside     | journald (capped at 500M) and containers' json logs (10 MB × 3 per container)             |
+| Part                      | Share | What                                                                                                    |
+| ------------------------- | ----- | ------------------------------------------------------------------------------------------------------- |
+| Agents                    | 72%   | the agents' folders, their worktrees and caches                                                         |
+| Host agent                | 12%   | its folder                                                                                              |
+| Build cache               | 8%    | agentlab's BuildKit (builder `agentlab`, its state volume bound into the pool), its GC at this share   |
+| Backups                   | 3%    | `<data>/backups`, rotated to stay under the share                                                       |
+| agentlab's Docker volumes | 2%    | its check caches, bound into the pool (`agentlab.pool=1`), removed once unused                          |
+| Releases                  | 2%    | `/opt/agentlab/releases` (current and one other) and `/opt/agentlab/bun`                                |
+| Queues                    | 1%    | `<data>/queues` (Valkey's data)                                                                         |
 
-With the default budget the pool's disk is 77 GiB; `apply` sizes it (growing it, or shrinking a btrfs pool live:
-the filesystem first, then the image, never below its data plus 10%) and `doctor` checks the filesystem and the image
-against it. The host's other Docker (a media stack) is not agentlab's and does not count. The pool is measured by what
-its filesystem holds, folders by `du`, Docker by its own accounting. The watcher measures it every 10 minutes into
-`usage.json` (`budget`); `agentctl doctor` and the hub's Storage page show used against the budget and flag any part
-past its cap. On WSL the virtual disk is capped at the budget plus `[wsl] disk_headroom` (the OS and the host's other
-Docker; see Windows + WSL hosts).
+Folders kept at a fixed path are subvolumes in `<data>/agents/.agentlab/<name>`, bind-mounted at their path. `apply`
+moves one in once (a transient `agentlab-pool-<name>` unit: copy live, stop its writers, copy again, check, keep the old
+folder as `<path>.before-pool`, bind, start again; the queues' move stops `agentlab-queue.service` and the containers
+holding the folder for the final copy). It also writes the mount list `<data>/rendered/mounts`, which
+`agentlab-disks.service` (a shell script, since Bun and the releases live in the pool) mounts before Docker starts.
 
-**Levels.** At 80% of the budget, or of an agent's share (the disk it lives on), the admins get a push and every
-affected agent gets a short notice in its active T3 chat (through `@agentlab/t3`), once per crossing. At 95%, new image
+**Outside the pool** are only what lives in Docker's store, which the host shares with its other stacks (a media
+stack, Coolify) and agentlab never moves: agentlab's **images**, held small by GC (each stack's current tag and
+`agentlab/agent:previous`; the rest go after every deploy), and the **logs** (containers' json logs, 10 MB × 3 each,
+and journald, capped at 500M). Both are shown apart, "outside the pool", and are not in the pool's %.
+
+The pool is measured by what its filesystem holds, folders by `du`, Docker by its own accounting. The watcher measures
+it every 10 minutes into `usage.json` (`budget`); `agentctl doctor` and the hub's Storage page show the pool against the
+budget and flag any part past its share. On WSL the distro's disk is capped at the budget plus `[wsl] disk_headroom`
+(see Windows + WSL hosts), and its free space is measured too ("WSL disk"), since the pool, Docker's store and Ubuntu
+together could fill it before the pool fills.
+
+**Levels** (one rule, `WARN_AT`/`BLOCK_AT`, `levelOf`). At 80% of the pool, of the WSL disk (or under 8 GB free on it),
+or of an agent's share (the disk it lives on), the admins get a push and every affected agent gets a short notice in
+its active T3 chat (through `@agentlab/t3`), once per crossing. At 95% (on the WSL disk, or under 4 GB free), new image
 builds, deploys and heavy jobs are refused with the reason until space is freed; `agentctl update` and `images build`
-clean first and refuse only if that was not enough.
+clean first and refuse only if that was not enough, and a WSL disk reaching it starts the janitor's Docker cleanup.
 
 **Cleaning is part of every step, never later.** After every build and deploy (and in `agentctl storage clean
-[--dry-run]`, and the janitor): BuildKit's cache is pruned to its cap; agentlab's images no container uses go, keeping
+[--dry-run]`, and the janitor): BuildKit's cache is pruned to its share; agentlab's images no container uses go, keeping
 each image's current tag and `agentlab/agent:previous`; agentlab's volumes no container uses go. Check scripts label
 every image, container and volume they make `agentlab.check=1` and remove their per-run ones at exit. Release folders
 keep current plus one. The janitor removes T3 worktrees that are idle and safe (no uncommitted or unpushed work) and
@@ -897,7 +904,7 @@ fall back to starting at sign-in, and doctor says so.
 | `agentlab-watchdog` | every 2 min (`[wsl] watchdog`): probes `wsl -d <distro> -u root --exec /bin/true` with a 60 s timeout; 3 misses in a row run `wsl --shutdown` (stopping the WSL service if that hangs) and the boot task brings everything back. It restarts a stopped boot task and leaves a disabled one alone (WSL kept down on purpose). Log `watchdog.log` |
 
 **The WSL disk is capped**, so a leak can never fill the Windows drive: at `[storage] budget` plus `[wsl]
-disk_headroom` (default `40G`: the OS and the host's other Docker, such as a media stack). Resizing needs the distro
+disk_headroom` (default `20G`: the OS and Docker's shared store, such as a media stack). Resizing needs the distro
 stopped, so `apply` writes the size into the boot script and the boot task runs `wsl --manage <distro> --resize` before
 it starts the distro, only when the virtual size differs, never below what ext4 holds plus 10 GiB nor below the vhdx
 file's size (then it waits for the next compaction); every outcome goes to `boot.log`, and a failure still starts the
