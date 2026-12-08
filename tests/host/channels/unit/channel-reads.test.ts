@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import type { ClusterChannel } from '@agentlab/platform/cluster';
 import type { ChannelStatus, Directory } from '@agentlab/core/channels';
 import { newRequestId } from '@agentlab/platform/requests';
-import { intake } from '#host/src/watch/agent-requests.ts';
-import type { Reach } from '#host/src/watch/channel-reads.ts';
+import { intake } from '#host/src/features/companions/utils/requests.ts';
+import type { Reach } from '#host/src/features/channels/utils/reads.ts';
 import { fakeHost, type Fake } from '../../support/helpers.ts';
 
 const PEOPLE = ['sara-example-com', 'omar-example-com'] as const;

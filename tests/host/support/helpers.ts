@@ -2,14 +2,18 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Container } from '@agentlab/core/host';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { logger } from '@agentlab/platform/log';
 import type { Job } from 'bullmq';
-import type { Enqueue, Host, JobRef } from '#host/src/context.ts';
-import type { Ran, Run, RunOptions } from '#host/src/run.ts';
-import { pathsOf } from '#host/src/settings.ts';
-import { Store } from '#host/src/store.ts';
+import { eventSink } from '#host/src/features/events/index.ts';
+import { worktreeUse } from '#host/src/janitor/hostagent.ts';
+import { tellAgents } from '#host/src/watch/alerts.ts';
+import type { Enqueue, Host, JobRef } from '#host/src/utils/context.ts';
+import type { Ran, Run, RunOptions } from '#host/src/utils/run.ts';
+import { pathsOf } from '#host/src/utils/settings.ts';
+import { WatchFolder } from '#host/src/utils/watch-folder.ts';
 
 export const FIXTURES = join(import.meta.dir, 'fixtures');
 export const me = process.getuid?.() ?? 0;
@@ -81,15 +85,22 @@ export function fakeHost(opts: { data?: string; cluster?: Partial<ClusterJson> }
   writeFileSync(map, readFixture('secrets-map.json'));
   fake.host = {
     paths,
-    store: new Store(paths.watch),
+    store: new WatchFolder(paths.watch),
+    events: eventSink(paths.watch),
     cluster: () => fake.cfg,
     run,
     log: logger('host-test', () => undefined),
     agentctl: '/repo/cli/agentctl',
     secretsMap: map,
     enqueue,
+    t3: { tell: tellAgents, worktreeUse },
   };
   return fake;
+}
+
+// One row of containers.json as the inventory writes it: what a test names, the rest empty.
+export function container(row: Partial<Container> & { name: string }): Container {
+  return { service: '', stack: '', state: null, status: null, image: null, created: null, ...row };
 }
 
 export function readFixture(name: string): string {

@@ -28,6 +28,9 @@ export {
 } from '@agentlab/platform/cluster';
 
 export const DEFAULT_PATH = process.env['AGENTLAB_CONFIG'] ?? '/etc/agentlab/cluster.toml';
+
+// The host API's unix socket (the watcher makes it again on each start).
+export const hostSocket = (cfg: Cluster): string => join(cfg.data, 'hub', 'host.sock');
 export const DEFAULT_DATA = '/srv/agentlab';
 
 export function load(path: string = DEFAULT_PATH): Cluster {

@@ -44,7 +44,7 @@ twice a day (and at once when a disk passes 90 %), `backup` at `backups.time`,
 `update` at `updates.time` when `updates.agentlab` is `daily`, `deps-upgrade` daily. The hub lists them, runs one now,
 and retries or dismisses failed jobs through the jobs API on the same socket.
 
-`deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
+`deps-upgrade` (`src/features/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
 images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
 pctx and rtk-oss) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
 `@agentlab/platform/releases`; stable releases only, in the tag's variant), in a scratch copy of the deployed release with the
@@ -53,13 +53,13 @@ accepted overlay, and tested on this machine: when packages or Bun moved, the in
 dynamic user, read-only system, the same cap, 15 min); then the tests the change can affect (the copy's own
 `scripts/ci/affected.ts --deps-dirs`), one app or package per sandboxed unit (the same cap, 15 min each; a Valkey of its
 own for the queue tests). A red test runs again on the set and on the base alone before it holds anything back
-(`src/deps/attribute.ts`); red on the base too, or green again, is recorded as a flake and the set is taken. Nothing
+(`src/features/deps/utils/attribute.ts`); red on the base too, or green again, is recorded as a flake and the set is taken. Nothing
 needs GitHub: every machine keeps itself current, and Dependabot keeps the repo current. What passes becomes
 `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`) for the next `agentctl update` to deploy (rolling
 back what breaks a service); when the whole set fails, each upgrade is tried alone on the passing set (at most 4 a run;
 the rest wait for the next run) and the ones that fail are held in `held.json` with the check (`install`, `typecheck`,
 `download` or `test`) and its lines, tried again once the release moves on, a newer version appears or the checks
-change (`CHECKS`). The run is an XState machine (`src/deps/machine.ts`: finding → checking → accepting → done, with
+change (`CHECKS`). The run is an XState machine (`src/features/deps/machine.ts`: finding → checking → accepting → done, with
 bisecting and failed) saved in `run.json` after every move, so a restart carries on. A new Bun is downloaded from its GitHub release, the checksum list's
 signature checked with `cli/bun-release-key.asc` from the release. `status.json` is what `agentctl status` reports;
 `held.json` and agentctl's `rolled-back.json` (updates that broke a service once deployed) are what the host API's
@@ -67,18 +67,22 @@ signature checked with `cli/bun-release-key.asc` from the release. `status.json`
 
 ## Files
 
-| File                                | What                                                                                                                                          |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`                       | the commands above; `watch` migrates, starts workers, the API and the loops                                                                   |
-| `src/settings.ts`, `src/context.ts` | paths and intervals; what every part works with (`Host`)                                                                                      |
-| `src/run.ts`, `src/store.ts`        | commands as argument lists; the watcher's JSON files and the activity log                                                                     |
-| `src/api/server.ts`                 | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group)                                                               |
-| `src/jobs/`                         | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                            |
-| `src/watch/`                        | storage (alerts, usage, conversions, the scan, btrfs stored sizes), secrets, inventory and network fixes, agents' requests, the settings rule |
-| `src/janitor/`                      | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe           |
-| `src/throttle/`                     | the broker, its scheduler, learned peaks, live facts, the spool                                                                               |
-| `src/deps/`                         | the dependency upgrade and where versions come from                                                                                           |
-| `src/migrate.ts`                    | the first start after the Python watcher                                                                                                      |
+| File                                  | What                                                                                                                                 |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/main.ts`                         | the commands above; `watch` migrates, starts workers, the API and the loops                                                          |
+| `src/utils/`                          | paths and intervals (`settings.ts`), what every part works with (`context.ts`), commands as argument lists, the watcher's JSON files |
+| `src/api.ts`, `src/loop.ts`           | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group); the watcher's loops                                 |
+| `src/layers.ts`                       | the Effect services each process runs on                                                                                             |
+| `src/features/events/`                | the one writer of the activity log (`events.jsonl`); agentctl posts its lines through the API                                        |
+| `src/features/jobs/`                  | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                   |
+| `src/features/storage/`               | usage, conversions, the scan, btrfs stored sizes                                                                                     |
+| `src/features/alerts/`                | the alert machine and its state                                                                                                      |
+| `src/features/{stacks,secrets}/`      | inventory, containers and network fixes; secrets                                                                                     |
+| `src/features/{channels,companions}/` | reads for the channels service; agents' requests                                                                                     |
+| `src/features/cleanup/`               | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe  |
+| `src/features/throttle/`              | the broker, its scheduler, learned peaks, live facts, the spool                                                                      |
+| `src/features/deps/`                  | the dependency upgrade and where versions come from                                                                                  |
+| `src/migrate.ts`                      | the first start after the Python watcher                                                                                             |
 
 ## Upgrading from the Python watcher
 
@@ -97,7 +101,7 @@ queue):
   jobs; each answered in the old form (`~/.agentlab/results/<old name>.json`), where the old `companion` command waits.
   A secret's value is never in a backup, an answer or a log. An agent still on the Python image keeps writing that form
   until its own update (which waits for it to be idle), so the watcher's intake answers it the same way after the first
-  start too (`takeOld` in `src/watch/agent-requests.ts`); it goes with the Python image.
+  start too (`takeOld` in `src/features/companions/utils/requests.ts`); it goes with the Python image.
 
 Unchanged and read as they are: `state.json`, `usage.json`, `containers.json`, `events.jsonl`, the throttle's
 `peaks.json`, agentctl's `<data>/state/*`. Tested on files in the Python formats

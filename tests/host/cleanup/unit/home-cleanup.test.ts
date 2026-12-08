@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
 import { FakeT3Db } from '@agentlab/t3/db/fake';
-import { CACHE_DAYS, trimCaches } from '#host/src/janitor/caches.ts';
-import { pruneTrees, T3_DB, T3_TREES, tidyHostAgent } from '#host/src/janitor/hostagent.ts';
-import * as janitor from '#host/src/janitor/janitor.ts';
-import { run } from '#host/src/run.ts';
+import { CACHE_DAYS, trimCaches } from '#host/src/features/cleanup/utils/caches.ts';
+import { pruneTrees, T3_DB, T3_TREES, tidyHostAgent } from '#host/src/features/cleanup/utils/hostagent.ts';
+import * as janitor from '#host/src/features/cleanup/utils/janitor.ts';
+import { worktreeUse } from '#host/src/janitor/hostagent.ts';
+import { run } from '#host/src/utils/run.ts';
 import { fakeHost, write } from '../../support/helpers.ts';
 
 const DAY = 86400;
@@ -189,7 +190,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
 
   test('an idle worktree with nothing unsaved goes; the rest are listed with why', async () => {
     const { home, now, tree } = setup();
-    const dry = await pruneTrees(gitRun, home, 'host', true, now);
+    const dry = await pruneTrees(gitRun, worktreeUse, home, 'host', true, now);
     const expected = {
       archived: 'cleaned: its chats are archived or deleted',
       stale: 'cleaned: no chat ran in it for 7 days',
@@ -203,7 +204,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     expect(byName(dry)).toEqual(expected);
     for (const name of NAMES) expect(existsSync(tree(name))).toBe(true);
 
-    const done = await pruneTrees(gitRun, home, 'host', false, now);
+    const done = await pruneTrees(gitRun, worktreeUse, home, 'host', false, now);
     expect(byName(done)).toEqual(expected);
     expect(done.find((i) => i.name === 'app/archived')?.bytes).toBeGreaterThan(0);
     for (const name of ['archived', 'stale', 'orphan-old']) expect(existsSync(tree(name))).toBe(false);
@@ -217,7 +218,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
   test("without T3's database every worktree stays", async () => {
     const { home, now, tree } = setup();
     rmSync(join(home, T3_DB));
-    const items = await pruneTrees(gitRun, home, 'host', false, now);
+    const items = await pruneTrees(gitRun, worktreeUse, home, 'host', false, now);
     expect(items.every((i) => i.outcome === 'skipped' && i.why === "T3's database cannot be read")).toBe(true);
     expect(existsSync(tree('archived'))).toBe(true);
   });

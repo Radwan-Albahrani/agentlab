@@ -12,9 +12,9 @@ import {
   isBtrfs,
   walk,
   type Ioctl,
-} from '#host/src/watch/stored.ts';
+} from '#host/src/features/storage/utils/stored.ts';
 import { type Budget, diskOf, levelOf } from '@agentlab/core/storage';
-import * as storage from '#host/src/watch/storage.ts';
+import * as storage from '#host/src/features/storage/utils/storage.ts';
 import { fakeHost, write } from '../../support/helpers.ts';
 
 describe('fill alerts', () => {
@@ -36,10 +36,7 @@ describe('fill alerts', () => {
     expect(enqueued.map((e) => e.kind)).toEqual(['janitor']);
     await storage.alert(host, state, '/p/sara', 'sara disk', { ...use, used: 93, avail: 7 });
     expect(enqueued).toHaveLength(1);
-    expect(host.store.events(['alert']).map((e) => e.title)).toEqual([
-      '💾 sara disk 92% full',
-      '💾 sara disk 85% full',
-    ]);
+    expect(host.events.list(['alert']).map((e) => e.title)).toEqual(['💾 sara disk 92% full', '💾 sara disk 85% full']);
   });
 
   test('the WSL disk rising to its warn or block level runs the cleanup (the Docker GC with it), once per rise', async () => {
@@ -55,18 +52,16 @@ describe('fill alerts', () => {
     expect(enqueued).toHaveLength(2);
     await storage.wslCleanup(host, state, diskOf(30 * G, 6 * G)); // easing back: nothing new
     expect(enqueued).toHaveLength(2);
-    expect(host.store.events(['cleanup']).map((e) => e.title)[0]).toBe(
-      'Cleanup started: WSL disk at 95% (3.0 GB free)',
-    );
+    expect(host.events.list(['cleanup']).map((e) => e.title)[0]).toBe('Cleanup started: WSL disk at 95% (3.0 GB free)');
   });
 });
 
 test('a finished cleanup makes the breakdown stale', () => {
   const { host } = fakeHost();
   const scanned = Date.now() / 1000 - 60;
-  host.store.event('cleanup', 'Cleanup started from the hub');
+  host.events.record('cleanup', 'Cleanup started from the hub');
   expect(storage.cleanedSince(host, scanned)).toBe(false); // started is not finished
-  host.store.event('cleanup', 'Cleanup freed 3.1 GB');
+  host.events.record('cleanup', 'Cleanup freed 3.1 GB');
   expect(storage.cleanedSince(host, scanned)).toBe(true);
   expect(storage.cleanedSince(host, Date.now() / 1000 + 1)).toBe(false);
 });
@@ -175,7 +170,7 @@ describe('the disk budget', () => {
     host.store.dump('usage.json', { budget: budgetAt(50, Date.now() / 1000 - 60) });
     await storage.check(host, {});
     expect(calls.some((c) => c.cmd.includes('agentlab-watch-budget'))).toBe(false);
-    host.store.event('cleanup', 'Cleanup freed 3 GB');
+    host.events.record('cleanup', 'Cleanup freed 3 GB');
     await storage.check(host, {});
     expect(calls.some((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-budget'))).toBe(true);
   });
@@ -293,5 +288,5 @@ test('a scan of folders off btrfs reads du, and keeps the rest of usage.json', a
   expect(usage.at).toBe(1);
   expect(usage.scan.stored).toBe(true);
   expect(usage.scan.items).toContainEqual({ agent: 'sara', path: 'workspace', bytes: 300000000 });
-  expect(host.store.events(['scan'])[0]?.title).toBe('Storage breakdown updated');
+  expect(host.events.list(['scan'])[0]?.title).toBe('Storage breakdown updated');
 });

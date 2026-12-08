@@ -1,12 +1,13 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
-// WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config. Sets are
+// WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state, the secrets, state and
+// bark folders (owner-only, 0600) and the config. Sets are
 // kept [backups] keep_days, and fewer when they would pass their cap in the disk budget.
 import { sizeBytes } from '@agentlab/platform/cluster';
 import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
 import { MAX_DEPTH, SafeFolder } from '@agentlab/platform/files/safe';
 import { caps, gb } from '@agentlab/core/storage';
 import { du } from '@agentlab/platform/storage/measure';
-import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as channels from './channels.ts';
 import * as config from './config.ts';
@@ -198,6 +199,24 @@ async function snapshotQueue(cfg: Cluster, name: string, socket: string): Promis
   await queues.snapshot(socket, queueAuth(cfg, name));
 }
 
+export const PRIVATE_FOLDERS = ['secrets', 'state', 'bark']; // under the data folder; copied into every set, owner only
+
+// A folder copied with folders 0700 and files 0600; links are skipped, so nothing outside it is ever read.
+export function copyPrivate(src: string, dst: string): number {
+  mkdirSync(dst, { recursive: true, mode: 0o700 });
+  chmodSync(dst, 0o700);
+  let files = 0;
+  for (const e of readdirSync(src, { withFileTypes: true })) {
+    if (e.isDirectory()) files += copyPrivate(join(src, e.name), join(dst, e.name));
+    else if (e.isFile()) {
+      copyFileSync(join(src, e.name), join(dst, e.name));
+      chmodSync(join(dst, e.name), 0o600);
+      files++;
+    }
+  }
+  return files;
+}
+
 export async function runBackup(cfg: Cluster, configPath: string, today: Date = new Date()): Promise<Done> {
   needRoot('agentctl backup run');
   const date = day(today);
@@ -262,6 +281,9 @@ export async function runBackup(cfg: Cluster, configPath: string, today: Date = 
   copyFileSync(configPath, `${dest}/cluster.toml`);
   const hubState = `${cfg.data}/hub/data`;
   if (isDir(hubState)) cpSync(hubState, `${dest}/hub`, { recursive: true, force: true, preserveTimestamps: true });
+  for (const name of PRIVATE_FOLDERS) {
+    if (isDir(`${cfg.data}/${name}`)) copyPrivate(`${cfg.data}/${name}`, `${dest}/${name}`);
+  }
   const pruned = prune(cfg, today);
   const capped = capBackups(cfg);
   const removed = [

@@ -128,7 +128,7 @@ export async function remove(
     }
   } catch (error) {
     // on the hub's feed too: it may have been asked for there
-    convert.event(cfg, `${name} disk not removed`, errorText(error).slice(0, 300), false);
+    await convert.event(cfg, `${name} disk not removed`, errorText(error).slice(0, 300), false);
     const failed = new Failed(`the ${name} disk was not removed: ${errorText(error)}`);
     failed.cause = error;
     throw failed;
@@ -143,7 +143,7 @@ export async function remove(
   } catch {
     // none
   }
-  convert.event(cfg, done, `${gib(image.real)} given back to the host`);
+  await convert.event(cfg, done, `${gib(image.real)} given back to the host`);
   say(`  ${done}`);
   return image;
 }

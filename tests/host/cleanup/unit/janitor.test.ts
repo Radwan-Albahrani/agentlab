@@ -17,9 +17,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { replaceFile } from '@agentlab/platform/files/safe';
-import * as dedupeModule from '#host/src/janitor/dedupe.ts';
-import * as janitor from '#host/src/janitor/janitor.ts';
-import * as walk from '#host/src/janitor/walk.ts';
+import * as dedupeModule from '#host/src/features/cleanup/utils/dedupe.ts';
+import * as janitor from '#host/src/features/cleanup/utils/janitor.ts';
+import * as walk from '#host/src/features/cleanup/utils/walk.ts';
 import { fakeHost, write } from '../../support/helpers.ts';
 
 const DAY = 86400;

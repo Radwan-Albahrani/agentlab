@@ -1,7 +1,17 @@
 // Ported from cli/tests/test_cli.py: Migration's operational cases (isolation, Coolify, backups, the change lock,
 // adopting signed-in agents) and DoctorHost.
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname } from 'node:path';
 import * as apply from '#agentctl/src/apply.ts';
 import * as backup from '#agentctl/src/backup.ts';
 import * as coolify from '#agentctl/src/coolify.ts';
@@ -87,6 +97,36 @@ describe('Migration (operations)', () => {
       const out = await backup.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2));
       expect(out.databases).toBe(1);
       expect(JSON.parse(readFileSync(`${d}/backups/2026-01-02/hub/notify.json`, 'utf8'))).toEqual({ device: 'x' });
+    } finally {
+      done();
+    }
+  });
+
+  test('backups keep the secrets, state and bark folders, owner only', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = resolve(ONE, { cluster__data: d });
+      for (const [name, file] of [
+        ['secrets', 'tokens/gate.key'],
+        ['state', 'host.json'],
+        ['bark', 'bark.db.json'],
+      ] as const) {
+        mkdirSync(dirname(`${d}/${name}/${file}`), { recursive: true });
+        writeFileSync(`${d}/${name}/${file}`, name, { mode: 0o644 });
+      }
+      symlinkSync('/etc/hostname', `${d}/secrets/link`);
+      writeFileSync(`${d}/cluster.toml`, ONE);
+      await backup.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2));
+      const set = `${d}/backups/2026-01-02`;
+      expect(readFileSync(`${set}/secrets/tokens/gate.key`, 'utf8')).toBe('secrets');
+      expect(readFileSync(`${set}/state/host.json`, 'utf8')).toBe('state');
+      expect(readFileSync(`${set}/bark/bark.db.json`, 'utf8')).toBe('bark');
+      expect(existsSync(`${set}/secrets/link`)).toBe(false);
+      for (const p of ['secrets', 'secrets/tokens', 'state', 'bark'])
+        expect(statSync(`${set}/${p}`).mode & 0o777).toBe(0o700);
+      for (const p of ['secrets/tokens/gate.key', 'state/host.json', 'bark/bark.db.json']) {
+        expect(statSync(`${set}/${p}`).mode & 0o777).toBe(0o600);
+      }
     } finally {
       done();
     }

@@ -6,7 +6,7 @@ import { client } from '@agentlab/core';
 import { host } from '@agentlab/core/host';
 import * as apply from './apply.ts';
 import * as codeindex from './codeindex.ts';
-import type { AgentCfg, Cluster } from './config.ts';
+import { hostSocket, type AgentCfg, type Cluster } from './config.ts';
 import type * as convert from './convert.ts';
 import type { StackKind } from './coolify.ts';
 import * as deploy from './deploy.ts';
@@ -292,7 +292,7 @@ export async function depsAgain(cfg: Cluster, release: string = join(safe.releas
   }
 }
 
-export const hostSocket = (cfg: Cluster): string => join(cfg.data, 'hub', 'host.sock');
+export { hostSocket };
 
 // What the safe-update checks say now: heavy work, and where a failed deploy would go back to.
 export function guardPreview(): string[] {

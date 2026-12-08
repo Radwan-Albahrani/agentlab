@@ -11,7 +11,7 @@ import * as hostagent from '#agentctl/src/hostagent.ts';
 import * as pf from '#agentctl/src/poolfolders.ts';
 import * as util from '#agentctl/src/util.ts';
 import { OUT, Plan } from '#agentctl/src/util.ts';
-import { ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { hostEvents, ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 const GIB = 2 ** 30;
 const SYSTEMD = pf.io.systemd;
@@ -289,6 +289,7 @@ describe('The move', () => {
 
   test('copies live, stops the host agent, checks the copy, sets the folder aside, binds the copy, starts it', async () => {
     const [d, done] = tempDir();
+    const stopHost = hostEvents(d);
     try {
       const cfg = holding(d);
       const ran = fakeHost(d, 13e9);
@@ -318,12 +319,14 @@ describe('The move', () => {
       );
       expect(readFileSync(`${d}/hub/watch/events.jsonl`, 'utf8')).toContain("moved into the agents' pool");
     } finally {
+      await stopHost();
       done();
     }
   });
 
   test('a failed bind puts the folder back and starts the host agent all the same', async () => {
     const [d, done] = tempDir();
+    const stopHost = hostEvents(d);
     try {
       const cfg = holding(d);
       const dir = `${d}/hostagent`;
@@ -345,6 +348,7 @@ describe('The move', () => {
       expect(util.isDir(`${sub}.new`)).toBe(true); // the copy stays for the next try
       expect(readFileSync(`${d}/hub/watch/events.jsonl`, 'utf8')).toContain('"ok":false');
     } finally {
+      await stopHost();
       done();
     }
   });

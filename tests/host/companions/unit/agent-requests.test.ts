@@ -15,9 +15,9 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { newRequestId, type Request } from '@agentlab/platform/requests';
-import { requestJobRun } from '#host/src/jobs/requests.ts';
-import { intake } from '#host/src/watch/agent-requests.ts';
-import type { RunOptions } from '#host/src/run.ts';
+import { requestJobRun } from '#host/src/features/jobs/utils/requests.ts';
+import { intake } from '#host/src/features/companions/utils/requests.ts';
+import type { RunOptions } from '#host/src/utils/run.ts';
 import { fakeHost, fakeJob, readFixture, rejection, type Fake } from '../../support/helpers.ts';
 
 const table = JSON.parse(readFixture('settings_table.json')) as {
@@ -281,7 +281,7 @@ test("an agent's broken results folder never stops another agent's requests, nor
   );
   const result = await ask('omar', { action: 'restart', companion: 'boss-bot' });
   expect(result.ok).toBe(true);
-  const feed = fake.host.store.events(['companion']).map((e) => [e.title, e.detail]);
+  const feed = fake.host.events.list(['companion']).map((e) => [e.title, e.detail]);
   expect(feed).toContainEqual([
     'sara: settings helper',
     'settings of helper updated: tone (result not written: ENOTDIR)',

@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { subjectOf, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import { migrate, manageOf } from '#host/src/migrate.ts';
-import { requestOf } from '#host/src/watch/agent-requests.ts';
+import { requestOf } from '#host/src/features/companions/utils/requests.ts';
 import { fakeHost, FIXTURES, type Fake } from '../../support/helpers.ts';
 
 const PY = join(FIXTURES, 'python');
@@ -200,8 +200,8 @@ test("agents' old-form requests are answered in the old form, or become request 
   expect(statSync(join(backup, 'secret~companion~helper.json')).mode & 0o777).toBe(0o600);
   expect(JSON.stringify(result('secret~companion~helper'))).not.toContain('xoxb');
   expect(
-    fake.host.store
-      .events()
+    fake.host.events
+      .list()
       .map((e) => e.detail)
       .join('\n'),
   ).not.toContain('xoxb');

@@ -25,7 +25,7 @@ import * as template from '#agentctl/src/template.ts';
 import * as update from '#agentctl/src/update.ts';
 import * as util from '#agentctl/src/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/util.ts';
-import { problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { hostEvents, problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 const GIB = 2 ** 30;
 const MIB = 2 ** 20;
@@ -442,7 +442,7 @@ describe('DiskSizes: starting a conversion', () => {
   // apply's launch against a real state file: `job(cfg)` is what the job does by the first look (none: nothing yet),
   // `active` each answer of systemctl is-active (then the last again).
   async function launch(
-    job?: (cfg: Cluster) => void,
+    job?: (cfg: Cluster) => Promise<void> | void,
     active: string[] = ['active'],
     systemdRun: [number, string] = [0, ''],
     journal = '',
@@ -460,14 +460,19 @@ describe('DiskSizes: starting a conversion', () => {
         return [0, answers.length > 1 ? (answers.shift() ?? '') : (answers[0] ?? '')];
       return cmd[0] === 'journalctl' ? [0, journal] : [0, ''];
     });
-    const sleep = (): Promise<void> => {
+    const sleep = async (): Promise<void> => {
       if (job && !seen.ran) {
-        job(cfg);
         seen.ran = true;
+        await job(cfg);
       }
-      return Promise.resolve();
     };
-    const got = await convert.launch(cfg, 'sara', '/etc/agentlab/cluster.toml', sleep);
+    const stopHost = hostEvents(tmp);
+    let got: Awaited<ReturnType<typeof convert.launch>>;
+    try {
+      got = await convert.launch(cfg, 'sara', '/etc/agentlab/cluster.toml', sleep);
+    } finally {
+      await stopHost();
+    }
     try {
       seen.feed = readFileSync(`${tmp}/hub/watch/events.jsonl`, 'utf8')
         .trim()
@@ -484,9 +489,9 @@ describe('DiskSizes: starting a conversion', () => {
   }
 
   test('apply says whether each conversion came up', async () => {
-    const copying = (cfg: Cluster): void => {
+    const copying = (cfg: Cluster): Promise<void> | void => {
       const p = convert.progress(cfg, 'sara');
-      if (p) convert.move(cfg, 'sara', p, 'copying');
+      if (p) return convert.move(cfg, 'sara', p, 'copying');
     };
     const first = await launch(copying);
     expect([first.got.started, first.p?.state, first.seen.atLaunch]).toEqual([true, 'copying', 'starting']);
@@ -513,9 +518,10 @@ describe('DiskSizes: starting a conversion', () => {
   });
 
   test('a job that pauses itself at once says why', async () => {
-    const noRoom = (cfg: Cluster): void => {
+    const noRoom = (cfg: Cluster): Promise<void> | void => {
       const p = convert.progress(cfg, 'sara');
-      if (p) convert.move(cfg, 'sara', p, 'paused', 'the host needs room for a copy of 10 GiB and still its reserve');
+      if (p)
+        return convert.move(cfg, 'sara', p, 'paused', 'the host needs room for a copy of 10 GiB and still its reserve');
     };
     const { got, p } = await launch(noRoom, ['inactive']);
     expect([got.started, got.why]).toEqual([false, p?.why ?? '']);
@@ -692,12 +698,18 @@ describe('DiskSizes: lines of a conversion', () => {
     expect(sara).toContain('9.0 of 60 GiB used, its agents store 3.0 GiB (last scan)');
   });
 
-  test('the conversion moves only along its machine', () => {
+  test('the conversion moves only along its machine', async () => {
     const cfg = perPerson({}, temp());
     const p: convert.Progress = { state: 'done', at: 0, why: '', data: 0, started: 0 };
-    expect(() => {
-      convert.move(cfg, 'sara', p, 'copying');
-    }).toThrow(IllegalStateError);
+    const refused = convert.move(cfg, 'sara', p, 'copying');
+    await refused.then(
+      () => {
+        throw new Error('the move was allowed');
+      },
+      (error: unknown) => {
+        expect(error).toBeInstanceOf(IllegalStateError);
+      },
+    );
   });
 });
 
@@ -850,7 +862,12 @@ async function job({
     }
     return Promise.resolve();
   };
-  await convert.job(cfg, 'sara', sleep);
+  const stopHost = hostEvents(tmp);
+  try {
+    await convert.job(cfg, 'sara', sleep);
+  } finally {
+    await stopHost();
+  }
   const warned = [...OUT.warnings];
   mock.restore();
   let feed: [string, string, boolean][] = [];

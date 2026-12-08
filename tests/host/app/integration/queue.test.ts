@@ -4,11 +4,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { connection, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
-import { app } from '#host/src/api/server.ts';
-import { CHORES, HOST, NETWORK, REQUESTS } from '#host/src/jobs/defs.ts';
-import { enqueueOf, newId, type Queues } from '#host/src/jobs/enqueue.ts';
-import { listSchedules, runNow, syncSchedules } from '#host/src/jobs/schedules.ts';
-import { handlers } from '#host/src/jobs/worker.ts';
+import { app } from '#host/src/api.ts';
+import { CHORES, HOST, NETWORK, REQUESTS } from '#host/src/features/jobs/utils/defs.ts';
+import { enqueueOf, newId, type Queues } from '#host/src/features/jobs/utils/enqueue.ts';
+import { listSchedules, runNow, syncSchedules } from '#host/src/features/jobs/utils/schedules.ts';
+import { handlers } from '#host/src/features/jobs/utils/worker.ts';
+import { watchRuntime } from '#host/src/layers.ts';
 import { fakeHost, type Fake } from '../../support/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
@@ -116,7 +117,8 @@ describe.skipIf(!socket)('on Valkey', () => {
       connection(socket),
     );
     open.push(worker);
-    const server = app(fake.host, q);
+    const services = watchRuntime(fake.host, q);
+    const server = app(fake.host, q, services);
     const res = await server.inject({
       method: 'POST',
       url: '/api/host/manage',
@@ -144,7 +146,8 @@ describe.skipIf(!socket)('on Valkey', () => {
     expect(retried.statusCode).toBe(200);
     const done = await until(listed, (l) => l.jobs.some((j) => j.state === 'completed'));
     expect(done.jobs[0]?.state).toBe('completed');
-    expect(fake.host.store.events(['agents']).map((e) => e.title)).toEqual(['Resize omar done', 'Resize omar failed']);
+    expect(fake.host.events.list(['agents']).map((e) => e.title)).toEqual(['Resize omar done', 'Resize omar failed']);
     await server.close();
+    await services.dispose();
   });
 });

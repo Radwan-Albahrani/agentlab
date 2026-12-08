@@ -1,5 +1,5 @@
 // What a change can reach, so its checks run only that: a pull request's diff, or a dependency change between two
-// trees (the host's deps-upgrade job: its base and a candidate, apps/host/src/deps); a merge group and main run
+// trees (the host's deps-upgrade job: its base and a candidate, apps/host/src/features/deps); a merge group and main run
 // everything.
 // Usage: bun scripts/ci/affected.ts [base | --deps-dirs <before> <after>]   (base: the PR's base branch; neither
 // means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
