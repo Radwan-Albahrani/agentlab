@@ -146,7 +146,7 @@ export const group = (page: Page, name: string | RegExp) =>
 export const menuItem = (
   page: Page,
   name: string | RegExp,
-  { role = 'menuitem', exact }: { role?: 'menuitem' | 'menuitemradio'; exact?: boolean } = {},
+  { role = 'menuitem', exact }: { role?: 'menuitem' | 'menuitemradio' | 'menuitemcheckbox'; exact?: boolean } = {},
 ) => page.locator('[role="menu"][data-settled]').getByRole(role, { name, exact });
 
 /** A sheet or dialog once it has finished opening: a sheet slides on the compositor, which Playwright's stable check
