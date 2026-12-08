@@ -18,15 +18,7 @@ import type {
   RunPos,
 } from '@agentlab/platform/companion';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
-import {
-  defineJob,
-  delayUntil,
-  handle,
-  idle,
-  nextTry,
-  reasonText,
-  stateOf,
-} from '@agentlab/platform/queue';
+import { defineJob, delayUntil, handle, idle, nextTry, reasonText, stateOf } from '@agentlab/platform/queue';
 import { addFlow } from '@agentlab/platform/queue/flow';
 import { prLinks } from '@agentlab/platform/utils/github-ref';
 import { errorText, plural } from '@agentlab/platform/utils/text';
@@ -1122,7 +1114,7 @@ async function holdOver(t: Task, at: number): Promise<void> {
   const res = await t3.stop(t.thread);
   if (!res.ok) {
     delete t.owner_stop;
-    log.warn('holding a review over reviews at a time:', t.thread, t3.errorText(res).slice(0, 200));
+    log.warn('holding a review over reviews at a time:', t.thread, t3.replyText(res).slice(0, 200));
     return;
   }
   for (const id of helpers) await t3.stop(id);
@@ -1149,7 +1141,7 @@ export async function keepSlots(): Promise<void> {
     const res = await t3.send(t.thread, SLOT_NUDGE);
     if (!res.ok) {
       delete p.told;
-      log.warn('telling a held review to go on:', t.thread, t3.errorText(res).slice(0, 200));
+      log.warn('telling a held review to go on:', t.thread, t3.replyText(res).slice(0, 200));
     }
   }
   save();
