@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import {
   BLOCK_BEGIN,
   codexWithBrowser,
-  codexWithRtkHook,
+  codexWithoutRtkHook,
   installSkills,
   rtkConfig,
   SETTINGS,
@@ -165,19 +165,19 @@ test('the compressed-output line is there unless the owner turned token efficien
   expect(text('.config/agent/environment.md')).toBe('top\nend\n');
 });
 
-test("Codex's hooks.json gets one rtk hook, other hooks kept, and a file that isn't JSON is refused", () => {
-  const once = codexWithRtkHook('');
-  expect(JSON.parse(once)).toEqual({
-    hooks: {
-      PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/usr/local/bin/rtk-hook codex' }] }],
-    },
-  });
+test("Codex's hooks.json loses the old rtk hook, other hooks stay, and a file that isn't JSON is refused", () => {
+  const old = { matcher: 'Bash', hooks: [{ type: 'command', command: '/usr/local/bin/rtk-hook codex' }] };
   const mine = { hooks: { Stop: [{ hooks: [] }], PreToolUse: [{ matcher: 'Edit', hooks: [] }] }, other: 1 };
-  const merged = JSON.parse(codexWithRtkHook(codexWithRtkHook(JSON.stringify(mine)))) as typeof mine;
-  expect(merged.other).toBe(1);
-  expect(merged.hooks.Stop).toEqual(mine.hooks.Stop);
-  expect(merged.hooks.PreToolUse.map((e) => e.matcher)).toEqual(['Edit', 'Bash']);
-  expect(() => codexWithRtkHook('not json')).toThrow();
+  const withOld = { ...mine, hooks: { ...mine.hooks, PreToolUse: [...mine.hooks.PreToolUse, old] } };
+  expect(JSON.parse(codexWithoutRtkHook(JSON.stringify(withOld)))).toEqual(mine);
+  expect(JSON.parse(codexWithoutRtkHook(JSON.stringify({ hooks: { PreToolUse: [old] }, other: 1 })))).toEqual({
+    hooks: {},
+    other: 1,
+  });
+  const clean = JSON.stringify(mine);
+  expect(codexWithoutRtkHook(clean)).toBe(clean);
+  expect(codexWithoutRtkHook('')).toBe('');
+  expect(() => codexWithoutRtkHook('not json')).toThrow();
 });
 
 test("rtk's config has the Pro hint and telemetry off, and the owner's other settings stay", () => {
@@ -198,8 +198,11 @@ test("rtk's config has the Pro hint and telemetry off, and the owner's other set
   });
 });
 
-test('writeRtk writes both files and a second run changes nothing', () => {
+test("writeRtk writes rtk's config, drops the old Codex hook and a second run changes nothing", () => {
+  const old = { matcher: 'Bash', hooks: [{ type: 'command', command: '/usr/local/bin/rtk-hook codex' }] };
+  put('.codex/hooks.json', JSON.stringify({ hooks: { PreToolUse: [old] } }));
   writeRtk(home);
+  expect(JSON.parse(text('.codex/hooks.json'))).toEqual({ hooks: {} });
   const hooks = text('.codex/hooks.json');
   const config = text('.config/rtk/config.toml');
   writeRtk(home);

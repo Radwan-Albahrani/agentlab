@@ -1,9 +1,0 @@
-#!/bin/sh
-# PreToolUse hook (Bash) for Claude Code and Codex: `rtk-hook claude|codex` lets rtk rewrite the command so its output
-# reaches the model compressed. Off while token_efficiency is false in the owner's settings (the hub's Token efficiency
-# mode writes it); no output means no rewrite, and every failure ends the same way, so the command runs as asked.
-settings="${HOME:-/nonexistent}/.config/agent/settings.json"
-if [ -r "$settings" ] && grep -Eq '"token_efficiency"[[:space:]]*:[[:space:]]*false' "$settings"; then exit 0; fi
-command -v rtk >/dev/null 2>&1 || exit 0
-out=$(rtk hook "$1" 2>/dev/null) || exit 0
-printf '%s' "$out"

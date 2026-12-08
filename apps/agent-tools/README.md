@@ -9,7 +9,7 @@ idle processes), `browser-mcp-lazy`, `companion`, `docker-on-demand` and `docket
 tools). [`image/`](../../image/README.md) puts them in the image beside the supervisord programs that run them.
 
 `tests/agent-tools/toolbox/unit/image-scripts.test.ts` tests the image's scripts that stay shell (`tools.sh`, the Docker engine wrappers,
-`use-t3-threads`, `rtk-hook`, the emulator's non-dumpable preload) and what the Dockerfile and supervisord.conf promise.
+`use-t3-threads`, the RTK wrappers, the emulator's non-dumpable preload) and what the Dockerfile and supervisord.conf promise.
 
 Uses: `@agentlab/t3/db` (owns `limits.ts` there), `@agentlab/core`, `@agentlab/platform` (`requests`, `queue`,
 `releases`, `cluster`, `files`, `log`).

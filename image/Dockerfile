@@ -91,7 +91,7 @@ RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cb
  && install -m 755 /tmp/codebase-memory-mcp /usr/local/bin/codebase-memory-mcp \
  && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
 
-# rtk-oss: compresses shell output before the model reads it (hooks: image/rtk-hook). The Apache-2.0 edition (same
+# rtk-oss: compresses shell output before the model reads it (wrappers: image/rtk-shims). The Apache-2.0 edition (same
 # filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum.
 ARG RTK_VERSION
 ARG RTK_SHA256
@@ -147,7 +147,9 @@ COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
-COPY --chmod=755 image/rtk-hook /usr/local/bin/
+# one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
+COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
+RUN cd /usr/local/lib/agent-rtk && while read -r c; do ln -s rtk-shim "$c"; done < commands && rm commands
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --from=git /out/usr/local/ /usr/local/
@@ -155,6 +157,7 @@ RUN git config --system worktree.useRelativePaths true && git --version
 COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
+COPY --chmod=644 image/codex-config.toml /etc/codex/config.toml
 COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
 COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf
@@ -169,7 +172,8 @@ RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
 
 USER agent
 ENV HOME=/home/agent \
-    # rtk (image/rtk-hook) sends nothing anywhere
+    # rtk sends nothing anywhere and has no hook to nag about
+    RTK_SUPPRESS_HOOK_WARNING=1 \
     RTK_TELEMETRY_DISABLED=1 \
     DISPLAY=:99 \
     BASH_ENV=/etc/agent/load-env.sh \
