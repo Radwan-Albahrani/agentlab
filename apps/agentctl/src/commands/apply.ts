@@ -39,6 +39,7 @@ import { template } from '../features/companions/index.ts';
 import {
   AGENT_UID,
   chown,
+  clock,
   exists,
   isDir,
   isObject,
@@ -61,6 +62,7 @@ export interface Applied {
   changed_files: string[];
   companion_templates: Record<string, template.Result>;
   conversions: convert.Launch[]; // the btrfs conversions launched, each with whether it came up
+  slow?: string[]; // the phases that took a second or more, "wsl host 4.2s"
 }
 
 // One line of an agent's ~/.agentlab/companions.json.
@@ -707,6 +709,9 @@ export async function finishHttps(cfg: Cluster, plan: Plan): Promise<void> {
   }
 }
 
+// A phase of `apply` that took this long or more is named at its end (in the update's log, and on its step line).
+const SLOW_S = 1;
+
 export async function apply(
   cfg: Cluster,
   configPath: string,
@@ -718,6 +723,16 @@ export async function apply(
   inPlace = true, // false: the caller restarts the services onto the current release, then the companions' (update's steps)
 ): Promise<Applied> {
   const plan = new Plan(dry);
+  const slow: [string, number][] = [];
+  const timed = async <T>(phase: string, fn: () => T | Promise<T>): Promise<T> => {
+    const began = clock.monotonic();
+    try {
+      return await fn();
+    } finally {
+      const took = clock.monotonic() - began;
+      if (took >= SLOW_S) slow.push([phase, took]);
+    }
+  };
   if (!dry) needRoot('agentctl apply');
   say(`${dry ? 'Dry run: ' : ''}${cfg.name}: ${cfg.agents.length} agents, deploy via ${cfg.deploy}`);
   const access = cfg.auth.cloudflare;
@@ -726,82 +741,88 @@ export async function apply(
   }
   const first = !exists(join(cfg.data, 'rendered', 'cluster.json'));
   const existing = first ? cfg.agents.filter((a) => isDir(`${a.path}/home`)) : [];
-  await install.basePackages(plan); // before the disks: a conversion needs btrfs-progs
-  await earlyoom.ensure(plan, install.aptInstall);
-  await safeguards.ensure(cfg, plan, wslhost.isWsl());
-  await folders(cfg, plan);
+  await timed('base packages', () => install.basePackages(plan)); // before the disks: a conversion needs btrfs-progs
+  await timed('earlyoom', () => earlyoom.ensure(plan, install.aptInstall));
+  await timed('safeguards', () => safeguards.ensure(cfg, plan, wslhost.isWsl()));
+  await timed('folders', () => folders(cfg, plan));
   if (!dry && cfg.seed.length) persistSeeds(cfg);
   const conversions: convert.Launch[] = [];
   // in the background: it stops nothing until its agents are idle
-  for (const u of await disks.ensure(cfg, plan)) {
+  for (const u of await timed('disks', () => disks.ensure(cfg, plan))) {
     const launched = await convert.start(cfg, u, plan, configPath);
     if (launched) conversions.push(launched);
   }
-  for (const a of cfg.agents) await agentFiles(cfg, a, plan);
-  await coreFiles(cfg, plan);
-  await queueFolders(cfg, plan);
-  await docketFiles(cfg, plan);
-  await accountsKeys(cfg, plan);
-  for (const comp of cfg.companions) await companionFiles(cfg, comp, plan);
-  await staleBridgeKeys(cfg, plan);
-  await bridgedSeeds(cfg, plan); // before the agents' stacks deploy: their Accounts app reads it on start
-  await channels.files(cfg, plan);
-  await approvalKeys(cfg, plan); // after its channels keys folder
-  await deploy.ensureNetworks(cfg, plan);
+  for (const a of cfg.agents) await timed('agent files', () => agentFiles(cfg, a, plan));
+  await timed('core files', () => coreFiles(cfg, plan));
+  await timed('queue folders', () => queueFolders(cfg, plan));
+  await timed('docket files', () => docketFiles(cfg, plan));
+  await timed('accounts keys', () => accountsKeys(cfg, plan));
+  for (const comp of cfg.companions) await timed('companion files', () => companionFiles(cfg, comp, plan));
+  await timed('stale bridge keys', () => staleBridgeKeys(cfg, plan));
+  await timed('bridged seeds', () => bridgedSeeds(cfg, plan)); // before the agents' stacks deploy: their Accounts app reads it on start
+  await timed('channels files', () => channels.files(cfg, plan));
+  await timed('approval keys', () => approvalKeys(cfg, plan)); // after its channels keys folder
+  await timed('networks', () => deploy.ensureNetworks(cfg, plan));
   const files = render.allFiles(cfg);
-  const changed = await render.writeRendered(cfg, plan);
-  await firewall(changed, plan);
-  await poolfolders.writeMounts(cfg, plan); // before the units: agentlab-disks reads it
-  install.units(cfg, configPath, plan);
-  await hostServices(plan);
-  const intoPool = await poolfolders.ensure(cfg, plan, configPath);
-  await builder.ensure(cfg, plan);
-  await hostagent.ensure(cfg, plan, true, intoPool.has('host-agent'));
-  await hostsfile.ensure([], plan);
-  await wslhost.ensure(cfg, plan);
+  const changed = await timed('rendered files', () => render.writeRendered(cfg, plan));
+  await timed('firewall', () => firewall(changed, plan));
+  await timed('pool mounts', () => poolfolders.writeMounts(cfg, plan)); // before the units: agentlab-disks reads it
+  await timed('units', () => {
+    install.units(cfg, configPath, plan);
+  });
+  await timed('host services', () => hostServices(plan));
+  const intoPool = await timed('pool folders', () => poolfolders.ensure(cfg, plan, configPath));
+  await timed('builder', () => builder.ensure(cfg, plan));
+  await timed('host agent', () => hostagent.ensure(cfg, plan, true, intoPool.has('host-agent')));
+  await timed('hosts file', () => hostsfile.ensure([], plan));
+  await timed('wsl host', () => wslhost.ensure(cfg, plan));
   let building: images.ImageName[] = [];
   if (images.local(cfg)) {
     building = build ? images.needed(cfg) : images.absent(cfg);
     if (building.length) await storagegc.guard(cfg, plan, 'The image build', storagegc.growth(cfg, building));
   }
-  await images.ensure(cfg, plan, build);
+  await timed('images', () => images.ensure(cfg, plan, build));
   const stacks = [...render.stacks(cfg)].filter(([name]) => !only || only.has(name));
   // one look at the host answers every stack's question: is it running, and on its images' newest builds
-  await deploy.observing(async () => {
-    for (const [i, [name, [kind, key]]] of stacks.entries()) {
-      progress({ done: i, total: stacks.length, item: name.replace(/^agentlab-/, '') });
-      if (dry) {
-        const why = deploy.whyDeploy(
-          cfg,
-          name,
-          files.get(`compose/${name}/docker-compose.yml`) ?? '',
-          force || name === stack,
-        );
-        if (why.kind === 'busy') say(`  ${why.skip()}`);
-        if (why.deploys()) await plan.do(`deploy ${name}${why.note()}`);
-        continue;
+  await timed('stacks', () =>
+    deploy.observing(async () => {
+      for (const [i, [name, [kind, key]]] of stacks.entries()) {
+        progress({ done: i, total: stacks.length, item: name.replace(/^agentlab-/, '') });
+        if (dry) {
+          const why = deploy.whyDeploy(
+            cfg,
+            name,
+            files.get(`compose/${name}/docker-compose.yml`) ?? '',
+            force || name === stack,
+          );
+          if (why.kind === 'busy') say(`  ${why.skip()}`);
+          if (why.deploys()) await plan.do(`deploy ${name}${why.note()}`);
+          continue;
+        }
+        await rollout.deployStack(cfg, name, kind, key, plan, force || name === stack);
       }
-      await rollout.deployStack(cfg, name, kind, key, plan, force || name === stack);
-    }
-  });
-  await companionLists(cfg, plan);
+    }),
+  );
+  await timed('companion lists', () => companionLists(cfg, plan));
   for (const a of existing) await adopt(a, plan);
-  await deploy.revive(cfg, plan, only ?? undefined);
-  await deploy.connect(cfg, plan);
-  await deploy.isolate(cfg, plan);
+  await timed('revive', () => deploy.revive(cfg, plan, only ?? undefined));
+  await timed('connect', () => deploy.connect(cfg, plan));
+  await timed('isolate', () => deploy.isolate(cfg, plan));
   // a host with no release (a checkout run in development) has nothing to restart in place
-  if (only === null && inPlace && reload.currentRelease()) await reload.reload(cfg, plan);
+  if (only === null && inPlace && reload.currentRelease()) await timed('reload', () => reload.reload(cfg, plan));
   let templates: Record<string, template.Result> = {};
   if (only === null) {
-    await cloudflare.syncPeople(cfg, plan);
-    await finishHttps(cfg, plan);
+    await timed('cloudflare people', () => cloudflare.syncPeople(cfg, plan));
+    await timed('https', () => finishHttps(cfg, plan));
     deploy.orphans(cfg);
-    if (inPlace) templates = await template.updateAll(cfg, plan);
+    if (inPlace) templates = await timed('companion templates', () => template.updateAll(cfg, plan));
   }
   // what the builds and deploys left: old images, unused volumes, cache past its cap (a run that built and deployed
   // nothing left none, and Docker takes seconds to account for them)
-  if (dry || building.length || deploy.DEPLOYED.size) await storagegc.clean(cfg, plan);
+  if (dry || building.length || deploy.DEPLOYED.size) await timed('storage clean', () => storagegc.clean(cfg, plan));
   if (!dry && !changed.length) say('  rendered files unchanged');
-  if (!dry && only === null) await health.waitReady(cfg);
-  return { changed_files: changed, companion_templates: templates, conversions };
+  if (!dry && only === null) await timed('wait ready', () => health.waitReady(cfg));
+  const slowest = slow.toSorted((a, b) => b[1] - a[1]).map(([phase, took]) => `${phase} ${took.toFixed(1)}s`);
+  if (slowest.length) say(`  apply spent its time in: ${slowest.join(', ')}`);
+  return { changed_files: changed, companion_templates: templates, conversions, slow: slowest };
 }

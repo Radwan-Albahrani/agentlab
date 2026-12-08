@@ -54,7 +54,7 @@ export const PREBUILT = join(REPO, 'dist', 'companion-template'); // the release
 export const IGNORED = new Set(['node_modules', '.git', 'dist', 'Dockerfile']);
 export const START_TIMEOUT_S = 300; // a changed lock means an install before the bot starts
 export const SETTLE_S = 2; // running this long after the restart without failing counts as started (it reports running once wired)
-export const POLL_S = 1;
+export const POLL_S = 0.25; // a look is one small file
 export const AUTHOR = ['-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost', '-c', 'commit.gpgsign=false'];
 
 function keep(src: string): boolean {
@@ -550,6 +550,7 @@ async function update(
       detail: behind ? 'template changes to merge' : '',
     };
   }
+  const began = clock.monotonic();
   if (co.ensureBranch()) say(`  ${name}: started its ${BRANCH} branch at the seed commit`);
   const tree = co.snapshotTree();
   let tip = co.rev(`refs/heads/${BRANCH}`);
@@ -600,9 +601,15 @@ async function update(
   if (kept.length)
     say(`  ${name}: kept the template version of ${kept.join(', ')} (it already had this checkout's changes)`);
   const since = clock.now();
+  const merging = clock.monotonic() - began;
   if (!host.restart(cfg, comp))
     return { ...result, result: 'merged', detail: `merged as ${short(merged)}; not running, nothing to restart` };
+  const restarted = clock.monotonic();
   const why = await cameUp(cfg, comp, since);
+  const took = (s: number): string => `${s.toFixed(1)}s`;
+  say(
+    `  ${name}: template merge took ${took(clock.monotonic() - began)} (git ${took(merging)}, restart ${took(restarted - began - merging)}, up ${took(clock.monotonic() - restarted)})`,
+  );
   if (!why) return { ...result, result: 'merged', detail: `merged as ${short(merged)}; restarted and running` };
   // Undo exactly the merge made above, never anything the agent committed since.
   if (co.rev('HEAD') === merged && co.rev(`${merged}^1`) === pre) {

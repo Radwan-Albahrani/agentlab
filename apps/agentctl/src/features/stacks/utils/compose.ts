@@ -3,7 +3,7 @@
 import { serverArgs } from '@agentlab/platform/queue';
 import type { AgentCfg, Cluster, CompanionCfg } from '../../../utils/config.ts';
 import * as pins from './pins.ts';
-import * as release from './release.ts';
+import * as release from './layout.ts';
 import type { Doc } from '../../../utils/yaml.ts';
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped

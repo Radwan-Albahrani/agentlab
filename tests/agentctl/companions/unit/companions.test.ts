@@ -184,6 +184,19 @@ describe('AgentNative', () => {
     expect(readdirSync(tmp)).toEqual(['cluster.toml']);
   });
 
+  test('an apply names its phases that took a second or more', async () => {
+    noHost();
+    let now = 0;
+    spyOn(util.clock, 'monotonic').mockImplementation(() => {
+      now += 1.2; // a phase reads the clock at its start and its end: 1.2 s
+      return now;
+    });
+    const slow = await apply.apply(config.load(path), path, true);
+    expect(slow.slow?.length).toBeGreaterThan(10);
+    expect(slow.slow).toContain('base packages 1.2s');
+    expect(slow.slow?.every((l) => /^[a-z ]+ \d+\.\ds$/.test(l))).toBe(true);
+  });
+
   test("a dry-run apply lists an ext4 disk's conversion once, after mounting it", async () => {
     noHost();
     const img = `${tmp}/sara.img`;

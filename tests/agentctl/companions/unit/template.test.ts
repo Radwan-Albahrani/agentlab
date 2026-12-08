@@ -230,9 +230,16 @@ describe('Template', () => {
   test("a clean merge keeps the agent's work and restarts", async () => {
     agentCommits('src/main.ts', 'console.log("hello from sara");\n', 'feat: greet');
     write(`${src}/package.json`, DEPS_NEW);
+    quiet();
     const r = await runUpdate();
     expect(r.result).toBe('merged');
     expect(r.detail).toContain('restarted and running');
+    // where its seconds went is in the log
+    expect(
+      OUT.messages.some((m) =>
+        /^helper: template merge took \d+\.\ds \(git \d+\.\ds, restart \d+\.\ds, up \d+\.\ds\)$/.test(m),
+      ),
+    ).toBe(true);
     expect(readFileSync(`${co}/src/main.ts`, 'utf8')).toBe('console.log("hello from sara");\n');
     expect(readFileSync(`${co}/package.json`, 'utf8')).toContain('"@slack/bolt": "4.5.0"');
     const [subject = '', author, parents = ''] = sh(co, 'log', '-1', '--format=%s%n%an%n%P').split('\n');

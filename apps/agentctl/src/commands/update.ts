@@ -14,14 +14,16 @@ import { deploy, health, images, pins, render } from '../features/stacks/index.t
 import { deps } from '../features/deps/index.ts';
 import { hostagent } from '../features/host-agent/index.ts';
 import { install } from '../features/setup/index.ts';
+import { importedFiles } from '../utils/imports.ts';
 import { machine, moveTo, stateOf } from '../utils/machine.ts';
-import { codekey, overlay, reload, rollout, safeupdate as safe } from '../features/updates/index.ts';
+import { overlay, reload, rollout, safeupdate as safe } from '../features/updates/index.ts';
 import * as privileges from './privileges.ts';
 import { storagegc } from '../features/safeguards/index.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
 import { elapsed, type NextStep, type Tone } from '../utils/look.ts';
 import { progress, Steps } from '../utils/steps.ts';
 import { template } from '../features/companions/index.ts';
+import { hashTree } from '../utils/treehash.ts';
 import * as verified from '../utils/verified.ts';
 import {
   CHECKOUT,
@@ -49,11 +51,23 @@ export const CHECK_EVERY_S = 300;
 const APPLY_VERIFIED = 'apply';
 const NOTHING: apply.Applied = { changed_files: [], companion_templates: {}, conversions: [] };
 
-// What an apply works from: the code it runs (agentctl and what it imports, not the whole release: a change to the hub
-// or Docket alone changes no apply), the cluster file, every file it renders and the images the stacks run.
+// The steps of an update that apply leaves to it (it restarts the services in place and merges the companions' templates
+// itself only when run alone): their code is no part of what the apply in an update does.
+const OTHER_STEPS = [
+  'apps/agentctl/src/features/updates/utils/reload.ts',
+  'apps/agentctl/src/features/updates/utils/agentreload.ts',
+  'apps/agentctl/src/features/companions/utils/template.ts',
+];
+const APPLY_ENTRY = 'apps/agentctl/src/commands/apply.ts';
+const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
+
+// What an apply works from: the code it can run (the files apply.ts reaches through its imports, in agentctl and the
+// packages it uses: a change to the rest of agentctl, the hub or Docket changes no apply), the cluster file, every file
+// it renders and the images the stacks run.
 export function applyKey(cfg: Cluster, configPath: string): string {
   const rendered = [...render.allFiles(cfg)].sort(([a], [b]) => a.localeCompare(b));
-  const code = codekey.codeKey(join(safe.releases.dir, 'current'), { id: 'apply', runs: ['apps/agentctl'] });
+  const current = join(safe.releases.dir, 'current');
+  const code = hashTree(current, [...WORKSPACE_FILES, ...importedFiles(current, [APPLY_ENTRY], OTHER_STEPS)], 'apply');
   return verified.keyOf(code, readText(configPath) ?? '', rendered, images.ids(cfg));
 }
 
@@ -598,7 +612,8 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
         if (skip) return 'nothing changed since the last apply';
         const n = deploy.DEPLOYED.size;
         const files = a.changed_files.length ? `, ${a.changed_files.length} files changed` : '';
-        return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}`;
+        const slowest = a.slow?.length ? ` (${a.slow.slice(0, 3).join(', ')})` : '';
+        return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}${slowest}`;
       },
     );
     if (built.length && !deploy.DEPLOYED.size) await storagegc.clean(cfg, plan); // apply cleans after a deploy only
