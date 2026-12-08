@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Button, Sheet, SheetContent, SheetTitle } from 'liquid-glass-ui-sdk';
 import { font, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { useWide } from './hooks/useMedia';
 import { DeskDialog } from './DeskDialog';
 
@@ -23,6 +23,24 @@ const styles = stylex.create({
   title: { fontFamily: font.sans, fontSize: type.headline, fontWeight: 600, paddingTop: 0 },
   form: { display: 'grid', gap: space.lg, alignContent: 'start' },
 });
+
+const viewport = () => (typeof visualViewport === 'object' ? visualViewport : null);
+
+const watchViewport = (changed: () => void) => {
+  const v = viewport();
+  v?.addEventListener('resize', changed);
+  v?.addEventListener('scroll', changed);
+  return () => {
+    v?.removeEventListener('resize', changed);
+    v?.removeEventListener('scroll', changed);
+  };
+};
+
+// how much of the screen's foot the on-screen keyboard covers: the layout viewport below the visible one
+const keyboardCover = () => {
+  const v = viewport();
+  return v ? Math.max(0, Math.round(document.documentElement.clientHeight - v.offsetTop - v.height)) : 0;
+};
 
 export function FormSheet({
   open,
@@ -50,6 +68,7 @@ export function FormSheet({
   children: ReactNode;
 }) {
   const wide = useWide();
+  const cover = useSyncExternalStore(watchViewport, keyboardCover, () => 0);
   const cancel = () => {
     if (onCancel) onCancel();
     else onOpenChange(false);
@@ -83,7 +102,13 @@ export function FormSheet({
     );
   return (
     <Sheet open={open} onOpenChange={onOpenChange} snapPoints={[1]}>
-      <SheetContent material="solid" initialFocus="textarea, input" data-perf="sheet">
+      {/* with the keyboard up, the whole sheet fits above it: its fields and its button stay in sight */}
+      <SheetContent
+        material="solid"
+        initialFocus="textarea, input"
+        data-perf="sheet"
+        style={cover ? { height: `calc(100dvh - ${cover}px - 56px)`, marginBottom: cover + 8 } : undefined}
+      >
         <form
           {...stylex.props(styles.form)}
           onSubmit={(e) => {

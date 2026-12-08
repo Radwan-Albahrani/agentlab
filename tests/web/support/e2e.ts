@@ -176,6 +176,18 @@ export async function opened(dialog: Locator) {
   return dialog;
 }
 
+/** Everything inside `part` done moving (a control's thumb, a disclosure opening), for a screenshot of how it rests. */
+export async function still(part: Locator) {
+  await part.evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 /** The toast that says `text`. */
 export const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-slot="toast"]').filter({ hasText: text });
@@ -184,3 +196,41 @@ export const shotName = (info: TestInfo, path: string) =>
   `${shots}/${info.project.name}${path.replace(/\//g, '_') || '_'}.png`;
 
 export const isPhone = (info: TestInfo) => info.project.name.startsWith('phone');
+
+// A keyboard as iOS opens one: the visible viewport shrinks under it while the layout viewport stays. The page's
+// visualViewport is a stand-in that `keyboard(page, px)` raises or lowers.
+export async function fakeKeyboard(page: Page) {
+  await page.addInitScript(() => {
+    let up = 0;
+    const fake = new EventTarget();
+    Object.defineProperties(fake, {
+      height: { get: () => window.innerHeight - up },
+      width: { get: () => window.innerWidth },
+      offsetTop: { value: 0 },
+      offsetLeft: { value: 0 },
+      pageTop: { get: () => window.scrollY },
+      pageLeft: { value: 0 },
+      scale: { value: 1 },
+    });
+    Object.defineProperty(window, 'visualViewport', { value: fake, configurable: true });
+    Object.assign(window, {
+      testKeyboard: (px: number) => {
+        up = px;
+        // drawn too, so a screenshot shows what the keyboard covers; presses go through it
+        document.querySelector('[data-test-keyboard]')?.remove();
+        if (px) {
+          const keys = document.createElement('div');
+          keys.dataset.testKeyboard = '';
+          keys.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${px}px;background:#8e8e93;opacity:.92;z-index:2147483647;pointer-events:none`;
+          document.body.append(keys);
+        }
+        fake.dispatchEvent(new Event('resize'));
+      },
+    });
+  });
+}
+
+export const keyboard = (page: Page, px: number) =>
+  page.evaluate((n) => {
+    (window as unknown as { testKeyboard: (px: number) => void }).testKeyboard(n);
+  }, px);

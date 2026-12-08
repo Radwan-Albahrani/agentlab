@@ -1,19 +1,26 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
+  fakeKeyboard,
   group,
   guard,
   isPhone,
+  keyboard,
   menuItem,
   opened,
   settled,
   shotName,
   shots,
+  still,
   toast,
   withHostAgent,
 } from '../../support/e2e';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
+const bottom = (box: { y: number; height: number } | null) => (box ? box.y + box.height : Infinity);
+// what the install command carries: admin's page in this hub, https:// left off (the test hubs are plain http)
+const hubArg = (page: Page) => `${new URL(page.url()).origin.replace(/^https:\/\//, '')}/agents/admin`;
 
 // Agents: the list, an agent's page and its parts (devices, sign-ins), setting one up, and who sees what.
 
@@ -125,7 +132,7 @@ test('sign-ins: AI accounts, the account pool, tools, connectors and the environ
 
 test('connect your computer: the guide, a token connector added, and one offline (intercepted) @one-theme', async ({
   page,
-}) => {
+}, info) => {
   await guard(page);
   const token = { added: true, custom: true, token: true };
   await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
@@ -150,11 +157,29 @@ test('connect your computer: the guide, a token connector added, and one offline
   await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
   const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
   await guide.getByRole('radio', { name: 'Linux' }).click();
+  if (shots) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await still(guide);
+    await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-computer-1440') });
+  }
+  await expect(guide).toContainText(`install.sh | sh -s ${hubArg(page)}`);
+  await guide.getByRole('radio', { name: 'Windows' }).click();
+  await expect(guide).toContainText(`install.ps1))) ${hubArg(page)}`);
+  await guide.getByRole('button', { name: /Set it up by hand/ }).click();
+  await guide.getByRole('radio', { name: 'Linux' }).click();
+  if (shots) {
+    await still(guide);
+    await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-computer-by-hand-1440') });
+  }
   await expect(guide).toContainText('openssl rand -hex 32');
   await guide.getByRole('radio', { name: /ngrok/ }).click();
   await expect(guide).toContainText('ngrok http 8000');
-  await guide.getByRole('button', { name: /^Add your computer/ }).click();
-  const form = await opened(page.getByRole('dialog', { name: 'MCP server' }));
+  await guide
+    .getByRole('button', { name: /^Add your computer/ })
+    .first()
+    .click();
+  const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
+  await expect(form.getByRole('textbox', { name: 'Name' })).toHaveAttribute('placeholder', 'my-laptop');
   await form.getByRole('textbox', { name: 'Name' }).fill('laptop2');
   await form.getByRole('textbox', { name: 'Address' }).fill('http://192.168.1.21:8000/mcp');
   await expect(form).toContainText('isn’t encrypted');
@@ -168,6 +193,115 @@ test('connect your computer: the guide, a token connector added, and one offline
       url: 'http://192.168.1.21:8000/mcp',
       token: 'example-token',
     });
+});
+
+// one page at both phone widths: resized, not loaded again
+test('connect your computer on a phone at 390 and 320: the whole command shows, nothing sideways @phone', async ({
+  page,
+}, info) => {
+  test.skip(!isPhone(info));
+  const errors = await guard(page);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto('/agents/admin/accounts');
+  await settled(page);
+  await group(page, /^Connectors/)
+    .getByRole('button', { name: /^Connect your computer/ })
+    .tap();
+  const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+  await guide.getByRole('radio', { name: 'macOS' }).tap();
+  // the whole command shows, wrapped: nothing of it is out of sight sideways
+  const command = guide.locator('pre[aria-label="Run this in a terminal"]');
+  await expect(command).toContainText(`install.sh | sh -s ${hubArg(page)}`);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await command.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) {
+      await still(guide);
+      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-${width}`) });
+    }
+  }
+  await guide.getByRole('button', { name: /Set it up by hand/ }).tap();
+  await expect(guide).toContainText('1 · Run the server on your computer');
+  if (shots)
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      await still(guide);
+      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-by-hand-${width}`) });
+    }
+  await guide
+    .getByRole('button', { name: /^Add your computer/ })
+    .first()
+    .tap();
+  await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
+  expect(errors).toEqual([]);
+});
+
+// the form straight from agentlab-local's link: one sheet to open, which keeps the keyboard check cheap in WebKit too
+test('the computer form on a phone at 320 and 390 rides the keyboard: its fields and Add stay in sight @phone @keyboard', async ({
+  page,
+}, info) => {
+  test.skip(!isPhone(info));
+  const errors = await guard(page);
+  await fakeKeyboard(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  const link = { connect: '1', name: 'laptop', url: 'https://laptop.example.com/mcp', token: 'ab'.repeat(32) };
+  await page.goto(`/agents/admin/accounts#${new URLSearchParams(link).toString()}`);
+  // visible, not opened(): WebKit keeps a sheet open from the first render in its starting style for seconds after it
+  // is in place, and the sheet's own position is what the checks below wait on
+  const form = page.getByRole('dialog', { name: 'Your computer', exact: true });
+  await expect(form).toBeVisible();
+  await form.getByRole('textbox', { name: 'Address' }).focus();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    await keyboard(page, 300);
+    // the whole sheet, its fields and its Add sit above the keyboard
+    await expect.poll(async () => bottom(await form.boundingBox())).toBeLessThanOrEqual(700 - 300);
+    for (const part of [
+      form.getByRole('button', { name: 'Add' }),
+      form.getByRole('textbox', { name: 'Name' }),
+      form.getByRole('textbox', { name: 'Address' }),
+      form.getByLabel('Token'),
+    ]) {
+      const box = await part.boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual(0);
+      expect(bottom(box)).toBeLessThanOrEqual(700 - 300);
+    }
+    if (shots) {
+      await still(form);
+      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-form-${width}`) });
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('agentlab-local’s link opens the add form filled in, and its token leaves the address bar (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  await guard(page);
+  const posted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/accounts\/act$/, (route) => {
+    posted.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, message: '' } });
+  });
+  const token = 'ab'.repeat(32);
+  const fragment = new URLSearchParams({ connect: '1', name: 'laptop', url: 'https://laptop.example.com/mcp', token });
+  await page.goto(`/agents/admin/accounts#${fragment.toString()}`);
+  const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
+  await expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('laptop');
+  await expect(form.getByRole('textbox', { name: 'Address' })).toHaveValue('https://laptop.example.com/mcp');
+  await expect(form.getByLabel('Token')).toHaveValue(token);
+  await expect(form).toContainText('Filled in by agentlab-local');
+  if (shots) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await still(form);
+    await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-link-form-1440') });
+  }
+  expect(new URL(page.url()).hash).toBe('');
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect
+    .poll(() => posted)
+    .toContainEqual({ action: 'mcp-custom', name: 'laptop', url: 'https://laptop.example.com/mcp', token });
 });
 
 test('pair the T3 app: a name, then a QR code and link that expires; or why it cannot (intercepted) @one-theme', async ({

@@ -402,24 +402,35 @@ test('a swipe up from the tab bar, or along any page, changes nothing @phone @we
   await guard(page);
   const palette = page.getByRole('combobox', { name: 'Search and run' });
   const tabs = page.getByRole('navigation', { name: 'Places' }).getByRole('tab');
+  await page.goto('/');
+  await settled(page);
   for (const path of ['/', '/agents', '/agents/admin', '/companions', '/docket', '/system']) {
-    await page.goto(path);
-    await settled(page);
+    // the next page in the same app, as the router's own history moves do: a reload per page costs WebKit seconds
+    if (path !== '/') {
+      const was = await page.locator('main h1').textContent();
+      await page.evaluate((to) => {
+        const state: unknown = history.state;
+        const idx = ((state as { idx?: number } | null)?.idx ?? 0) + 1;
+        const next = { usr: null, key: `swipe${idx}`, idx };
+        history.pushState(next, '', to);
+        dispatchEvent(new PopStateEvent('popstate', { state: next }));
+      }, path);
+      await expect(page.locator('main h1')).not.toHaveText(was ?? '');
+      await settled(page);
+    }
     const url = page.url();
     for (const name of ['Search', 'Agents']) {
       const at = await tabs.filter({ hasText: name }).boundingBox();
       if (!at) throw new Error(`no ${name} tab`);
       const x = at.x + at.width / 2;
       const y = at.y + at.height / 2;
-      // a drag that leaves the bar: sideways a little at first, then up the page
+      // a drag that leaves the bar: sideways a little at first, then up the page (each step waits on a frame, which
+      // WebKit draws slowly: the path's turns, not its step count, are what the bar reads)
       await page.mouse.move(x, y);
       await page.mouse.down();
-      await page.mouse.move(x - 20, y - 12, { steps: 4 });
-      await page.mouse.move(x - 50, y - 320, { steps: 10 });
+      await page.mouse.move(x - 20, y - 12, { steps: 2 });
+      await page.mouse.move(x - 50, y - 320, { steps: 4 });
       await page.mouse.up();
-      await page.waitForTimeout(300);
-      expect(page.url()).toBe(url);
-      await expect(palette).toBeHidden();
     }
     // a finger's swipe down then up the page, from its top
     await page.evaluate(async () => {
@@ -449,6 +460,7 @@ test('a swipe up from the tab bar, or along any page, changes nothing @phone @we
       }
       send('touchend', 60);
     });
+    // one wait for anything any of the three gestures set off, then nothing may have moved or opened
     await page.waitForTimeout(300);
     expect(page.url()).toBe(url);
     await expect(palette).toBeHidden();

@@ -28,6 +28,8 @@ const styles = stylex.create({
   actions: { display: 'flex', gap: space.md, justifyContent: 'flex-end' },
   // one command a line, as typed: a long one scrolls sideways rather than breaking inside a flag
   command: { maxHeight: 'none', overflowX: 'auto', overflowY: 'hidden', whiteSpace: 'pre', overflowWrap: 'normal' },
+  // one command to read whole before running it: wrapped at spaces first, then anywhere in a long address
+  wrapped: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', overflowX: 'hidden' },
   copyHead: {
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1fr) auto',
@@ -42,11 +44,14 @@ export function CopyBlock({
   header,
   footer,
   text,
+  wrap,
   onCopy,
 }: {
   header: string;
   footer?: ReactNode;
   text: string;
+  /** Wrapped to show all of it rather than one line a row. */
+  wrap?: boolean;
   onCopy: (text: string) => void;
 }) {
   const id = useId();
@@ -66,7 +71,7 @@ export function CopyBlock({
         </Button>
       </div>
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region must take the keyboard */}
-      <pre tabIndex={0} aria-label={header} {...stylex.props(styles.pre, styles.command)}>
+      <pre tabIndex={0} aria-label={header} {...stylex.props(styles.pre, styles.command, wrap && styles.wrapped)}>
         {text}
       </pre>
       {footer && <Footnote>{footer}</Footnote>}

@@ -1,0 +1,19 @@
+{
+  "name": "@agentlab/local",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "bun src/build.ts",
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@agentlab/core": "workspace:*",
+    "@agentlab/platform": "workspace:*",
+    "@clack/prompts": "1.9.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "effect": "4.1.7",
+    "evlog": "2.38.0",
+    "zod": "4.6.7"
+  }
+}
