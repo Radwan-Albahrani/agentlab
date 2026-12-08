@@ -506,7 +506,7 @@ test('polls are published for the page with their voters', async () => {
   const [, p] = await aPoll();
   await vote(p, 'U_ALEX', 'Sushi');
   publish.reset();
-  await publish.tick();
+  await publish.now();
   const row = COMP.db.select().from(pollsTable).where(eq(pollsTable.id, p.id)).get();
   expect(row?.open).toBe(true);
   expect(row?.data['question']).toBe('Where?');

@@ -122,3 +122,9 @@ test("the agent's default model tells whether the review tiers are Claude's", as
   model = '';
   expect(await t3.claudeAgent()).toBe(false);
 });
+
+test('the pass waits on the agent for a change in the chats it follows, and says what the agent answered', async () => {
+  agent({ '/api/t3/wait': { changed: true } });
+  expect(await t3.waitChange([['T1', 'since']], 3)).toBe(true);
+  expect(calls).toEqual([{ path: '/api/t3/wait', key: 'key', body: { chats: [['T1', 'since']], waitS: 3 } }]);
+});

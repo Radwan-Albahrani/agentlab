@@ -20,7 +20,8 @@ import { isRecord } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
 
 // task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
-export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3'];
+// owner_stop (a time) is stop_cause 'agentlab' now
+export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3', 'owner_stop'];
 // a review's start retries the Python companion counted itself (the review job's attempts now)
 const RETIRED_ENTRY_FIELDS = new Set(['tries', 'retry_at']);
 const TRANSPORT_ROWS = ['tg:', 'wa:'];

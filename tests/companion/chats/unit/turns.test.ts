@@ -549,7 +549,7 @@ test("the owner's stop through the companion is never read as a restart's cut, e
   spyOn(t3, 'settles').mockResolvedValue(false); // T3 slow to show it settled: not told stopped yet
   expect(await tasks.stopByOwner(t)).toContain('still shows it running');
   expect(stop).toHaveBeenCalled();
-  expect(t.owner_stop).toBeGreaterThan(0);
+  expect(t.stop_cause).toBe('agentlab');
   snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5), interrupted_cut: 'restart' }); // just restarted
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped'); // its own pass ends it at once

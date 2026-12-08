@@ -19,9 +19,7 @@ import { reviewOf, showWith, state, writeCards } from './state.ts';
 import * as t3 from './t3.ts';
 
 export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down
-const EVERY = 5; // seconds between beats
 
-let last = 0;
 let writing: Promise<void> = Promise.resolve(); // one publish at a time; the next waits for it
 let lastMode: string | null = null;
 let lastDecisions = ''; // the decisions as last written
@@ -50,7 +48,6 @@ export const WAITING: Readonly<Record<string, string>> = {
 
 // Forget the last beat's time and connections (a test's fresh start). Exported for tests.
 export function reset(): void {
-  last = 0;
   lastMode = null;
   lastDecisions = '';
   channelRows.clear();
@@ -138,15 +135,8 @@ export function card(k: string, t: Task): CardRow {
   };
 }
 
-// The 1.5 s pass's publish: at most every EVERY seconds.
-export async function tick(): Promise<void> {
-  if (Date.now() / 1000 - last < EVERY) return;
-  await now();
-}
-
-// Publish now instead of on the next beat.
+// Publish now: what changed since the last publish is written (the rows are compared with what was written).
 export async function now(): Promise<void> {
-  last = Date.now() / 1000;
   const next = writing.then(publish);
   writing = next.catch(() => {});
   await next;

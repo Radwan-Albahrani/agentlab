@@ -987,7 +987,7 @@ export function unpause(task: Task): void {
   if (p) {
     Object.assign(task, { last_status: '', last_status_at: 0 });
     machine.unpause(task);
-    if (p.why === 'slot') delete task.owner_stop; // its stop was ours: a restart's cut counts again
+    if (p.why === 'slot') delete task.stop_cause; // its stop was ours: a restart's cut counts again
     const after = {
       signin: 'resumed after sign-in',
       slot: 'resumed in a free slot',
@@ -1338,7 +1338,7 @@ async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boole
   } else {
     delete task.down_since;
   }
-  if (task.owner_stop) return false; // its owner's stop, not a restart's cut
+  if (task.stop_cause) return false; // somebody's stop, not a restart's cut
   // a cut is a T3 restart's unless the agent judged it its owner's stop (`unsure`: a restart not yet written)
   if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE && s.last_cut !== 'owner') {
     return true; // T3 carries on soon
@@ -1388,6 +1388,7 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   } else if (status === 'cancelled' || status === 'interrupted') {
     // restarting() has held a restart's cut: what reaches here was stopped (by its owner in T3)
     outcome = 'stopped';
+    task.stop_cause ??= 'person';
     if (!quiet(task)) await reply(task, ':black_square_for_stop: Stopped.', foot, 'stopped');
   } else if (noAction) {
     outcome = 'nothing_to_do';
@@ -1430,11 +1431,11 @@ export async function stopByOwner(task: Task): Promise<string> {
   if (!machine.running(task)) return '';
   const s = await t3.snapshot(task.thread, task.seen);
   const helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
-  task.owner_stop = Date.now() / 1000;
+  task.stop_cause = 'agentlab';
   save();
   const res = await t3.stop(task.thread);
   if (!res.ok) {
-    delete task.owner_stop; // nothing was interrupted
+    delete task.stop_cause; // nothing was interrupted
     save();
     return `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
   }

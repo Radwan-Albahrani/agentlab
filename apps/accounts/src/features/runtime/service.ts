@@ -10,6 +10,8 @@ import type { Ctx } from '../../ctx.ts';
 import { t3Of } from '../../t3.ts';
 import { pauseClosed } from './utils/pause.ts';
 
+export const CHANGED_EVERY_MS = 500; // how often a held `wait` reads the chats it holds for
+
 export type Cancelled = (thread: string) => Promise<string[]>; // the runs of a chat whose restart the owner cancelled
 
 export interface RuntimeApi {
@@ -27,6 +29,8 @@ export interface RuntimeApi {
   chats(
     chats: readonly [string, string][],
   ): Effect.Effect<{ snapshots: Record<string, Snapshot>; open: string[] }, T3Unreachable>;
+  // whether the chats read differently within waitS (looked at each CHANGED_EVERY_MS)
+  changed(chats: readonly [string, string][], waitS: number): Effect.Effect<boolean, T3Unreachable>;
   record(thread: string): Effect.Effect<ChatRecord, T3Unreachable>;
   settled(thread: string, waitS: number): Effect.Effect<boolean>;
   routing: Effect.Effect<Routing, T3Unreachable>;
@@ -56,6 +60,16 @@ export class Runtime extends Context.Service<Runtime, RuntimeApi>()('accounts/ru
         restart: Effect.suspend(() => t3().restartServer),
         health: Effect.suspend(() => t3().up),
         chats: (chats) => t3().chats(chats),
+        changed: (chats, waitS) =>
+          Effect.gen(function* look() {
+            const first = JSON.stringify(yield* t3().chats(chats));
+            const until = Date.now() + waitS * 1000;
+            while (Date.now() < until) {
+              yield* Effect.sleep(CHANGED_EVERY_MS);
+              if (JSON.stringify(yield* t3().chats(chats)) !== first) return true;
+            }
+            return false;
+          }),
         record: (thread) =>
           Effect.flatMap(t3().record(thread), ({ ended, ...rest }) =>
             Effect.map(

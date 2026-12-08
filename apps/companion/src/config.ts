@@ -91,7 +91,9 @@ export const GUEST_HOLD = Number(env['COMPANION_GUEST_HOLD'] || 8);
 export const API_PORT = Number(env['COMPANION_PORT'] || 8792); // the hub's calls (contracts/companion.ts)
 
 // Seconds.
-export const POLL = 1.5; // a turn's end is seen within this
+export const POLL = 1.5; // a review's wait for its chat to settle looks this often
+export const IDLE = 3; // the pass runs on a change in a followed chat, or after this long without one
+export const BEAT = 5; // the hub's heartbeat (what the container's healthcheck reads) is written this often
 export const SLOW_POLL = 3;
 export const SETTLE = 60; // an orchestrator's wait for more workers before its turn counts as finished
 export const RESUME_GRACE = 5 * 60; // T3 resumes runs a restart interrupted; this long it gets
