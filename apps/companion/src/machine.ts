@@ -127,7 +127,7 @@ export function beginTurn(task: Task, by: TurnBy, at: Place): void {
   if (t.state === 'running') throw new IllegalStateError(`turn ${t.n ?? 0} is still running`);
   task.turn = { n: (t.n ?? 0) + 1, by, place: at, state: 'running', outcome: '', at: Date.now() / 1000, ended: 0 };
   delete task.pause_closed;
-  delete task.owner_stop;
+  delete task.stop_cause;
   settle(task);
 }
 

@@ -81,4 +81,17 @@ describe('the reads of a companion', () => {
     });
     expect(await call('POST', '/api/t3/settled', { thread: 't1', waitS: 0 })).toMatchObject({ status: 200 });
   });
+
+  test('a wait on chats that read the same answers unchanged once its time is up', async () => {
+    const { call } = await served(testCtx());
+    expect(await call('POST', '/api/t3/wait', { chats: [], waitS: 1 })).toEqual({
+      status: 200,
+      body: { changed: false },
+    });
+  });
+
+  test('a wait is refused with no time to wait', async () => {
+    const { call } = await served(testCtx());
+    expect((await call('POST', '/api/t3/wait', { chats: [], waitS: 0 })).status).toBe(400);
+  });
 });

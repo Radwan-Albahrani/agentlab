@@ -5,6 +5,7 @@ import { add, queueOf, workerOf, type Handler, type JobDef } from '@agentlab/pla
 import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions } from 'bullmq';
 import type { z } from 'zod';
 import { log } from './config.ts';
+import { touched } from './flush.ts';
 
 export const QUEUES = {
   turns: 'turns', // a message to T3 for a task: start its chat or send to it
@@ -145,6 +146,7 @@ export function startWorkers(
     worker.on('failed', (job, error) => {
       log.warn(`${job?.name ?? 'job'} ${job?.id ?? ''} failed:`, error.message);
     });
+    for (const ended of ['completed', 'failed'] as const) worker.on(ended, touched);
     workers.push(worker);
   }
   return workers;

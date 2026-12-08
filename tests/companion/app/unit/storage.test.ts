@@ -43,7 +43,7 @@ test('save writes only the task that changed', async () => {
 
 test('the page gets a heartbeat, the settings schema and task cards', async () => {
   machine.beginTurn(state.newTask('C1', '3.1', 'T3', 'Check the queue', 'f3', '3.1', null, ROUTE), 'owner', 'thread');
-  await publish.tick();
+  await publish.now();
   const heartbeat = JSON.parse(readFileSync(join(COMPANION_DIR, 'heartbeat.json'), 'utf8')) as Record<string, unknown>;
   const schema = JSON.parse(readFileSync(join(COMPANION_DIR, 'settings-schema.json'), 'utf8')) as Record<
     string,
@@ -268,7 +268,7 @@ test('the rows a publish writes', async () => {
     });
   }
   t.title = 'Merge it now'; // a change the beat writes to the card
-  await publish.tick();
+  await publish.now();
   const c = row('C1:10.1');
   expect([c?.title, c?.kind, c?.status, c?.waiting, c?.phase, c?.party]).toEqual([
     'Merge it now',
@@ -295,13 +295,13 @@ test('the rows a publish writes', async () => {
 test("the heartbeat is refreshed even when a card can't be built", async () => {
   waitingTask();
   const path = join(COMPANION_DIR, 'heartbeat.json');
-  await publish.tick();
+  await publish.now();
   utimesSync(path, 1, 1);
   spyOn(publish, 'card').mockImplementation(() => {
     throw new Error('route');
   });
   publish.reset();
-  const failed = await publish.tick().then(
+  const failed = await publish.now().then(
     () => '',
     (error: unknown) => (error instanceof Error ? error.message : 'not an Error'),
   );

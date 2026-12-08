@@ -172,6 +172,17 @@ export const bridge = {
     input: z.object({ chats: z.array(z.tuple([z.string().min(1), z.string()])).max(500) }),
     output: z.object({ snapshots: z.record(z.string(), Snapshot), open: z.array(z.string()) }),
   }),
+  // holds until what `read` would answer for these chats differs from what it answers now, or waitS passes (changed
+  // false): the companion's pass runs on a change instead of on a timer
+  wait: call({
+    method: 'POST',
+    path: '/api/t3/wait',
+    input: z.object({
+      chats: z.array(z.tuple([z.string().min(1), z.string()])).max(500),
+      waitS: z.number().int().min(1).max(30),
+    }),
+    output: z.object({ changed: z.boolean() }),
+  }),
   record: call({ method: 'POST', path: '/api/t3/record', input: Thread, output: ChatRecord }),
   // after a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second)
   settled: call({

@@ -3,15 +3,27 @@
 // (jobs.ts).
 import * as background from '@agentlab/platform/chat/later';
 import { log } from './config.ts';
+import { touched } from './flush.ts';
 
 export const settled = background.settled;
 
+// Whatever the work changed is written once it ends.
+function touching(fn: () => unknown): () => Promise<unknown> {
+  return async () => {
+    try {
+      return await fn();
+    } finally {
+      touched();
+    }
+  };
+}
+
 export function guarded(label: string, fn: () => unknown): Promise<void> {
-  return background.guarded(log, label, fn);
+  return background.guarded(log, label, touching(fn));
 }
 
 export function later(label: string, fn: () => unknown): void {
-  background.later(log, label, fn);
+  background.later(log, label, touching(fn));
 }
 
 const REFUSED = /ECONNREFUSED|ConnectionRefused|Unable to connect/i;

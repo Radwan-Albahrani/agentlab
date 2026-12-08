@@ -300,7 +300,9 @@ export const Task = z.strictObject({
   headline: z.string().optional(),
   model: z.enum(['standard', 'default']).optional(),
   escalated: z.string().optional(),
-  owner_stop: z.number().optional(), // when its owner stopped the running turn: the interrupt that causes is no restart cut
+  // who stopped its last turn: agentlab (the owner's Stop on the hub, a held review: no restart's cut) or the person in
+  // T3; cleared by the next turn
+  stop_cause: z.enum(['agentlab', 'person']).optional(),
   pause_closed: z.string().optional(), // why its last usage-limit wait ended cancelled: restart cancelled or settled
 });
 export type Task = z.infer<typeof Task>;

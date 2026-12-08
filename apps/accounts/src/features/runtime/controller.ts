@@ -41,6 +41,9 @@ export const RuntimeController = {
   // contracts' `bridge` reads: `app` is a scope that admits a companion's key alone
   companion(app: FastifyInstance, run: Run): void {
     serve(app, bridge.read, (input) => run(Runtime.use((r) => r.chats(input.chats).pipe(mapped))));
+    serve(app, bridge.wait, async (input) => ({
+      changed: await run(Runtime.use((r) => r.changed(input.chats, input.waitS).pipe(mapped))),
+    }));
     serve(app, bridge.record, (input) => run(Runtime.use((r) => r.record(input.thread).pipe(mapped))));
     serve(app, bridge.settled, async (input) => ({
       settled: await run(Runtime.use((r) => r.settled(input.thread, input.waitS))),

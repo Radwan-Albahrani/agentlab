@@ -1,6 +1,7 @@
 // Start-up: the migration from the Python companion (first start only), the chat apps' transports with every handler,
-// the queue's workers and schedules, the hub's API, then the sensing pass: every POLL seconds each followed task's
-// outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs.
+// the queue's workers and schedules, the hub's API, then the sensing pass: each time a followed chat changes (the agent
+// says so; at least every IDLE seconds) each followed task's outbox and turn, reviews, polls, drafts and requests are
+// looked at; what they decide to do runs as jobs. What changed is written when the work that changed it ends (flush.ts).
 import { mkdirSync } from 'node:fs';
 import { initWideEvents } from '@agentlab/platform/log';
 import { connection, defineJob, handle, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
@@ -8,9 +9,10 @@ import type { Worker } from 'bullmq';
 import { z } from 'zod';
 import * as chat from './chat/index.ts';
 import * as channels from './chat/service.ts';
-import { AGENT, API_PORT, BRIDGE, COMP, DATA, FILES, NAME, POLL, SLOW_POLL, log, mode, owner } from './config.ts';
+import { AGENT, API_PORT, BEAT, BRIDGE, COMP, DATA, FILES, IDLE, NAME, SLOW_POLL, log, mode, owner } from './config.ts';
 import * as decisions from './decisions.ts';
 import * as drafts from './drafts.ts';
+import { writeWith } from './flush.ts';
 import * as handovers from './handovers.ts';
 import * as jobs from './jobs.ts';
 import { guarded } from './later.ts';
@@ -66,18 +68,21 @@ export class Pass {
   }
 }
 
-// One pass: each followed task's outbox (before its turn) and turn, then reviews, polls, requests, drafts; saved and
-// published.
+// The chats of the running followed tasks, as [thread, since].
+function runningChats(): [string, string][] {
+  const now = Date.now() / 1000;
+  return Object.values(state.tasks)
+    .filter((task) => tasks.followed(task, now) && task.thread && machine.running(task))
+    .map((task): [string, string] => [task.thread, task.seen]);
+}
+
+// One pass: each followed task's outbox (before its turn) and turn, then reviews, polls, requests, drafts.
 export async function pollOnce(): Promise<Pass> {
   const p = new Pass();
   const now = Date.now() / 1000;
   const followed = Object.entries(state.tasks).filter(([, task]) => tasks.followed(task, now));
-  // the running chats' reads, all at once on the T3 reader thread: a slow disk never stalls the event loop
-  const chats = followed
-    .map(([, task]) => task)
-    .filter((task) => task.thread && machine.running(task))
-    .map((task): [string, string] => [task.thread, task.seen]);
-  await p.step('read', () => t3.prefetch(chats));
+  // the running chats' reads, all at once by the agent: a slow disk never stalls the event loop
+  await p.step('read', () => t3.prefetch(runningChats()));
   try {
     for (const [k, task] of followed) {
       let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
@@ -95,15 +100,19 @@ export async function pollOnce(): Promise<Pass> {
   await p.step('requests', requests.pendingTick);
   await p.step('invites', requests.inviteTick);
   await p.step('drafts', () => drafts.tickDue());
-  await p.step('save', save);
-  await p.step('publish', () => publish.tick());
   await p.step('policies', () => channels.tellPolicies());
   return p;
 }
 
+// Save the tasks and publish what the hub shows: what changed since the last write (state's and publish's own diffs).
+async function write(): Promise<void> {
+  save();
+  await publish.now();
+}
+
 async function poll(): Promise<never> {
   for (;;) {
-    await Bun.sleep(POLL * 1000);
+    await t3.waitChange(runningChats(), IDLE);
     const began = performance.now();
     const p = await pollOnce();
     const took = (performance.now() - began) / 1000;
@@ -188,8 +197,17 @@ export async function run(): Promise<void> {
   const api = (await import('./api.ts')).build();
   await api.listen({ host: '0.0.0.0', port: API_PORT });
   void guarded('case conversations', () => mirror.backfill());
+  writeWith(write);
+  // not through guarded: a write that ended with a write would never stop
+  const beat = setInterval(() => {
+    void write().catch((error: unknown) => {
+      log.warn('heartbeat failed:', error);
+    });
+  }, BEAT * 1000);
   void poll();
   const stop = async (): Promise<void> => {
+    clearInterval(beat);
+    writeWith(undefined);
     await api.close();
     await stopWorkers(workers); // a review's job goes back in line and follows the same chat after the restart
     await jobs.closeQueues();

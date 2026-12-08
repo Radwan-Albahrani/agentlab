@@ -365,3 +365,16 @@ export async function claudeAgent(): Promise<boolean> {
 export async function routing(): Promise<Routing> {
   return api().routing({});
 }
+
+const WAIT_FALLBACK_S = 1.5; // how long an agent that cannot answer a wait is given before the pass looks again
+
+// Hold until a chat the pass follows reads differently (the agent looks, the companion does not poll), or waitS passes.
+export async function waitChange(chats: [string, string][], waitS: number): Promise<boolean> {
+  try {
+    return (await api().wait({ chats, waitS })).changed;
+  } catch (error) {
+    log.warn('T3 wait failed:', why(error));
+    await Bun.sleep(WAIT_FALLBACK_S * 1000);
+    return false;
+  }
+}
