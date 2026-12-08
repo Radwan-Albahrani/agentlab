@@ -90,7 +90,7 @@ const rows = (path: string, sql: string): unknown[][] => {
   }
 };
 
-test('an older channels.db is converted once: attachments, words, policies and the rest come over, ms, with a copy kept', () => {
+test('an older channels.db is converted once, with a copy kept, and opening it again changes nothing', () => {
   const path = join(dir, 'channels.db');
   olderDb(path);
   const first = openChannels(path);
@@ -142,10 +142,8 @@ test('an older channels.db is converted once: attachments, words, policies and t
   expect(rows(join(dir, 'backups', readdirSync(join(dir, 'backups'))[0] ?? ''), 'select count(*) from owners')).toEqual(
     [[1]],
   );
-});
 
-test('opening it again does nothing: no second copy, nothing listed, the same rows', () => {
-  const path = join(dir, 'channels.db');
+  // opening it again does nothing: no second copy, nothing listed, the same rows
   const before = rows(
     path,
     'select (select count(*) from channels), (select count(*) from threads), (select count(*) from attachments)',
