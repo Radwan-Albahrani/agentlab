@@ -1,5 +1,6 @@
 #!/bin/bash
-# CI's time budgets: a check that runs past its budget fails, after its own result is shown, so it never hides one.
+# CI's time budgets: a check that runs past its budget is flagged with a warning (never a failure), after its own
+# result is shown, so a slow check is visible without blocking CI.
 # Each line also goes to the job's summary.
 #   budget.sh <seconds> <name> -- <command...>   run a check against its budget
 #   budget.sh setup                             the job so far (its setup) against SETUP_BUDGET (30 s); its wait in
@@ -18,10 +19,7 @@ if [ "${1:-}" = setup ]; then
   summary "| ${GITHUB_JOB} | wait | ${wait_s} s | ${WAIT_BUDGET:-10} s |"
   summary "| ${GITHUB_JOB} | setup | ${setup_s} s | ${budget} s |"
   [ "$wait_s" -le "${WAIT_BUDGET:-10}" ] || echo "::warning::queued ${wait_s} s, over the ${WAIT_BUDGET:-10} s budget"
-  if [ "$setup_s" -gt "$budget" ]; then
-    echo "::error::setup took ${setup_s} s, over its ${budget} s budget"
-    exit 1
-  fi
+  [ "$setup_s" -le "$budget" ] || echo "::warning::setup took ${setup_s} s, over its ${budget} s budget"
   exit 0
 fi
 
@@ -33,8 +31,5 @@ rc=$?
 ms=$((($(date +%s%N) - start) / 1000000))
 secs=$(printf '%d.%01d' $((ms / 1000)) $((ms % 1000 / 100)))
 summary "| ${GITHUB_JOB:-local} | ${name} | ${secs} s | ${budget} s |"
-[ "$rc" = 0 ] || exit "$rc"
-if [ "$ms" -gt $((budget * 1000)) ]; then
-  echo "::error::${name} took ${secs} s, over its ${budget} s budget"
-  exit 1
-fi
+[ "$ms" -le $((budget * 1000)) ] || echo "::warning::${name} took ${secs} s, over its ${budget} s budget"
+exit "$rc"

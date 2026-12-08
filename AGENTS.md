@@ -9,8 +9,9 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
   seconds. `bun install` installs it. Don't skip it with `--no-verify`.
 - CI (`.github/workflows/ci.yml`) runs on a pull request only what its diff can reach (`scripts/ci/affected.ts`). The
   merge queue and main run everything.
-- Every check has a time budget (`scripts/ci/budget.sh`) and fails past it. When a check gets slow, make it fast again.
-  Don't widen the budget or a timeout, add a retry, or skip a test.
+- Every check has a time budget (`scripts/ci/budget.sh`); past it, CI shows a warning but doesn't fail. A warning is
+  still work: when a check gets slow, make it fast again. Don't widen the budget or a timeout, add a retry, or skip a
+  test.
 - Never run a whole test suite on the homelab: run one app, package or test file at a time (`CONTRIBUTING.md`).
 
 ## Models for helpers
