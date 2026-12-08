@@ -3,11 +3,15 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import type { GrantOffer } from '@agentlab/core/docket';
 import type { Base } from './docket.ts';
 import type { CompanionsApi } from './features/companions/index.ts';
+import type { MentionsStore } from './features/mentions/index.ts';
 import type { PeopleApi } from './features/people/index.ts';
+import type { RunsApi } from './features/runs/index.ts';
 
 export interface Ctx extends Base {
   people: PeopleApi;
   companions: CompanionsApi;
+  runs: RunsApi;
+  mentions: MentionsStore;
 }
 
 // A change Docket refuses, with what to tell the person and, when one tap clears it, what to offer them; status 404

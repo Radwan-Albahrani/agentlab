@@ -32,7 +32,7 @@ import {
   notices,
   reactions,
   relations,
-  runs,
+  runView,
   statuses,
   subscribers,
 } from '#docket/src/db/schema.ts';
@@ -121,7 +121,7 @@ describe('deleting a board', () => {
     await invite(w.ctx, board, 'guest@example.com', SARA);
     const running = await createIssue(w.ctx, person(OMAR), board, { title: 'Fix login', assignee: OMARS });
     await moveIssue(w.ctx, person(OMAR), running.id, ready(statusesOf(w.ctx, board.id)));
-    const runId = findIssue(w.ctx, running.id)?.run ?? '';
+    const runId = w.ctx.runs.idsOf(running.id, 1)[0] ?? '';
     expect(runId).not.toBe('');
     const said = await comment(w.ctx, person(SARA), running.id, 'Looks right @omar');
     react(w.ctx, person(OMAR), said.comment.id, '👍');
@@ -170,7 +170,7 @@ describe('deleting a board', () => {
     expect(left(reactions, eq(reactions.comment, said.comment.id))).toBe(0);
     expect(left(history, eq(history.issue, running.id))).toBe(0);
     expect(left(subscribers, eq(subscribers.issue, running.id))).toBe(0);
-    expect(left(runs, eq(runs.issue, running.id))).toBe(0);
+    expect(left(runView, eq(runView.issueId, running.id))).toBe(0);
     expect(left(relations, or(eq(relations.issue, blocker.id), eq(relations.to, running.id)))).toBe(0);
     expect(left(issues, inArray(issues.id, [kept.id]))).toBe(1);
     expect(boardFor(w.ctx, person(SARA), 'OPS', 'owner').id).toBe(other.id);

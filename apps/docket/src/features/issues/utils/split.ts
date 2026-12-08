@@ -4,24 +4,24 @@
 import { and, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { toDocket } from '@agentlab/core/docket-link';
-import { ownerOf } from './access.ts';
-import { DocketError, type Ctx } from './ctx.ts';
-import { issueById, issuesWhere, newId } from './db/rows.ts';
-import { issues, relations, runs } from './db/schema.ts';
-import { log } from './history.ts';
-import { identifier } from './inbox.ts';
-import { createIssue } from './features/issues/index.ts';
-import { boardRow } from './runs.ts';
+import { createIssue } from './issues.ts';
+import { ownerOf } from '../../../access.ts';
+import { DocketError, type Ctx } from '../../../ctx.ts';
+import { boardById, issueById, issuesWhere, newId } from '../../../db/rows.ts';
+import { issues, relations } from '../../../db/schema.ts';
+import { log } from '../../../history.ts';
+import { identifier } from '../../../inbox.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;
 
 export async function split(ctx: Ctx, agent: string, input: Split): Promise<{ issues: string[] }> {
-  const run = ctx.db.select().from(runs).where(eq(runs.id, input.runId)).get();
+  const run = ctx.runs.reported(input.runId);
   const owner = ownerOf(ctx, agent);
   if (!run || run.agent !== agent || !owner) throw new DocketError(`No run ${input.runId} of ${agent}.`, 404);
   const parent = issueById(ctx.db, run.issue);
   if (!parent) throw new DocketError('The run has no issue.', 404);
-  const board = boardRow(ctx, parent.board);
+  const board = boardById(ctx.db, parent.board);
+  if (!board) throw new DocketError('No such board.', 404);
   const who = { kind: 'agent' as const, agent, owner };
   const by = `agent:${agent}`;
   const made: string[] = [];

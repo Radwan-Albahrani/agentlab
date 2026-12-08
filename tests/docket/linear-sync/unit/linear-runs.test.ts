@@ -9,7 +9,7 @@ import { historyOf } from '#docket/src/history.ts';
 import { createIssue, get, moveIssue } from '#docket/src/features/issues/index.ts';
 import { pull, repair } from '#docket/src/features/linear-sync/utils/pull.ts';
 import { push } from '#docket/src/features/linear-sync/utils/push.ts';
-import { decide, report, runOf } from '#docket/src/runs.ts';
+import { decide, report, runOf } from '#docket/src/features/runs/index.ts';
 import { OMAR, SARA, person } from '../../support/helpers.ts';
 import { OMAR_L, boardOf, changeInLinear, connected } from '../../support/linear-fake.ts';
 

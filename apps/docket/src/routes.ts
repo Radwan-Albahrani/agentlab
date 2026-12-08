@@ -7,7 +7,7 @@ import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import type { Trust } from '@agentlab/platform/auth';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { agentsOf, canRead, need, type IssueRow, type PersonWho } from './access.ts';
+import { agentsOf, canRead, need, type PersonWho } from './access.ts';
 import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { deleteBoard } from './delete.ts';
@@ -24,9 +24,9 @@ import { LinearSyncController, LinearSyncService, type LinearDeps } from './feat
 import { catalogue } from './mcp/tools.ts';
 import { moveIssues } from './move.ts';
 import { PeopleController } from './features/people/index.ts';
-import { decide, dismissResume, pickUp, resume, resumesOf, start, stop, undo } from './runs.ts';
+import { pickUp, resumesOf, RunsController } from './features/runs/index.ts';
 import { boardsView, boardView, closedPage, issueView, toolsView } from './shown.ts';
-import { retrying } from './unreached.ts';
+import { retrying } from './jobs/calls.ts';
 
 export interface RouteDeps {
   trust: () => Trust;
@@ -161,45 +161,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   );
 
   // the run
-  const run =
-    (fn: (who: PersonWho, issue: IssueRow, input: { yes?: boolean; text?: string }) => Promise<string>) =>
-    async (i: { issue: string; yes?: boolean; text?: string }, req: FastifyRequest) =>
-      guarded(async () => {
-        const who = viewerOf(ctx, deps, req);
-        const { issue } = issueFor(ctx, who, i.issue, 'read');
-        const message = await fn(who, issue, i);
-        return acted(ctx, who, message, issue);
-      });
-  serve(
-    app,
-    docket.start,
-    run((who, issue) => start(ctx, who, issue, need(ctx, who, issue, 'work'))),
-  );
-  serve(
-    app,
-    docket.stop,
-    run((who, issue) => stop(ctx, who, issue)),
-  );
-  serve(
-    app,
-    docket.resume,
-    run((who, issue) => resume(ctx, who, issue, need(ctx, who, issue, 'work'))),
-  );
-  serve(
-    app,
-    docket.dismissResume,
-    run((who, issue) => Promise.resolve(dismissResume(ctx, who, issue))),
-  );
-  serve(
-    app,
-    docket.decide,
-    run((who, issue, i) => decide(ctx, who, issue, need(ctx, who, issue, 'read'), i.yes === true, i.text ?? '')),
-  );
-  serve(
-    app,
-    docket.undo,
-    run((who, issue) => undo(ctx, who, issue)),
-  );
+  new RunsController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor).register(app);
 
   serve(app, docket.readInbox, async (i, req) =>
     guarded(() => {

@@ -35,11 +35,11 @@ function idOf(d: DispatchData, now: number): string {
     case 'runMention':
       return `mention-${d.input.mentionId}`;
     case 'startRun':
-      return `start-${d.input.runId}`;
+      return `start-${d.request ?? d.input.runId}`;
     case 'stopRun':
-      return `stop-${d.input.runId}`;
+      return `stop-${d.request ?? d.input.runId}`;
     case 'decide':
-      return `decide-${d.input.runId}-${d.input.ask}-${now}`;
+      return `decide-${d.request ?? `${d.input.runId}-${d.input.ask}-${now}`}`;
     case 'steer':
       return `steer-${d.comment}`;
   }
@@ -83,19 +83,11 @@ async function infoOf(queue: Queue, job: Job): Promise<JobInfo> {
   };
 }
 
-// A start the agent already answered (or gave up on) must not swallow a new try of the same run: BullMQ keeps an ended job's id.
-async function dropEnded(queue: Queue, id: string): Promise<void> {
-  const job = await queue.getJob(id);
-  if (job && ((await job.isCompleted()) || (await job.isFailed()))) await job.remove();
-}
-
 export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
   const list = async (states: JobType[] = STATES): Promise<Job[]> => queue.getJobs(states, 0, LIMIT - 1);
   return {
     dispatch: async (data) => {
-      const jobId = idOf(data, now());
-      if (data.call === 'startRun') await dropEnded(queue, jobId);
-      await add(queue, dispatch, data, { jobId });
+      await add(queue, dispatch, data, { jobId: idOf(data, now()) });
     },
     notify: async (data: NotifyData) => {
       await add(queue, notify, data, { jobId: `notify-${data.notice}` });
@@ -211,7 +203,7 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
 export interface Workers {
   call: (d: DispatchData) => Promise<void>; // over the agent's live link
   unreached: (d: DispatchData, reason: string) => Promise<void>; // its last try failed
-  missed: (d: DispatchData) => void; // a try failed, and it is tried again
+  missed: (d: DispatchData, why: string) => void; // a try failed, and it is tried again
   mergeOk: (runId: string, by: string) => Promise<void>;
   notify: (d: NotifyData) => Promise<void>;
   linearSync: (board: string) => Promise<void>;
@@ -257,7 +249,7 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
               ctx.log.error(`showing the failed ${data.call} on its issue failed:`, e);
             });
           } else {
-            w.missed(data);
+            w.missed(data, why);
           }
           throw out;
         }

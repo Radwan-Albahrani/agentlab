@@ -25,8 +25,13 @@ Linear team: its first pull, the whole team, its progress followed by whoever im
 it), `linear-repair` (every linked issue read again, its progress on the board) and `linear-resync` (a second scheduler
 per board, every 6 hours: it queues the board's `linear-repair`, never beside one already there). A call whose last
 try failed shows
-on its issue (`unreached.ts`: the run failed, the answer asked again, the mention failed in its thread), and only the
-agent's owner sends it again from the hub, which puts the issue back to waiting on it.
+on its issue (`jobs/calls.ts`: a start waits for its agent, a stop shows stuck, the answer is asked again, the mention
+failed in its thread), and only the agent's owner sends it again from the hub, which puts the request back in line.
+
+A run is its agent's alone to move. `run_view` keeps it as the agent last reported it (one row per run, written only by
+its reports); `run_requests` keeps what Docket asked of it (start, stop, decide, resume, steer: queued, sent, done once
+a report shows it taken, or refused). A card shows the two together (`features/runs/utils/view.ts`), and a resume goes
+by the run's id. The code is in `src/features/` (runs, agent-link, mentions, issues).
 
 An agent runs an issue without asking only on its owner's words: one a colleague, an agent or Linear wrote (or changed
 since the owner last did or OK'd it) waits for the owner's Start.

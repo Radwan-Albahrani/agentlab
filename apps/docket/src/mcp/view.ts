@@ -10,7 +10,7 @@ import { issues } from '../db/schema.ts';
 import { actorName, historyOf, nameOf } from '../history.ts';
 import { followers, identifier } from '../inbox.ts';
 import { linkRows, refView, relationsOf } from '../features/issues/index.ts';
-import { closed, runOf, startWhy, waitingOn } from '../runs.ts';
+import { closed, runOf, startWhy, waitingOn } from '../features/runs/index.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 

@@ -14,12 +14,12 @@ import { buildApp } from '#docket/src/app.ts';
 import type { Ctx } from '#docket/src/ctx.ts';
 import type { JobInfo } from '#docket/src/docket.ts';
 import { openDb } from '#docket/src/db/index.ts';
-import { issues, runs } from '#docket/src/db/schema.ts';
+import { issues, runView } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
 import { findIssue } from '#docket/src/features/issues/index.ts';
 import type { LinearApi, LinearTeam } from '#docket/src/features/linear-sync/linear.client.ts';
 import { runImport } from '#docket/src/features/linear-sync/utils/settings.ts';
-import { report } from '#docket/src/runs.ts';
+import { report } from '#docket/src/features/runs/index.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 const ADMIN = 'admin@example.com';
@@ -195,7 +195,7 @@ type Step = Omit<Parameters<typeof report>[2], 'runId' | 'atMs'>;
 // Starts an issue's run on agent admin and moves it through `steps` as the agent would report them.
 async function run(id: string, steps: Step[]): Promise<void> {
   await act(ADMIN, 'start', { issue: id });
-  const runId = ctx.db.select({ run: issues.run }).from(issues).where(eq(issues.id, id)).get()?.run ?? '';
+  const runId = ctx.runs.idsOf(id, 1)[0] ?? '';
   for (const step of steps) await report(ctx, 'admin', { ...step, runId, atMs: Date.now() });
 }
 
@@ -466,7 +466,7 @@ app.post('/test/old-closed', async (req) => {
 // What agent admin reports of an issue's run, as its pipeline would: { issue (its key), stage, halt, detail }.
 app.post('/test/report', async (req) => {
   const b = req.body as Step & { issue: string };
-  const runId = findIssue(ctx, b.issue)?.run ?? '';
+  const runId = ctx.runs.idsOf(findIssue(ctx, b.issue)?.id ?? '', 1)[0] ?? '';
   await report(ctx, 'admin', { ...b, runId, atMs: Date.now() });
   return { ok: true };
 });
@@ -479,9 +479,9 @@ app.post('/test/queue', async (req) => {
   let found = findIssue(ctx, b.issue);
   if (!found) return { ok: false };
   if (found.assignee?.kind !== 'agent') await act(ADMIN, 'edit-issue', { issue: found.id, assignee: agentAdmin });
-  if (!found.run) await act(ADMIN, 'start', { issue: found.id });
+  if (!ctx.runs.idsOf(found.id, 1)[0]) await act(ADMIN, 'start', { issue: found.id });
   found = findIssue(ctx, b.issue);
-  const runId = found?.run ?? '';
+  const runId = ctx.runs.idsOf(found?.id ?? '', 1)[0] ?? '';
   await report(ctx, 'admin', {
     runId,
     stage: 'queued',
@@ -490,9 +490,9 @@ app.post('/test/queue', async (req) => {
     ...(b.wait ? { wait: b.wait } : {}),
   });
   ctx.db
-    .update(runs)
-    .set({ updated: Date.now() - (b.ago ?? 0) })
-    .where(eq(runs.id, runId))
+    .update(runView)
+    .set({ updatedMs: Date.now() - (b.ago ?? 0) })
+    .where(eq(runView.id, runId))
     .run();
   return { ok: true };
 });

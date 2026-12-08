@@ -3,18 +3,19 @@
 // and answers in the thread with the comment tool; the agent reports the run (started, answered, failed). The asker
 // hears of the answer in their inbox, never in a chat app.
 import type { toDocket } from '@agentlab/core/docket-link';
-import { and, desc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
-import type { BoardRow, IssueRow } from './access.ts';
-import { DocketError, type Ctx } from './ctx.ts';
-import { boardById, issueById, newId } from './db/rows.ts';
-import { comments, mentionRuns } from './db/schema.ts';
-import { actorName, log } from './history.ts';
-import { addNotice } from './inbox.ts';
-import { brief } from './runs.ts';
-import { insertComment, type CommentRow } from './thread.ts';
+import type { BoardRow, IssueRow } from '../../../access.ts';
+import { DocketError, type Ctx } from '../../../ctx.ts';
+import { boardById, issueById, newId } from '../../../db/rows.ts';
+import { comments } from '../../../db/schema.ts';
+import { actorName, log } from '../../../history.ts';
+import { addNotice } from '../../../inbox.ts';
+import type { DispatchData } from '../../../jobs/defs.ts';
+import { insertComment, type CommentRow } from '../../../thread.ts';
+import { brief } from '../../../utils/brief.ts';
+import type { MentionRow } from '../repository.ts';
 
-export type MentionRow = typeof mentionRuns.$inferSelect;
 type MentionReport = z.output<(typeof toDocket)['mention']['input']>;
 
 export async function askCompanion(
@@ -44,7 +45,7 @@ export async function askCompanion(
     asked: ctx.now(),
     ended: 0,
   };
-  ctx.db.insert(mentionRuns).values(row).run();
+  ctx.mentions.insert(row);
   log(ctx, a.issue.id, 'asked_companion', `person:${a.by}`, '', '', a.companion || a.agent);
   await ctx.jobs.dispatch({
     call: 'runMention',
@@ -66,19 +67,9 @@ export async function askCompanion(
   return row;
 }
 
-// The last run the person asked in this thread: a reply there (with no mention) goes on with the same companion.
-export function lastAskedIn(ctx: Ctx, issue: string, root: string, by: string): MentionRow | undefined {
-  return ctx.db
-    .select()
-    .from(mentionRuns)
-    .where(and(eq(mentionRuns.issue, issue), eq(mentionRuns.root, root), eq(mentionRuns.by, by)))
-    .orderBy(desc(mentionRuns.asked))
-    .get();
-}
-
 // The agent's report of a mention run it was dispatched.
 export async function mentionReport(ctx: Ctx, agent: string, input: MentionReport): Promise<void> {
-  const run = ctx.db.select().from(mentionRuns).where(eq(mentionRuns.id, input.mentionId)).get();
+  const run = ctx.mentions.get(input.mentionId);
   if (!run || run.agent !== agent) throw new DocketError(`No mention run ${input.mentionId} of ${agent}.`, 404);
   if (run.state === 'answered' || run.state === 'failed') return; // a report sent again
   const issue = issueById(ctx.db, run.issue);
@@ -87,11 +78,7 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
     ? { kind: 'agent' as const, agent, companion: run.companion }
     : { kind: 'agent' as const, agent };
   if (input.state === 'started') {
-    ctx.db
-      .update(mentionRuns)
-      .set({ state: 'started', thread: input.thread ?? '' })
-      .where(eq(mentionRuns.id, run.id))
-      .run();
+    ctx.mentions.save(run.id, { state: 'started', thread: input.thread ?? '' });
     return;
   }
   const now = ctx.now();
@@ -106,17 +93,18 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
         (c) => c.author.kind === 'agent' && c.author.agent === agent && (c.author.companion ?? '') === run.companion,
       )
       .sort((a, b) => b.created - a.created)[0];
-    ctx.db
-      .update(mentionRuns)
-      .set({ state: 'answered', ended: now, reply: reply?.id ?? '', ...(input.thread ? { thread: input.thread } : {}) })
-      .where(eq(mentionRuns.id, run.id))
-      .run();
+    ctx.mentions.save(run.id, {
+      state: 'answered',
+      ended: now,
+      reply: reply?.id ?? '',
+      ...(input.thread ? { thread: input.thread } : {}),
+    });
     if (issue && board)
       await addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: reply?.id ?? '' });
     return;
   }
   const why = (input.reason ?? 'the chat ended without an answer').slice(0, 300);
-  ctx.db.update(mentionRuns).set({ state: 'failed', ended: now, reason: why }).where(eq(mentionRuns.id, run.id)).run();
+  ctx.mentions.save(run.id, { state: 'failed', ended: now, reason: why });
   if (issue && board && !issue.archived) {
     const said = insertComment(ctx, issue, actor, `_I could not answer: ${why}._`, run.root);
     await addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: said.id });
@@ -124,21 +112,28 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
 }
 
 export function mentionsOf(ctx: Ctx, issue: string) {
-  return ctx.db
-    .select()
-    .from(mentionRuns)
-    .where(eq(mentionRuns.issue, issue))
-    .all()
-    .sort((a, b) => a.asked - b.asked)
-    .map((m) => ({
-      id: m.id,
-      agent: m.agent,
-      companion: m.companion,
-      comment: m.comment,
-      state: m.state,
-      thread: m.thread,
-      reason: m.reason,
-      asked: m.asked,
-      ended: m.ended,
-    }));
+  return ctx.mentions.ofIssue(issue).map((m) => ({
+    id: m.id,
+    agent: m.agent,
+    companion: m.companion,
+    comment: m.comment,
+    state: m.state,
+    thread: m.thread,
+    reason: m.reason,
+    asked: m.asked,
+    ended: m.ended,
+  }));
+}
+
+export type MentionCall = Extract<DispatchData, { call: 'runMention' }>;
+
+// A mention's call gave up: the run failed, and its asker is told in the thread.
+export async function mentionUnreached(ctx: Ctx, d: MentionCall, why: string): Promise<void> {
+  await mentionReport(ctx, d.agent, { mentionId: d.input.mentionId, state: 'failed', reason: why });
+}
+
+// The hub tried a failed mention again: it goes back in line.
+export function mentionRetrying(ctx: Ctx, d: MentionCall): void {
+  const row = ctx.mentions.get(d.input.mentionId);
+  if (row?.state === 'failed') ctx.mentions.save(row.id, { state: 'queued', reason: '', ended: 0 });
 }

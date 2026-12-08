@@ -1,14 +1,14 @@
 // A person's Docket inbox: mentions, replies on issues they follow, issues they follow done or canceled, issues
 // assigned to them or their agents, asks from their agents' runs, invitations. Each new notice is also a `notify` job
 // to the hub (counts and identifiers only).
-import { and, desc, eq, gte, isNotNull, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket, type Notice, type NoticeActor } from '@agentlab/core/docket';
 import type { Output } from '@agentlab/core';
 import type { BoardRow, IssueRow } from './access.ts';
 import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boardById, issueById } from './db/rows.ts';
-import { boards, comments, issueLinear, issues, notices, runs, subscribers } from './db/schema.ts';
+import { boards, comments, issueLinear, issues, notices, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
@@ -30,8 +30,7 @@ export function identifier(
 function stillAsks(ctx: Ctx, issue: string): boolean {
   const row = ctx.db.select({ start: issues.startState }).from(issues).where(eq(issues.id, issue)).get();
   if (row?.start === 'ask') return true;
-  const asking = and(eq(runs.issue, issue), isNotNull(runs.ask), inArray(runs.stage, [...RUNNING]));
-  return ctx.db.select({ id: runs.id }).from(runs).where(asking).get() !== undefined;
+  return ctx.runs.ofIssues([issue]).some((r) => r.ask !== null && RUNNING.includes(r.stage));
 }
 
 // An ask notice counts while its ask is open: answering it anywhere (Needs you, the issue, a chat) clears it.
@@ -192,12 +191,7 @@ export function readInbox(ctx: Ctx, email: string, issue?: string): number {
 // The queued runs of these agents that nothing holds any more: stuck.
 function stuckRuns(ctx: Ctx, agents: string[]) {
   const now = ctx.now();
-  return ctx.db
-    .select({ issue: runs.issue, stage: runs.stage, wait: runs.wait, updated: runs.updated, agent: runs.agent })
-    .from(runs)
-    .where(and(eq(runs.stage, 'queued'), inArray(runs.agent, agents)))
-    .all()
-    .filter((r) => stuckQueued(r, now));
+  return ctx.runs.ofAgents(agents, ['queued']).filter((r) => stuckQueued(r, now));
 }
 
 // An issue as a Needs-you row names it: identifier, board key and title ('' when it is gone).
@@ -216,12 +210,7 @@ function needIssue(ctx: Ctx, id: string): { issue: string; board: string; title:
 function asksOf(ctx: Ctx, mine: string[]): Needs['asks'] {
   if (!mine.length) return [];
   const out: Needs['asks'] = [];
-  const asking = ctx.db
-    .select()
-    .from(runs)
-    .where(and(inArray(runs.agent, mine), isNotNull(runs.ask)))
-    .all()
-    .filter((r) => RUNNING.includes(r.stage));
+  const asking = ctx.runs.ofAgents(mine).filter((r) => r.ask !== null && RUNNING.includes(r.stage));
   for (const r of asking) {
     const about = needIssue(ctx, r.issue);
     if (!about || !r.ask) continue;

@@ -17,7 +17,7 @@ import { issues } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
 import { saveLink } from '#docket/src/db/linear.ts';
 import { createIssue, moveIssue } from '#docket/src/features/issues/index.ts';
-import { report, runOf } from '#docket/src/runs.ts';
+import { report, runOf } from '#docket/src/features/runs/index.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);

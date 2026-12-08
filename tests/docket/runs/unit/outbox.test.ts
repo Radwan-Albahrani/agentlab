@@ -7,9 +7,8 @@ import { toDocket } from '@agentlab/core/docket-link';
 import type { Stage } from '@agentlab/core/docket-model';
 import { setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
 import { issues, relations } from '#docket/src/db/schema.ts';
-import { createIssue, get } from '#docket/src/features/issues/index.ts';
-import { report, resume, runOf } from '#docket/src/runs.ts';
-import { split } from '#docket/src/split.ts';
+import { createIssue, get, split } from '#docket/src/features/issues/index.ts';
+import { report, resume, runOf } from '#docket/src/features/runs/index.ts';
 import { card } from '#docket/src/shown.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '../../support/helpers.ts';
 

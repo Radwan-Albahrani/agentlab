@@ -27,7 +27,7 @@ import {
 } from '#docket/src/features/issues/index.ts';
 import { INSTRUCTIONS, Mcp } from '#docket/src/mcp/server.ts';
 import { DEFS, catalogue } from '#docket/src/mcp/tools.ts';
-import { runOf } from '#docket/src/runs.ts';
+import { runOf } from '#docket/src/features/runs/index.ts';
 import { connected, boardOf } from '../../support/linear-fake.ts';
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '../../support/helpers.ts';
 

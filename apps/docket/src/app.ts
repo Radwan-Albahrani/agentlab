@@ -8,13 +8,12 @@ import type { Ctx } from './ctx.ts';
 import { unreadOf } from './inbox.ts';
 import type { DispatchData } from './jobs/defs.ts';
 import type { Workers } from './jobs/queue.ts';
-import type { Links } from './link/dialer.ts';
+import type { Links } from './features/agent-link/index.ts';
 import type { LinearSyncService } from './features/linear-sync/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from './history.ts';
-import { mergeOkRan, startMissed } from './runs.ts';
-import { stuckRan } from './stuck.ts';
-import { unreached } from './unreached.ts';
+import { callMissed, callSent, mergeOkRan, stuckRan } from './features/runs/index.ts';
+import { unreached } from './jobs/calls.ts';
 
 // `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).
 export function buildApp(
@@ -57,10 +56,13 @@ export async function callAgent(ctx: Ctx, links: Links, d: DispatchData): Promis
 
 export function workers(ctx: Ctx, links: Links, sync: LinearSyncService, hub: string): Workers {
   return {
-    call: (d) => callAgent(ctx, links, d),
+    call: async (d) => {
+      await callAgent(ctx, links, d);
+      callSent(ctx, d);
+    },
     unreached: (d, reason) => unreached(ctx, d, reason),
-    missed: (d) => {
-      if (d.call === 'startRun') startMissed(ctx, d.input.runId);
+    missed: (d, why) => {
+      callMissed(ctx, d, why);
     },
     mergeOk: (runId, by) => mergeOkRan(ctx, runId, by),
     notify: async (d) => {

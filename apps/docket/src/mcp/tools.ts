@@ -52,7 +52,7 @@ import {
   type Fields,
 } from '../features/issues/index.ts';
 import { moveIssues } from '../move.ts';
-import { closed, isRunning, runOf, waitingOn } from '../runs.ts';
+import { closed, isRunning, runOf, waitingOn } from '../features/runs/index.ts';
 import { countsOf } from '../shown.ts';
 import { PRIORITY_NAMES, activity, blockers, branchName, brief, threads, tidy, when, whole } from './view.ts';
 

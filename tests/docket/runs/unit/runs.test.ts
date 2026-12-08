@@ -19,15 +19,16 @@ import {
   runOf,
   sameWords,
   start,
-  startMissed,
+  callMissed,
   stop,
   undo,
-} from '#docket/src/runs.ts';
-import { handlersFor } from '#docket/src/link/handlers.ts';
+  scheduleStuck,
+  stuckRan,
+} from '#docket/src/features/runs/index.ts';
+import { retrying, unreached } from '#docket/src/jobs/calls.ts';
+import { AgentLinkController } from '#docket/src/features/agent-link/index.ts';
 import { Mcp } from '#docket/src/mcp/server.ts';
 import { card } from '#docket/src/shown.ts';
-import { scheduleStuck, stuckRan } from '#docket/src/stuck.ts';
-import { retrying, unreached } from '#docket/src/unreached.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/helpers.ts';
 
 const OMARS = { kind: 'agent', agent: 'omar' } as const;
@@ -231,7 +232,9 @@ describe('a queued run says why it waits', () => {
 
   test('its agent while the call that starts it does not get through', async () => {
     const { w, issue, shown } = await queued();
-    startMissed(w.ctx, runId(w, issue.id));
+    const call = w.jobs.calls('startRun').at(-1);
+    if (!call) throw new Error('no start was dispatched');
+    callMissed(w.ctx, call, 'omar is not reachable');
     expect(shown().wait).toEqual({ why: 'agent', until: 0, ahead: 0 });
     w.tick(60 * 60_000);
     expect(shown().waitsOn).toBe('');
@@ -421,6 +424,7 @@ describe('a run’s reports', () => {
     expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe('Nudged: it carries on.');
     expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'stalled', yes: true, by: `person:${OMAR}` } });
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask).toBeNull();
+    await say(w, issue.id, 'working'); // the chat woke: no ask reported
     await say(w, issue.id, 'working', { ask: stalled });
     expect(runOf(w.ctx, get(w.ctx, next.id))).toBeUndefined(); // WIP 1: it waits
     expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, false, '')).toContain('Stopping');
@@ -512,7 +516,7 @@ describe('stopping a run', () => {
     await say(w, issue.id, 'planning');
     w.tick();
     await stop(w.ctx, person(OMAR), get(w.ctx, issue.id));
-    const link = handlersFor(w.ctx, new Mcp(w.ctx), 'omar');
+    const link = new AgentLinkController(w.ctx, new Mcp(w.ctx)).handlers('omar');
     const overLink = (stage: Stage, state: Halt) => {
       w.tick();
       return link.report({
@@ -556,6 +560,7 @@ describe('stopping a run', () => {
       ['requesting', 'stuck', 'denied'],
       ['confirming', 'requesting', 'T3 still shows running: the chat (status running)'],
       ['requesting', 'confirming', 'T3 took the stop for the chat'],
+      ['', 'requesting', ''], // the agent's first report of the stop; before it the stop was only asked
     ]);
     // a report that comes late leaves the newer halt; a halt that can't follow is refused
     await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopping', atMs: late, ...halt('requesting') });
@@ -682,19 +687,16 @@ describe('whose words a run works on', () => {
 });
 
 describe('a call the agent never took', () => {
-  test('a start no try delivered fails the run, the card shows it, and the owner’s retry queues it again', async () => {
+  test('a start no try delivered leaves the run waiting for its agent, and the owner’s retry asks again', async () => {
     const { w, board, role } = await setup();
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     const call = w.jobs.calls('startRun')[0];
     if (!call) throw new Error('no start');
     await unreached(w.ctx, call, 'omar isn’t reachable right now');
-    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({
-      stage: 'failed',
-      detail: 'Couldn’t start: omar isn’t reachable right now',
-    });
-    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).waitsOn).toBe('stuck');
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', wait: { why: 'agent' } });
+    expect(w.ctx.runs.reported(runId(w, issue.id))?.stage).toBe('queued'); // nothing was written to the run
     retrying(w.ctx, call);
-    expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('queued');
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', wait: null });
     await say(w, issue.id, 'planning'); // the agent took it this time
     await unreached(w.ctx, call, 'late'); // a stale give-up changes nothing
     expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('planning');
@@ -755,6 +757,7 @@ describe('the owner’s word to a working run', () => {
         agent: 'omar',
         issue: issue.id,
         comment: said.comment.id,
+        request: expect.any(String) as string,
         input: { runId: runId(w, issue.id), text: 'use the v2 API', by: `person:${OMAR}` },
       },
     ]);
@@ -824,7 +827,7 @@ describe('a run that can be resumed', () => {
     await refused(resume(w.ctx, person(OMAR), get(w.ctx, issue.id), board), 'Nothing to resume');
   });
 
-  test('Resume starts a new run that is told to go back; the old run is no longer listed', async () => {
+  test('Resume asks the agent to go back on the same run; it shows queued at once', async () => {
     const { w, board, issue } = await ended();
     const old = runId(w, issue.id);
     await refused(resume(w.ctx, person(SARA), get(w.ctx, issue.id), board), 'Only omar@');
@@ -834,9 +837,12 @@ describe('a run that can be resumed', () => {
     expect(call?.call === 'startRun' && call.input).toMatchObject({
       resume: true,
       issue: { id: issue.id },
-      earlier: [old],
+      runId: old,
+      earlier: [],
     });
-    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', attempt: 2, resumable: '' });
+    // a resume goes by the run's id: the same run, shown queued until its agent reports it started
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ id: old, stage: 'queued', attempt: 2 });
+    expect(w.ctx.runs.reported(old)?.stage).toBe('failed');
     expect(resumesOf(w.ctx, ['omar'])).toEqual([]);
   });
 
@@ -855,7 +861,7 @@ describe('a run that can be resumed', () => {
     const { w, board, issue } = await ended();
     dismissResume(w.ctx, person(OMAR), get(w.ctx, issue.id));
     await say(w, issue.id, 'failed', { detail: 'T3 did not take the go-ahead.' });
-    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ resumable: 'approved', dismissed: true });
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ resumeTo: 'work', dismissed: true });
     await say(w, issue.id, 'failed', { resumable: 'approved' });
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).resume).toBe('');
   });
