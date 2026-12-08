@@ -27,6 +27,7 @@ const env = testEnv(root, {
   ...(process.env['HUB_DOCKET_URL'] ? { HUB_DOCKET_URL: process.env['HUB_DOCKET_URL'] } : {}),
 });
 const up = new Upstream();
+up.agentsRoot = join(root, 'agents');
 // the host's watcher keeps looking, so a long run never finds it down (ALIVE_WITHIN)
 setInterval(() => {
   up.usage.at = Date.now() / 1000;
