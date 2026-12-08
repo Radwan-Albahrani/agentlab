@@ -1,8 +1,9 @@
 // The release folder's web app and marker: built once per change of what it is built from, else the last one's.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import * as agentreload from '#agentctl/src/features/updates/utils/agentreload.ts';
 import * as commands from '#agentctl/src/features/stacks/utils/commands.ts';
 import * as layout from '#agentctl/src/features/stacks/utils/layout.ts';
 import * as release from '#agentctl/src/features/stacks/utils/release.ts';
@@ -127,7 +128,7 @@ describe('the web app of a release', () => {
     );
     expect(readFileSync(join(second, layout.BIN, 'agent-worker'), 'utf8')).toBe('command agent-worker\n');
     expect(existsSync(join(second, layout.BIN, 'agent-worker.map'))).toBe(true);
-    expect(JSON.parse(readFileSync(join(second, commands.COMMANDS_KEY), 'utf8'))).toEqual(commands.commandKeys(second));
+    expect(JSON.parse(readFileSync(join(second, layout.COMMANDS_KEY), 'utf8'))).toEqual(commands.commandKeys(second));
   });
 
   test('only the commands whose inputs changed are bundled again, and the rest keep the last release’s', () => {
@@ -135,7 +136,7 @@ describe('the web app of a release', () => {
     expect(release.finish(first, null, fakeBun())).toBe('web app built, 2 agent commands (2 built, 0 reused)');
     expect(commands.commandNames(first)).toEqual(['agent-worker', 'watch']); // a test beside them is no command
     // a file only agent-worker imports
-    const worker = tree('worker', { 'apps/agent-tools/src/worker.ts': 'export const w = 2;' });
+    const worker = tree('worker', { 'apps/agent-tools/src/worker.ts': 'console.log("w2");' });
     expect(release.finish(worker, first, fakeBun())).toBe('web app reused, 2 agent commands (1 built, 1 reused)');
     expect(readFileSync(join(worker, layout.BIN, 'watch'), 'utf8')).toBe('command watch\n');
     // a file only watch imports
@@ -164,7 +165,7 @@ describe('the web app of a release', () => {
     expect(release.finish(tree('r3'), tree('none'), fakeBun())).toBe(
       'web app built, 2 agent commands (2 built, 0 reused)',
     );
-    writeFileSync(join(first, commands.COMMANDS_KEY), 'abc123\n');
+    writeFileSync(join(first, layout.COMMANDS_KEY), 'abc123\n');
     expect(release.finish(tree('r4'), first, fakeBun())).toBe('web app reused, 2 agent commands (2 built, 0 reused)');
   });
 
@@ -203,5 +204,52 @@ describe('the web app of a release', () => {
     expect([layout.mounted(root), layout.agentsMounted(root)]).toEqual([true, false]);
     writeFileSync(join(root, layout.LAYOUT_FILE), `${layout.LAYOUT}\n`);
     expect([layout.mounted(root), layout.agentsMounted(root)]).toEqual([true, true]);
+  });
+});
+
+describe('the agent commands bundled by the real Bun, release after release', () => {
+  // the commands as the agent's programs run them: a real bundle each, from the real build script
+  const real = (name: string, edits: Record<string, string> = {}): string =>
+    tree(name, {
+      'apps/agent-tools/src/build.ts': readFileSync(
+        join(import.meta.dir, '../../../../apps/agent-tools/src/build.ts'),
+        'utf8',
+      ),
+      'apps/agent-tools/src/bin/agent-worker.ts': 'import "../worker.ts";\nconsole.log("worker");',
+      'apps/agent-tools/src/bin/watch.ts': 'import "../helper.ts";\nconsole.log("watch");',
+      'apps/agent-tools/src/worker.ts': 'console.log("w1");',
+      'apps/agent-tools/src/helper.ts': 'console.log("h1");',
+      ...edits,
+    });
+  const worker = { name: 'agent-worker', bin: 'agent-worker' };
+  const watch = { name: 'watch', bin: 'watch' };
+
+  test('a release where one command changed builds that one, and the others run on as before', () => {
+    const first = real('r1');
+    expect(commands.build(first, null, process.execPath)).toMatchObject({ built: 2, reused: 0 });
+    const second = real('r2', { 'apps/agent-tools/src/worker.ts': 'console.log("w2");' });
+    expect(commands.build(second, first, process.execPath)).toMatchObject({ count: 2, built: 1, reused: 1 });
+    const bin = (root: string, name: string): string => readFileSync(join(root, layout.BIN, name), 'utf8');
+    expect(bin(second, 'watch')).toBe(bin(first, 'watch'));
+    expect(bin(second, 'agent-worker')).not.toBe(bin(first, 'agent-worker'));
+    // so the agent restarts the one program that changed
+    expect(agentreload.programKey(second, watch)).toBe(agentreload.programKey(first, watch));
+    expect(agentreload.programKey(second, worker)).not.toBe(agentreload.programKey(first, worker));
+  });
+
+  test('a program is not restarted for a bundle built again from the same files in another release', () => {
+    const first = real('r1');
+    commands.build(first, null, process.execPath);
+    const again = real('r2'); // no previous release to take bundles from: all are built here, under another path
+    expect(commands.build(again, null, process.execPath)).toMatchObject({ built: 2, reused: 0 });
+    for (const program of [worker, watch]) {
+      expect(agentreload.programKey(again, program)).toBe(agentreload.programKey(first, program));
+    }
+    // a bundle holds the path it was built under (agent-worker's has its node_modules'): other bytes, same files
+    writeFileSync(join(again, layout.BIN, 'watch'), 'a bundle with another path in it');
+    expect(agentreload.programKey(again, watch)).toBe(agentreload.programKey(first, watch));
+    // a release that records no keys (an older one) is told apart by its bundle's bytes, as before
+    rmSync(join(again, layout.COMMANDS_KEY));
+    expect(agentreload.programKey(again, watch)).not.toBe(agentreload.programKey(first, watch));
   });
 });

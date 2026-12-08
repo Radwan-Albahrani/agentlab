@@ -227,7 +227,9 @@ export async function reload(
   if (going.length) progress({ done, total: going.length, item: names });
   await Promise.all(
     going.map(async ({ job, parts }) => {
+      const began = clock.monotonic();
       const why = await job.restart(parts, sleep);
+      const took = clock.monotonic() - began;
       done++;
       progress({ done, total: going.length, item: names });
       if (why) {
@@ -237,7 +239,9 @@ export async function reload(
       for (const p of parts) now[p.id] = { key: p.key, release: current.name };
       out.restarted.push(job.id);
       out.containers.push(...job.containers());
-      say(`  ${job.id} restarted on release ${current.name}`);
+      // an agent's parts are its programs (agent-<id>/<program>): say which moved
+      const programs = parts.filter((p) => p.id !== job.id).map((p) => p.id.slice(job.id.length + 1));
+      say(`  ${job.id} restarted on release ${current.name} (${[...programs, `${took.toFixed(1)}s`].join(', ')})`);
     }),
   );
   writeJson(recordPath(cfg), now, 2);

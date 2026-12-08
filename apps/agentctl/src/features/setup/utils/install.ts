@@ -5,6 +5,7 @@ import { cloudflare } from '../../network/index.ts';
 import { portsOnly, privateNetwork, type Cluster } from '../../../utils/config.ts';
 import { images } from '../../stacks/index.ts';
 import * as preflight from './preflight.ts';
+import * as verified from '../../../utils/verified.ts';
 import {
   CHECKOUT,
   exists,
@@ -13,6 +14,7 @@ import {
   needRoot,
   OUT,
   Plan,
+  readText,
   REPO,
   run,
   say,
@@ -27,9 +29,13 @@ export const RELEASE = '/opt/agentlab/releases/current';
 export const HOST_VALKEY = '/opt/agentlab/valkey/valkey-server';
 
 export function stepEnv(cfg: Cluster, configPath: string): Record<string, string | undefined> {
+  return { ...process.env, ...stepVars(cfg, configPath) };
+}
+
+// What the install steps are told about this cluster, apart from the environment they inherit.
+export function stepVars(cfg: Cluster, configPath: string): Record<string, string> {
   const total = sizeBytes(cfg.limits.total_memory);
   return {
-    ...process.env,
     AGENTLAB_REPO: REPO,
     AGENTLAB_CHECKOUT: CHECKOUT,
     AGENTLAB_BUN: BUN,
@@ -56,10 +62,71 @@ export function stepEnv(cfg: Cluster, configPath: string): Record<string, string
   };
 }
 
+// Where the unit steps write, for a test to point elsewhere.
+export const target = {
+  units: '/etc/systemd/system',
+  disks: '/usr/local/lib/agentlab/agentlab-disks',
+  valkey: '/opt/agentlab/valkey',
+};
+const SLICE = 'agentlab.slice';
+const ENABLED = [
+  'agentlab-disks.service',
+  'agentlab-queue.service',
+  'agentlab-throttle.service',
+  'agentlab-watch.service',
+];
+const UNIT_STEPS = ['15-valkey.sh', '70-units.sh'];
+export const UNITS_VERIFIED = 'units';
+
+// What the unit steps read and what they left: their scripts and variables, the unit templates, the Valkey pin, and
+// the units, agentlab-disks and Valkey version they installed. The same twice, with the units enabled and active, means
+// they would write nothing.
+export function unitsKey(cfg: Cluster, configPath: string): string {
+  const unitFiles = exists(target.units)
+    ? readdirSync(target.units)
+        .filter((n) => /^(agentlab|cloudflared)/.test(n))
+        .toSorted()
+    : [];
+  const readAll = (folder: string): string[] =>
+    exists(folder)
+      ? readdirSync(folder)
+          .toSorted()
+          .map((n) => readText(join(folder, n)) ?? '')
+      : [];
+  return verified.keyOf(
+    'units',
+    stepVars(cfg, configPath),
+    [...UNIT_STEPS, 'lib.sh'].map((n) => readText(join(REPO, 'host', 'install', n))),
+    readAll(join(REPO, 'host', 'systemd')),
+    readText(join(REPO, 'host', 'bin', 'agentlab-disks')),
+    readText(join(REPO, 'image', 'build-args')),
+    readText(join(REPO, 'versions.json')),
+    unitFiles.map((n) => [n, readText(join(target.units, n))]),
+    readText(target.disks),
+    readText(join(target.valkey, 'VERSION')),
+    exists(join(target.valkey, 'valkey-server')),
+  );
+}
+
+// Whether the slice and the units the steps start are all running and enabled: two questions to systemd.
+function unitsRunning(): boolean {
+  const lines = (cmd: string[]): string[] => run(cmd, { check: false })[1].split('\n').filter(Boolean);
+  const active = lines(['systemctl', 'is-active', SLICE, ...ENABLED]);
+  const enabled = lines(['systemctl', 'is-enabled', ...ENABLED]);
+  return (
+    active.length === ENABLED.length + 1 &&
+    active.every((l) => l === 'active') &&
+    enabled.length === ENABLED.length &&
+    enabled.every((l) => l === 'enabled')
+  );
+}
+
 // Re-render the host's systemd units on an installed host, e.g. the slice's cap after total_memory changes; the host's
-// Valkey first, since a new release may name a new version and the queue unit runs it.
+// Valkey first, since a new release may name a new version and the queue unit runs it. Left out while what the steps
+// read and left is what a clean run saw (for a day at most) and every unit runs.
 export function units(cfg: Cluster, configPath: string, plan: Plan): void {
-  if (!exists('/etc/systemd/system/agentlab.slice')) return;
+  if (!exists(`${target.units}/${SLICE}`)) return;
+  if (!plan.dry && verified.fresh(cfg, UNITS_VERIFIED, unitsKey(cfg, configPath)) && unitsRunning()) return;
   if (plan.dry) {
     const [, out] = run(['bash', join(REPO, 'host', 'install', '70-units.sh')], {
       check: false,
@@ -82,6 +149,7 @@ export function units(cfg: Cluster, configPath: string, plan: Plan): void {
       return;
     }
   }
+  verified.record(cfg, UNITS_VERIFIED, unitsKey(cfg, configPath));
 }
 
 // preflight.BASE packages added after this host's install (btrfs-progs), installed by apply and update with

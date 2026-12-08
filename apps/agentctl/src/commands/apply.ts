@@ -773,7 +773,7 @@ export async function apply(
   await timed('host services', () => hostServices(plan));
   const intoPool = await timed('pool folders', () => poolfolders.ensure(cfg, plan, configPath));
   await timed('builder', () => builder.ensure(cfg, plan));
-  await timed('host agent', () => hostagent.ensure(cfg, plan, true, intoPool.has('host-agent')));
+  await timed('host agent', () => hostagent.settle(cfg, plan, intoPool.has('host-agent')));
   await timed('hosts file', () => hostsfile.ensure([], plan));
   await timed('wsl host', () => wslhost.ensure(cfg, plan));
   let building: images.ImageName[] = [];

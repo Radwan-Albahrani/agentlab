@@ -25,9 +25,13 @@ export const PROGRAMS: Program[] = [
   { name: 'docker-proxy', bin: 'docker-on-demand' },
 ];
 
-// The key of what a program runs in the release at `dir`: its bundle's content, or the Accounts app's files.
+// The key of what a program runs in the release at `dir`: what its bundle was made from (a bundle holds the path of the
+// release that built it, so its bytes differ from one release to the next), else its bytes; or the Accounts app's files.
 export function programKey(dir: string, p: Program): string {
-  if (p.bin) return hashTree(dir, [`${release.BIN}/${p.bin}`], p.name);
+  if (p.bin) {
+    const made = release.commandKey(dir, p.bin);
+    return made ? hashTree(dir, [], ['command', p.name, made]) : hashTree(dir, [`${release.BIN}/${p.bin}`], p.name);
+  }
   return codeKey(dir, { id: 'accounts', runs: ['apps/accounts'] });
 }
 

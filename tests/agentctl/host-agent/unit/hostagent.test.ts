@@ -721,36 +721,111 @@ describe('Apply', () => {
     }
   });
 
+  // A host agent under `d` that needs nothing from apply: everything in place, its unit at `${d}/unit`.
+  function settledHost(d: string): config.Cluster {
+    const cfg = on({ cluster__data: d });
+    const ha = cfg.host_agent;
+    for (const rel of [...Object.values(hostagent.TOOLS), '.claude/settings.json']) {
+      mkdirSync(dirname(`${ha.home}/${rel}`), { recursive: true });
+      writeFileSync(`${ha.home}/${rel}`, '');
+    }
+    for (const f of [ha.workspace, `${d}/hostagent/run`, `${d}/hostagent/bin`, hostagent.queueDir(cfg)]) {
+      mkdirSync(f, { recursive: true });
+    }
+    mkdirSync(hostagent.host.codeIndexCache, { mode: 0o700 });
+    for (const name of hostagent.WRAPPERS) symlinkSync(join(REPO, 'image', name), `${d}/hostagent/bin/${name}`);
+    const program = binOf(cfg, PIN);
+    mkdirSync(dirname(program), { recursive: true });
+    writeFileSync(program, '');
+    symlinkSync(program, hostagent.codeIndexLink(cfg));
+    chmodSync(ha.home, 0o700);
+    writeIfChanged(hostagent.supervisorConf(cfg), hostagent.supervisord(cfg));
+    writeIfChanged(`${d}/unit`, hostagent.unit(cfg));
+    writeIfChanged(
+      hostagent.host.codexRequirements,
+      hostagent.codexRequirements(undefined, `${d}/hostagent/bin/use-t3-threads`) ?? '',
+    );
+    const applied = { t3: hostagent.t3Defaults(cfg), projects: [] };
+    writeIfChanged(hostagent.appliedPath(cfg), `${JSON.stringify(applied, null, 2)}\n`);
+    writeIfChanged(`${ha.home}/${hostagent.T3_SETTINGS}`, JSON.stringify(hostagent.t3Defaults(cfg)));
+    writeIfChanged(hostagent.dockerShimPath(cfg), hostagent.dockerShim());
+    chmodSync(hostagent.dockerShimPath(cfg), 0o755);
+    return cfg;
+  }
+
+  test('settle looks at the host agent once, then leaves it alone while nothing it is made of changed', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = settledHost(d);
+      quiet();
+      hostagent.host.unitPath = `${d}/unit`;
+      hostagent.host.dropInPath = `${d}/unit.d/10-agents-pool.conf`;
+      spyOn(hostagent.host, 'active').mockReturnValue(true);
+      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
+      spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
+      const stale = spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
+      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+      const looked = spyOn(hostagent.host, 'projects').mockReturnValue([]);
+      codeIndexRuns();
+      await hostagent.settle(cfg, new Plan(false), false);
+      expect(looked).toHaveBeenCalledTimes(1);
+      await hostagent.settle(cfg, new Plan(false), false);
+      expect(looked).toHaveBeenCalledTimes(1); // not asked again
+      expect(OUT.changes).toEqual([]);
+      // a file it keeps changed (here by a person): looked at again
+      writeFileSync(`${cfg.host_agent.home}/.claude/settings.json`, '{"model":"x"}');
+      await hostagent.settle(cfg, new Plan(false), false);
+      expect(looked).toHaveBeenCalledTimes(2);
+      await hostagent.settle(cfg, new Plan(false), false);
+      expect(looked).toHaveBeenCalledTimes(2);
+      // a dry run always looks, and so does one that is not running, whatever was recorded
+      await hostagent.settle(cfg, new Plan(true), false);
+      expect(looked).toHaveBeenCalledTimes(3);
+      const active = spyOn(hostagent.host, 'active').mockReturnValue(false);
+      await hostagent.settle(cfg, new Plan(true), false);
+      expect(looked).toHaveBeenCalledTimes(4);
+      active.mockReturnValue(true);
+      // a release since Accounts started: only Accounts restarts, with nothing else looked at
+      stale.mockReturnValue(true);
+      const ran = spyOn(util, 'run').mockReturnValue([0, '']);
+      await hostagent.settle(cfg, new Plan(false), false);
+      expect(looked).toHaveBeenCalledTimes(4);
+      expect(ran).toHaveBeenCalledWith(['supervisorctl', '-c', hostagent.supervisorConf(cfg), 'restart', 'accounts']);
+      // a configured project or setting moves the key
+      const key = hostagent.settledKey(cfg);
+      expect(hostagent.settledKey(on({ cluster__data: d, host_agent__model: 'claude-opus-5-5' }))).not.toBe(key);
+    } finally {
+      done();
+    }
+  });
+
+  test('settle records nothing after a warning', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = settledHost(d);
+      cfg.host_agent.context = `${d}/missing-context.md`; // warned about every apply
+      quiet();
+      hostagent.host.unitPath = `${d}/unit`;
+      spyOn(hostagent.host, 'active').mockReturnValue(true);
+      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
+      spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
+      spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
+      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+      const looked = spyOn(hostagent.host, 'projects').mockReturnValue([]);
+      codeIndexRuns();
+      await hostagent.settle(cfg, new Plan(false), false);
+      await hostagent.settle(cfg, new Plan(false), false);
+      expect(looked).toHaveBeenCalledTimes(2); // the warning is said again, not recorded as settled
+    } finally {
+      done();
+    }
+  });
+
   test('settled does nothing, and off removes only the unit', async () => {
     const [d, done] = tempDir();
     try {
-      const cfg = on({ cluster__data: d });
+      const cfg = settledHost(d);
       const ha = cfg.host_agent;
-      for (const rel of [...Object.values(hostagent.TOOLS), '.claude/settings.json']) {
-        mkdirSync(dirname(`${ha.home}/${rel}`), { recursive: true });
-        writeFileSync(`${ha.home}/${rel}`, '');
-      }
-      for (const f of [ha.workspace, `${d}/hostagent/run`, `${d}/hostagent/bin`, hostagent.queueDir(cfg)]) {
-        mkdirSync(f, { recursive: true });
-      }
-      mkdirSync(hostagent.host.codeIndexCache, { mode: 0o700 });
-      for (const name of hostagent.WRAPPERS) symlinkSync(join(REPO, 'image', name), `${d}/hostagent/bin/${name}`);
-      const program = binOf(cfg, PIN);
-      mkdirSync(dirname(program), { recursive: true });
-      writeFileSync(program, '');
-      symlinkSync(program, hostagent.codeIndexLink(cfg));
-      chmodSync(ha.home, 0o700);
-      writeIfChanged(hostagent.supervisorConf(cfg), hostagent.supervisord(cfg));
-      writeIfChanged(`${d}/unit`, hostagent.unit(cfg));
-      writeIfChanged(
-        hostagent.host.codexRequirements,
-        hostagent.codexRequirements(undefined, `${d}/hostagent/bin/use-t3-threads`) ?? '',
-      );
-      const applied = { t3: hostagent.t3Defaults(cfg), projects: [] };
-      writeIfChanged(hostagent.appliedPath(cfg), `${JSON.stringify(applied, null, 2)}\n`);
-      writeIfChanged(`${ha.home}/${hostagent.T3_SETTINGS}`, JSON.stringify(hostagent.t3Defaults(cfg)));
-      writeIfChanged(hostagent.dockerShimPath(cfg), hostagent.dockerShim());
-      chmodSync(hostagent.dockerShimPath(cfg), 0o755);
       expect(await plan(cfg, `${d}/unit`, true)).toEqual([]);
       // a new release since Accounts started: only Accounts restarts, T3 keeps running
       expect(await plan(cfg, `${d}/unit`, true, false, POOLED, true)).toEqual([
