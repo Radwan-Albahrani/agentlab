@@ -121,6 +121,11 @@ jobs:
           # start; the config stays beside the web one, as its overrides' paths are the repo's
           jq '.jsPlugins |= map(select(.name != "stylex" and .name != "agentlab")) | .rules |= with_entries(select(.key | startswith("stylex/") or startswith("agentlab/") | not))' .oxlintrc.web.json \
             >.oxlintrc.web.ci.json
+          # the type-aware lint's cold start (tsgolint and the TypeScript libraries off the disk) is outside the budget,
+          # as in the workspace shards
+          s=$(date +%s%N)
+          bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware apps/web/vite.config.ts >/dev/null
+          echo "started the type-aware lint once: $((($(date +%s%N) - s) / 1000000)) ms"
           scripts/ci/budget.sh 5 "lint (web $SHARD)" -- bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
