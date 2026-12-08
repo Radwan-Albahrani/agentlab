@@ -14,9 +14,8 @@ import {
 } from '@agentlab/core/accounts';
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
-import { DEFAULT_SETTINGS, type ModelSettings, type ModelsView } from '@agentlab/core/models';
-import { chooseTiers } from '@agentlab/t3';
-import { CLAUDE } from '../../support/t3-models.ts';
+import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
+import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
   host,
@@ -434,16 +433,6 @@ export class Upstream {
   private docketApp: FastifyInstance | undefined;
   private barkApp: FastifyInstance | undefined;
 
-  // what T3 reports for the agent's models, with the saved settings applied
-  private modelsView(agent: string): ModelsView {
-    const settings = this.modelSettings[agent] ?? DEFAULT_SETTINGS;
-    const pins = settings.pins[CLAUDE.instance];
-    return {
-      tiers: chooseTiers({ ...CLAUDE, enabled: settings.enabled, ...(pins ? { pins } : {}) }) ?? null,
-      settings,
-    };
-  }
-
   private agentApp(agent: string): FastifyInstance {
     const made = this.agentApps.get(agent);
     if (made) return made;
@@ -459,11 +448,11 @@ export class Upstream {
     };
     serve(app, accounts.summary, () => Promise.resolve(this.summary(agent)));
     serve(app, accounts.page, () => Promise.resolve(this.page(agent)));
-    serve(app, accounts.models, () => Promise.resolve(this.modelsView(agent)));
+    serve(app, accounts.models, () => Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS)));
     serve(app, accounts.saveModels, (input) => {
       did('/api/models', input);
       this.modelSettings[agent] = input;
-      return Promise.resolve(this.modelsView(agent));
+      return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
     });
     serve(app, accounts.onboarding, () => Promise.resolve(this.onboarding(agent)));
     serve(app, accounts.finishOnboarding, () => {
