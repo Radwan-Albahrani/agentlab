@@ -96,7 +96,8 @@ only), the HTTPS sign-in is an XState machine (`src/flow.ts`).
 Nothing on disk changed: `GATE_SECRETS` keeps its files as agentctl writes them, and `__Host-agentlab_session` /
 `__Host-agentlab_oidc` stay Fernet tokens under the same derived keys (`agentlab session v1`, `agentlab pending v1`)
 with the same JSON. A browser signed in by the Python gate stays signed in, and a sign-in it started finishes here.
-`src/python.test.ts` checks this against cookies the Python gate minted (`test/fixtures/python/`);
+`tests/gate/migrate/unit/python.test.ts` checks this against cookies the Python gate minted
+(`tests/gate/migrate/fixtures/python/`);
 `tests/platform/auth/unit/fernet.test.ts` checks the Fernet bytes.
 
 Tests: `bun test apps/gate`.

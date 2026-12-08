@@ -22,7 +22,7 @@ Test files share one process and run in random order:
 
 Whatever a file leaves behind reaches files that run after it. The harness puts back what it can after every file:
 
-- **Workspace (`scripts/test-guard.ts`):** puts back the environment, the working folder, spies (`mock.restore()`) and
+- **Workspace (`tests/support/guard.ts`):** puts back the environment, the working folder, spies (`mock.restore()`) and
   the clock (`setSystemTime()`). A queue or worker left open fails the file that opened it.
 - **Web app (`tests/web/support/setup.ts`):** puts back mocks, stubbed globals and env, timers, `localStorage`,
   `sessionStorage`, the document body and title, and the URL.

@@ -86,7 +86,7 @@ jobs:
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
           scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- \
-            ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
+            bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
       - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
@@ -97,9 +97,9 @@ jobs:
           echo "paths: ${mine[*]}"
           # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job; the config stays
           # beside the web one, as its overrides' paths are the repo's
-          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.web.json \
+          jq '.jsPlugins |= map(select(.name != "stylex")) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.web.json \
             >.oxlintrc.web.ci.json
-          scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
+          scripts/ci/budget.sh 5 "lint (web $SHARD)" -- bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
@@ -127,7 +127,7 @@ jobs:
 
   # The workspace's tests: files spread over the shards by their measured time (bun's --timings, kept from main's last
   # run), a worker per core in each, every worker with a Valkey of its own; files run in random order in workers that
-  # keep one global (scripts/test-guard.ts resets what a file changes).
+  # keep one global (tests/support/guard.ts resets what a file changes).
   tests:
     name: tests (${{ matrix.shard }}/2)
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
@@ -165,8 +165,11 @@ jobs:
           for w in $(seq 1 "$workers"); do
             for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
           done
-          # every member, and their tests under tests/ (tests/web and tests/ui are Vitest's)
-          [ "$TESTS" = all ] && TESTS=$(printf '%s\n' packages apps scripts tests/*/ | grep -vxE 'tests/(web|ui)/')
+          # the folders under tests/, as paths (bunfig.toml leaves out the web app's, Vitest's and Playwright's, and the
+          # e2e folders, which run against built images)
+          [ "$TESTS" = all ] && TESTS=$(printf '%s\n' tests/*/ | grep -vxE 'tests/(web|ui|support)/')
+          # shellcheck disable=SC2086  # a space-separated list of folders
+          TESTS=$(printf './%s ' $TESTS)
           update=() && [ "$MEASURE" = true ] && update=(--update-timings)
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
@@ -175,7 +178,6 @@ jobs:
           # shellcheck disable=SC2086
           sudo -E env "PATH=$PATH" AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
             bun test --parallel="$workers" --no-isolate --randomize --seed="$seed" --shard="$SHARD" \
-              --path-ignore-patterns='apps/channels/test/live/**' \
               --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS 2>&1 | tee /tmp/tests.log
           # a test skipped for what CI lacks (a Valkey, gcc, git) would pass unseen: CI has them all
           if grep -qE '^ *[1-9][0-9]* skip$' /tmp/tests.log; then
@@ -281,7 +283,7 @@ jobs:
         run: |
           jq '{"$schema", jsPlugins, env, ignorePatterns, plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("stylex/"))))}' \
             .oxlintrc.web.json >.oxlintrc.web.ci.json
-          scripts/ci/budget.sh 5 'lint (web StyleX)' -- ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --deny-warnings apps/web packages/ui
+          scripts/ci/budget.sh 5 'lint (web StyleX)' -- bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --deny-warnings apps/web packages/ui
       - if: steps.setup.outputs.needed == 'true'
         working-directory: apps/web
         run: ../../scripts/ci/budget.sh 30 'build (web)' -- bun --bun vite build --logLevel warn
@@ -345,8 +347,9 @@ jobs:
         name: live
         run: |
           docker buildx build --load -t agentlab/channels:ci -f apps/channels/Dockerfile .
+          # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
           AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci scripts/ci/budget.sh 60 'channels live' -- \
-            bun test --timeout 180000 apps/channels/test/live
+            bun test --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/channels/channels/e2e
 
   # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
   # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the

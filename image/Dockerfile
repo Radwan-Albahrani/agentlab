@@ -26,7 +26,6 @@ RUN bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
  && mkdir -p /out/app/apps \
  && cp -a package.json node_modules packages /out/app/ \
  && cp -a apps/accounts /out/app/apps/ \
- && rm -rf /out/app/apps/accounts/test \
  && chmod -R u=rwX,go=rX /out/app
 
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by

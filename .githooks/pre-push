@@ -23,7 +23,7 @@ if [ ${#ws[@]} -gt 0 ]; then
   check bun fmt --no-script --check "${ws[@]}"
   mapfile -t lint < <(lintable "${ws[@]}")
   [ ${#lint[@]} -eq 0 ] ||
-    check ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings --quiet "${lint[@]}"
+    check bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings --quiet "${lint[@]}"
   check bun check --no-script
 fi
 # the web app, its design system and their tests: their own lint config, and a type check per tsconfig
@@ -31,7 +31,7 @@ if [ ${#web[@]} -gt 0 ]; then
   check bun fmt --no-script --check "${web[@]}"
   mapfile -t lint < <(lintable "${web[@]}")
   [ ${#lint[@]} -eq 0 ] ||
-    check ./node_modules/.bin/oxlint -c .oxlintrc.web.json --type-aware --deny-warnings --quiet "${lint[@]}"
+    check bun ./node_modules/.bin/oxlint -c .oxlintrc.web.json --type-aware --deny-warnings --quiet "${lint[@]}"
   check bun run typecheck:web
 fi
 echo "pre-push: format, lint and types in $((($(date +%s%N) - start) / 1000000)) ms"

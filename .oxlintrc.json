@@ -1,12 +1,11 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "typescript",
-    "oxc",
-    "unicorn",
-    "import",
-    "promise",
-    "node"
+  "plugins": ["typescript", "oxc", "unicorn", "import", "promise", "node"],
+  "jsPlugins": [
+    {
+      "name": "agentlab",
+      "specifier": "./scripts/lint/agentlab-plugin.ts"
+    }
   ],
   "categories": {
     "correctness": "error"
@@ -15,16 +14,11 @@
     "es2024": true,
     "node": true
   },
-  "ignorePatterns": [
-    "node_modules",
-    "dist",
-    "apps/web",
-    "packages/ui",
-    "tests/web",
-    "tests/ui",
-    "**/drizzle/meta"
-  ],
+  "ignorePatterns": ["node_modules", "dist", "apps/web", "packages/ui", "tests/web", "tests/ui", "**/drizzle/meta"],
   "rules": {
+    "agentlab/zones": "error",
+    "agentlab/file-roles": "error",
+    "agentlab/no-loose-helpers": "error",
     "import/no-cycle": "error",
     "eslint/no-console": "off",
     "eslint/no-var": "error",
@@ -90,10 +84,7 @@
         "allowNumber": true
       }
     ],
-    "typescript/return-await": [
-      "error",
-      "error-handling-correctness-only"
-    ],
+    "typescript/return-await": ["error", "error-handling-correctness-only"],
     "typescript/switch-exhaustiveness-check": "error",
     "typescript/unbound-method": "error",
     "typescript/use-unknown-in-catch-callback-variable": "error",

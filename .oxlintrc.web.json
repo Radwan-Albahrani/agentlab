@@ -3,6 +3,10 @@
   "plugins": ["typescript", "react", "oxc", "unicorn", "import", "vitest", "jsx-a11y", "promise"],
   "jsPlugins": [
     {
+      "name": "agentlab",
+      "specifier": "./scripts/lint/agentlab-plugin.ts"
+    },
+    {
       "name": "stylex",
       "specifier": "@stylexjs/eslint-plugin"
     }
@@ -16,6 +20,9 @@
   },
   "ignorePatterns": ["dist", "node_modules"],
   "rules": {
+    "agentlab/zones": "error",
+    "agentlab/file-roles": "error",
+    "agentlab/no-raw-style": "error",
     "stylex/no-unused": "error",
     "stylex/valid-shorthands": "error",
     "stylex/valid-styles": "error",

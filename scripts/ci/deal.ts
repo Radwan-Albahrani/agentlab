@@ -77,7 +77,7 @@ export function finishedIn(output: string): number | undefined {
 function measure(paths: string[]): Times {
   const ms: Record<string, number> = {};
   for (const path of paths) {
-    const ran = Bun.spawnSync(['./node_modules/.bin/oxlint', '--disable-nested-config', '--type-aware', path], {
+    const ran = Bun.spawnSync(['bun', './node_modules/.bin/oxlint', '--disable-nested-config', '--type-aware', path], {
       stderr: 'pipe',
     });
     const took = finishedIn(`${ran.stdout.toString()}\n${ran.stderr.toString()}`);

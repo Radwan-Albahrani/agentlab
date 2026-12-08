@@ -1,7 +1,9 @@
-// The workspace's architecture rules (archcheck's, from the Python parts' days): who may import whom, and which code
-// lives in one place only. Usage: bun scripts/boundaries.ts [root]
+// The workspace's architecture rules that need more than one file to see (archcheck's, from the Python parts' days):
+// what each member lists, package cycles, which code lives in one place only, where tests live. The rules one import
+// shows are the lint plugin's (scripts/lint/agentlab-plugin.ts). Usage: bun scripts/boundaries.ts [root]
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
+import { KNOWN_BREAKS } from './lint/agentlab-plugin.ts';
 // by path: the members are read the way CI's selection reads them, before anything is installed
 import { workspaceMembers } from '../packages/platform/src/workspace.ts';
 
@@ -47,30 +49,29 @@ const ONLY_IN: OnlyIn[] = [
   {
     pattern:
       /orchestration\.dispatchCommand|['"]thread['"],\s*['"](start|send)['"]|['"]project['"],\s*['"]add['"]|['"]auth['"],\s*['"](session|pairing)['"]|['"]t3 (auth|thread|project)\b/,
-    allowed: ['packages/t3/**', '**/*.test.ts'],
+    allowed: ['packages/t3/**'],
     why: "T3's CLI and RPC are called by @agentlab/t3 alone (typed errors, one wide event per action)",
   },
   {
     // T3's browser sign-in: its session cookie, its session check and its one-time credential's redemption
     pattern: /t3_session_|\/api\/auth\/(session|browser-session)/,
-    allowed: ['packages/t3/**', '**/*.test.ts', 'apps/gate/src/testing.ts', 'apps/hub/test/**'],
+    allowed: ['packages/t3/**', 'apps/gate/src/testing.ts'],
     why: 'pairing and sign-in to T3 go through @agentlab/t3/auth alone (typed errors, one wide event per call)',
   },
   {
     pattern: /server-runtime\.json/,
-    allowed: ['packages/t3/**', 'apps/accounts/src/docket/core/t3-sim.ts', '**/*.test.ts'],
+    allowed: ['packages/t3/**', 'apps/accounts/src/docket/core/t3-sim.ts'],
     why: 'when T3 restarted is read by @agentlab/t3 (serverStarted, its restart rule) alone',
   },
   {
     pattern:
       /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3\/db['"]/,
     // beside them: the hub's pings (many agents' databases, no T3 client), the agent-t3 helper @agentlab/t3 calls,
-    // the host agent's setup, and tests
+    // the host agent's setup, and the hub's test database
     allowed: [
       'packages/t3/**',
       'apps/hub/src/notify/**',
       'apps/hub/src/db/testing.ts',
-      'apps/hub/test/**',
       'apps/agent-tools/src/**',
       'apps/agentctl/src/hostagent.ts',
     ],
@@ -143,28 +144,6 @@ const WEB = 'apps/web/src';
 const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
 const WEB_VALUES = /^@agentlab\/(?:core\/(?:[a-z]+-rules|chat-apps|emoji)|ui(?:\/[\w.]+)?)$/;
 const WEB_PACKAGES = /^@agentlab\/(?:core|ui)(?:\/|$)/;
-
-// The web app's layers: app composes features, a feature reaches another only through its index.ts, and shared sits
-// below both.
-function webLayer(rel: string): { layer: 'app' | 'shared' | 'feature' | 'other'; feature?: string } {
-  const m = /^apps\/web\/src\/(app|shared|features)\/(?:([^/]+)\/)?/.exec(rel);
-  if (!m) return { layer: 'other' };
-  if (m[1] === 'features') return { layer: 'feature', feature: m[2] ?? '' };
-  return { layer: m[1] === 'app' ? 'app' : 'shared' };
-}
-
-function webLayerProblem(rel: string, target: string): string | undefined {
-  const from = webLayer(rel);
-  const to = webLayer(target);
-  if (from.layer === 'shared' && (to.layer === 'feature' || to.layer === 'app'))
-    return `${rel}: imports ${target}; shared sits below the features and the app`;
-  if (from.layer === 'feature' && to.layer === 'app')
-    return `${rel}: imports ${target}; a feature never imports the app`;
-  const index = new RegExp(`^apps/web/src/features/${to.feature ?? ''}/index\\.tsx?$`);
-  if (from.layer === 'feature' && to.layer === 'feature' && from.feature !== to.feature && !index.test(target))
-    return `${rel}: imports ${target}; another feature is reached only through its index.ts`;
-  return undefined;
-}
 const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps|emoji)\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
@@ -187,23 +166,6 @@ function webProblems(root: string, contracts: string[]): string[] {
   for (const file of sources(root, WEB)) {
     const rel = relative(root, file).split(sep).join('/');
     const code = readFileSync(file, 'utf8');
-    // types too, which the transpiler's scan leaves out
-    for (const m of code.matchAll(/(?:\bfrom\s+|\bimport\(\s*)'(@agentlab\/[^']+)'/g)) {
-      if (!WEB_PACKAGES.test(m[1] ?? ''))
-        problems.push(`${rel}: imports ${m[1]}; the web app imports only @agentlab/ui and @agentlab/core`);
-    }
-    for (const { path, kind } of transpilerFor(file).scanImports(code)) {
-      if (!path.startsWith('.') || kind === 'dynamic-import') continue;
-      const target = relative(root, resolve(dirname(file), path))
-        .split(sep)
-        .join('/');
-      // the file it names: as written, with an extension, or a folder's index
-      const at = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
-        .map((x) => target + x)
-        .find((p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile());
-      const problem = webLayerProblem(rel, at ?? target);
-      if (problem) problems.push(problem);
-    }
     for (const m of code.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
       if (WEB_PACKAGES.test(m[1] ?? '') && !WEB_VALUES.test(m[1] ?? ''))
         problems.push(`${rel}: imports ${m[1]} as a value; the web app takes types, and values only from core's rules`);
@@ -232,14 +194,10 @@ export function check(root: string): string[] {
       const code = readFileSync(file, 'utf8');
       const transpiler = transpilerFor(file);
       for (const { path } of transpiler.scanImports(code)) {
-        if (path.startsWith('@agentlab/')) {
-          const name = path.split('/').slice(0, 2).join('/');
-          if (name !== m.name && !m.deps.has(name))
-            problems.push(`${rel}: imports ${name}, which ${m.dir} does not list`);
-        } else if (path.startsWith('.')) {
-          const target = relative(join(root, m.dir), resolve(dirname(file), path));
-          if (target.startsWith('..')) problems.push(`${rel}: ${path} reaches outside ${m.dir}; import its package`);
-        }
+        if (!path.startsWith('@agentlab/')) continue;
+        const name = path.split('/').slice(0, 2).join('/');
+        if (name !== m.name && !m.deps.has(name))
+          problems.push(`${rel}: imports ${name}, which ${m.dir} does not list`);
       }
       for (const rule of ONLY_IN) {
         if (rule.pattern.test(code) && !rule.allowed.some((g) => new Bun.Glob(g).match(rel))) {
@@ -253,11 +211,77 @@ export function check(root: string): string[] {
   }
   const contracts = byName.get('@agentlab/core');
   problems.push(...webProblems(root, contracts ? sources(root, contracts.dir) : []));
+  problems.push(...testsMirror(root, list));
   return problems;
 }
 
+// Where tests live: tests/<app or package>/<feature>/{unit,integration,e2e,fixtures}, what several features of one
+// app share in tests/<app>/support, the harness in tests/support and the scripts' own tests in tests/arch. No test
+// sits beside the code it tests.
+const TEST_FILE = /\.(test|spec)\.tsx?$/;
+const TEST_KINDS = new Set(['unit', 'integration', 'e2e', 'fixtures']);
+
+function testsMirror(root: string, list: Member[]): string[] {
+  const problems: string[] = [];
+  for (const top of ['apps', 'packages', 'scripts']) {
+    if (!existsSync(join(root, top))) continue;
+    for (const f of readdirSync(join(root, top), { recursive: true, encoding: 'utf8' })) {
+      if (TEST_FILE.test(f) && !f.split('/').includes('node_modules'))
+        problems.push(`${top}/${f}: a test beside the code; tests live in tests/<app or package>/<feature>/`);
+    }
+  }
+  const tests = join(root, 'tests');
+  if (!existsSync(tests)) return problems;
+  const named = new Set([...list.map((m) => m.dir.split('/').at(-1) ?? ''), 'support', 'arch']);
+  const dirs = (abs: string) => readdirSync(abs, { withFileTypes: true }).filter((e) => e.isDirectory());
+  for (const x of dirs(tests)) {
+    if (!named.has(x.name)) {
+      problems.push(`tests/${x.name}: names no app or package; tests live in tests/<app or package>/<feature>/`);
+      continue;
+    }
+    if (x.name === 'support') continue;
+    for (const feature of dirs(join(tests, x.name))) {
+      if (feature.name === 'support') continue;
+      for (const e of readdirSync(join(tests, x.name, feature.name), { withFileTypes: true })) {
+        if (!e.isDirectory() || !TEST_KINDS.has(e.name))
+          problems.push(
+            `tests/${x.name}/${feature.name}/${e.name}: a feature's tests are in unit/, integration/, e2e/ and fixtures/`,
+          );
+      }
+    }
+  }
+  return problems;
+}
+
+// The lint plugin's known breaks (scripts/lint/known-breaks.json) only shrink: a rule or file the list at `base` does
+// not have is a new break, to be fixed rather than listed.
+type Breaks = Record<string, string[]>;
+
+export function grownBreaks(now: Breaks, base: Breaks): string[] {
+  const problems: string[] = [];
+  for (const [rule, files] of Object.entries(now)) {
+    const before = new Set(base[rule]);
+    for (const file of files) {
+      if (!before.has(file)) problems.push(`${KNOWN_BREAKS}: ${file} is a new break of ${rule}; fix it instead`);
+    }
+  }
+  return problems;
+}
+
+// the list as the main branch has it, from where this branch left it; none outside git or before the list existed
+function baseBreaks(root: string): Breaks | undefined {
+  const git = (...args: string[]) => Bun.spawnSync(['git', ...args], { cwd: root, stderr: 'ignore' });
+  const base = git('merge-base', 'HEAD', 'origin/main');
+  if (base.exitCode !== 0) return undefined;
+  const shown = git('show', `${base.stdout.toString().trim()}:${KNOWN_BREAKS}`);
+  return shown.exitCode === 0 ? (JSON.parse(shown.stdout.toString()) as Breaks) : undefined;
+}
+
 if (import.meta.main) {
-  const problems = check(resolve(process.argv[2] ?? join(import.meta.dir, '..')));
+  const root = resolve(process.argv[2] ?? join(import.meta.dir, '..'));
+  const problems = check(root);
+  const base = baseBreaks(root);
+  if (base) problems.push(...grownBreaks(JSON.parse(readFileSync(join(root, KNOWN_BREAKS), 'utf8')) as Breaks, base));
   for (const p of problems) process.stderr.write(`${p}\n`);
   process.stdout.write(problems.length ? `boundaries: ${problems.length} problem(s)\n` : 'boundaries ok\n');
   process.exit(problems.length ? 1 : 0);
