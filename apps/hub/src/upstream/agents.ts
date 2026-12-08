@@ -6,7 +6,7 @@ import { client, CallError, type Client, type Input, type Output } from '@agentl
 import { accounts, KEY_HEADER, type Summary } from '@agentlab/core/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { watchOwner } from '@agentlab/core/watch';
-import { runtime, type Activity, type Browser, type WatchAsk, type Watched } from '@agentlab/core/runtime';
+import { runtime, type Activity, type WatchAsk, type Watched } from '@agentlab/core/runtime';
 import { Refusal } from '../store/files.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
@@ -218,9 +218,9 @@ export class Agents {
   }
 
   // A browser's sign-in to the agent's T3 web app: T3's Set-Cookie, [] when it is signed in already or can't be asked.
-  async t3Session(agent: string, browser: Browser): Promise<string[]> {
+  async t3Session(agent: string, browser: Input<typeof accounts.browserSession>): Promise<string[]> {
     try {
-      return (await client(runtime, this.options(agent, 10_000)).browserSession(browser)).cookies;
+      return (await client(accounts, this.options(agent, 10_000)).browserSession(browser)).cookies;
     } catch {
       return [];
     }

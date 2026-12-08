@@ -514,7 +514,7 @@ export class Upstream {
       return Promise.resolve(readT3(t3.db, (db) => watch(db, input)));
     });
     // T3's browser sign-in as the agent's Accounts app makes it: none for a browser signed in already
-    serve(app, runtime.browserSession, (input) => {
+    serve(app, accounts.browserSession, (input) => {
       if (this.down.has(`t3:${agent}`)) return Promise.resolve({ cookies: [] });
       const name = `t3_session_3773_${agent}`;
       if (input.cookie.split('; ').some((c) => this.t3Sessions.has(c))) return Promise.resolve({ cookies: [] });

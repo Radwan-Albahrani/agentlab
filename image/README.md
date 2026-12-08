@@ -50,7 +50,7 @@ host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/
 Only the Accounts app opens this agent's T3 (its database, its CLI, its supervisord program, its web page). What the rest
 of agentlab asks of it goes through the Accounts app's `runtime` calls (`packages/core/src/runtime.ts`: activity, a ping
 poll, whether a turn is in progress, the runs not yet finished, per worktree when its last chat finished, the projects,
-a chat started in one, a browser's sign-in, T3's restart and health) behind the owner's key, and the companions' reads
+a chat started in one, T3's restart and health) behind the owner's key, and the companions' reads
 behind their own (`bridge.read`, `record`, `settled`, `routing`, `model`). The hub, the gate, the host, agentctl and the
 updater call them; nothing mounts T3's files into another container.
 

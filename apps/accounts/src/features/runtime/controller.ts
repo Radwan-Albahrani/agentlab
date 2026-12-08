@@ -31,9 +31,6 @@ export const RuntimeController = {
     serve(app, runtime.startChat, async (input) => ({
       thread: await run(Runtime.use((r) => r.startChat(input).pipe(mapped))),
     }));
-    serve(app, runtime.browserSession, async (input) => ({
-      cookies: await run(Runtime.use((r) => r.browserSession(input))),
-    }));
     serve(app, runtime.restart, async () => {
       await run(Runtime.use((r) => r.restart.pipe(mapped)));
       return { ok: true as const };

@@ -1,6 +1,6 @@
 // What the rest of agentlab asks of an agent's T3, answered by that agent's Accounts app on :8790, the only process that
-// opens its T3: how busy its chats are and what a phone-ping poll reads (the hub), a browser's sign-in to T3's web app
-// (the gate, the hub), whether a turn runs and which worktrees its chats use (the host, agentctl), a notice into its
+// opens its T3: how busy its chats are and what a phone-ping poll reads (the hub), whether a turn runs and which
+// worktrees its chats use (the host, agentctl), a notice into its
 // newest chat (the host's alerts), its projects and a chat started in one (agentctl), and T3's restart and health (the
 // agent's updater). Every call carries the agent's Accounts key, like contracts' `accounts`. Times are epoch seconds;
 // a watch mark is T3's own time text, compared as text.
@@ -137,11 +137,6 @@ export type WorktreeUse = z.infer<typeof WorktreeUse>;
 export const Project = z.object({ path: z.string(), deleted: z.boolean() });
 export type Project = z.infer<typeof Project>;
 
-// A browser at the gate or the hub: its Cookie header (only T3's session cookies are passed on), and what T3 lists the
-// device with.
-export const Browser = z.object({ cookie: z.string(), userAgent: z.string(), ip: z.string() });
-export type Browser = z.infer<typeof Browser>;
-
 export const runtime = {
   activity: call({ method: 'GET', path: '/api/t3/activity', input: z.object({}), output: Activity }),
   watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
@@ -193,13 +188,6 @@ export const runtime = {
       prompt: z.string().min(1),
     }),
     output: z.object({ thread: z.string() }),
-  }),
-  // T3's Set-Cookie for this browser paired now, [] when it is signed in already or T3 can't be asked
-  browserSession: call({
-    method: 'POST',
-    path: '/api/t3/browser-session',
-    input: Browser,
-    output: z.object({ cookies: z.array(z.string()) }),
   }),
   // T3's server restarted (supervisord)
   restart: call({ method: 'POST', path: '/api/t3/restart', input: z.object({}), output: Done }),

@@ -75,6 +75,7 @@ function int(v: unknown, fallback: number): number {
 async function nudges(v: View, agentId: string): Promise<Json> {
   const out = await v.hub.agents.get(agentId, 'nudges', {});
   v.hub.t3.keepCancelled(agentId, cancelledRuns(out.nudges));
+  await v.hub.t3.fresh(agentId); // the chat links name the agent's T3 environment
   return { nudges: out.nudges.map((n) => ({ ...n, link: v.hub.t3.threadLink(agentId, n.thread) })) };
 }
 
@@ -165,7 +166,7 @@ export const GET: readonly Route[] = [
   // to its T3 chat and its check chat
   route('GET', `/api/agents/${AGENT}/watches`, OWN(), async (v, m) => {
     const id = m[0] ?? '';
-    const r = await v.hub.agents.watches(id);
+    const [r] = await Promise.all([v.hub.agents.watches(id), v.hub.t3.fresh(id)]);
     const link = (thread: string) => (thread ? v.hub.t3.threadLink(id, thread) : '');
     return {
       ...r,

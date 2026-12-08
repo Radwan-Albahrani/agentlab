@@ -3,7 +3,8 @@
 // redeemed by the agent's Accounts app, so it never reaches the browser or a URL), and anyone else is sent there
 // plainly. Only whoever serves a page on T3's own host can set T3's cookie: the hub beside a published T3 port (cookies
 // ignore ports), else the gate on the cluster domain (/_agentlab/t3/<id>).
-import type { Browser } from '@agentlab/core/runtime';
+import type { Input } from '@agentlab/core';
+import type { accounts } from '@agentlab/core/accounts';
 import { urlQuote } from '@agentlab/platform/utils/quote';
 import { agents, isHostAgent, link } from './cluster.ts';
 import { mine } from './ctx.ts';
@@ -23,6 +24,9 @@ export interface Opened {
   location: string;
   cookies: string[]; // T3's session cookie, when this browser was paired now
 }
+
+// The browser asking: its Cookie header, its user agent and its address.
+export type Browser = Input<typeof accounts.browserSession>;
 
 export async function openT3(v: View, agentId: string, to: string, browser: Browser): Promise<Opened> {
   const c = v.ctx.cluster;
