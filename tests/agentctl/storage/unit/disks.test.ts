@@ -332,6 +332,20 @@ describe('DiskSizes: an offline shrink', () => {
     expect(did).toEqual(['roll back the interrupted shrink of the sara disk', `mount the sara disk at ${tmp}/mnt`]);
   });
 
+  test('the shared pool never shrinks to a smaller budget', async () => {
+    const tmp = temp();
+    const img = `${tmp}/pool.img`;
+    blank(img, 8 * MIB);
+    const u: disks.Unit = { name: 'pool', image: img, mount: `${tmp}/mnt`, size: '4m', stacks: [] };
+    const [plan, did] = recorder();
+    spyOn(disks.io, 'isMount').mockReturnValue(true);
+    spyOn(disks, 'fsType').mockReturnValue('btrfs');
+    spyOn(disks, 'loopDevice').mockReturnValue(null);
+    await disks.ensureUnit(perPerson(), u, plan);
+    expect(did).toEqual([]);
+    expect(statSync(img).size).toBe(8 * MIB);
+  });
+
   function live(resizeRc = 0): [string[], number] {
     const tmp = temp();
     const img = `${tmp}/sara.img`;
