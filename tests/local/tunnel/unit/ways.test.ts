@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { NetworkInterfaceInfo } from 'node:os';
-import { lanAddress, ngrokLine, TAILSCALE_LOGIN } from '../../../../apps/local/src/features/tunnel/ways.ts';
+import { lanAddress, ngrokLine, TAILSCALE_LOGIN } from '#local/src/features/tunnel/ways.ts';
 
 const v4 = (address: string, internal = false) => ({ family: 'IPv4', address, internal }) as NetworkInterfaceInfo;
 

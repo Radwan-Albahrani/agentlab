@@ -18,7 +18,8 @@
     "#docket/*": "./apps/docket/*",
     "#gate/*": "./apps/gate/*",
     "#host/*": "./apps/host/*",
-    "#hub/*": "./apps/hub/*"
+    "#hub/*": "./apps/hub/*",
+    "#local/*": "./apps/local/*"
   },
   "scripts": {
     "verify": "bun run typecheck && bun run typecheck:web && bun run lint && bun run lint:web && bun run format:check && bun run boundaries",

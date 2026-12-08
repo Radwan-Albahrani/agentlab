@@ -18,7 +18,19 @@
     "apps/hub/src/notify/t3worker.ts",
     "apps/hub/src/notify/watcher.ts",
     "apps/hub/src/t3open.ts",
-    "apps/hub/src/upstream/agents.ts"
+    "apps/hub/src/upstream/agents.ts",
+    "apps/local/src/main.ts"
   ],
+  "agentlab/file-roles": [
+    "apps/local/src/features/server/bridge.ts",
+    "apps/local/src/features/server/run.ts",
+    "apps/local/src/features/server/token.ts",
+    "apps/local/src/features/service/units.ts",
+    "apps/local/src/features/setup/flow.ts",
+    "apps/local/src/features/tunnel/check.ts",
+    "apps/local/src/features/tunnel/child.ts",
+    "apps/local/src/features/tunnel/ways.ts"
+  ],
+  "agentlab/no-loose-helpers": ["apps/local/src/features/server/mcp.ts"],
   "agentlab/no-raw-style": ["apps/web/src/app/boot.tsx"]
 }
