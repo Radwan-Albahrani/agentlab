@@ -68,6 +68,7 @@ export function load(host: Host): AlertsFile {
 export interface Who {
   name: string;
   agent: boolean;
+  foreign?: true; // not agentlab's (a check's container, a throwaway docker run): no memory-limit alert
 }
 
 export interface Seen {
@@ -77,6 +78,7 @@ export interface Seen {
 }
 
 const COMPOSE_SERVICE = 'com.docker.compose.service';
+const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and apps/web/test.sh label their containers with it
 const CORE_SERVICES = new Set(['edge', 'gate', 'hub']);
 const OWN_STACKS: Readonly<Record<string, string>> = { 'agentlab-docket': 'docket', 'agentlab-bark': 'bark' };
 const CHANNELS_STACK = 'agentlab-channels-';
@@ -85,11 +87,13 @@ const SERVICE_NAMES: Readonly<Record<string, string>> = { files: 'File Browser' 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const whose = (owner: string): string => (owner.endsWith('s') ? `${owner}'` : `${owner}'s`);
 const plain = (name: string): Who => ({ name, agent: false });
+const foreign = (name: string): Who => ({ name, agent: false, foreign: true });
 
 // An agent as "sara (agent)", a companion by its display name, agentlab's services by name, a Coolify app by its name in
 // Coolify; any other service of those stacks as its owner's ("sara's queue"); anything else keeps its container name.
 export function whoIs(c: ClusterJson, container: string, seen: Seen = {}): Who {
   const labels = seen.labels ?? {};
+  if (labels[CHECK_LABEL]) return foreign(container);
   const stack = seen.stack || labels['coolify.resourceName'] || '';
   const service = (seen.stack ? seen.service : '') || labels[COMPOSE_SERVICE] || ''; // a row outside a stack holds its name
   const owned = (owner: string, main: boolean): Who =>
@@ -110,7 +114,7 @@ export function whoIs(c: ClusterJson, container: string, seen: Seen = {}): Who {
   const coolify = labels['coolify.type'] === 'service' ? labels['coolify.serviceName'] : labels['coolify.resourceName'];
   if (coolify) return plain(capital(coolify));
   if (stack && service) return plain(capital(service)); // one of hub.extra_stacks, seen without its labels
-  return plain(container);
+  return labels[COMPOSE_SERVICE] ? plain(container) : foreign(container); // no stack, no compose: a throwaway
 }
 
 async function labelsOf(host: Host, container: string): Promise<Record<string, string>> {
@@ -347,7 +351,7 @@ async function cgroupWho(host: Host, file: AlertsFile, path: string): Promise<[s
     if (code === 0 && container) return [container, await named(host, file, container)];
   }
   const unit = basename(path).replace(/\.(service|scope|slice)$/, '');
-  return [unit, plain(unit)];
+  return [unit, id ? foreign(unit) : plain(unit)]; // a container gone by now was a throwaway
 }
 
 // The host's memory, and when it stalls, who is stalling: cgroups at their own limit get a calm notice each, and the
@@ -363,6 +367,7 @@ export async function memoryReadings(host: Host, file: AlertsFile, files = MEMOR
   const seen = new Set<string>();
   for (const cap of caps.values()) {
     const [name, who] = await cgroupWho(host, file, cap.path);
+    if (who.foreign) continue;
     seen.add(`memory:${name}`);
     out.push(cappedReading(`memory:${name}`, who, cap));
   }
