@@ -226,6 +226,9 @@ export async function ensureUnit(cfg: Cluster, u: Unit, plan: Plan): Promise<boo
       await plan.do(`grow the ${u.name} disk ${Math.floor(have / GIB)} -> ${Math.floor(want / GIB)} GiB`, null, () => {
         grow(img, mnt, want);
       });
+    } else if (want < have && u.name === 'pool') {
+      // the shared pool holds everyone's agents and never shrinks by itself
+      warn(`the pool disk is ${Math.floor(have / GIB)} GiB, more than [storage] budget (${u.size}); left as it is`);
     } else if (want < have) {
       await shrink(cfg, u, have, want, plan);
     }

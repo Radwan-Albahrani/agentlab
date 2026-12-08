@@ -525,7 +525,9 @@ function storage(raw: Table, problems: string[]): Table {
   if (s['pool_size']) s['pool_size'] = size(s['pool_size'], '[storage] pool_size', problems);
   // the one disk budget: the agents' pool is its size, and every part in it has a share of it (@agentlab/core/storage)
   const budget = str(s['budget']).toLowerCase();
-  s['budget'] = budget === 'auto' || !budget ? '100g' : size(s['budget'], '[storage] budget', problems);
+  // unset or "auto": the pool's own size when it has one, so an existing pool is never judged (or sized) smaller
+  s['budget'] =
+    budget === 'auto' || !budget ? str(s['pool_size']) || '100g' : size(s['budget'], '[storage] budget', problems);
   s['person_size'] =
     str(s['person_size']).toLowerCase() === 'auto' ? 'auto' : size(s['person_size'], '[storage] person_size', problems);
   s['host_reserve'] = reserve(s['host_reserve'], '[storage] host_reserve', problems);

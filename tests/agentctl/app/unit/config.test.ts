@@ -231,6 +231,15 @@ google_client_secret_file = "/s/secret"
     expect(disks.units(resolve(BASE, { storage__pool_size: '100G' }))[0]?.size).toBe('100g');
   });
 
+  test('an unset or auto budget is the pool size, never a smaller default', () => {
+    const budget = (over: Record<string, string>) => resolve(BASE, over).storage.budget;
+    expect(budget({ storage__pool_size: '512G' })).toBe('512g');
+    expect(budget({ storage__pool_size: '512G', storage__budget: 'auto' })).toBe('512g');
+    expect(disks.units(resolve(BASE, { storage__pool_size: '512G' }))[0]?.size).toBe('512g');
+    expect(budget({})).toBe('100g');
+    expect(budget({ storage__pool_size: '512G', storage__budget: '600G' })).toBe('600g');
+  });
+
   test('published ports only for one person without a gate', () => {
     const one = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
     const text = `${one}\n[agents.publish]\nt3 = 7101\n`;
