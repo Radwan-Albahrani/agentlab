@@ -11,6 +11,11 @@ export function errorText(error: unknown): string {
   }
 }
 
+// A count and its noun: "1 file", "3 files".
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 // Text matched literally inside a RegExp, with or without the u flag.
 export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

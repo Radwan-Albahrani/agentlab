@@ -22,7 +22,7 @@ import {
   viewOf,
 } from '@agentlab/platform/queue';
 import type { Ctx } from './ctx.ts';
-import { isRecord, str } from './files.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { MAX_TRIES, resume } from './queue.ts';
 import { t3, t3Of } from './t3.ts';
 

@@ -3,7 +3,7 @@ import { App } from '@slack/bolt';
 import type { WebClient } from '@slack/web-api';
 import type { Json } from '../contract.ts';
 import type { MakeFakeChannel } from '../testing.ts';
-import { str } from '../text.ts';
+import { pyStr as str } from '../../utils/json.ts';
 import { SlackTransport } from './transport.ts';
 
 export const OWNER = 'U_OWNER';

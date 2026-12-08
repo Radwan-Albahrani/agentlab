@@ -29,7 +29,7 @@ import {
 } from '@agentlab/platform/queue';
 import { addFlow } from '@agentlab/platform/queue/flow';
 import { prLinks } from '@agentlab/platform/utils/github-ref';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText, plural } from '@agentlab/platform/utils/text';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
@@ -64,7 +64,8 @@ import {
 import { key, keyOf, newTask, reviewOf, save, state, taskChat } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, noEmoji, str } from '@agentlab/platform/chat/text';
+import { firstSentence, noEmoji } from '@agentlab/platform/chat/text';
+import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 
 export const APP_ID = 'github-app-id.txt';
@@ -374,10 +375,6 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
 // The words of a readable message besides its PR and stack links and Slack's "Sent using" footer.
 function rest(msg: string): string {
   return msg.replace(FOOTER, ' ').replace(LINK_TEXT, ' ').trim();
-}
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n !== 1 ? 's' : ''}`;
 }
 
 // Decide what a message asks for. A review: PR or stack links and nothing else, or words that start with
@@ -1783,10 +1780,6 @@ function readThreads(box: string): Thread[] {
   } catch {
     return [];
   }
-}
-
-function isRecord(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 // review.json -> GitHub as the App; then recorded. Failures are reported in the thread. Exported for tests.

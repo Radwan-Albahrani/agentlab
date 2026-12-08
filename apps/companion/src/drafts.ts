@@ -13,7 +13,8 @@ import * as prompts from './prompts.ts';
 import type { Button, Draft, Json } from './shapes.ts';
 import { save, state } from './state.ts';
 import * as t3 from './t3.ts';
-import { firstSentence, quote, str } from '@agentlab/platform/chat/text';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 
 export const DRAFTS = join(FILES, 'product-updates');
 export const AGENT_DRAFTS = `${AGENT_FILES}/product-updates`;

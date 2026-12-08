@@ -1,4 +1,5 @@
 // The gate's own pages; no external assets, so they load even when nothing else does.
+import { urlQuote as quote } from '@agentlab/platform/utils/quote';
 import { NONE, type Config } from './config.ts';
 
 const TOOLS: readonly (readonly [href: string, label: string, hint: string])[] = [
@@ -49,13 +50,6 @@ const ENTITIES: Readonly<Record<string, string>> = {
 
 export function escape(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-}
-
-// Python's urllib.parse.quote: a path segment, '/' kept.
-function quote(text: string): string {
-  return encodeURIComponent(text)
-    .replace(/%2F/g, '/')
-    .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 function doc(title: string, body: string): string {

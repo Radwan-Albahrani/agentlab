@@ -6,7 +6,8 @@
 import { existsSync, statSync } from 'node:fs';
 import { settings } from './codemode.ts';
 import type { Ctx } from './ctx.ts';
-import { readText, writeText } from './files.ts';
+import { readText } from '@agentlab/platform/files';
+import { writeText } from './files.ts';
 import { shQuote } from './shell.ts';
 
 export const NAME = 'codebase-memory';

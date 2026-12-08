@@ -15,7 +15,8 @@ import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
-import { cap, emoji, freeName, head, onlyText as str, split } from '../text.ts';
+import { cap, emoji, freeName, head, split } from '../text.ts';
+import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
@@ -240,14 +241,6 @@ interface Live {
   sent: number;
 }
 type Job = () => Promise<void>;
-
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function arr(v: unknown): Json[] {
-  return Array.isArray(v) ? v.map(rec) : [];
-}
 
 // An id as the Bot API's integer, or throws (Python's int()).
 function int(v: string | number): number {

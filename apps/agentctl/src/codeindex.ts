@@ -5,6 +5,7 @@
 // only, `Summary.codeIndex`): `agentctl update` shows them as one line and `agentctl doctor` as a check per place.
 // Companions run no coding agent (their work runs in their agent's chats), so they have no code index.
 import { hubUrls } from '@agentlab/platform/cluster';
+import { plural } from '@agentlab/platform/utils/text';
 import { CodeIndexHealth, KEY_HEADER } from '@agentlab/core/accounts';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type AgentCfg, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
@@ -121,10 +122,6 @@ async function ask(once: () => unknown, tries: number, sleep: Sleep): Promise<Co
     if (got !== undefined || i >= tries) return got;
     await sleep(RETRY_S);
   }
-}
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
 export function judge(s: Seen, pin: string, hub: string): Place {

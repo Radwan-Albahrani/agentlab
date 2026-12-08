@@ -2,11 +2,8 @@
 // workers', its activity, the approvals it waits on, what a check run handed back, its model and mode.
 import { and, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
 import { epoch, parentOf, SETTLED, type T3 } from './index.ts';
+import { asString as str } from '@agentlab/platform/utils/json';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
-
-function str(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
 
 // The chats a chat started (its workers, its subagents).
 export function childrenOf(db: T3, thread: string): string[] {

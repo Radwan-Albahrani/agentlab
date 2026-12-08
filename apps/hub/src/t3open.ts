@@ -4,6 +4,7 @@
 // whoever serves a page on T3's own host can set T3's cookie: the hub beside a published T3 port (cookies ignore
 // ports), else the gate on the cluster domain (/_agentlab/t3/<id>).
 import { signIn, T3_PORT, type Browser } from '@agentlab/t3/auth';
+import { urlQuote } from '@agentlab/platform/utils/quote';
 import { Effect } from 'effect';
 import { agents, isHostAgent, link } from './cluster.ts';
 import { mine } from './ctx.ts';
@@ -22,10 +23,6 @@ export function t3Path(raw: string): string {
 export interface Opened {
   location: string;
   cookies: string[]; // T3's session cookie, when this browser was paired now
-}
-
-function quote(text: string): string {
-  return encodeURIComponent(text);
 }
 
 export function t3Base(v: View, agentId: string): string {
@@ -50,7 +47,10 @@ export async function openT3(v: View, agentId: string, to: string, browser: Brow
   // admins into others' agents are never paired; the host agent's T3 takes no container's calls
   if (!mine(v.ctx, agentId) || isHostAgent(c, agentId)) return { location: plain, cookies: [] };
   if (!published)
-    return { location: `https://${c.domain}/_agentlab/t3/${quote(agentId)}?next=${quote(path)}`, cookies: [] };
+    return {
+      location: `https://${c.domain}/_agentlab/t3/${urlQuote(agentId, '')}?next=${urlQuote(path, '')}`,
+      cookies: [],
+    };
   try {
     const io = v.hub.fetch ? { fetch: v.hub.fetch } : {};
     const signedIn = signIn(t3Base(v, agentId), browser, () => mint(v, agentId), io);

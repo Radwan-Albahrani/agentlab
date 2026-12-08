@@ -3,7 +3,8 @@
 import { EFFORT_OPTION } from '@agentlab/core/bridge';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Pick } from '@agentlab/platform/review/triage';
-import { isRecord, manifest, settings, str, type Json } from './runtime.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { manifest, settings, type Json } from './runtime.ts';
 
 const SONNET = 'claude-sonnet-5-5'; // a companion's standard model
 

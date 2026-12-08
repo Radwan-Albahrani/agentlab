@@ -15,7 +15,8 @@ import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-m
 import { ladderLine } from '@agentlab/platform/review/triage';
 import { endedBy } from '@agentlab/t3';
 import { handovers, runs } from '../../db/index.ts';
-import { isRecord, readJsonLoose, str } from '../../files.ts';
+import { readJsonLoose } from '@agentlab/platform/files';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { seen } from '../chats.ts';
 import { handoverOver, moveHandover } from '../handover-machine.ts';
 import {

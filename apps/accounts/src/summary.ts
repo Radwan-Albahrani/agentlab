@@ -8,7 +8,8 @@ import { browserUp } from './callback.ts';
 import { health } from './codeindex-job.ts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
-import { isRecord, readJsonLoose, readText, str } from './files.ts';
+import { readJsonLoose, readText } from '@agentlab/platform/files';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import * as onboarding from './onboarding.ts';
 import * as signin from './signin.ts';
 

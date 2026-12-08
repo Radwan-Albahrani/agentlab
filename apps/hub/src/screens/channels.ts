@@ -20,12 +20,9 @@ import type { Json } from '../routes.ts';
 import { linkPhone } from '../store/companions.ts';
 import { isFile, Refusal } from '../store/files.ts';
 import type { View } from './common.ts';
+import { asString as str } from '@agentlab/platform/utils/json';
 
 const named = (text: string): boolean => Words.safeParse(text).success;
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
-}
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.map((x) => str(x).trim()).filter(Boolean) : [];

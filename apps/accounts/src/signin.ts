@@ -6,7 +6,7 @@ import type { Flow } from '@agentlab/core/accounts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
 import { flash } from './flash.ts';
-import { isRecord, str } from './files.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { openCallback } from './callback.ts';
 
 interface FlowSpec {

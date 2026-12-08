@@ -137,25 +137,6 @@ export function words(text: string): string[] {
   return text.split(/\s+/).filter(Boolean);
 }
 
-// A field of an app's JSON that must be text: text as it is, anything else ''.
-export function onlyText(v: unknown): string {
-  return typeof v === 'string' ? v : '';
-}
-
-// A scalar field of an app's JSON as text (ids some apps send as numbers): numbers and booleans spelled, objects ''.
-export function scalarText(v: unknown): string {
-  if (typeof v === 'string') return v;
-  return typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint' ? String(v) : '';
-}
-
-// A value the agent or an app handed over, as text: strings as they are, numbers and booleans spelled, nothing as ''.
-export function str(v: unknown): string {
-  if (typeof v === 'string') return v;
-  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
-  if (v === null || v === undefined) return '';
-  return JSON.stringify(v);
-}
-
 // Drop the oldest entries of a map (it keeps insertion order) down to `limit`.
 export function cap(m: Map<string, unknown>, limit: number): void {
   for (const k of m.keys()) {

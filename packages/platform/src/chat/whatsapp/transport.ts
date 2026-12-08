@@ -29,7 +29,8 @@ import { GowaLink, WhatsAppError, type Fetcher, type Files } from './link.ts';
 import type { Channel } from '../../companion/index.ts';
 import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
 import * as background from '../later.ts';
-import { EMOJI, scalarText as str } from '../text.ts';
+import { EMOJI } from '../text.ts';
+import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import { writer } from '../writer.ts';
 import * as fmt from './format.ts';
@@ -171,10 +172,6 @@ function callOf(e: Entry): CallStatusState | undefined {
 
 type Results = Json;
 
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
 function why(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -186,10 +183,6 @@ export const DEVICE_KEY = 'wa:device';
 // The GOWA device this channel speaks as: the one its session was linked under, else its own id.
 export function deviceOf(ctx: ChannelContext): string {
   return str(ctx.store.storeAll()[DEVICE_KEY]) || ctx.id;
-}
-
-function arr(v: unknown): Json[] {
-  return Array.isArray(v) ? v.map(rec) : [];
 }
 
 function now(): number {

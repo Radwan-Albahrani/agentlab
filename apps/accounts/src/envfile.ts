@@ -1,6 +1,7 @@
 // The owner's env vars for this agent (~/.config/agent/env, 0600), sourced by every agent bash via
 // /etc/agent/load-env.sh.
-import { readText, writeText } from './files.ts';
+import { readText } from '@agentlab/platform/files';
+import { writeText } from './files.ts';
 import { shQuote } from './shell.ts';
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;

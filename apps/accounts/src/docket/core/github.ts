@@ -1,6 +1,6 @@
 // The run's pull request as GitHub shows it, through the agent's own gh sign-in.
 import { Effect } from 'effect';
-import { str } from '../../files.ts';
+import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { checksOf, pulls, records, viewed } from '../../utils/github.ts';
 import type { Facts, PrState } from '../pipeline.ts';
 import type { GitHubFailed } from './errors.ts';

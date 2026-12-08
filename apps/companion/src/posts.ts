@@ -12,7 +12,8 @@ import * as notices from './notices.ts';
 import * as polls from './polls.ts';
 import type { Item, Json, PollSpec, Post, Task } from './shapes.ts';
 import { keyOf } from './state.ts';
-import { firstSentence, quote, str } from '@agentlab/platform/chat/text';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 
 export const MAX_OPTIONS = 10;

@@ -119,3 +119,23 @@ export function readJson<S extends z.ZodType>(path: string, schema: S): z.output
   }
   return schema.parse(JSON.parse(text));
 }
+
+// A file another program writes (it may be missing or unreadable): its text, else undefined.
+export function readText(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+// The JSON in a file another program writes; undefined when it is missing or broken (callers check its shape).
+export function readJsonLoose(path: string): unknown {
+  const text = readText(path);
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}

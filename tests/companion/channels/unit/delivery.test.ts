@@ -17,7 +17,7 @@ import * as prompts from '#companion/src/prompts.ts';
 import type { Item, Json, Task } from '#companion/src/shapes.ts';
 import { newTask } from '#companion/src/state.ts';
 import * as tasks from '#companion/src/tasks.ts';
-import { str } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { agentSends, receipts } from '../../support/helpers-tasks.ts';
 
 beforeEach(async () => {

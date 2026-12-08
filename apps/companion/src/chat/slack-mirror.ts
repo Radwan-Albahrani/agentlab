@@ -8,6 +8,7 @@ import { hashed, type SlackCopies } from '../mirror.ts';
 import type { Attachment, Json, Task } from '../shapes.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
+import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';
 import * as chat from './index.ts';
 import { slack } from './slack-ref.ts';
 
@@ -17,18 +18,6 @@ export const MAX_BLOCKS = 50;
 const MENTION = /<@([A-Z][A-Z0-9_]*)(?:\|[^>]*)?>/g;
 const SPECIAL = /<!(here|channel|everyone)(?:\|[^>]*)?>/g;
 const GROUP = /<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g;
-
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function arr(v: unknown): Json[] {
-  return Array.isArray(v) ? v.map(rec) : [];
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
-}
 
 export function skipped(msg: Json): boolean {
   return SKIPPED.includes(str(msg['subtype']));

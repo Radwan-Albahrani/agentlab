@@ -20,7 +20,8 @@ import type { Button, Item, Json, Outcome, Request, Route, Task } from './shapes
 import { key, keyOf, newTask, save } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote, str } from '@agentlab/platform/chat/text';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 

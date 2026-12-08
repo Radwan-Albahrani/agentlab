@@ -1,39 +1,15 @@
 // What T3 writes about itself in its userdata folder (~/.t3/userdata): the running server's start and version, its
 // environment id and its settings. Read wherever that folder is mounted (the agent, the companion's read-only view).
-import { accessSync, constants, readFileSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
+import { readJsonLoose, readText } from '@agentlab/platform/files';
+import { asRecord, asScalarString as str } from '@agentlab/platform/utils/json';
 import { epoch } from './db/index.ts';
 
 export type Json = Record<string, unknown>;
 
-export function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function str(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return '';
-}
-
-export function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-export function readJson(path: string): Json {
-  const text = readText(path);
-  if (text === undefined) return {};
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
+// a JSON object T3 wrote; {} when the file is missing, broken or holds no object
+const readJson = (path: string): Json => asRecord(readJsonLoose(path));
 
 // When the running T3 server started, from its runtime file in T3's userdata folder (epoch s, 0 when it says none).
 export function serverStarted(userdata: string): number {

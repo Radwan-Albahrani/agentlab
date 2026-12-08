@@ -19,7 +19,9 @@ import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { bridgedThreads, grants, type RunsDb } from './db/index.ts';
 import { oldGrants } from './db/old-docket.ts';
-import { isRecord, readJsonLoose, writeText } from './files.ts';
+import { readJsonLoose } from '@agentlab/platform/files';
+import { isRecord } from '@agentlab/platform/utils/json';
+import { writeText } from './files.ts';
 import { MAX_TRIES, resume } from './queue.ts';
 import { jobId } from './resumer.ts';
 

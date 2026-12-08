@@ -7,7 +7,8 @@ import type { Channel } from '../../companion/index.ts';
 import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
-import { onlyText as str, toSlack, withoutMention } from '../text.ts';
+import { toSlack, withoutMention } from '../text.ts';
+import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import {
   type Action,
@@ -40,14 +41,6 @@ export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
 const UNTOUCHED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?:\/\/\S+/g;
-
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function arr(v: unknown): Json[] {
-  return Array.isArray(v) ? v.map(rec) : [];
-}
 
 function errorOf(e: unknown): string {
   const data = rec(rec(e)['data']);

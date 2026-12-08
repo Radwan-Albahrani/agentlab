@@ -1,4 +1,38 @@
-// JSON as Python's json.dumps writes it, so files and signatures the Python services wrote keep their bytes.
+// Parsed JSON of no fixed shape, read field by field; and JSON as Python's json.dumps writes it, so files and
+// signatures the Python services wrote keep their bytes.
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// an object as it is, anything else an empty one
+export function asRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+// an array's objects, each as asRecord reads it; anything else none
+export function asRecords(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.map(asRecord) : [];
+}
+
+// a field that must be text: a string as it is, anything else ''
+export function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+// a scalar field as text (ids some apps send as numbers): a number or boolean written out, an object ''
+export function asScalarString(value: unknown): string {
+  if (typeof value === 'string') return value;
+  return typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' ? String(value) : '';
+}
+
+// Python's str() of a parsed JSON value: a string as it is, null as '', a scalar written out, anything else as JSON.
+export function pyStr(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  if (value === null || value === undefined) return '';
+  return JSON.stringify(value);
+}
 
 export interface PyDumpsOptions {
   indent?: number; // json.dumps(indent=n); none: one line with ', ' and ': '

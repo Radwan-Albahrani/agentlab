@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { ran, type Cli } from './cli.ts';
 import { failure, NoDevice, T3Refused, type T3Unreachable } from './errors.ts';
 import { op } from './op.ts';
-import { isRecord, str, type Json } from './runtime.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import type { Json } from './runtime.ts';
 
 export const DEVICE_SUBJECT = 'one-time-token'; // T3's subject for sessions from redeemed pairing links
 

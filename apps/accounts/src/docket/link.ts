@@ -9,7 +9,7 @@ import type { Client } from '@agentlab/core';
 import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/core/docket-link';
 import { toAgentSteer } from '@agentlab/core/docket-steer';
 import type { Ctx } from '../ctx.ts';
-import { readText } from '../files.ts';
+import { readText } from '@agentlab/platform/files';
 
 export type ToDocket = Client<typeof toDocket>;
 // What the service may ask of this agent.

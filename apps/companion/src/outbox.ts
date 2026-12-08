@@ -41,7 +41,7 @@ import * as reviews from './reviews.ts';
 import type { Item, ItemData, Json, Task } from './shapes.ts';
 import { keyOf, reviewOf, state, taskChat, taskName } from './state.ts';
 import * as tasks from './tasks.ts';
-import { str } from '@agentlab/platform/chat/text';
+import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 
 export const OUTBOX = join(FILES, 'outbox');
 const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
@@ -49,10 +49,6 @@ const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
 // Kinds whose item, once recorded, is acted on by a deliver job; the others act at once (withdraw, credential and
 // escalate leave no item to key a job on, and a credential's password never goes into job data).
 const DELIVERED: ReadonlySet<string> = new Set(['message', 'edit', 'approval', 'poll_change', 'review']);
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
 
 // The parsed JSON file, taken once: send.json deleted (it may hold a password; what it said lives on in the ledger),
 // anything else moved aside. null if missing or still being written.

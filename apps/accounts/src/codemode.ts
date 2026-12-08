@@ -6,7 +6,9 @@
 import { existsSync } from 'node:fs';
 import * as codeservice from './codeservice.ts';
 import type { Ctx } from './ctx.ts';
-import { isRecord, readJsonLoose, readText, writeText } from './files.ts';
+import { readJsonLoose, readText } from '@agentlab/platform/files';
+import { isRecord } from '@agentlab/platform/utils/json';
+import { writeText } from './files.ts';
 import { shQuote } from './shell.ts';
 import { supervise } from './supervisor.ts';
 

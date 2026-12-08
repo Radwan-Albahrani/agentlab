@@ -8,7 +8,7 @@ import { POLL } from './fsm.ts';
 import type { Action, Button, Json, Poll, PollSpec, Post, Task } from './shapes.ts';
 import { save, state } from './state.ts';
 import { isoMinutes } from './prompts.ts';
-import { str } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 
 export const BAR = 10; // characters of the longest bar
