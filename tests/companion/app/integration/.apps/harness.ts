@@ -4,7 +4,7 @@
 // Slack is faked at its client (platform's chat/slack/fake.ts), Telegram at its Bot API (telegram/fake.ts), WhatsApp at its GOWA
 // bridge (whatsapp/fake.ts, the owner's phone linked), T3 at its calls.
 import './apps.ts';
-import { bot, fresh, receive, setSettings } from '../../../support/harness.ts';
+import { bot, fresh, receive, setSettings, t3Quiet } from '../../../support/harness.ts';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,10 +74,7 @@ export interface Agent {
 export function agent(): Agent {
   const log: Agent = { started: [] };
   spyOn(t3, 'agentUp').mockResolvedValue(true);
-  spyOn(t3, 'busy').mockReturnValue(false);
-  spyOn(t3, 'waitingQuestion').mockReturnValue(false);
-  spyOn(t3, 'hasOpenRun').mockReturnValue(false);
-  spyOn(t3, 'runError').mockReturnValue('');
+  t3Quiet();
   spyOn(t3, 'send').mockResolvedValue({ ok: true });
   spyOn(t3, 'startThread').mockImplementation((project: string, title: string, msg: string) => {
     log.started.push([project, title, msg]);

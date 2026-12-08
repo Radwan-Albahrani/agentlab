@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { accounts } from '@agentlab/core/accounts';
 import * as config from '#agentctl/src/config.ts';
 import { Checks } from '#agentctl/src/health.ts';
 import * as hostagent from '#agentctl/src/hostagent.ts';
@@ -215,7 +216,8 @@ describe('The context file', () => {
 describe('The trust rule', () => {
   test("every folder a rendered container writes counts, read-only mounts don't", () => {
     const writable = render.writableMounts(on());
-    expect(writable).toContain('/srv/agentlab/agents');
+    expect(writable).toContain('/srv/agentlab/agents/sara/workspace');
+    expect(writable).not.toContain('/srv/agentlab/agents'); // the hub reads no agent's T3, so it holds no root
     expect(writable).toContain('/srv/agentlab/secrets');
     expect(writable).not.toContain('/srv/agentlab/rendered');
   });
@@ -230,7 +232,7 @@ describe('The trust rule', () => {
     });
     const writable = [...render.writableMounts(cfg), '/data/coolify'];
     expect(hostagent.unsafePaths(cfg, writable)).toEqual([
-      ['/srv/agentlab/agents/sara/workspace', '/srv/agentlab/agents'],
+      ['/srv/agentlab/agents/sara/workspace', '/srv/agentlab/agents/sara/workspace'],
       ['/srv/agentlab/companions/ctx.md', '/srv/agentlab/companions'],
     ]);
     expect(hostagent.insideWritable('/data/coolify-old', ['/data/coolify'])).toBe('');
@@ -558,9 +560,9 @@ describe('Setup', () => {
   test('a project or context a container can write is left out with a warning', async () => {
     const [d, done] = tempDir();
     try {
-      mkdirSync(`${d}/agents/sara`, { recursive: true });
+      mkdirSync(`${d}/agents/sara/workspace`, { recursive: true });
       const cfg = fresh(d, {
-        host_agent__projects: [{ name: 'Sara', path: `${d}/agents/sara` }],
+        host_agent__projects: [{ name: 'Sara', path: `${d}/agents/sara/workspace` }],
         host_agent__context: `${d}/companions/ctx.md`,
       });
       hostagent.host.unitPath = `${d}/unit`;
@@ -589,7 +591,7 @@ describe('Rendering', () => {
   test('the firewall keeps containers off its ports', () => {
     expect(render.firewall(resolve(ONE))).not.toContain('host agent');
     const rules = render.firewall(on());
-    expect(rules).toContain('ip daddr 10.207.0.1 tcp dport 8790 iifname != "al-edge" counter drop');
+    expect(rules).toContain('ip daddr 10.207.0.1 tcp dport 8790 iifname != { "al-edge", "lo" } counter drop');
     for (const bridges of ['docker0', 'br-*', 'al-*']) {
       expect(rules).toContain(`iifname "${bridges}" tcp dport 7181 counter drop`);
     }
@@ -672,6 +674,7 @@ describe('Apply', () => {
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
     spyOn(hostagent.host, 'accountsStale').mockReturnValue(stale);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+    spyOn(hostagent.host, 'projects').mockReturnValue([]);
     codeIndexRuns();
     await hostagent.ensure(cfg, new Plan(true));
     return OUT.changes.map((c) => c.change);
@@ -826,7 +829,7 @@ describe('Status', () => {
     try {
       const cfg = on({
         cluster__data: d,
-        host_agent__projects: [{ name: 'Lab', path: `${d}/agents/lab` }],
+        host_agent__projects: [{ name: 'Lab', path: `${d}/agents/sara/workspace` }],
       });
       spyOn(hostagent.host, 'active').mockReturnValue(true);
       spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
@@ -843,7 +846,7 @@ describe('Status', () => {
       hostagent.checks(cfg, c);
       const by = new Map(c.items.map((x) => [x.id, x]));
       expect(by.get('host-agent-paths')?.message).toBe(
-        `host agent: left out, a container can write ${d}/agents/lab (via ${d}/agents)`,
+        `host agent: left out, a container can write ${d}/agents/sara/workspace (via ${d}/agents/sara/workspace)`,
       );
       expect(by.get('host-agent-bypass')?.ok).toBe(false);
       expect(by.get('host-agent-setup')?.message).toBe(
@@ -857,46 +860,60 @@ describe('Status', () => {
 });
 
 describe('host-agent pair', () => {
-  test("the host agent's own T3 makes the link, run as it: the command agentctl ran itself before", async () => {
+  // why `pair` fails, or '' when it makes a link
+  async function pairFailure(label: string): Promise<string> {
+    try {
+      await hostagent.pair(on(), label);
+      return '';
+    } catch (error) {
+      return error instanceof util.Failed ? error.message : 'not Failed';
+    }
+  }
+
+  test("the host agent's Accounts app makes the link, asked from the host with its key", async () => {
     quiet();
     const cfg = on();
     const ran: { cmd: string[]; opts: util.RunOptions | undefined }[] = [];
     spyOn(util, 'isRoot').mockReturnValue(true);
     spyOn(util, 'run').mockImplementation((cmd, opts) => {
       ran.push({ cmd, opts });
-      return [0, JSON.stringify({ id: 'p1', token: 'tok', expiresAt: 'soon' })];
+      const link = {
+        available: true,
+        kind: 'app',
+        url: 'https://t3/pair#token=tok',
+        token: 'tok',
+        expires: 'soon',
+        id: 'p1',
+      };
+      return [0, `${JSON.stringify(link)}\n200`];
     });
     const made = await hostagent.pair(cfg, '');
-    expect(made).toEqual({ url: `${hostagent.url(cfg)}/pair#token=tok`, expires: 'soon' });
-    expect(ran.map((r) => r.cmd)).toEqual([
-      [
-        't3',
-        'auth',
-        'pairing',
-        'create',
-        '--json',
-        '--ttl',
-        '30m',
-        '--label',
-        'host agent',
-        '--base-url',
-        hostagent.url(cfg),
-      ],
-    ]);
-    expect(ran[0]?.opts?.cwd).toBe(cfg.host_agent.workspace);
-    expect(ran[0]?.opts?.env?.['HOME']).toBe(cfg.host_agent.home);
-    expect(ran[0]?.opts?.env?.['PATH']).toBe(hostagent.path(cfg));
+    expect(made).toEqual({ url: 'https://t3/pair#token=tok', expires: 'soon' });
+    expect(ran).toHaveLength(1);
+    const { cmd, opts } = ran[0] ?? { cmd: [], opts: undefined };
+    expect(cmd[0]).toBe('curl');
+    expect(cmd.at(-1)).toBe(`http://10.207.0.1:8790${accounts.pair.path}`);
+    expect(cmd.join(' ')).toContain('"label":"host agent"');
+    expect(opts?.input).toStartWith('x-accounts-key: '); // the key goes in on stdin, never in the command line
   });
 
-  test("T3's refusal fails the command with what T3 said", async () => {
+  test('a refusal of the Accounts app fails the command with what it said', async () => {
     quiet();
     spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(util, 'run').mockReturnValue([1, 'no such option --base-url']);
-    const failed = await hostagent.pair(on(), 'phone').then(
-      () => '',
-      (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
-    );
-    expect(failed).toBe('T3 could not make a pairing link: no such option --base-url');
+    spyOn(util, 'run').mockReturnValue([
+      0,
+      `${JSON.stringify({ available: false, reason: 'T3 is not running' })}\n200`,
+    ]);
+    const failed = await pairFailure('phone');
+    expect(failed).toBe('T3 could not make a pairing link: T3 is not running');
+  });
+
+  test('an Accounts app that does not answer fails the command', async () => {
+    quiet();
+    spyOn(util, 'isRoot').mockReturnValue(true);
+    spyOn(util, 'run').mockReturnValue([7, 'curl: (7) Failed to connect']);
+    const failed = await pairFailure('phone');
+    expect(failed).toStartWith('T3 could not make a pairing link: unreachable');
   });
 });
 
@@ -911,6 +928,7 @@ describe('Moving into the pool', () => {
       spyOn(hostagent.host, 'insideUnit').mockReturnValue(true);
       spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
       spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+      spyOn(hostagent.host, 'projects').mockReturnValue([]);
       codeIndexRuns();
       await hostagent.ensure(on({ cluster__data: d }), new Plan(true), true, true);
       const changes = OUT.changes.map((c) => c.change);

@@ -1,10 +1,10 @@
 // Chats a usage limit stopped, continued once the limit has reset by saying "continue" (T3's own resume needs the
 // provider to give the reset time, and an account pool's "Quota resets in 2h 37m" reaches T3 only as the chat's text).
-// Which chats and when: `agent-t3 limited`. Every chat of the agent: the owner's, a companion's, a review's, a worker's.
+// Which chats and when: T3's `limited` read. Every chat of the agent: the owner's, a companion's, a review's, a worker's.
 //
 // A scan each minute keeps one wait per stopped T3 run (runs.db's waits), due a minute after its limit resets (an hour
 // after the stop when nothing says when), and adds its delayed `resume` job, the wait's timer. The job says "continue"
-// when it is due, unless the chat was started again some other way first or is settled (`agent-t3 settled`: archived,
+// when it is due, unless the chat was started again some other way first or is settled (T3's `settled` read: archived,
 // deleted, marked settled, written in or run since; then it is dropped, saying why); a refused "continue" is tried
 // again each minute, then given up. The hub lists these as nudges, can send one at once, or cancel one: its job goes
 // (the queue keeps the cancel, as for every job) and its run is never nudged again, but the wait stays until the reset.

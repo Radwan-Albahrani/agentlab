@@ -36,6 +36,7 @@ import * as tasks from '#companion/src/tasks.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { agentSends, receipts } from '../../support/helpers-decisions.ts';
 import { knowPeople, pythonAsk } from '../../support/helpers-routing.ts';
+import { aSnapshot } from '../../support/helpers-tasks.ts';
 
 const IN_AN_HOUR = new Date(Date.now() + 3600_000).toISOString();
 let told: string[] = [];
@@ -399,18 +400,7 @@ test('once posted the agent says so or stays silent on purpose', async () => {
   await agentSends(task, [LUNCH]);
   const before = bot.messages.length;
   task.latest = 'NO_REPLY: the poll is up';
-  await tasks.finishTurn(task, {
-    running: false,
-    last_status: 'completed',
-    last_done: null,
-    messages: [],
-    requests: [],
-    asked: [],
-    workers: [],
-    prs: [],
-    interrupted_at: null,
-    typed: null,
-  });
+  await tasks.finishTurn(task, { ...aSnapshot('completed'), last_done: null });
   await settled();
   expect(bot.messages).toHaveLength(before);
   expect(machine.outcome(task)).toBe('silent');

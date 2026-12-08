@@ -12,6 +12,7 @@ import {
   say,
   sent,
   setSettings,
+  t3Quiet,
   topicOf,
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
@@ -39,13 +40,12 @@ beforeEach(async () => {
   gh = new FakeGitHub();
   spyOn(reviews, 'app').mockReturnValue(gh);
   told = [];
+  t3Quiet();
   spyOn(t3, 'startThread').mockImplementation((project, title, msg) => {
     told.push([project, title, msg]);
     return Promise.resolve([`T_REV${told.length}`, '']);
   });
   spyOn(t3, 'agentUp').mockResolvedValue(true);
-  spyOn(t3, 'runError').mockReturnValue('');
-  spyOn(t3, 'waitingQuestion').mockReturnValue(false);
   spyOn(t3, 'send').mockImplementation((tid, msg) => {
     told.push(['send', tid, msg]);
     return Promise.resolve({ ok: true });

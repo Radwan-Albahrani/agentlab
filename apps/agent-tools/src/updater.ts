@@ -7,10 +7,9 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
 import { logger } from '@agentlab/platform/log';
-import { readT3 } from '@agentlab/t3/db';
 import { FEEDS, type Feeds } from '@agentlab/platform/releases';
 import { z } from 'zod';
-import { busy, DB } from './t3state.ts';
+import { accountsT3, type T3Server } from './t3server.ts';
 import { holdT3, STATE, TOOLS, updateAll, version, type Tool } from './tools.ts';
 
 const HOME = homedir();
@@ -98,10 +97,10 @@ export function runningT3(ps: string): string {
   return found.toSorted().at(-1) ?? '';
 }
 
-// No T3 run in progress. Unreadable (or no database) counts as busy.
-export function idle(db = DB): boolean {
+// No T3 run in progress. An Accounts app that cannot say counts as busy.
+export async function idle(t3: T3Server): Promise<boolean> {
   try {
-    return !readT3(db, busy);
+    return !(await t3.busy());
   } catch {
     return false;
   }
@@ -129,7 +128,7 @@ export function noteWaiting(have: string, want: string, path = WAITING, now = Da
 export async function alignT3(
   run: Exec,
   ps: string,
-  db = DB,
+  t3: T3Server,
   waiting = WAITING,
   state = STATE,
   sleep: (ms: number) => Promise<void> = Bun.sleep,
@@ -141,40 +140,44 @@ export async function alignT3(
     noteWaiting('', '', waiting);
     return 'current';
   }
-  if (!idle(db)) {
+  if (!(await idle(t3))) {
     log.info(`T3 ${want} is installed but ${have} is running and a turn is in progress; trying again later`);
     noteWaiting(have, want, waiting);
     return 'busy';
   }
   log.info(`restarting T3 ${have} -> ${want} (idle)`);
-  await run([...SUPERVISOR, 'restart', 't3']);
+  await t3.restart();
   noteWaiting('', '', waiting);
-  if (!(await t3Answers(run, sleep))) {
+  if (!(await t3Answers(t3, sleep))) {
     log.warn(`T3 ${want} does not answer after the restart; going back to ${have} and holding ${want}`);
     await holdT3(run, want, have, state);
-    await run([...SUPERVISOR, 'restart', 't3']);
+    await t3.restart();
   }
   return 'restarted';
 }
 
 // T3's server answers on its port within a minute of a restart.
-export async function t3Answers(run: Exec, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<boolean> {
+export async function t3Answers(t3: T3Server, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<boolean> {
   for (let i = 0; i < 12; i++) {
-    if ((await run(['curl', '-fs', '-o', '/dev/null', 'http://localhost:3773/'])).code === 0) return true;
+    if (await t3.up().catch(() => false)) return true;
     await sleep(5000);
   }
   return false;
 }
 
 // Restarts t3 mid-turn; T3 resumes cut-off turns itself, so nothing is sent to them.
-export async function resumeT3(run: Exec, waiting = WAITING): Promise<void> {
+export async function resumeT3(t3: T3Server, waiting = WAITING): Promise<void> {
   log.info('restarting T3 although a turn is running; T3 resumes it after the restart');
-  await run([...SUPERVISOR, 'restart', 't3']);
+  await t3.restart();
   noteWaiting('', '', waiting);
 }
 
 // Restarts a running account pool onto a newer TeamClaude while idle (a restart cuts requests in flight).
-export async function alignPool(run: Exec = exec, db = DB, started = POOL_VERSION): Promise<Aligned> {
+export async function alignPool(
+  run: Exec = exec,
+  t3: T3Server = accountsT3(),
+  started = POOL_VERSION,
+): Promise<Aligned> {
   let have: string;
   try {
     have = version(readFileSync(started, 'utf8'));
@@ -184,7 +187,7 @@ export async function alignPool(run: Exec = exec, db = DB, started = POOL_VERSIO
   const p = await run(['bash', '-lc', 'teamclaude --version']);
   const want = p.code === 0 ? version(p.stdout) : '';
   if (!have || !want || have === want) return have && have === want ? 'current' : 'unknown';
-  if (!idle(db)) return 'busy';
+  if (!(await idle(t3))) return 'busy';
   log.info(`restarting the account pool ${have} -> ${want} (idle)`);
   await run([...SUPERVISOR, 'restart', 'pool']);
   return 'restarted';
@@ -218,10 +221,10 @@ export class Waiter {
     writeJsonAtomic(this.path, state);
   }
 
-  async step(run: Exec, ps: string, db = DB, waiting = WAITING): Promise<Step> {
+  async step(run: Exec, ps: string, t3: T3Server, waiting = WAITING): Promise<Step> {
     const state = this.load();
     if (this.clock() < state.until) return 'deferred';
-    const aligned = await alignT3(run, ps, db, waiting);
+    const aligned = await alignT3(run, ps, t3, waiting);
     if (aligned !== 'busy') {
       this.save({ ...state, since: null });
       return aligned;
@@ -232,7 +235,7 @@ export class Waiter {
       return 'busy';
     }
     if (this.settings.onBusy === 'resume') {
-      await resumeT3(run, waiting);
+      await resumeT3(t3, waiting);
       this.save({ ...state, since: null });
       return 'resumed';
     }
@@ -243,9 +246,14 @@ export class Waiter {
 }
 
 // One check: update the tools when due, then move T3 and the pool onto what is installed.
-export async function check(settings: Settings, run: Exec = exec, waiter = new Waiter(settings)): Promise<Step> {
+export async function check(
+  settings: Settings,
+  run: Exec = exec,
+  waiter = new Waiter(settings),
+  t3: T3Server = accountsT3(),
+): Promise<Step> {
   if (due(settings)) await updateTools(run);
-  const state = await waiter.step(run, await processes(run));
-  await alignPool(run);
+  const state = await waiter.step(run, await processes(run), t3);
+  await alignPool(run, t3);
   return state;
 }

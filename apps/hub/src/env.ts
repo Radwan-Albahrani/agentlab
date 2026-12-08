@@ -10,14 +10,12 @@ export interface Env {
   secrets: string; // <data>/secrets
   agents: string; // tests: <folder>/<id>; otherwise '' and each agent's own path
   data: string; // the hub's own state: display, snoozes, Bark settings, web push keys and subscriptions
-  t3: string; // tests: '<folder>/{id}/...'; otherwise under the agent's own path
   static: string; // the built web app
   gateKey: string; // the gate's session.key, which signs X-Agentlab-Proof
   extraSecrets: string; // an optional host folder of other secrets, shown under its own label
   extraSecretsMap: string;
   extraSecretsLabel: string;
   agentUrl: string; // tests: a '{id}' URL template instead of each agent's upstream + :8790
-  t3Url: string; // tests: a '{id}' URL template instead of each agent's upstream + :3773
   docketUrl: string; // the Docket service, on network agentlab-docket
   docketPublishedUrl: string; // its listener for the published port's person, which the published listener uses
   companionUrl: string; // each companion's API, '{name}' its name (on its agent's network)
@@ -45,14 +43,12 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     secrets: env['SECRETS_DIR'] ?? '/secrets',
     agents: env['AGENTS_DIR'] ?? '',
     data,
-    t3: env['NOTIFY_T3'] ?? '',
     static: env['HUB_STATIC'] ?? join(import.meta.dir, '..', 'static'),
     gateKey: env['HUB_GATE_KEY'] ?? '/secrets/gate/session.key',
     extraSecrets: env['HUB_EXTRA_SECRETS'] ?? '',
     extraSecretsMap: env['HUB_EXTRA_SECRETS_MAP'] ?? '',
     extraSecretsLabel: env['HUB_EXTRA_SECRETS_LABEL'] || 'Other secrets',
     agentUrl: env['HUB_AGENT_URL'] ?? '',
-    t3Url: env['HUB_T3_URL'] ?? '',
     docketUrl: env['HUB_DOCKET_URL'] ?? 'http://docket:8080',
     docketPublishedUrl: env['HUB_DOCKET_PUBLISHED_URL'] ?? '',
     companionUrl: env['HUB_COMPANION_URL'] ?? `http://companion-{name}:${COMPANION_PORT}`,

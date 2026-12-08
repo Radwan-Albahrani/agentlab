@@ -1,14 +1,12 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
 import { hubAddress } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
-import { POOL_DIR } from '@agentlab/core/storage';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   agentIp,
   HOST_AGENT_ADDRESS,
-  person,
   privateHttps,
   privateNetwork,
   toJson,
@@ -334,15 +332,6 @@ export function tinyauthService(cfg: Cluster): Doc {
   };
 }
 
-export function personMounts(cfg: Cluster): string[] {
-  if (cfg.storage.mode !== 'per-person') return [];
-  return [...new Set(cfg.agents.map((a) => `${cfg.data}/people/${person(a.owner)}`))].sort();
-}
-
-export function storageRoot(cfg: Cluster): string {
-  return cfg.storage.mode === 'per-person' ? `${cfg.data}/people` : `${cfg.data}/agents`;
-}
-
 export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
   const data = cfg.data;
   const mounts = [`${data}/rendered:/etc/agentlab:ro`];
@@ -375,13 +364,8 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     `${data}/companions:/companions`,
     `${data}/secrets:/secrets`,
     `${queueDir(cfg, 'hub')}:${QUEUE_MOUNT}`,
-    // writable: SQLite readers need -shm
-    // the whole storage root at its own path, so a new agent's folder shows up without recreating the hub
-    // (no mount propagation: Docker refuses it when the host's mount is private, as on WSL)
-    `${storageRoot(cfg)}:${storageRoot(cfg)}`,
-    // each person's disk too: without mount propagation (WSL has none) a disk mounted under the root after the hub
-    // started stays invisible to it; so a new person, unlike a new agent, recreates the hub once
-    ...personMounts(cfg).map((m) => `${m}:${m}`),
+    // each agent's companions' status and logs at their own path, and nothing else of it: its T3 is its Accounts app's
+    ...cfg.agents.map((a) => `${a.path}/workspace/.companion:${a.path}/workspace/.companion:ro`),
   ];
   const hub: Doc & { environment: Record<string, string>; volumes: string[] } = {
     ...image(cfg, 'hub'),
@@ -390,8 +374,6 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     init: true,
     environment: hubEnv,
     volumes: hubVolumes,
-    // the pool's own folders (the host agent's home, backups) are hidden behind an empty, read-only tmpfs
-    tmpfs: [`${storageRoot(cfg)}/${POOL_DIR}:ro,size=4k,mode=0700`],
     extra_hosts: ['host.docker.internal:host-gateway'],
     networks: { [EDGE_NETWORK]: { aliases: ['hub'] }, [DOCKET_NETWORK]: { aliases: ['hub'] } },
     mem_limit: '512m',
@@ -703,7 +685,6 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
         `${companionCheckout(cfg, comp)}:/app:ro`,
         `${data}/companions/${name}:/data`,
         `${data}/secrets/companions/${name}:/secrets:ro`,
-        `${agentHome}/home/.t3/userdata:/t3`, // read-write: SQLite needs its -shm file
         `${agentHome}/workspace/.companion:/files`,
         `${queueDir(cfg, `companion-${name}`)}:${QUEUE_MOUNT}`,
         ...shape.volumes,
@@ -926,8 +907,8 @@ export function firewall(cfg: Cluster): string {
   const ha = cfg.host_agent;
   if (ha.enabled) {
     hostAgent =
-      `        ip daddr ${HOST_AGENT_ADDRESS} tcp dport ${PORTS.accounts} iifname != "${EDGE_BRIDGE}" ` +
-      'counter drop comment "host agent accounts: edge network only"\n';
+      `        ip daddr ${HOST_AGENT_ADDRESS} tcp dport ${PORTS.accounts} iifname != { "${EDGE_BRIDGE}", "lo" } ` +
+      'counter drop comment "host agent accounts: the edge network and the host only"\n';
     for (const bridges of ['docker0', 'br-*', 'al-*']) {
       hostAgent += `        iifname "${bridges}" tcp dport ${ha.port} counter drop comment "host agent T3: no containers"\n`;
     }

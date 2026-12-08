@@ -289,7 +289,7 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
   await chat.react(dm, ts, 'eyes');
   const next = (st.revision ?? 0) + 1;
   const [tid, err] = await t3.startThread(
-    projects.route('draft').project,
+    (await projects.route('draft')).project,
     `Revise product update ${key}`,
     prompts.reviseDraft(AGENT_DRAFTS, key, chat.name(owner()), chat.readable(text), next, draftHasVideo(key)),
     `draft-${key}-${next}-${ts}`.replaceAll(':', '-'), // the owner's message names the revision: a retry gets its chat

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { devices, pair, revoke, sessionCookies, signIn } from '../../../../packages/t3/src/auth.ts';
-import { asHostAgent, inContainer, type Cli, type Exec, type ExecOptions } from '../../../../packages/t3/src/cli.ts';
+import { inAgent, type Cli, type Exec, type ExecOptions } from '../../../../packages/t3/src/cli.ts';
 
 // T3's CLI as a test gives it: what each `t3 ...` line prints, and every argv run.
 function fakeCli(answer: (args: string[]) => Partial<Exec>): Cli & { ran: { argv: string[]; opts: ExecOptions }[] } {
@@ -9,7 +9,6 @@ function fakeCli(answer: (args: string[]) => Partial<Exec>): Cli & { ran: { argv
   return {
     t3: ['t3'],
     cwd: '/workspace',
-    via: 'agent',
     ran,
     exec: (argv, opts = {}) => {
       ran.push({ argv, opts });
@@ -140,41 +139,20 @@ describe('devices', () => {
 });
 
 describe('where T3 is run', () => {
-  test("an agent's T3 from the host goes through docker exec as the agent", async () => {
-    const ran: string[][] = [];
-    const cli = inContainer('c1', '/workspace/companions/leafy', (argv) => {
-      ran.push(argv);
-      return Promise.resolve({ code: 0, stdout: '[]', stderr: '' });
-    });
-    await Effect.runPromise(devices(cli));
-    expect(ran[0]).toEqual([
-      'docker',
-      'exec',
-      '-i',
-      '-u',
-      'agent',
-      '-w',
-      '/workspace/companions/leafy',
-      'c1',
-      't3',
-      'auth',
-      'session',
-      'list',
-      '--json',
-    ]);
-  });
-
-  test("the host agent's T3 runs with its HOME and PATH, from its workspace", async () => {
-    const seen: ExecOptions[] = [];
-    const cli = asHostAgent('/opt/ha/home', '/opt/ha/workspace', '/opt/ha/bin:/usr/bin', (_argv, opts = {}) => {
-      seen.push(opts);
-      return Promise.resolve({ code: 0, stdout: JSON.stringify({ token: 't' }), stderr: '' });
+  test("the agent's T3 runs from its workspace, the running server's own binary", async () => {
+    const seen: { argv: string[]; opts: ExecOptions }[] = [];
+    const cli = inAgent({
+      home: '/opt/ha/home/.t3',
+      workspace: '/opt/ha/workspace',
+      exec: (argv, opts = {}) => {
+        seen.push({ argv, opts });
+        return Promise.resolve({ code: 0, stdout: JSON.stringify({ token: 't' }), stderr: '' });
+      },
     });
     expect(cli.t3).toEqual(['t3']); // no running server of a known version: the t3 on its PATH
     await Effect.runPromise(pair(cli, ASK));
-    expect(seen[0]?.cwd).toBe('/opt/ha/workspace');
-    expect(seen[0]?.env?.['HOME']).toBe('/opt/ha/home');
-    expect(seen[0]?.env?.['PATH']).toBe('/opt/ha/bin:/usr/bin');
+    expect(seen[0]?.opts.cwd).toBe('/opt/ha/workspace');
+    expect(seen[0]?.argv.slice(0, 3)).toEqual(['t3', 'auth', 'pairing']);
   });
 });
 

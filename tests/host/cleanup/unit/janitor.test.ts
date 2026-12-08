@@ -20,7 +20,7 @@ import { replaceFile } from '@agentlab/platform/files/safe';
 import * as dedupeModule from '#host/src/features/cleanup/utils/dedupe.ts';
 import * as janitor from '#host/src/features/cleanup/utils/janitor.ts';
 import * as walk from '#host/src/features/cleanup/utils/walk.ts';
-import { fakeHost, write } from '../../support/helpers.ts';
+import { accountsAnswer, fakeHost, worktreesAnswer, write } from '../../support/helpers.ts';
 
 const DAY = 86400;
 const { dedupe } = dedupeModule;
@@ -121,8 +121,9 @@ describe('idle worktrees', () => {
       utimesSync(join(root, 'workspace/worktrees', old), now - 5 * DAY, now - 5 * DAY);
     const out = typeof o.out === 'function' ? o.out(now) : (o.out ?? '');
     fake.answer = () => ({ code: o.rc ?? 0, out });
-    const got = await janitor.idleWorktrees(fake.host, 'c1', root, now);
-    expect(fake.calls[0]?.cmd).toEqual(['docker', 'exec', '-u', 'agent', 'c1', 'agent-t3', 'worktrees']);
+    const got = await janitor.idleWorktrees(fake.host, 'sara', 'c1', root, now);
+    expect(fake.calls[0]?.cmd.slice(0, 7)).toEqual(['docker', 'exec', '-i', '-u', 'agent', 'c1', 'curl']);
+    expect(fake.calls[0]?.cmd.at(-1)).toBe('http://127.0.0.1:8790/api/t3/worktrees');
     return got;
   }
 
@@ -136,9 +137,9 @@ describe('idle worktrees', () => {
         delegated: old,
         'delegated-now': fresh,
       };
-      return JSON.stringify(
+      return worktreesAnswer(
         Object.fromEntries(Object.entries(done).map(([wt, t]) => [`/workspace/worktrees/app/${wt}`, t])),
-      );
+      ).out;
     };
     expect((await idle({ out: answer })).sort()).toEqual([
       '/workspace/worktrees/app/delegated',
@@ -149,12 +150,11 @@ describe('idle worktrees', () => {
   });
 
   test('an agent that cannot say keeps every worktree', async () => {
-    expect(await idle({ out: 'null' })).toEqual([]); // no T3 database yet
-    expect(await idle({ rc: 1, out: '{}' })).toEqual([]);
+    expect(await idle({ out: accountsAnswer({ known: false, trees: {} }).out })).toEqual([]); // no T3 database yet
+    expect(await idle({ rc: 7, out: 'curl: (7) Failed to connect' })).toEqual([]);
+    expect(await idle({ out: accountsAnswer({ error: 't3 timed out' }, 504).out })).toEqual([]);
     expect(await idle({ out: 'Traceback ...' })).toEqual([]);
-    expect(await idle({ out: '{"/workspace/worktrees/app/done": "yesterday"}' })).toEqual([]);
-    expect(await idle({ out: '[]' })).toEqual([]);
-    expect(await idle({ rc: 1, out: 'TimeoutExpired: docker exec took over 120 s' })).toEqual([]);
+    expect(await idle({ rc: 1, out: 'TimeoutExpired: docker exec took over 65 s' })).toEqual([]);
   });
 });
 
@@ -219,7 +219,7 @@ describe('the preview', () => {
     fake.answer = (cmd) => {
       const line = cmd.join(' ');
       if (line.startsWith('docker ps -q')) return { code: 0, out: 'c1' };
-      if (line.endsWith('agent-t3 worktrees')) return { code: 0, out: '{}' };
+      if (line.endsWith('/api/t3/worktrees')) return worktreesAnswer({});
       if (line.includes('agent-worktree-remove')) return { code: 0, out: 'would remove 0 worktrees: none' };
       return { code: 0, out: '' };
     };
@@ -241,7 +241,7 @@ describe('the preview', () => {
       expect(sized).toHaveBeenCalledTimes(1);
       // nothing real happened: no prune, no cache clearing
       expect(fake.calls.some((c) => c.cmd.join(' ').includes('prune'))).toBe(false);
-      expect(fake.calls.filter((c) => c.cmd.at(-1) === 'worktrees')).toHaveLength(1);
+      expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/worktrees'))).toHaveLength(1);
     } finally {
       sized.mockRestore();
       shared.mockRestore();

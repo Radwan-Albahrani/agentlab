@@ -4,9 +4,7 @@
 import { basename } from 'node:path';
 import * as policy from '@agentlab/core/policy';
 import { handle, defineJob } from '@agentlab/platform/queue';
-import { epoch, stamp } from '@agentlab/t3/db';
-import * as limits from '@agentlab/t3/db/limits';
-import { stopCause } from '@agentlab/t3/ended';
+import { epoch, stamp } from '@agentlab/platform/utils/time';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
@@ -201,7 +199,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   if (!task) return; // dropped meanwhile
   let tid = d.thread || task.thread;
   if (!tid) {
-    const [id, err] = await t3.startThread(
+    const [id, err, limit] = await t3.startThread(
       d.project,
       d.title,
       d.message,
@@ -209,9 +207,8 @@ async function runStart(d: StartData, job: Job): Promise<void> {
       d.tier === 'standard' ? 'leafy' : 'default',
     );
     if (!id) {
-      const [limited, reset] = limits.parse(err);
       if (lastTry(job)) await startFailed(task, d, err);
-      else if (limited) await sayLine(task, pausedLine(reset), ':double_vertical_bar:');
+      else if (limit !== undefined) await sayLine(task, pausedLine(limit), ':double_vertical_bar:');
       else if (task.line)
         await setLine(
           task,
@@ -254,7 +251,7 @@ async function runSend(d: SendData, job: Job): Promise<void> {
     let behindQuestionBox = false;
     try {
       if (!task.thread) throw new Error('its chat has not started yet');
-      if (t3.waitingQuestion(task.thread)) {
+      if ((await t3.record(task.thread)).question) {
         res = await t3.answer(task.thread, d.text);
         if (!res.ok) {
           log.info('respond failed, sending instead:', res.error);
@@ -332,7 +329,7 @@ export async function start(
   const ask = parts.join('\n') || 'Look at this thread and handle it.';
   const chan = chat.channelName(channel);
   // A new private message is its own ask: the earlier ones in the transcript are other tasks, not its thread.
-  const whereTo = projects.route(
+  const whereTo = await projects.route(
     'task',
     ask,
     dm && fresh ? '' : lines.join('\n'),
@@ -518,7 +515,7 @@ export function keepsPrivate(task: Task, by: string): boolean {
 export async function sideReply(task: Task, question: string, ts: string, place: Place, lead = ''): Promise<void> {
   const [ch, tts] = at(task, place);
   question = question.replace(BTW, '').trim() || question;
-  const res = await t3.triage(prompts.sideAnswer(question, t3.digest(task.thread)));
+  const res = await t3.triage(prompts.sideAnswer(question, await t3.digest(task.thread)));
   let text = res.ok ? res.text.trim() : '';
   if (!text && !lead) {
     await statusReply(task, ts, place);
@@ -698,11 +695,11 @@ export async function sinceLast(task: Task, ts: string, folder: string): Promise
 // Answer "status?" from T3's record without messaging the busy chat, at `place`: where it was asked.
 export async function statusReply(task: Task, ts: string, place: Place): Promise<void> {
   const tid = task.thread;
-  const s = t3.snapshot(tid, task.burst_start || '');
-  const run = t3.openRunSince(tid);
-  const since = run ? ` for ${mins(now() - epoch(run))}` : '';
+  const s = await t3.snapshot(tid, task.burst_start || '');
+  const rec = await t3.record(tid);
+  const since = rec.open_since ? ` for ${mins(now() - epoch(rec.open_since))}` : '';
   const out = [`:hourglass_flowing_sand: **Still working${since}.**`];
-  const last = t3.lastAnswer(tid);
+  const last = rec.last_answer;
   if (last) out.push(`Latest: ${firstSentence(last, 300)}`);
   const running = s.workers.filter(([, , r]) => r).map(([, t]) => t || 'a worker');
   const done = s.workers.filter(([, , r]) => !r);
@@ -936,12 +933,7 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
     });
     return true;
   }
-  if (
-    !autoRetry() ||
-    s.last_status !== 'failed' ||
-    r.count >= RETRY_WAITS.length ||
-    !TRANSIENT.test(t3.runError(task.thread))
-  ) {
+  if (!autoRetry() || s.last_status !== 'failed' || r.count >= RETRY_WAITS.length || !TRANSIENT.test(s.error)) {
     return false;
   }
   r.count += 1;
@@ -957,15 +949,6 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
 
 export const LIMIT_GRACE = 15 * 60; // after the reset, the agent's resumer (apps/accounts resumer) gets this long
 export const LIMIT_UNKNOWN = 5 * 3600; // no reset time given: the 5-hour window at most
-
-// [true, reset or null] when the chat's last run stopped on a usage limit (limits.fromRun: T3's error item, else the
-// chat's last words, which carry an account pool's reset time).
-export function limitHit(task: Task, s: t3.Snapshot): limits.Hit {
-  if (s.last_status !== 'failed' && s.last_status !== 'completed') return [false, null];
-  const error = s.last_status === 'failed' ? t3.runError(task.thread) : '';
-  const stopped = s.last_done ? epoch(s.last_done) : now();
-  return limits.fromRun(error, [task.latest || ''], stopped);
-}
 
 export const RESUMER_AFTER = 60; // the agent's resumer says "continue" this long after the reset
 
@@ -1060,7 +1043,7 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
     });
     return true;
   }
-  if (s.last_status !== 'failed' || !SIGNIN.test(t3.runError(task.thread))) {
+  if (s.last_status !== 'failed' || !SIGNIN.test(s.error)) {
     if (p?.why === 'signin') unpause(task); // a run since ended some other way
     return false;
   }
@@ -1116,7 +1099,7 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
     await finishTurn(task, s);
     return true;
   }
-  const [hit, resumesAt] = limitHit(task, s);
+  const [hit, resumesAt] = s.limit; // the agent judged it: T3's error item, else the chat's last words
   if (!hit) {
     unpause(task);
     return false;
@@ -1163,8 +1146,8 @@ export function followed(task: Task, at: number): boolean {
 }
 
 // Reactivate a finished task (under 3 days old) whose chat is running again.
-export function resumeIfRunning(task: Task): boolean {
-  if (!task.thread || now() - epoch(task.start) > FOLLOW_FOR || !t3.hasOpenRun(task.thread)) return false;
+async function resumeIfRunning(task: Task): Promise<boolean> {
+  if (!task.thread || now() - epoch(task.start) > FOLLOW_FOR || !(await t3.hasOpenRun(task.thread))) return false;
   const stamped = stamp();
   machine.beginTurn(task, 't3', 't3'); // answered in T3 only (machine.inT3)
   Object.assign(task, {
@@ -1182,8 +1165,8 @@ export function resumeIfRunning(task: Task): boolean {
 
 export async function tick(task: Task): Promise<void> {
   if (!task.thread) return; // its chat is still starting (a turn job)
-  if (!machine.running(task) && !resumeIfRunning(task)) return;
-  const s = t3.snapshot(task.thread, task.seen);
+  if (!machine.running(task) && !(await resumeIfRunning(task))) return;
+  const s = await t3.snapshot(task.thread, task.seen);
   const at = now();
   await syncTitle(task, s);
   await takenToT3(task, s);
@@ -1213,7 +1196,7 @@ export async function tick(task: Task): Promise<void> {
   }
   if (!task.quiet_since) task.quiet_since = at;
   if (task.workers_said && at - task.quiet_since < SETTLE) return; // orchestrators may start more workers
-  if (handingOn(task, at)) return;
+  if (handingOn(task, s, at)) return;
   if (await restarting(task, s, at)) return;
   if (await holdForSignIn(task, s, at)) return;
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
@@ -1249,9 +1232,10 @@ export const ESCALATE_GRACE = 90; // seconds an escalated chat's next run gets t
 
 // The standard model handed the task on and the default model's run has yet to start: the turn is not over, and the
 // standard model's last words are never its answer.
-function handingOn(task: Task, at: number): boolean {
+function handingOn(task: Task, s: t3.Snapshot, at: number): boolean {
   const since = task.escalated;
-  return Boolean(since) && !t3.runAfter(task.thread, since ?? '') && at - epoch(since) < ESCALATE_GRACE;
+  const started = Boolean(since && s.requested && s.requested > since); // a run was asked for after the hand-over
+  return Boolean(since) && !started && at - epoch(since) < ESCALATE_GRACE;
 }
 
 export function howToAnswer(task: Task, opts: Record<string, string>): string {
@@ -1345,20 +1329,15 @@ async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boole
     delete task.down_since;
   }
   if (task.owner_stop) return false; // its owner's stop, not a restart's cut
-  if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE && restartCut(epoch(s.last_done), at)) {
+  // a cut is a T3 restart's unless the agent judged it its owner's stop (`unsure`: a restart not yet written)
+  if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE && s.last_cut !== 'owner') {
     return true; // T3 carries on soon
   }
   const cut = s.interrupted_at;
-  if (!cut || !restartCut(epoch(cut), at)) return false;
+  if (!cut || s.interrupted_cut === 'owner') return false;
   // the lead ended well after the cut: T3 had its time to resume what was cut, and did not
   if (s.last_done && epoch(s.last_done) - epoch(cut) >= CANCEL_GRACE) return false;
   return at - epoch(cut) < RESUME_GRACE;
-}
-
-// Whether an interrupt or cancel at `cut` may be a T3 restart's (epoch s): @agentlab/t3's restart rule, the one the
-// Accounts service reads turns by, says restart or unsure (a restart not yet written); otherwise its owner's stop.
-function restartCut(cut: number, at: number): boolean {
-  return stopCause({ ended: cut }, t3.serverStarted(), at) !== 'owner';
 }
 
 const NO_ACTION = /^\s*`?NO_ACTION:?\s*([\s\S]*?)`?\s*$/; // an errand that needs nothing from the companion
@@ -1439,7 +1418,7 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
 // the turn end as stopped (nothing nudges or retries it then); -> '' or why it is still running.
 export async function stopByOwner(task: Task): Promise<string> {
   if (!machine.running(task)) return '';
-  const s = t3.snapshot(task.thread, task.seen);
+  const s = await t3.snapshot(task.thread, task.seen);
   const helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
   task.owner_stop = Date.now() / 1000;
   save();
@@ -1454,7 +1433,7 @@ export async function stopByOwner(task: Task): Promise<string> {
   if (!machine.running(task)) return ''; // its own pass ended it meanwhile
   task.pause_closed = 'you stopped it';
   machine.unpause(task);
-  await finishTurn(task, { ...t3.snapshot(task.thread, task.seen), last_status: 'cancelled' });
+  await finishTurn(task, { ...(await t3.snapshot(task.thread, task.seen)), last_status: 'cancelled' });
   const r = reviewOf(task);
   COMP.event('stopped', r.id ? `You stopped the review of ${r.id}` : `You stopped: ${task.title || ''}`, {
     task: keyOf(task),

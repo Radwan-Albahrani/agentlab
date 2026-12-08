@@ -1,33 +1,24 @@
-// The agent's T3: actions through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt), progress read
-// from its database (read-only, @agentlab/t3/db's queries through @agentlab/t3).
-import { existsSync } from 'node:fs';
+// The agent's T3, only through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt): its actions, and what
+// its chats are doing (the agent's Accounts is the one process that opens T3, so the companion reads no database).
 import { CallError, client, type Client } from '@agentlab/core';
-import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/core/bridge';
 import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
-import { readNow, reads, serverStarted as startedAt, type Where } from '@agentlab/t3';
-import { epoch, type T3 } from '@agentlab/t3/db';
 import {
-  batchKey,
-  firstAsk,
-  lastAnswer as lastAnswerIn,
-  lastEnded,
-  openChatsIn,
-  openRunSince as openRunSinceIn,
-  runAfter as runAfterIn,
-  runErrorIn,
-  said,
-  snapshotIn,
-  stepsOf,
-  waitingQuestion as waitingQuestionIn,
-  type Batch,
+  bridge,
+  health,
+  KEY_HEADER,
+  LIMITED,
+  LimitOffer,
+  MAX_TRIAGE,
+  readKey,
+  type ChatRecord,
+  type Routing,
   type Snapshot,
-} from '@agentlab/t3/db/snapshot';
-import { Effect } from 'effect';
-import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
-import type { Ask } from './t3worker.ts';
+} from '@agentlab/core/bridge';
 import { say } from '@agentlab/platform/chat/when';
+import { epoch } from '@agentlab/platform/utils/time';
+import { BRIDGE, ID, log, secret } from './config.ts';
 
-export { subagentBusy, type Snapshot } from '@agentlab/t3/db/snapshot';
+export type { Snapshot };
 
 // refused: the agent says the chat isn't this companion's (403), so trying again never helps
 export type Reply = { ok: true; delivery?: string } | { ok: false; error: string; refused?: boolean };
@@ -50,6 +41,8 @@ export function useFetch(f: typeof fetch | undefined): void {
   calls = null;
   up = [-UP_FOR, false];
   login = [-LOGIN_FOR, null];
+  batch = null;
+  forgetOpenRuns();
 }
 
 function why(error: unknown): string {
@@ -75,24 +68,6 @@ async function done(fn: () => Promise<unknown>): Promise<Reply> {
 // Why T3 refused a call ('' when it took it).
 export function replyText(res: Reply): string {
   return res.ok ? '' : res.error.slice(0, 300);
-}
-
-export function dbPath(): string {
-  return `${T3_DIR}/statev2.sqlite`;
-}
-
-function where(): Where {
-  return { userdata: T3_DIR, db: dbPath() };
-}
-
-// When the running T3 server started, from its runtime file (epoch s, 0 when it says none).
-export function serverStarted(): number {
-  return startedAt(T3_DIR);
-}
-
-// One of @agentlab/t3/db's queries on T3's database now; T3Unreachable thrown when it can't be read.
-export function read<R>(what: string, fn: (db: T3) => R): R {
-  return readNow(where(), what, fn);
 }
 
 const UP_FOR = 2_000; // ms one health check answers for
@@ -132,24 +107,16 @@ export async function loginChangedAt(): Promise<number | null> {
 // Why a chat waiting out the usage limit will not be started again: its chat settled in T3 (marked settled, archived,
 // deleted) or the owner cancelled its restart; '' while it still waits or nobody can say.
 export async function pauseClosed(tid: string): Promise<string> {
-  let run: string;
-  let why: string;
   try {
-    [run, why] = read('its last run', (db) => lastEnded(db, tid));
-  } catch {
-    return '';
-  }
-  if (why) return why;
-  if (!run) return '';
-  try {
-    return (await api().restarts({ thread: tid })).cancelled.includes(run) ? 'its restart was cancelled' : '';
+    return (await record(tid)).pause_closed;
   } catch {
     return '';
   }
 }
 
 // Start a chat -> [threadId, error]: on T3's default model, on the owner's tier for Leafy's tasks (which hands bigger
-// work to the default model), or on a tier. requestId makes a retried start get the chat the first one opened.
+// work to the default model), or on a tier. requestId makes a retried start get the chat the first one opened. The
+// third item is there only when the agent is out of usage: when its limit resets (epoch s), null when nothing says.
 export async function startThread(
   project: string,
   title: string,
@@ -157,7 +124,7 @@ export async function startThread(
   requestId: string,
   tier: 'default' | 'leafy' | Tier = 'default',
   effort?: Effort,
-): Promise<[string | null, string]> {
+): Promise<[string | null, string, (number | null)?]> {
   try {
     const { threadId } = await api().start({
       requestId: requestId.slice(0, 200),
@@ -170,6 +137,9 @@ export async function startThread(
     });
     return [threadId, ''];
   } catch (error) {
+    const limit =
+      error instanceof CallError && error.status === LIMITED ? LimitOffer.safeParse(error.offer) : undefined;
+    if (limit?.success) return [null, why(error), limit.data.resets_at];
     return [null, why(error) || 'no answer from T3'];
   }
 }
@@ -254,57 +224,23 @@ export async function handBack(input: Parameters<Client<typeof bridge>['handBack
   await api().handBack(input);
 }
 
-// --- the pass's reads, off the event loop ------------------------------------------------------------------------
+// --- what the chats are doing, asked of the agent's Accounts --------------------------------------------------------
 
-type Answer = { id: number; ok: true; batch: Batch } | { id: number; ok: false; error: string };
+let batch: Record<string, Snapshot> | null = null;
 
-let reader: Worker | null = null;
-let asks = 0;
-const waiting = new Map<number, (a: Answer) => void>();
+const OPEN_FOR = 1_000; // ms one read of the running chats answers for
+let openChats: [number, Set<string>] = [-OPEN_FOR, new Set()];
 
-// The T3 reader thread (t3worker.ts), started on first use; one that crashed fails what waited on it and is replaced.
-function readerThread(): Worker {
-  if (reader) return reader;
-  const w = new Worker(new URL('t3worker.ts', import.meta.url).href);
-  w.unref(); // it never keeps the companion (or a test run) alive
-  w.onmessage = (event: MessageEvent<Answer>) => {
-    waiting.get(event.data.id)?.(event.data);
-    waiting.delete(event.data.id);
-  };
-  w.onerror = (event: ErrorEvent) => {
-    for (const [id, done] of waiting) done({ id, ok: false, error: event.message || 'the T3 reader stopped' });
-    waiting.clear();
-    if (reader === w) reader = null;
-    w.terminate();
-  };
-  reader = w;
-  return w;
-}
-
-// readBatch on the reader thread: the event loop waits for nothing while T3's database is slow.
-export async function readOffLoop(chats: [string, string][]): Promise<Batch> {
-  const ask: Ask = { id: ++asks, path: dbPath(), chats, now: Date.now() / 1000 };
-  const a = await new Promise<Answer>((resolve) => {
-    waiting.set(ask.id, resolve);
-    readerThread().postMessage(ask);
-  });
-  if (!a.ok) throw new Error(a.error);
-  return a.batch;
-}
-
-let batch: Batch | null = null;
-
-// Read every chat the pass will look at (thread, since) in one go off the loop; until forgetBatch, snapshot and
-// runError answer from it, and the open chats are known. A failed read leaves them reading for themselves.
+// Read every chat the pass will look at (thread, since) in one call; until forgetBatch, snapshot answers from it, and
+// the open chats are known. A failed read leaves them asked for one by one.
 export async function prefetch(chats: [string, string][]): Promise<void> {
   batch = null;
-  if (!existsSync(dbPath())) return; // T3 has not started yet
   try {
-    const got = await readOffLoop(chats);
-    batch = got;
+    const got = await api().read({ chats });
+    batch = got.snapshots;
     openChats = [performance.now(), new Set(got.open)];
   } catch (error) {
-    log.warn('T3 read failed:', error instanceof Error ? error.message : String(error));
+    log.warn('T3 read failed:', why(error));
   }
 }
 
@@ -312,11 +248,18 @@ export function forgetBatch(): void {
   batch = null;
 }
 
-export function snapshot(tid: string, sinceIso: string): Snapshot {
-  return (
-    batch?.snapshots[batchKey(tid, sinceIso)] ??
-    read('its chat', (db) => snapshotIn(db, tid, sinceIso, Date.now() / 1000))
-  );
+export async function snapshot(tid: string, sinceIso: string): Promise<Snapshot> {
+  const key = readKey(tid, sinceIso);
+  const held = batch?.[key];
+  if (held) return held;
+  const got = (await api().read({ chats: [[tid, sinceIso]] })).snapshots[key];
+  if (!got) throw new Error(`the agent did not read the chat ${tid}`);
+  return got;
+}
+
+// What a side answer or a status reply tells of a chat.
+export async function record(tid: string): Promise<ChatRecord> {
+  return api().record({ thread: tid });
 }
 
 // An ISO time from T3 (UTC) as local time, e.g. 1:34 PM.
@@ -328,71 +271,45 @@ function local(iso: string | null | undefined): string {
   }
 }
 
-function saidAt(db: T3, tid: string, role: string, limit: number): [string, string][] {
-  return said(db, tid, role, limit).map(([at, text]) => [local(at), text]);
-}
-
 // A compact record of a chat for a side answer: what was asked, its progress messages, its latest steps, workers, PRs
 // and open question. Times are local.
-export function digest(tid: string): string {
-  const snap = snapshot(tid, '9999');
-  const run = openRunSince(tid);
+export async function digest(tid: string): Promise<string> {
+  const [snap, rec] = await Promise.all([snapshot(tid, '9999'), record(tid)]);
   const lines = [
     `Now: ${say()}`,
-    run
-      ? `Running: yes, since ${local(run)}`
+    rec.open_since
+      ? `Running: yes, since ${local(rec.open_since)}`
       : `Running: no; last run ${snap.last_status || 'none'} at ${local(snap.last_done)}`,
   ];
-  read('its record', (db) => {
-    const first = firstAsk(db, tid);
-    if (first)
-      lines.push(`The request: ${(first.split('---')[0] ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 700)}`);
+  if (rec.first_ask) {
+    const request = (rec.first_ask.split('---')[0] ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 700);
+    lines.push(`The request: ${request}`);
+  }
+  lines.push(
+    'Messages to it since (oldest first):',
+    ...rec.asks.slice(1).map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
+    'Its progress messages (oldest first):',
+    ...rec.said.map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
+    'Its latest steps (oldest first):',
+    ...rec.steps.map((x) => `- ${x}`),
+  );
+  for (const [w, title, isRunning] of snap.workers) {
+    const last = rec.worker_steps[w] ?? [];
     lines.push(
-      'Messages to it since (oldest first):',
-      ...saidAt(db, tid, 'user', 6)
-        .slice(1)
-        .map(([at, t]) => `- [${at}] ${t.slice(0, 300)}`),
+      `Worker "${title ?? ''}": ${isRunning ? 'running' : 'finished'}${last.length ? `; last: ${last.at(-1) ?? ''}` : ''}`,
     );
-    lines.push(
-      'Its progress messages (oldest first):',
-      ...saidAt(db, tid, 'assistant', 12).map(([at, t]) => `- [${at}] ${t.slice(0, 300)}`),
-    );
-    lines.push('Its latest steps (oldest first):', ...(stepsOf(db, [tid], 6).get(tid) ?? []).map((x) => `- ${x}`));
-    const workerSteps = stepsOf(
-      db,
-      snap.workers.map(([w]) => w),
-      2,
-    );
-    for (const [w, title, isRunning] of snap.workers) {
-      const last = workerSteps.get(w) ?? [];
-      lines.push(
-        `Worker "${title ?? ''}": ${isRunning ? 'running' : 'finished'}${last.length ? `; last: ${last.at(-1) ?? ''}` : ''}`,
-      );
-    }
-  });
+  }
   for (const pr of snap.prs) if (typeof pr['url'] === 'string' && pr['url']) lines.push(`Pull request: ${pr['url']}`);
   if (snap.requests.length || snap.asked.length) lines.push('It is waiting on an answer to a question it asked.');
   return lines.join('\n');
 }
 
-export function busy(tid: string): boolean {
-  const s = snapshot(tid, '9999');
-  return s.running || s.workers.some(([, , r]) => r);
-}
-
-const OPEN_FOR = 1_000; // ms one read of the running chats answers for
-let openChats: [number, Set<string>] = [-OPEN_FOR, new Set()];
-
-// The chats with an open run, and their parents: one query a second, not a scan per task.
-function runningChats(): Set<string> {
-  if (performance.now() - openChats[0] < OPEN_FOR) return openChats[1];
-  openChats = [performance.now(), new Set(read('the running chats', openChatsIn))];
-  return openChats[1];
-}
-
-// The chat or one of its T3 child threads is running.
-export function hasOpenRun(tid: string): boolean {
-  return runningChats().has(tid);
+// The chat or one of its T3 child threads is running: the chats with an open run, one read a second, not one per task.
+export async function hasOpenRun(tid: string): Promise<boolean> {
+  if (performance.now() - openChats[0] >= OPEN_FOR) {
+    openChats = [performance.now(), new Set((await api().read({ chats: [] })).open)];
+  }
+  return openChats[1].has(tid);
 }
 
 export function forgetOpenRuns(): void {
@@ -401,39 +318,27 @@ export function forgetOpenRuns(): void {
 
 export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
 
-// After a stop: whether T3's database shows the chat and the chats it started settled within waitS (@agentlab/t3's
-// settle read, each second, never assumed from the stop's answer).
+// After a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second by the
+// agent, never assumed from the stop's answer).
 export async function settles(tid: string, waitS = SETTLE_WAIT_S): Promise<boolean> {
   forgetOpenRuns();
-  return Effect.runPromise(
-    reads(where())
-      .settled(tid, waitS)
-      .pipe(
-        Effect.as(true),
-        Effect.catch(() => Effect.succeed(false)),
-      ),
-  );
+  try {
+    return (await api().settled({ thread: tid, waitS })).settled;
+  } catch {
+    return false;
+  }
 }
 
-// A run of the chat was asked for after `iso`.
-export function runAfter(tid: string, iso: string): boolean {
-  return read('its runs', (db) => runAfterIn(db, tid, iso));
+// Whether the agent's default model is a Claude one: the review tiers are Claude models.
+export async function claudeAgent(): Promise<boolean> {
+  try {
+    return (await api().model({})).model.startsWith('claude');
+  } catch {
+    return false;
+  }
 }
 
-export function openRunSince(tid: string): string | null {
-  return read('its open run', (db) => openRunSinceIn(db, tid));
-}
-
-export function lastAnswer(tid: string): string {
-  return read('its last answer', (db) => lastAnswerIn(db, tid));
-}
-
-// An open question box; a question answered by message just takes the next message.
-export function waitingQuestion(tid: string): boolean {
-  return read('its question', (db) => waitingQuestionIn(db, tid));
-}
-
-// The chat's latest `error` turn item, as T3 wrote it (JSON), or ''.
-export function runError(tid: string): string {
-  return batch?.errors[tid] ?? read('its error', (db) => runErrorIn(db, tid));
+// T3's projects and its newest chats, for routing a new chat.
+export async function routing(): Promise<Routing> {
+  return api().routing({});
 }

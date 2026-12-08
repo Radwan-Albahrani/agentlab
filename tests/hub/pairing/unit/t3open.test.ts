@@ -42,8 +42,7 @@ describe('open T3 signed in, on a published T3 port', () => {
     expect(cookies(r.headers)).toEqual([`${COOKIE}=s1; Path=/; HttpOnly; SameSite=Lax`]);
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.headers['referrer-policy']).toBe('no-referrer');
-    // one browser pairing, made on the host the hub was opened at, redeemed as this browser
-    expect(t.up.pairBodies).toEqual([{ kind: 'browser', label: 'Browser', host: 'homebox' }]);
+    // one browser pairing, made and redeemed by the agent's Accounts app as this browser
     expect(t.up.t3Redeemed).toEqual([
       { agent: 'sara', credential: 'example-browser', userAgent: 'Phone/1', ip: '203.0.113.7' },
     ]);
@@ -58,13 +57,13 @@ describe('open T3 signed in, on a published T3 port', () => {
     expect(r.status).toBe(302);
     expect(r.headers['location']).toBe(`http://homebox:7101${CHAT}`);
     expect(cookies(r.headers)).toEqual([]);
-    expect(t.up.pairBodies).toEqual([]);
+    expect(t.up.t3Redeemed).toEqual([]);
   });
 
   test('an expired session is paired again', async () => {
     const r = await open('sara', CHAT, { ...SARA, cookie: `${COOKIE}=gone` });
     expect(cookies(r.headers)).toHaveLength(1);
-    expect(t.up.pairBodies).toHaveLength(1);
+    expect(t.up.t3Redeemed).toHaveLength(1);
   });
 
   test('a T3 that does not answer is opened as it is, its own pairing page asking', async () => {

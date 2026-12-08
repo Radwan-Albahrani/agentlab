@@ -113,7 +113,6 @@ Everything it does is shown on the hub (task cards, events, polls, pull requests
 chat app (Slack Socket Mode, Telegram long polling, Discord's gateway: outbound only; WhatsApp through its GOWA bridge)
                                            ──► companion ──► http://agent-<id>:8790/api/t3/*   (the agent's Accounts bridge)
                                            │  runs   /app    = the agent's checkout /workspace/companions/<name> (read-only)
-                                           │  reads  /t3     = the agent's ~/.t3/userdata (progress, answers)
                                            │  writes /files  = the agent's /workspace/.companion (its own <name>/ folder:
                                            │                   attachments, outboxes, drafts, logs, status.json)
                                            │  writes /data   = <data>/companions/<name>/ (what the hub reads)
@@ -158,20 +157,20 @@ it runs) and `src/publish.ts` the bot's side of it. Any bot that writes that fol
 
 ### Environment
 
-| Variable                                                                 | Default                              |                                                                                            |
-| ------------------------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `COMPANION_NAME`                                                         | `Companion`                          | The name people tag; used in messages and in the agent's prompts.                          |
-| `COMPANION_ID`                                                           | `NAME` lowercased                    | The companion's id on the hub.                                                             |
-| `COMPANION_AGENT`                                                        | `agent`                              | The agent it lives in.                                                                     |
-| `COMPANION_BRIDGE`                                                       | `http://agent-<agent>:8790`          | That agent's Accounts bridge.                                                              |
-| `COMPANION_CHANNELS`                                                     | `[]`                                 | Set by agentctl: the channels it is attached to (`{channel, app, bare}`), defaults first.  |
-| `COMPANION_CHANNELS_URL`                                                 | set by agentctl                      | Its person's channels service.                                                             |
-| `COMPANION_CHANNELS_KEY`                                                 | `/channels/key`                      | Its key with that service.                                                                 |
-| `COMPANION_SPOOL`                                                        | `/spool`                             | Its folder in the service's spool (files it sends and receives).                           |
-| `AGENTLAB_QUEUE`                                                         | set by agentctl                      | Its stack's queue socket.                                                                  |
-| `COMPANION_PORT`                                                         | `8792`                               | The hub's API.                                                                             |
-| `COMPANION_GUEST_HOLD`                                                   | `8`                                  | Telegram guest mode: seconds a mention's query waits for the answer before a "…" holds it. |
-| `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES`, `COMPANION_T3` | `/secrets`, `/data`, `/files`, `/t3` | Mount points.                                                                              |
+| Variable                                                 | Default                       |                                                                                            |
+| -------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `COMPANION_NAME`                                         | `Companion`                   | The name people tag; used in messages and in the agent's prompts.                          |
+| `COMPANION_ID`                                           | `NAME` lowercased             | The companion's id on the hub.                                                             |
+| `COMPANION_AGENT`                                        | `agent`                       | The agent it lives in.                                                                     |
+| `COMPANION_BRIDGE`                                       | `http://agent-<agent>:8790`   | That agent's Accounts bridge.                                                              |
+| `COMPANION_CHANNELS`                                     | `[]`                          | Set by agentctl: the channels it is attached to (`{channel, app, bare}`), defaults first.  |
+| `COMPANION_CHANNELS_URL`                                 | set by agentctl               | Its person's channels service.                                                             |
+| `COMPANION_CHANNELS_KEY`                                 | `/channels/key`               | Its key with that service.                                                                 |
+| `COMPANION_SPOOL`                                        | `/spool`                      | Its folder in the service's spool (files it sends and receives).                           |
+| `AGENTLAB_QUEUE`                                         | set by agentctl               | Its stack's queue socket.                                                                  |
+| `COMPANION_PORT`                                         | `8792`                        | The hub's API.                                                                             |
+| `COMPANION_GUEST_HOLD`                                   | `8`                           | Telegram guest mode: seconds a mention's query waits for the answer before a "…" holds it. |
+| `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES` | `/secrets`, `/data`, `/files` | Mount points.                                                                              |
 
 ### Secrets (`<data>/secrets/companions/<name>/`, mounted read-only at `/secrets`)
 
@@ -186,8 +185,8 @@ and the agent's `companion` command say about them. A chat app's secrets are its
 | `github-app-id.txt`, `github-app-key.pem` | Optional, for pull request reviews. Read when used, so they can be added later without a restart.                                                                                             |
 | `work-tools.md`                           | Optional. Prompt text describing the owner's work tools for errands (e.g. a read-only mail search CLI, a password vault CLI in the agent). Without it, errands use only the browser's logins. |
 
-The container runs as uid 1000 (the agent's user, so the agent can read what it is handed): `/data`, `/files` and
-`/t3` must be writable by 1000 (`/t3` only for SQLite's `-shm` file), and the secrets readable by it.
+The container runs as uid 1000 (the agent's user, so the agent can read what it is handed): `/data` and `/files`
+must be writable by 1000, and the secrets readable by it.
 
 ### Health
 

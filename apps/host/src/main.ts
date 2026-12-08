@@ -28,7 +28,6 @@ import {
 } from './features/jobs/index.ts';
 import { StorageService } from './features/storage/index.ts';
 import { ThrottleService } from './features/throttle/index.ts';
-import { worktreeUse } from './janitor/hostagent.ts';
 import { hostRuntime, watchRuntime } from './layers.ts';
 import { watch } from './loop.ts';
 import { migrate } from './migrate.ts';
@@ -45,7 +44,6 @@ import {
   SECRETS_MAP,
 } from './utils/settings.ts';
 import { WatchFolder } from './utils/watch-folder.ts';
-import { tellAgents } from './watch/alerts.ts';
 import { join } from 'node:path';
 
 // cluster.json once it is readable: a host service waits for it rather than crash-looping.
@@ -75,7 +73,6 @@ function hostOf(file: ClusterFile, log: Logger, enqueue: Enqueue): Host {
     agentctl: AGENTCTL,
     secretsMap: SECRETS_MAP,
     enqueue,
-    t3: { tell: tellAgents, worktreeUse },
   };
 }
 

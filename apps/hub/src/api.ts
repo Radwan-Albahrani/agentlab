@@ -75,6 +75,7 @@ function int(v: unknown, fallback: number): number {
 async function nudges(v: View, agentId: string): Promise<Json> {
   const out = await v.hub.agents.get(agentId, 'nudges', {});
   v.hub.t3.keepCancelled(agentId, cancelledRuns(out.nudges));
+  await v.hub.t3.fresh(agentId); // the chat links name the agent's T3 environment
   return { nudges: out.nudges.map((n) => ({ ...n, link: v.hub.t3.threadLink(agentId, n.thread) })) };
 }
 
@@ -88,6 +89,7 @@ async function paused(v: View, agentId: string): Promise<Json> {
     () => null,
   );
   if (listed) v.hub.t3.keepCancelled(agentId, cancelledRuns(listed));
+  await v.hub.t3.fresh(agentId);
   const chats = v.hub.t3.paused(agentId);
   const nudgeOf = new Map((listed ?? []).map((n) => [n.run, n]));
   const background = chats.filter((c) => c.background).map((c) => c.thread);
@@ -142,8 +144,9 @@ export const GET: readonly Route[] = [
   ),
   route('GET', `/api/agents/${AGENT}/nudges`, OWN(), (v, m) => nudges(v, m[0] ?? '')),
   // the agent's chats that failed in the last 6 hours, each with why and whether it has worked since
-  route('GET', `/api/agents/${AGENT}/failed`, OWN(), (v, m) => {
+  route('GET', `/api/agents/${AGENT}/failed`, OWN(), async (v, m) => {
     const id = m[0] ?? '';
+    await v.hub.t3.fresh(id);
     return { chats: v.hub.t3.failed(id).map((c) => ({ ...c, link: v.hub.t3.threadLink(id, c.thread) })) };
   }),
   // the chats a usage limit paused (the card's count), each with who continues it
@@ -163,7 +166,7 @@ export const GET: readonly Route[] = [
   // to its T3 chat and its check chat
   route('GET', `/api/agents/${AGENT}/watches`, OWN(), async (v, m) => {
     const id = m[0] ?? '';
-    const r = await v.hub.agents.watches(id);
+    const [r] = await Promise.all([v.hub.agents.watches(id), v.hub.t3.fresh(id)]);
     const link = (thread: string) => (thread ? v.hub.t3.threadLink(id, thread) : '');
     return {
       ...r,

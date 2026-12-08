@@ -30,6 +30,8 @@ export function t3Of(ctx: Ctx): T3Client {
     exec: (argv, opts) => ctx.sh.exec(argv, opts),
     state: ctx.paths.state,
     modelSettings: () => modelSettingsOf(ctx),
+    url: ctx.env.t3Url,
+    supervisor: ctx.env.supervisorConf,
   });
 }
 

@@ -1,6 +1,7 @@
 // Cases: a colleague's conversation with the companion, followed by the owner from a thread in their DM. Every message
 // in and out is a ledger item with an explicit state; party, case, turn and phase are explicit too.
 import {
+  IDLE_RECORD,
   OWNER,
   ROUTE,
   bot,
@@ -16,7 +17,6 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3/db';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
 import { settled } from '#companion/src/later.ts';
 import * as ledger from '#companion/src/ledger.ts';
@@ -29,6 +29,7 @@ import * as t3 from '#companion/src/t3.ts';
 import * as tasks from '#companion/src/tasks.ts';
 import { agentSends, receipts } from '../../support/helpers-decisions.ts';
 import { knowPeople } from '../../support/helpers-routing.ts';
+import { aSnapshot } from '../../support/helpers-tasks.ts';
 
 const ALEX_DM = 'D_U_ALEX'; // Alex's DM with the bot
 const route = (m: Message) => routing.route(m);
@@ -41,19 +42,7 @@ function wait(s: number): void {
 }
 
 function snapshot(status: string, answer: string, more: Partial<t3.Snapshot> = {}): t3.Snapshot {
-  return {
-    running: false,
-    last_status: status,
-    last_done: stamp(),
-    messages: [['m1', stamp(), answer]],
-    requests: [],
-    asked: [],
-    workers: [],
-    prs: [],
-    interrupted_at: null,
-    typed: null,
-    ...more,
-  };
+  return { ...aSnapshot(status, answer), ...more };
 }
 
 beforeEach(async () => {
@@ -69,7 +58,7 @@ beforeEach(async () => {
     return Promise.resolve({ ok: true });
   });
   spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'It is checking the stack.', error: '' });
-  spyOn(t3, 'digest').mockReturnValue('record');
+  spyOn(t3, 'digest').mockResolvedValue('record');
   spyOn(tasks, 'historyWith').mockReturnValue([]);
 });
 
@@ -98,7 +87,7 @@ const inPrivate = (t: Task) => textOf(posted('D_OWNER', t.case?.private.ts ?? ''
 const kinds = (t: Task) => ledger.items(t).map((i) => [i.kind, i.to ?? '', i.state]);
 
 async function finish(t: Task, answer: string, status = 'completed', more: Partial<t3.Snapshot> = {}): Promise<void> {
-  spyOn(t3, 'snapshot').mockReturnValue(snapshot(status, answer, more));
+  spyOn(t3, 'snapshot').mockResolvedValue(snapshot(status, answer, more));
   await tasks.tick(t);
   await settled();
 }
@@ -275,9 +264,9 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
   }
   await finish(t, 'Done.');
   const before = [bot.messages.length, bot.updates.length] as const;
-  spyOn(t3, 'hasOpenRun').mockReturnValue(true);
+  spyOn(t3, 'hasOpenRun').mockResolvedValue(true);
   const asked: t3.Snapshot['requests'] = [['R1', 'user_input', { questions: [{ question: 'Update them?' }] }]];
-  spyOn(t3, 'snapshot').mockReturnValue(
+  spyOn(t3, 'snapshot').mockResolvedValue(
     snapshot('completed', 'x', { running: true, workers: [['W1', 'Lane', true]], requests: asked }),
   );
   await tasks.tick(t);
@@ -325,7 +314,7 @@ test('the agent can withdraw its approval request', async () => {
 test("the agent's question comes to the owner and their reply answers it", async () => {
   const t = await aCase();
   const ask = { questions: [{ question: 'Merge #6257 too?', options: [{ label: 'Yes' }, { label: 'No' }] }] };
-  spyOn(t3, 'snapshot').mockReturnValue(
+  spyOn(t3, 'snapshot').mockResolvedValue(
     snapshot('running', '', { running: true, requests: [['r1', 'user_input', ask]] }),
   );
   await tasks.tick(t);
@@ -333,7 +322,7 @@ test("the agent's question comes to the owner and their reply answers it", async
   expect(inPrivate(t)).toContain('Merge #6257 too?');
   expect(textOf(posted(ALEX_DM))).not.toContain('Merge #6257');
   expect(t.phase).toBe('waiting_answer');
-  spyOn(t3, 'waitingQuestion').mockReturnValue(true);
+  spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, question: true });
   const answered: string[] = [];
   spyOn(t3, 'answer').mockImplementation((_tid, msg) => {
     answered.push(msg);
@@ -560,7 +549,7 @@ test('the thinking line is edited where it was posted and follows the turn', asy
   expect(t.line?.ch).toBe('D_OWNER');
   expect(bot.updates.some((u) => u.channel === ALEX_DM && u['ts'] === old)).toBe(true);
   bot.updates.length = 0;
-  spyOn(t3, 'snapshot').mockReturnValue(snapshot('running', 'Reading the logs', { running: true }));
+  spyOn(t3, 'snapshot').mockResolvedValue(snapshot('running', 'Reading the logs', { running: true }));
   wait(60); // past STATUS_EVERY (Python's test set it to 0)
   await tasks.tick(t);
   await settled();

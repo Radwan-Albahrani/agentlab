@@ -1,12 +1,11 @@
 // The phone-ping loop: reads each agent's T3 database (the host agent's through its Accounts app) and pings its owner
 // once per finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job in the hub's
 // queue, which delivers it.
-import { epoch } from '@agentlab/t3/db';
-import { fromRun } from '@agentlab/t3/db/limits';
-import type { Json, Watched, WorkerRun } from '@agentlab/t3/db/watch';
+import type { Watched, WorkerRun } from '@agentlab/core/runtime';
+import { epoch } from '@agentlab/platform/utils/time';
 import { ping, type Ping } from './bark.ts';
 import type { BarkSettings, PhoneSettings } from './settings.ts';
-import { describeApproval, describeQuestion, requestItem, type T3Files } from './t3.ts';
+import { describeApproval, describeQuestion, requestItem, type T3Activity } from './t3.ts';
 import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from './text.ts';
 
 export const POLL = 4; // s
@@ -26,11 +25,6 @@ export const KINDS: Readonly<Record<Kind, readonly [string, string, string]>> = 
   done: ['✅', 'Done', 'active'],
   stopped: ['⏸', 'Stopped', 'active'],
 };
-
-// Whether a usage limit stopped a failed run (paused, not failed): T3's rule, from its error item and its last words.
-function limitedRun(error: Json | undefined, said: string): boolean {
-  return fromRun(error ? JSON.stringify(error) : '', [said], Date.now() / 1000)[0];
-}
 
 // A top-level chat at work: from its first finished run until it pings (or a run of it is cancelled).
 export interface Job {
@@ -53,7 +47,7 @@ interface Found {
   detail: string;
 }
 
-// What one poll needs to judge its jobs (watch in @agentlab/t3/db/watch).
+// What one poll needs to judge its jobs (contracts' `runtime.watch`).
 class Reads {
   readonly texts: Map<string, string>;
   readonly running: Set<string>;
@@ -94,13 +88,13 @@ export class Watcher {
   private readonly mark = new Map<string, [string, string]>(); // agent -> (runs watermark, requests watermark)
   private readonly sentAt = new Map<string, number>();
   private readonly hour = new Map<string, number[]>(); // person -> their pings in the last hour
-  private readonly t3: T3Files;
+  private readonly t3: T3Activity;
   private readonly settings: PhoneSettings;
   private readonly owner: (agent: string) => string; // their phone alone hears about the agent
   private readonly deliver: (p: Ping) => Promise<unknown>;
 
   constructor(
-    t3: T3Files,
+    t3: T3Activity,
     settings: PhoneSettings,
     owner: (agent: string) => string,
     deliver: (p: Ping) => Promise<unknown>,
@@ -149,7 +143,6 @@ export class Watcher {
     const events: Found[] = [];
     const runs = w.runs;
     const reads = new Reads(w);
-    const errors = new Map(Object.entries(w.errors));
     for (const r of runs) {
       if ((r.done ?? '') > runMark) runMark = r.done ?? '';
       if (r.worker) continue;
@@ -167,7 +160,7 @@ export class Watcher {
         proj: r.proj,
         projId: r.projId,
       });
-      if (r.status === 'failed' && limitedRun(errors.get(r.rid), reads.text(r.rid))) {
+      if (r.status === 'failed' && r.limited) {
         jobs.delete(r.tid); // a usage limit: paused, not failed; the agent's resumer starts it again, no ping
       } else if (r.status === 'failed') {
         jobs.delete(r.tid);

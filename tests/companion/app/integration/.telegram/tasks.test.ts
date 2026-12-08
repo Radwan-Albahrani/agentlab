@@ -118,7 +118,7 @@ test('a new private message is routed by itself, not by earlier asks', async () 
   const seen: string[][] = [];
   spyOn(projects, 'route').mockImplementation((...args) => {
     seen.push(args.map(String));
-    return { ...ROUTE };
+    return Promise.resolve({ ...ROUTE });
   });
   await say('fix the alrisali app icon');
   await say('is there a tool on GitHub to find trending hashtags on TikTok?');
@@ -495,7 +495,7 @@ test('a usage limit pauses and resumes with plain lines', async () => {
   agent();
   await say('long job');
   const [, task] = onlyTask();
-  snap('completed', "You've hit your 5-hour limit · resets 1:50am (Asia/Riyadh)");
+  snap('completed', "You've hit your 5-hour limit · resets 1:50am (Asia/Riyadh)", { limit: [true, null] });
   task.quiet_since = 1;
   api.calls.length = 0;
   await tasks.tick(task);
@@ -519,8 +519,7 @@ test('a busy model notice is plain text with the countdown', async () => {
   agent();
   await say('long job');
   const [, task] = onlyTask();
-  snap('failed');
-  spyOn(t3, 'runError').mockReturnValue('{"message": "Selected model is at capacity"}');
+  snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
   task.quiet_since = 1;
   api.calls.length = 0;
   await tasks.tick(task);

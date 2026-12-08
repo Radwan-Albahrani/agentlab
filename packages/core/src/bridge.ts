@@ -51,6 +51,58 @@ export const HandBack = z.discriminatedUnion('state', [
   z.object({ id: z.string().min(1), state: z.literal('withdrawn'), problem: z.string().max(2000).default('') }),
 ]);
 
+const Item = z.record(z.string(), z.unknown()); // a turn item or a pull request, as T3 wrote it
+
+// Who cut a run that was cancelled or interrupted, judged when it was read: a T3 restart, its owner, or too fresh to
+// tell (a restart T3 has not written its new start for yet looks the same).
+export const Cut = z.enum(['restart', 'owner', 'unsure']);
+
+// A chat's state at a glance: its runs, new answers since the asked time, open questions, workers and pull requests.
+export const Snapshot = z.object({
+  running: z.boolean(),
+  last_status: z.string().nullable(),
+  last_done: z.string().nullable(),
+  last_cut: Cut.nullable(), // its last run's, when it was cancelled
+  requested: z.string().nullable(), // when its newest run was asked for
+  messages: z.array(z.tuple([z.string(), z.string().nullable(), z.string().nullable()])), // [id, created, text]
+  requests: z.array(z.tuple([z.string(), z.string().nullable(), Item])), // [id, kind, its turn item]: open boxes
+  asked: z.array(Item), // questions answered by any message (the turn ended on them)
+  workers: z.array(z.tuple([z.string(), z.string().nullable(), z.boolean()])), // [thread, title, running]
+  prs: z.array(Item),
+  interrupted_at: z.string().nullable(),
+  interrupted_cut: Cut.nullable(),
+  typed: z.string().nullable(), // the chat's latest ask when the owner typed it in T3 itself, else null
+  title: z.string().nullable(), // the chat's title now (it is renamed by the agent or in T3)
+  error: z.string(), // its latest error turn item (T3's JSON) when its last run failed, else ''
+  limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
+});
+export type Snapshot = z.infer<typeof Snapshot>;
+
+// What a side answer and a status reply tell of a chat. Times are T3's.
+export const ChatRecord = z.object({
+  open_since: z.string().nullable(), // when its oldest open run was asked for
+  last_answer: z.string(),
+  question: z.boolean(), // an open question box (one answered by message just takes the next message)
+  first_ask: z.string(),
+  asks: z.array(z.tuple([z.string().nullable(), z.string()])), // its owner's latest messages, oldest first
+  said: z.array(z.tuple([z.string().nullable(), z.string()])), // its latest answers, oldest first
+  steps: z.array(z.string()), // its latest steps, oldest first
+  worker_steps: z.record(z.string(), z.array(z.string())),
+  // why a chat waiting out a usage limit won't be started again ('' while it waits): settled in T3, or its restart
+  // cancelled by the owner
+  pause_closed: z.string(),
+});
+export type ChatRecord = z.infer<typeof ChatRecord>;
+
+// T3's projects and its newest chats, for routing a new chat.
+export const Routing = z.object({
+  projects: z.array(z.object({ id: z.string(), title: z.string().nullable(), root: z.string().nullable() })),
+  chats: z.array(
+    z.object({ project: z.string().nullable(), title: z.string().nullable(), repos: z.array(z.string()) }),
+  ),
+});
+export type Routing = z.infer<typeof Routing>;
+
 export const bridge = {
   start: call({ method: 'POST', path: '/api/t3/start', input: StartInput, output: z.object({ threadId: z.string() }) }),
   send: call({ method: 'POST', path: '/api/t3/send', input: Message, output: Sent }),
@@ -112,7 +164,35 @@ export const bridge = {
     output: Done.extend({ taken: z.boolean() }),
   }),
   handBack: call({ method: 'POST', path: '/api/handovers/done', input: HandBack, output: Done }),
+  // the companion's pass: each chat's snapshot by `thread since` (its new answers after `since`, T3's time), and the
+  // chats with an open run with their parents
+  read: call({
+    method: 'POST',
+    path: '/api/t3/read',
+    input: z.object({ chats: z.array(z.tuple([z.string().min(1), z.string()])).max(500) }),
+    output: z.object({ snapshots: z.record(z.string(), Snapshot), open: z.array(z.string()) }),
+  }),
+  record: call({ method: 'POST', path: '/api/t3/record', input: Thread, output: ChatRecord }),
+  // after a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second)
+  settled: call({
+    method: 'POST',
+    path: '/api/t3/settled',
+    input: Thread.extend({ waitS: z.number().int().min(0).max(60) }),
+    output: z.object({ settled: z.boolean() }),
+  }),
+  routing: call({ method: 'GET', path: '/api/t3/routing', input: z.object({}), output: Routing }),
+  // T3's default model ('' when it has none)
+  model: call({ method: 'GET', path: '/api/t3/model', input: z.object({}), output: z.object({ model: z.string() }) }),
 } as const;
+
+// A start refused because the agent is out of usage: status 429, with when the limit resets (epoch s, null: unknown).
+export const LIMITED = 429;
+export const LimitOffer = z.object({ resets_at: z.number().nullable() });
+
+// The key a snapshot is kept under in a read: one per chat and since.
+export function readKey(thread: string, since: string): string {
+  return `${thread} ${since}`;
+}
 
 // Whether the agent answers at all (it is down while its container restarts).
 export const health = call({

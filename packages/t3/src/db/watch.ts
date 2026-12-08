@@ -1,72 +1,15 @@
-// What the hub's phone pings read of a T3 database in one poll, with a query per kind (never one per chat): the hub
-// reads it itself for container agents and asks the host agent's Accounts app, whose T3 data no container may mount.
+// What the hub's phone pings read of T3's database in one poll, with a query per kind (never one per chat), answered by
+// the agent's Accounts app (contracts' `runtime.watch`).
+import type { WatchAsk, Watched, WorkerRun } from '@agentlab/core/runtime';
 import { and, asc, desc, eq, gt, gte, inArray, like, notInArray, sql } from 'drizzle-orm';
-import { field, isOpen, isWorker, textOf, type T3 } from './index.ts';
+import { epoch, field, isOpen, isWorker, textOf, type T3 } from './index.ts';
+import { fromRun } from './limits.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 
 export type Json = Record<string, unknown>;
 
-// How far the hub has read: the newest run end and the newest request it has seen.
-export interface WatchMark {
-  runs: string;
-  requests: string;
-}
-
-// A top-level chat the hub is following: its latest run, its project and when its first run was requested.
-export interface WatchJob {
-  tid: string;
-  rid: string;
-  projId: string | null;
-  start: string | null;
-}
-
-// No mark yet: only where the database is now (the hub starts from now, no backlog).
-export interface WatchAsk {
-  mark: WatchMark | null;
-  jobs: WatchJob[];
-}
-
-export interface FinishedRun {
-  rid: string;
-  tid: string;
-  status: string | null;
-  started: string | null;
-  done: string | null;
-  title: string | null;
-  worker: boolean;
-  projId: string | null;
-  proj: string | null;
-}
-
-export interface NewRequest {
-  rqid: string;
-  tid: string;
-  kind: string | null;
-  created: string | null;
-  status: string | null;
-  title: string | null;
-  proj: string | null;
-}
-
-export interface WorkerRun {
-  projectId: string;
-  requestedAt: string;
-  going: boolean; // no end time, and not cancelled
-}
-
-export interface Watched {
-  start: WatchMark | null; // only when asked with no mark
-  runs: FinishedRun[]; // ended after the mark, oldest first
-  requests: NewRequest[]; // made after the mark, oldest first
-  texts: Record<string, string>; // run -> its last assistant message, for the jobs' and the runs' (not workers')
-  running: string[]; // of those chats, the ones with a run going
-  workers: WorkerRun[]; // in their projects since the oldest of them began
-  errors: Record<string, Json>; // failed run -> its error turn item
-  items: Record<string, Json[]>; // chat with a pending request -> its newest request turn items
-}
-
 export function watch(db: T3, ask: WatchAsk): Watched {
-  const none = { runs: [], requests: [], texts: {}, running: [], workers: [], errors: {}, items: {} };
+  const none = { runs: [], requests: [], texts: {}, running: [], workers: [], items: {} };
   if (!ask.mark) {
     const runs = db
       .select({ m: sql<string>`coalesce(max(${Run.completedAt}), '')` })
@@ -120,14 +63,21 @@ export function watch(db: T3, ask: WatchAsk): Watched {
   ].filter((s): s is [string, string] => s[0] !== null && s[1] !== null);
   const oldest = spans.map(([, start]) => start).sort()[0];
   const failed = runs.filter((r) => !r.worker && r.status === 'failed');
+  const texts = lastTexts(db, new Set([...ask.jobs.map((j) => j.rid), ...judged.map((r) => r.rid)]));
+  const errors = runErrors(db, new Set(failed.map((r) => r.tid)), new Set(failed.map((r) => r.rid)));
+  // a usage limit's stop, from T3's error item and the run's last words (T3's rule)
+  const limited = (r: (typeof runs)[number]): boolean => {
+    if (r.worker || r.status !== 'failed') return false;
+    const error = errors.get(r.rid);
+    return fromRun(error ? JSON.stringify(error) : '', [texts.get(r.rid) ?? ''], epoch(r.done))[0];
+  };
   return {
     start: null,
-    runs,
+    runs: runs.map((r) => ({ ...r, limited: limited(r) })),
     requests,
-    texts: Object.fromEntries(lastTexts(db, new Set([...ask.jobs.map((j) => j.rid), ...judged.map((r) => r.rid)]))),
+    texts: Object.fromEntries(texts),
     running: [...runningChats(db, new Set([...ask.jobs.map((j) => j.tid), ...judged.map((r) => r.tid)]))],
     workers: oldest === undefined ? [] : workerRuns(db, new Set(spans.map(([p]) => p)), oldest),
-    errors: Object.fromEntries(runErrors(db, new Set(failed.map((r) => r.tid)), new Set(failed.map((r) => r.rid)))),
     items: Object.fromEntries(
       requestItems(db, new Set(requests.filter((r) => r.status === 'pending').map((r) => r.tid))),
     ),

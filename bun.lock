@@ -40,7 +40,6 @@
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
         "bullmq": "6.7.10",
         "drizzle-orm": "1.0.0-rc.6",
         "zod": "4.6.7",
@@ -51,7 +50,6 @@
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
         "effect": "4.1.7",
         "xstate": "5.33.4",
         "zod": "4.6.7",
@@ -82,7 +80,6 @@
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
         "@slack/bolt": "5.1.0",
         "@slack/web-api": "8.5.0",
         "bullmq": "6.7.10",
@@ -118,7 +115,6 @@
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
         "effect": "4.1.7",
         "evlog": "2.38.0",
         "fastify": "5.12.8",
@@ -132,7 +128,6 @@
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
         "bullmq": "6.7.10",
         "effect": "4.1.7",
         "evlog": "2.38.0",
@@ -146,7 +141,6 @@
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",
-        "@agentlab/t3": "workspace:*",
         "bullmq": "6.7.10",
         "drizzle-orm": "1.0.0-rc.6",
         "effect": "4.1.7",

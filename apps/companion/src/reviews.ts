@@ -1701,7 +1701,7 @@ async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promis
   writeFileAtomic(join(box, 'pr.md'), brief.prMd(f), { mode: 0o644 });
   writeJsonAtomic(join(box, 'threads.json'), f.threads);
   writeFileAtomic(join(box, '.token'), await a.token(f.installation), { mode: 0o600 });
-  const whereTo = projects.route('review', '', '', f.repo);
+  const whereTo = await projects.route('review', '', '', f.repo);
   const inProject = whereTo.by === 'repo';
   const agentBox = prompts.outbox(folder);
   const plan = await size(f);

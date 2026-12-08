@@ -141,6 +141,15 @@ export function modelOf(db: T3, thread: string): string {
     : '';
 }
 
+// Every T3 project's folder, removed ones too (T3 keeps a removed project's row).
+export function projectsOf(db: T3): { path: string; deleted: boolean }[] {
+  return db
+    .select({ path: Project.workspaceRoot, deleted: Project.deletedAt })
+    .from(Project)
+    .all()
+    .map((r) => ({ path: r.path ?? '', deleted: Boolean(r.deleted) }));
+}
+
 // The agent's T3 projects (not deleted), with when a chat turn last ended in each (T3's time, null: none).
 export function projectsEnded(db: T3): { root: string | null; ended: string | null }[] {
   return db

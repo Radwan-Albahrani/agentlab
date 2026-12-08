@@ -9,10 +9,12 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { basename, join } from 'node:path';
 import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
+import { runtime } from '@agentlab/core/runtime';
 import * as disk from '@agentlab/core/storage';
+import { askAccounts } from '../../../utils/accounts.ts';
 import type { Host, Tell } from '../../../utils/context.ts';
 import { fresh, KINDS, step, type AlertEvent, type Persisted } from '../machine.ts';
-import { containersOf } from '../../stacks/index.ts';
+import { agentContainer, containersOf } from '../../stacks/index.ts';
 import {
   ALERT_BACKLOG_S,
   MEMORY_AVAILABLE_MIN,
@@ -784,6 +786,31 @@ export function storageReadings(
   return out;
 }
 
+// Which agent's Accounts app to ask, and in which container (none: the host agent's); undefined while it isn't running.
+async function reachOf(host: Host, id: string): Promise<{ agentId: string; cid: string | null } | undefined> {
+  if (id === HOST_AGENT) {
+    const ha = host.cluster().host_agent;
+    return ha && hostAgentFolder(host) ? { agentId: ha.id, cid: null } : undefined;
+  }
+  const agent = host.cluster().agents.find((a) => a.id === id);
+  const cid = agent ? await agentContainer(host, id) : undefined;
+  return cid ? { agentId: id, cid } : undefined;
+}
+
+// The notice in each agent's most recently active T3 chat, through its Accounts app; one that refused is a line in the
+// activity log.
+export async function tellAgents(host: Host, tell: Tell): Promise<void> {
+  for (const id of tell.agents) {
+    const reach = await reachOf(host, id);
+    if (!reach) continue;
+    const why = await askAccounts(host, reach.agentId, reach.cid, runtime.notice, { text: tell.text }).then(
+      () => '',
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    if (why) host.events.record('alert', `Could not tell ${id} in T3`, why, false);
+  }
+}
+
 // One look: every sensor's readings through their machines, the file saved. A sensor that throws is skipped (the
 // loop's guard logs it) only after the others ran.
 export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at = now()): Promise<AlertNotice[]> {
@@ -809,7 +836,7 @@ export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at =
   host.store.dump('alerts.json', file);
   for (const n of notices) {
     const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
-    if (tell) await host.t3.tell(host, tell);
+    if (tell) await tellAgents(host, tell);
   }
   if (failed.length) throw new Error(failed.join('; '));
   return notices;

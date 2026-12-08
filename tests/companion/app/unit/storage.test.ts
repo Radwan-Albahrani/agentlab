@@ -120,12 +120,12 @@ test('the ledger is kept in its own table, which the hub reads', () => {
   expect(data.history.map((h) => h[0])).toEqual(['received', 'sent']);
 });
 
-test('where the owner works and the default project are live settings', () => {
+test('where the owner works and the default project are live settings', async () => {
   projects.useProfiles(() => new Map());
-  expect(projects.route('errand').project).toBe('/workspace');
+  expect((await projects.route('errand')).project).toBe('/workspace');
   setSettings({ org: 'Example Co', default_project: '/workspace/app' });
   expect(config.org()).toBe('Example Co');
-  expect(projects.route('errand')).toEqual(projects.made('/workspace/app', 'default', 'nothing named a project'));
+  expect(await projects.route('errand')).toEqual(projects.made('/workspace/app', 'default', 'nothing named a project'));
   const t = state.newTask('C9', '9.3', 'T9', 'Named', 'f9', '9.3', null, projects.made('/workspace/x', 'named', 'x'));
   expect(t.route).toEqual({ project: '/workspace/x', by: 'named', why: 'x' });
   expect('project' in t).toBe(false);

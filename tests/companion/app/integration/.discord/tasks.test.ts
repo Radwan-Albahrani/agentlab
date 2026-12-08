@@ -317,7 +317,7 @@ test('a usage limit pauses and resumes with plain lines', async () => {
   agent();
   await say('long job');
   const [, task] = onlyTask();
-  snap('completed', "You've hit your 5-hour limit · resets 1:50am (Asia/Riyadh)");
+  snap('completed', "You've hit your 5-hour limit · resets 1:50am (Asia/Riyadh)", { limit: [true, null] });
   task.quiet_since = 1;
   api.calls.length = 0;
   await tasks.tick(task);
@@ -339,8 +339,7 @@ test('a busy model notice is plain text with the countdown', async () => {
   agent();
   await say('long job');
   const [, task] = onlyTask();
-  snap('failed');
-  spyOn(t3, 'runError').mockReturnValue('{"message": "Selected model is at capacity"}');
+  snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
   task.quiet_since = 1;
   api.calls.length = 0;
   await tasks.tick(task);

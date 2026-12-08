@@ -129,10 +129,11 @@ class Stack {
       // the container of a stack: c-<its compose project>
       return [0, `c-${(cmd[cmd.indexOf('--filter') + 1] ?? '').split('=').at(-1) ?? ''}`];
     }
-    if (cmd[0] === 'docker' && cmd[1] === 'exec' && cmd.at(-2) === 'agent-t3') {
-      const id = (cmd[4] ?? '').replace('c-agentlab-agent-', '');
+    if (cmd[0] === 'docker' && cmd[1] === 'exec' && cmd.includes('curl')) {
+      const id = (cmd[5] ?? '').replace('c-agentlab-agent-', '');
       const live = (this.t3[id] ?? []).filter(([, , s]) => !SETTLED.has(s)).map(([r, t]) => [r, t]);
-      return [0, JSON.stringify(cmd.at(-1) === 'busy' ? live.length > 0 : live)];
+      const body = cmd.at(-1)?.endsWith('/api/t3/busy') ? { busy: live.length > 0 } : { runs: live };
+      return [0, `${JSON.stringify(body)}\n200`];
     }
     if (cmd[0] === 'docker' && cmd[1] === 'inspect') return [0, 'agentlab/agent:latest\tsha256:running'];
     if (cmd[0] === 'docker' && cmd[1] === 'image' && cmd[2] === 'inspect') {
@@ -204,10 +205,13 @@ describe('ImageRedeploy', () => {
 });
 
 describe('AskT3', () => {
-  // the host asks the agent (agent-t3 in its container); it never opens the agent's database
+  // the host asks the agent's Accounts app (curl in its container); it never opens the agent's database
   const cfg = resolve();
   const sara = cfg.agents[0] as config.AgentCfg;
   let calls: string[][];
+
+  // the Accounts app's answer: its body and status, as curl prints them
+  const said = (body: unknown, status = 200): string => `${JSON.stringify(body)}\n${status}`;
 
   function ask(opts: { running?: boolean; rc?: number; out?: string; timeout?: boolean } = {}): [boolean, unknown] {
     const { running = true, rc = 0, out = '', timeout = false } = opts;
@@ -221,16 +225,31 @@ describe('AskT3', () => {
     return [deploy.agentBusy(cfg, sara), update.inflight(cfg, sara)];
   }
 
-  test('asks the running container as the agent', () => {
-    expect(ask({ out: 'true' })).toEqual([true, []]);
-    expect(calls[1]).toEqual(['docker', 'exec', '-u', 'agent', 'c1', 'agent-t3', 'busy']);
-    expect(calls[3]?.at(-1)).toBe('inflight');
+  test('asks the running container as the agent, of its Accounts app on loopback', () => {
+    expect(ask({ out: said({ busy: true }) })).toEqual([true, []]);
+    expect(calls[1]?.slice(0, 6)).toEqual(['docker', 'exec', '-i', '-u', 'agent', 'c1']);
+    expect(calls[1]?.at(-1)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/t3\/busy$/);
+    expect(calls[3]?.at(-1)).toEndWith('/api/t3/inflight');
     expect(calls[0]).toContain('label=com.docker.compose.service=agent');
-    expect(ask({ out: 'false' })).toEqual([false, []]);
-    expect(ask({ out: '[["r1", "t1"], ["r2", "t1"]]' })[1]).toEqual([
+    expect(ask({ out: said({ busy: false }) })).toEqual([false, []]);
+    expect(
+      ask({
+        out: said({
+          runs: [
+            ['r1', 't1'],
+            ['r2', 't1'],
+          ],
+        }),
+      })[1],
+    ).toEqual([
       ['r1', 't1'],
       ['r2', 't1'],
     ]);
+  });
+
+  test("the agent's key goes in on stdin, never in the command line", () => {
+    ask({ out: said({ busy: false }) });
+    expect(calls[1]?.join(' ')).not.toContain('x-agent-key');
   });
 
   test('a stopped agent has nothing in progress', () => {
@@ -239,11 +258,12 @@ describe('AskT3', () => {
   });
 
   test('no answer counts as busy, with nothing known in flight', () => {
-    expect(ask({ rc: 1, out: 'agent-t3: database is locked' })).toEqual([true, []]);
+    expect(ask({ rc: 7, out: 'curl: (7) Failed to connect' })).toEqual([true, []]);
     expect(ask({ rc: 126, out: 'OCI runtime exec failed' })).toEqual([true, []]);
+    expect(ask({ out: said({ error: 'T3 could not be reached' }, 503) })).toEqual([true, []]);
     expect(ask({ out: 'Traceback ...' })).toEqual([true, []]);
-    expect(ask({ out: '{"busy": 1}' })).toEqual([true, []]);
-    expect(ask({ out: '[["r1"]]' })).toEqual([true, []]);
+    expect(ask({ out: said({ busy: 1 }) })).toEqual([true, []]);
+    expect(ask({ out: said({ runs: [['r1']] }) })).toEqual([true, []]);
     expect(ask({ timeout: true })).toEqual([true, []]);
   });
 });

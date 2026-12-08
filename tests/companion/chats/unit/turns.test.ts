@@ -1,7 +1,5 @@
-import { bot, fresh, got, setSettings, slack, t3Quiet } from '../../support/harness.ts';
+import { bot, fresh, got, IDLE_RECORD, setSettings, slack, t3Quiet } from '../../support/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { epoch, stamp } from '@agentlab/t3/db';
 import { RESTART_CUT_S } from '@agentlab/t3/ended';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
@@ -15,7 +13,7 @@ import type { Json, Task } from '#companion/src/shapes.ts';
 import { key, state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';
 import * as tasks from '#companion/src/tasks.ts';
-import { aTask, agentSends, noT3Rows, snapshot, t3Rows } from '../../support/helpers-tasks.ts';
+import { aTask, agentSends, snapshot } from '../../support/helpers-tasks.ts';
 
 beforeEach(async () => {
   await fresh();
@@ -23,7 +21,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   mock.restore();
-  noT3Rows();
 });
 
 const ERRAND_CASE: Task['case'] = {
@@ -35,11 +32,6 @@ const ERRAND_CASE: Task['case'] = {
 
 function snap(status: string | null, answer: string | null = null, extra: Partial<t3.Snapshot> = {}): void {
   spyOn(t3, 'snapshot').mockImplementation(snapshot(status, answer, extra));
-}
-
-// The T3 server started `s` seconds ago.
-function restartedAgo(s: number): void {
-  spyOn(t3, 'serverStarted').mockReturnValue(Date.now() / 1000 - s);
 }
 
 function kinds(t: Task, ...fields: string[]): unknown[][] {
@@ -75,8 +67,7 @@ test('a turn ending in a question answered by message closes and asks', async ()
 
 test('a busy model gets an automatic continue', async () => {
   t3Quiet();
-  snap('failed');
-  spyOn(t3, 'runError').mockReturnValue('{"message": "Selected model is at capacity"}');
+  snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
@@ -87,8 +78,7 @@ test('a busy model gets an automatic continue', async () => {
 test('with auto retry off the failure is reported', async () => {
   t3Quiet();
   setSettings({ auto_retry: false });
-  snap('failed');
-  spyOn(t3, 'runError').mockReturnValue('{"message": "Selected model is at capacity"}');
+  snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
@@ -187,8 +177,11 @@ test('a child cut off by a restart holds the turn until T3 resumes it', async ()
   // the lead ended its turn waiting on QA; a restart interrupted QA's run: nothing is over yet
   t3Quiet();
   const before = new Date(Date.now() - 5000).toISOString();
-  restartedAgo(10);
-  snap('completed', 'Waiting on the QA child thread.', { last_done: before, interrupted_at: stamp() });
+  snap('completed', 'Waiting on the QA child thread.', {
+    last_done: before,
+    interrupted_at: stamp(),
+    interrupted_cut: 'restart',
+  });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
@@ -199,7 +192,11 @@ test('a helper cut well before the lead ran and ended again does not hold the tu
   // a usage limit cut a helper, the lead started it again and finished 132 s later: nothing is left for T3 to resume
   t3Quiet();
   const cut = new Date(Date.now() - 132_000).toISOString();
-  snap('completed', 'The review is published.', { last_done: stamp(), interrupted_at: cut });
+  snap('completed', 'The review is published.', {
+    last_done: stamp(),
+    interrupted_at: cut,
+    interrupted_cut: 'restart',
+  });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
@@ -210,8 +207,11 @@ test('a helper cut just before the lead ended still holds the turn for T3 to res
   // a restart cut QA and the lead's carried-on turn ended at once, before T3 got to QA
   t3Quiet();
   const cut = new Date(Date.now() - 30_000).toISOString();
-  restartedAgo(31);
-  snap('completed', 'Waiting on the QA child thread.', { last_done: stamp(), interrupted_at: cut });
+  snap('completed', 'Waiting on the QA child thread.', {
+    last_done: stamp(),
+    interrupted_at: cut,
+    interrupted_cut: 'restart',
+  });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
@@ -219,7 +219,10 @@ test('a helper cut just before the lead ended still holds the turn for T3 to res
 
 test('a cut off run that T3 never resumes ends the turn after the grace', async () => {
   t3Quiet();
-  snap('completed', 'Waiting on the QA child thread.', { interrupted_at: '2026-01-01T00:00:00Z' });
+  snap('completed', 'Waiting on the QA child thread.', {
+    interrupted_at: '2026-01-01T00:00:00Z',
+    interrupted_cut: 'restart',
+  });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
@@ -301,12 +304,11 @@ for (const ask of ['status?', 'btw did you run the e2e tests?', '/btw which bran
       t3Quiet();
       const sent: string[] = [];
       const asked: string[] = [];
-      spyOn(t3, 'busy').mockReturnValue(busy);
       spyOn(t3, 'send').mockImplementation((_tid, msg) => {
         sent.push(msg);
         return Promise.resolve({ ok: true });
       });
-      spyOn(t3, 'digest').mockReturnValue('Running: yes\n- reasoning: running the e2e tests');
+      spyOn(t3, 'digest').mockResolvedValue('Running: yes\n- reasoning: running the e2e tests');
       spyOn(t3, 'triage').mockImplementation((prompt) => {
         asked.push(prompt);
         return Promise.resolve({ ok: true, text: 'Running the e2e tests.', error: '' });
@@ -326,11 +328,10 @@ for (const ask of ['status?', 'btw did you run the e2e tests?', '/btw which bran
 
 test('without the quick model a status ask gets the plain summary', async () => {
   t3Quiet();
-  spyOn(t3, 'digest').mockReturnValue('');
+  spyOn(t3, 'digest').mockResolvedValue('');
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'down' });
   snap('completed', 'x', { running: true });
-  spyOn(t3, 'openRunSince').mockReturnValue(null);
-  spyOn(t3, 'lastAnswer').mockReturnValue('Half way through the migration.');
+  spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, last_answer: 'Half way through the migration.' });
   await tasks.followUp(aTask(), 'status?', null, '9.6', 'thread');
   expect(bot.text()).toContain('Half way through the migration');
 });
@@ -339,7 +340,7 @@ for (const mode of ['private', 'shared'] as const) {
   test(`a colleague's status ask gets the record only in a shared case: ${mode}`, async () => {
     // private: the agent's work is for the owner, so the ask goes to the agent; shared: the thread is public anyway
     t3Quiet();
-    spyOn(t3, 'digest').mockReturnValue('r');
+    spyOn(t3, 'digest').mockResolvedValue('r');
     spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'Reviewing PR 6257.', error: '' });
     const t = aTask({
       who: 'U_ALEX',
@@ -363,7 +364,7 @@ for (const delivery of ['queued', 'started']) {
   test(`a follow-up that waits behind the running turn says so: ${delivery}`, async () => {
     t3Quiet();
     spyOn(t3, 'send').mockResolvedValue({ ok: true, delivery });
-    spyOn(t3, 'digest').mockReturnValue('r');
+    spyOn(t3, 'digest').mockResolvedValue('r');
     spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'Running the deep reviews.', error: '' });
     await tasks.followUp(aTask(), 'the table looks broken on mobile', null, '9.7', 'thread');
     const { settled } = await import('#companion/src/later.ts');
@@ -451,7 +452,6 @@ test('a task too big for the standard model moves once to the default model in t
   t3Quiet();
   const switched: string[] = [];
   const sent: [string, string][] = [];
-  const runs = { after: false };
   spyOn(t3, 'escalate').mockImplementation((tid) => {
     switched.push(tid);
     return Promise.resolve({ ok: true });
@@ -460,7 +460,6 @@ test('a task too big for the standard model moves once to the default model in t
     sent.push([tid, msg]);
     return Promise.resolve({ ok: true });
   });
-  spyOn(t3, 'runAfter').mockImplementation(() => runs.after);
   const t = aTask({ extra: { model: 'standard' } });
   await agentSends(t, [{ type: 'escalate', why: 'needs a code change' }]);
   expect(switched).toEqual(['T1']);
@@ -472,8 +471,7 @@ test('a task too big for the standard model moves once to the default model in t
   await tasks.tick(t); // the standard run is over, the default model's has yet to start: the turn goes on
   expect(machine.running(t)).toBe(true);
   expect(bot.text()).not.toContain('escalated');
-  runs.after = true;
-  snap('completed', 'Fixed it: PR #12.');
+  snap('completed', 'Fixed it: PR #12.', { requested: stamp(Date.now() / 1000 + 60) }); // the default model's run began
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.text()).toContain('Fixed it');
@@ -487,8 +485,7 @@ test('a task too big for the standard model moves once to the default model in t
 test('a run a T3 restart cancelled holds the turn until T3 carries on', async () => {
   t3Quiet();
   const t = aTask();
-  restartedAgo(5);
-  snap('cancelled');
+  snap('cancelled', null, { last_cut: 'restart' });
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(bot.text()).not.toContain('Stopped');
@@ -512,8 +509,11 @@ const ago = (s: number) => stamp(Date.now() / 1000 - s);
 test('a run interrupted with no restart around is its owner stopping it in T3: stopped, no grace', async () => {
   t3Quiet();
   const t = aTask();
-  restartedAgo(3600);
-  snap('interrupted', null, { last_done: ago(RESTART_CUT_S + 5), interrupted_at: ago(RESTART_CUT_S + 5) });
+  snap('interrupted', null, {
+    last_done: ago(RESTART_CUT_S + 5),
+    interrupted_at: ago(RESTART_CUT_S + 5),
+    interrupted_cut: 'owner',
+  });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped');
 });
@@ -521,8 +521,7 @@ test('a run interrupted with no restart around is its owner stopping it in T3: s
 test('an interrupt after the server started and under the window ago is unsure: the turn looks again', async () => {
   t3Quiet();
   const t = aTask();
-  restartedAgo(3600);
-  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5) });
+  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5), interrupted_cut: 'unsure' });
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
 });
@@ -530,12 +529,14 @@ test('an interrupt after the server started and under the window ago is unsure: 
 test('a run interrupted right after a T3 restart is held for T3 to resume it, then stopped once the grace is over', async () => {
   t3Quiet();
   const t = aTask();
-  restartedAgo(30);
-  snap('interrupted', null, { last_done: ago(20), interrupted_at: ago(20) });
+  snap('interrupted', null, { last_done: ago(20), interrupted_at: ago(20), interrupted_cut: 'restart' });
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
-  restartedAgo(RESUME_GRACE + 100);
-  snap('interrupted', null, { last_done: ago(RESUME_GRACE + 1), interrupted_at: ago(RESUME_GRACE + 1) });
+  snap('interrupted', null, {
+    last_done: ago(RESUME_GRACE + 1),
+    interrupted_at: ago(RESUME_GRACE + 1),
+    interrupted_cut: 'restart',
+  });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped');
 });
@@ -543,14 +544,13 @@ test('a run interrupted right after a T3 restart is held for T3 to resume it, th
 test("the owner's stop through the companion is never read as a restart's cut, even right after a restart", async () => {
   t3Quiet();
   const t = aTask();
-  restartedAgo(30);
   snap('', null, { running: true });
   const stop = spyOn(t3, 'stop').mockResolvedValue({ ok: true });
   spyOn(t3, 'settles').mockResolvedValue(false); // T3 slow to show it settled: not told stopped yet
   expect(await tasks.stopByOwner(t)).toContain('still shows it running');
   expect(stop).toHaveBeenCalled();
   expect(t.owner_stop).toBeGreaterThan(0);
-  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5) });
+  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5), interrupted_cut: 'restart' }); // just restarted
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped'); // its own pass ends it at once
 });
@@ -641,25 +641,4 @@ test('after a T3 turn the next Slack message is answered in Slack', async () => 
   expect(bot.text()).toContain('Deployed.');
   expect(bot.text()).not.toContain('6832');
   expect(kinds(t, 'kind', 'to', 'text')).toEqual([['final', 'thread', 'Deployed.']]);
-});
-
-test("the latest ask is the owner's only when they typed it in T3", () => {
-  const db = t3Rows();
-  const add = db.prepare(
-    `insert into orchestration_v2_projection_messages (message_id, thread_id, role, streaming, created_at, payload_json)
-     values (?, 'T1', 'user', 0, ?, ?)`,
-  );
-  // T3's message payloads: the companion's ask (mcp), the owner typing (mobile), T3's own note (server), the companion's
-  const payloads = JSON.parse(
-    readFileSync(join(import.meta.dir, '..', '..', 'support', 'fixtures', 't3', 'asks.json'), 'utf8'),
-  ) as Json[];
-  const ask = (n: number): string | null => {
-    add.run(`m${n}`, `2026-12-02T15:5${n}:00Z`, JSON.stringify(payloads[n]));
-    return t3.snapshot('T1', '9999').typed;
-  };
-  expect(ask(0)).toBeNull();
-  expect(ask(1)).toBe('Why the PR title change');
-  expect(ask(2)).toBe('Why the PR title change');
-  expect(ask(3)).toBeNull();
-  db.close();
 });

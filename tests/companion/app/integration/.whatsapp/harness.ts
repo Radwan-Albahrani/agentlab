@@ -4,7 +4,7 @@
 // Events go through the transport's handleEvent (the webhook's path after its signature check) into routing and the
 // real shared modules; only GOWA (platform's chat/whatsapp/fake.ts), T3 and GitHub are faked. Every GOWA request is recorded.
 import './apps.ts';
-import { fresh, setSettings } from '../../../support/harness.ts';
+import { fresh, setSettings, t3Quiet } from '../../../support/harness.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
@@ -78,10 +78,7 @@ export function agent(): Agent {
   const log: Agent = { started: [], sent: [] };
   spyOn(t3, 'agentUp').mockResolvedValue(true);
   spyOn(t3, 'release').mockResolvedValue({ ok: true });
-  spyOn(t3, 'busy').mockReturnValue(false);
-  spyOn(t3, 'waitingQuestion').mockReturnValue(false);
-  spyOn(t3, 'hasOpenRun').mockReturnValue(false);
-  spyOn(t3, 'runError').mockReturnValue('');
+  t3Quiet();
   spyOn(t3, 'send').mockImplementation((tid: string, msg: string) => {
     log.sent.push([tid, msg]);
     return Promise.resolve({ ok: true });

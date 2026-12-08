@@ -154,4 +154,5 @@ export async function closeQueues(): Promise<void> {
   if (mode.kind !== 'queue') return;
   for (const q of mode.queues.values()) await q.close();
   mode.queues.clear();
+  mode = { kind: 'inline', runs: [], ids: new Set() }; // closed queues are not reopened by a later call
 }

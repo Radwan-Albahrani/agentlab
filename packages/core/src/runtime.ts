@@ -1,0 +1,196 @@
+// What the rest of agentlab asks of an agent's T3, answered by that agent's Accounts app on :8790, the only process that
+// opens its T3: how busy its chats are and what a phone-ping poll reads (the hub), whether a turn runs and which
+// worktrees its chats use (the host, agentctl), a notice into its
+// newest chat (the host's alerts), its projects and a chat started in one (agentctl), and T3's restart and health (the
+// agent's updater). Every call carries the agent's Accounts key, like contracts' `accounts`. Times are epoch seconds;
+// a watch mark is T3's own time text, compared as text.
+import { z } from 'zod';
+import { call, Done } from './rpc.ts';
+
+// A chat working or waiting on its owner right now: for the agent's owner alone.
+export const RunningChat = z.object({
+  thread: z.string(),
+  title: z.string(),
+  since: z.number(), // when its run was asked for
+  waiting: z.boolean(), // asking a question or an approval
+  background: z.boolean(), // started through T3's API, e.g. a companion's review
+});
+export type RunningChat = z.infer<typeof RunningChat>;
+
+// A chat a usage limit paused, with nothing run in it since; a subagent's folds into its lead's.
+export const PausedChat = z.object({
+  thread: z.string(),
+  title: z.string(),
+  run: z.string(), // the stopped run
+  stopped: z.number(),
+  resets_at: z.number().nullable(), // null when nothing says
+  background: z.boolean(),
+});
+export type PausedChat = z.infer<typeof PausedChat>;
+
+export const SinceFailing = z.enum(['failed', 'working', 'recovered']);
+export type SinceFailing = z.infer<typeof SinceFailing>;
+
+// A chat whose newest run failed in the last hours (a usage limit's stop is no failure), in T3's own words: its error's
+// message ('' when it has none) and its last message.
+export const FailedChat = z.object({
+  thread: z.string(),
+  title: z.string(),
+  at: z.number(),
+  error: z.string(),
+  said: z.string(),
+  background: z.boolean(),
+  since: SinceFailing, // what it did after: working again now, finished a run since, or nothing yet
+});
+export type FailedChat = z.infer<typeof FailedChat>;
+
+// How busy the agent is, as counts and its owner's own chats (never what they say), with its ids for links into T3's
+// app ('' each until T3 has them).
+export const Activity = z.object({
+  environment: z.string(), // T3's environment id
+  newest: z.string(), // the owner's newest chat
+  chats: z.array(RunningChat), // newest first
+  running: z.number().int(),
+  background: z.number().int(),
+  waiting: z.number().int(),
+  done: z.number().int(), // finished in the last hours
+  failed: z.number().int(),
+  recovered: z.number().int(), // of the failed, those that finished a run since
+  paused: z.array(PausedChat), // newest stop first
+  failedChats: z.array(FailedChat), // newest failure first
+});
+export type Activity = z.infer<typeof Activity>;
+
+// How far a ping poll has read: the newest run end and the newest request it has seen.
+export const WatchMark = z.object({ runs: z.string(), requests: z.string() });
+export type WatchMark = z.infer<typeof WatchMark>;
+
+// No mark yet: only where T3 is now (the hub starts from now, no backlog). jobs: the top-level chats it follows, each
+// with its latest run, its project and when its first run was asked for.
+export const WatchAsk = z.object({
+  mark: WatchMark.nullable(),
+  jobs: z.array(
+    z.object({ tid: z.string(), rid: z.string(), projId: z.string().nullable(), start: z.string().nullable() }),
+  ),
+});
+export type WatchAsk = z.infer<typeof WatchAsk>;
+
+export const FinishedRun = z.object({
+  rid: z.string(),
+  tid: z.string(),
+  status: z.string().nullable(),
+  started: z.string().nullable(),
+  done: z.string().nullable(),
+  title: z.string().nullable(),
+  worker: z.boolean(),
+  projId: z.string().nullable(),
+  proj: z.string().nullable(),
+  limited: z.boolean(), // failed on a usage limit: paused, not failed (the agent's resumer continues it)
+});
+export type FinishedRun = z.infer<typeof FinishedRun>;
+
+export const NewRequest = z.object({
+  rqid: z.string(),
+  tid: z.string(),
+  kind: z.string().nullable(),
+  created: z.string().nullable(),
+  status: z.string().nullable(),
+  title: z.string().nullable(),
+  proj: z.string().nullable(),
+});
+export type NewRequest = z.infer<typeof NewRequest>;
+
+export const WorkerRun = z.object({
+  projectId: z.string(),
+  requestedAt: z.string(),
+  going: z.boolean(), // no end time, and not cancelled
+});
+export type WorkerRun = z.infer<typeof WorkerRun>;
+
+// A question's or an approval's turn item, as T3 wrote it.
+export const RequestItem = z.record(z.string(), z.unknown());
+export type RequestItem = z.infer<typeof RequestItem>;
+
+// What one phone-ping poll reads.
+export const Watched = z.object({
+  start: WatchMark.nullable(), // only when asked with no mark
+  runs: z.array(FinishedRun), // ended after the mark, oldest first
+  requests: z.array(NewRequest), // made after the mark, oldest first
+  texts: z.record(z.string(), z.string()), // run -> its last assistant message (the jobs' and the runs', not workers')
+  running: z.array(z.string()), // of those chats, the ones with a run going
+  workers: z.array(WorkerRun), // in their projects since the oldest of them began
+  items: z.record(z.string(), z.array(RequestItem)), // chat with a pending request -> its newest request turn items
+});
+export type Watched = z.infer<typeof Watched>;
+
+// One worktree's chats: when the last finished (null while one is live), whether one runs or a usage limit paused it
+// lately, how many are not archived or deleted, and when those last started or ended a run.
+export const WorktreeUse = z.object({
+  done: z.number().nullable(),
+  running: z.boolean(),
+  open: z.number().int(),
+  last: z.number(),
+});
+export type WorktreeUse = z.infer<typeof WorktreeUse>;
+
+// A T3 project's folder; a removed one stays listed (T3 keeps its row), so a project its person removed stays removed.
+export const Project = z.object({ path: z.string(), deleted: z.boolean() });
+export type Project = z.infer<typeof Project>;
+
+export const runtime = {
+  activity: call({ method: 'GET', path: '/api/t3/activity', input: z.object({}), output: Activity }),
+  watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
+  // whether a run is in progress (no T3 database yet: none)
+  busy: call({ method: 'GET', path: '/api/t3/busy', input: z.object({}), output: z.object({ busy: z.boolean() }) }),
+  // [run id, thread id] of every run without a finished status
+  inflight: call({
+    method: 'GET',
+    path: '/api/t3/inflight',
+    input: z.object({}),
+    output: z.object({ runs: z.array(z.tuple([z.string(), z.string()])) }),
+  }),
+  // per worktree path (as the agent sees it) its chats' use; known false before T3 has a database
+  worktrees: call({
+    method: 'GET',
+    path: '/api/t3/worktrees',
+    input: z.object({}),
+    output: z.object({ known: z.boolean(), trees: z.record(z.string(), WorktreeUse) }),
+  }),
+  // a short notice into the owner's most recently active chat: the chat it went to, '' when there is none
+  notice: call({
+    method: 'POST',
+    path: '/api/t3/notice',
+    input: z.object({ text: z.string().min(1).max(4000) }),
+    output: z.object({ chat: z.string() }),
+  }),
+  projects: call({
+    method: 'GET',
+    path: '/api/t3/projects',
+    input: z.object({}),
+    output: z.object({ projects: z.array(Project) }),
+  }),
+  // makes a folder a T3 project (already one is fine)
+  addProject: call({
+    method: 'POST',
+    path: '/api/t3/projects/add',
+    input: z.object({ title: z.string().min(1).max(120), path: z.string().min(1) }),
+    output: Done,
+  }),
+  // a chat in a project (made one first), on T3's default model when its provider is on, else the best model of an
+  // enabled provider: its thread; 409 when T3 has no model to run it on or refused it
+  startChat: call({
+    method: 'POST',
+    path: '/api/t3/chats/start',
+    input: z.object({
+      project: z.string().min(1),
+      projectTitle: z.string().min(1).max(120),
+      title: z.string().min(1).max(120),
+      prompt: z.string().min(1),
+    }),
+    output: z.object({ thread: z.string() }),
+  }),
+  // T3's server restarted (supervisord)
+  restart: call({ method: 'POST', path: '/api/t3/restart', input: z.object({}), output: Done }),
+  // T3's server answers on its port
+  health: call({ method: 'GET', path: '/api/t3/health', input: z.object({}), output: z.object({ up: z.boolean() }) }),
+} as const;

@@ -11,7 +11,7 @@ import { companions, displayName, ids, isHostAgent } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion } from '../ctx.ts';
 import type { Whose } from '../queue.ts';
 import { Refusal } from '../store/files.ts';
-import type { View } from './common.ts';
+import { ownT3Ready, type View } from './common.ts';
 
 type JobsApi = Client<typeof jobs>;
 
@@ -127,6 +127,7 @@ async function through<T>(s: Source, work: () => Promise<T>): Promise<T> {
 
 export async function jobsPage(v: View): Promise<JobsPage> {
   const all = sources(v);
+  await ownT3Ready(v); // a T3 chat's link names its agent's environment, which the agent answers
   const held = v.ctx.viewer.admin ? v.hub.host.snapshot().then((s) => s.held) : Promise.resolve([]);
   const read = await Promise.all(
     all.map(async (s) => {
@@ -165,6 +166,7 @@ export async function jobDetail(
   id: string,
 ): Promise<{ job: HubJob; log: string[] }> {
   const s = sourceOf(v, source);
+  await ownT3Ready(v);
   const got = await through(s, () => s.api().get({ queue, id }));
   const owned = s.kind === 'hub' ? await hubOwned(v, got.job) : s.owned;
   if (owned === null) throw new Refusal('That is not yours to see.');

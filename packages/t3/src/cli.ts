@@ -1,7 +1,6 @@
 // How agentlab reaches T3 in the agent: its CLI for starting chats and sending to them, its WebSocket RPC (on a
 // short-lived token) for what the CLI can't do (answer a question, stop, change a chat's model, archive), and its own
 // MCP tools for reading a chat's questions. Only this package runs them.
-import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Effect } from 'effect';
@@ -32,32 +31,16 @@ export interface Reach {
   exec: Run;
 }
 
-// How T3's CLI is started and run: in the agent, in an agent's container from the host, or as the host agent.
+// How T3's CLI is started and run: in the agent (the host agent too), beside the Accounts app.
 export interface Cli {
   t3: string[]; // the argv that starts it
   exec: Run;
   cwd?: string;
-  via: 'agent' | 'container' | 'host-agent';
 }
 
-// In the agent: the running server's own t3, from its workspace.
+// The running server's own t3, from the agent's workspace.
 export function inAgent(r: Pick<Reach, 'home' | 'workspace' | 'exec'>): Cli {
-  return { t3: [binary(r.home)], exec: r.exec, cwd: r.workspace, via: 'agent' };
-}
-
-// An agent's T3 from the host: through docker exec, as the agent, in `workdir`.
-export function inContainer(container: string, workdir: string, exec: Run): Cli {
-  return { t3: ['docker', 'exec', '-i', '-u', 'agent', '-w', workdir, container, 't3'], exec, via: 'container' };
-}
-
-// The host agent's T3: run with its HOME and PATH, from its workspace.
-export function asHostAgent(home: string, workspace: string, path: string, exec: Run): Cli {
-  return {
-    t3: [binary(join(home, '.t3'))],
-    exec: (argv, opts = {}) => exec(argv, { ...opts, env: { ...process.env, HOME: home, PATH: path } }),
-    cwd: workspace,
-    via: 'host-agent',
-  };
+  return { t3: [binary(r.home)], exec: r.exec, cwd: r.workspace };
 }
 
 // `t3 <args>` through the Cli.
@@ -266,17 +249,6 @@ export async function orchestrate(r: Reach, label: string, command: Json): Promi
   return withToken(r, label, 'agentlab-accounts', (token) =>
     dispatchCommand(socketOf(r.mcp), token, { ...command, commandId }),
   );
-}
-
-// What `agent-t3 <args>` (the agent's T3 helper) prints, parsed; undefined when it fails or prints no JSON.
-export async function agentT3(r: Reach, ...args: string[]): Promise<unknown> {
-  const done = await r.exec(['agent-t3', ...args], { timeoutMs: 120_000 });
-  if (done.code !== 0) return undefined;
-  try {
-    return JSON.parse(done.stdout) as unknown;
-  } catch {
-    return undefined;
-  }
 }
 
 // `message.dispatch` for T3's orchestration socket: a message into a chat under ids derived from `key`, so T3's

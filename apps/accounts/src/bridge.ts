@@ -9,7 +9,7 @@ import { Effect } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
-import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
+import { bridge, KEY_HEADER, LIMITED } from '@agentlab/core/bridge';
 import { levelOf, type Effort, type ModelSettings, type Tier } from '@agentlab/core/models';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
@@ -24,6 +24,8 @@ import { toMs } from '@agentlab/platform/utils/time';
 import { release } from './queue.ts';
 import { loginChangedAt } from './signin.ts';
 import { T3Refused, T3Unreachable, type Model } from '@agentlab/t3';
+import { parse as limitOf } from '@agentlab/t3/db/limits';
+import { RuntimeController, type Run } from './features/runtime/index.ts';
 import { modelSettingsOf, t3, t3Of } from './t3.ts';
 import type { WatchDeps } from './watch/engine.ts';
 import { serveWatchBridge } from './watch/routes.ts';
@@ -35,6 +37,7 @@ export interface BridgeDeps {
   features: Pick<Features, 'chats' | 'waits' | 'models' | 'reviews' | 'runReviews'>;
   agentQueue: Queue;
   watch?: WatchDeps | undefined; // PR watches (watch/routes.ts)
+  run?: Run | undefined; // the reads of the companion's chats (features/runtime)
 }
 
 // The companion whose key `key` is (constant time); '' when it is none of theirs.
@@ -280,6 +283,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       return { ok: true as const };
     });
     if (b.watch) serveWatchBridge(scope, b.watch, caller);
+    if (b.run) RuntimeController.companion(scope, b.run);
     done();
   });
 }
@@ -288,5 +292,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
 function t3Failed(error: unknown, what = 'T3'): never {
   const why = error instanceof T3Unreachable || error instanceof T3Refused ? error.why : String(error);
   if (why.endsWith('t3 timed out')) throw refuse(504, 't3 timed out');
+  const [limited, resetsAt] = limitOf(why);
+  if (limited) throw refuse(LIMITED, `${what}: ${why}`.slice(0, 400), { resets_at: resetsAt });
   throw refuse(502, `${what}: ${why}`.slice(0, 400));
 }

@@ -8,8 +8,6 @@ import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { logger } from '@agentlab/platform/log';
 import type { Job } from 'bullmq';
 import { eventSink } from '#host/src/features/events/index.ts';
-import { worktreeUse } from '#host/src/janitor/hostagent.ts';
-import { tellAgents } from '#host/src/watch/alerts.ts';
 import type { Enqueue, Host, JobRef } from '#host/src/utils/context.ts';
 import type { Ran, Run, RunOptions } from '#host/src/utils/run.ts';
 import { pathsOf } from '#host/src/utils/settings.ts';
@@ -93,7 +91,6 @@ export function fakeHost(opts: { data?: string; cluster?: Partial<ClusterJson> }
     agentctl: '/repo/cli/agentctl',
     secretsMap: map,
     enqueue,
-    t3: { tell: tellAgents, worktreeUse },
   };
   return fake;
 }
@@ -140,4 +137,18 @@ export async function rejection(promise: Promise<unknown> | undefined): Promise<
 export function write(path: string, text: string): void {
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, text);
+}
+
+// What curl prints for an agent's Accounts app answering `body` with `status` (the body, then the status line).
+export function accountsAnswer(body: unknown, status = 200): { code: number; out: string } {
+  return { code: 0, out: `${JSON.stringify(body)}\n${status}` };
+}
+
+// Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (null while one is live).
+export function worktreesAnswer(done: Record<string, number | null>): { code: number; out: string } {
+  const use = (at: number | null) => ({ done: at, running: at === null, open: 1, last: at ?? 0 });
+  return accountsAnswer({
+    known: true,
+    trees: Object.fromEntries(Object.entries(done).map(([wt, at]) => [wt, use(at)])),
+  });
 }

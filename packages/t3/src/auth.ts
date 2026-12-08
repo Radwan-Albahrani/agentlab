@@ -54,7 +54,7 @@ export function pair(c: Cli, ask: PairingAsk): Effect.Effect<PairingLink, T3Unre
   const args = ['auth', 'pairing', 'create', '--json', '--ttl', ask.ttl, '--label', ask.label];
   return op(
     'pair',
-    { label: ask.label, ttl: ask.ttl, via: c.via },
+    { label: ask.label, ttl: ask.ttl },
     Effect.flatMap(ran(c, PAIR_LABEL, [...args, '--base-url', ask.baseUrl], 30_000), (out) => {
       const made = printed(out);
       const token = str(made['token']) || str(made['credential']);
@@ -107,14 +107,14 @@ function listed(c: Cli): Effect.Effect<Device[], T3Unreachable | T3Refused> {
 
 // The devices pairing links paired, newest first; never T3's other sessions (its own tokens, the MCP clients').
 export function devices(c: Cli): Effect.Effect<Device[], T3Unreachable | T3Refused> {
-  return op('devices', { via: c.via }, listed(c));
+  return op('devices', {}, listed(c));
 }
 
 // Unpairs a device; only a paired device is ever revoked.
 export function revoke(c: Cli, device: string): Effect.Effect<void, T3Unreachable | T3Refused | NoDevice> {
   return op(
     'revoke',
-    { device, via: c.via },
+    { device },
     Effect.gen(function* revoke() {
       if (!(yield* listed(c)).some((d) => d.id === device))
         return yield* Effect.fail(NoDevice.of(`no paired device ${device}`));

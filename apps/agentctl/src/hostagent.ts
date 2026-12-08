@@ -6,11 +6,10 @@
 import { hubAddress } from '@agentlab/platform/cluster';
 import { replaceLink } from '@agentlab/platform/files';
 import { serverArgs } from '@agentlab/platform/queue';
-import { asHostAgent, type Cli } from '@agentlab/t3';
-import * as auth from '@agentlab/t3/auth';
-import { addProject } from '@agentlab/t3/host';
-import { Project, readT3 } from '@agentlab/t3/db';
-import { Effect } from 'effect';
+import type { Call, Input, Output } from '@agentlab/core';
+import { accounts, KEY_HEADER } from '@agentlab/core/accounts';
+import { runtime, type Project } from '@agentlab/core/runtime';
+import { answer, curl } from '@agentlab/platform/rpc/curl';
 import {
   chmodSync,
   lstatSync,
@@ -31,7 +30,6 @@ import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
 import { buildArgs, builds, codeIndexVersion, names } from './pins.ts';
 import * as render from './render.ts';
-import { exec as t3Exec } from './t3.ts';
 import {
   differs,
   exists,
@@ -79,7 +77,6 @@ export const SIGN_INS: Record<string, string> = {
 export const POOL_CONFIG = '.config/teamclaude.json';
 // Auto mode, never full permission bypass; written once, the Accounts app only ever edits its own keys after.
 export const CLAUDE_SETTINGS = { permissions: { defaultMode: 'auto' } };
-export const PAIR_TTL = '30m';
 // In its HOME: where its tools read their settings and the context file's pointer.
 export const T3_SETTINGS = '.t3/userdata/settings.json';
 export const T3_DB = '.t3/userdata/statev2.sqlite';
@@ -364,7 +361,14 @@ export const host = {
       return false;
     }
   },
-  projects: (home: string): LiveProject[] => liveProjects(home),
+  // the projects in its T3, [] while its Accounts app can't say (before T3 has a database)
+  projects: (cfg: Cluster): LiveProject[] => {
+    try {
+      return askAccounts(cfg, runtime.projects, {}).projects;
+    } catch {
+      return [];
+    }
+  },
   // host/hostagent/codebase-memory.sh into `dir`; '' or why it failed
   installCodeIndex: (cfg: Cluster, dir: string): string => {
     const { CBM_VERSION, CBM_SHA256 } = buildArgs(builds(cfg));
@@ -408,10 +412,26 @@ export const host = {
     });
     return code ? [] : out.split('\n').filter((l) => l.startsWith('/'));
   },
-  // a T3 project of the host agent's own, as it
-  addProject: (cfg: Cluster, p: HostAgentProject): Promise<void> =>
-    Effect.runPromise(Effect.mapError(addProject(t3Cli(cfg), p.name, p.path), (e) => new Failed(e.why))),
+  // a T3 project of the host agent's own, through its Accounts app
+  addProject: (cfg: Cluster, p: HostAgentProject): Promise<void> => {
+    try {
+      askAccounts(cfg, runtime.addProject, { title: p.name, path: p.path });
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(new Failed(`T3 did not add ${p.name}: ${error instanceof Error ? error.message : ''}`));
+    }
+  },
 };
+
+// One call into the host agent's Accounts app, which listens on the host's side of the edge network: its answer, or
+// the CallError it gave.
+export function askAccounts<C extends Call>(cfg: Cluster, spec: C, input: Input<C>, timeoutS = 60): Output<C> {
+  const key = (readText(`${cfg.data}/${render.ACCOUNTS_KEYS_DIR}/${HOST_AGENT_ID}.key`) ?? '').trim();
+  const base = `http://${HOST_AGENT_ADDRESS}:${render.PORTS.accounts}`;
+  const asked = curl(spec, input, base, { [KEY_HEADER]: key }, timeoutS);
+  const [rc, out] = run(asked.argv, { check: false, timeout: timeoutS + 5, input: asked.stdin });
+  return answer(spec, rc, out);
+}
 
 function realpath(p: string): string {
   try {
@@ -488,23 +508,7 @@ export function readApplied(cfg: Cluster): Applied {
   return { t3, projects };
 }
 
-export interface LiveProject {
-  path: string;
-  deleted: boolean;
-}
-
-// The projects in the host agent's T3 (read-only), [] before T3 has a database.
-export function liveProjects(home: string): LiveProject[] {
-  const path = `${home}/${T3_DB}`;
-  if (!isFile(path)) return [];
-  return readT3(path, (db) =>
-    db
-      .select({ path: Project.workspaceRoot, deleted: Project.deletedAt })
-      .from(Project)
-      .all()
-      .map((r) => ({ path: r.path ?? '', deleted: Boolean(r.deleted) })),
-  );
-}
+export type LiveProject = Project;
 
 // The host folders a container can write: every rendered mount that isn't read-only, and every running or stopped
 // container's (Coolify's and other stacks' too).
@@ -649,7 +653,7 @@ async function t3Settings(cfg: Cluster, plan: Plan, last: Applied): Promise<void
 // Adds the configured projects T3 doesn't have; one agentctl added before and the person removed stays removed.
 async function projects(cfg: Cluster, plan: Plan, last: Applied): Promise<string[]> {
   const ha = cfg.host_agent;
-  const live = host.projects(ha.home);
+  const live = host.projects(cfg);
   const added: string[] = [];
   for (const p of ha.projects) {
     if (live.some((l) => l.path === p.path && !l.deleted)) {
@@ -954,21 +958,21 @@ function installTools(cfg: Cluster): void {
   if (rc) warn(`the host agent's tools are not all installed (exit ${rc}): see ${home}/logs, then apply again`);
 }
 
-// The host agent's T3 CLI, run as it (its HOME and PATH, from its workspace).
-export function t3Cli(cfg: Cluster): Cli {
-  return asHostAgent(cfg.host_agent.home, cfg.host_agent.workspace, path(cfg), t3Exec);
-}
-
-// A one-time T3 pairing link from the host's shell (the hub's Pair button does the same for admins).
-export async function pair(cfg: Cluster, label: string): Promise<{ url: string; expires: string }> {
+// A one-time T3 pairing link from the host's shell, made by its Accounts app as the hub's Pair button makes one.
+export function pair(cfg: Cluster, label: string): Promise<{ url: string; expires: string }> {
   needRoot('agentctl host-agent pair');
   if (!cfg.host_agent.enabled) {
     throw new Failed('the host agent is off: set [host_agent] enabled = true, then agentctl apply');
   }
-  const ask = { ttl: PAIR_TTL, label: label || 'host agent', baseUrl: url(cfg) };
-  const made = await Effect.runPromise(Effect.mapError(auth.pair(t3Cli(cfg), ask), (e) => new Failed(e.why)));
-  say(`Open this on the device to pair (one use, ${PAIR_TTL}): ${made.url}`);
-  return { url: made.url, expires: made.expires };
+  let made: Output<typeof accounts.pair>;
+  try {
+    made = askAccounts(cfg, accounts.pair, { kind: 'app', label: label || 'host agent', host: cfg.domain });
+  } catch (error) {
+    throw new Failed(`T3 could not make a pairing link: ${error instanceof Error ? error.message : ''}`);
+  }
+  if (!made.available) throw new Failed(`T3 could not make a pairing link: ${made.reason}`);
+  say(`Open this on the device to pair (one use, until ${made.expires}): ${made.url}`);
+  return Promise.resolve({ url: made.url, expires: made.expires });
 }
 
 export function collect(cfg: Cluster): HostAgentStatus {
@@ -1062,7 +1066,7 @@ export function checks(cfg: Cluster, c: Checks): void {
     'agentctl host-agent setup',
   );
   const due = mergeT3(settings, t3Defaults(cfg), readApplied(cfg).t3).set;
-  const live = host.projects(ha.home);
+  const live = host.projects(cfg);
   const gone = readApplied(cfg).projects;
   const absent = ha.projects
     .filter((p) => !gone.includes(p.path) && !live.some((l) => l.path === p.path && !l.deleted))

@@ -4,12 +4,11 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Container } from '@agentlab/core/host';
+import { HOST_AGENT_ADDRESS } from '@agentlab/platform/cluster';
 import { type Budget, type Disk, diskOf, levelOf, worst } from '@agentlab/core/storage';
-import { stamp } from '@agentlab/t3/db';
-import { FakeT3Db } from '@agentlab/t3/db/fake';
 import * as alerts from '#host/src/features/alerts/utils/alerts.ts';
 import { fresh, step, type AlertEvent, type AlertState, type Persisted } from '#host/src/features/alerts/machine.ts';
-import { container, fakeHost, type Fake } from '../../support/helpers.ts';
+import { accountsAnswer, container, fakeHost, type Fake } from '../../support/helpers.ts';
 
 const NO_MEMORY: alerts.MemoryFiles = { pressure: '/none', meminfo: '/none', cgroup: '/none' };
 const FILES_ID = 'ab12cd34ef56ab12cd34ef56';
@@ -607,29 +606,26 @@ describe('the disk budget and agents disks', () => {
     const fake = storageHost();
     const { host } = fake;
     const t = Math.floor(Date.now() / 1000);
-    const db = new FakeT3Db(join(fake.cfg.agents[0]?.path ?? '', 'home', '.t3', 'userdata', 'statev2.sqlite'));
-    db.startOwnChat('sara-chat', 'p', 'Shop', stamp(t - 60));
-    db.close();
     const folder = join(host.paths.data, 'hostagent');
-    const hdb = new FakeT3Db(join(folder, 'home', '.t3', 'userdata', 'statev2.sqlite'));
-    hdb.startOwnChat('host-chat', 'p', 'Ops', stamp(t - 60));
-    hdb.close();
     fake.cfg = { ...fake.cfg, host_agent: { id: 'host', folder } };
     fake.answer = (cmd) =>
       cmd[1] === 'ps'
         ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
-        : { code: 0, out: '{"delivery":"queued"}' };
+        : accountsAnswer({ chat: 'newest' });
     host.store.dump('usage.json', { budget: budgetAt(97, t) });
     const first = await alerts.check(host, NO_MEMORY, t);
     expect(first.map((n) => n.key)).toEqual(['storage:budget:block']); // past both levels at once: one push
-    const sent = fake.calls.filter((c) => c.cmd.includes('send'));
-    expect(sent.map((c) => [c.cmd.at(-2), c.opts.stdin?.slice(0, 60)])).toEqual([
-      ['sara-chat', "Notice from agentlab: the machine's disk budget is 97% used,"],
-      ['host-chat', "Notice from agentlab: the machine's disk budget is 97% used,"],
-    ]); // omar has no T3 chat yet: not told
-    expect(sent[0]?.cmd.slice(0, 8)).toEqual(['docker', 'exec', '-i', '-u', 'agent', '-w', '/workspace', 'c-sara']);
-    expect(sent[1]?.opts.env?.['HOME']).toBe(join(folder, 'home'));
+    const told = fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'));
+    expect(told.map((c) => [c.cmd.slice(0, 6).join(' '), c.cmd.at(-1)])).toEqual([
+      ['docker exec -i -u agent c-sara', 'http://127.0.0.1:8790/api/t3/notice'],
+      ['docker exec -i -u agent c-omar', 'http://127.0.0.1:8790/api/t3/notice'],
+      ['curl -sS --max-time 60 -H @-', `http://${HOST_AGENT_ADDRESS}:8790/api/t3/notice`],
+    ]); // the host agent's on the host's side of the edge network
+    const at = told[0]?.cmd.indexOf('--data-binary') ?? -2;
+    const body = JSON.parse(told[0]?.cmd[at + 1] ?? '{}') as { text: string };
+    expect(body.text).toStartWith("Notice from agentlab: the machine's disk budget is 97% used,");
+    expect(told.every((c) => c.opts.stdin?.startsWith('x-accounts-key: '))).toBe(true); // the key never in argv
     expect(await alerts.check(host, NO_MEMORY, t + 15)).toEqual([]);
-    expect(fake.calls.filter((c) => c.cmd.includes('send'))).toHaveLength(2);
+    expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))).toHaveLength(3);
   });
 });

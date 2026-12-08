@@ -1,4 +1,4 @@
-import { OWNER, ROUTE, bot, fresh, press, receive, setSettings, slack } from '../../support/harness.ts';
+import { IDLE_RECORD, OWNER, ROUTE, bot, fresh, press, receive, setSettings, slack } from '../../support/harness.ts';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { NAME } from '#companion/src/config.ts';
 import * as inbox from '#companion/src/inbox.ts';
@@ -214,8 +214,7 @@ test('after approval untagged replies are just talk', async () => {
 
 test('their follow-ups carry a reminder to stay within what was approved', async () => {
   const sent: string[] = [];
-  spyOn(t3, 'waitingQuestion').mockReturnValue(false);
-  spyOn(t3, 'busy').mockReturnValue(false);
+  spyOn(t3, 'record').mockResolvedValue(IDLE_RECORD);
   spyOn(t3, 'send').mockImplementation((_tid, msg) => {
     sent.push(msg);
     return Promise.resolve({ ok: true });

@@ -113,7 +113,7 @@ export function app(c: ClusterJson, name: string): ChatApp {
 
 export { displayName } from '@agentlab/platform/cluster';
 
-// Tests point agentsDir at <folder>/<id>; otherwise each agent's own path, under the storage root the hub mounts whole.
+// Tests point agentsDir at <folder>/<id>; otherwise each agent's own path (only its companion folder is mounted).
 export function agentDir(c: ClusterJson, agentsDir: string, agentId: string): string {
   if (agentsDir) return join(agentsDir, agentId);
   return agents(c).get(agentId)?.path || join('/nonexistent', agentId);

@@ -11,6 +11,8 @@ import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { CleanupItem } from '@agentlab/core/host';
 import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/platform/storage/wsl';
+import { runtime } from '@agentlab/core/runtime';
+import { askAccounts } from '../../../utils/accounts.ts';
 import type { Host } from '../../../utils/context.ts';
 import type { WatchFolder } from '../../../utils/watch-folder.ts';
 import { agentContainer } from '../../stacks/index.ts';
@@ -33,7 +35,6 @@ export const TURBO_DAYS = 3; // a Turborepo cache entry (.turbo/cache) this old 
 export const TRANSCRIPT_DAYS = 30; // Claude's and Codex's own session files this old go (T3 keeps each chat's record)
 export const TRANSCRIPT_FULL_DAYS = 14; // the same while storage fills
 const TRANSCRIPTS = ['home/.claude/projects', 'home/.codex/sessions']; // under the agent's folder
-const ASK_T3_MS = 120_000;
 const DAY = 86400;
 
 export const DOCKER_PRUNE = `docker info >/dev/null 2>&1 || exit 0
@@ -63,38 +64,32 @@ rm -rf ~/.cache/node-gyp ~/.cache/go-build; true`;
 export const CLEAR_MORE = `rm -rf ~/.cache/huggingface ~/.cache/dotslash ~/.cache/ms-playwright ~/.cache/puppeteer
 command -v cargo >/dev/null && rm -rf ~/.cargo/registry/cache; true`;
 
-// Per worktree path when its last chat finished (null while one is live), from the agent itself (agent-t3 in its image
-// reads its T3 database); undefined when it couldn't answer or has no database yet.
-export async function chatsDone(host: Host, cid: string): Promise<Map<string, number | null> | undefined> {
-  const { code, out } = await host.run(['docker', 'exec', '-u', 'agent', cid, 'agent-t3', 'worktrees'], {
-    timeoutMs: ASK_T3_MS,
-  });
-  if (code !== 0) return undefined;
-  let got: unknown;
+// Per worktree path when its last chat finished (null while one is live), from the agent's Accounts app; undefined
+// when it couldn't answer or its T3 has no database yet.
+export async function chatsDone(
+  host: Host,
+  agentId: string,
+  cid: string,
+): Promise<Map<string, number | null> | undefined> {
   try {
-    got = JSON.parse(out);
+    const { known, trees } = await askAccounts(host, agentId, cid, runtime.worktrees, {});
+    return known ? new Map(Object.entries(trees).map(([wt, use]) => [wt, use.done])) : undefined;
   } catch {
     return undefined;
   }
-  if (typeof got !== 'object' || got === null || Array.isArray(got)) return undefined;
-  const done = new Map<string, number | null>();
-  for (const [wt, since] of Object.entries(got as Record<string, unknown>)) {
-    if (since !== null && typeof since !== 'number') return undefined; // garbage
-    done.set(wt, since);
-  }
-  return done;
 }
 
-// Worktrees (agent-side paths) whose chats have all been done long enough, per the agent's T3 database; none while the
-// agent can't say.
+// Worktrees (agent-side paths) whose chats have all been done long enough, per the agent's T3; none while the agent
+// can't say.
 export async function idleWorktrees(
   host: Host,
+  agentId: string,
   cid: string,
   root: string,
   now = Date.now() / 1000,
   hours = SETTLED_HOURS,
   days = ORPHAN_DAYS,
-  ask: () => Promise<Map<string, number | null> | undefined> = () => chatsDone(host, cid),
+  ask: () => Promise<Map<string, number | null> | undefined> = () => chatsDone(host, agentId, cid),
 ): Promise<string[]> {
   const doneSince = await ask();
   if (!doneSince) return [];
@@ -332,7 +327,7 @@ export async function tidy(
   });
   if (!cid) return { lines: [], freed: 0, items: [files('the agent', 'skipped', 'not running')] };
   let asked: Promise<Map<string, number | null> | undefined> | undefined; // T3 asked once for both
-  const chats = (): Promise<Map<string, number | null> | undefined> => (asked ??= chatsDone(host, cid));
+  const chats = (): Promise<Map<string, number | null> | undefined> => (asked ??= chatsDone(host, id, cid));
   step(`Checking ${id}'s processes…`);
   const items = await sweepProcesses(host, id, cid, dry, { chats });
   if (!existsSync(root) || (agent.storage_unit && !isMount(unit))) {
@@ -352,7 +347,16 @@ export async function tidy(
     }
   }
   step(`Checking ${id}'s worktrees…`);
-  const idle = await idleWorktrees(host, cid, root, Date.now() / 1000, full ? 0 : SETTLED_HOURS, ORPHAN_DAYS, chats);
+  const idle = await idleWorktrees(
+    host,
+    id,
+    cid,
+    root,
+    Date.now() / 1000,
+    full ? 0 : SETTLED_HOURS,
+    ORPHAN_DAYS,
+    chats,
+  );
   const trees = `${idle.join('\n')}\n`;
   const env = ['-e', `DRY=${dry ? '1' : ''}`, '-e', `NOTICE_DAYS=${NOTICE_DAYS}`];
   const removed = (

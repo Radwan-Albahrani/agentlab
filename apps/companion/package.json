@@ -5,7 +5,6 @@
   "dependencies": {
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
-    "@agentlab/t3": "workspace:*",
     "@slack/bolt": "5.1.0",
     "@slack/web-api": "8.5.0",
     "bullmq": "6.7.10",

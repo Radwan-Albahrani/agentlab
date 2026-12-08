@@ -592,20 +592,19 @@ describe('Migration (rendering)', () => {
     expect(resolve(PUBLIC, { hub__bark_port: 7192 }).bark.hostname).toBe('');
   });
 
-  test('the hub mounts the storage root, not each agent', () => {
+  test("the hub mounts each agent's companion folder read-only, and nothing else of the agent", () => {
     const hub = render.core(resolve(ONE)).services['hub'];
-    expect(strings(at(hub, 'volumes'))).toContain('/srv/agentlab/agents:/srv/agentlab/agents');
-    // but never the host agent's home or the backups the pool also holds
-    expect(strings(at(hub, 'tmpfs'))).toEqual(['/srv/agentlab/agents/.agentlab:ro,size=4k,mode=0700']);
-    const more = resolve(ONE.replace('id = "sara"', 'id = "sara2"'));
-    expect(at(render.core(more).services, 'hub', 'volumes')).toEqual(at(hub, 'volumes'));
+    const mounts = strings(at(hub, 'volumes')).filter((v) => v.includes('/srv/agentlab/agents'));
+    expect(mounts).toEqual([
+      '/srv/agentlab/agents/sara/workspace/.companion:/srv/agentlab/agents/sara/workspace/.companion:ro',
+      '/srv/agentlab/agents/omar/workspace/.companion:/srv/agentlab/agents/omar/workspace/.companion:ro',
+    ]); // its T3 is its Accounts app's: never its home, the host agent's home or the backups the pool holds
+    expect(at(hub, 'tmpfs')).toBeUndefined();
     const pp = render.core(resolve(ONE, { storage__mode: 'per-person' })).services['hub'];
-    expect(strings(at(pp, 'volumes'))).toContain('/srv/agentlab/people:/srv/agentlab/people');
-    expect(strings(at(pp, 'volumes'))).toContain(
-      '/srv/agentlab/people/sara-example-com:/srv/agentlab/people/sara-example-com',
-    );
-    const samePerson = resolve(ONE.replace('id = "sara"', 'id = "sara2"'), { storage__mode: 'per-person' });
-    expect(at(render.core(samePerson).services, 'hub', 'volumes')).toEqual(at(pp, 'volumes'));
+    expect(strings(at(pp, 'volumes')).filter((v) => v.includes('/srv/agentlab/people'))).toEqual([
+      '/srv/agentlab/people/sara-example-com/sara/workspace/.companion:/srv/agentlab/people/sara-example-com/sara/workspace/.companion:ro',
+      '/srv/agentlab/people/sara-example-com/omar/workspace/.companion:/srv/agentlab/people/sara-example-com/omar/workspace/.companion:ro',
+    ]);
   });
 
   test("tailscale's hub address carries its port", () => {

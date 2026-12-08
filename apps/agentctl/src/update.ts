@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { client } from '@agentlab/core';
 import { host } from '@agentlab/core/host';
+import { runtime } from '@agentlab/core/runtime';
 import * as apply from './apply.ts';
 import * as codeindex from './codeindex.ts';
 import { hostSocket, type AgentCfg, type Cluster } from './config.ts';
@@ -154,16 +155,8 @@ export function pull(branch: string): [string, string] {
 // [[run id, thread id]] of T3 turns without a finished status, as the agent reports them; none when it is stopped or
 // can't answer.
 export function inflight(cfg: Cluster, agent: AgentCfg): [string, string][] {
-  const got = deploy.askT3(cfg, agent, 'inflight');
-  if (!Array.isArray(got)) return [];
-  const out: [string, string][] = [];
-  for (const row of got as unknown[]) {
-    if (!Array.isArray(row) || row.length !== 2) return []; // garbage
-    const [runId, threadId] = row as unknown[];
-    if (typeof runId !== 'string' || typeof threadId !== 'string') return [];
-    out.push([runId, threadId]);
-  }
-  return out;
+  const got = deploy.askT3(cfg, agent, runtime.inflight, {});
+  return typeof got === 'object' ? got.runs : [];
 }
 
 // Restart a busy agent anyway (T3 resumes the cut-off turns itself): the chats that were mid-turn.

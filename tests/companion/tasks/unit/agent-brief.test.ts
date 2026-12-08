@@ -1,5 +1,5 @@
 // What the agent is told when a task starts (prompts.ts), and what the owner's toggles on the hub change in it.
-import { bot, fresh, setFeatures, setSettings, slack, t3Quiet } from '../../support/harness.ts';
+import { bot, fresh, IDLE_RECORD, setFeatures, setSettings, slack, t3Quiet } from '../../support/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
 import * as projects from '#companion/src/projects.ts';
@@ -87,7 +87,7 @@ test('with route by name on, an ask goes to another project only when it names i
 
 test('an answer that cannot reach an open question box tells the owner to answer it in T3', async () => {
   t3Quiet();
-  spyOn(t3, 'waitingQuestion').mockReturnValue(true);
+  spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, question: true });
   spyOn(t3, 'answer').mockResolvedValue({ ok: false, error: 'runtime_mode_escalation_denied' });
   const sent: string[] = [];
   spyOn(t3, 'send').mockImplementation((_tid, msg) => {

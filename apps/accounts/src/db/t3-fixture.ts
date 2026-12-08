@@ -6,6 +6,7 @@ export interface FixtureThread {
   updated: string;
   deleted: string | null;
   createdBy: string;
+  worktree?: string; // the checkout the chat works in
 }
 
 export function writeThreads(path: string, threads: FixtureThread[]): void {
@@ -16,7 +17,15 @@ export function writeThreads(path: string, threads: FixtureThread[]): void {
     const add = db.prepare(
       'insert into orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?)',
     );
-    for (const t of threads) add.run(t.id, 'p', t.id, t.updated, t.deleted, JSON.stringify({ createdBy: t.createdBy }));
+    for (const t of threads)
+      add.run(
+        t.id,
+        'p',
+        t.id,
+        t.updated,
+        t.deleted,
+        JSON.stringify({ createdBy: t.createdBy, ...(t.worktree ? { worktreePath: t.worktree } : {}) }),
+      );
   } finally {
     db.close();
   }

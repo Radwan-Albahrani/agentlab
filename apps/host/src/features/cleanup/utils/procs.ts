@@ -6,6 +6,8 @@
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
+import { runtime } from '@agentlab/core/runtime';
+import { askAccounts } from '../../../utils/accounts.ts';
 import type { Host } from '../../../utils/context.ts';
 import { hours } from './age.ts';
 
@@ -200,7 +202,10 @@ export async function sweepProcesses(
       continue;
     }
     if (wt === undefined) {
-      busy ??= (await host.run(['docker', 'exec', '-u', 'agent', cid, 'agent-t3', 'busy'])).out.trim() !== 'false';
+      busy ??= await askAccounts(host, agent, cid, runtime.busy, {}).then(
+        (r) => r.busy,
+        () => true, // an agent that can't say counts as busy
+      );
       if (busy) {
         items.push(item(name, 'skipped', "a chat is running and this isn't in a finished chat's worktree"));
         continue;

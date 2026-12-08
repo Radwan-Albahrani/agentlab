@@ -8,7 +8,6 @@ import type * as t3 from '#companion/src/t3.ts';
 import { OWNER, ROUTE } from './harness.ts';
 
 export { agentSends, errand, receipts, toAlex } from './helpers-decisions.ts';
-export { noT3Rows, t3Rows } from './helpers-routing.ts';
 
 export interface TaskOptions {
   running?: boolean;
@@ -62,17 +61,28 @@ export function aTask(o: TaskOptions = {}): Task {
 
 // t3.snapshot() for a chat whose last run ended as `status`, with `answer` its newest message.
 export function snapshot(status: string | null, answer: string | null = null, extra: Partial<t3.Snapshot> = {}) {
-  return (_tid: string, _since: string): t3.Snapshot => ({
+  return (_tid: string, _since: string): Promise<t3.Snapshot> =>
+    Promise.resolve({ ...aSnapshot(status, answer), ...extra });
+}
+
+// A chat's snapshot as the agent answers it: its last run ended as `status`, `answer` its newest message.
+export function aSnapshot(status: string | null, answer: string | null = null): t3.Snapshot {
+  return {
     running: false,
     last_status: status,
     last_done: stamp(),
+    last_cut: null,
+    requested: null,
     messages: answer ? [['m1', stamp(), answer]] : [],
     requests: [],
     asked: [],
     workers: [],
     prs: [],
     interrupted_at: null,
+    interrupted_cut: null,
     typed: null,
-    ...extra,
-  });
+    title: null,
+    error: '',
+    limit: [false, null],
+  };
 }
