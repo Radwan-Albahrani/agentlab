@@ -2,6 +2,10 @@
 // work (guarded, later) and lookups that failed (asked again, never cached).
 import { bot, fresh, slack } from '../../support/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { call, CallError } from '@agentlab/core';
+import { z } from 'zod';
 import * as chat from '#companion/src/chat/index.ts';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
 import { AGENT_RESTART_S, log } from '#companion/src/config.ts';
@@ -186,4 +190,49 @@ describe('an agent that restarts', () => {
     await t3.prefetch([['t1', '']]);
     expect(out.some((l) => l.startsWith('warn: T3 read failed'))).toBe(true);
   });
+
+  // every kind of call (a GET, a POST, one with an input) and every way a failure gets logged
+  const Calls = {
+    look: call({ method: 'GET', path: '/api/look', input: z.object({}), output: z.object({}) }),
+    send: call({ method: 'POST', path: '/api/send', input: z.object({ text: z.string() }), output: z.object({}) }),
+  };
+
+  test('every call to the agent fails as AgentAway while it restarts, and no log says a word', async () => {
+    const out = lines();
+    const agent = t3.agentClient(Calls, { timeoutMs: 1000 });
+    for (const failed of [agent.look({}), agent.send({ text: 'hi' })]) {
+      expect(await failed.catch((e: unknown) => e)).toBeInstanceOf(t3.AgentAway);
+    }
+    // the work that made the call, however it is started
+    await guarded('wait', () => agent.look({}));
+    later('listener', () => agent.send({ text: 'hi' }));
+    await settled();
+    expect(out.filter((l) => l.startsWith('warn:') || l.startsWith('error:'))).toEqual([]);
+  });
+
+  test('an error of a call to the agent that is not its restart is as it was, and warns', async () => {
+    const out = lines();
+    answering = true;
+    t3.useFetch((() => Promise.resolve(new Response('{"error":"no such chat"}', { status: 404 }))) as never);
+    const error = await t3
+      .agentClient(Calls)
+      .look({})
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CallError);
+    expect(error).not.toBeInstanceOf(t3.AgentAway);
+    await guarded('wait', () => t3.agentClient(Calls).look({}));
+    expect(out.filter((l) => l.includes('wait failed'))).toHaveLength(1);
+  });
+});
+
+test('every call the companion makes to the agent goes through t3.agentClient, the one agent-up state', () => {
+  const src = join(import.meta.dir, '..', '..', '..', '..', 'apps', 'companion', 'src');
+  const bypasses: string[] = [];
+  for (const file of new Bun.Glob('**/*.ts').scanSync(src)) {
+    if (['t3.ts', 'config.ts', 'main.ts'].includes(file)) continue; // the state itself, the address, the start-up line
+    const text = readFileSync(join(src, file), 'utf8');
+    if (/\bBRIDGE\b/.test(text)) bypasses.push(`${file} reads the agent's address`);
+    if (/\bclient\(/.test(text)) bypasses.push(`${file} builds a client of its own`);
+  }
+  expect(bypasses).toEqual([]);
 });

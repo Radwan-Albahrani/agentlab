@@ -1,7 +1,8 @@
 // The dependency upgrades' accepted overlay taken into a release (overlay.ts, run by the launcher), and what
 // `agentctl update --dry-run` says it would take.
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as overlay from '#agentctl/src/features/updates/utils/overlay.ts';
@@ -149,8 +150,65 @@ test('packages left out of the release: the watcher is asked to run the deps job
   } finally {
     await server.stop(true);
   }
-  await update.depsAgain(cfg, release); // the watcher is down: a warning, never a failure
+  await update.depsAgain(cfg, release); // the watcher is down: never a failure
   expect(asked).toHaveLength(1);
+});
+
+test('packages left out: said once for the same state, said again when the overlay or the lock changes', () => {
+  accepted({ npm: { zod: '4.7.0' } }, overlay.lockHash('an older lock'));
+  const first = overlay.apply(release, over, { record: true });
+  expect(first.some((l) => l.startsWith("deps: main's bun.lock moved on"))).toBe(true);
+  // the next deploys build the same state: the line is not said again, the pins lines still are
+  const again = overlay.apply(release, over, { record: true });
+  expect(again.some((l) => l.startsWith("deps: main's bun.lock moved on"))).toBe(false);
+  // not recording (the deps job's trial, a dry run) never changes what was said
+  expect(overlay.apply(release, over).some((l) => l.startsWith("deps: main's bun.lock moved on"))).toBe(true);
+  // a new upgrade accepted against the old lock: another state, said again
+  accepted({ npm: { zod: '4.8.0' } }, overlay.lockHash('an older lock'));
+  expect(overlay.apply(release, over, { record: true }).some((l) => l.startsWith("deps: main's bun.lock moved"))).toBe(
+    true,
+  );
+  // so does a commit with another lock
+  write(release, 'bun.lock', '{"lockfileVersion": 1, "other": true}\n');
+  expect(overlay.apply(release, over, { record: true }).some((l) => l.startsWith("deps: main's bun.lock moved"))).toBe(
+    true,
+  );
+  // upgrades that fit the lock leave nothing to say, and no marker is kept for them
+  accepted({ npm: { zod: '4.8.0' } }, overlay.lockHash('{"lockfileVersion": 1, "other": true}\n'));
+  expect(overlay.staleKey(over, readFileSync(join(release, 'bun.lock')))).toBeNull();
+});
+
+test('the deps job is asked once for a state of left-out packages, not by every deploy after it', async () => {
+  const cfg: Cluster = resolve(BASE.replace('data = "/srv/agentlab"', `data = "${dir}"`));
+  mkdirSync(join(dir, 'hub'), { recursive: true });
+  const asked: unknown[] = [];
+  const server = Bun.serve({
+    unix: update.hostSocket(cfg),
+    fetch: () => {
+      asked.push('run');
+      return Response.json({ queue: 'host', id: '1' });
+    },
+  });
+  try {
+    accepted({ npm: { zod: '4.7.0' } }, overlay.lockHash('an older lock'));
+    overlay.apply(release, over, { record: true });
+    await update.depsAgain(cfg, release);
+    await update.depsAgain(cfg, release);
+    expect(asked).toHaveLength(1);
+    accepted({ npm: { zod: '4.8.0' } }, overlay.lockHash('an older lock')); // another state
+    overlay.apply(release, over, { record: true });
+    await update.depsAgain(cfg, release);
+    expect(asked).toHaveLength(2);
+  } finally {
+    await server.stop(true);
+  }
+  // a start that failed is not marked: the next deploy asks again
+  accepted({ npm: { zod: '4.9.0' } }, overlay.lockHash('an older lock'));
+  overlay.apply(release, over, { record: true });
+  await update.depsAgain(cfg, release); // the watcher is down
+  const key = overlay.staleKeyIn(release, over) ?? '';
+  expect(key).not.toBe('');
+  expect(overlay.said(over, key, 'asked')).toBe(false);
 });
 
 test('no overlay: nothing to take', () => {
@@ -241,4 +299,41 @@ test('the deps job’s trial base takes the install’s pins but never records t
   overlay.apply(release, over);
   expect(versions()).toEqual({ ...PINS, images: { ...PINS.images, gowa: 'gowa:v1.0.0' } });
   expect(overlay.readPins(pinsFile())).toEqual({ ...PINS, bun: '1.4.5' });
+});
+
+// The launcher runs overlay.ts on a release before `bun install`: nothing it imports may need an installed package.
+test('overlay.ts imports only node built-ins and files of its own folder', () => {
+  const src = join(REPO, 'apps', 'agentctl', 'src');
+  const seen = new Set<string>();
+  const check = (file: string): void => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const [, spec = ''] of readFileSync(file, 'utf8').matchAll(/^import .* from '([^']+)';$/gm)) {
+      if (spec.startsWith('./')) check(join(src, spec));
+      else expect(spec).toStartWith('node:');
+    }
+  };
+  check(join(src, 'overlay.ts'));
+  expect(seen.size).toBeGreaterThan(1);
+});
+
+test.skipIf(!IN_GIT)('overlay.ts runs on a fresh git archive of the repo, with no node_modules anywhere', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agentctl-overlay-'));
+  try {
+    const archive = Bun.spawnSync(['sh', '-c', `git -C ${REPO} archive HEAD | tar -x -C ${tmp}`]);
+    expect(archive.exitCode).toBe(0);
+    for (const file of ['overlay.ts', 'manifests.ts']) {
+      cpSync(join(REPO, 'apps', 'agentctl', 'src', file), join(tmp, 'apps', 'agentctl', 'src', file)); // as edited now
+    }
+    expect(existsSync(join(tmp, 'node_modules'))).toBe(false);
+    const p = Bun.spawnSync([process.execPath, join(tmp, 'apps/agentctl/src/overlay.ts'), tmp, join(tmp, 'none')], {
+      cwd: tmp,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(p.stderr.toString()).toBe('');
+    expect(p.exitCode).toBe(0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

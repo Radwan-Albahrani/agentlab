@@ -21,6 +21,10 @@ describe('runAsync', () => {
     expect(await runAsync(['sh', '-c', 'echo ok'], { timeout: 5 })).toEqual([0, 'ok']);
   });
 
+  test('input goes in on stdin', async () => {
+    expect(await runAsync(['cat'], { input: 'a secret\n' })).toEqual([0, 'a secret']);
+  });
+
   test('each line of output, a last one without a newline too, goes to onLine as it is written', async () => {
     const lines: string[] = [];
     const [code, out] = await runAsync(['sh', '-c', 'echo one; echo two >&2; printf three'], {

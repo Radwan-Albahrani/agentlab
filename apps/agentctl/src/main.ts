@@ -32,6 +32,7 @@ import {
   Failed,
   LOCK,
   lockHolder,
+  lockPid,
   NEEDS,
   OK,
   OUT,
@@ -413,6 +414,11 @@ export async function oneAtATime(
   const deadline = clock.monotonic() + waitS;
   let said = false;
   while (!lock.tryExclusive(fd)) {
+    if (lockPid(path) === process.ppid) {
+      // the change that started this run holds the lock, waiting for it (a re-run on pulled code, a rollback's apply)
+      lock.close(fd);
+      return undefined;
+    }
     const holder = lockHolder(path);
     if (clock.monotonic() >= deadline) {
       lock.close(fd);

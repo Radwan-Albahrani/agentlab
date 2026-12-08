@@ -12,7 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 // self-contained (no workspace packages), so it runs in any checkout
@@ -20,6 +20,8 @@ const REPO = resolve(import.meta.dir, '..', '..', '..', '..');
 
 const LAUNCHER = join(REPO, 'cli', 'agentctl');
 const IN_GIT = Bun.spawnSync(['git', '-C', REPO, 'rev-parse', 'HEAD']).exitCode === 0;
+// the cache the tests that don't look at the launcher's own share, so each install is not a download
+const WARM_CACHE = process.env['BUN_INSTALL_CACHE_DIR'] ?? join(homedir(), '.bun', 'install', 'cache');
 
 function run(cmd: string[], env: Record<string, string> = {}): { code: number; out: string } {
   const p = Bun.spawnSync(cmd, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
@@ -60,7 +62,11 @@ describe('Launcher', () => {
           AGENTLAB_CONFIG: `${d}/cluster.toml`,
         };
         const head = run(['git', '-C', REPO, 'rev-parse', 'HEAD']).out.trim();
-        expect(run([LAUNCHER, '--help'], env).code).toBe(0);
+        const first = run([LAUNCHER, '--help'], env);
+        expect(first.code).toBe(0);
+        expect(first.out).toMatch(/agentctl: built release [0-9a-f]{8} in \d+s \(unpack \d+s, install \d+s, /);
+        // the packages are cached in the install's own folder, not HOME's: every build then finds them
+        expect(readdirSync(`${d}/bun/cache`).length).toBeGreaterThan(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/.built`)).toBe(true);
         // built for containers that mount it: the web app is in it and the marker says so
@@ -119,10 +125,13 @@ describe('Launcher', () => {
           AGENTLAB_RELEASES: `${d}/rel`,
           AGENTLAB_BUN_ROOT: `${d}/bun`,
           AGENTLAB_CONFIG: `${d}/cluster.toml`,
+          AGENTLAB_BUN_CACHE: WARM_CACHE,
         };
         const head = run(['git', '-C', REPO, 'rev-parse', 'HEAD']).out.trim();
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
         utimesSync(`${d}/rel/${head}-none`, 1000, 1000);
+        mkdirSync(`${d}/bun/cache`); // Bun's package cache, however old, is not an old Bun
+        utimesSync(`${d}/bun/cache`, 500, 500);
         for (const [i, other] of ['a-none', 'b-none', 'c-none', 'stale.tmp'].entries()) {
           mkdirSync(`${d}/rel/${other}`);
           writeFileSync(`${d}/rel/${other}/.built`, '');
@@ -152,7 +161,7 @@ describe('Launcher', () => {
         symlinkSync('a-none', `${d}/rel/current`);
         expect(run([LAUNCHER, '--help'], env).out).toStartWith('usage: agentctl');
         expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'y-none', 'current', 'good'].sort());
-        expect(readdirSync(`${d}/bun`).sort()).toEqual(['1.1.0', '1.4.5', 'current']);
+        expect(readdirSync(`${d}/bun`).sort()).toEqual(['1.1.0', '1.4.5', 'cache', 'current']);
       } finally {
         rmSync(d, { recursive: true, force: true });
       }
@@ -173,6 +182,7 @@ describe('Launcher', () => {
           AGENTLAB_RELEASES: `${d}/rel`,
           AGENTLAB_BUN_ROOT: `${d}/bun`,
           AGENTLAB_CONFIG: `${d}/cluster.toml`,
+          AGENTLAB_BUN_CACHE: WARM_CACHE,
         };
         const head = run(['git', '-C', REPO, 'rev-parse', 'HEAD']).out.trim();
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);

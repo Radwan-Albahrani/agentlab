@@ -2,14 +2,13 @@
 // agent to watch the PR to production and check it there; the agent's notices about it come back here, posted only
 // where it was asked, with the owner's buttons only. The agent owns every watch (apps/accounts/src/watch); the
 // companion only starts them and carries their notices.
-import { client, CallError, type Client } from '@agentlab/core';
+import { CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
-import { KEY_HEADER } from '@agentlab/core/bridge';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
-import { BRIDGE, ID, log, secret } from './config.ts';
+import { ID, log } from './config.ts';
 import * as t3 from './t3.ts';
 
 export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices
@@ -18,11 +17,7 @@ type Calls = Client<typeof watchBridge>;
 let calls: Calls | null = null;
 
 function api(): Calls {
-  calls ??= client(watchBridge, {
-    base: BRIDGE,
-    timeoutMs: 30_000,
-    headers: { [KEY_HEADER]: secret('agent-key.txt') },
-  });
+  calls ??= t3.agentClient(watchBridge, { timeoutMs: 30_000 });
   return calls;
 }
 

@@ -1,6 +1,6 @@
 // The agent's T3, only through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt): its actions, and what
 // its chats are doing (the agent's Accounts is the one process that opens T3, so the companion reads no database).
-import { CallError, client, type Client } from '@agentlab/core';
+import { CallError, client, type Calls, type Client, type ClientOptions } from '@agentlab/core';
 import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
 import {
   bridge,
@@ -26,12 +26,42 @@ export type Reply = { ok: true; delivery?: string } | { ok: false; error: string
 let calls: Client<typeof bridge> | null = null;
 let fetcher: typeof fetch | undefined;
 
-function api(): Client<typeof bridge> {
-  calls ??= client(bridge, {
+// What a call to the agent throws while the agent is away for a restart: nothing logs it (restarting), and what made
+// the call tries again on its next pass.
+export class AgentAway extends Error {
+  constructor() {
+    super('the agent is restarting');
+  }
+}
+
+// A client of one of the agent's contracts: the one way the companion reaches the agent. A call that fails while the
+// agent is away for a restart throws AgentAway (the one agent-up state decides), any other failure as it is.
+export function agentClient<C extends Calls>(
+  contract: C,
+  options: Omit<ClientOptions, 'base' | 'headers'> = {},
+): Client<C> {
+  const raw = client(contract, {
     base: BRIDGE,
     headers: { [KEY_HEADER]: secret('agent-key.txt') },
     ...(fetcher ? { fetch: fetcher } : {}),
+    ...options,
   });
+  const out: Record<string, (input: never) => Promise<unknown>> = {};
+  for (const [name, call] of Object.entries(raw as Record<string, (input: never) => Promise<unknown>>)) {
+    out[name] = async (input) => {
+      try {
+        return await call(input);
+      } catch (error) {
+        if (await restarting(error)) throw new AgentAway();
+        throw error;
+      }
+    };
+  }
+  return out as Client<C>;
+}
+
+export function api(): Client<typeof bridge> {
+  calls ??= agentClient(bridge);
   return calls;
 }
 
@@ -105,6 +135,7 @@ const UNREACHABLE = /unreachable|ECONNREFUSED|ConnectionRefused|Unable to connec
 // Whether `error` is only the agent being away for the length of a restart: nothing to warn about, the next pass tries
 // again. An agent gone longer than AGENT_RESTART_S is an outage, and its errors warn.
 export async function restarting(error: unknown): Promise<boolean> {
+  if (error instanceof AgentAway) return true;
   if (!UNREACHABLE.test(why(error))) return false;
   if (await agentUp(true)) return false;
   return awaySince !== null && seconds() - awaySince < AGENT_RESTART_S;

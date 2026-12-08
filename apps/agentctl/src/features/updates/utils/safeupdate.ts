@@ -9,7 +9,6 @@ import { setup, transition } from 'xstate';
 import type { Cluster } from '../../../utils/config.ts';
 import { deploy, health, mounted, render } from '../../stacks/index.ts';
 import { install } from '../../setup/index.ts';
-import * as lock from '../../../utils/lock.ts';
 import { clock, exists, Failed, run, say, type Sleep } from '../../../utils/util.ts';
 
 export type UpdateState =
@@ -276,7 +275,6 @@ export function rollBack(configPath: string): { to: string; error: string } {
   relink('current', to);
   writeHeld(bad);
   say(`  rolling back: release ${bad} -> ${to}, applying it`);
-  lock.letGo(); // what runs below takes the change lock itself
   const reloaded = mounted(join(releases.dir, to)) ? rollbackRun.reload(to, configPath)[0] : 0;
   const [rc] = rollbackRun.apply(to, configPath);
   const error = [

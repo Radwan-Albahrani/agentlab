@@ -1,9 +1,11 @@
 // An update that changes nothing: one look at the host answers every stack's question, and an apply that already saw
 // the same inputs (and finds every stack running its images) is left out.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import * as verified from '#agentctl/src/utils/verified.ts';
@@ -12,6 +14,7 @@ import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 // each test has a data folder of its own: what an apply recorded must not reach the next test
 let tmp = '';
 let cleanup: () => void = () => undefined;
+const RELEASES = safe.releases.dir;
 
 beforeEach(() => {
   [tmp, cleanup] = tempDir('agentctl-noop-');
@@ -19,6 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   mock.restore();
+  safe.releases.dir = RELEASES;
   cleanup();
 });
 
@@ -133,6 +137,33 @@ describe('an apply that already saw the same inputs', () => {
     verified.record(cfg, 'apply', key);
     expect(await update.unchanged(cfg, key)).toBe(true);
     expect(verified.fresh(cfg, 'apply', key, util.clock.now() + verified.MAX_AGE_S + 1)).toBe(false);
+  });
+
+  test('is the same for a release that changed only what agentctl does not run, and not for one that changed agentctl', () => {
+    const cfg = cluster();
+    const rel = `${tmp}/releases`;
+    const write = (path: string, text: string): void => {
+      mkdirSync(join(rel, 'current', path, '..'), { recursive: true });
+      writeFileSync(join(rel, 'current', path), text);
+    };
+    write('package.json', '{"workspaces":["apps/*","packages/*"]}');
+    write(
+      'apps/agentctl/package.json',
+      '{"name":"@agentlab/agentctl","dependencies":{"@agentlab/core":"workspace:*"}}',
+    );
+    write('packages/core/package.json', '{"name":"@agentlab/core"}');
+    write('apps/hub/package.json', '{"name":"@agentlab/hub"}');
+    write('apps/agentctl/src/a.ts', 'one');
+    write('apps/hub/src/h.ts', 'one');
+    safe.releases.dir = rel;
+    const before = sameKey(cfg);
+    write('apps/hub/src/h.ts', 'two');
+    expect(sameKey(cfg)).toBe(before);
+    write('packages/core/src/c.ts', 'two');
+    expect(sameKey(cfg)).not.toBe(before); // agentctl imports it
+    const withCore = sameKey(cfg);
+    write('apps/agentctl/src/a.ts', 'two');
+    expect(sameKey(cfg)).not.toBe(withCore);
   });
 
   test('is not left out when a stack is not running, or an input changed', async () => {

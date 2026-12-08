@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as apply from '#agentctl/src/commands/apply.ts';
 import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
 import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
@@ -25,7 +25,7 @@ import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { BASE, byId, ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, byId, ONE, quiet, REPO, resolve, tempDir } from '../../support/helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
@@ -197,6 +197,31 @@ describe('Migration (operations)', () => {
       done();
     }
   }, 20_000); // the second take may wait its 5 s for the lock
+
+  test('a re-run its holder started takes it as it is, and one of any other process waits', async () => {
+    const [d, done] = tempDir();
+    try {
+      const path = `${d}/lock`;
+      const fd = await oneAtATime(parseArgs(['apply']), ['apply'], 5, (s) => Bun.sleep(s * 1000), path);
+      expect(fd).toBeNumber(); // this process holds the lock, as an update does while its pulled code runs
+      const main = join(REPO, 'apps', 'agentctl', 'src', 'main.ts');
+      const script = (path: string): string => `
+        import { oneAtATime, parseArgs } from ${JSON.stringify(main)};
+        try {
+          const got = await oneAtATime(parseArgs(['apply']), ['apply'], 0, () => Promise.resolve(), ${JSON.stringify(path)});
+          console.log('took ' + String(got));
+        } catch (e) { console.log('failed ' + (e as Error).message.slice(0, 20)); }
+      `;
+      const asChild = Bun.spawnSync([process.execPath, '-e', script(path)], { stdout: 'pipe' });
+      expect(asChild.stdout.toString().trim()).toBe('took undefined'); // no wait, no second hold
+      writeFileSync(path, `4242 other\n`); // another holder's pid: this child is no run of it
+      const asOther = Bun.spawnSync([process.execPath, '-e', script(path)], { stdout: 'pipe' });
+      expect(asOther.stdout.toString().trim()).toStartWith('failed gave up after 0 h');
+      lock.letGo();
+    } finally {
+      done();
+    }
+  }, 20_000);
 
   test('reads and dry runs never wait for the lock', async () => {
     for (const argv of [['status'], ['agent', 'list'], ['apply', '--dry-run'], ['storage', 'convert', 'pool']]) {

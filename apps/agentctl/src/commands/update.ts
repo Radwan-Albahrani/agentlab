@@ -14,9 +14,8 @@ import { deploy, health, images, pins, render } from '../features/stacks/index.t
 import { deps } from '../features/deps/index.ts';
 import { hostagent } from '../features/host-agent/index.ts';
 import { install } from '../features/setup/index.ts';
-import * as lock from '../utils/lock.ts';
 import { machine, moveTo, stateOf } from '../utils/machine.ts';
-import { overlay, reload, rollout, safeupdate as safe } from '../features/updates/index.ts';
+import { codekey, overlay, reload, rollout, safeupdate as safe } from '../features/updates/index.ts';
 import * as privileges from './privileges.ts';
 import { storagegc } from '../features/safeguards/index.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
@@ -50,10 +49,12 @@ export const CHECK_EVERY_S = 300;
 const APPLY_VERIFIED = 'apply';
 const NOTHING: apply.Applied = { changed_files: [], companion_templates: {}, conversions: [] };
 
-// What an apply works from: the release, the cluster file, every file it renders and the images the stacks run.
+// What an apply works from: the code it runs (agentctl and what it imports, not the whole release: a change to the hub
+// or Docket alone changes no apply), the cluster file, every file it renders and the images the stacks run.
 export function applyKey(cfg: Cluster, configPath: string): string {
   const rendered = [...render.allFiles(cfg)].sort(([a], [b]) => a.localeCompare(b));
-  return verified.keyOf(safe.currentRelease(), readText(configPath) ?? '', rendered, images.ids(cfg));
+  const code = codekey.codeKey(join(safe.releases.dir, 'current'), { id: 'apply', runs: ['apps/agentctl'] });
+  return verified.keyOf(code, readText(configPath) ?? '', rendered, images.ids(cfg));
 }
 
 // Whether a full apply already saw all of that (within the last day), and every stack runs on its images' newest
@@ -291,11 +292,15 @@ export function preview(
 // The release left accepted package upgrades out (main's bun.lock moved on): the watcher runs the deps job now, so
 // they come back on this release soon. Best effort: the update never fails for it.
 export async function depsAgain(cfg: Cluster, release: string = join(safe.releases.dir, 'current')): Promise<void> {
-  const skipped = Object.keys(overlay.skippedIn(release, join(deps.dir(cfg), 'overlay')));
+  const dir = join(deps.dir(cfg), 'overlay');
+  const skipped = Object.keys(overlay.skippedIn(release, dir));
   if (!skipped.length) return;
+  const key = overlay.staleKeyIn(release, dir);
+  if (key && overlay.said(dir, key, 'asked')) return; // asked for this very state already: the deploys after it don't restart the job again
   try {
     const api = client({ runNow: host.runNow }, { base: 'http://host', unix: hostSocket(cfg), timeoutMs: 10_000 });
     await api.runNow({ name: 'deps-upgrade' });
+    if (key) overlay.say(dir, key, 'asked');
     say(`  deps: ${skipped.join(', ')} left out of this release: the dependency upgrade runs again now`);
   } catch (error) {
     warn(
@@ -330,7 +335,6 @@ export function guardPreview(): string[] {
 // Run this same command again on the code just pulled: the launcher builds its release first. `checked`: the heavy-work
 // guard already cleared it, so the new code doesn't look again.
 export function rerun(argv: string[], checked = true): never {
-  lock.letGo();
   return privileges.exec([LAUNCHER, ...argv, ...(checked ? ['--pulled'] : [])]);
 }
 
@@ -350,8 +354,8 @@ const STARTED_ENV = 'AGENTLAB_UPDATE_STARTED';
 export const logPath = (cfg: Cluster): string => join(cfg.data, 'state', 'update.log');
 
 // The pulled code takes over: the steps so far stay on screen, the new process carries on under them.
-function handOver(argv: string[], checked = true): never {
-  process.env[STARTED_ENV] ??= String(clock.now());
+function handOver(started: number, argv: string[], checked = true): never {
+  process.env[STARTED_ENV] = String(started);
   return rerun(argv, checked);
 }
 
@@ -477,7 +481,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   };
   const pulled = (argv: string[], checked = true): never => {
     steps.stop();
-    return handOver(argv, checked);
+    return handOver(started, argv, checked);
   };
   let frm: string;
   let previous: Record<string, string> | null = null;

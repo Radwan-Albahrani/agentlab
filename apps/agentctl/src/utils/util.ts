@@ -137,7 +137,7 @@ async function collect(stream: ReadableStream<Uint8Array>, onLine?: (line: strin
 // each line goes to `onLine` while the command runs.
 export async function runAsync(
   cmd: string[],
-  opts: Pick<RunOptions, 'check' | 'timeout' | 'env'> & { onLine?: (line: string) => void } = {},
+  opts: Pick<RunOptions, 'check' | 'timeout' | 'env' | 'input'> & { onLine?: (line: string) => void } = {},
 ): Promise<[number, string]> {
   const check = opts.check ?? true;
   const timeout = (opts.timeout ?? 600) * 1000;
@@ -145,7 +145,7 @@ export async function runAsync(
   let p: ReturnType<typeof Bun.spawn>;
   try {
     p = Bun.spawn(cmd, {
-      stdin: 'ignore',
+      stdin: opts.input === undefined ? 'ignore' : new Blob([opts.input]),
       stdout: 'pipe',
       stderr: 'pipe',
       timeout,
@@ -333,6 +333,15 @@ export function fixed(n: number, digits: number): string {
 }
 
 export const LOCK = '/run/agentlab-agentctl.lock'; // held by the agentctl change running now
+
+// The pid the holder wrote into the lock file; 0 when there is none.
+export function lockPid(path: string = LOCK): number {
+  try {
+    return Number.parseInt(readFileSync(path, 'utf8').trim().split(' ')[0] ?? '', 10) || 0;
+  } catch {
+    return 0;
+  }
+}
 
 // 'pid N (agentctl …), for 3h' from what the holder wrote into the lock file, or ''.
 export function lockHolder(path: string = LOCK): string {

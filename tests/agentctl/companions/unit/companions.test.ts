@@ -10,6 +10,7 @@ import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import * as lock from '#agentctl/src/utils/lock.ts';
 import { main } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/commands/privileges.ts';
+import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
 import * as status from '#agentctl/src/commands/status.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/utils/util.ts';
@@ -167,6 +168,7 @@ describe('AgentNative', () => {
   function noHost(): void {
     spyOn(util, 'run').mockReturnValue([1, '']); // no Docker, no disks' tools: a bare machine
     spyOn(images, 'present').mockReturnValue(true);
+    spyOn(storagegc.host, 'df').mockReturnValue(null); // a docker on the machine running the tests takes seconds to answer
   }
 
   test('a dry-run apply lists its changes and touches nothing', async () => {
