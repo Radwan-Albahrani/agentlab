@@ -22,7 +22,7 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import * as chat from '../../src/chat/index.ts';
 import * as config from '../../src/config.ts';
 import * as machine from '../../src/machine.ts';

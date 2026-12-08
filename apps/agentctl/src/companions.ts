@@ -1,6 +1,6 @@
 // Companions: <data>/state/companions.json is the source of truth; cluster.toml [[companions]] only seeds it once. A
 // companion's chat apps are the channels it is attached to (channelops.ts).
-import { isCompanionName, RESERVED } from '@agentlab/cluster';
+import { isCompanionName, RESERVED } from '@agentlab/core/names';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as apply from './apply.ts';

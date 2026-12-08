@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { replaceFile } from '@agentlab/files/safe';
+import { replaceFile } from '@agentlab/platform/files/safe';
 import * as dedupeModule from '../src/janitor/dedupe.ts';
 import * as janitor from '../src/janitor/janitor.ts';
 import * as walk from '../src/janitor/walk.ts';

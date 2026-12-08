@@ -1,8 +1,8 @@
 // What every part of the host works with: the cluster as it is now, its folders, a command runner, the activity log
 // and the host queue.
-import type { ClusterJson } from '@agentlab/cluster';
-import type { Manage } from '@agentlab/contracts/host';
-import type { Logger } from '@agentlab/log';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Manage } from '@agentlab/core/host';
+import type { Logger } from '@agentlab/platform/log';
 import type { Run } from './run.ts';
 import type { Paths } from './settings.ts';
 import type { Store } from './store.ts';

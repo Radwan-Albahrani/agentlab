@@ -3,7 +3,7 @@
 // trigger on a bot channel) refused when attachments are applied; and hooks that take a concern over, or fail and
 // leave it to the default.
 import { describe, expect, test } from 'bun:test';
-import { collision, type Attachment, type Channel, type HookAnswer, type HookAsk } from '@agentlab/contracts/channels';
+import { collision, type Attachment, type Channel, type HookAnswer, type HookAsk } from '@agentlab/core/channels';
 import type { AnswerOf, AskOf, Hooks } from '../src/hooks.ts';
 import { NO_HOOKS } from '../src/hooks.ts';
 import { addressed, route, type Incoming, type RouteInput } from '../src/routing.ts';

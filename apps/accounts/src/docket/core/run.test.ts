@@ -2,7 +2,7 @@
 // and GitHub services on a TestClock.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { HALT_CHECK_MS, HALT_TRIES } from '@agentlab/docket';
+import { HALT_CHECK_MS, HALT_TRIES } from '@agentlab/core/docket-model';
 import { effects } from '../../db/index.ts';
 import { fixPrompt, folder, freshFacts, planPrompt, RESTART_GRACE_S, workPrompt } from '../pipeline.ts';
 import { drain } from './effects.ts';

@@ -1,4 +1,4 @@
-// cluster.toml on disk -> the resolved cluster (resolution itself is @agentlab/cluster's toml.ts); the companions'
+// cluster.toml on disk -> the resolved cluster (resolution itself is @agentlab/platform/cluster's toml.ts); the companions'
 // state file; helpers every command reads the cluster through.
 import {
   ConfigProblems,
@@ -9,14 +9,14 @@ import {
   type ClusterConfig,
   type ChannelsState,
   type CompanionState,
-} from '@agentlab/cluster';
+} from '@agentlab/platform/cluster';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Failed, isObject, loadJson, run, stamp, warn, writeIfChanged } from './util.ts';
 
 export type Cluster = ClusterConfig;
 export type AgentCfg = Agent;
-export type { Companion as CompanionCfg } from '@agentlab/cluster';
+export type { Companion as CompanionCfg } from '@agentlab/platform/cluster';
 export {
   HOST_AGENT_ADDRESS,
   HOST_AGENT_ID,
@@ -25,7 +25,7 @@ export {
   TINYAUTH_IMAGE,
   type HostAgentCfg,
   type HostAgentProject,
-} from '@agentlab/cluster';
+} from '@agentlab/platform/cluster';
 
 export const DEFAULT_PATH = process.env['AGENTLAB_CONFIG'] ?? '/etc/agentlab/cluster.toml';
 export const DEFAULT_DATA = '/srv/agentlab';

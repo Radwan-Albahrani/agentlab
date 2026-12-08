@@ -1,8 +1,8 @@
 // A transport's sync answers (contracts/channels LOOKUPS), worked out here so a companion's RemoteTransport can give
 // them at once: for what an inbound event or a read names, for the whole directory, and for a call it asks about.
 import type { ThreadMessage, Transport } from '@agentlab/chat-adapters';
-import { lookupKey, type Directory, type Flags, type Lookup, type LookupCall } from '@agentlab/contracts/channels';
-import type { Logger } from '@agentlab/log';
+import { lookupKey, type Directory, type Flags, type Lookup, type LookupCall } from '@agentlab/core/channels';
+import type { Logger } from '@agentlab/platform/log';
 
 // The transport's answer to one call; a call it can't answer is left out (the companion falls back). `access` is the
 // asking companion's attachment list: on a bot channel the service routes everything to it and leaves who may give work

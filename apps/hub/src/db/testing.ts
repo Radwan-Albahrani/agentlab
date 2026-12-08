@@ -2,7 +2,7 @@
 // companion's schema, and T3's statev2.sqlite with T3's own DDL and the chats a test describes.
 import { Database } from 'bun:sqlite';
 import { COMPANION_MIGRATIONS, items, tasks, thread } from '@agentlab/companion-store';
-import { Message, Project, Request, Run, Thread, TurnItem } from '@agentlab/t3db';
+import { Message, Project, Request, Run, Thread, TurnItem } from '@agentlab/t3/db';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';

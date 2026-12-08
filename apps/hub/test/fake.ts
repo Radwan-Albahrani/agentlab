@@ -2,7 +2,7 @@
 // the watcher's files and the agents' Docket): each served from its contract with Fastify, reached through one fetch
 // the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
 // is unreachable).
-import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
+import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import {
   accounts,
   KEY_HEADER as ACCOUNTS_KEY_HEADER,
@@ -11,9 +11,9 @@ import {
   type Nudge,
   type Page,
   type Summary,
-} from '@agentlab/contracts/accounts';
-import type { Output } from '@agentlab/contracts';
-import { docket } from '@agentlab/contracts/docket';
+} from '@agentlab/core/accounts';
+import type { Output } from '@agentlab/core';
+import { docket } from '@agentlab/core/docket';
 import {
   host,
   type CleanupLog,
@@ -23,12 +23,12 @@ import {
   type HeldUpdate,
   type Manage,
   type Usage,
-} from '@agentlab/contracts/host';
-import { channels, type ChannelStatus } from '@agentlab/contracts/channels';
-import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
-import { watchOwner, type WatchView } from '@agentlab/contracts/watch';
-import { newestOwnerChat, readT3 } from '@agentlab/t3db';
-import { watch } from '@agentlab/t3db/watch';
+} from '@agentlab/core/host';
+import { channels, type ChannelStatus } from '@agentlab/core/channels';
+import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
+import { watchOwner, type WatchView } from '@agentlab/core/watch';
+import { newestOwnerChat, readT3 } from '@agentlab/t3/db';
+import { watch } from '@agentlab/t3/db/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 import { fakeWatches } from './watches.ts';

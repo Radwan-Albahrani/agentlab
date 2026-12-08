@@ -6,8 +6,8 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/cluster';
-import type { AlertKind, AlertNotice, Container } from '@agentlab/contracts/host';
+import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/platform/cluster';
+import type { AlertKind, AlertNotice, Container } from '@agentlab/core/host';
 import { assign, setup, transition } from 'xstate';
 import type { Host } from '../context.ts';
 import {

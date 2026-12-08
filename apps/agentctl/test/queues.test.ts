@@ -4,7 +4,7 @@ import { RedisClient } from 'bun';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { SERVICE_QUEUE_USER } from '@agentlab/contracts/channels';
+import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
 import * as backup from '../src/backup.ts';
 import * as channels from '../src/channels.ts';
 import * as config from '../src/config.ts';

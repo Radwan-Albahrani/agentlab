@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CleanupItem } from '@agentlab/contracts/host';
+import type { CleanupItem } from '@agentlab/core/host';
 import * as janitor from '../src/janitor/janitor.ts';
 import { containers, epoch, networks, temps, volumes } from '../src/janitor/leftovers.ts';
 import { kindOf, readProcs, sweepProcesses } from '../src/janitor/procs.ts';

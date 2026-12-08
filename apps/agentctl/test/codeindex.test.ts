@@ -1,7 +1,7 @@
 // codebase-memory-mcp and the code index in every place a coding agent runs: the agent image, each agent's container and
 // the host agent, as agentctl update's line, its next steps and doctor's checks show them.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
+import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import * as codeindex from '../src/codeindex.ts';
 import type { Cluster } from '../src/config.ts';
 import * as deploy from '../src/deploy.ts';

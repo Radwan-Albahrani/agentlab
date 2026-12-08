@@ -42,11 +42,11 @@ them runs (see [packages/README.md](../packages/README.md)); each app is its own
 | host        | `apps/host/`, `host/`                           | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                        |
 | skill       | `skills/agentlab/`                              | Instructions for an AI agent that installs and operates a cluster over SSH.                                                                                                                                                                                                   |
 
-**Queues.** Background work is a BullMQ job in its stack's own Valkey (`@agentlab/queue`): the host's
+**Queues.** Background work is a BullMQ job in its stack's own Valkey (`@agentlab/platform/queue`): the host's
 (`agentlab-queue.service`), the hub's, Docket's, each agent's (supervisord's `queue`) and each companion's. A queue
 never crosses an isolation boundary: each one is reached only over a unix socket in its stack's own folder.
 
-Every stack serves the same job controls (contracts' `jobs`, `packages/queue` control.ts): cancel (a waiting or
+Every stack serves the same job controls (core's `jobs`, `packages/platform/src/queue` control.ts): cancel (a waiting or
 delayed job is removed, a running one aborted through its handler's signal: a review, turn, Docket tick or mention
 stops its T3 chat, a host chore its process, an agentctl run its unit), pause and resume (a job, a queue, a
 schedule), run now, retry and dismiss, alone or in bulk. A cancel is recorded (`x:cancelled`, 7 days) so nothing adds
@@ -192,7 +192,7 @@ rendered stacks, and every container Docker knows, Coolify's included) is left o
 fails on it. The hub never mounts its T3 data (its database holds pairing links and sessions): Web chat's link to
 the newest chat comes from its Accounts app (`/api/t3-app`, its T3 environment id and newest chat id), over the edge
 network path the hub already uses, and so does what each phone-ping poll reads (`/api/t3-watch`: the runs and
-requests since the hub's mark, the same `watch` of `@agentlab/t3db/watch` the hub runs on the agents' databases), so
+requests since the hub's mark, the same `watch` of `@agentlab/t3/db/watch` the hub runs on the agents' databases), so
 its owner, the first admin, gets the same pings, linked to the chat in the T3 app. It has no Docket tools: Docket reaches agents by dialling into their Accounts app
 and can then start and steer chats there, a container driving a root agent, so its MCP server is left out.
 
@@ -228,7 +228,7 @@ naming an agent you may not open is ignored.
    (cloudflare) or reads a header that `tailscale serve` / tinyauth set and that pass 1 deleted from the client
    request first. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
    checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
-   creates in every mode but `none`; `@agentlab/scope`'s proof), and the hub and Docket trust `X-Agentlab-User`
+   creates in every mode but `none`; `@agentlab/platform/auth`'s proof), and the hub and Docket trust `X-Agentlab-User`
    only with a valid proof, so a request that reached them some other way can't name someone. Docket checks it with
    its own copy of the key, which `apply` keeps in `<data>/secrets/docket/gate.key`.
 3. **Agents can't see each other or open connections to shared services.** Each agent sits alone on its own Docker
@@ -453,7 +453,7 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
   and the agent sets the bot token and that id the same way. So is a Discord bot: `channel add <id> discord` prints the
   developer-portal steps (create the application and its token, turn on Message Content Intent, invite it to their
   server, copy their User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
-- **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/cluster/src/chat-apps.ts`
+- **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/core/src/chat-apps.ts`
   (id, name, icon, secret files, wording, markup, pairing, setup text), and the companion, hub, host, agentctl and
   agent-tools read it instead of naming an app. Adding an app = one entry there plus its adapter folder
   `packages/chat-adapters/src/<id>/` (raw link, transport, format, fake), loaded by id. Ids: a new app is qualified,
@@ -513,7 +513,7 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   tool, a hash of its arguments) that isn't marked read-only. Connectors run through the same mcp-remote sign-in the
   chats use (`mcp.ts`), never a separate API token. A connector whose sign-in fails pauses the watch with a "sign in
   again" notice; nothing able to see production asks the owner once how they check it.
-- **Signed approvals**: confirm, merge and undo carry the owner's Ed25519 approval (`@agentlab/contracts/approval`),
+- **Signed approvals**: confirm, merge and undo carry the owner's Ed25519 approval (`@agentlab/platform/auth/approval`),
   one use, for that act, 10 minutes, signed by the hub or by the person's channels service for the owner's own button
   press. `apply` keeps the private keys in the hub's secrets (`secrets/approvals/hub.key`) and the channels keys
   (`approval.key`), and gives each agent only the public keys, read-only (`<data>/approvers/<id>` at
@@ -975,7 +975,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   - **Retried once per change.** A hold is tried again only when the deployed release has moved on (a fix may be in
     it) or a newer version is out, never silently every day.
   - **A hold ends when its version arrives.** A hold counts only while the tree it is judged against has not reached
-    its version (`@agentlab/releases/held`, `liveHolds`): the job judges against its base, the hub's card and
+    its version (`@agentlab/platform/releases/held`, `liveHolds`): the job judges against its base, the hub's card and
     `agentctl status` against the running release. When a release takes the version another way, or a newer one
     replaces it, the hold is gone from the card on the next deploy and from `held.json` on the next run.
   - **Durable and bounded.** The run is an XState machine (`machine.ts`) saved in `<data>/state/deps/run.json` after
@@ -1012,7 +1012,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   (`--force` overrides). `update` then waits for busy agents, checking every 5 min for up to `updates.wait_hours`,
   updating each the moment it is idle; the core and companions never wait.
 - **Whether an agent is busy** comes from the agent itself: the host runs `agent-t3 busy | inflight | worktrees` in
-  its container (`docker exec -u agent`; the program reads T3's database read-only through `@agentlab/t3db`)
+  its container (`docker exec -u agent`; the program reads T3's database read-only through `@agentlab/t3/db`)
   and never opens the database. A stopped agent counts as idle; one that can't answer counts as busy, and the
   janitor leaves its worktrees alone that night.
 - **Each deploy finishes before the next step.** A stack is deployed at most once per run, and agentctl waits until

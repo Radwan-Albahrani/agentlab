@@ -2,8 +2,8 @@
 // conversion, or the host short of memory), and a release that comes up unhealthy is rolled back to the
 // last one that came up healthy. Its lifecycle is the machine below; update.json keeps its state and steps.
 import { readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
-import { writeFileAtomic } from '@agentlab/files';
-import { replaceFile } from '@agentlab/files/safe';
+import { writeFileAtomic } from '@agentlab/platform/files';
+import { replaceFile } from '@agentlab/platform/files/safe';
 import { basename, dirname, join } from 'node:path';
 import { setup, transition } from 'xstate';
 import type { Cluster } from './config.ts';

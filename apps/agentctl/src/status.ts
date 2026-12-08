@@ -1,6 +1,6 @@
 // `agentctl status`: agents, health, memory and disk at a glance, plus the host's jobs and dependencies.
-import { hubUrls } from '@agentlab/cluster';
-import type { JobView } from '@agentlab/contracts';
+import { hubUrls } from '@agentlab/platform/cluster';
+import type { JobView } from '@agentlab/core';
 import { withAgentFolder } from './agentfolder.ts';
 import * as config from './config.ts';
 import type { AgentCfg, Cluster } from './config.ts';

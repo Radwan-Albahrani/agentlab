@@ -1,5 +1,5 @@
-import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/contracts/docket';
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
+import type { JobView } from '@agentlab/core/jobs';
 import {
   addDays,
   byPosition,

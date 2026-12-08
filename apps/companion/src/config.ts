@@ -10,8 +10,8 @@ import {
   type Field,
   type GithubPair,
 } from '@agentlab/companion-store';
-import { adapter, isChatApp } from '@agentlab/cluster';
-import { logger } from '@agentlab/log';
+import { adapter, isChatApp } from '@agentlab/core/chat-apps';
+import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
 
 const env = process.env;

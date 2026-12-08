@@ -1,12 +1,12 @@
 // Each companion's API (contracts' `hubCompanion` and `jobs`, on its agent's network): what the hub asks it to do, and
 // its background jobs, which its owner sees and retries from the hub. An ask is one `ask` job in the hub's queue first
 // (queue.ts), so one the companion can't take now is retried, and fails with its reason when out of tries.
-import { client, CallError, type Client, type ClientOptions } from '@agentlab/contracts';
-import { hubCompanion, type HubAsk } from '@agentlab/contracts/hub-companion';
-import { jobs, type JobState, type JobView } from '@agentlab/contracts/jobs';
+import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
+import { hubCompanion, type HubAsk } from '@agentlab/core/hub-companion';
+import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { Refusal } from '../store/files.ts';
 
-export { HubAsk } from '@agentlab/contracts/hub-companion';
+export { HubAsk } from '@agentlab/core/hub-companion';
 
 // Where an ask reaches its companion; `id` makes a resent one a no-op there.
 export interface AskBox {

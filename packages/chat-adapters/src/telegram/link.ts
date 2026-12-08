@@ -1,7 +1,7 @@
 // Telegram's raw connection: the Bot API over HTTPS with the bot token (flood control waited out), file bytes, and the
 // long poll's getUpdates. No handling: what an update means and what to answer is the transport's (the companion's).
 import { randomUUID } from 'node:crypto';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 
 export const API = 'https://api.telegram.org';
 export const POLL_SECONDS = 50;

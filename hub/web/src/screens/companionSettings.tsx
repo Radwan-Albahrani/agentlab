@@ -1,14 +1,7 @@
 import { useState } from 'react';
 import { useChannelsRefresh, useCompanionInstructions, useCompanionLogs, useCompanionSecrets } from '../api/queries';
-import type {
-  Channel,
-  Companion,
-  CompanionSecret,
-  GithubPerson,
-  SettingField,
-  SettingGroup,
-} from '@agentlab/contracts/hub-companions';
-import type { ChatAppId } from '@agentlab/contracts/hub-parts';
+import type { Channel, Companion, CompanionSecret, GithubPerson, SettingField, SettingGroup } from '@agentlab/core/hub-companions';
+import type { ChatAppId } from '@agentlab/core/hub-parts';
 import { CHANNEL_STATE, CHAT_APPS, chatApp } from '../lib/companion';
 import { ago, duration, plural } from '../lib/format';
 import { overlaps, without } from '../lib/instructions';

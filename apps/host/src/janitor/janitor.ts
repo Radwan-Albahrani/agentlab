@@ -6,9 +6,9 @@
 // containers, networks, volumes and temporary folders (leftovers.ts). Each run is kept in cleanup.json for the hub.
 import { existsSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { MAX_DEPTH, type SafeFolder } from '@agentlab/files/safe';
-import type { ClusterJson } from '@agentlab/cluster';
-import { CleanupLog, type CleanupItem, type CleanupRun } from '@agentlab/contracts/host';
+import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { CleanupLog, type CleanupItem, type CleanupRun } from '@agentlab/core/host';
 import type { Host } from '../context.ts';
 import type { Store } from '../store.ts';
 import { isMount } from '../watch/storage.ts';

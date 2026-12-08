@@ -2,7 +2,7 @@
 // the alerts; every second the agents' request folders. They produce jobs and notices; they aren't jobs themselves.
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Request } from '@agentlab/requests';
+import type { Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import type { Host } from '../context.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '../settings.ts';

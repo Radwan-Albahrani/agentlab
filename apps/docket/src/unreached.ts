@@ -1,6 +1,6 @@
 // A call to an agent that gave up (every try failed, or the agent refused it for good): what it meant shows on its
 // issue, so nothing waits on it unseen; a retry from the hub puts it back as it was before.
-import { RUNNING } from '@agentlab/docket';
+import { RUNNING } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import { ownerOf } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';

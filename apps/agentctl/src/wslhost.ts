@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { replaceFile } from '@agentlab/files/safe';
+import { replaceFile } from '@agentlab/platform/files/safe';
 import type { Cluster } from './config.ts';
 import { diff } from './hostagent.ts';
 import { machine, stateOf } from './machine.ts';

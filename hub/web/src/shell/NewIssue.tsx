@@ -1,12 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketUpload } from '../api/docket';
-import type {
-  Actor as DocketActor,
-  Board as DocketBoard,
-  IssueCard as DocketCard,
-  Priority as DocketPriority,
-} from '@agentlab/contracts/docket';
+import type { Actor as DocketActor, Board as DocketBoard, IssueCard as DocketCard, Priority as DocketPriority } from '@agentlab/core/docket';
 import {
   actorKey,
   bulkShown,

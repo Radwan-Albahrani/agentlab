@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { THREAD_HEADER } from '@agentlab/contracts/mcp';
+import { THREAD_HEADER } from '@agentlab/core/mcp';
 import { main, relay } from './docket-mcp.ts';
 
 let dir = '';

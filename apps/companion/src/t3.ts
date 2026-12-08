@@ -1,10 +1,10 @@
 // The agent's T3: actions through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt), progress read
-// from its database (read-only, @agentlab/t3db's queries through @agentlab/t3).
+// from its database (read-only, @agentlab/t3/db's queries through @agentlab/t3).
 import { existsSync } from 'node:fs';
-import { CallError, client, type Client } from '@agentlab/contracts';
-import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/contracts/bridge';
+import { CallError, client, type Client } from '@agentlab/core';
+import { bridge, health, KEY_HEADER, MAX_TRIAGE } from '@agentlab/core/bridge';
 import { readNow, reads, serverStarted as startedAt, type Where } from '@agentlab/t3';
-import { epoch, type T3 } from '@agentlab/t3db';
+import { epoch, type T3 } from '@agentlab/t3/db';
 import {
   batchKey,
   firstAsk,
@@ -20,13 +20,13 @@ import {
   waitingQuestion as waitingQuestionIn,
   type Batch,
   type Snapshot,
-} from '@agentlab/t3db/snapshot';
+} from '@agentlab/t3/db/snapshot';
 import { Effect } from 'effect';
 import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
 import type { Ask } from './t3worker.ts';
 import { say } from '@agentlab/chat-adapters/when';
 
-export { subagentBusy, type Snapshot } from '@agentlab/t3db/snapshot';
+export { subagentBusy, type Snapshot } from '@agentlab/t3/db/snapshot';
 
 // refused: the agent says the chat isn't this companion's (403), so trying again never helps
 export type Reply = { ok: true; delivery?: string } | { ok: false; error: string; refused?: boolean };
@@ -88,7 +88,7 @@ export function serverStarted(): number {
   return startedAt(T3_DIR);
 }
 
-// One of @agentlab/t3db's queries on T3's database now; T3Unreachable thrown when it can't be read.
+// One of @agentlab/t3/db's queries on T3's database now; T3Unreachable thrown when it can't be read.
 export function read<R>(what: string, fn: (db: T3) => R): R {
   return readNow(where(), what, fn);
 }

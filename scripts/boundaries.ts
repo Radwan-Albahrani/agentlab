@@ -7,7 +7,7 @@ import { workspaceMembers } from '../apps/agentctl/src/workspace.ts';
 
 interface Member {
   name: string; // @agentlab/<x>
-  dir: string; // repo-relative, e.g. packages/queue
+  dir: string; // repo-relative, e.g. packages/platform
   kind: 'package' | 'app';
   deps: Set<string>; // the @agentlab/* it lists
 }
@@ -23,26 +23,26 @@ const ONLY_IN: OnlyIn[] = [
     pattern: /\bcreateHmac\(/,
     // GOWA's webhook signature, checked where the webhook arrives (and made by the tests' fake GOWA)
     allowed: [
-      'packages/scope/**',
+      'packages/platform/src/auth/**',
       'packages/chat-adapters/src/whatsapp/link.ts',
       'packages/chat-adapters/src/whatsapp/fake.ts',
     ],
-    why: 'keys and MACs are derived in @agentlab/scope alone',
+    why: 'keys and MACs are derived in @agentlab/platform/auth alone',
   },
   {
     pattern: /\brenameSync\(/,
-    allowed: ['packages/files/**', 'apps/companion/launcher/**'], // the launcher imports only node:*
-    why: 'files are replaced through @agentlab/files (atomic, secrets 0600 from creation)',
+    allowed: ['packages/platform/src/files/**', 'apps/companion/launcher/**'], // the launcher imports only node:*
+    why: 'files are replaced through @agentlab/platform/files (atomic, secrets 0600 from creation)',
   },
   {
     pattern: /\bnew (Queue|Worker|FlowProducer|QueueEvents)\((?!new URL\()/, // a thread Worker takes its module's URL
-    allowed: ['packages/queue/**'],
-    why: 'queues and workers come from @agentlab/queue, so every job gets the same retries and stalled-job recovery',
+    allowed: ['packages/platform/src/queue/**'],
+    why: 'queues and workers come from @agentlab/platform/queue, so every job gets the same retries and stalled-job recovery',
   },
   {
     pattern: /creationSource|relationshipToParent/,
-    allowed: ['packages/t3db/**', 'packages/t3/src/cli.ts'], // and the source a message @agentlab/t3 sends names
-    why: "which chat is a worker or a subagent: @agentlab/t3db's isWorker, isSubagent",
+    allowed: ['packages/t3/src/db/**', 'packages/t3/src/cli.ts'], // and the source a message @agentlab/t3 sends names
+    why: "which chat is a worker or a subagent: @agentlab/t3/db's isWorker, isSubagent",
   },
   {
     pattern:
@@ -63,11 +63,10 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern:
-      /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3db['"]/,
+      /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3\/db['"]/,
     // beside them: the hub's pings (many agents' databases, no T3 client), the agent-t3 helper @agentlab/t3 calls,
     // the host agent's setup, and tests
     allowed: [
-      'packages/t3db/**',
       'packages/t3/**',
       'apps/hub/src/notify/**',
       'apps/hub/src/db/testing.ts',
@@ -75,12 +74,17 @@ const ONLY_IN: OnlyIn[] = [
       'apps/agent-tools/src/**',
       'apps/agentctl/src/hostagent.ts',
     ],
-    why: "T3's database is queried by @agentlab/t3db's reads, run through @agentlab/t3",
+    why: "T3's database is queried by @agentlab/t3/db's reads, run through @agentlab/t3",
   },
   {
     pattern: /from ['"]bun:sqlite['"]/,
-    // beside them: @agentlab/changes, which writes a service's changes table through the connection it is given
-    allowed: ['packages/t3db/**', 'packages/companion-store/**', 'packages/kernel/changes/**', 'apps/*/src/db/**'],
+    // beside them: @agentlab/platform/changes, which writes a service's changes table through the connection it is given
+    allowed: [
+      'packages/t3/src/db/**',
+      'packages/companion-store/**',
+      'packages/platform/src/changes/**',
+      'apps/*/src/db/**',
+    ],
     why: 'a database is opened by the package or db module that owns its schema',
   },
 ];
@@ -131,7 +135,7 @@ function cycles(list: Member[]): string[] {
 // The hub's web app reads the hub's answers as the contracts' types: it imports them as types only (nothing of the
 // workspace is bundled into it) and never declares one of their names again by hand.
 const WEB = 'hub/web/src';
-const HUB_CONTRACTS = /^packages\/contracts\/src\/hub(?:-[a-z]+)?\.ts$/;
+const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
   if (!existsSync(join(root, WEB))) return [];
@@ -193,7 +197,7 @@ export function check(root: string): string[] {
       }
     }
   }
-  const contracts = byName.get('@agentlab/contracts');
+  const contracts = byName.get('@agentlab/core');
   problems.push(...webProblems(root, contracts ? sources(root, contracts.dir) : []));
   return problems;
 }

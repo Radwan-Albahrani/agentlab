@@ -1,7 +1,7 @@
 // The Docket service's jobs (queue 'docket'): calls to agents, the merge Undo window, notices to the hub, Linear.
-import { defineJob } from '@agentlab/queue';
-import { toAgent } from '@agentlab/contracts/docket-link';
-import { toAgentSteer } from '@agentlab/contracts/docket-steer';
+import { defineJob } from '@agentlab/platform/queue';
+import { toAgent } from '@agentlab/core/docket-link';
+import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { z } from 'zod';
 
 export const QUEUE = 'docket';

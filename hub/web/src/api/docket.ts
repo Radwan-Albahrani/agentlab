@@ -3,13 +3,7 @@ import { useCallback, useEffect } from 'react';
 import { useFeedback } from '../lib/feedback';
 import { api, postFor } from './client';
 import { every } from './live';
-import type {
-  Reply as DocketReply,
-  Board as DocketBoard,
-  ClosedPage as DocketClosedPage,
-  Issue as DocketIssue,
-  IssueCard as DocketCard,
-} from '@agentlab/contracts/docket';
+import type { Reply as DocketReply, Board as DocketBoard, ClosedPage as DocketClosedPage, Issue as DocketIssue, IssueCard as DocketCard } from '@agentlab/core/docket';
 
 /** The boards the viewer is on, with their counts (and, for an admin, the counts of the others). */
 export const useDocketBoards = () =>

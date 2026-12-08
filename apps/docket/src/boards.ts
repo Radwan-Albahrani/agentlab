@@ -10,7 +10,7 @@ import {
   type EstimateScale,
   type StatusRole,
   type StatusType,
-} from '@agentlab/docket';
+} from '@agentlab/core/docket-model';
 import { and, count, eq, inArray } from 'drizzle-orm';
 import { agentsOf, boardFor, findBoard, ownedBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';

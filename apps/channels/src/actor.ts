@@ -17,8 +17,8 @@ import {
 } from '@agentlab/chat-adapters';
 import { loadAdapter } from '@agentlab/chat-adapters/registry';
 import { writingAs } from '@agentlab/chat-adapters/writer';
-import { adapter as registered } from '@agentlab/cluster';
-import { signApproval } from '@agentlab/contracts/approval';
+import { adapter as registered } from '@agentlab/core/chat-apps';
+import { signApproval } from '@agentlab/platform/auth/approval';
 import {
   jobKey,
   WhatsappLink,
@@ -34,8 +34,8 @@ import {
   type Query,
   type Send,
   type Sent,
-} from '@agentlab/contracts/channels';
-import type { Logger } from '@agentlab/log';
+} from '@agentlab/core/channels';
+import type { Logger } from '@agentlab/platform/log';
 import { eq } from 'drizzle-orm';
 import { channelContext, type Paths } from './context.ts';
 import {
@@ -87,7 +87,7 @@ export interface ActorDeps {
   log: Logger;
   hooks: Hooks;
   sink: Sink;
-  // signs the approval a press of a watch's button by the person carries (@agentlab/contracts/approval), or says why
+  // signs the approval a press of a watch's button by the person carries (@agentlab/platform/auth/approval), or says why
   // it can't (no key installed)
   approve?: (button: { action: string; value: string }) => { approval: string } | { unsigned: string };
   open?: Opener;

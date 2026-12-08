@@ -1,7 +1,8 @@
 // cluster.json as the hub reads it: agents, companions and their apps, links to agents, sizes.
-import { ADAPTERS, isChatApp, shortened, type ChatApp, type ClusterJson } from '@agentlab/cluster';
-import { KEYS_DIR } from '@agentlab/contracts/accounts';
-import type { ChatAppInfo } from '@agentlab/contracts/hub';
+import { ADAPTERS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
+import { shortened, type ClusterJson } from '@agentlab/platform/cluster';
+import { KEYS_DIR } from '@agentlab/core/accounts';
+import type { ChatAppInfo } from '@agentlab/core/hub';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -109,7 +110,7 @@ export function app(c: ClusterJson, name: string): ChatApp {
   return apps(c, name)[0] ?? 'slack';
 }
 
-export { displayName } from '@agentlab/cluster';
+export { displayName } from '@agentlab/platform/cluster';
 
 // Tests point agentsDir at <folder>/<id>; otherwise each agent's own path, under the storage root the hub mounts whole.
 export function agentDir(c: ClusterJson, agentsDir: string, agentId: string): string {

@@ -2,7 +2,7 @@
 // down, the freeze watchdog having fired), each one a `bark` job for every admin whose phone is linked, not muted and
 // has that kind on. What has gone out is remembered in <data>/notify/alerts-seen.json, so a notice raised while the hub
 // was down (the host just came back) still goes out once, and a hub's first start sends no old backlog.
-import type { AlertNotice } from '@agentlab/contracts/host';
+import type { AlertNotice } from '@agentlab/core/host';
 import { join } from 'node:path';
 import { readJson, writeJson } from '../store/files.ts';
 import { ping, type Ping } from './bark.ts';

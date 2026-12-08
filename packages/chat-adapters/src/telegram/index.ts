@@ -1,5 +1,5 @@
-// The Telegram adapter, as @agentlab/cluster's registry lists it.
-import { adapter as registered } from '@agentlab/cluster';
+// The Telegram adapter, as @agentlab/core's registry lists it.
+import { adapter as registered } from '@agentlab/core/chat-apps';
 import type { ChannelAdapter } from '../contract.ts';
 import { TelegramTransport } from './transport.ts';
 

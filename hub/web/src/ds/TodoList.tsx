@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Button, Count, EmptyState, Icon, SwipeRow, useRevealRow } from 'liquid-glass-ui-sdk';
 import { colors, duration, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
-import type { IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/contracts/docket';
+import type { IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
 import { useFolded } from '../lib/docketPrefs';
 import { myAgent } from '../lib/docket';
 import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '../lib/todo';

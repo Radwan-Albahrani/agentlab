@@ -25,6 +25,5 @@ read (old personas into companions.json when it was never made, the agent's own 
 boards are not carried over and none of its files is changed or deleted. Keys, settings and companions.json are kept
 as they are.
 
-Uses: `@agentlab/contracts` (serves `bridge.ts`, the agent side of `docket-link.ts` and `docket-steer.ts`; owns
-`accounts.ts` and `mcp.ts`), `@agentlab/docket`, `@agentlab/t3db`, `@agentlab/queue`, `@agentlab/files`,
-`@agentlab/log`.
+Uses: `@agentlab/core` (serves `bridge.ts`, the agent side of `docket-link.ts` and `docket-steer.ts`; owns
+`accounts.ts` and `mcp.ts`), `@agentlab/docket`, `@agentlab/t3`, `@agentlab/platform` (`queue`, `files`, `log`).

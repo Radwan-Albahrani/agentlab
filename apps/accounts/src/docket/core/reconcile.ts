@@ -11,7 +11,6 @@ import {
   CONTINUES,
   coveredBy,
   follow,
-  HALT_CHECK_MS,
   haltOf,
   needsOk,
   observed,
@@ -24,9 +23,8 @@ import {
   stageOf,
   stuckOf,
   type PipelineEvent,
-  type RunWait,
-  type Stage,
 } from '@agentlab/docket';
+import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/review/triage';
 import { endedBy } from '@agentlab/t3';
 import { handovers, runs } from '../../db/index.ts';

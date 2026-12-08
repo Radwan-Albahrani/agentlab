@@ -1,5 +1,5 @@
 // The hub's Accounts page: everything it shows (page) and its buttons (act).
-import type { Page } from '@agentlab/contracts/accounts';
+import type { Page } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
 import { browserUp, openCallback } from './callback.ts';
 import * as codeindex from './codeindex.ts';

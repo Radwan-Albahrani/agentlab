@@ -7,14 +7,9 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@agentlab/changes": "workspace:*",
-    "@agentlab/cluster": "workspace:*",
-    "@agentlab/contracts": "workspace:*",
+    "@agentlab/core": "workspace:*",
     "@agentlab/docket": "workspace:*",
-    "@agentlab/files": "workspace:*",
-    "@agentlab/log": "workspace:*",
-    "@agentlab/queue": "workspace:*",
-    "@agentlab/scope": "workspace:*",
+    "@agentlab/platform": "workspace:*",
     "@linear/sdk": "104.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "bullmq": "6.7.10",

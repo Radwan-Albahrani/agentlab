@@ -4,11 +4,12 @@
 // request names, so an agent sees and links only its owner's channels.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { adapter, isChatApp, person, type ClusterChannel, type ClusterJson } from '@agentlab/cluster';
-import { client, type Client } from '@agentlab/contracts';
-import { channels, CHANNELS_PORT, Person, type ChannelStatus } from '@agentlab/contracts/channels';
+import { adapter, isChatApp } from '@agentlab/core/chat-apps';
+import { person, type ClusterChannel, type ClusterJson } from '@agentlab/platform/cluster';
+import { client, type Client } from '@agentlab/core';
+import { channels, CHANNELS_PORT, Person, type ChannelStatus } from '@agentlab/core/channels';
 import { z } from 'zod';
-import type { ChannelRequest } from '@agentlab/requests';
+import type { ChannelRequest } from '@agentlab/platform/requests';
 import type { Host } from '../context.ts';
 import { readMap } from './secrets.ts';
 

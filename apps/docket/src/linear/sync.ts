@@ -2,7 +2,7 @@
 // a team (and a label); a scheduler pulls the team's changes every 30 s and each local change is pushed as its own job.
 // When both sides changed an issue, the newer change wins and the issue's history says so. Off keeps the board as is.
 // An import makes a new board from a team the same way, its first pull a job of its own.
-import { writeSecret } from '@agentlab/files';
+import { writeSecret } from '@agentlab/platform/files';
 import {
   ROLE_TYPE,
   STATUS_ROLES,
@@ -11,7 +11,7 @@ import {
   type BoardKind,
   type StatusRole,
   type StatusType,
-} from '@agentlab/docket';
+} from '@agentlab/core/docket-model';
 import { and, desc, eq, notLike, or } from 'drizzle-orm';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';

@@ -1,7 +1,7 @@
 // Stops orphans (processes re-parented to init, not supervisord's) that used no CPU for JANITOR_IDLE_MINUTES. Each
 // look is the agent-worker's `janitor` job; what it saw stays in the worker between looks.
 import { readdirSync, readFileSync } from 'node:fs';
-import { logger } from '@agentlab/log';
+import { logger } from '@agentlab/platform/log';
 import { exec, SUPERVISOR, type Exec } from './updater.ts';
 
 const log = logger('janitor');

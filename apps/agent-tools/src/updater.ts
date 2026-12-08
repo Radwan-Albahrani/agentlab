@@ -5,10 +5,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readJson, writeJsonAtomic } from '@agentlab/files';
-import { logger } from '@agentlab/log';
-import { readT3 } from '@agentlab/t3db';
-import { FEEDS, type Feeds } from '@agentlab/releases';
+import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
+import { logger } from '@agentlab/platform/log';
+import { readT3 } from '@agentlab/t3/db';
+import { FEEDS, type Feeds } from '@agentlab/platform/releases';
 import { z } from 'zod';
 import { busy, DB } from './t3state.ts';
 import { holdT3, STATE, TOOLS, updateAll, version, type Tool } from './tools.ts';

@@ -11,8 +11,9 @@
 //   review       pull requests the agent hands to the review queue
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ItemKind, ItemRow, ItemState } from '@agentlab/companion-store';
-import { writeFileAtomic } from '@agentlab/files';
+import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
+import type { ItemRow } from '@agentlab/companion-store';
+import { writeFileAtomic } from '@agentlab/platform/files';
 import * as attachments from './attachments.ts';
 import { FILES, log } from './config.ts';
 import { IllegalStateError, Machine } from './fsm.ts';

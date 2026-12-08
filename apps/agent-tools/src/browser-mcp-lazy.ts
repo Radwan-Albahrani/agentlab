@@ -5,7 +5,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { writeJsonAtomic } from '@agentlab/files';
+import { writeJsonAtomic } from '@agentlab/platform/files';
 
 type Message = Record<string, unknown>;
 

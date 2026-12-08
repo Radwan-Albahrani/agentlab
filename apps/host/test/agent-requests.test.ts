@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { newRequestId, type Request } from '@agentlab/requests';
+import { newRequestId, type Request } from '@agentlab/platform/requests';
 import { requestJobRun } from '../src/jobs/requests.ts';
 import { intake } from '../src/watch/agent-requests.ts';
 import type { RunOptions } from '../src/run.ts';

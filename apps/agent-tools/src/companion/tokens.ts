@@ -1,7 +1,7 @@
 // A channel secret checked with its app before it is stored, so a wrong or revoked token is caught while the person is
 // still at hand: Slack's auth.test (bot and user tokens) and apps.connections.open (the app-level token), Telegram's
 // getMe, Discord's users/@me. The answer says what the token is (workspace, bot), never the token.
-import { adapter } from '@agentlab/cluster';
+import { adapter } from '@agentlab/core/chat-apps';
 
 export interface Apis {
   slack: string;

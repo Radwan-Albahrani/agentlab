@@ -2,10 +2,10 @@
 // companion's, the hub's own), with the controls on them. People see and control their own; an admin also sees the
 // status of everyone else's (what kind of job, its state and times: never its title, reason or log, which can carry
 // chat content) and controls the host's. Every control goes to the stack that owns the job, in the viewer's name.
-import { CallError, type Client } from '@agentlab/contracts';
-import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/contracts/hub-system';
-import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/contracts/jobs';
-import { JOB_ACTIONS } from '@agentlab/contracts/jobs';
+import { CallError, type Client } from '@agentlab/core';
+import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/core/hub-system';
+import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/core/jobs';
+import { JOB_ACTIONS } from '@agentlab/core/jobs';
 import { companions, displayName, ids, isHostAgent } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion } from '../ctx.ts';
 import type { Whose } from '../queue.ts';

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 export { Database as T3Database };
 
-// T3's own DDL for the tables the companion reads (as packages/t3db's tests make them).
+// T3's own DDL for the tables the companion reads (as packages/t3/src/db's tests make them).
 const DDL = `
 create table projection_projects (project_id text primary key, title text, workspace_root text, deleted_at text);
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,

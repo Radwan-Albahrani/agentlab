@@ -7,16 +7,8 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
-import {
-  CHAT_STAGES,
-  HALT_CHECK_MS,
-  haltOf,
-  restoreTurn,
-  saveTurn,
-  stageOf,
-  stuckOf,
-  turnStep,
-} from '@agentlab/docket';
+import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
+import { haltOf, restoreTurn, saveTurn, stageOf, stuckOf, turnStep } from '@agentlab/docket';
 import { modelsLine } from '@agentlab/review/triage';
 import { effects, handovers, runs } from '../../db/index.ts';
 import { seen, type ChatRuns } from '../chats.ts';

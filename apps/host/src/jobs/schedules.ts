@@ -1,9 +1,9 @@
 // The host's repeating work as job schedulers (in the cluster's time zone), in place of the janitor, backup and update
 // timers: the hub sees when each runs next, each run's log and failure, and can run one now. A run missed while the
 // host was down runs once when it is back.
-import type { ClusterJson } from '@agentlab/cluster';
-import { SCHEDULES } from '@agentlab/contracts/host';
-import { add, schedulePaused, type JobDef } from '@agentlab/queue';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { SCHEDULES } from '@agentlab/core/host';
+import { add, schedulePaused, type JobDef } from '@agentlab/platform/queue';
 import type { Queue } from 'bullmq';
 import type { JobRef } from '../context.ts';
 import { backupJob, CHORES, depsJob, HOST, janitorJob, janitorPreviewJob, updateJob } from './defs.ts';

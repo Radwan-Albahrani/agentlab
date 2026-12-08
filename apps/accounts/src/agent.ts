@@ -1,10 +1,10 @@
 // The Accounts app's parts wired together: its database, its queues and workers, the Docket link and what the
 // service may ask of this agent.
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import type { Handlers } from '@agentlab/contracts';
-import { refuse } from '@agentlab/contracts/fastify';
-import { HALT_CHECK_MS, STALL_S } from '@agentlab/docket';
-import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/queue';
+import type { Handlers } from '@agentlab/platform/rpc/link';
+import { refuse } from '@agentlab/platform/rpc/fastify';
+import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
+import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { z } from 'zod';
 import { askRung } from '@agentlab/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';

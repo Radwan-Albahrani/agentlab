@@ -2,10 +2,10 @@
 // ok -> refreshing (its token is near expiry: a call through mcp-remote renews it under mcp-remote's own lease) -> ok;
 // expired (past expiry and not renewed yet: tried again) and needs_signin (the server refused the refresh: the owner
 // signs in again on the Connectors page). Pure; its row in runs.db keeps the snapshot.
-import type { SigninState } from '@agentlab/contracts/watch';
+import type { SigninState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
-export { SIGNIN_STATES, type SigninState } from '@agentlab/contracts/watch';
+export { SIGNIN_STATES, type SigninState } from '@agentlab/core/watch';
 
 export interface SigninContext {
   expiresAt: number; // epoch s of the access token, 0 when it has none (a header connector)

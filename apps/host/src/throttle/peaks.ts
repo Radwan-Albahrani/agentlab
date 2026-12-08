@@ -1,7 +1,7 @@
 // Learned memory peaks per job signature (<data>/hub/throttle/peaks.json: {signature: [MB, ...]}, the last few runs).
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '@agentlab/files';
+import { writeFileAtomic } from '@agentlab/platform/files';
 import { DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN } from './settings.ts';
 
 // Python's json.dumps(indent=1, sort_keys=True): the file stays byte for byte what it was.

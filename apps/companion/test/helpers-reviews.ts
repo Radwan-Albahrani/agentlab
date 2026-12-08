@@ -2,7 +2,7 @@
 // let them (while fewer review chats run than "Reviews at a time"); every other job runs inline as usual. The queue's
 // own behaviour (retries, concurrency, the batch flow, a stalled job) is tested on a real Valkey: reviews-queue.test.ts.
 import { spyOn } from 'bun:test';
-import type { JobDef } from '@agentlab/queue';
+import type { JobDef } from '@agentlab/platform/queue';
 import type { JobsOptions } from 'bullmq';
 import * as config from '../src/config.ts';
 import * as jobs from '../src/jobs.ts';

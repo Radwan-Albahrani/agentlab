@@ -51,8 +51,8 @@ import {
   type Problem,
   type WebhookTransport,
 } from '../contract.ts';
-import type { Logger } from '@agentlab/log';
-import { adapter } from '@agentlab/cluster';
+import type { Logger } from '@agentlab/platform/log';
+import { adapter } from '@agentlab/core/chat-apps';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
 export const CALL_WINDOW = 24 * 3600; // a call opens its chat for a day; each new call there renews it

@@ -15,8 +15,8 @@ import {
   type Resumable,
   type Stage,
   type StatusRole,
-} from '@agentlab/docket';
-import type { toAgent, toDocket } from '@agentlab/contracts/docket-link';
+} from '@agentlab/core/docket-model';
+import type { toAgent, toDocket } from '@agentlab/core/docket-link';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';

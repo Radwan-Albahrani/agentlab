@@ -1,7 +1,7 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
 // WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
-import { SERVICE_QUEUE_USER } from '@agentlab/contracts/channels';
-import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
+import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
+import { MAX_DEPTH, SafeFolder } from '@agentlab/platform/files/safe';
 import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as channels from './channels.ts';

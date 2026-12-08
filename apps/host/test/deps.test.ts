@@ -31,7 +31,7 @@ import {
   type DepsEnv,
   type Report,
 } from '../src/deps/upgrade.ts';
-import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/releases/held';
+import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { depsRun, heldUpdates } from '../src/api/server.ts';
 import { fakeHost, rejection, type Fake } from './helpers.ts';
 

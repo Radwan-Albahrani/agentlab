@@ -1,7 +1,7 @@
 // agentctl update's quiet output: a line per step, the details in a log, warnings and failures always in full.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Cluster } from '../src/config.ts';
-import { hubUrls } from '@agentlab/cluster';
+import { hubUrls } from '@agentlab/platform/cluster';
 import * as deps from '../src/deps.ts';
 import * as health from '../src/health.ts';
 import { line, Steps, verbose, WIDTH, type Sink } from '../src/steps.ts';

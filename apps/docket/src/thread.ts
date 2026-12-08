@@ -1,5 +1,5 @@
 // Writing a comment into an issue's threads (one level of replies, like Linear's) and telling the issue's followers.
-import { handlesIn } from '@agentlab/docket';
+import { handlesIn } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
 import { canRead, type BoardRow, type IssueRow } from './access.ts';
 import { newId } from './boards.ts';

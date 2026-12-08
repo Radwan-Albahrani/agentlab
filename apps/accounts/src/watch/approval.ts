@@ -1,4 +1,4 @@
-// A watch's confirm, merge and undo go through only with the owner's signed approval (@agentlab/contracts/approval):
+// A watch's confirm, merge and undo go through only with the owner's signed approval (@agentlab/platform/auth/approval):
 // the hub's, or their channels service's for a button they pressed. Accounts checks it with the public keys mounted
 // read-only from the host (env.approvers: hub.pub, chat.pub), so the agent's own chats, which share this app's files
 // and key, can't make one. It must name this exact act and what it showed (the calls, or the reviewed commit), be
@@ -13,7 +13,7 @@ import {
   readApproval,
   type Approval,
   type Signer,
-} from '@agentlab/contracts/approval';
+} from '@agentlab/platform/auth/approval';
 import { watchApprovals } from '../db/index.ts';
 import type { Store } from './store.ts';
 

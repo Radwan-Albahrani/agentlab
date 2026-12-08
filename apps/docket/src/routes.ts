@@ -1,10 +1,10 @@
 // People's routes (contracts' `docket`), reached only through the hub: each request's viewer comes from the gate's
 // proof, checked here, never from a parameter; every call is scoped to the boards they are on.
-import { record } from '@agentlab/changes';
-import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/contracts/docket';
-import { jobs } from '@agentlab/contracts/jobs';
-import { refuse, serve } from '@agentlab/contracts/fastify';
-import { identify, type Trust } from '@agentlab/scope';
+import { record } from '@agentlab/platform/changes';
+import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/core/docket';
+import { jobs } from '@agentlab/core/jobs';
+import { refuse, serve } from '@agentlab/platform/rpc/fastify';
+import { identify, type Trust } from '@agentlab/platform/auth';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { agentsOf, boardFor, canRead, need, type IssueRow, type PersonWho } from './access.ts';

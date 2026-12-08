@@ -1,8 +1,8 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { companionThreads } from '@agentlab/companion-store';
-import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
-import { AGENT_HOME, within } from '@agentlab/cluster';
-import { SafeFolder } from '@agentlab/files/safe';
+import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
+import { AGENT_HOME, within } from '@agentlab/platform/cluster';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
   chmodSync,

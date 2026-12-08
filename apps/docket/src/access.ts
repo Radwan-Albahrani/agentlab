@@ -1,7 +1,7 @@
 // Who may see and do what, decided here for every call: a person by their role on the board (a private board is its
 // person's alone), an agent by what its owner granted it (never above the owner's own role) and the issues assigned
 // to it. Admins see how much is on a board they are not on, never what.
-import { actorKey, roleAtLeast, type Actor, type BoardRole } from '@agentlab/docket';
+import { actorKey, roleAtLeast, type Actor, type BoardRole } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
 import { DocketError, type Ctx } from './ctx.ts';
 import { boards, grants, issues, members } from './db/schema.ts';

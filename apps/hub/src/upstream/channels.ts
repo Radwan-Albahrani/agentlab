@@ -1,7 +1,7 @@
 // Each person's channels service (contracts' `channels`, on their channels network as channels-<person>), called with
 // that person's control key: what the hub shows of their chat-app connections, and what the person does to them.
-import { client, CallError, type Client, type ClientOptions } from '@agentlab/contracts';
-import { channels, CHANNELS_PORT, type ChannelStatus } from '@agentlab/contracts/channels';
+import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
+import { channels, CHANNELS_PORT, type ChannelStatus } from '@agentlab/core/channels';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refusal } from '../store/files.ts';

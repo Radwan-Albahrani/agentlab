@@ -2,7 +2,7 @@
 // calls only the tools its grants turn on (a companion's, or the agent's own chats' set), every tool runs with the
 // agent's scope, get_issue gives the whole issue in one call, and merging, archiving and stopping are never tools.
 import { describe, expect, test } from 'bun:test';
-import { TOOLS, type Tool } from '@agentlab/docket';
+import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import type { BoardRow } from '../src/access.ts';
 import { projectsOf, setGrant, setLabels, setMember, setPipeline, setProjects, statusesOf } from '../src/boards.ts';

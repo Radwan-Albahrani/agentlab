@@ -2,10 +2,10 @@
 // open question) is a `turn` job on the turns queue, so one sent while T3 or the agent is down retries instead of being
 // lost; following the turn's progress (tick) is the 1.5 s sensing pass in main.ts.
 import { basename } from 'node:path';
-import { policy } from '@agentlab/companion-store';
-import { handle, defineJob } from '@agentlab/queue';
-import { epoch, stamp } from '@agentlab/t3db';
-import * as limits from '@agentlab/t3db/limits';
+import * as policy from '@agentlab/core/policy';
+import { handle, defineJob } from '@agentlab/platform/queue';
+import { epoch, stamp } from '@agentlab/t3/db';
+import * as limits from '@agentlab/t3/db/limits';
 import { stopCause } from '@agentlab/t3/ended';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';

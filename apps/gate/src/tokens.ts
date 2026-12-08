@@ -1,6 +1,6 @@
 // Cloudflare Access tokens: signed by the team's keys, for this application, with an email.
 import type { KeyObject } from 'node:crypto';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 import { claims, emailClaim, rs256Kid, rsaKeys, TokenError } from './jwt.ts';
 
 export type FetchKeys = (team: string) => Promise<unknown>; // the JWKS's `keys`

@@ -13,8 +13,8 @@ import type {
   StatusRole,
   StatusType,
   Tool,
-  WorkspaceRepo,
-} from '@agentlab/docket';
+} from '@agentlab/core/docket-model';
+import type { WorkspaceRepo } from '@agentlab/docket';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
@@ -438,7 +438,7 @@ export const companions = sqliteTable(
   (t) => [primaryKey({ columns: [t.agent, t.handle] })],
 );
 
-// What changed, for the hub (@agentlab/changes): written by the triggers db/feed.ts makes, in the same transaction as
+// What changed, for the hub (@agentlab/platform/changes): written by the triggers db/feed.ts makes, in the same transaction as
 // the change, and trimmed to the newest rows by one of them. `seq` only grows; a reader keeps the last it saw.
 export const changes = sqliteTable('changes', {
   seq: integer().primaryKey({ autoIncrement: true }),

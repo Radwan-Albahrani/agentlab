@@ -17,21 +17,23 @@
 import { join } from 'node:path';
 import type { Layer } from 'effect';
 import type { z } from 'zod';
-import type { toAgent } from '@agentlab/contracts/docket-link';
+import type { toAgent } from '@agentlab/core/docket-link';
 import {
   CHAT_STAGES,
-  stageOf,
   type Ask,
-  type Effect as Owes,
-  type Finding,
   type Halt,
   type Hold,
-  type Part,
-  type PipelineSnapshot,
   type Resumable,
   type RunWait,
-  type SavedTurn,
   type Stage,
+} from '@agentlab/core/docket-model';
+import {
+  stageOf,
+  type Effect as Owes,
+  type Finding,
+  type Part,
+  type PipelineSnapshot,
+  type SavedTurn,
 } from '@agentlab/docket';
 import type { Plan, Ask as Rung } from '@agentlab/review/triage';
 import type { Ctx } from '../ctx.ts';

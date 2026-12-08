@@ -16,10 +16,10 @@ import type {
   PullRow,
   RunPos,
 } from '@agentlab/companion-store';
-import { writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { defineJob, delayUntil, handle, idle, reasonText, waitOutUsageLimit } from '@agentlab/queue';
-import { addFlow } from '@agentlab/queue/flow';
-import { stamp } from '@agentlab/t3db';
+import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
+import { defineJob, delayUntil, handle, idle, reasonText, waitOutUsageLimit } from '@agentlab/platform/queue';
+import { addFlow } from '@agentlab/platform/queue/flow';
+import { stamp } from '@agentlab/t3/db';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
 import * as chat from './chat/index.ts';

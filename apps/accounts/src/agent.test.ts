@@ -2,10 +2,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accounts } from '@agentlab/contracts/accounts';
-import { bridge, health } from '@agentlab/contracts/bridge';
-import { jobs } from '@agentlab/contracts/jobs';
-import { connection } from '@agentlab/queue';
+import { accounts } from '@agentlab/core/accounts';
+import { bridge, health } from '@agentlab/core/bridge';
+import { jobs } from '@agentlab/core/jobs';
+import { connection } from '@agentlab/platform/queue';
 import { agentOf, docketHandlers, type Agent } from './agent.ts';
 import { openRuns } from './db/index.ts';
 import { server } from './server.ts';

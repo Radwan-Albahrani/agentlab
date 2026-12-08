@@ -2,7 +2,7 @@
 // owner's user tokens. No handling: who the events are for and what to answer is the transport's (the companion's).
 import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 import type { Secret } from '../secret.ts';
 
 export const PING_TIMEOUT = 15_000; // ms Slack's pong may take: a busy moment is not a dead socket

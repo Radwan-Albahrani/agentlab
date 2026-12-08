@@ -1,7 +1,8 @@
 // A companion's page and its tabs: its work (tasks, cases, ledgers), pull requests, polls, settings, secrets, routing.
-import { appOfId } from '@agentlab/cluster';
-import { PullOutcome } from '@agentlab/contracts/hub-companions';
-import { policy, type Heartbeat } from '@agentlab/companion-store';
+import { appOfId } from '@agentlab/core/chat-apps';
+import { PullOutcome } from '@agentlab/core/hub-companions';
+import * as policy from '@agentlab/core/policy';
+import type { Heartbeat } from '@agentlab/companion-store';
 import { apps, companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
 import {

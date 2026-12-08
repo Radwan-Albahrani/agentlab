@@ -1,7 +1,7 @@
 // What a companion's settings.json value may hold, entry by entry, and the file's one format (the hub and the bot write
 // the same bytes for the same values). The host checks an agent's settings request with it, naming what it refused.
 // Its home is @agentlab/companion-store's settings-rule.ts once that lands; this file then goes.
-import { isPersonId } from '@agentlab/cluster';
+import { isPersonId } from '@agentlab/core/chat-apps';
 
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 

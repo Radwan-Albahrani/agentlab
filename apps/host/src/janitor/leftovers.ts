@@ -4,7 +4,7 @@
 // no longer in the cluster, check volumes nothing uses, and agentctl's temporary folders.
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import type { CleanupItem } from '@agentlab/contracts/host';
+import type { CleanupItem } from '@agentlab/core/host';
 import type { Host } from '../context.ts';
 import { labels, stacks } from '../watch/inventory.ts';
 import { MOUNTS } from '../watch/storage.ts';

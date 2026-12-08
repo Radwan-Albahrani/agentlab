@@ -1,4 +1,4 @@
-import type { Stack } from '@agentlab/contracts/hub-parts';
+import type { Stack } from '@agentlab/core/hub-parts';
 import type { Place } from '../ds/chrome';
 
 /** The tabs: what waits on you, the work, and the two kinds of helpers. Search is the bar's last item. */

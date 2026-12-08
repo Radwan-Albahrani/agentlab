@@ -3,9 +3,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import type { ClusterJson } from '@agentlab/cluster';
-import { writeFileAtomic } from '@agentlab/files';
-import { SafeFolder } from '@agentlab/files/safe';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { writeFileAtomic } from '@agentlab/platform/files';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import { z } from 'zod';
 import type { Host } from '../context.ts';
 import { AGENT_UID } from '../settings.ts';

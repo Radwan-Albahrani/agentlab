@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { CheckVerdict } from '@agentlab/contracts/watch';
+import type { CheckVerdict } from '@agentlab/core/watch';
 import {
   CLAIM_STATES,
   claimMachine,

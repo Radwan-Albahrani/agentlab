@@ -1,8 +1,8 @@
 // A Docket service in memory for tests: its database, a clock that moves only when told, a cluster of three people
 // (sara and omar own agents, ada is an admin), and a queue that records what would be queued.
 import { expect } from 'bun:test';
-import type { ClusterJson } from '@agentlab/cluster';
-import { logger } from '@agentlab/log';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { logger } from '@agentlab/platform/log';
 import type { PersonWho, AgentWho } from '../src/access.ts';
 import { createBoard, setMember } from '../src/boards.ts';
 import type { Ctx } from '../src/ctx.ts';

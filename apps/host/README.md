@@ -16,9 +16,9 @@ One program, several units (`bun apps/host/src/main.ts <command>`):
 | `janitor --dry`           | what a cleanup would remove, for a person at the terminal (and the hub's preview job); `--why <reason>` names the run in its record                                                                |
 | `janitor`, `deps-upgrade` | a chore's work, in a process its job starts (`nice -n 10 ionice -c 3`): its walks and copies are synchronous and would stall the watcher; it ends with a `result: <json>` line                     |
 
-Uses: `@agentlab/cluster`, `@agentlab/requests` (it owns the throttle spool format there, `spool.ts`), `@agentlab/files`
-(it owns `safe.ts` there: `O_NOFOLLOW` per component through `/proc/self/fd`), `@agentlab/queue`, `@agentlab/contracts`
-(it owns `host.ts`), `@agentlab/log`.
+Uses: `@agentlab/platform`: `cluster`, `requests` (it owns the throttle spool format there, `spool.ts`), `files` (it
+owns `safe.ts` there: `O_NOFOLLOW` per component through `/proc/self/fd`), `queue`, `log`; `@agentlab/core` (it owns
+`host.ts`).
 
 ## The host queue
 
@@ -48,7 +48,7 @@ and retries or dismisses failed jobs through the jobs API on the same socket.
 `deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
 images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
 and pctx) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
-`@agentlab/releases`; stable releases only, in the tag's variant), in a scratch copy of the deployed release with the
+`@agentlab/platform/releases`; stable releases only, in the tag's variant), in a scratch copy of the deployed release with the
 accepted overlay, and tested on this machine: when packages or Bun moved, the install (with network, a scope in
 `agentlab.slice` capped at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, a
 dynamic user, read-only system, the same cap, 15 min); then the tests the change can affect (the copy's own

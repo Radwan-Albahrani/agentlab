@@ -2,60 +2,16 @@
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import type {
+  ChannelState,
+  DecisionKind,
+  DecisionState,
+  ItemKind,
+  ItemState,
+  Phase,
+  RouteBy,
+} from '@agentlab/core/companion-model';
 
-// A task's phase (the task machine's, apps/companion src/machine.ts)
-export const PHASES = [
-  'working',
-  'waiting_owner',
-  'waiting_answer',
-  'paused',
-  'answered',
-  'nothing_to_do',
-  'stopped',
-  'failed',
-] as const;
-export type Phase = (typeof PHASES)[number];
-// Why a task's chat started in its project
-export const ROUTE_BY = ['repo', 'named', 'channel', 'thread', 'topic', 'default', 'checkout', 'earlier'] as const;
-export type RouteBy = (typeof ROUTE_BY)[number];
-export const ITEM_KINDS = [
-  'in',
-  'final',
-  'message',
-  'edit',
-  'approval',
-  'credential',
-  'poll_change',
-  'review',
-] as const;
-export type ItemKind = (typeof ITEM_KINDS)[number];
-export const ITEM_STATES = [
-  'received',
-  'awaiting_owner',
-  'approved',
-  'sent',
-  'silent',
-  'applied',
-  'refused',
-  'rejected',
-  'replaced',
-  'withdrawn',
-  'failed',
-  'dry_run',
-  'lost',
-] as const;
-export type ItemState = (typeof ITEM_STATES)[number];
-export const FILE_STATES = ['ready', 'held', 'sent', 'failed', 'withheld'] as const;
-export type FileState = (typeof FILE_STATES)[number];
-// What the owner decides: an errand's change, a reply, a post or an edit of one, a login, a requests-channel ask, a draft
-export const DECISION_KINDS = ['approval', 'reply', 'post', 'edit', 'login', 'request', 'draft'] as const;
-export type DecisionKind = (typeof DECISION_KINDS)[number];
-// waiting on the owner; deciding: the hub answered and the companion acts on it; stale: it was no longer waiting
-export const DECISION_STATES = ['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed'] as const;
-export type DecisionState = (typeof DECISION_STATES)[number];
-// A chat app's connection: needs_setup (secrets missing), pairing (waiting for the owner), connecting, live, down, paused
-export const CHANNEL_STATES = ['needs_setup', 'pairing', 'connecting', 'live', 'down', 'paused'] as const;
-export type ChannelState = (typeof CHANNEL_STATES)[number];
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 
 export type Json = Record<string, unknown>;

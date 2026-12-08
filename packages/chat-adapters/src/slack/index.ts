@@ -1,5 +1,5 @@
-// The Slack adapter, as @agentlab/cluster's registry lists it.
-import { adapter as registered } from '@agentlab/cluster';
+// The Slack adapter, as @agentlab/core's registry lists it.
+import { adapter as registered } from '@agentlab/core/chat-apps';
 import type { ChannelAdapter } from '../contract.ts';
 import { SlackTransport } from './transport.ts';
 

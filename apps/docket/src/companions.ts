@@ -1,7 +1,8 @@
 // Each agent's companions as Docket knows them (handle, name, tools, bot), the tools of the agent's own chats and the
 // repositories in its workspace: the agent sends them over its link on connect and on every change. Their role, prompt
 // and model stay on the agent.
-import { TOOLS, type Tool, type WorkspaceRepo } from '@agentlab/docket';
+import { TOOLS, type Tool } from '@agentlab/core/docket-model';
+import type { WorkspaceRepo } from '@agentlab/docket';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import { agents, companions } from './db/schema.ts';

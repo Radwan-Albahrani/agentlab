@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { usePost } from '../api/actions';
 import { useWatches } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
-import type { AgentWatch as Watch } from '@agentlab/contracts/hub-agents';
-import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/contracts/watch';
+import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
+import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
 import { useFeedback } from '../lib/feedback';
 import { capitalize } from '../lib/format';
 import {

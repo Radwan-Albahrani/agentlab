@@ -1,6 +1,6 @@
-// The web app's calls as packages/contracts/src/hub.ts has them reach the hub's routes and answer in its shapes.
-import { AgentCompanions } from '@agentlab/contracts/accounts';
-import { ActivityPage, hub, NowBoard, Toast } from '@agentlab/contracts/hub';
+// The web app's calls as packages/core/src/hub.ts has them reach the hub's routes and answer in its shapes.
+import { AgentCompanions } from '@agentlab/core/accounts';
+import { ActivityPage, hub, NowBoard, Toast } from '@agentlab/core/hub';
 import {
   AccountsPage,
   AgentNudge,
@@ -9,15 +9,8 @@ import {
   FailedChat,
   PausedChat,
   WatchesPage,
-} from '@agentlab/contracts/hub-agents';
-import {
-  CasePage,
-  Companion,
-  CompanionSecrets,
-  Instructions,
-  Routing,
-  TaskPage,
-} from '@agentlab/contracts/hub-companions';
+} from '@agentlab/core/hub-agents';
+import { CasePage, Companion, CompanionSecrets, Instructions, Routing, TaskPage } from '@agentlab/core/hub-companions';
 import {
   ChannelsPage,
   Cleanup,
@@ -29,7 +22,7 @@ import {
   Secrets,
   Services,
   Storage,
-} from '@agentlab/contracts/hub-system';
+} from '@agentlab/core/hub-system';
 import { z } from 'zod';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';

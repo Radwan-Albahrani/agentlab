@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '../api/queries';
-import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/contracts/hub-system';
+import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/core/hub-system';
 import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {

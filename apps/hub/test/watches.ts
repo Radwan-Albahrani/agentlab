@@ -1,6 +1,6 @@
 // The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind, state and
 // verdict, each watch verdict), for the hub's tests and its throwaway instance's screenshots.
-import type { ClaimView, HitView, WatchView } from '@agentlab/contracts/watch';
+import type { ClaimView, HitView, WatchView } from '@agentlab/core/watch';
 
 const H = 3600;
 const QUICK = 'claude-haiku-4-5';

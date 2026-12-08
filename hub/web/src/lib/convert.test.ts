@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Convert } from '@agentlab/contracts/hub-parts';
+import type { Convert } from '@agentlab/core/hub-parts';
 import { convertLine, fsLine } from './convert';
 
 const GB = 2 ** 30;

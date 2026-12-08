@@ -1,5 +1,5 @@
 // What the page shows: each item is 'show', 'present' (hidden while presenting) or 'hide'; hidden things are never sent.
-import type { ClusterJson } from '@agentlab/cluster';
+import type { ClusterJson } from '@agentlab/platform/cluster';
 import { join } from 'node:path';
 import { companions, displayName, ids } from './cluster.ts';
 import { readObject, Refusal, writeJson } from './store/files.ts';

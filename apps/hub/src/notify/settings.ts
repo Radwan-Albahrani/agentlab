@@ -3,7 +3,7 @@
 import { randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ALERT_KINDS, type AlertKind } from '@agentlab/contracts/host';
+import { ALERT_KINDS, type AlertKind } from '@agentlab/core/host';
 import { readObject, writeJson } from '../store/files.ts';
 import { safeName } from '../store/inbox.ts';
 

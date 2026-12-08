@@ -1,7 +1,7 @@
 // The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket and channels MCP relay on loopback and runs the
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
-import { initWideEvents } from '@agentlab/log';
-import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
+import { initWideEvents } from '@agentlab/platform/log';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { agentOf, docketSweep, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
 import * as codeindex from './codeindex.ts';
@@ -14,7 +14,7 @@ import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts
 import { migrate } from './migrate.ts';
 import * as pool from './pool.ts';
 import * as resumer from './resumer.ts';
-import { PORT } from '@agentlab/contracts/accounts';
+import { PORT } from '@agentlab/core/accounts';
 import { server } from './server.ts';
 import { FLOWS } from './signin.ts';
 

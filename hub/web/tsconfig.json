@@ -16,7 +16,7 @@
     "types": ["vite/client", "vitest/globals"],
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "paths": { "@agentlab/contracts/*": ["../../packages/contracts/src/*.ts"] }
+    "paths": { "@agentlab/core/*": ["../../packages/core/src/*.ts"] }
   },
   "include": ["src"]
 }

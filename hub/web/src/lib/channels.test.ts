@@ -1,4 +1,4 @@
-import type { MyChannel } from '@agentlab/contracts/hub-system';
+import type { MyChannel } from '@agentlab/core/hub-system';
 import {
   accessOf,
   accountOf,

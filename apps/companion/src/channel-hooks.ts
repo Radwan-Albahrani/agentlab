@@ -3,7 +3,7 @@
 // the defaults (the owner and the access list give work, a trigger word or a mention calls it, Markdown as the app
 // shows it). An agent may add one here to change how this companion handles a concern; none can loosen the service's
 // floor (no bulk messaging, the WhatsApp contacted-first rule, the rate limits). Nothing is overridden today.
-import type { HookAnswer, HookAsk, HookName } from '@agentlab/contracts/channels';
+import type { HookAnswer, HookAsk, HookName } from '@agentlab/core/channels';
 
 type Handler<H extends HookName> = (
   ask: Extract<HookAsk, { hook: H }>,

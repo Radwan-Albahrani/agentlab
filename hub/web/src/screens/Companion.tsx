@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { useCompanion } from '../api/queries';
-import type { Companion as Data } from '@agentlab/contracts/hub-companions';
+import type { Companion as Data } from '@agentlab/core/hub-companions';
 import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { attachLine } from '../lib/channels';
 import { ago, plural } from '../lib/format';

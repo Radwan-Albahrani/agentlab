@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Container } from '@agentlab/contracts/host';
+import type { Container } from '@agentlab/core/host';
 import * as alerts from '../src/watch/alerts.ts';
 import { fakeHost, type Fake } from './helpers.ts';
 

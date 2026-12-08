@@ -2,8 +2,8 @@
 // /run/agent/queue.sock): keeping the tools and T3 current (`tools-update`) and stopping idle orphans (`janitor`).
 // Its own supervisord program, so a hung update never blocks the Accounts app.
 import { homedir } from 'node:os';
-import { logger } from '@agentlab/log';
-import { connection, defineJob, handle, queueOf, stopWorkers, workerOf } from '@agentlab/queue';
+import { logger } from '@agentlab/platform/log';
+import { connection, defineJob, handle, queueOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { z } from 'zod';
 import { idleSeconds, Janitor, orphans, supervised } from './janitor.ts';

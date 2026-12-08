@@ -1,58 +1,13 @@
 import { seenBuild } from '../lib/newVersion';
 import type { T3Agent } from '../lib/t3';
-import type { AgentCompanions, Device, PairLink } from '@agentlab/contracts/accounts';
-import type {
-  Reply as DocketReply,
-  Archived as DocketArchived,
-  Board as DocketBoard,
-  BoardKind as DocketBoardKind,
-  Boards as DocketBoards,
-  ClosedPage as DocketClosedPage,
-  GrantOffer as DocketGrantOffer,
-  Imported as DocketImported,
-  Inbox as DocketInbox,
-  Issue as DocketIssue,
-  LinearTeam as DocketLinearTeam,
-  Tools as DocketTools,
-  Uploaded as DocketUploaded,
-} from '@agentlab/contracts/docket';
-import type { ActivityPage, Found, Nav, NowBoard, Overview } from '@agentlab/contracts/hub';
-import type {
-  AccountsPage,
-  AgentNudge as Nudge,
-  AgentPage,
-  Agents,
-  FailedChat,
-  PausedChat,
-  WatchesPage,
-} from '@agentlab/contracts/hub-agents';
-import type {
-  CasePage,
-  Companion,
-  CompanionSecrets,
-  Instructions,
-  Routing,
-  RoutingTry,
-  Task,
-  TaskPage,
-  TaskQuery,
-} from '@agentlab/contracts/hub-companions';
-import type { ActivityFilter } from '@agentlab/contracts/hub-parts';
-import type {
-  ChannelsPage,
-  Cleanup,
-  ConfigFile,
-  Configs,
-  DisplaySettings,
-  HubJob,
-  JobsPage,
-  Manage,
-  Notifications,
-  Secrets,
-  Services,
-  Storage,
-} from '@agentlab/contracts/hub-system';
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
+import type { Reply as DocketReply, Archived as DocketArchived, Board as DocketBoard, BoardKind as DocketBoardKind, Boards as DocketBoards, ClosedPage as DocketClosedPage, GrantOffer as DocketGrantOffer, Imported as DocketImported, Inbox as DocketInbox, Issue as DocketIssue, LinearTeam as DocketLinearTeam, Tools as DocketTools, Uploaded as DocketUploaded } from '@agentlab/core/docket';
+import type { ActivityPage, Found, Nav, NowBoard, Overview } from '@agentlab/core/hub';
+import type { AccountsPage, AgentNudge as Nudge, AgentPage, Agents, FailedChat, PausedChat, WatchesPage } from '@agentlab/core/hub-agents';
+import type { CasePage, Companion, CompanionSecrets, Instructions, Routing, RoutingTry, Task, TaskPage, TaskQuery } from '@agentlab/core/hub-companions';
+import type { ActivityFilter } from '@agentlab/core/hub-parts';
+import type { ChannelsPage, Cleanup, ConfigFile, Configs, DisplaySettings, HubJob, JobsPage, Manage, Notifications, Secrets, Services, Storage } from '@agentlab/core/hub-system';
+import type { JobView } from '@agentlab/core/jobs';
 
 export class ApiError extends Error {
   readonly status: number;

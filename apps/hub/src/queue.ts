@@ -2,7 +2,7 @@
 //   push: one notification to one device (web push) or one person's iPhone (Bark), retried while the service is down;
 //   asks: what the hub asks a companion (an answer to a decision, a task to start, a refresh), retried while the
 //         companion can't take it. An approval waits HOLD_MS as a delayed job first, so the owner can undo it.
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { JobView } from '@agentlab/core/jobs';
 import {
   add,
   cancelledJob,
@@ -15,7 +15,7 @@ import {
   workerOf,
   type JobDef,
   type JobsApi,
-} from '@agentlab/queue';
+} from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import { createHash } from 'node:crypto';

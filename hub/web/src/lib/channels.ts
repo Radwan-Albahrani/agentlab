@@ -1,7 +1,7 @@
-import type { ChannelState as ChannelLife } from '@agentlab/contracts/channels';
-import type { Companion } from '@agentlab/contracts/hub-companions';
-import type { Tone } from '@agentlab/contracts/hub-parts';
-import type { ChannelApp, ChannelAttach, ChannelsPage, MyChannel } from '@agentlab/contracts/hub-system';
+import type { ChannelState as ChannelLife } from '@agentlab/core/channels';
+import type { Companion } from '@agentlab/core/hub-companions';
+import type { Tone } from '@agentlab/core/hub-parts';
+import type { ChannelApp, ChannelAttach, ChannelsPage, MyChannel } from '@agentlab/core/hub-system';
 
 /** Where a channel stands, as a pill: its word and tone. */
 export const LIFE_PILL: Record<ChannelLife, [string, Exclude<Tone, ''>]> = {

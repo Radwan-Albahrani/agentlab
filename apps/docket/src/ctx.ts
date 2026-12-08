@@ -1,8 +1,8 @@
 // What every part of the service works with: the database, the clock, the cluster, and the queue's jobs.
-import { hubUrls, type ClusterJson } from '@agentlab/cluster';
-import type { GrantOffer } from '@agentlab/contracts/docket';
-import type { JobState, JobView } from '@agentlab/contracts/jobs';
-import type { Logger } from '@agentlab/log';
+import { hubUrls, type ClusterJson } from '@agentlab/platform/cluster';
+import type { GrantOffer } from '@agentlab/core/docket';
+import type { JobState, JobView } from '@agentlab/core/jobs';
+import type { Logger } from '@agentlab/platform/log';
 import type { Db } from './db/index.ts';
 import type { DispatchData, NotifyData } from './jobs/defs.ts';
 

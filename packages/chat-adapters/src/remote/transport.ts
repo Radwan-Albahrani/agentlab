@@ -22,7 +22,7 @@ import type {
   ThreadMessage,
   Transport,
 } from '../contract.ts';
-import { adapter as registered, type ChatApp } from '@agentlab/cluster';
+import { adapter as registered, type ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel as Conversation } from '@agentlab/companion-store';
 import {
   lookupKey,
@@ -37,8 +37,8 @@ import {
   type Query,
   type Send,
   type Sent,
-} from '@agentlab/contracts/channels';
-import type { Logger } from '@agentlab/log';
+} from '@agentlab/core/channels';
+import type { Logger } from '@agentlab/platform/log';
 
 // How the RemoteTransport reaches its channel: production (link.ts) over HTTP, the queue and a worker thread; tests
 // straight into an in-process service.

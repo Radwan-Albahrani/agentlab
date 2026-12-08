@@ -3,7 +3,7 @@
 // Sonnet reads the diff and decides whether it can lead; when Sonnet fails Opus sizes it; when Opus fails too, Opus
 // leads with every lane. Opus is otherwise an advisor to a Sonnet lead, and runs the correctness lanes itself only for
 // a guarded PR (security, secrets, data loss, shared-state concurrency). The ladder always ends in a plan.
-import { EFFORTS } from '@agentlab/contracts/bridge';
+import { EFFORTS } from '@agentlab/core/bridge';
 import { z } from 'zod';
 
 export interface PullFile {

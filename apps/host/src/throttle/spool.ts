@@ -2,9 +2,9 @@
 // agent's, so it is only ever touched through SafeFolder.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ClusterJson } from '@agentlab/cluster';
-import { SafeFolder } from '@agentlab/files/safe';
-import { BrokerAlive, SPOOL_DIR, SpoolDone, SpoolJob, SpoolRun, spoolFiles } from '@agentlab/requests/spool';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { SafeFolder } from '@agentlab/platform/files/safe';
+import { BrokerAlive, SPOOL_DIR, SpoolDone, SpoolJob, SpoolRun, spoolFiles } from '@agentlab/platform/requests/spool';
 import type { ThrottleJob } from './scheduler.ts';
 import { ALIVE_EVERY_S, MAX_WAIT_S } from './settings.ts';
 

@@ -1,7 +1,7 @@
 // The service's settings, from its environment (to be rendered by agentctl into the person's channels container).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHANNELS_PORT } from '@agentlab/contracts/channels';
+import { CHANNELS_PORT } from '@agentlab/core/channels';
 import type { Keys } from './api.ts';
 
 export interface Env {

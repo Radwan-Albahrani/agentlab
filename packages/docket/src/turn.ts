@@ -1,10 +1,10 @@
-// A chat's turn as a run follows it, moved by what the agent reads in T3's database (@agentlab/t3db's readTurn):
+// A chat's turn as a run follows it, moved by what the agent reads in T3's database (@agentlab/t3/db's readTurn):
 // a message the run owes it, T3 taking it, the turn running, and how it ended. An owner's stop is final: in
 // owner_stopped the chat takes no message the run owes it by itself (a reminder, a carry-on), only one its owner asked
 // for (their Nudge) or a turn they start in T3. Pure: a move it does not allow is refused (`can`), never forced.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
-// how T3 shows the turn ended (@agentlab/t3db's TurnEnd)
+// how T3 shows the turn ended (@agentlab/t3/db's TurnEnd)
 export type Ended = 'finished' | 'failed' | 'limit' | 'restart_cut' | 'owner_stopped';
 
 export type TurnEvent =

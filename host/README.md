@@ -15,5 +15,5 @@ reads `<data>/rendered/cluster.json` (`$AGENTLAB_CLUSTER`).
 
 Agents talk to the host only through files on their own disk: the throttle spool (`~/.local/state/agent-throttle`)
 and `~/.agentlab/requests/` (results in `~/.agentlab/results/`). Everything there is read and written through
-`@agentlab/files`' safe folder, because a root service that follows an agent's symlink would let it read or overwrite
+`@agentlab/platform/files`' safe folder, because a root service that follows an agent's symlink would let it read or overwrite
 any host file.

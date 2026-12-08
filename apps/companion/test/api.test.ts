@@ -3,7 +3,7 @@ import './env.ts';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
+import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { build, fromHub } from '../src/api.ts';
 import * as asks from '../src/asks.ts';
 import { SECRETS } from '../src/config.ts';

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 export interface Member {
   name: string;
-  dir: string; // repo-relative, e.g. packages/queue or packages/kernel/changes
+  dir: string; // repo-relative, e.g. packages/platform or apps/hub
   deps: string[]; // the @agentlab members it lists, dependencies and devDependencies
 }
 

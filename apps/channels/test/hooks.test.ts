@@ -1,8 +1,8 @@
 // The hooks client: a companion's hooks are asked only for what it serves at HOOKS_VERSION; one that is slow, throws,
 // answers another version or breaks the contract counts as not there (null: the default decides).
 import { expect, test } from 'bun:test';
-import { HOOKS_VERSION } from '@agentlab/contracts/channels';
-import { logger } from '@agentlab/log';
+import { HOOKS_VERSION } from '@agentlab/core/channels';
+import { logger } from '@agentlab/platform/log';
 import { HttpHooks } from '../src/hooks.ts';
 
 const BASE = 'http://leafy:8790';

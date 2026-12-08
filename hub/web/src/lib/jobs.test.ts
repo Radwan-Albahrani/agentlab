@@ -1,4 +1,4 @@
-import type { HubJob } from '@agentlab/contracts/hub-system';
+import type { HubJob } from '@agentlab/core/hub-system';
 import {
   actionsFor,
   clockAt,

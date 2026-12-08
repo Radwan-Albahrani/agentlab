@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { WatchView } from '@agentlab/contracts/watch';
+import type { WatchView } from '@agentlab/core/watch';
 import { main, watch, type WatchCalls } from './watch.ts';
 
 const view = (id: string, state: WatchView['state'], number = 7): WatchView =>

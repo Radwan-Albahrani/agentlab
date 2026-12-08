@@ -4,10 +4,10 @@
 // merge_running (GitHub merges it; no Undo) -> merged. Triage may end
 // it at once (dismissed: noise or not this PR); the owner may decline; failed says why. Nothing merges without the
 // owner's tap, and the merge runs as the owner. Pure; the hit's row keeps the snapshot.
-import type { FixState } from '@agentlab/contracts/watch';
+import type { FixState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
-export { FIX_STATES, type FixState } from '@agentlab/contracts/watch';
+export { FIX_STATES, type FixState } from '@agentlab/core/watch';
 
 export interface FixPr {
   repo: string;

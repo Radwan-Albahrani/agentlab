@@ -1,6 +1,6 @@
 // Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
 // to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
-import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee, type Priority } from '@agentlab/docket';
+import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee, type Priority } from '@agentlab/core/docket-model';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,

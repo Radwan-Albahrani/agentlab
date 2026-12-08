@@ -2,7 +2,7 @@
 // Docker for restart, stop and start. agentctl's answer, yes or no, is the agent's answer; a run that never got one is
 // tried again, and the agent hears of the last failure too.
 import { join } from 'node:path';
-import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/requests';
+import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/platform/requests';
 import type { Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '../watch/agent-requests.ts';

@@ -1,5 +1,5 @@
 // What the hub reads from its environment: the folders agentctl mounts into its container, and its few switches.
-import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
+import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { join } from 'node:path';
 
 export interface Env {
@@ -29,7 +29,7 @@ export interface Env {
   publishedAddress: string;
   publishedPort: number;
   allowNone: boolean; // auth.mode "none" answers only with this set (local testing)
-  approvalKey: string; // its Ed25519 private key for the owner's Allow, Merge and Undo on a watch (@agentlab/contracts/approval)
+  approvalKey: string; // its Ed25519 private key for the owner's Allow, Merge and Undo on a watch (@agentlab/platform/auth/approval)
   port: number;
   internalPort: number; // the Docket service's notices (network agentlab-docket only; the edge never routes there)
   queue: string; // the hub's own Valkey socket (AGENTLAB_QUEUE)

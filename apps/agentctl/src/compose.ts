@@ -1,6 +1,6 @@
 // What every stack's compose file is built from (render.ts and channels.ts share it): the queue service, external
 // networks, GOWA's user and events, and a companion's agent.
-import { serverArgs } from '@agentlab/queue';
+import { serverArgs } from '@agentlab/platform/queue';
 import type { AgentCfg, Cluster, CompanionCfg } from './config.ts';
 import * as pins from './pins.ts';
 import type { Doc } from './yaml.ts';

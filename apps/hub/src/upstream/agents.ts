@@ -2,11 +2,11 @@
 // buttons. The hub scopes every call to the agent's owner before it makes it. An agent's card is slow to make (CLI
 // calls), so the hub keeps each answer: one younger than SUMMARY_FRESH is used as is, one younger than SUMMARY_KEEP
 // answers at once while a new one is fetched behind it; any change made through the hub drops it.
-import { client, CallError, type Client, type Input, type Output } from '@agentlab/contracts';
-import { accounts, KEY_HEADER, type Summary } from '@agentlab/contracts/accounts';
-import { jobs, type JobState, type JobView } from '@agentlab/contracts/jobs';
-import { watchOwner } from '@agentlab/contracts/watch';
-import type { WatchAsk, Watched } from '@agentlab/t3db/watch';
+import { client, CallError, type Client, type Input, type Output } from '@agentlab/core';
+import { accounts, KEY_HEADER, type Summary } from '@agentlab/core/accounts';
+import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
+import { watchOwner } from '@agentlab/core/watch';
+import type { WatchAsk, Watched } from '@agentlab/t3/db/watch';
 import { Refusal } from '../store/files.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms

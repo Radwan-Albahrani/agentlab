@@ -7,14 +7,14 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { invoke } from '@agentlab/contracts';
+import { invoke } from '@agentlab/core';
 import {
   channels as api,
   gowaHost,
   SERVICE_QUEUE_USER,
   type Channel,
   type ChannelStatus,
-} from '@agentlab/contracts/channels';
+} from '@agentlab/core/channels';
 import { channels, openDb, store } from '../../src/db/index.ts';
 import { Lifecycle } from '../../src/machine.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';

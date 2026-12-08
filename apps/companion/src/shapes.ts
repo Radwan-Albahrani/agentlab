@@ -1,7 +1,7 @@
 // The shapes of everything the companion keeps (state.ts saves them as JSON in companion.db's store): one strict Zod
 // schema per record, so a record that doesn't fit (an unknown key, a state no machine names) stops the companion at
 // start instead of misbehaving later. The states inside are named by their machines: machine.ts, ledger.ts, fsm.ts.
-import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/companion-store';
+import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
 import { z } from 'zod';
 import { Plan } from '@agentlab/review/triage';
 

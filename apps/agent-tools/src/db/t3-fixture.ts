@@ -1,7 +1,7 @@
 // Tests only: a T3 database with T3's own tables and the rows a test gives, and a reader that counts its queries.
 import { Database } from 'bun:sqlite';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
-import type { T3 } from '@agentlab/t3db';
+import type { T3 } from '@agentlab/t3/db';
 
 const DDL = `
 create table if not exists projection_projects (project_id text primary key, title text, workspace_root text,

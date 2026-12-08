@@ -5,8 +5,8 @@ import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { writeJsonAtomic } from '@agentlab/files';
-import { BROKER_FRESH_S, BrokerAlive, SPOOL_DIR, SpoolSettings, spoolFiles } from '@agentlab/requests/spool';
+import { writeJsonAtomic } from '@agentlab/platform/files';
+import { BROKER_FRESH_S, BrokerAlive, SPOOL_DIR, SpoolSettings, spoolFiles } from '@agentlab/platform/requests/spool';
 import type { z } from 'zod';
 
 export const DEFAULT_MAX_WAIT_S = 480;

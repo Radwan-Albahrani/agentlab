@@ -1,6 +1,6 @@
 // Who gets in (hub/tests/test_hub.py Access): the edge's X-Agentlab-User only with the gate's proof, each sign-in mode,
 // a published port's one owner, "none" only when allowed, the host agent, and the HTTP server's own headers.
-import { check, proof, TTL, viewerOf } from '@agentlab/scope';
+import { check, proof, TTL, viewerOf } from '@agentlab/platform/auth';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

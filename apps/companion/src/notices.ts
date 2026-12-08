@@ -1,7 +1,7 @@
 // Where a message to the owner goes: the one module that picks it for a notice (an approval card, a question, a turn's
 // end, a review batch), by asking the policy with what the owner set on the hub. Answers never come here: they go
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
-import { policy } from '@agentlab/companion-store';
+import * as policy from '@agentlab/core/policy';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
 import * as config from './config.ts';

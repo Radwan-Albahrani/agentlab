@@ -3,8 +3,8 @@
 // companion's events nor send under another companion's name.
 import { RedisClient } from 'bun';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { Inbound, inboundQueue, Outbound, outboundQueue } from '@agentlab/contracts/channels';
-import { add, connection, defineJob, eventsOf, handle, queueOf, stopWorkers, workerOf } from '@agentlab/queue';
+import { Inbound, inboundQueue, Outbound, outboundQueue } from '@agentlab/core/channels';
+import { add, connection, defineJob, eventsOf, handle, queueOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, QueueEvents, Worker } from 'bullmq';
 import * as channels from '../src/channels.ts';
 import * as config from '../src/config.ts';

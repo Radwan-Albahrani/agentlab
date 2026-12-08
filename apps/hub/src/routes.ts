@@ -3,7 +3,7 @@
 import type { Ctx } from './ctx.ts';
 import { inScope } from './ctx.ts';
 import { companions, ids } from './cluster.ts';
-import { seesCompanion } from '@agentlab/scope';
+import { seesCompanion } from '@agentlab/platform/auth';
 import { visible } from './display.ts';
 import type { View } from './screens/common.ts';
 

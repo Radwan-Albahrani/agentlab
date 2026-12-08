@@ -8,11 +8,11 @@ import {
   ITEM_KINDS,
   ITEM_STATES,
   PHASES,
-  policy,
   ROUTE_BY,
-} from '@agentlab/companion-store';
-import { person } from '@agentlab/cluster';
-import * as hc from '@agentlab/contracts/hub-companions';
+} from '@agentlab/core/companion-model';
+import * as policy from '@agentlab/core/policy';
+import { person } from '@agentlab/platform/cluster';
+import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

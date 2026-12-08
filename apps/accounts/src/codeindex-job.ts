@@ -12,12 +12,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import type { CodeIndexHealth } from '@agentlab/contracts/accounts';
+import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
-import { add, obliterateAll } from '@agentlab/queue';
+import { add, obliterateAll } from '@agentlab/platform/queue';
 import { readNow } from '@agentlab/t3';
-import { epoch } from '@agentlab/t3db';
-import { projectsEnded } from '@agentlab/t3db/chats';
+import { epoch } from '@agentlab/t3/db';
+import { projectsEnded } from '@agentlab/t3/db/chats';
 import { z } from 'zod';
 import {
   cacheDir,

@@ -2,8 +2,8 @@
 // agents ([updates] on_busy).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { client } from '@agentlab/contracts';
-import { host } from '@agentlab/contracts/host';
+import { client } from '@agentlab/core';
+import { host } from '@agentlab/core/host';
 import * as apply from './apply.ts';
 import * as codeindex from './codeindex.ts';
 import type { AgentCfg, Cluster } from './config.ts';
@@ -23,7 +23,7 @@ import * as privileges from './privileges.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safe from './safeupdate.ts';
-import { hubUrls } from '@agentlab/cluster';
+import { hubUrls } from '@agentlab/platform/cluster';
 import { elapsed, type NextStep, type Tone } from './look.ts';
 import { progress, Steps } from './steps.ts';
 import type * as template from './template.ts';

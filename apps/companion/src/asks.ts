@@ -2,8 +2,8 @@
 // hub sends again is taken once; a task ask starts the agent in the owner's DM with the companion.
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { HubAsk } from '@agentlab/contracts/hub-companion';
-import { defineJob, handle } from '@agentlab/queue';
+import { HubAsk } from '@agentlab/core/hub-companion';
+import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';

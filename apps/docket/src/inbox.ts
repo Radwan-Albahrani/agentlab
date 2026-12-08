@@ -2,20 +2,14 @@
 // assigned to them or their agents, asks from their agents' runs, invitations. Each new notice is also a `notify` job
 // to the hub (counts and identifiers only).
 import { and, desc, eq, gte, isNotNull, inArray, ne } from 'drizzle-orm';
-import {
-  NOTICES_SHOWN,
-  NOTICES_SHOWN_DAYS,
-  type docket,
-  type Notice,
-  type NoticeActor,
-} from '@agentlab/contracts/docket';
-import type { Output } from '@agentlab/contracts';
+import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket, type Notice, type NoticeActor } from '@agentlab/core/docket';
+import type { Output } from '@agentlab/core';
 import type { BoardRow, IssueRow } from './access.ts';
 import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
-import { RUNNING, stuckQueued, type Actor } from '@agentlab/docket';
+import { RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
 type Needs = Output<typeof docket.needs>;
 const DAY_MS = 86_400_000;

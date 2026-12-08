@@ -1,10 +1,10 @@
 // The Docket service: its database and changes feed, its queue and worker, its links to the agents, and its HTTP app
 // for the hub.
-import { ChangesFeed } from '@agentlab/changes';
-import { ClusterFile } from '@agentlab/cluster';
-import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
-import { initWideEvents, logger } from '@agentlab/log';
-import { fromHost, keyBytes } from '@agentlab/scope';
+import { ChangesFeed } from '@agentlab/platform/changes';
+import { ClusterFile } from '@agentlab/platform/cluster';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
+import { initWideEvents, logger } from '@agentlab/platform/log';
+import { fromHost, keyBytes } from '@agentlab/platform/auth';
 import { Effect, Fiber, ManagedRuntime } from 'effect';
 import { readFileSync } from 'node:fs';
 import { buildApp, workers } from './app.ts';

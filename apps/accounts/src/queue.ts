@@ -1,8 +1,8 @@
 // The agent's own queue (Valkey inside its container, /run/agent/queue.sock): what the Accounts app does in the
 // background, each kind a job with retries that the hub shows and can retry.
-import type { JobLink } from '@agentlab/contracts/jobs';
-import { defineJob } from '@agentlab/queue';
-import { toAgent } from '@agentlab/contracts/docket-link';
+import type { JobLink } from '@agentlab/core/jobs';
+import { defineJob } from '@agentlab/platform/queue';
+import { toAgent } from '@agentlab/core/docket-link';
 import { z } from 'zod';
 
 export const AGENT = 'agent';

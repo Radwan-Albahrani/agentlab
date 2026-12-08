@@ -3,7 +3,7 @@
 // worker died continues the chat it opened, a restart or a usage-limit pause never holds or fails its job.
 import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { connection, stopWorkers } from '@agentlab/queue';
+import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Job, type Worker } from 'bullmq';
 import * as jobs from '../src/jobs.ts';
 import * as machine from '../src/machine.ts';

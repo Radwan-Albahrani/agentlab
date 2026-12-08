@@ -11,13 +11,13 @@ import {
   SERVICE_QUEUE_USER,
   WEBHOOK_PORT,
   type Channel,
-} from '@agentlab/contracts/channels';
-import { PREFIX } from '@agentlab/queue';
+} from '@agentlab/core/channels';
+import { PREFIX } from '@agentlab/platform/queue';
 import { createHash, randomBytes } from 'node:crypto';
-import { SafeFolder } from '@agentlab/files/safe';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import { basename, dirname, isAbsolute, relative } from 'node:path';
 import { person, type Cluster, type CompanionCfg } from './config.ts';
-import type { ClusterChannel } from '@agentlab/cluster';
+import type { ClusterChannel } from '@agentlab/platform/cluster';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import * as compose from './compose.ts';

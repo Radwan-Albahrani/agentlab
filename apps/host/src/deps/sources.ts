@@ -1,4 +1,4 @@
-// Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/releases):
+// Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/platform/releases):
 // npm packages (Drizzle on its rc/beta line), Bun from its GitHub releases, and the third-party pins in versions.json:
 // images by their project's GitHub releases (Node's from nodejs.org), each new tag checked to exist in its registry,
 // and what the agent image builds from (git by its tags, ttyd, pctx and codebase-memory-mcp by their releases).
@@ -18,7 +18,7 @@ import {
   withTag,
   type Feeds,
   type Published,
-} from '@agentlab/releases';
+} from '@agentlab/platform/releases';
 
 export { GRACE_MS };
 export type Sources = Feeds;

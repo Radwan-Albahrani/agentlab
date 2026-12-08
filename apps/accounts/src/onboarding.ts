@@ -1,7 +1,7 @@
 // Onboarding: the gate keeps T3 closed until it is done (one AI sign-in, then the owner's explicit finish).
 import { existsSync, rmSync } from 'node:fs';
 import type { z } from 'zod';
-import type { Onboarding } from '@agentlab/contracts/accounts';
+import type { Onboarding } from '@agentlab/core/accounts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
 import { writeText } from './files.ts';

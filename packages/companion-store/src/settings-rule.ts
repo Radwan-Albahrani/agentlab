@@ -1,7 +1,7 @@
 // What a settings.json value may hold (Field's types), entry by entry, and the file's one format: the companion reads
 // settings with it (keeping the good entries), the hub writes them (refusing the value if anything was refused) and so
 // does the host for an agent's request (naming what it refused).
-import { isPersonId } from '@agentlab/cluster';
+import { isPersonId } from '@agentlab/core/chat-apps';
 import type { Field } from './tables.ts';
 
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;

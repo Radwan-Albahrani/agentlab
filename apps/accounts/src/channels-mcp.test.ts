@@ -3,8 +3,8 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { THREAD_HEADER } from '@agentlab/contracts/mcp';
-import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/requests';
+import { THREAD_HEADER } from '@agentlab/core/mcp';
+import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/platform/requests';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk, newChannelId, type Ask } from './channels-mcp.ts';
 import * as companions from './companions.ts';
 import { bridgedThreads, openRuns } from './db/index.ts';

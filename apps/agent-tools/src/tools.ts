@@ -1,12 +1,12 @@
 // The agent's own CLIs (in its home, between image rebuilds), each moved to its newest release that has been out for
-// the grace period (@agentlab/releases): installed through tools.sh, then checked (it runs and reports that version).
+// the grace period (@agentlab/platform/releases): installed through tools.sh, then checked (it runs and reports that version).
 // A failed check puts the version before back and holds the new one until a newer release is out. What runs and what
 // is held is written to ~/.config/agent/tools.json, which the hub reads through the agent's summary.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readJson, writeJsonAtomic } from '@agentlab/files';
-import { logger } from '@agentlab/log';
+import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
+import { logger } from '@agentlab/platform/log';
 import {
   FEEDS,
   githubReleases,
@@ -17,7 +17,7 @@ import {
   type Feeds,
   type Hold,
   type Published,
-} from '@agentlab/releases';
+} from '@agentlab/platform/releases';
 import { z } from 'zod';
 
 const HOME = homedir();

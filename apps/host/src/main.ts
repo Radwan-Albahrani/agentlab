@@ -2,9 +2,9 @@
 // `throttle` (the heavy-job broker), `mount-storage` (boot-time disk mounts), `scan` (the storage breakdown, run in a unit
 // of its own by the watcher), `janitor` and `deps-upgrade` (each chore's work, in a process its job starts, ending with
 // its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
-import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
-import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/queue';
-import { logger, type Logger } from '@agentlab/log';
+import { ClusterFile, type ClusterJson } from '@agentlab/platform/cluster';
+import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
+import { logger, type Logger } from '@agentlab/platform/log';
 import type { Worker } from 'bullmq';
 import { app, listen } from './api/server.ts';
 import type { Enqueue, Host } from './context.ts';

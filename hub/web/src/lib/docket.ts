@@ -1,20 +1,4 @@
-import type {
-  Actor as DocketActor,
-  Board as DocketBoard,
-  BoardKind as DocketBoardKind,
-  BoardRole as DocketBoardRole,
-  BoardSummary as DocketBoardSummary,
-  HistoryEntry as DocketLogEntry,
-  IssueCard as DocketCard,
-  LinearState as DocketLinear,
-  Priority as DocketPriority,
-  Relation as DocketRelation,
-  Stage as DocketStage,
-  Status as DocketStatus,
-  StatusRole as DocketRole,
-  StatusType as DocketStatusType,
-  Waits as DocketWaits,
-} from '@agentlab/contracts/docket';
+import type { Actor as DocketActor, Board as DocketBoard, BoardKind as DocketBoardKind, BoardRole as DocketBoardRole, BoardSummary as DocketBoardSummary, HistoryEntry as DocketLogEntry, IssueCard as DocketCard, LinearState as DocketLinear, Priority as DocketPriority, Relation as DocketRelation, Stage as DocketStage, Status as DocketStatus, StatusRole as DocketRole, StatusType as DocketStatusType, Waits as DocketWaits } from '@agentlab/core/docket';
 import { ago, plural, span, thousands, upcoming } from './format';
 
 // Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,

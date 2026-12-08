@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { replaceFile } from '@agentlab/files/safe';
+import { replaceFile } from '@agentlab/platform/files/safe';
 import * as apply from '../src/apply.ts';
 import type { Cluster } from '../src/config.ts';
 import * as deploy from '../src/deploy.ts';

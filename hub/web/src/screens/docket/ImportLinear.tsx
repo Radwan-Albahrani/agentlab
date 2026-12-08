@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { useDocketImport } from '../../api/docket';
-import type { BoardKind as DocketBoardKind, LinearTeam as DocketLinearTeam } from '@agentlab/contracts/docket';
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { BoardKind as DocketBoardKind, LinearTeam as DocketLinearTeam } from '@agentlab/core/docket';
+import type { JobView } from '@agentlab/core/jobs';
 import { thousands } from '../../lib/format';
 import {
   BrandTile,

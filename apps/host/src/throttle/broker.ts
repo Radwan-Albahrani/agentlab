@@ -1,7 +1,7 @@
 // The host broker that admits agents' heavy jobs (installs, builds, tests) once their agent and the shared pool have
 // room. A live admission service, not background work: a waiting shim hears back within half a second.
-import type { ClusterJson } from '@agentlab/cluster';
-import type { Logger } from '@agentlab/log';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Logger } from '@agentlab/platform/log';
 import type { Run } from '../run.ts';
 import * as facts from './facts.ts';
 import { Peaks } from './peaks.ts';

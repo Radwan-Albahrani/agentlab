@@ -1,6 +1,6 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
-import { hubAddress } from '@agentlab/cluster';
-import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/contracts/accounts';
+import { hubAddress } from '@agentlab/platform/cluster';
+import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,7 +46,7 @@ export const ACCOUNTS_KEYS_DIR = `secrets/${ACCOUNTS_KEYS}`;
 export const ACCOUNTS_KEY = '.config/agent/accounts-key';
 export const GATE_ACCOUNTS_KEYS = '/run/agentlab-accounts-keys';
 export const BRIDGE_KEYS = '.config/agent/bridge-keys'; // in the agent's home: each companion's own bridge key
-// The owner's approvals of a watch's risky acts (@agentlab/contracts/approval): the hub signs with its private key, the
+// The owner's approvals of a watch's risky acts (@agentlab/platform/auth/approval): the hub signs with its private key, the
 // person's channels service with theirs; each agent gets only the public keys, read-only (approvers/<id>/{hub,chat}.pub).
 export const HUB_APPROVAL_KEY = 'secrets/approvals/hub.key';
 export const APPROVERS_DIR = 'approvers';
@@ -124,7 +124,7 @@ function image(cfg: Cluster, name: images.ImageName): Doc {
 
 // The queues agentctl renders, with the uid each runs as (the agent's runs inside its own container).
 // A service with workers on its stack's `queue`: it stops before the queue does, with time to put its running jobs
-// back in line (@agentlab/queue's stopWorkers).
+// back in line (@agentlab/platform/queue's stopWorkers).
 const QUEUED = { depends_on: ['queue'], stop_grace_period: '30s' } as const;
 
 export interface QueueFolder {
