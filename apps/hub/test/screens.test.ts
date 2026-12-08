@@ -419,6 +419,15 @@ describe('storage', () => {
     expect('budget' in (await storage(as('sara@example.com')))).toBe(false);
   });
 
+  test('past 80% of the budget, Needs you shows the budget, not the pool', async () => {
+    t.up.usage.budget = { at: 1, budget: 100 * GB, used: 83 * GB, pct: 83, level: 'warn', parts: [] };
+    const needs = ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs;
+    const disk = needs.filter((n) => n['icon'] === 'disk').map((n) => [n['title'], n['detail'], n['tone']]);
+    expect(disk).toContainEqual(['Disk budget 83% full', '83 GB of 100 GB used.', 'warn']);
+    expect(disk.some(([title]) => String(title).startsWith('Agents pool'))).toBe(false);
+    expect(disk.map(([title]) => title)).toContain("sara@example.com's disk 83% full"); // each person's disk stays
+  });
+
   test("storage shows each person's disk, and a full one needs them", async () => {
     const people = new Map(((await storage(local())) as { people: Json[] }).people.map((p) => [p['email'], p]));
     expect(people.get('sara@example.com')?.['used']).toBe(50 * GB);

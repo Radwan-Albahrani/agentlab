@@ -56,8 +56,11 @@ function show(over: Partial<Data>) {
 }
 
 test('the disk budget: one number, a meter, and every part against its cap', async () => {
-  show({ budget: budget(71, 'ok') });
-  await expect(screen.findByText('71 GB of 100 GB')).resolves.toBeTruthy();
+  show({ budget: budget(71, 'ok'), pool: { size: 100 * GB, used: 50 * GB, avail: 50 * GB } });
+  await expect(screen.findByText('71 GB of 100 GB used · 71%')).resolves.toBeTruthy(); // the headline
+  expect(screen.getByText('71 GB of 100 GB used')).toBeTruthy();
+  expect(screen.queryByText('Agents pool')).toBeNull(); // no second, contradicting total
+  expect(screen.queryByText(/% used · .* free/)).toBeNull();
   expect(screen.getByText('29 GB left')).toBeTruthy();
   expect(screen.getByRole('meter', { name: 'Budget used' }).getAttribute('aria-valuenow')).toBe('71');
   const pool = screen.getByText('Agents').closest('ul') as HTMLElement;
@@ -76,8 +79,9 @@ test('past 95% it says new work is paused, and flags a part over its cap', async
 });
 
 test('before the first measurement it says it is measuring', async () => {
-  show({});
+  show({ pool: { size: 100 * GB, used: 50 * GB, avail: 50 * GB } });
   await expect(screen.findByText('Every few minutes')).resolves.toBeTruthy();
+  expect(screen.queryByText('Agents pool')).toBeNull(); // the budget is the one number, even before it is measured
   expect(screen.queryByRole('meter')).toBeNull();
 });
 

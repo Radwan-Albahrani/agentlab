@@ -76,21 +76,29 @@ export default function Storage() {
         })
       : null);
   const used = total ? pct(total.used, total.size) : 0;
+  const poolFs = d.pool
+    ? fsLine(
+        d.pool,
+        d.converts?.find((c) => c.disk === 'pool'),
+      )
+    : undefined;
+  // once measured, the budget is the one number: the disks below are what it is made of
+  const b = d.manage ? d.budget : undefined;
+  const status = b ? (
+    <Status tone={BUDGET_TONE[b.level]}>{`${gb(b.used, 0)} of ${gb(b.budget, 0)} used · ${b.pct.toFixed(0)}%`}</Status>
+  ) : (
+    total && !d.manage && <Status tone={toneFor(used)}>{`${used.toFixed(0)}% used · ${gb(total.avail)} free`}</Status>
+  );
   return (
-    <Screen
-      title="Storage"
-      back={back}
-      actions={rescan}
-      status={total && <Status tone={toneFor(used)}>{`${used.toFixed(0)}% used · ${gb(total.avail)} free`}</Status>}
-    >
+    <Screen title="Storage" back={back} actions={rescan} status={status}>
       {!d.reported ? (
         <EmptyState icon={<Icon name="clock" />} title="No numbers yet">
           The host watcher reports every 30 seconds.
         </EmptyState>
       ) : (
         <>
-          {d.manage && <DiskBudget budget={d.budget} />}
-          {total && (
+          {d.manage && <DiskBudget budget={d.budget} fs={poolFs ?? undefined} />}
+          {total && !d.manage && (
             <Group
               header={d.pool ? 'Agents pool' : disks.length === 1 ? 'Disk' : `${disks.length} disks together`}
               footer={`Above ${ALERT_AT}% it shows under Needs you.`}
@@ -101,22 +109,7 @@ export default function Storage() {
                 detail={`${gb(total.used)} used of ${gb(total.size, 0)}`}
                 value={`${used.toFixed(0)}%`}
               />
-              {d.pool &&
-                fsLine(
-                  d.pool,
-                  d.converts?.find((c) => c.disk === 'pool'),
-                ) && (
-                  <Row
-                    icon={<GlyphTile icon="server" />}
-                    title="Filesystem"
-                    value={
-                      fsLine(
-                        d.pool,
-                        d.converts?.find((c) => c.disk === 'pool'),
-                      ) ?? ''
-                    }
-                  />
-                )}
+              {poolFs && <Row icon={<GlyphTile icon="server" />} title="Filesystem" value={poolFs} />}
             </Group>
           )}
           {!!d.converts?.length && (
@@ -165,7 +158,7 @@ const BUDGET_FOOT = {
 };
 
 /** agentlab's one disk budget: how much of it is used, and each part against its own cap. */
-function DiskBudget({ budget: b }: { budget: Budget | undefined }) {
+function DiskBudget({ budget: b, fs }: { budget: Budget | undefined; fs?: string }) {
   if (!b)
     return (
       <Group header="Disk budget">
@@ -178,13 +171,13 @@ function DiskBudget({ budget: b }: { budget: Budget | undefined }) {
       <Group header="Disk budget" footer={`${BUDGET_FOOT[b.level]} Measured ${ago(b.at)}.`}>
         <Row
           icon={<GlyphTile icon={b.level === 'ok' ? 'disk' : 'alert'} tone={tone === 'ok' ? undefined : tone} />}
-          title={`${gb(b.used, 0)} of ${gb(b.budget, 0)}`}
+          title={`${gb(b.used, 0)} of ${gb(b.budget, 0)} used`}
           detail={BUDGET_LINE[b.level](b)}
           last
         />
         <UsageBars windows={[{ label: 'Budget', used: b.pct, resets: '', tone }]} />
       </Group>
-      <BudgetParts header="In the pool" parts={b.parts.filter((p) => p.inPool)} />
+      <BudgetParts header="In the pool" parts={b.parts.filter((p) => p.inPool)} fs={fs} />
       <BudgetParts
         header="Outside the pool, counted against it"
         footer="Each part has a cap; together they make up the budget."
@@ -194,10 +187,11 @@ function DiskBudget({ budget: b }: { budget: Budget | undefined }) {
   );
 }
 
-function BudgetParts({ header, footer, parts }: { header: string; footer?: string; parts: Budget['parts'] }) {
+function BudgetParts({ header, footer, parts, fs }: { header: string; footer?: string; parts: Budget['parts']; fs?: string }) {
   if (!parts.length) return null;
   return (
     <Group header={header} footer={footer}>
+      {fs && <Row icon={<GlyphTile icon="server" />} title="Filesystem" value={fs} />}
       {parts
         .toSorted((x, y) => y.bytes - x.bytes)
         .map((p) => {
