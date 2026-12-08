@@ -1,6 +1,6 @@
 // agentlab's own lint rules, an ESLint-style plugin oxlint loads through `jsPlugins` (run oxlint under Bun, which
 // loads TypeScript): the path rules of the layout (packages, apps, features, tests) and the roles of a feature's files.
-// A break listed in scripts/lint/known-breaks.json is not reported; that list only shrinks (scripts/boundaries.ts).
+// A break listed in scripts/lint/known-breaks.json is not reported; that list stays empty (scripts/boundaries.ts).
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { workspaceMembers } from '../../packages/platform/src/workspace.ts';

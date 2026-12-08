@@ -683,6 +683,42 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
 
 Agent links are always `https://<domain>/...`; to open a specific agent, `https://<domain>/_agentlab/view/<id>?next=<path>`.
 
+## Code layout
+
+One workspace (`packages/*`, `apps/*`); a package is code with its own isolated logic that more than one app uses,
+and nothing else is a package.
+
+```
+packages/
+  ui/        the design system: the liquid-glass-ui kit's parts, tokens, components and patterns (web only)
+  core/      Zod schemas and the types inferred from them: every shape that crosses an app boundary
+  t3/        the T3 client: start, message, nudge, stop, turn, auth, typed errors (only accounts imports it)
+  platform/  backend infrastructure several apps share: evlog, BullMQ queues, Drizzle and bun:sqlite helpers, the
+             changes feed, auth and scope, cluster config, file helpers
+apps/
+  web/       the hub's frontend: src/app, src/features/<f>/{screens,hooks,api,state,utils,components}, src/shared
+  hub  docket  accounts  companion  channels  gate  host  agentctl  agent-tools  local
+             backend apps: src/main.ts, src/features/<f>/ and src/utils for what several features of the app share
+tests/
+  <app or package>/<feature>/{unit,integration,e2e,fixtures}, <app>/support, support (the harness), arch (the scripts')
+```
+
+- **Layers.** A feature's files are its roles: `controller` (auth, then the service, then error mapping), `service`
+  (the rules), `repository` (the database and nothing else), `schema`, `machine` (XState, for real state machines),
+  `jobs` (BullMQ), and `utils/` for helpers longer than one expression. Ingress runs edge, gate, controller, service.
+  Backend code is Effect: services are `Context.Service` classes with a static layer, errors are
+  `Schema.TaggedError`, one `Effect.provide` at `main`, and one evlog wide event per operation.
+- **Imports.** `web` imports only `ui` and `core`; no app imports another app; only `accounts` imports `t3`; a package
+  never imports an app; a feature reaches another feature only through its `index.ts` and never its `utils/`; shared
+  `src/utils` sits below the features and a feature never imports the app. Tests import an app through the root's
+  `#<app>/*`; a test reaches only its own app's tests and `tests/support`; none sits beside the code it tests.
+- **One owner per fact.** No state is stored twice and no rule or helper written twice: a second copy is deleted in
+  favour of its owner. Schemas use real columns, foreign keys, an index for every hot query and times in ms.
+- **Enforcement.** Two things only: `scripts/lint/agentlab-plugin.ts` (an oxlint plugin: `zones`, `file-roles`,
+  `no-loose-helpers`, `no-raw-style`; the rules one file shows) and `scripts/boundaries.ts` (what needs several files:
+  what a package lists, cycles, which code lives in one place only, where tests live). Every rule is on for all of
+  `apps/` and `packages/`, with no exception list: `scripts/lint/known-breaks.json` stays empty and `boundaries` fails on an entry.
+
 ## Server layout
 
 `data` defaults to `/srv/agentlab`.

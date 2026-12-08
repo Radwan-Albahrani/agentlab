@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { check, grownBreaks } from '../../../../scripts/boundaries.ts';
+import { check } from '../../../../scripts/boundaries.ts';
 
 let root = '';
 
@@ -170,11 +170,15 @@ test('tests live in tests/<app or package>/<feature>/<kind>, never beside the co
   ]);
 });
 
-test("the lint plugin's known breaks only shrink", () => {
-  const base = { 'agentlab/zones': ['apps/hub/src/a.ts', 'apps/hub/src/b.ts'] };
-  expect(grownBreaks({ 'agentlab/zones': ['apps/hub/src/a.ts'] }, base)).toEqual([]);
-  expect(grownBreaks({ 'agentlab/zones': ['apps/hub/src/c.ts'], 'agentlab/file-roles': ['apps/x.ts'] }, base)).toEqual([
-    'scripts/lint/known-breaks.json: apps/hub/src/c.ts is a new break of agentlab/zones; fix it instead',
-    'scripts/lint/known-breaks.json: apps/x.ts is a new break of agentlab/file-roles; fix it instead',
+test("the lint plugin's known-breaks list stays empty", () => {
+  const r = tree({
+    'scripts/lint/known-breaks.json': JSON.stringify({
+      'agentlab/zones': ['apps/hub/src/c.ts'],
+      'agentlab/file-roles': ['apps/x.ts'],
+    }),
+  });
+  expect(check(r)).toEqual([
+    'scripts/lint/known-breaks.json: apps/hub/src/c.ts is listed as a break of agentlab/zones; fix it instead',
+    'scripts/lint/known-breaks.json: apps/x.ts is listed as a break of agentlab/file-roles; fix it instead',
   ]);
 });

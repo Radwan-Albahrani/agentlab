@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { tokenMatches } from '#local/src/features/server/token.ts';
+import { tokenMatches } from '#local/src/features/server/utils/token.ts';
 
 const TOKEN = 'a'.repeat(64);
 
