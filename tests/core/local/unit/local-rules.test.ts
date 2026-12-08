@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
 import { PairRequest, ReportRequest } from '../../../../packages/core/src/local.ts';
 import {
   connectorName,
   COMPUTER_ID,
   installCommand,
+  LOCAL_TAG,
+  LOCAL_VERSION,
   mcpPath,
   PAIRING_CODE,
   QUICK_TUNNEL,
@@ -16,10 +19,10 @@ describe('agentlab-local’s shared words', () => {
   test('the install command carries the hub, agent and code, with no character a shell expands', () => {
     const a = { hub: 'https://relay.example.com', agent: 'sara', code: 'ABCD-2345' };
     expect(installCommand('linux', a)).toBe(
-      'curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s -- --hub https://relay.example.com --agent sara --code ABCD-2345',
+      'curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.sh | sh -s -- --hub https://relay.example.com --agent sara --code ABCD-2345',
     );
     expect(installCommand('windows', a)).toBe(
-      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) -Hub https://relay.example.com -Agent sara -Code ABCD-2345',
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.ps1))) `\n  -Hub https://relay.example.com `\n  -Agent sara `\n  -Code ABCD-2345',
     );
     expect(installCommand('mac', { ...a, agent: "a'; rm -rf ~", code: 'X$(id)' })).toEndWith(
       '--agent arm-rf --code Xid',
@@ -85,5 +88,20 @@ describe('agentlab-local’s shared words', () => {
     expect(connectorName('DESKTOP_8F2K')).toBe('desktop-8f2k');
     expect(connectorName('1234')).toBe('my-computer');
     expect(connectorName('x')).toBe('my-computer');
+  });
+});
+
+describe('the release the install command pins', () => {
+  test('the app, the shared tag and both install scripts name the same release, and the command is fetched from it', async () => {
+    const dir = join(import.meta.dir, '..', '..', '..', '..', 'apps', 'local');
+    const app = JSON.parse(await Bun.file(join(dir, 'package.json')).text()) as { version: string };
+    expect(LOCAL_VERSION).toBe(app.version);
+    expect(await Bun.file(join(dir, 'install.sh')).text()).toContain(`\nTAG=${LOCAL_TAG}\n`);
+    expect(await Bun.file(join(dir, 'install.ps1')).text()).toContain(`\n$tag = '${LOCAL_TAG}'\n`);
+    for (const system of ['mac', 'windows', 'linux'] as const) {
+      const command = installCommand(system, { hub: 'https://relay.example.com', agent: 'sara', code: 'ABCD-2345' });
+      expect(command).toContain(`/agentlab/${LOCAL_TAG}/apps/local/install.`);
+      expect(command).not.toContain('/main/');
+    }
   });
 });

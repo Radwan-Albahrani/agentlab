@@ -5,6 +5,10 @@ export const LOCAL_REPO = 'Radwan-Albahrani/agentlab';
 export const LOCAL_BIN = 'agentlab-local';
 // a release of the CLI is tagged local-v<version>; its assets are the binaries, the install scripts and SHA256SUMS
 export const LOCAL_TAG_PREFIX = 'local-v';
+// the release the hub's command installs: the scripts and the binary both come from this tag, never from main. It
+// moves with apps/local/package.json and the TAG line of both install scripts (a test holds the three together).
+export const LOCAL_VERSION = '0.2.0';
+export const LOCAL_TAG = `${LOCAL_TAG_PREFIX}${LOCAL_VERSION}`;
 
 export const LOCAL_SYSTEMS = ['mac', 'windows', 'linux'] as const;
 export type LocalSystem = (typeof LOCAL_SYSTEMS)[number];
@@ -45,7 +49,7 @@ export function connectorName(host: string): string {
   return CONNECTOR_NAME.test(name) ? name : 'my-computer';
 }
 
-const RAW = `https://raw.githubusercontent.com/${LOCAL_REPO}/main/apps/local`;
+const RAW = `https://raw.githubusercontent.com/${LOCAL_REPO}/${LOCAL_TAG}/apps/local`;
 export const INSTALL_SH = `${RAW}/install.sh`;
 export const INSTALL_PS1 = `${RAW}/install.ps1`;
 
@@ -64,7 +68,8 @@ export function installCommand(system: LocalSystem, a: InstallArgs): string {
   const agent = plain(a.agent);
   const code = plain(a.code);
   if (system === 'windows') {
-    return `& ([scriptblock]::Create((irm ${INSTALL_PS1}))) -Hub ${hub} -Agent ${agent} -Code ${code}`;
+    // a line each (a backtick continues the command), so a narrow screen never breaks inside a flag
+    return `& ([scriptblock]::Create((irm ${INSTALL_PS1}))) \`\n  -Hub ${hub} \`\n  -Agent ${agent} \`\n  -Code ${code}`;
   }
   return `curl -fsSL ${INSTALL_SH} | sh -s -- --hub ${hub} --agent ${agent} --code ${code}`;
 }

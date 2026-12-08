@@ -1,6 +1,6 @@
 # Installs agentlab-local on Windows, then hands it the hub's command to do the rest, with no questions:
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) -Hub <address> -Agent <name> -Code <code>
-# It downloads the binary from the newest local-v* release, checks it against the release's SHA256SUMS, and puts it
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.ps1))) -Hub <address> -Agent <name> -Code <code>
+# It downloads the binary from the release of its own tag ($tag), checks it against the release's SHA256SUMS, and puts it
 # in %LOCALAPPDATA%\Programs\agentlab-local, on your PATH. AGENTLAB_LOCAL_BASE (a release's download folder) and
 # AGENTLAB_LOCAL_DIR (where it goes) change those. Errors are thrown, never `exit`: under iex that would close the
 # window.
@@ -9,17 +9,12 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = 'Radwan-Albahrani/agentlab'
+$tag = 'local-v0.2.0'
 $asset = 'agentlab-local-windows-x64.exe'
 $base = $env:AGENTLAB_LOCAL_BASE
 $dir = $env:AGENTLAB_LOCAL_DIR
 if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\agentlab-local' }
-
-if (-not $base) {
-  $releases = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=50"
-  $tag = ($releases | Where-Object { $_.tag_name -like 'local-v*' } | Select-Object -First 1).tag_name
-  if (-not $tag) { throw 'agentlab-local: found no release' }
-  $base = "https://github.com/$repo/releases/download/$tag"
-}
+if (-not $base) { $base = "https://github.com/$repo/releases/download/$tag" }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $tmp | Out-Null

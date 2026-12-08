@@ -107,7 +107,14 @@ const styles = stylex.create({
     clipPath: 'inset(50%)',
     whiteSpace: 'nowrap',
   },
+  danger: { color: colors.bad },
 });
+
+/** A row's title in red where the row ends or removes something, kept at the row's start like its siblings (the kit's
+ * `destructive` row centres it). */
+export function Danger({ children }: { children: ReactNode }) {
+  return <span {...stylex.props(styles.danger)}>{children}</span>;
+}
 
 type Gap = 'group' | 'section' | 'tight' | 'none';
 

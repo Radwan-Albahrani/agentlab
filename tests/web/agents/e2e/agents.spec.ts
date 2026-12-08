@@ -130,6 +130,8 @@ test('sign-ins: AI accounts, the account pool, tools, connectors and the environ
 
 // the sheet's pages, as the hub answers them (the throwaway hub has no relay address of its own)
 const RELAY = 'https://relay.example.com';
+// the PowerShell command's arguments, a line each (a backtick continues the command), as the sheet's text reads
+const POWERSHELL_ARGS = `-Hub ${RELAY} \` -Agent admin \` -Code ABCD-2345`;
 const NO_RELAY = { relay: '', pairing: null, computer: null };
 const WAITING = { relay: RELAY, pairing: { code: 'ABCD-2345', expires: Date.now() / 1000 + 900 }, computer: null };
 const EXPIRED = { ...WAITING, pairing: { code: 'ABCD-2345', expires: Date.now() / 1000 - 30 } };
@@ -192,7 +194,8 @@ test('connect your computer: the command, then connected with the connector, off
   await expect(sheet).toContainText('Waiting for your computer…');
   await shoot('waiting');
   await sheet.getByRole('radio', { name: 'Windows' }).click();
-  await expect(sheet).toContainText(`-Hub ${RELAY} -Agent admin -Code ABCD-2345`);
+  await expect(sheet).toContainText(POWERSHELL_ARGS);
+  await shoot('waiting-windows');
   // the computer runs it: the sheet flips on its own
   answer = CONNECTED;
   await expect(sheet).toContainText('Connected', { timeout: 15_000 });
@@ -249,6 +252,10 @@ test('connect your computer on a phone at 390 and 320: every state fits, nothing
     }
   };
   for (const width of [390, 320]) await fits(width, 'waiting');
+  // the PowerShell command wraps too, whole
+  await sheet.getByRole('radio', { name: 'Windows' }).tap();
+  await expect(sheet.locator('pre[aria-label="Run this in PowerShell"]')).toContainText(POWERSHELL_ARGS);
+  for (const width of [390, 320]) await fits(width, 'waiting-windows');
   for (const [state, next, text] of [
     ['connected', CONNECTED, COMPUTER.token],
     ['offline', OFFLINE, 'It reconnects by itself'],

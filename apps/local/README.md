@@ -6,14 +6,17 @@ cloudflared, starts a background service, opens a Cloudflare quick tunnel, tells
 connector address end to end and prints `Done.` It runs on the person's computer, never on the cluster.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s -- --hub https://relay.example.com --agent sara --code ABCD-2345
+curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.sh | sh -s -- --hub https://relay.example.com --agent sara --code ABCD-2345
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) -Hub https://relay.example.com -Agent sara -Code ABCD-2345
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.ps1))) `
+  -Hub https://relay.example.com `
+  -Agent sara `
+  -Code ABCD-2345
 ```
 
-The scripts download the binary for the system from the newest `local-v*` release, install it only when its SHA-256
+The scripts come from a release tag (never `main`) and download that same release's binary for the system, install it only when its SHA-256
 matches the release's `SHA256SUMS`, put it on the PATH and run it with the arguments the hub gave. The code is good
 once, for 15 minutes.
 

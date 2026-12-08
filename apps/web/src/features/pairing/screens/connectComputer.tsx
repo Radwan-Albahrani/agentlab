@@ -3,6 +3,7 @@ import { installCommand, LOCAL_SYSTEMS, SYSTEM_NAMES, type LocalSystem as Os } f
 import type { ComputerPage } from '@agentlab/core/hub-computer';
 import {
   CopyBlock,
+  Danger,
   EmptyState,
   GlyphTile,
   Group,
@@ -164,6 +165,22 @@ function Waiting({
   if (!pairing) return null;
   const left = pairing.expires - now;
   const expired = left <= 0;
+  // a dead code's command is not shown at all: nothing to copy that cannot work
+  if (expired) {
+    return (
+      <Stack>
+        <Group>
+          <Row icon={<GlyphTile icon="refresh" />} title="Get a new command" variant="action" render={press(onNew)} />
+          <Row
+            icon={<GlyphTile icon="clock" tone="warn" />}
+            title="That code expired"
+            detail="Codes work for 15 minutes"
+          />
+          {keep && <Row title={`Keep using ${keep.name}`} variant="action" render={press(keep.onKeep)} />}
+        </Group>
+      </Stack>
+    );
+  }
   return (
     <Stack>
       <Systems os={os} onOs={onOs} />
@@ -175,22 +192,12 @@ function Waiting({
         onCopy={(text) => void copyText(text, 'Command copied')}
       />
       <Group>
-        {expired ? (
-          <>
-            <Row
-              icon={<GlyphTile icon="clock" tone="warn" />}
-              title="That code expired"
-              detail="Codes work for 15 minutes"
-            />
-            <Row icon={<GlyphTile icon="refresh" />} title="Get a new command" variant="action" render={press(onNew)} />
-          </>
-        ) : (
-          <Row
-            icon={<Spinner />}
-            title="Waiting for your computer…"
-            detail={`This command works for ${Math.max(1, Math.round(left / 60))} more min`}
-          />
-        )}
+        <Row
+          icon={<Spinner />}
+          title="Waiting for your computer…"
+          detail={`Works for ${Math.max(1, Math.round(left / 60))} more min`}
+          wrap
+        />
         {keep && <Row title={`Keep using ${keep.name}`} variant="action" render={press(keep.onKeep)} />}
       </Group>
     </Stack>
@@ -224,19 +231,18 @@ function Connected({ agent, computer, onAnother }: { agent: string; computer: Co
     );
   return (
     <Stack>
-      <Group>
+      <Group footer={!computer.online ? 'It reconnects by itself when the computer is on.' : computer.why || undefined}>
         {!computer.online ? (
           <Row
             icon={<GlyphTile icon="clock" tone="warn" />}
             title="Offline"
-            detail={`${computer.name}${computer.seen ? ` · seen ${ago(computer.seen)}` : ''}. It reconnects by itself when the computer is on.`}
-            wrap
+            detail={`${computer.name}${computer.seen ? ` · seen ${ago(computer.seen)}` : ''}`}
           />
         ) : computer.why ? (
           <Row
             icon={<GlyphTile icon="alert" tone="bad" />}
             title="Not answering through the hub"
-            detail={computer.why}
+            detail={computer.name}
             wrap
           />
         ) : (
@@ -260,12 +266,7 @@ function Connected({ agent, computer, onAnother }: { agent: string; computer: Co
       </Group>
       <Group>
         <Row icon={<GlyphTile icon="terminal" />} title="Connect a different computer" render={press(onAnother)} />
-        <Row
-          icon={<GlyphTile icon="trash" />}
-          title="Forget this computer"
-          variant="destructive"
-          render={press(forget)}
-        />
+        <Row icon={<GlyphTile icon="trash" />} title={<Danger>Forget this computer</Danger>} render={press(forget)} />
       </Group>
     </Stack>
   );

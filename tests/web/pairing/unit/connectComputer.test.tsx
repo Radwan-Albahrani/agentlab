@@ -72,7 +72,7 @@ describe('connect your computer with one command', () => {
     await expect(screen.findByText(installCommand('linux', args))).resolves.toBeTruthy();
     expect(screen.getByText('Run this in a terminal')).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: 'Windows' }));
-    expect(screen.getByText(installCommand('windows', args))).toBeTruthy();
+    expect(screen.getByText(installCommand('windows', args).replace(/\s+/g, ' '))).toBeTruthy();
     expect(screen.getByText('Run this in PowerShell')).toBeTruthy();
     // no prompts to warn about, no tunnel to choose: just the wait
     expect(screen.getByText('Waiting for your computer…')).toBeTruthy();
@@ -101,6 +101,12 @@ describe('connect your computer with one command', () => {
     const h = hub(waiting({ pairing: { code: 'ABCD-2345', expires: now() - 5 } }));
     open();
     await expect(screen.findByText('That code expired')).resolves.toBeTruthy();
+    // the dead command is not shown, and the new one is the first thing
+    expect(screen.queryByText(/ABCD-2345/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Copy/ })).toBeNull();
+    const fresh = screen.getByRole('button', { name: /Get a new command/ });
+    const note = screen.getByText('That code expired');
+    expect(fresh.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Get a new command/ }));
     await vi.waitFor(() => {
       expect(h.posted).toContainEqual({ url: '/api/agents/sara/computer/pair', body: {} });

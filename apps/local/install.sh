@@ -1,13 +1,14 @@
 #!/bin/sh
 # Installs agentlab-local on macOS or Linux, then hands it the hub's command to do the rest, with no questions:
-#   curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s -- --hub <address> --agent <name> --code <code>
-# It downloads the binary for this system from the newest local-v* release, checks it against the release's
+#   curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.sh | sh -s -- --hub <address> --agent <name> --code <code>
+# It downloads the binary for this system from the release of its own tag (TAG), checks it against the release's
 # SHA256SUMS, and puts it in ~/.local/bin. AGENTLAB_LOCAL_BASE (a release's download folder) and AGENTLAB_LOCAL_DIR
 # (where it goes) change those. Every argument goes on to agentlab-local.
 set -eu
 
 REPO=Radwan-Albahrani/agentlab
-BASE=${AGENTLAB_LOCAL_BASE:-}
+TAG=local-v0.2.0
+BASE=${AGENTLAB_LOCAL_BASE:-https://github.com/$REPO/releases/download/$TAG}
 DIR=${AGENTLAB_LOCAL_DIR:-$HOME/.local/bin}
 
 fail() {
@@ -51,13 +52,6 @@ asset=agentlab-local-$os-$arch
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-
-if [ -z "$BASE" ]; then
-  fetch "https://api.github.com/repos/$REPO/releases?per_page=50" "$tmp/releases.json"
-  tag=$(sed -n 's/.*"tag_name": *"\(local-v[^"]*\)".*/\1/p' "$tmp/releases.json" | head -n 1)
-  [ -n "$tag" ] || fail "found no agentlab-local release"
-  BASE=https://github.com/$REPO/releases/download/$tag
-fi
 
 fetch "$BASE/SHA256SUMS" "$tmp/SHA256SUMS"
 fetch "$BASE/$asset" "$tmp/$asset"
