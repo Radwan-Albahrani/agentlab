@@ -10,6 +10,7 @@ import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { chats, handovers, openRuns, runs } from '#accounts/src/db/index.ts';
 import { featuresOf } from '#accounts/src/layers.ts';
+import { writeProjects, writeRuns, writeThreads } from '#accounts/src/db/t3-fixture.ts';
 import { t3Of } from '#accounts/src/t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#accounts/src/testing.ts';
 import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
@@ -228,14 +229,13 @@ describe('the bridge', () => {
   test("a finished review's worktrees are dropped, even while its chat winds down", async () => {
     const ctx = testCtx();
     const review = join(ctx.paths.state, 'review');
-    const lane = join(ctx.paths.state, 'lane');
     mkdirSync(review, { recursive: true });
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    const at = '2026-12-01T10:00:00.000Z';
+    writeThreads(ctx.paths.t3Db, [{ id: 'lead', updated: at, deleted: null, createdBy: 'user', worktree: review }]);
+    writeRuns(ctx.paths.t3Db, [{ id: 'r1', thread: 'lead', status: 'running', requested: at, completed: null }]);
+    writeProjects(ctx.paths.t3Db, []);
     ctx.sh.answer = (argv, opts) => {
-      if (argv[0] === 'agent-t3') {
-        expect(argv.slice(1)).toEqual(['worktrees-of', 'lead']);
-        // the lead still settling; the lane's checkout already gone
-        return { code: 0, stdout: JSON.stringify({ [review]: null, [lane]: 1 }), stderr: '' };
-      }
       expect(argv).toEqual(['agent-worktree-remove']);
       expect(opts.env?.['DISCARD']).toBe('1');
       return { code: 0, stdout: 'removed 1 worktrees: review\n', stderr: '' };
@@ -244,11 +244,7 @@ describe('the bridge', () => {
     expect(ctx.sh.execs.at(-1)?.opts.input).toBe(`${review}\n`);
   });
 
-  test('a release does nothing when T3 cannot say, needs a chat, and is one job per chat', async () => {
-    const ctx = testCtx();
-    ctx.sh.answer = () => ({ code: 1, stdout: '', stderr: 'x' });
-    expect(releaseWorktrees(ctx, 'lead')).rejects.toThrow('T3 could not say');
-    expect(ctx.sh.execs.map((e) => e.argv)).toEqual([['agent-t3', 'worktrees-of', 'lead']]);
+  test('a release needs a chat, and is one job per chat', async () => {
     const { post, added, own } = await bridged(testCtx());
     own('a:b');
     expect((await post('/api/t3/release', {})).status).toBe(400);

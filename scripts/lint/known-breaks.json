@@ -1,25 +1,5 @@
 {
-  "agentlab/zones": [
-    "apps/agent-tools/src/db/t3-fixture.ts",
-    "apps/agent-tools/src/t3state.ts",
-    "apps/agent-tools/src/updater.ts",
-    "apps/agentctl/src/hostagent.ts",
-    "apps/agentctl/src/t3.ts",
-    "apps/agentctl/src/template.ts",
-    "apps/companion/src/projects.ts",
-    "apps/companion/src/t3.ts",
-    "apps/companion/src/t3worker.ts",
-    "apps/companion/src/tasks.ts",
-    "apps/host/src/janitor/hostagent.ts",
-    "apps/host/src/watch/alerts.ts",
-    "apps/hub/src/db/testing.ts",
-    "apps/hub/src/notify/t3.ts",
-    "apps/hub/src/notify/t3worker.ts",
-    "apps/hub/src/notify/watcher.ts",
-    "apps/hub/src/t3open.ts",
-    "apps/hub/src/upstream/agents.ts",
-    "apps/local/src/main.ts"
-  ],
+  "agentlab/zones": ["apps/local/src/main.ts"],
   "agentlab/file-roles": [
     "apps/local/src/features/server/bridge.ts",
     "apps/local/src/features/server/run.ts",

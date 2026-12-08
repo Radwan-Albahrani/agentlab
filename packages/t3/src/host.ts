@@ -77,22 +77,20 @@ export function notice(
   text: string,
 ): Effect.Effect<string, T3Unreachable | T3Refused> {
   const label = 'send a notice';
-  return Effect.flatMap(
-    newest,
-    (chat) =>
-      chat
-        ? op(
-            'notice',
-            { chat },
-            Effect.flatMap(
-              Effect.tryPromise({
-                try: () => cli.thread(c, cli.sendArgs(chat), text),
-                catch: (e) => failure(label, e),
-              }),
-              (t) =>
-                t.ok ? Effect.succeed(chat) : Effect.fail(failure(label, cli.threadFailure(t, 'T3 did not take it'))),
-            ),
-          )
-        : Effect.succeed(''),
+  return Effect.flatMap(newest, (chat) =>
+    chat
+      ? op(
+          'notice',
+          { chat },
+          Effect.flatMap(
+            Effect.tryPromise({
+              try: () => cli.thread(c, cli.sendArgs(chat), text),
+              catch: (e) => failure(label, e),
+            }),
+            (t) =>
+              t.ok ? Effect.succeed(chat) : Effect.fail(failure(label, cli.threadFailure(t, 'T3 did not take it'))),
+          ),
+        )
+      : Effect.succeed(''),
   );
 }

@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { runtime } from '@agentlab/core/runtime';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import * as apply from '#agentctl/src/apply.ts';
 import type { Cluster } from '#agentctl/src/config.ts';
@@ -541,127 +542,51 @@ describe('MountMap', () => {
 });
 
 describe('AskAgent', () => {
-  test('the merge chat starts in the checkout, made a project', async () => {
-    const calls: string[][] = [];
-    const inputs: (string | undefined)[] = [];
-    const settings = JSON.stringify({ defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' } });
-    spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    spyOn(util, 'run').mockImplementation((cmd, opts) => {
-      calls.push(cmd);
-      inputs.push(opts?.input);
-      return [0, (cmd.at(-1) ?? '').includes('cat') ? settings : '{}'];
-    });
+  test("the merge chat starts in the checkout, made a project, through the agent's Accounts app", async () => {
+    const asked: unknown[] = [];
+    spyOn(deploy, 'askT3').mockImplementation(((
+      _cfg: Cluster,
+      agent: { id: string },
+      spec: { path: string },
+      input: unknown,
+    ) => {
+      asked.push([agent.id, spec.path, input]);
+      return { thread: 'T1' };
+    }) as unknown as typeof deploy.askT3);
     expect(await template.askAgent(resolve(), companion('leafy'), 'src/prompts.ts')).toBe(true);
-    const [add = []] = calls;
-    const at3 = calls.findIndex((c) => c.includes('start'));
-    const start = calls[at3] ?? [];
-    // the commands agentctl ran itself before @agentlab/t3 did: the same docker exec, flags and project
-    const docker = ['docker', 'exec', '-i', '-u', 'agent', '-w', '/workspace/companions/leafy', 'c1', 't3'];
-    expect(add).toEqual([...docker, 'project', 'add', '--title', 'leafy companion', '/workspace/companions/leafy']);
-    expect(start).toEqual([
-      ...docker,
-      'thread',
-      'start',
-      '--json',
-      '--title',
-      'Merge the leafy template update',
-      '--provider',
-      'claudeAgent',
-      '--model',
-      'claude-opus-5-5',
-      '/workspace/companions/leafy',
-      '-',
-    ]);
-    // the new project has no default model: the agent's own default is named (above), or T3 refuses the chat
-    expect(inputs[at3]).toBe(template.mergeAsk('leafy', 'src/prompts.ts'));
+    expect(asked).toHaveLength(1);
+    const [, path, input] = asked[0] as [string, string, Record<string, string>];
+    expect(path).toBe(runtime.startChat.path);
+    expect(input).toEqual({
+      project: '/workspace/companions/leafy',
+      projectTitle: 'leafy companion',
+      title: 'Merge the leafy template update',
+      prompt: template.mergeAsk('leafy', 'src/prompts.ts'),
+    });
   });
 
   test("T3 refusing the chat is a warning in T3's words, and nobody counts as asked", async () => {
     quiet();
-    const settings = JSON.stringify({ defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' } });
-    spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      if ((cmd.at(-1) ?? '').includes('cat')) return [0, settings];
-      return cmd.includes('start') ? [1, JSON.stringify({ error: 'provider is disabled' })] : [0, '{}'];
-    });
+    spyOn(deploy, 'askT3').mockReturnValue('T3 has no enabled provider with a known model');
     expect(await template.askAgent(resolve(), companion('leafy'), 'src/prompts.ts')).toBe(false);
-    expect(OUT.warnings[0]).toEndWith('(on claudeAgent claude-opus-5-5): start a chat: provider is disabled');
+    expect(OUT.warnings[0]).toEndWith(': T3 has no enabled provider with a known model');
   });
 
-  test('without a T3 default the chat names the best Claude model the T3 has, never the project default', async () => {
-    const calls: string[][] = [];
-    const files: Record<string, string> = {
-      'settings.json': JSON.stringify({ providerInstances: { codex: { driver: 'codex', enabled: true } } }),
-      'model-manifest.json': JSON.stringify({ manifest: MANIFEST }),
-    };
-    spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      calls.push(cmd);
-      const read = Object.keys(files).find((f) => (cmd.at(-1) ?? '').includes(`cat "$HOME/.t3/userdata/${f}"`));
-      return read ? [0, files[read] ?? ''] : [0, '{}'];
-    });
-    expect(await template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(true);
-    const start = calls.find((c) => c.includes('start')) ?? [];
-    const at = start.indexOf('--provider');
-    expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
-  });
-
-  test('a T3 with no provider it can name starts no chat, and the warning says what to turn on', async () => {
+  test('a stopped agent is asked nothing and says nothing', async () => {
     quiet();
-    const calls: string[][] = [];
-    spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      calls.push(cmd);
-      return (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [0, '{}'];
-    });
-    expect(await template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts')).toBe(false);
-    expect(calls.some((c) => c.includes('start'))).toBe(false);
-    expect(OUT.warnings[0]).toContain('no enabled provider');
-  });
-});
-
-const MANIFEST = {
-  currentModels: { codex: ['gpt-6-astra', 'gpt-6-luna'], claudeAgent: ['claude-fable-5-2', 'claude-opus-5-5'] },
-  providers: {
-    codex: { models: [{ slug: 'gpt-6-astra', status: 'current' }] },
-    claudeAgent: { defaults: { chat: 'claude-opus-5-5' }, models: [{ slug: 'claude-opus-5-5', status: 'current' }] },
-  },
-};
-
-describe('ChooseModel', () => {
-  const manifest = { manifest: MANIFEST };
-
-  test("the agent's own T3 default wins while its provider is on", () => {
-    const settings = { defaultModelSelection: { instanceId: 'codex', model: 'gpt-6-luna' } };
-    expect(template.chooseModel(settings, manifest)).toEqual(['codex', 'gpt-6-luna']);
+    spyOn(deploy, 'askT3').mockReturnValue(deploy.T3.STOPPED);
+    expect(await template.askAgent(resolve(), companion('leafy'), 'src/prompts.ts')).toBe(false);
+    expect(OUT.warnings).toEqual([]);
   });
 
-  test("a default on a provider that is turned off is passed over for Claude's chat model", () => {
-    const settings = {
-      defaultModelSelection: { instanceId: 'codex', model: 'gpt-6-luna' },
-      providerInstances: { codex: { driver: 'codex', enabled: false } },
-    };
-    expect(template.chooseModel(settings, manifest)).toEqual(['claudeAgent', 'claude-opus-5-5']);
-  });
-
-  test('a Claude instance of its own counts as Claude; without the chat default the first current model', () => {
-    const settings = {
-      providerInstances: { claudeAgent: { enabled: false }, work: { driver: 'claudeAgent', enabled: true } },
-    };
-    const bare = { manifest: { ...MANIFEST, providers: {} } };
-    expect(template.chooseModel(settings, bare)).toEqual(['work', 'claude-fable-5-2']);
-  });
-
-  test('Claude off: any enabled provider with a model; none at all: null', () => {
-    const off = { providerInstances: { claudeAgent: { enabled: false } } };
-    expect(template.chooseModel(off, manifest)).toEqual(['codex', 'gpt-6-astra']);
-    expect(
-      template.chooseModel(
-        { providerInstances: { claudeAgent: { enabled: false }, codex: { enabled: false } } },
-        manifest,
-      ),
-    ).toBeNull();
-    expect(template.chooseModel({}, {})).toBeNull();
+  test('porting the Python changes names them in the chat title', async () => {
+    const asked: unknown[] = [];
+    spyOn(deploy, 'askT3').mockImplementation(((_cfg: Cluster, _agent: unknown, _spec: unknown, input: unknown) => {
+      asked.push(input);
+      return { thread: 'T2' };
+    }) as unknown as typeof deploy.askT3);
+    expect(await template.askAgent(resolve(), companion('pepper'), 'src/prompts.ts', 'a change')).toBe(true);
+    expect(asked[0]).toMatchObject({ title: "Port pepper's changes to TypeScript" });
   });
 });
 

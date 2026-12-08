@@ -1,4 +1,16 @@
-import { OWNER, ROUTE, bot, ended, fresh, got, receive, setSettings, slack, taskAt } from '../../support/harness.ts';
+import {
+  IDLE_RECORD,
+  OWNER,
+  ROUTE,
+  bot,
+  ended,
+  fresh,
+  got,
+  receive,
+  setSettings,
+  slack,
+  taskAt,
+} from '../../support/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +39,7 @@ import { FakeGitHub, PATCH, REPO } from '../../support/fakes/github.ts';
 import { claudeView } from '../../../support/t3-models.ts';
 import { agentSends } from '../../support/helpers-decisions.ts';
 import { holdReviews, type ReviewQueue } from '../../support/helpers-reviews.ts';
+import { aSnapshot } from '../../support/helpers-tasks.ts';
 
 type Told = [project: string, title: string, message: string];
 let gh: FakeGitHub;
@@ -48,7 +61,6 @@ beforeEach(async () => {
   if (slack) spyOn(slack, 'botIn').mockResolvedValue(true); // Python's fake: a member everywhere
   const platform = { title: 'app', root: '/workspace/platform', names: new Set([REPO]), vocab: new Set<string>() };
   projects.useProfiles(() => new Map([['p', platform]]));
-  spyOn(t3, 'runError').mockReturnValue('');
   for (const k of [
     'github_people',
     'github_repos',
@@ -969,21 +981,12 @@ describe('reminders', () => {
   // The lead chat as T3 shows it: idle, its QA helper running or done, its last words a summary.
   function leadChat(qaRunning: boolean): void {
     const said = 'No findings · QA: 7 of 7 claims pass';
-    spyOn(t3, 'snapshot').mockImplementation(
-      () =>
-        ({
-          running: false,
-          last_status: 'completed',
-          last_done: '2026-12-02T09:00:00.000Z',
-          messages: [['M1', '2026-12-02T09:00:00.000Z', said]],
-          requests: [],
-          asked: [],
-          workers: [['T_QA', 'QA', qaRunning]],
-          prs: [],
-          interrupted_at: null,
-          typed: null,
-        }) as unknown as t3.Snapshot,
-    );
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('completed'),
+      last_done: '2026-12-02T09:00:00.000Z',
+      messages: [['M1', '2026-12-02T09:00:00.000Z', said]],
+      workers: [['T_QA', 'QA', qaRunning]],
+    });
   }
 
   // One look at the idle chat, its wait for more workers (SETTLE) long over.
@@ -1047,7 +1050,7 @@ describe('reminders', () => {
     ended(task, 'asked');
     await poll();
     expect(state.review_batch).toBeUndefined();
-    spyOn(t3, 'waitingQuestion').mockReturnValue(false);
+    spyOn(t3, 'record').mockResolvedValue(IDLE_RECORD);
     await reviews.answer(task, 'Yes, go on', null, '90.1');
     await settled();
     expect(machine.running(task)).toBe(true);
@@ -1093,21 +1096,11 @@ describe('reminders', () => {
     const task = await started();
     const card = cardTs();
     const e = batchPrs().at(0);
-    spyOn(t3, 'runError').mockReturnValue(
-      '{"failure":{"message":"Failed to authenticate: this login cannot be renewed"}}',
-    );
-    spyOn(t3, 'snapshot').mockImplementation(() => ({
-      running: false,
-      last_status: 'failed',
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('failed'),
       last_done: '2026-12-02T09:00:00.000Z',
-      messages: [],
-      requests: [],
-      asked: [],
-      workers: [],
-      prs: [],
-      interrupted_at: null,
-      typed: null,
-    }));
+      error: '{"failure":{"message":"Failed to authenticate: this login cannot be renewed"}}',
+    });
     await idleTick(task);
     await poll();
     expect(machine.running(task)).toBe(true);
@@ -1263,18 +1256,12 @@ describe('reminders', () => {
     const task = await started();
     const e = batchPrs().at(0);
     const long = new Date(Date.now() - 3_600_000).toISOString();
-    spyOn(t3, 'snapshot').mockImplementation(() => ({
-      running: false,
-      last_status: 'interrupted',
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('interrupted'),
       last_done: long,
-      messages: [],
-      requests: [],
-      asked: [],
-      workers: [],
-      prs: [],
       interrupted_at: long,
-      typed: null,
-    }));
+      interrupted_cut: 'owner',
+    });
     await idleTick(task);
     await poll();
     expect(sent).toEqual([]);
@@ -1442,28 +1429,17 @@ describe('batches', () => {
 
   test('reviews stopped by the usage limit pause on a short calm card', async () => {
     setSettings({ review_slots: '3' });
-    const limited = "You've hit your 5-hour limit · resets 1:50am (Asia/Riyadh)";
-    spyOn(t3, 'snapshot').mockImplementation(() => ({
-      running: false,
-      last_status: 'failed',
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('failed'),
       last_done: '2026-11-16T20:00:00.000Z',
-      messages: [],
-      requests: [],
-      asked: [],
-      workers: [],
-      prs: [],
-      interrupted_at: null,
-      typed: null,
-    }));
+      limit: [true, Date.now() / 1000 + 3600], // the agent read the 5-hour limit's notice
+    });
     pullsListed(5922, 5923, 5924);
     for (const n of [5922, 5923, 5924]) await reviews.request(REPO, n);
     await poll();
     const ts = cardTs();
     const [a, b, c] = [review(5922), review(5923), review(5924)];
-    for (const t of [a, b]) {
-      t.latest = limited;
-      await tasks.tick(t); // hits the limit
-    }
+    for (const t of [a, b]) await tasks.tick(t); // hits the limit
     await finish(c, CLEAN);
     ended(c);
     await poll();
@@ -1491,23 +1467,15 @@ describe('batches', () => {
   });
 
   test('a paused review whose restart the owner cancelled reads cancelled, not a resume time', async () => {
-    spyOn(t3, 'snapshot').mockImplementation(() => ({
-      running: false,
-      last_status: 'failed',
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('failed'),
       last_done: '2026-11-16T20:00:00.000Z',
-      messages: [],
-      requests: [],
-      asked: [],
-      workers: [],
-      prs: [],
-      interrupted_at: null,
-      typed: null,
-    }));
+      limit: [true, Math.trunc(Date.now() / 1000) + 3600], // resets in an hour
+    });
     pullsListed(5922);
     await reviews.request(REPO, 5922);
     await poll();
     const a = review(5922);
-    a.latest = `Claude AI usage limit reached|${Math.trunc(Date.now() / 1000) + 3600}`; // resets in an hour
     await tasks.tick(a); // hits the limit
     await poll();
     await tasks.tick(a); // still waiting: nothing cancelled yet
@@ -1537,7 +1505,7 @@ describe('batches', () => {
       chats.push(title);
       return Promise.resolve([`T${chats.length}`, '']);
     });
-    spyOn(t3, 'waitingQuestion').mockReturnValue(true);
+    spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, question: true });
     spyOn(t3, 'answer').mockImplementation((tid, msg) => {
       answered.push([tid, msg]);
       return Promise.resolve({ ok: true });
@@ -1551,24 +1519,18 @@ describe('batches', () => {
       'user_input',
       { questions: [{ question, options: [{ label: 'main' }, { label: 'dev' }] }] },
     ];
-    const snap = (running = false, reqs: unknown[] = []): t3.Snapshot =>
-      ({
-        running,
-        last_status: '',
-        last_done: null,
-        messages: [],
-        requests: reqs,
-        asked: [],
-        workers: [['w1', 'QA', running]],
-        prs: [],
-        interrupted_at: null,
-        typed: null,
-      }) as unknown as t3.Snapshot;
+    const snap = (running = false, reqs: unknown[] = []): t3.Snapshot => ({
+      ...aSnapshot(''),
+      last_done: null,
+      running,
+      requests: reqs as t3.Snapshot['requests'],
+      workers: [['w1', 'QA', running]],
+    });
     const snaps: Record<string, t3.Snapshot> = {
       T1: snap(false, [asking('r1', 'Which base branch?')]),
       T2: snap(true),
     };
-    spyOn(t3, 'snapshot').mockImplementation((tid) => got(snaps[tid], `snapshot of ${tid}`));
+    spyOn(t3, 'snapshot').mockImplementation((tid) => Promise.resolve(got(snaps[tid], `snapshot of ${tid}`)));
     for (const t of [a, b]) await tasks.tick(t);
     await poll();
     const after = messages().slice(1);

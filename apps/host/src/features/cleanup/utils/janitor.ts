@@ -347,7 +347,16 @@ export async function tidy(
     }
   }
   step(`Checking ${id}'s worktrees…`);
-  const idle = await idleWorktrees(host, id, cid, root, Date.now() / 1000, full ? 0 : SETTLED_HOURS, ORPHAN_DAYS, chats);
+  const idle = await idleWorktrees(
+    host,
+    id,
+    cid,
+    root,
+    Date.now() / 1000,
+    full ? 0 : SETTLED_HOURS,
+    ORPHAN_DAYS,
+    chats,
+  );
   const trees = `${idle.join('\n')}\n`;
   const env = ['-e', `DRY=${dry ? '1' : ''}`, '-e', `NOTICE_DAYS=${NOTICE_DAYS}`];
   const removed = (

@@ -66,6 +66,8 @@ beforeEach(() => {
     mcp: mcp.url,
     exec,
     state: join(dir, 'state'),
+    url: 'http://127.0.0.1:1',
+    supervisor: join(dir, 'supervisord.conf'),
   };
   t3 = client(config);
 });
@@ -288,6 +290,8 @@ describe('turn', () => {
       mcp: mcp.url,
       exec: () => Promise.resolve(ok({})),
       state: dir,
+      url: 'http://127.0.0.1:1',
+      supervisor: join(dir, 'supervisord.conf'),
     });
     expect((await fails(lost.turn('t1')))._tag).toBe('T3Unreachable');
   });
@@ -305,20 +309,22 @@ describe('children and activity', () => {
 });
 
 describe('release', () => {
-  test('drops the worktrees T3 says the chat and its workers have, keeping nothing', async () => {
+  test('drops the worktrees the chat and its workers have that are still on disk, keeping nothing', async () => {
     const tree = join(dir, 'tree');
     mkdirSync(tree);
-    answer = (argv) => {
-      if (argv[0] === 'agent-t3') return ok({ [tree]: null, [join(dir, 'gone')]: null });
-      return { code: 0, stdout: 'removed 1\n', stderr: '' };
-    };
+    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    db.startThread('kid', 'p', 'Worker', stamp(now() - 500), 't1');
+    db.patchThread('t1', { worktreePath: tree });
+    db.patchThread('kid', { worktreePath: join(dir, 'gone') });
+    answer = () => ({ code: 0, stdout: 'removed 1\n', stderr: '' });
     expect(await run(t3.release('t1'))).toBe('removed 1');
-    expect(ran.map((r) => r.argv[0])).toEqual(['agent-t3', 'agent-worktree-remove']);
+    expect(ran.map((r) => r.argv[0])).toEqual(['agent-worktree-remove']);
     expect(ran.at(-1)?.input).toBe(`${tree}\n`);
   });
 
-  test('a T3 that cannot say which worktrees the chat has is T3Unreachable', async () => {
-    answer = () => ({ code: 1, stdout: '', stderr: '' });
-    expect((await fails(t3.release('t1')))._tag).toBe('T3Unreachable');
+  test('a chat with no worktree left on disk has nothing to drop', async () => {
+    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    expect(await run(t3.release('t1'))).toBe('no worktrees left');
+    expect(ran).toEqual([]);
   });
 });

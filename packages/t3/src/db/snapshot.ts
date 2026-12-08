@@ -5,17 +5,7 @@ import { readKey, type ChatRecord, type Routing, type Snapshot } from '@agentlab
 import { and, asc, desc, eq, gt, inArray, isNull, like, max, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { stopCause } from '../ended.ts';
-import {
-  answeredByMessage,
-  epoch,
-  field,
-  isAsk,
-  isOpen,
-  parentOf,
-  textOf,
-  typedInT3,
-  type T3,
-} from './index.ts';
+import { answeredByMessage, epoch, field, isAsk, isOpen, parentOf, textOf, typedInT3, type T3 } from './index.ts';
 import { fromRun } from './limits.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 import { settled } from './stopped.ts';
@@ -252,7 +242,8 @@ export interface ChatsRead {
 export function readChats(db: T3, chats: readonly [string, string][], now: number, restart: number): ChatsRead {
   const kids = workersOf(db, [...new Set(chats.map(([t]) => t))]);
   const snapshots: Record<string, Snapshot> = {};
-  for (const [tid, since] of chats) snapshots[readKey(tid, since)] = chatSnapshot(db, tid, since, now, restart, kids.get(tid));
+  for (const [tid, since] of chats)
+    snapshots[readKey(tid, since)] = chatSnapshot(db, tid, since, now, restart, kids.get(tid));
   return { snapshots, open: openChatsIn(db) };
 }
 

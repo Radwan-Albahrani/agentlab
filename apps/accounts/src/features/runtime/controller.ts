@@ -12,9 +12,9 @@ import { answerOf } from './utils/answer.ts';
 // The app's one runtime for this feature (made at main), running an Effect that needs the Runtime service.
 export type Run = <A, E>(work: Effect.Effect<A, E, Runtime>) => Promise<A>;
 
-export class RuntimeController {
+export const RuntimeController = {
   // contracts' `runtime`: `app` is a scope that admits the owner's key alone
-  static owner(app: FastifyInstance, run: Run): void {
+  owner(app: FastifyInstance, run: Run): void {
     serve(app, runtime.activity, () => run(Runtime.use((r) => r.activity.pipe(mapped))));
     serve(app, runtime.watch, (input) => run(Runtime.use((r) => r.watch(input).pipe(mapped))));
     serve(app, runtime.busy, async () => ({ busy: await run(Runtime.use((r) => r.busy.pipe(mapped))) }));
@@ -39,10 +39,10 @@ export class RuntimeController {
       return { ok: true as const };
     });
     serve(app, runtime.health, async () => ({ up: await run(Runtime.use((r) => r.health)) }));
-  }
+  },
 
   // contracts' `bridge` reads: `app` is a scope that admits a companion's key alone
-  static companion(app: FastifyInstance, run: Run): void {
+  companion(app: FastifyInstance, run: Run): void {
     serve(app, bridge.read, (input) => run(Runtime.use((r) => r.chats(input.chats).pipe(mapped))));
     serve(app, bridge.record, (input) => run(Runtime.use((r) => r.record(input.thread).pipe(mapped))));
     serve(app, bridge.settled, async (input) => ({
@@ -50,8 +50,8 @@ export class RuntimeController {
     }));
     serve(app, bridge.routing, () => run(Runtime.use((r) => r.routing.pipe(mapped))));
     serve(app, bridge.model, async () => ({ model: await run(Runtime.use((r) => r.model)) }));
-  }
-}
+  },
+};
 
 const mapped = <A, E extends Parameters<typeof answerOf>[0], R>(work: Effect.Effect<A, E, R>) =>
   Effect.mapError(work, answerOf);

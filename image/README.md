@@ -47,22 +47,24 @@ Commands for the agents: `android-emulator` (start/stop/status/wipe) and `compan
 stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the
 host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
 
-`agent-t3 busy | inflight | worktrees | worktrees-of <thread>` answers questions about this agent's T3 chats as JSON:
-whether a turn is in progress, the runs not yet finished (`[[run id, thread id]]`), and per worktree when its last
-chat finished (`null` while one is live), for every worktree or only those of one chat and its workers.
+Only the Accounts app opens this agent's T3 (its database, its CLI, its supervisord program, its web page). What the rest
+of agentlab asks of it goes through the Accounts app's `runtime` calls (`packages/core/src/runtime.ts`: activity, a ping
+poll, whether a turn is in progress, the runs not yet finished, per worktree when its last chat finished, the projects,
+a chat started in one, a browser's sign-in, T3's restart and health) behind the owner's key, and the companions' reads
+behind their own (`bridge.read`, `record`, `settled`, `routing`, `model`). The hub, the gate, the host, agentctl and the
+updater call them; nothing mounts T3's files into another container.
 
-`agent-t3 limited` lists the chats a usage limit stopped (nothing run in them since), with when the limit resets,
+The chats a usage limit stopped (nothing run in them since) are found with when the limit resets,
 read from T3's error item or, for an account pool such as TeamClaude ("Quota resets in 2h 37m"), from the chat's own
-words (`@agentlab/t3/db`'s limits, the companion's too). The Accounts app's waits (`apps/accounts/src/features/waits`)
+words (`@agentlab/t3/db`'s limits). The Accounts app's waits (`apps/accounts/src/features/waits`)
 look every minute and keep a wait with its `resume` job per stopped run that says "continue" to the chat a minute after its reset
 (an hour after the stop when nothing says), once per stopped run, for every chat on the agent; T3 resumes a paused turn by itself only when the provider names the reset time.
 
 `agent-worktree-remove` removes the worktrees named on stdin, keeping unsaved work as `refs/agentlab/removed/<name>`
 first (after `NOTICE_DAYS` untouched; 0 = at once), or nothing with `DISCARD=1`. The host's janitor runs it for idle
 worktrees; the companion bridge's `/api/t3/release` runs it with `DISCARD=1` on a finished PR review's chat and its
-workers the moment the review is done (a review only reads the code, so its checkouts hold nothing to keep). The host asks it through `docker exec -u agent` (agentctl before redeploying, shrinking a disk or
-resuming chats, the janitor before removing worktrees) instead of opening the database itself. It reads
-`~/.t3/userdata/statev2.sqlite` read-only through `@agentlab/t3/db` (Drizzle on `bun:sqlite`). The host counts a stopped agent as idle and an agent that
+workers the moment the review is done (a review only reads the code, so its checkouts hold nothing to keep). The host asks the Accounts app (agentctl before redeploying, shrinking a disk or resuming chats, the janitor before
+removing worktrees) instead of opening the database itself, and counts a stopped agent as idle and an agent that
 can't answer as busy (no worktrees removed).
 
 Accounts API (the hub draws the UI): sign-ins and connectors (`/api/page`, `/api/state`, `/api/act`), env vars,

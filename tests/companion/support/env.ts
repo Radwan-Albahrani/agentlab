@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 export const ROOT = process.env['COMPANION_TEST_ROOT'] ?? mkdtempSync(join(tmpdir(), 'companion-test-'));
 process.env['COMPANION_TEST_ROOT'] = ROOT;
-for (const sub of ['secrets', 'data', 'files', 't3']) mkdirSync(join(ROOT, sub), { recursive: true });
+for (const sub of ['secrets', 'data', 'files']) mkdirSync(join(ROOT, sub), { recursive: true });
 
 export const OWNERS = { slack: 'U_OWNER', telegram: '1001', discord: '1100000000000000001' } as const;
 // The transports the tests plug in read their tokens from the companion's secrets (the channels service's, in a run).
@@ -30,7 +30,6 @@ if (ownChannels) {
 process.env['COMPANION_SECRETS'] = join(ROOT, 'secrets');
 process.env['COMPANION_DATA'] = join(ROOT, 'data');
 process.env['COMPANION_FILES'] = join(ROOT, 'files');
-process.env['COMPANION_T3'] = join(ROOT, 't3');
 process.env['COMPANION_NAME'] ||= 'Leafy';
 
 // Each channel's owner, as its directory tells the companion (WhatsApp's is whoever links it).

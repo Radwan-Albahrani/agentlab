@@ -81,7 +81,6 @@ export function learnOwner(app: string, uid: string): void {
 
 export const AGENT = env['COMPANION_AGENT'] || 'agent';
 export const BRIDGE = env['COMPANION_BRIDGE'] || `http://agent-${AGENT}:8790`; // the agent's Accounts bridge
-export const T3 = env['COMPANION_T3'] || '/t3'; // the agent's ~/.t3/userdata (read-only)
 // The same folder twice: FILES as mounted here, AGENT_FILES as the agent sees it.
 export const FILES = join(env['COMPANION_FILES'] || '/files', ID);
 export const AGENT_FILES = `/workspace/.companion/${ID}`;

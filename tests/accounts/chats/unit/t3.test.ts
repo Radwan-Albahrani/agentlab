@@ -1,9 +1,8 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { accounts } from '@agentlab/core/accounts';
+import { runtime, type WatchAsk } from '@agentlab/core/runtime';
 import type { Tree } from '@agentlab/t3';
-import type { WatchAsk } from '@agentlab/t3/db/watch';
 import { Effect } from 'effect';
 import {
   writeMessages,
@@ -19,7 +18,7 @@ import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
 import { CLAUDE, listing, manifestFile } from '../../../support/t3-models.ts';
 
 // The agent's T3 as the Accounts app reaches it, through @agentlab/t3's client on its paths and shell.
-const appIds = (ctx: TestCtx) => t3(t3Of(ctx).appIds);
+const appIds = (ctx: TestCtx) => t3(t3Of(ctx).live);
 const watched = (ctx: TestCtx, ask: WatchAsk) => t3(t3Of(ctx).watched(ask));
 const chatRuns = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).runs(thread));
 const chatActivity = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).activity(thread));
@@ -47,7 +46,7 @@ const sendChat = (ctx: TestCtx, thread: string, message: string) =>
 describe("the T3 app's ids", () => {
   test("none before T3 has run, then its environment and the owner's newest chat", async () => {
     const ctx = testCtx();
-    expect(await appIds(ctx)).toEqual({ environment: '', newest: '' });
+    expect(await appIds(ctx)).toMatchObject({ environment: '', newest: '' });
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeFileSync(join(ctx.paths.t3Home, 'userdata', 'environment-id'), 'env-1\n');
     writeThreads(ctx.paths.t3Db, [
@@ -55,7 +54,11 @@ describe("the T3 app's ids", () => {
       { id: 'worker', updated: '2026-12-02T10:00:00.000Z', deleted: null, createdBy: 'mcp' },
       { id: 'gone', updated: '2026-12-03T10:00:00.000Z', deleted: '2026-12-03', createdBy: 'user' },
     ]);
-    expect(await appIds(ctx)).toEqual({ environment: 'env-1', newest: 'mine' });
+    writeProjects(ctx.paths.t3Db, []);
+    writeRuns(ctx.paths.t3Db, []);
+    writeTurns(ctx.paths.t3Db, [], []);
+    writeMessages(ctx.paths.t3Db, []);
+    expect(await appIds(ctx)).toMatchObject({ environment: 'env-1', newest: 'mine' });
   });
 });
 
@@ -80,7 +83,7 @@ describe("the hub's ping polls of the host agent", () => {
       { id: 'r2', thread: 'mine', status: 'failed', requested: at, completed: '2026-12-01T12:00:00.000Z' },
     ]);
     const next = await watched(ctx, { mark: start.start, jobs: [] });
-    expect(accounts.t3Watch.output.parse(next)).toEqual(next);
+    expect(runtime.watch.output.parse(next)).toEqual(next);
     expect(next.runs.map((r) => [r.rid, r.status, r.worker])).toEqual([['r2', 'failed', false]]);
   });
 });

@@ -697,9 +697,7 @@ test('a call held by the usage limit says so, and says it anew once WhatsApp no 
   const [, task] = onlyTask();
   await runDue(); // STATUS_DELAY passes: "Thinking…"
   const reset = Math.floor(now()) + 3600;
-  const limited = { type: 'error', failure: { class: 'usage_limit', resetAt: stamp(reset) } };
-  spyOn(t3, 'runError').mockReturnValue(JSON.stringify(limited));
-  spyOn(t3, 'snapshot').mockImplementation(snapshot('failed', null, { last_done: stamp() }));
+  spyOn(t3, 'snapshot').mockImplementation(snapshot('failed', null, { last_done: stamp(), limit: [true, reset] }));
   task.quiet_since = 1;
   await tasks.tick(task);
   await settled();

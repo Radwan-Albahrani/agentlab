@@ -97,7 +97,9 @@ export type ChatRecord = z.infer<typeof ChatRecord>;
 // T3's projects and its newest chats, for routing a new chat.
 export const Routing = z.object({
   projects: z.array(z.object({ id: z.string(), title: z.string().nullable(), root: z.string().nullable() })),
-  chats: z.array(z.object({ project: z.string().nullable(), title: z.string().nullable(), repos: z.array(z.string()) })),
+  chats: z.array(
+    z.object({ project: z.string().nullable(), title: z.string().nullable(), repos: z.array(z.string()) }),
+  ),
 });
 export type Routing = z.infer<typeof Routing>;
 

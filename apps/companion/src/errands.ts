@@ -94,7 +94,7 @@ export async function start(p: Request, what = ''): Promise<void> {
   const files = await s.download(p.files, folder);
   const owner = s.name(ownerIn('slack'));
   const title = `${who}: ${firstSentence(asked, 60)}`;
-  const whereTo = projects.route('errand');
+  const whereTo = await projects.route('errand');
   let prompt = prompts.errand(who, how.replace('you', owner), owner, asked, lines, files, folder);
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   // the request names the chat, so a retried start gets the one the first opened

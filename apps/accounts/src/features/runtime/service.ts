@@ -53,10 +53,13 @@ export class Runtime extends Context.Service<Runtime, RuntimeApi>()('accounts/ru
         watch: (ask) => t3().watched(ask),
         busy: Effect.suspend(() => t3().busy),
         inflight: Effect.suspend(() => t3().inflight),
-        worktrees: Effect.map(Effect.suspend(() => t3().worktrees), (trees) => ({
-          known: trees !== undefined,
-          trees: Object.fromEntries(trees ?? []),
-        })),
+        worktrees: Effect.map(
+          Effect.suspend(() => t3().worktrees),
+          (trees) => ({
+            known: trees !== undefined,
+            trees: Object.fromEntries(trees ?? []),
+          }),
+        ),
         notice: (text) => t3().notice(text),
         projects: Effect.suspend(() => t3().projects),
         addProject: (title, path) => t3().addProject(title, path),

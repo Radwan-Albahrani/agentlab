@@ -28,8 +28,8 @@ const EXPIRED = JSON.stringify({
   },
 });
 
-function turn(status: string, done = FAILED_AT, running = false): void {
-  spyOn(t3, 'snapshot').mockImplementation(snapshot(status, null, { last_done: done, running }));
+function turn(status: string, done = FAILED_AT, running = false, error = ''): void {
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(status, null, { last_done: done, running, error }));
 }
 
 // A chat whose last run failed on the expired login; -> what was sent to it.
@@ -40,8 +40,7 @@ function expired(): string[] {
     sent.push(msg);
     return Promise.resolve({ ok: true });
   });
-  spyOn(t3, 'runError').mockReturnValue(EXPIRED);
-  turn('failed');
+  turn('failed', FAILED_AT, false, EXPIRED);
   return sent;
 }
 
@@ -76,7 +75,6 @@ test('an expired sign-in waits instead of failing and goes on once the login is 
   expect('paused' in t).toBe(false);
   expect(publish.card('k', t).status).toBe('working');
 
-  spyOn(t3, 'runError').mockReturnValue('');
   turn('completed', '2026-11-16T21:00:00.000Z');
   t.latest = 'The queue is empty.';
   await tasks.tick(t);
@@ -90,7 +88,6 @@ test('the owner continuing the chat in T3 ends the wait and the turn finishes as
   const t = aTask();
   await tasks.tick(t);
   expect(t.paused?.why).toBe('signin');
-  spyOn(t3, 'runError').mockReturnValue('');
   turn('completed', '2026-11-16T21:00:00.000Z'); // the owner's "continue" in T3 ran and finished
   t.latest = 'Done after all.';
   await tasks.tick(t);
@@ -117,7 +114,7 @@ test('a sign-in that never comes ends the turn as failed after a day', async () 
 
 test('a busy model is still retried, never held for sign-in', async () => {
   const sent = expired();
-  spyOn(t3, 'runError').mockReturnValue('{"failure":{"message":"Overloaded (529)"}}');
+  turn('failed', FAILED_AT, false, '{"failure":{"message":"Overloaded (529)"}}');
   const t = aTask();
   await tasks.tick(t);
   expect(t.paused).toBeUndefined();

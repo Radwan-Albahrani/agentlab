@@ -3,11 +3,10 @@
 // (platform's chat/discord/fake.ts: gateway and REST), T3 and GitHub are faked, and every REST call is recorded. After every test, no
 // Slack markup (or a shortcode, or an unconverted Markdown heading deeper than Discord's) may have reached Discord.
 import './env.ts';
-import { fresh as freshCompanion, setSettings } from '../../../support/harness.ts';
+import { fresh as freshCompanion, setSettings, t3Quiet } from '../../../support/harness.ts';
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3/db';
 import * as chat from '#companion/src/chat/index.ts';
 import { DiscordTransport } from '@agentlab/platform/chat/discord/transport';
 import * as config from '#companion/src/config.ts';
@@ -33,6 +32,7 @@ import { claudeView } from '../../../../support/t3-models.ts';
 import { channelContext } from '#companion/src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, got, setSettings, t3Quiet } from '../../../support/harness.ts';
+export { snapshot } from '../../../support/helpers-tasks.ts';
 
 if (chat.KEYS.join(',') !== 'discord' || chat.actsAsOwnerAnywhere())
   throw new Error('the Discord suite needs COMPANION_TEST_APPS=discord');
@@ -139,10 +139,7 @@ export function agent(): AgentLog {
   const got: AgentLog = { started: [], sent: [] };
   spyOn(t3, 'agentUp').mockResolvedValue(true);
   spyOn(t3, 'release').mockResolvedValue({ ok: true });
-  spyOn(t3, 'busy').mockReturnValue(false);
-  spyOn(t3, 'waitingQuestion').mockReturnValue(false);
-  spyOn(t3, 'hasOpenRun').mockReturnValue(false);
-  spyOn(t3, 'runError').mockReturnValue('');
+  t3Quiet();
   spyOn(t3, 'send').mockImplementation(async (tid: string, msg: string) => {
     got.sent.push([tid, msg]);
     return Promise.resolve({ ok: true });
@@ -152,27 +149,6 @@ export function agent(): AgentLog {
     return Promise.resolve([`T_${got.started.length}`, '']);
   });
   return got;
-}
-
-// t3.snapshot() for a chat whose last turn ended as `status`.
-export function snapshot(
-  status: string,
-  answer: string | null = null,
-  extra: Partial<t3.Snapshot> = {},
-): () => t3.Snapshot {
-  const base: t3.Snapshot = {
-    running: false,
-    last_status: status,
-    last_done: stamp(),
-    messages: answer ? [['m1', stamp(), answer]] : [],
-    requests: [],
-    asked: [],
-    workers: [],
-    prs: [],
-    interrupted_at: null,
-    typed: null,
-  };
-  return () => ({ ...base, ...extra });
 }
 
 // --- helpers shared by the scenario files ---------------------------------------------------------------------------

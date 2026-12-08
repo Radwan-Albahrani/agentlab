@@ -5,6 +5,7 @@ import { COMPANION_DIR, OWNERS } from './env.ts';
 import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { mock, spyOn } from 'bun:test';
+import type { ChatRecord } from '@agentlab/core/bridge';
 import { App } from '@slack/bolt';
 import * as config from '#companion/src/config.ts';
 import * as chat from '#companion/src/chat/index.ts';
@@ -89,12 +90,24 @@ export function setFeatures(app: string, values: Json): void {
   });
 }
 
+// What the agent tells of a chat nobody is working in.
+export const IDLE_RECORD: ChatRecord = {
+  open_since: null,
+  last_answer: '',
+  question: false,
+  first_ask: '',
+  asks: [],
+  said: [],
+  steps: [],
+  worker_steps: {},
+  pause_closed: '',
+};
+
 // Idle fake T3; tests override what they need.
 export function t3Quiet(): typeof t3 {
-  spyOn(t3, 'busy').mockReturnValue(false);
-  spyOn(t3, 'waitingQuestion').mockReturnValue(false);
-  spyOn(t3, 'hasOpenRun').mockReturnValue(false);
-  spyOn(t3, 'runError').mockReturnValue('');
+  spyOn(t3, 'record').mockResolvedValue(IDLE_RECORD);
+  spyOn(t3, 'hasOpenRun').mockResolvedValue(false);
+  spyOn(t3, 'routing').mockResolvedValue({ projects: [], chats: [] });
   spyOn(t3, 'send').mockResolvedValue({ ok: true });
   spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
   return t3;

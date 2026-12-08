@@ -1,7 +1,7 @@
 // The one T3 client: every service that controls T3 (Accounts' Docket runs, resumer, bridge and watches, the
 // companion) goes through it. Each operation is an Effect with typed failures and one evlog wide event (`t3.<action>`:
-// the chat, the action, its outcome and duration, and on failure why and how to fix it). Reads need only T3's userdata
-// folder and database (the companion's read-only view has them); actions need its CLI and RPC, which only the agent has.
+// the chat, the action, its outcome and duration, and on failure why and how to fix it). Only the agent's Accounts app
+// makes one: reads need T3's userdata folder and database, actions its CLI, RPC and supervisord.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { newestOwnerChat, readT3, type T3 as Db } from './db/index.ts';
@@ -12,6 +12,7 @@ import {
   modelOf,
   modeOf,
   pendingOf,
+  projectsOf,
   runsOf,
   runStatusOf,
   submittedBy,
@@ -22,7 +23,6 @@ import {
 import type { Routing } from '@agentlab/core/bridge';
 import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from './db/activity.ts';
-import { projectsOf } from './db/chats.ts';
 import { chatRecord, readChats, routing, type ChatsRead } from './db/snapshot.ts';
 import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
@@ -459,7 +459,12 @@ export function client(c: Config): T3Client {
       ),
     release: (thread) => op('release', { chat: thread }, release(thread)),
     // no database yet: no chats, so nothing a limit stopped and every run gone
-    limited: op('limited', {}, ifDb('the limited chats', (db) => limited(db, Date.now() / 1000), []), 'onError'),
+    limited: op(
+      'limited',
+      {},
+      ifDb('the limited chats', (db) => limited(db, Date.now() / 1000), []),
+      'onError',
+    ),
     settledRuns: (runs) =>
       op(
         'settled-runs',
@@ -533,7 +538,12 @@ export function client(c: Config): T3Client {
     ),
     busy: op('busy', {}, ifDb('its runs', busy, false), 'onError'),
     inflight: op('inflight', {}, ifDb<[string, string][]>('its runs', inflight, []), 'onError'),
-    worktrees: op('worktrees', {}, ifDb('its worktrees', (db) => worktrees(db), undefined), 'onError'),
+    worktrees: op(
+      'worktrees',
+      {},
+      ifDb('its worktrees', (db) => worktrees(db), undefined),
+      'onError',
+    ),
     projects: op('projects', {}, ifDb('its projects', projectsOf, []), 'onError'),
     addProject: (title, path) => addProject(cli.inAgent(c), title, path),
     startInProject: (s) => startInProject(cli.inAgent(c), c.userdata, s),
@@ -542,15 +552,24 @@ export function client(c: Config): T3Client {
       op(
         'chats',
         {},
-        ifDb(
-          'its chats',
-          (db) => readChats(db, chats, Date.now() / 1000, serverStarted(c.userdata)),
-          { snapshots: {}, open: [] },
-        ),
+        ifDb('its chats', (db) => readChats(db, chats, Date.now() / 1000, serverStarted(c.userdata)), {
+          snapshots: {},
+          open: [],
+        }),
         'onError',
       ),
-    record: (thread) => op('record', { chat: thread }, read('its record', (db) => chatRecord(db, thread)), 'onError'),
-    routing: op('routing', {}, ifDb('its projects', (db) => routing(db, ROUTING_CHATS), { projects: [], chats: [] })),
+    record: (thread) =>
+      op(
+        'record',
+        { chat: thread },
+        read('its record', (db) => chatRecord(db, thread)),
+        'onError',
+      ),
+    routing: op(
+      'routing',
+      {},
+      ifDb('its projects', (db) => routing(db, ROUTING_CHATS), { projects: [], chats: [] }),
+    ),
     restartServer: restart(c.exec, c.supervisor),
     up: up(c.url),
     watched: (ask) =>

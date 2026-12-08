@@ -18,7 +18,6 @@ test('every command is one executable bundle run by the Bun the image carries', 
     'agent-config',
     'agent-git-worktree',
     'agent-shim-sync',
-    'agent-t3',
     'agent-throttle-run',
     'agent-worker',
     'browser-mcp-lazy',
@@ -37,13 +36,6 @@ test('every command is one executable bundle run by the Bun the image carries', 
 });
 
 test('a bundle runs on its own, without the workspace', () => {
-  const missing = join(out, 'no-home');
-  const t3 = Bun.spawnSync([process.execPath, join(out, 'agent-t3'), 'busy'], {
-    env: { ...process.env, HOME: missing },
-    cwd: out,
-  });
-  expect(t3.exitCode).toBe(0);
-  expect(t3.stdout.toString()).toBe('false\n'); // no T3 database yet: no chat is busy
   const usage = Bun.spawnSync([process.execPath, join(out, 'companion'), 'frobnicate'], { cwd: out });
   expect(usage.exitCode).toBe(2);
   expect(usage.stderr.toString()).toContain('companion list');

@@ -7,7 +7,6 @@
 import type { RouteBy } from '@agentlab/core/companion-model';
 import { ROUTE_BY } from '@agentlab/core/companion-model';
 import { namesWord } from '@agentlab/platform/utils/text';
-import { projectRows } from '@agentlab/t3/db/snapshot';
 import { basename, relative } from 'node:path';
 import { NAME, defaultProject } from './config.ts';
 import type { Route } from './shapes.ts';
@@ -49,21 +48,23 @@ export function made(project: string, by: RouteBy, why: string): Route {
   return { project, by, why };
 }
 
-let profilesOf: () => Map<string, Profile> = readProfiles;
+type Profiles = () => Map<string, Profile> | Promise<Map<string, Profile>>;
+
+let profilesOf: Profiles = readProfiles;
 
 // Tests read made-up projects.
-export function useProfiles(fn: (() => Map<string, Profile>) | null): void {
+export function useProfiles(fn: Profiles | null): void {
   profilesOf = fn ?? readProfiles;
 }
 
 // The route for a new chat; never throws for a known purpose and never lands outside a work project.
 // byName (config.FEATURES route_by_name): only a name in the ask moves it off the default project; no guesses from
 // words the thread or other chats share.
-export function route(purpose: Purpose, ask = '', context = '', repo = '', byName = false): Route {
+export async function route(purpose: Purpose, ask = '', context = '', repo = '', byName = false): Promise<Route> {
   let profiles = new Map<string, Profile>();
   let failed = '';
   try {
-    profiles = profilesOf();
+    profiles = await profilesOf();
   } catch (error) {
     failed = error instanceof Error ? error.name : 'Error';
   }
@@ -99,8 +100,8 @@ export function wordsOf(text: string): Set<string> {
 }
 
 // Per work project: identifying names/paths/repos and distinctive words from its chat titles.
-function readProfiles(): Map<string, Profile> {
-  const rows = t3.read('its projects', (db) => projectRows(db, 1500));
+async function readProfiles(): Promise<Map<string, Profile>> {
+  const rows = await t3.routing();
   const projs = new Map<string, [string, string]>();
   for (const p of rows.projects) {
     if (kindOf(p.title, p.root) === 'work') projs.set(p.id, [p.title ?? '', p.root ?? '']);
@@ -112,15 +113,7 @@ function readProfiles(): Map<string, Profile> {
     const list = titles.get(r.project) ?? [];
     list.push(r.title ?? '');
     titles.set(r.project, list);
-    const prs = r.payload['pullRequests'];
-    for (const pr of Array.isArray(prs) ? prs : []) {
-      const repo = typeof pr === 'object' && pr !== null ? (pr as Record<string, unknown>)['repository'] : undefined;
-      if (typeof repo === 'string' && repo) {
-        const set = repos.get(r.project) ?? new Set<string>();
-        set.add(repo.toLowerCase());
-        repos.set(r.project, set);
-      }
-    }
+    if (r.repos.length) repos.set(r.project, new Set([...(repos.get(r.project) ?? []), ...r.repos]));
   }
   return profilesFrom(projs, titles, repos);
 }

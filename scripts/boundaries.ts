@@ -66,15 +66,7 @@ const ONLY_IN: OnlyIn[] = [
   {
     pattern:
       /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3\/db['"]/,
-    // beside them: the hub's pings (many agents' databases, no T3 client), the agent-t3 helper @agentlab/t3 calls,
-    // the host agent's setup, and the hub's test database
-    allowed: [
-      'packages/t3/**',
-      'apps/hub/src/notify/**',
-      'apps/hub/src/db/testing.ts',
-      'apps/agent-tools/src/**',
-      'apps/agentctl/src/hostagent.ts',
-    ],
+    allowed: ['packages/t3/**'],
     why: "T3's database is queried by @agentlab/t3/db's reads, run through @agentlab/t3",
   },
   {

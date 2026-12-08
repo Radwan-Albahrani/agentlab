@@ -1,11 +1,14 @@
 // The waits on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one wait and one delayed resume job, its
 // timer, per stopped run.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Job, Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
 import { openRuns, waits as waitRows, type RunsDb } from '#accounts/src/db/index.ts';
+import { writeMessages, writeRuns, writeThreads } from '#accounts/src/db/t3-fixture.ts';
 import {
   CANCELLED,
   DROPPED,
@@ -96,18 +99,33 @@ describe('the nudge', () => {
     for (const words of ['Nothing failed', 'check each helper', 'Do not take a helper']) expect(text).toContain(words);
   });
 
-  test('asks agent-t3 which of the runs are settled, and nothing for no runs', async () => {
+  test("reads T3's database for which of the runs are settled, and nothing for no runs", async () => {
     const ctx = testCtx();
-    ctx.sh.answer = (argv) =>
-      argv[0] === 'agent-t3' ? { code: 0, stdout: '{"r1":"archived"}', stderr: '' } : undefined;
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    const at = '2026-12-01T10:00:00.000Z';
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'gone', updated: at, deleted: '2026-12-02', createdBy: 'user' },
+      { id: 'open', updated: at, deleted: null, createdBy: 'user' },
+    ]);
+    writeRuns(ctx.paths.t3Db, [
+      { id: 'r1', thread: 'gone', status: 'failed', requested: at, completed: at },
+      { id: 'r2', thread: 'open', status: 'failed', requested: at, completed: at },
+    ]);
+    writeMessages(ctx.paths.t3Db, []);
     const { db, close } = openRuns(':memory:');
     closers.push(close);
     const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
-    expect(await run(waits.settledNow(['r1', 'r2']))).toEqual({ r1: 'archived' });
-    expect(ctx.sh.execs[0]?.argv).toEqual(['agent-t3', 'settled', 'r1', 'r2']);
+    expect(await run(waits.settledNow(['r1', 'r2']))).toEqual({ r1: 'deleted' });
     expect(await run(waits.settledNow([]))).toEqual({});
-    expect(ctx.sh.execs.length).toBe(1);
-    ctx.sh.answer = () => ({ code: 1, stdout: '', stderr: 'no database' });
+  });
+
+  test('T3 that cannot be read says nothing', async () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeFileSync(ctx.paths.t3Db, 'not a database');
+    const { db, close } = openRuns(':memory:');
+    closers.push(close);
+    const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
     expect(await run(waits.settledNow(['r1']))).toBeUndefined();
   });
 

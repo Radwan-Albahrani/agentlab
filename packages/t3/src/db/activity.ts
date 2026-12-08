@@ -4,7 +4,18 @@
 // (contracts' `runtime.activity`).
 import type { Activity, FailedChat, PausedChat, RunningChat, SinceFailing } from '@agentlab/core/runtime';
 import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'drizzle-orm';
-import { epoch, isActive, isSubagent, isWorker, newestOwnerChat, Request, Run, stamp, Thread, type T3 } from './index.ts';
+import {
+  epoch,
+  isActive,
+  isSubagent,
+  isWorker,
+  newestOwnerChat,
+  Request,
+  Run,
+  stamp,
+  Thread,
+  type T3,
+} from './index.ts';
 import { limited, limitStops, settled } from './stopped.ts';
 import { lastTexts, runErrors, type Json } from './watch.ts';
 

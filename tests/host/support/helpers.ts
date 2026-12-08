@@ -147,5 +147,8 @@ export function accountsAnswer(body: unknown, status = 200): { code: number; out
 // Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (null while one is live).
 export function worktreesAnswer(done: Record<string, number | null>): { code: number; out: string } {
   const use = (at: number | null) => ({ done: at, running: at === null, open: 1, last: at ?? 0 });
-  return accountsAnswer({ known: true, trees: Object.fromEntries(Object.entries(done).map(([wt, at]) => [wt, use(at)])) });
+  return accountsAnswer({
+    known: true,
+    trees: Object.fromEntries(Object.entries(done).map(([wt, at]) => [wt, use(at)])),
+  });
 }
