@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as chat from '#companion/src/chat/index.ts';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
 import { log } from '#companion/src/config.ts';
-import { guarded, later, settled } from '#companion/src/later.ts';
+import { guarded, later, settled, whenReachable } from '#companion/src/later.ts';
 import * as requests from '#companion/src/requests.ts';
 import type { Json } from '#companion/src/shapes.ts';
 
@@ -93,4 +93,29 @@ test('a failed lookup is asked again on the next call', async () => {
   expect(await requests.teamMember('U_ALEX')).toBe(true);
   expect(calls).toEqual(['U_ALEX', 'U_ALEX']); // the answer is kept, the failure was not
   bot.users.info = info;
+});
+
+test('a call to a service that is restarting is tried again, quietly, and any other error goes straight through', async () => {
+  const waits: number[] = [];
+  const sleep = (ms: number): Promise<void> => {
+    waits.push(ms);
+    return Promise.resolve();
+  };
+  let calls = 0;
+  const flaky = (): Promise<string> => {
+    calls++;
+    return calls < 3
+      ? Promise.reject(new Error('Unable to connect. Is the computer able to access the url? ECONNREFUSED'))
+      : Promise.resolve('up');
+  };
+  expect(await whenReachable(flaky, 10, 3000, sleep)).toBe('up');
+  expect(waits).toEqual([3000, 3000]);
+  // a service that stays down fails after its tries; another error is not retried
+  const refused = (): Promise<never> => Promise.reject(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }));
+  const down = await whenReachable(refused, 2, 1, sleep).catch((e: unknown) => e);
+  expect((down as Error).message).toBe('x');
+  const other = mock(() => Promise.reject(new Error('not_in_channel')));
+  const gone = await whenReachable(other, 10, 1, sleep).catch((e: unknown) => e);
+  expect((gone as Error).message).toBe('not_in_channel');
+  expect(other).toHaveBeenCalledTimes(1);
 });

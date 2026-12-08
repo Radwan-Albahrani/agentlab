@@ -728,7 +728,7 @@ export async function apply(
   build = false,
   only: ReadonlySet<string> | null = null,
   force = false,
-  inPlace = true, // false: the caller restarts the services onto the current release itself (update's own step)
+  inPlace = true, // false: the caller restarts the services onto the current release, then the companions' (update's steps)
 ): Promise<Applied> {
   const plan = new Plan(dry);
   if (!dry) needRoot('agentctl apply');
@@ -805,7 +805,7 @@ export async function apply(
     await cloudflare.syncPeople(cfg, plan);
     await finishHttps(cfg, plan);
     deploy.orphans(cfg);
-    templates = await template.updateAll(cfg, plan);
+    if (inPlace) templates = await template.updateAll(cfg, plan);
   }
   await storagegc.clean(cfg, plan); // what the builds and deploys left: old images, unused volumes, cache past its cap
   if (!dry && !changed.length) say('  rendered files unchanged');

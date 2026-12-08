@@ -13,3 +13,24 @@ export function guarded(label: string, fn: () => unknown): Promise<void> {
 export function later(label: string, fn: () => unknown): void {
   background.later(log, label, fn);
 }
+
+const REFUSED = /ECONNREFUSED|ConnectionRefused|Unable to connect/i;
+
+// A call to a service that is restarting (a deploy restarts the channels service and the hub): tried again for up to
+// `tries` × `waitMs` before it counts as failed, so a deploy logs no error for it. Other errors go straight through.
+export async function whenReachable<T>(
+  fn: () => Promise<T>,
+  tries = 10,
+  waitMs = 3000,
+  sleep: (ms: number) => Promise<unknown> = Bun.sleep,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      const said = `${(error as { code?: string }).code ?? ''} ${(error as Error).message}`;
+      if (attempt >= tries || !REFUSED.test(said)) throw error;
+      await sleep(waitMs);
+    }
+  }
+}

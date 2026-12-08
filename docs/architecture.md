@@ -888,6 +888,13 @@ minutes on a first start.
   health gate (up, healthy and steady for a few seconds): the container is never recreated, so it needs no Coolify
   deploy. A failed gate rolls `current` back and restarts the same services onto the release before. A release built
   before this layout has no `.layout` marker; going back to one runs the old images and `apply` as before.
+  An agent's container mounts the release too (layout 3, which also builds the agent commands into `bin/`): the Accounts
+  app is `/opt/agentlab/app` and each command in `/usr/local/bin` links to its bundle, so the agent image holds neither;
+  a code deploy restarts only the supervisor programs whose files changed (Accounts, the worker, the shim sync, the
+  Docker proxy), in every agent side by side, and T3 and the chats keep running. An agent not recreated since the mount
+  came (busy) keeps its own code until its update. A companion's code is its checkout, to which `update` merges the
+  template and restarts it (every companion side by side, after the services they reach have restarted); its image
+  holds only the dependencies, so it is rebuilt only when the template's manifests or lock change.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
 - Its output is a line per step with a short result and how long it took, and a closing summary with the total (`rollback armed` only when a last good

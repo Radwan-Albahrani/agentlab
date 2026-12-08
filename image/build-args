@@ -13,7 +13,12 @@ fi
 pctx=$(pin pctx)
 cbm=$(pin codebase-memory-mcp)
 rtk=$(pin rtk-oss)
+commands=
+for f in "$(dirname "$0")"/../apps/agent-tools/src/bin/*.ts; do
+  c=$(basename "$f" .ts)
+  case $c in *.test) ;; *) commands="$commands $c" ;; esac
+done
 printf -- '--build-arg\n%s\n' "NODE_IMAGE=$(pin node)" "GIT_VERSION=$(pin git)" "TTYD_VERSION=$(pin ttyd)" \
   "PCTX_VERSION=${pctx%@sha256:*}" "PCTX_SHA256=${pctx#*@sha256:}" "CBM_VERSION=${cbm%@sha256:*}" \
   "CBM_SHA256=${cbm#*@sha256:}" "RTK_VERSION=${rtk%@sha256:*}" "RTK_SHA256=${rtk#*@sha256:}" \
-  "VALKEY_IMAGE=agentlab/valkey:$valkey" "REFRESH=$(date -u +%G-W%V)"
+  "VALKEY_IMAGE=agentlab/valkey:$valkey" "REFRESH=$(date -u +%G-W%V)" "COMMANDS=${commands# }"

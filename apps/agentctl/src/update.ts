@@ -28,7 +28,7 @@ import * as storagegc from './storagegc.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
 import { elapsed, type NextStep, type Tone } from './look.ts';
 import { progress, Steps } from './steps.ts';
-import type * as template from './template.ts';
+import * as template from './template.ts';
 import {
   CHECKOUT,
   clock,
@@ -561,6 +561,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   }
   let applied: apply.Applied;
   let reloaded: reload.Reloaded;
+  let templates: Record<string, template.Result> = {};
   let waited: Waited;
   const armed = safe.rollbackTarget() !== null;
   try {
@@ -579,11 +580,13 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
       () => reload.reload(cfg, plan, opts.sleep),
       (r) => (r.restarted.length ? `${r.restarted.join(', ')} restarted in place` : 'no service needed a restart'),
     );
-    const templates = templatesLine(applied.companion_templates);
-    const notes = Object.entries(applied.companion_templates)
+    // the companions come after the services they reach (the channels service, the hub), so none starts while one restarts
+    templates = await template.updateAll(cfg, plan);
+    const line = templatesLine(templates);
+    const notes = Object.entries(templates)
       .filter(([, r]) => r.asked_agent || r.result === 'conflict')
       .map(([name, r]) => `${name}: template ${r.result}${r.detail ? `: ${r.detail}` : ''}`);
-    if (cfg.companions.length) steps.mark('companion templates', templates || 'up to date', true, notes);
+    if (cfg.companions.length) steps.mark('companion templates', line || 'up to date', true, notes);
     const [waitHours, onBusy]: [number, OnBusy] = opts.resumeNow ? [0, 'resume'] : [u.wait_hours, u.on_busy];
     waited = await steps.run(
       'agents',
@@ -594,6 +597,8 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
       },
       (w) => agentsLine(cfg, w),
     );
+    // the agents recreated just now started on the current release: record it, so the next reload leaves them be
+    if (waited.updated.length) await reload.reload(cfg, plan, opts.sleep);
     for (const id of waited.deferred) steps.note(`${id} is busy (a T3 turn runs): its update waits for the next run`);
     progress.send({ type: 'deployed' });
     const down = await steps.run(
@@ -627,7 +632,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
     agents_updated: waited.updated,
     agents_deferred: waited.deferred,
     chats_resumed: waited.resumed,
-    companion_templates: applied.companion_templates,
+    companion_templates: templates,
     ...(index ? { code_index: index } : {}),
     ...ended(progress),
   });

@@ -501,6 +501,13 @@ describe('Rendering: code from the release', () => {
     }
   });
 
+  test('an agent on our image mounts the release for its Accounts app and commands; one on its own image does not', () => {
+    expect(strings(at(agentDoc(cfg, 0), 'services', 'agent', 'volumes'))).toContain(mount);
+    const own = resolve(BASE.replace('id = "omar"', 'id = "omar"\nimage = "example/own:1"'));
+    const omar = own.agents.findIndex((a) => a.id === 'omar');
+    expect(strings(at(agentDoc(own, omar), 'services', 'agent', 'volumes'))).not.toContain(mount);
+  });
+
   test("a person's channels service starts from the release too, and keeps its umask", () => {
     const service = rec(at(channels.stack(cfg, 'sara-example-com'), 'services', 'channels'));
     expect(strings(service['volumes'])).toContain(mount);

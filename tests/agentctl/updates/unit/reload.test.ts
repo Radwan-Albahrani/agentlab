@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as deploy from '#agentctl/src/deploy.ts';
+import { parseStatus } from '#agentctl/src/agentreload.ts';
 import * as reload from '#agentctl/src/reload.ts';
 import * as util from '#agentctl/src/util.ts';
 import { Failed, Plan } from '#agentctl/src/util.ts';
@@ -13,7 +14,7 @@ let done: () => void = () => undefined;
 let now = 1000;
 
 // A release folder of a small workspace: gate, hub and docket over one shared package; `mounted` writes its marker.
-function release(name: string, edits: Record<string, string> = {}, mounted = true): void {
+function release(name: string, edits: Record<string, string> = {}, layout: number | null = 2): void {
   const files: Record<string, string> = {
     'package.json': '{"workspaces":["apps/*","packages/*"]}',
     'bun.lock': 'lock',
@@ -34,7 +35,7 @@ function release(name: string, edits: Record<string, string> = {}, mounted = tru
     mkdirSync(join(dir, name, rel, '..'), { recursive: true });
     writeFileSync(join(dir, name, rel), text);
   }
-  if (mounted) writeFileSync(join(dir, name, '.layout'), '2\n');
+  if (layout !== null) writeFileSync(join(dir, name, '.layout'), `${layout}\n`);
 }
 
 function switchTo(name: string): void {
@@ -43,14 +44,29 @@ function switchTo(name: string): void {
 }
 
 // The host as reload reads it: running containers per stack service, their health, and the restarts asked of Docker.
-function docker(opts: { unhealthy?: string[]; down?: string[] } = {}): { restarted: string[][] } {
+function docker(opts: { unhealthy?: string[]; down?: string[]; unmounted?: string[]; running?: string[] } = {}): {
+  restarted: string[][];
+} {
   const calls = { restarted: [] as string[][] };
   const state = JSON.stringify({ Running: true, Restarting: false, StartedAt: 't', Health: { Status: 'healthy' } });
   spyOn(deploy, 'containers').mockImplementation((_cfg, stack, service) =>
     opts.down?.includes(`${stack}/${service}`) ? [] : [`c-${stack}-${service ?? ''}`],
   );
   spyOn(util, 'run').mockImplementation((cmd) => {
+    if (cmd[1] === 'exec' && cmd.includes('status')) {
+      // an agent's supervisor: its programs run for 10 s, but those on demand that are not in `running`
+      const names = cmd.slice(cmd.indexOf('status') + 1);
+      const lines = names.map((n) =>
+        n === 'code-mode' && !opts.running?.includes(n)
+          ? `${n} STOPPED Dec 08 05:14 PM`
+          : `${n} RUNNING pid 9, uptime 0:00:10`,
+      );
+      return [0, lines.join('\n')];
+    }
+    if (cmd[1] === 'exec') return [0, ''];
     if (cmd[1] !== 'inspect') return [0, ''];
+    if (cmd[3]?.includes('.Mounts'))
+      return [0, opts.unmounted?.some((u) => cmd.at(-1)?.includes(u)) ? '/home ' : '/home /opt/agentlab/releases '];
     const bad = opts.unhealthy?.some((u) => cmd.at(-1)?.includes(u));
     return [0, bad ? state.replace('healthy', 'unhealthy') : state];
   });
@@ -196,7 +212,7 @@ describe('reload', () => {
   });
 
   test('a release built before mounts has nothing to restart in place', async () => {
-    release('old', {}, false);
+    release('old', {}, null);
     switchTo('old');
     const calls = docker();
     const out = await reload.reload(cfg(), new Plan(false), sleep, dir);
@@ -227,4 +243,111 @@ describe('reload', () => {
     await reload.reload(c, new Plan(false), sleep, dir);
     expect(readFileSync(join(dir, '.inuse'), 'utf8')).toBe('a\nb\n');
   });
+});
+
+// A release that also holds the agents' commands (layout 3): the Accounts app and one bundle each.
+function agentRelease(name: string, edits: Record<string, string> = {}): void {
+  release(
+    name,
+    {
+      'apps/accounts/package.json': '{"name":"@agentlab/accounts"}',
+      'apps/accounts/src/main.ts': 'accounts',
+      'bin/agent-worker': 'worker',
+      'bin/agent-shim-sync': 'shim',
+      'bin/docker-on-demand': 'proxy',
+      ...edits,
+    },
+    3,
+  );
+}
+
+describe('the agents', () => {
+  const programs = (calls: { restarted: string[][] }, agent: string): string[] =>
+    calls.restarted
+      .filter((r) => r[0] === `c-agentlab-agent-${agent}-agent`)
+      .flatMap((r) => r.slice(r.indexOf('restart') + 1));
+
+  async function first(c: ReturnType<typeof cfg>): Promise<void> {
+    agentRelease('a');
+    switchTo('a');
+    docker();
+    await reload.reload(c, new Plan(false), sleep, dir);
+    mock.restore();
+    now = 1000;
+    spyOn(util.clock, 'now').mockImplementation(() => now);
+  }
+
+  test('a new release restarts only the supervisor programs whose files changed, in every agent, side by side', async () => {
+    const c = cfg();
+    await first(c);
+    agentRelease('b', { 'bin/agent-worker': 'worker 2' });
+    switchTo('b');
+    const calls = docker();
+    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    expect(out.restarted).toEqual(['agent-omar', 'agent-sara']);
+    expect(programs(calls, 'sara')).toEqual(['agent-worker']);
+    expect(programs(calls, 'omar')).toEqual(['agent-worker']);
+    expect(calls.restarted.some((r) => r.includes('c-agentlab-core-hub'))).toBe(false);
+    expect(reload.recorded(c)['agent-sara/agent-worker']?.release).toBe('b');
+    expect(reload.recorded(c)['agent-sara/accounts']?.release).toBe('a');
+  });
+
+  test('the Accounts app restarts when its files, or a package it uses, change; code mode only while it runs', async () => {
+    const c = cfg();
+    await first(c);
+    agentRelease('b', { 'apps/accounts/src/main.ts': 'accounts 2' });
+    switchTo('b');
+    const calls = docker();
+    await reload.reload(c, new Plan(false), sleep, dir);
+    expect(programs(calls, 'sara')).toEqual(['accounts']); // code-mode is stopped: it starts from the release when asked
+    mock.restore();
+    spyOn(util.clock, 'now').mockImplementation(() => now);
+    agentRelease('c', { 'apps/accounts/src/main.ts': 'accounts 3' });
+    switchTo('c');
+    const running = docker({ running: ['code-mode'] });
+    await reload.reload(c, new Plan(false), sleep, dir);
+    expect(programs(running, 'sara')).toEqual(['accounts', 'code-mode']);
+  });
+
+  test('an agent whose container does not mount the releases yet keeps its own code and is left for its own update', async () => {
+    const c = cfg();
+    await first(c);
+    agentRelease('b', { 'bin/agent-worker': 'worker 2' });
+    switchTo('b');
+    const calls = docker({ unmounted: ['agent-omar'] });
+    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    expect(out.restarted).toEqual(['agent-sara']);
+    expect(programs(calls, 'omar')).toEqual([]);
+  });
+
+  test('a release before the agents mount (layout 2) restarts services only', async () => {
+    const c = cfg();
+    release('a');
+    switchTo('a');
+    const calls = docker();
+    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    expect(out.restarted).toEqual(['docket', 'gate', 'hub']);
+    expect(calls.restarted.some((r) => r.includes('supervisorctl'))).toBe(false);
+  });
+
+  test('an agent recreated this run started on the release: recorded, not restarted', async () => {
+    const c = cfg();
+    agentRelease('a');
+    switchTo('a');
+    const calls = docker();
+    deploy.DEPLOYED.add('agentlab-agent-sara');
+    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    expect(out.recorded).toEqual(['agent-sara']);
+    expect(programs(calls, 'sara')).toEqual([]);
+    expect(programs(calls, 'omar').length).toBeGreaterThan(0); // never recorded: its programs restart once
+  });
+});
+
+test('supervisorctl status is read into states and uptimes', () => {
+  const seen = parseStatus(
+    'accounts RUNNING pid 29, uptime 1:02:03\ncode-mode STOPPED Dec 08 05:14 PM\nbad FATAL Exited too quickly',
+  );
+  expect(seen['accounts']).toEqual({ state: 'RUNNING', uptime: 3723 });
+  expect(seen['code-mode']?.state).toBe('STOPPED');
+  expect(seen['bad']?.state).toBe('FATAL');
 });

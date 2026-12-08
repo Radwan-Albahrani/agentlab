@@ -11,7 +11,7 @@ import * as attachments from '../../../attachments.ts';
 import * as chat from '../../../chat/index.ts';
 import { COMP, NAME, isOwner, log } from '../../../config.ts';
 import { ATTACHMENT, COPY, type CopyState } from '../../../fsm.ts';
-import { later } from '../../../later.ts';
+import { later, whenReachable } from '../../../later.ts';
 import * as machine from '../../../machine.ts';
 import type { Attachment, CopyRecord, Json, Mirror, Task, ThreadMessage } from '../../../shapes.ts';
 import { keyOf, save, state } from '../../../state.ts';
@@ -167,7 +167,7 @@ async function syncOnce(task: Task): Promise<void> {
 export async function backfill(): Promise<void> {
   for (const t of Object.values(state.tasks)) {
     if (!t.case || !t.channel || !t.thread_ts) continue;
-    const msgs = await chat.replies(t.channel, t.thread_ts);
+    const msgs = await whenReachable(() => chat.replies(t.channel, t.thread_ts));
     if (msgs?.length) {
       const there = whereOf(t);
       summary.maybe(t, await publish(t, msgs, there), there);

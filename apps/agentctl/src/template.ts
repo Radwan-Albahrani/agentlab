@@ -56,8 +56,8 @@ export const PREBUILT = join(REPO, 'dist', 'companion-template'); // the release
 // What of the template a checkout never gets
 export const IGNORED = new Set(['node_modules', '.git', 'dist', 'Dockerfile']);
 export const START_TIMEOUT_S = 300; // a changed lock means an install before the bot starts
-export const SETTLE_S = 20; // running this long after the restart without failing counts as started
-export const POLL_S = 3;
+export const SETTLE_S = 5; // running this long after the restart without failing counts as started
+export const POLL_S = 1;
 export const AUTHOR = ['-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost', '-c', 'commit.gpgsign=false'];
 
 function keep(src: string): boolean {
@@ -768,18 +768,23 @@ export const host = { views: VIEWS, writeTemplate, version, restart, askAgent, i
 export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string, Result>> {
   const results: Record<string, Result> = {};
   const before = plan.dry ? {} : loadObject(statePath(cfg));
-  for (const comp of cfg.companions) {
-    let r: Result;
-    try {
-      r = await updateOne(cfg, comp, plan.dry);
-    } catch (error) {
-      r = {
-        template_from: '',
-        template_to: '',
-        result: 'skipped',
-        detail: `error: ${(error as Error).message}`.slice(-300),
-      };
-    }
+  // each companion's checkout and container are its own: they merge and restart side by side
+  const updated = await Promise.all(
+    cfg.companions.map(async (comp): Promise<Result> => {
+      try {
+        return await updateOne(cfg, comp, plan.dry);
+      } catch (error) {
+        return {
+          template_from: '',
+          template_to: '',
+          result: 'skipped',
+          detail: `error: ${(error as Error).message}`.slice(-300),
+        };
+      }
+    }),
+  );
+  for (const [i, comp] of cfg.companions.entries()) {
+    const r = updated[i] as Result;
     results[comp.name] = r;
     if (plan.dry) {
       if (r.result === 'would-update') await plan.do(`merge the template into ${comp.name} (from ${r.template_from})`);

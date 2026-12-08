@@ -545,6 +545,8 @@ export function agent(cfg: Cluster, a: AgentCfg): Doc {
     `${home}/workspace:/workspace`,
     `${home}/linuxbrew:/home/linuxbrew`,
     `${data}/${APPROVERS_DIR}/${aid}:${APPROVERS_MOUNT}:ro`,
+    // the Accounts app and the commands of our image are the current release (an image of the agent's own has none)
+    ...(a.image ? [] : [RELEASES_MOUNT]),
   ];
   const svc: Doc = {
     ...(a.image ? { image: a.image } : image(cfg, 'agent')),
