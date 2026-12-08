@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { parseImage } from './index.ts';
+import { buildBlamesPins, parseImage } from './index.ts';
 
 // Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
 // not reach the scratch copy; 3: CI decided; 4: a red base no longer holds anything; 5: runs started from main, CI ran
@@ -124,6 +124,7 @@ export function liveHolds(raw: unknown, root: string): Record<string, DepsHold> 
   return Object.fromEntries(
     Object.entries(parsed.data).filter(([key, h]) => {
       if (h.checks !== CHECKS) return false;
+      if (key.startsWith('build:') && h.check === 'build' && !buildBlamesPins(h.log)) return false; // a cancelled build
       const pin = pins.get(key);
       return pin === undefined || !reached(key, pin, h.version);
     }),

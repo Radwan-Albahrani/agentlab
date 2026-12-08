@@ -19,7 +19,8 @@ FROM oven/bun:${BUN_VERSION}-slim AS tools
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY --from=manifests /app/ ./
-RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools
+RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools
 COPY packages/ packages/
 COPY apps/ apps/
 RUN bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
@@ -34,22 +35,58 @@ RUN bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
 # NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. The build's
 # output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
+# The libraries come first, apart from the version: a new git then compiles on the libraries already installed.
+RUN --mount=type=cache,id=apt-git,target=/var/cache/apt,sharing=locked --mount=type=cache,id=apt-git-lists,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+ && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
 ARG GIT_VERSION
-RUN test -n "${GIT_VERSION}" && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
+RUN test -n "${GIT_VERSION}" \
  && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
  && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
       DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
+
+# The downloaded programs, each in a stage of its own: a new pin of one fetches only it, and the stages (with git and
+# the tools above) build side by side, ahead of the system packages in the last stage.
+FROM ${NODE_IMAGE} AS ttyd
+ARG TTYD_VERSION
+RUN test -n "${TTYD_VERSION}" && curl -fsSL -o /ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+ && chmod 755 /ttyd
+
+# pctx: code mode's MCP server (apps/accounts/src/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
+FROM ${NODE_IMAGE} AS pctx
+ARG PCTX_VERSION
+ARG PCTX_SHA256
+RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/pctx.tar.gz \
+      "https://github.com/portofcontext/pctx/releases/download/v${PCTX_VERSION}/pctx-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "${PCTX_SHA256}  /tmp/pctx.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/pctx.tar.gz -C /tmp pctx-x86_64-unknown-linux-gnu/pctx \
+ && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /pctx && /pctx --version
+
+# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/accounts/src/codeindex.ts), one static
+# binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
+FROM ${NODE_IMAGE} AS cbm
+ARG CBM_VERSION
+ARG CBM_SHA256
+RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cbm.tar.gz \
+      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v${CBM_VERSION}/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
+ && echo "${CBM_SHA256}  /tmp/cbm.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cbm.tar.gz -C /tmp codebase-memory-mcp \
+ && install -m 755 /tmp/codebase-memory-mcp /cbm && /cbm --version
 
 # Node >= 24.22.1 carries the CA list without the distrusted emSign root (see the CA step below).
 FROM ${NODE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG TTYD_VERSION
+
+# apt keeps its downloads and lists in cache mounts, so a new week fetches only what changed, and no layer carries them.
+RUN rm -f /etc/apt/apt.conf.d/docker-clean
+
 # The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
 ARG REFRESH
 
 # Base and dev tools, gh, the browser stack, and the Android emulator's runtime libraries (SDK comes from the host).
-RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}" \
+RUN --mount=type=cache,id=apt,target=/var/cache/apt,sharing=locked --mount=type=cache,id=apt-lists,target=/var/lib/apt,sharing=locked \
+    echo "system packages of ${REFRESH:-this build}" \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git tmux jq ripgrep curl ca-certificates gnupg python3 python3-venv supervisor \
@@ -66,47 +103,24 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
       > /etc/apt/sources.list.d/google-chrome.list \
- && apt-get update && apt-get install -y --no-install-recommends gh google-chrome-stable \
- && rm -rf /var/lib/apt/lists/* \
- && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
- && chmod 755 /usr/local/bin/ttyd
-
-# pctx: code mode's MCP server (apps/accounts/src/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
-ARG PCTX_VERSION
-ARG PCTX_SHA256
-RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/pctx.tar.gz \
-      "https://github.com/portofcontext/pctx/releases/download/v${PCTX_VERSION}/pctx-x86_64-unknown-linux-gnu.tar.gz" \
- && echo "${PCTX_SHA256}  /tmp/pctx.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/pctx.tar.gz -C /tmp pctx-x86_64-unknown-linux-gnu/pctx \
- && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /usr/local/bin/pctx \
- && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
-
-# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/accounts/src/codeindex.ts), one static
-# binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
-ARG CBM_VERSION
-ARG CBM_SHA256
-RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cbm.tar.gz \
-      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v${CBM_VERSION}/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
- && echo "${CBM_SHA256}  /tmp/cbm.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/cbm.tar.gz -C /tmp codebase-memory-mcp \
- && install -m 755 /tmp/codebase-memory-mcp /usr/local/bin/codebase-memory-mcp \
- && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
+ && apt-get update && apt-get install -y --no-install-recommends gh google-chrome-stable
 
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
-RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
+RUN --mount=type=cache,id=apt,target=/var/cache/apt,sharing=locked --mount=type=cache,id=apt-lists,target=/var/lib/apt,sharing=locked \
+    curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" \
       > /etc/apt/sources.list.d/docker.list \
  && apt-get update && apt-get install -y --no-install-recommends \
       docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras \
       uidmap slirp4netns iptables iproute2 libcap2-bin sudo \
- && rm -rf /var/lib/apt/lists/* \
  # setuid newuidmap drops CAP_SETFCAP, which newer kernels need ("write to uid_map failed"): use file caps.
  && chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap \
  && setcap cap_setuid,cap_setfcap+ep /usr/bin/newuidmap \
  && setcap cap_setgid,cap_setfcap+ep /usr/bin/newgidmap
 
 # Distrust the compromised "emSign ECC Root CA - G3" ahead of Debian's fix (Node uses its own list, see FROM).
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+RUN --mount=type=cache,id=apt,target=/var/cache/apt,sharing=locked --mount=type=cache,id=apt-lists,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get -y upgrade \
  && sed -i 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt$|!mozilla/emSign_ECC_Root_CA_-_G3.crt|' /etc/ca-certificates.conf \
  && update-ca-certificates --fresh >/dev/null
 
@@ -140,6 +154,9 @@ COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --from=git /out/usr/local/ /usr/local/
+COPY --from=ttyd /ttyd /usr/local/bin/ttyd
+COPY --from=pctx /pctx /usr/local/bin/pctx
+COPY --from=cbm /cbm /usr/local/bin/codebase-memory-mcp
 RUN git config --system worktree.useRelativePaths true && git --version
 COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json

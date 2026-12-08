@@ -299,6 +299,8 @@ function checkCodeIndex(cfg: Cluster, image: string, before: string): void {
 
 // Builds at once: Docker runs each one's own stages side by side already, and the host's memory has to hold them all.
 export const BUILDS_AT_ONCE = 2;
+// One build's time: a cold agent image takes over ten minutes (the default for a command, which cancelled its export).
+export const BUILD_S = 3600;
 
 // Build the images: those missing (force false), every one (true), or those not built from this code ('stale'), up to
 // BUILDS_AT_ONCE at a time. The images it built, in the order asked; the first failure once the builds running end.
@@ -326,7 +328,7 @@ export async function build(
     const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
     const what = `build ${image} from ${DOCKERFILES[name]}`;
     if (plan.dry) await plan.do(what, cmd);
-    else await plan.do(what, null, () => runAsync(cmd));
+    else await plan.do(what, null, () => runAsync(cmd, { timeout: BUILD_S }));
     if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
     built.add(name);
     progress({ done: built.size, total: todo.length, item: name });

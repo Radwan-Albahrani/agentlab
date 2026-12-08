@@ -184,3 +184,120 @@ describe('a Files app update that breaks', () => {
     expect(existsSync(`${data}${rollout.SNAPSHOT}`)).toBe(false);
   });
 });
+
+describe('an image build that fails', () => {
+  const before = (): Record<string, string> => ({ ...pins.builds(cfg), git: '2.0.0' });
+  const step = new util.Failed(
+    'docker build failed (1): ERROR: failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2',
+  );
+  const cancelled = new util.Failed(
+    'docker build failed (1): #58 exporting to image\n#58 CANCELED\nERROR: failed to build: failed to solve: Canceled: context canceled',
+  );
+
+  test('in a step of its own holds the build pins and builds again on the ones before', async () => {
+    const build = spyOn(images, 'build').mockRejectedValueOnce(step).mockResolvedValueOnce(['agent']);
+    expect(await rollout.build(cfg, new Plan(false), before())).toEqual(['agent']);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(pins.rolledBack(cfg)['build:git']?.previous).toBe('2.0.0');
+    expect(pins.builds(cfg).git).toBe('2.0.0');
+  });
+
+  test('by a cancelled export holds nothing and builds once more', async () => {
+    const build = spyOn(images, 'build').mockRejectedValueOnce(cancelled).mockResolvedValueOnce(['agent']);
+    expect(await rollout.build(cfg, new Plan(false), before())).toEqual(['agent']);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(pins.rolledBack(cfg)).toEqual({});
+  });
+
+  test("by a timeout is the machine's too; failing twice is thrown, with nothing held", async () => {
+    const timeout = new util.TimeoutExpired('docker build timed out after 3600 s');
+    const build = spyOn(images, 'build').mockRejectedValueOnce(timeout).mockRejectedValueOnce(cancelled);
+    expect(await rollout.build(cfg, new Plan(false), before()).catch((e: unknown) => e)).toBe(cancelled);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(pins.rolledBack(cfg)).toEqual({});
+  });
+
+  test('a hold made by a cancelled export is released, and one made by a failing step stays', () => {
+    const git = pins.versions().builds.git;
+    pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', cancelled.message);
+    expect(pins.builds(cfg).git).toBe(git);
+    pins.pruneRolledBack(cfg);
+    expect(
+      existsSync(pins.rolledBackPath(cfg)) ? JSON.parse(readFileSync(pins.rolledBackPath(cfg), 'utf8')) : {},
+    ).toEqual({});
+    pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', step.message);
+    expect(pins.builds(cfg).git).toBe('2.0.0');
+    pins.pruneRolledBack(cfg);
+    expect(pins.builds(cfg).git).toBe('2.0.0');
+  });
+});
+
+describe('the rollout', () => {
+  const agent = (n: number): rollout.StackRow => [`agentlab-agent-a${n}`, 'agent', `a${n}`];
+  const companion = (n: number): rollout.StackRow => [`agentlab-companion-c${n}`, 'companion', `c${n}`];
+  const rows: rollout.StackRow[] = [
+    ['agentlab-core', 'core', null],
+    agent(1),
+    agent(2),
+    agent(3),
+    companion(1),
+    companion(2),
+  ];
+
+  test('deploys agents and companions a few at a time, everything else alone, in order', async () => {
+    let active = 0;
+    let most = 0;
+    const order: string[] = [];
+    spyOn(deploy, 'deploy').mockImplementation(async (_cfg, stack) => {
+      order.push(`start ${stack}`);
+      active += 1;
+      most = Math.max(most, active);
+      await Bun.sleep(5);
+      active -= 1;
+      order.push(`end ${stack}`);
+      return true;
+    });
+    const timings = await rollout.deployStacks(
+      cfg,
+      rows,
+      new Plan(false),
+      () => false,
+      2,
+      () => Promise.resolve(),
+    );
+    expect(most).toBe(2);
+    expect(order.slice(0, 2)).toEqual(['start agentlab-core', 'end agentlab-core']);
+    expect(order.indexOf('start agentlab-agent-a3')).toBeGreaterThan(order.indexOf('end agentlab-agent-a1')); // the 3rd waits for a slot
+    expect(order.indexOf('start agentlab-companion-c1')).toBeGreaterThan(order.indexOf('end agentlab-agent-a3'));
+    expect(timings.map((t) => t.stack).toSorted()).toEqual(rows.map((r) => r[0]).toSorted());
+  });
+
+  test('a failure lets the ones running end, starts no more and is thrown', async () => {
+    const started: string[] = [];
+    spyOn(deploy, 'deploy').mockImplementation(async (_cfg, stack) => {
+      started.push(stack);
+      await Bun.sleep(5);
+      if (stack === 'agentlab-agent-a1') throw new util.Failed('a1 did not come up');
+      return true;
+    });
+    const error = await rollout
+      .deployStacks(
+        cfg,
+        rows,
+        new Plan(false),
+        () => false,
+        2,
+        () => Promise.resolve(),
+      )
+      .catch((e: unknown) => e);
+    expect((error as Error).message).toBe('a1 did not come up');
+    expect(started).toEqual(['agentlab-core', 'agentlab-agent-a1', 'agentlab-agent-a2']);
+  });
+
+  test('the width follows the memory free and the pressure, one at a time without facts', () => {
+    expect(rollout.batchWidth(20_000, 0)).toBe(3);
+    expect(rollout.batchWidth(7_000, 0)).toBe(2);
+    expect(rollout.batchWidth(2_000, 0)).toBe(1);
+    expect(rollout.batchWidth(20_000, 25)).toBe(1);
+  });
+});

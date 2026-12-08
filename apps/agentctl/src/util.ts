@@ -122,20 +122,26 @@ export async function runAsync(
 ): Promise<[number, string]> {
   const check = opts.check ?? true;
   const timeout = (opts.timeout ?? 600) * 1000;
-  const start = performance.now();
   let p: ReturnType<typeof Bun.spawn>;
   try {
-    p = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout });
+    p = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   } catch {
     if (check) throw new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
     return [127, `${cmd[0]}: not installed`];
   }
+  // our own timer: a program that handles SIGTERM (docker build) exits 1 on it, with no signal to tell a timeout by
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    p.kill();
+  }, timeout);
   const [stdout, stderr] = await Promise.all([
     new Response(p.stdout as ReadableStream).text(),
     new Response(p.stderr as ReadableStream).text(),
   ]);
   await p.exited;
-  if (p.signalCode && performance.now() - start >= timeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
+  clearTimeout(timer);
+  if (timedOut) throw new TimeoutExpired(`${cmd.join(' ')} timed out after ${timeout / 1000} s`);
   const out = `${stdout}${stderr}`.trim();
   const code = p.exitCode ?? 1; // killed by a signal: no exit code of its own
   if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);

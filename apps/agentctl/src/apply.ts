@@ -42,7 +42,6 @@ import { queueFolders } from './queuefolders.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safeguards from './safeguards.ts';
-import { progress } from './steps.ts';
 import * as template from './template.ts';
 import {
   AGENT_UID,
@@ -70,6 +69,7 @@ export interface Applied {
   changed_files: string[];
   companion_templates: Record<string, template.Result>;
   conversions: convert.Launch[]; // the btrfs conversions launched, each with whether it came up
+  timings: rollout.Timing[]; // how long each stack took to deploy, in the order they finished
 }
 
 // One line of an agent's ~/.agentlab/companions.json.
@@ -766,9 +766,9 @@ export async function apply(
   await wslhost.ensure(cfg, plan);
   await images.ensure(cfg, plan, build);
   const stacks = [...render.stacks(cfg)].filter(([name]) => !only || only.has(name));
-  for (const [i, [name, [kind, key]]] of stacks.entries()) {
-    progress({ done: i, total: stacks.length, item: name.replace(/^agentlab-/, '') });
-    if (dry) {
+  let timings: rollout.Timing[] = [];
+  if (dry) {
+    for (const [name] of stacks) {
       const why = deploy.whyDeploy(
         cfg,
         name,
@@ -777,9 +777,10 @@ export async function apply(
       );
       if (why.kind === 'busy') say(`  ${why.skip()}`);
       if (why.deploys()) await plan.do(`deploy ${name}${why.note()}`);
-      continue;
     }
-    await rollout.deployStack(cfg, name, kind, key, plan, force || name === stack);
+  } else {
+    const rows = stacks.map(([name, [kind, key]]): rollout.StackRow => [name, kind, key]);
+    timings = await rollout.deployStacks(cfg, rows, plan, (name) => force || name === stack);
   }
   await companionLists(cfg, plan);
   for (const a of existing) await adopt(a, plan);
@@ -795,5 +796,5 @@ export async function apply(
   }
   if (!dry && !changed.length) say('  rendered files unchanged');
   if (!dry && only === null) await health.waitReady(cfg);
-  return { changed_files: changed, companion_templates: templates, conversions };
+  return { changed_files: changed, companion_templates: templates, conversions, timings };
 }

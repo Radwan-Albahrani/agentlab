@@ -13,7 +13,9 @@ import * as health from './health.ts';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import * as render from './render.ts';
-import { clock, Failed, type Plan, run, say, type Sleep, warn, writeIfChanged } from './util.ts';
+import { buildBlamesPins } from '@agentlab/releases';
+import { announce, progress } from './steps.ts';
+import { clock, Failed, type Plan, run, say, type Sleep, TimeoutExpired, warn, writeIfChanged } from './util.ts';
 
 export const STEADY_S = 30; // a changed service must stay up this long without a restart
 export const VERIFY_S = 180; // and come up (healthy, with a health check) within this
@@ -187,13 +189,20 @@ export function holdBuilds(cfg: Cluster, before: Record<string, string>, check: 
   return held;
 }
 
-// Build our images not yet built from this release; when the agent image doesn't build with build pins newer than the
-// last image's, hold those and build it again on the previous ones. The images built.
+// Build our images not yet built from this release (the deps run's trial build proved the pins, so each builds once).
+// A build that failed in a step of its own with build pins newer than the last image's holds those and builds again on
+// the previous ones. Any other failure (a cancelled export, a timeout, a builder that went away) is the machine's: the
+// same build runs once more, from its cache, and holds nothing. The images built.
 export async function build(cfg: Cluster, plan: Plan, before: Record<string, string> | null): Promise<string[]> {
   try {
     return await images.build(cfg, plan, undefined, 'stale');
   } catch (error) {
-    if (!(error instanceof Failed) || !before) throw error;
+    if (!(error instanceof Failed || error instanceof TimeoutExpired)) throw error;
+    if (!buildBlamesPins(error.message)) {
+      warn(`the images did not build (${error.message.slice(-200)}): not the versions' doing, building once more`);
+      return await images.build(cfg, plan, undefined, 'stale');
+    }
+    if (!before) throw error;
     const held = holdBuilds(cfg, before, 'build', error.message);
     if (!held.length) throw error;
     warn(`the agent image did not build with ${held.join(', ')}: held, building it on the versions before`);
@@ -232,4 +241,70 @@ export async function rollBackAgentImage(
     `agents did not come up on the new agent image (${unhealthy.map((a) => a.id).join(', ')}): back on the one before${held.length ? `; held ${held.join(', ')}` : ''}`,
   );
   return held;
+}
+
+// Agents and companions deploy a few at a time: each stack's wait for its containers to run is idle time, so the
+// next ones start meanwhile. Its width is bounded by the memory free now and the host's memory pressure.
+export const BATCH_MAX = 3;
+const START_MB = 3072; // what a starting agent takes (its T3 install and chats), as the host's throttle reserves
+const PRESSURE_MAX = 10; // PSI memory "some" avg10 %, the host throttle's own limit
+const BATCHED: readonly StackKind[] = ['agent', 'companion'];
+
+export function batchWidth(availableMb: number, pressure: number): number {
+  if (pressure > PRESSURE_MAX) return 1;
+  return Math.max(1, Math.min(BATCH_MAX, Math.floor(availableMb / START_MB)));
+}
+
+function liveWidth(): number {
+  try {
+    const kb = Number(/^MemAvailable:\s+(\d+) kB/m.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1]);
+    const some = readFileSync('/proc/pressure/memory', 'utf8').split('\n')[0] ?? '';
+    return batchWidth(kb / 1024, Number(some.split('avg10=')[1]?.split(/\s+/)[0] ?? 0));
+  } catch {
+    return 1; // no facts: one at a time, as before
+  }
+}
+
+export type StackRow = [name: string, kind: StackKind, key: string | null];
+
+export interface Timing {
+  stack: string;
+  kind: StackKind;
+  from: number; // seconds into the rollout it started
+  seconds: number; // how long it took
+}
+
+// The stacks in order: consecutive agents (or companions) up to `width` at a time, each through its own deployStack and
+// health gate, everything else one by one. A failure lets the stacks running end, starts no more and is thrown.
+export async function deployStacks(
+  cfg: Cluster,
+  rows: readonly StackRow[],
+  plan: Plan,
+  forced: (stack: string) => boolean,
+  width: number = liveWidth(),
+  sleep: Sleep = clock.sleep,
+): Promise<Timing[]> {
+  const timings: Timing[] = [];
+  const begun = clock.monotonic();
+  let started = 0;
+  const one = async ([stack, kind, key]: StackRow): Promise<void> => {
+    started += 1;
+    const short = stack.replace(/^agentlab-/, '');
+    announce(`deploying ${short} (${started}/${rows.length})`);
+    progress({ done: timings.length, total: rows.length, item: short });
+    const at = clock.monotonic();
+    await deployStack(cfg, stack, kind, key, plan, forced(stack), sleep);
+    timings.push({ stack, kind, from: Math.round(at - begun), seconds: Math.round(clock.monotonic() - at) });
+  };
+  for (let at = 0; at < rows.length;) {
+    const kind = rows[at]?.[1];
+    let end = at + 1;
+    if (kind && BATCHED.includes(kind))
+      while (end < rows.length && rows[end]?.[1] === kind && end - at < width) end += 1;
+    const results = await Promise.allSettled(rows.slice(at, end).map(one));
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed) throw (failed as PromiseRejectedResult).reason;
+    at = end;
+  }
+  return timings;
 }

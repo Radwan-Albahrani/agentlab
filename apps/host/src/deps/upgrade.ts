@@ -13,7 +13,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync,
 import { basename, dirname, join, relative } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
-import { firstError } from '@agentlab/releases';
+import { buildBlamesPins, firstError, names } from '@agentlab/releases';
 import { CHECKS, liveHolds, manifests, pinned, readManifest, type DepsHold as Held } from '@agentlab/releases/held';
 import type { Host } from '../context.ts';
 import type { Ran } from '../run.ts';
@@ -308,14 +308,71 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
   ];
 }
 
-// What needs an install and a typecheck: the workspace's packages and Bun. The image and build pins are checked by
-// the tests that read them (the stacks' renders) and, after the deploy, by agentctl's rollout and update, which roll a
-// bad pin back and hold it.
+// What needs an install and a typecheck: the workspace's packages and Bun. The build pins are proven by a build of the
+// agent image (trialBuild), the image pins by the tests that read them (the stacks' renders) and, after the deploy,
+// by agentctl's rollout and update, which roll a bad pin back and hold it.
 export const checked = (c: Candidate): boolean => c.kind === 'npm' || c.kind === 'bun';
 
 // What a failed command said, or that it said nothing.
 export function why(ran: Ran): string {
   return tail(ran.out) || `exited with code ${ran.code} and printed nothing`;
+}
+
+// The agent image built from the scratch copy's pins: what the next update would build, off its path. The build shares
+// the builder's cache with that one (nothing in the copy's files reaches the stages the pins decide), so the update
+// finds its layers cached. The client runs capped and under the job's nice and ionice; the image is removed after, its
+// layers stay.
+export const TRIAL_BUILD_S = 3600;
+export const TRIAL_IMAGE = 'agentlab-trial/agent';
+const CODE_INDEX = 'codebase-memory-mcp';
+
+// Why the pins in `scratch` can't make the agent image, or undefined when they can. A build that failed for the
+// machine's reasons (a cancel, a timeout) is run once more, from its cache, before it counts.
+export async function trialBuild(host: Host, scratch: string): Promise<string | undefined> {
+  const argsOf = join(scratch, 'image', 'build-args');
+  const printed = await host.run(['bash', argsOf], { cwd: scratch });
+  if (printed.code !== 0) return `image/build-args failed: ${why(printed)}`;
+  const bun = readFileSync(join(scratch, '.bun-version'), 'utf8').trim();
+  const args = [...printed.out.split('\n').filter(Boolean), '--build-arg', `BUN_VERSION=${bun}`];
+  const valkey = (await host.run(['bash', argsOf, 'valkey'])).out.trim();
+  const valkeyImage = `agentlab/valkey:${valkey}`;
+  if ((await host.run(['docker', 'image', 'inspect', valkeyImage])).code !== 0) {
+    const dir = join(scratch, 'host', 'valkey');
+    const made = await host.run(
+      ['docker', 'build', '-t', valkeyImage, '--build-arg', `VALKEY_VERSION=${valkey}`, dir],
+      { timeoutMs: TRIAL_BUILD_S * 1000 },
+    );
+    if (made.code !== 0) return `${valkeyImage} could not be built: ${why(made)}`;
+  }
+  const tag = `${TRIAL_IMAGE}:${process.pid}`;
+  const build = capped(
+    ['docker', 'build', '--progress=plain', '-t', tag, '-f', join(scratch, 'image', 'Dockerfile'), ...args, scratch],
+    TRIAL_BUILD_S,
+  );
+  const options = { cwd: scratch, timeoutMs: (TRIAL_BUILD_S + 60) * 1000 };
+  let ran = await host.run(build, options);
+  if (ran.code !== 0 && !buildBlamesPins(ran.out)) ran = await host.run(build, options);
+  try {
+    if (ran.code !== 0) return why(ran);
+    const want = (versionsOf(scratch).builds[CODE_INDEX] ?? '').split('@sha256:')[0] ?? '';
+    const entry = `/usr/local/bin/${CODE_INDEX}`;
+    const asked = await host.run([
+      'docker',
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--entrypoint',
+      entry,
+      tag,
+      '--version',
+    ]);
+    if (!names(asked.out, want))
+      return `${tag} does not run ${CODE_INDEX} ${want} (--version: ${asked.out || 'failed'})`;
+    return undefined;
+  } finally {
+    await host.run(['docker', 'rmi', tag]);
+  }
 }
 
 const hasTests = (root: string, dir: string): boolean =>
@@ -437,6 +494,12 @@ export async function tryOut(
     }
   }
   const scratch = prepare(env, set);
+  // before the install: the copy's files then are the release's own, so the build's cache is the update's
+  if (set.some((c) => c.kind === 'build')) {
+    (env.step ?? (() => undefined))(`Building the agent image with ${named(set.filter((c) => c.kind === 'build'))}`);
+    const failed = await trialBuild(host, scratch);
+    if (failed) return { ok: false, check: 'build', log: failed };
+  }
   const folders = await affectedTests(host, env, scratch);
   if (!set.some(checked) && !folders.length)
     return { ok: true, verdict: { upgrade: [], log: '', flakes: [], baseRed: [] } };
@@ -778,7 +841,9 @@ export function depsTitle(report: Report): string {
 
 export function depsDetail(report: Report, notes: readonly string[] = []): string {
   const words = named(report.upgraded);
-  const holds = report.held.map((h) => `${h.name} ${h.to} (${h.check})`).join(', ');
+  const holds = report.held
+    .map((h) => `${h.name} ${h.to} (${h.check === 'build' ? 'the trial build of the agent image failed' : h.check})`)
+    .join(', ');
   const flakes = report.flakes
     .map((f) => `${f.job} ${f.kind === 'base' ? 'fails here without the upgrade too' : 'is flaky'}`)
     .join(', ');

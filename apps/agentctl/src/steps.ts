@@ -67,6 +67,12 @@ export function progress(p: look.Progress): void {
   live.steps?.progress(p);
 }
 
+// What the running step does now, as a line of its own where there is no spinner to show it (a log): a long step
+// (the rollout) never goes quiet.
+export function announce(text: string): void {
+  live.steps?.announce(text);
+}
+
 // Ctrl-C: the running step marked, the spinner gone, the cursor back.
 export function interrupted(): void {
   live.steps?.interrupt();
@@ -144,6 +150,16 @@ export class Steps {
     this.worker?.postMessage({ id: this.running.id, progress: p });
   }
 
+  announce(text: string): void {
+    if (!this.on || this.fancy) return;
+    this.sink.write(`  … ${text}\n`);
+  }
+
+  // A step line for work that ran inside another step: what it did and how long it took.
+  timing(label: string, result: string, seconds: number): void {
+    this.marked('ok', label, result, [], look.elapsed(seconds));
+  }
+
   // The running step as the spinner draws it now (what tests look at).
   frame(tick = 0): string {
     const r = this.running;
@@ -161,9 +177,10 @@ export class Steps {
     this.marked('bad', label, result, notes);
   }
 
-  private marked(tone: look.Tone, label: string, result: string, notes: string[]): void {
+  private marked(tone: look.Tone, label: string, result: string, notes: string[], time?: string): void {
     if (!this.on) return;
-    const took = this.took(this.last);
+    const since = this.took(this.last);
+    const took = time ?? since;
     this.held(() => {
       this.sink.write(`${this.stepText(tone, label, result, took)}\n`);
       for (const n of notes) this.sink.write(this.warnText(n));

@@ -47,7 +47,7 @@ beforeEach(() => {
   spyOn(util, 'needRoot').mockImplementation(() => undefined);
   spyOn(apply, 'apply').mockImplementation((_cfg, _path, _dry, _stack, _build, only) => {
     applied.push(only ?? null);
-    return Promise.resolve({ changed_files: [], companion_templates: {}, conversions: [] });
+    return Promise.resolve({ changed_files: [], companion_templates: {}, conversions: [], timings: [] });
   });
 });
 

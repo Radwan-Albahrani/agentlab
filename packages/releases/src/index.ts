@@ -245,7 +245,26 @@ export const Holds = z.record(z.string(), HoldSchema);
 
 export const tail = (text: string, lines = 30): string => text.trim().split('\n').slice(-lines).join('\n');
 
+// Whether a failed image build's output blames the versions it was built from: a step that ran and failed (a non-zero
+// RUN, not one killed for memory), or a base image that isn't there. A cancel, a timeout, a builder that went away
+// or a failed export is the machine's, so it holds nothing.
+export function buildBlamesPins(log: string): boolean {
+  return (
+    /did not complete successfully: exit code: (?!137\b|143\b)\d+/.test(log) ||
+    /failed to resolve source metadata[^\n]*not found/.test(log) ||
+    /does not run codebase-memory-mcp/.test(log)
+  );
+}
+
+// Whether a program's `--version` output names `version` exactly (0.62.0, not 0.62.01 or 10.62.0).
+export function names(output: string | null, version: string): boolean {
+  if (!output || !version) return false;
+  const exact = version.replaceAll('.', '\\.');
+  return new RegExp(`(^|[^\\w.])v?${exact}(?!\\.?\\w)`).test(output);
+}
+
 const STEP_WORDS: Record<string, string> = {
+  build: 'The agent image build',
   lint: 'Lint',
   typecheck: 'The type check',
   'format:check': 'The format check',

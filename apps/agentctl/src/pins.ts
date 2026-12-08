@@ -1,7 +1,7 @@
 // The third-party versions agentlab runs: versions.json at the release's root (the stacks' images, and what the agent
 // image is built from), which the host's dependency upgrade moves. An update that broke something is rolled back and
 // held (<data>/state/deps/rolled-back.json): while the pin still names the held version, its previous one runs.
-import { Holds, parseImage, tail, type Hold } from '@agentlab/releases';
+import { buildBlamesPins, Holds, parseImage, tail, type Hold } from '@agentlab/releases';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Cluster } from './config.ts';
@@ -34,9 +34,17 @@ export function rolledBackPath(cfg: Cluster): string {
   return join(cfg.data, 'state', 'deps', 'rolled-back.json');
 }
 
-export function rolledBack(cfg: Cluster): Record<string, Hold> {
+function stored(cfg: Cluster): Record<string, Hold> {
   const parsed = Holds.safeParse(loadJson(rolledBackPath(cfg)) ?? {});
   return parsed.success ? parsed.data : {};
+}
+
+// A build hold whose log shows no failing step (a cancelled export) never blamed the versions: it holds nothing.
+const cancelled = (key: string, hold: Hold): boolean =>
+  key.startsWith('build:') && hold.check === 'build' && !buildBlamesPins(hold.log);
+
+export function rolledBack(cfg: Cluster): Record<string, Hold> {
+  return Object.fromEntries(Object.entries(stored(cfg)).filter(([key, hold]) => !cancelled(key, hold)));
 }
 
 // Hold `version` of `key` (image:<name> or build:<name>) back: `previous` runs while the pin still names it.
@@ -55,13 +63,13 @@ export function holdBack(
 
 // Drop the holds a newer pin has replaced (a newer version came out and is tried instead).
 export function pruneRolledBack(cfg: Cluster): void {
-  const all = rolledBack(cfg);
+  const all = stored(cfg);
   const v = versions();
   const pinned = (key: string): string | undefined => {
     const [kind, name] = key.split(':') as [string, string];
     return kind === 'image' ? v.images[name as PinnedImage] : v.builds[name as BuildPin];
   };
-  const kept = Object.fromEntries(Object.entries(all).filter(([k, h]) => pinned(k) === h.version));
+  const kept = Object.fromEntries(Object.entries(all).filter(([k, h]) => pinned(k) === h.version && !cancelled(k, h)));
   if (Object.keys(kept).length !== Object.keys(all).length) writeJson(rolledBackPath(cfg), kept, 2);
 }
 
@@ -105,12 +113,7 @@ export function codeIndexVersion(b: Record<BuildPin, string>): string {
   return b['codebase-memory-mcp'].split('@sha256:')[0] ?? '';
 }
 
-// Whether a program's `--version` output names `version` exactly (0.62.0, not 0.62.01 or 10.62.0).
-export function names(output: string | null, version: string): boolean {
-  if (!output || !version) return false;
-  const exact = version.replaceAll('.', '\\.');
-  return new RegExp(`(^|[^\\w.])v?${exact}(?!\\.?\\w)`).test(output);
-}
+export { names } from '@agentlab/releases';
 
 // Which pinned image an image reference is of (same registry and repository), if any.
 export function pinOf(ref: string): PinnedImage | undefined {

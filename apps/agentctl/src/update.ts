@@ -358,6 +358,23 @@ export function agentsLine(cfg: Cluster, waited: Waited): string {
   return `${healthy}/${cfg.agents.length} healthy${busy}`;
 }
 
+// The rollout's time by group (the core stacks, the agents, the companions): each stack's own time, and the group's wall
+// time, which is less than their sum when some ran side by side.
+export function timingLines(timings: readonly rollout.Timing[]): { label: string; result: string; seconds: number }[] {
+  const groups: [string, (t: rollout.Timing) => boolean][] = [
+    ['core', (t) => t.kind !== 'agent' && t.kind !== 'companion'],
+    ['agents', (t) => t.kind === 'agent'],
+    ['companions', (t) => t.kind === 'companion'],
+  ];
+  return groups.flatMap(([label, of]) => {
+    const own = timings.filter(of).toSorted((a, b) => a.from - b.from);
+    if (!own.length) return [];
+    const wall = Math.max(...own.map((t) => t.from + t.seconds)) - Math.min(...own.map((t) => t.from));
+    const result = own.map((t) => `${t.stack.replace(/^agentlab-(agent-|companion-)?/, '')} ${elapsed(t.seconds)}`);
+    return [{ label, result: result.join(' · '), seconds: wall }];
+  });
+}
+
 // The closing line: how long it took, whether anything rolled out, and whether a failure would have been rolled back.
 export function summaryLine(seconds: number, rolledOut: boolean, armed: boolean): string {
   const took = elapsed(seconds);
@@ -567,6 +584,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
         return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}`;
       },
     );
+    for (const t of timingLines(applied.timings)) steps.timing(t.label, t.result, t.seconds);
     const templates = templatesLine(applied.companion_templates);
     const notes = Object.entries(applied.companion_templates)
       .filter(([, r]) => r.asked_agent || r.result === 'conflict')
