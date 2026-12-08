@@ -14,10 +14,14 @@ import { join } from 'node:path';
 import {
   BLOCK_BEGIN,
   codexWithBrowser,
+  codexWithRtkHook,
   installSkills,
+  rtkConfig,
   SETTINGS,
+  tokenEfficiency,
   writeCodex,
   writeNotes,
+  writeRtk,
   type NotesOptions,
 } from '#agent-tools/src/agent-config.ts';
 import { names } from '#agent-tools/src/companion/live.ts';
@@ -148,6 +152,64 @@ test('the code-index line is there unless the owner turned the code index off', 
   put(SETTINGS, JSON.stringify({ code_index: true, code_mode: false }));
   writeNotes('example', home, opts);
   expect(text('.config/agent/environment.md')).toContain('Ask codebase-memory');
+});
+
+test('the compressed-output line is there unless the owner turned token efficiency off', () => {
+  const opts = instructions('top\n<!-- token-efficiency -->\nrtk bypass\n<!-- /token-efficiency -->\nend\n');
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nrtk bypass\nend\n');
+  expect(tokenEfficiency(home)).toBe(true);
+  put(SETTINGS, JSON.stringify({ token_efficiency: false }));
+  expect(tokenEfficiency(home)).toBe(false);
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nend\n');
+});
+
+test("Codex's hooks.json gets one rtk hook, other hooks kept, and a file that isn't JSON is refused", () => {
+  const once = codexWithRtkHook('');
+  expect(JSON.parse(once)).toEqual({
+    hooks: {
+      PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/usr/local/bin/rtk-hook codex' }] }],
+    },
+  });
+  const mine = { hooks: { Stop: [{ hooks: [] }], PreToolUse: [{ matcher: 'Edit', hooks: [] }] }, other: 1 };
+  const merged = JSON.parse(codexWithRtkHook(codexWithRtkHook(JSON.stringify(mine)))) as typeof mine;
+  expect(merged.other).toBe(1);
+  expect(merged.hooks.Stop).toEqual(mine.hooks.Stop);
+  expect(merged.hooks.PreToolUse.map((e) => e.matcher)).toEqual(['Edit', 'Bash']);
+  expect(() => codexWithRtkHook('not json')).toThrow();
+});
+
+test("rtk's config has the Pro hint and telemetry off, and the owner's other settings stay", () => {
+  const fresh = toml(rtkConfig(''));
+  expect(fresh).toEqual({ display: { pro_hint: false }, telemetry: { enabled: false } });
+  const owned =
+    '[display]\ncolors = false\npro_hint = true\n\n[telemetry]\nenabled = true\n\n[limits]\ngrep_max_results = 5\n';
+  const fixed = toml(rtkConfig(owned));
+  expect(fixed).toEqual({
+    display: { colors: false, pro_hint: false },
+    telemetry: { enabled: false },
+    limits: { grep_max_results: 5 },
+  });
+  expect(rtkConfig(rtkConfig(owned))).toBe(rtkConfig(owned));
+  expect(toml(rtkConfig('[display]\ncolors = true\n'))).toEqual({
+    display: { colors: true, pro_hint: false },
+    telemetry: { enabled: false },
+  });
+});
+
+test('writeRtk writes both files and a second run changes nothing', () => {
+  writeRtk(home);
+  const hooks = text('.codex/hooks.json');
+  const config = text('.config/rtk/config.toml');
+  writeRtk(home);
+  expect(text('.codex/hooks.json')).toBe(hooks);
+  expect(text('.config/rtk/config.toml')).toBe(config);
+  put('.codex/hooks.json', 'not json');
+  expect(() => {
+    writeRtk(home);
+  }).toThrow();
+  expect(text('.codex/hooks.json')).toBe('not json');
 });
 
 const OLD_BEGIN = '<!-- BEGIN agent-environment (managed by the container; edits here are overwritten) -->';

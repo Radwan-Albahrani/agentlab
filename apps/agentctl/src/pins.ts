@@ -9,7 +9,7 @@ import { loadJson, readText, REPO, writeJson } from './util.ts';
 
 export const IMAGES = ['bark', 'cloudflared', 'filebrowser', 'gowa', 'tinyauth', 'traefik', 'valkey'] as const;
 export type PinnedImage = (typeof IMAGES)[number];
-export const BUILDS = ['codebase-memory-mcp', 'git', 'node', 'pctx', 'ttyd'] as const;
+export const BUILDS = ['codebase-memory-mcp', 'git', 'node', 'pctx', 'rtk-oss', 'ttyd'] as const;
 export type BuildPin = (typeof BUILDS)[number];
 
 const Versions = z.object({
@@ -84,11 +84,12 @@ export function builds(cfg: Cluster): Record<BuildPin, string> {
   >;
 }
 
-// The agent image's build arguments for those (pctx and codebase-memory-mcp are pinned with their archive's checksum:
+// The agent image's build arguments for those (pctx, codebase-memory-mcp and rtk-oss are pinned with their archive's checksum:
 // <version>@sha256:<hex>).
 export function buildArgs(b: Record<BuildPin, string>): Record<string, string> {
   const [pctx = '', pctxSum = ''] = b.pctx.split('@sha256:');
   const [cbm = '', cbmSum = ''] = b['codebase-memory-mcp'].split('@sha256:');
+  const [rtk = '', rtkSum = ''] = b['rtk-oss'].split('@sha256:');
   return {
     NODE_IMAGE: b.node,
     GIT_VERSION: b.git,
@@ -97,6 +98,8 @@ export function buildArgs(b: Record<BuildPin, string>): Record<string, string> {
     PCTX_SHA256: pctxSum,
     CBM_VERSION: cbm,
     CBM_SHA256: cbmSum,
+    RTK_VERSION: rtk,
+    RTK_SHA256: rtkSum,
   };
 }
 

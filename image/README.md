@@ -129,6 +129,24 @@ risky), a worktree on the card's branch and a draft PR, a review (by the owner's
 has one, else a review chat here) with capped fix rounds, then a merge after the owner's OK, always as the owner
 through the agent's own GitHub sign-in, never a companion's App. Its jobs run in the agent's own queue.
 
+## Token efficiency mode (rtk)
+
+Every agent's shell command output reaches the model compressed by [rtk](https://github.com/rtk-ai/rtk) (tests, git,
+ls, grep, lint, docker): `/usr/local/bin/rtk`, the `rtk-oss` edition (Apache-2.0 only, with every command filter; the
+full `rtk` carries BUSL-1.1 code that restricts offering it in a service). It is pinned in `versions.json` by version and
+archive checksum and moved on by the dependency upgrade under the 7-day rule, like pctx. A PreToolUse hook on `Bash`
+(`image/rtk-hook`, what `rtk init -g` registers) rewrites the command to `rtk <cmd>`: Claude Code's is in
+`claude-managed-settings.json`, Codex's in `~/.codex/hooks.json` (`agent-config rtk` writes it on every start, next to
+rtk's own config with the Pro hint and telemetry off; `RTK_TELEMETRY_DISABLED=1` is in the image's environment).
+Exit codes pass through, rtk falls back to the raw output when a filter fails, `rtk-hook` runs the command as asked
+when rtk is missing or fails, and `rtk bypass <cmd>` gives the raw output (the notes in `agent-instructions.md` say so).
+The hook rewrites only what the model's own Bash tool runs, not T3's commands, and no prompt or tool definition
+changes, so the prompt cache is untouched.
+
+The on/off state is `token_efficiency` in `~/.config/agent/settings.json` (on unless `false`): `rtk-hook` reads it on
+every call, `agent-config notes` drops the compression note when it is off. The hub's Token efficiency mode toggle
+writes that key through the Accounts app (the same way as `code_index`); nothing else is needed to turn it off.
+
 ## Account pool
 
 Each agent can hold several of its owner's Claude and Codex accounts and move to the next before one runs out. The

@@ -1,7 +1,7 @@
 // Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/platform/releases):
 // npm packages (Drizzle on its rc/beta line), Bun from its GitHub releases, and the third-party pins in versions.json:
 // images by their project's GitHub releases (Node's from nodejs.org), each new tag checked to exist in its registry,
-// and what the agent image builds from (git by its tags, ttyd, pctx and codebase-memory-mcp by their releases).
+// and what the agent image builds from (git by its tags, ttyd, pctx, codebase-memory-mcp and rtk-oss by their releases).
 import {
   FEEDS,
   GRACE_MS,
@@ -41,6 +41,7 @@ export const IMAGE_FEEDS: Record<string, string> = {
 export const PCTX_ASSET = 'pctx-x86_64-unknown-linux-gnu.tar.gz';
 // the static build: the agent image's glibc (bookworm) is older than the standard build needs
 export const CBM_ASSET = 'codebase-memory-mcp-linux-amd64-portable.tar.gz';
+export const RTK_ASSET = 'rtk-oss-x86_64-unknown-linux-musl.tar.gz'; // the Apache-2.0 edition, a static build
 
 // The newest version of an npm package past `current` and older than the grace period, or undefined.
 export async function npmCandidate(
@@ -91,7 +92,7 @@ export async function imageCandidate(
 }
 
 // The newest version of one of the agent image's build pins past `current` (pctx and codebase-memory-mcp with their
-// archive's checksum).
+// archive's checksum; rtk-oss too).
 export async function buildCandidate(
   src: Sources,
   name: string,
@@ -109,6 +110,11 @@ export async function buildCandidate(
   if (name === 'codebase-memory-mcp') {
     const [version = ''] = current.split('@');
     const got = pick(await githubReleases(src, 'DeusData/codebase-memory-mcp', { asset: CBM_ASSET }), version, now);
+    return got?.digest ? `${got.version}@${got.digest}` : undefined;
+  }
+  if (name === 'rtk-oss') {
+    const [version = ''] = current.split('@');
+    const got = pick(await githubReleases(src, 'rtk-ai/rtk', { asset: RTK_ASSET }), version, now);
     return got?.digest ? `${got.version}@${got.digest}` : undefined;
   }
   return undefined;

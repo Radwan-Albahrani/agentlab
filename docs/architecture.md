@@ -981,7 +981,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   completed/cancelled/failed/interrupted/rolled_back); a T3 that doesn't answer on its port within a minute of that
   restart goes back to the version before, held.
 - **Third-party versions** (`versions.json`): every stack's images (File Browser, Traefik, cloudflared, Bark, GOWA,
-  Valkey, Tinyauth) and what the agent image builds from (its Node base, git, ttyd, pctx with its checksum). The
+  Valkey, Tinyauth) and what the agent image builds from (its Node base, git, ttyd, pctx and rtk-oss with their checksums). The
   host's daily `deps-upgrade` moves each to its newest release 7 days old (the project's GitHub release date, Node's
   from nodejs.org; git's tag date), in the tag shape it runs (`2.0.2-stable` moves to `2.1.0-stable`, never a beta),
   once its registry has it (pinned by digest when it was); the next `update` deploys them. A stack whose pinned image

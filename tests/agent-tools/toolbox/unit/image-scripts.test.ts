@@ -268,6 +268,67 @@ test('the policy hooks the agent tools to it', () => {
   expect(first?.hooks[0]?.command).toBe('/usr/local/bin/use-t3-threads');
 });
 
+test('the policy hooks every Bash command to rtk, switchable, beside the subagent hook', () => {
+  const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
+    hooks: { PreToolUse: { matcher: string; hooks: { type: string; command: string; timeout: number }[] }[] };
+  };
+  const bash = settings.hooks.PreToolUse.find((h) => h.matcher === 'Bash');
+  expect(bash?.hooks).toEqual([{ type: 'command', command: '/usr/local/bin/rtk-hook claude', timeout: 5 }]);
+  expect(settings.hooks.PreToolUse).toHaveLength(2);
+  const dockerfile = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  expect(dockerfile).toContain('COPY --chmod=755 image/rtk-hook /usr/local/bin/');
+  expect(dockerfile).toContain('rtk-oss-x86_64-unknown-linux-musl.tar.gz'); // the Apache-2.0 edition only
+  expect(dockerfile).toContain('RTK_TELEMETRY_DISABLED=1');
+});
+
+// rtk-hook with a stand-in `rtk` that records what it was asked and answers like `rtk hook`.
+function rtkHook(settings: string | null, rtk: string | null = '#!/bin/sh\necho "rtk $*" >> "$HOME/ran"; cat\n'): Ran {
+  const home = join(dir, 'home');
+  mkdirSync(home, { recursive: true });
+  if (settings !== null) {
+    mkdirSync(join(home, '.config', 'agent'), { recursive: true });
+    writeFileSync(join(home, '.config', 'agent', 'settings.json'), settings);
+  }
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  if (rtk !== null) executable(join(bin, 'rtk'), rtk);
+  const path = `${bin}:${PATH.split(':')
+    .filter((p) => !existsSync(join(p, 'rtk')))
+    .join(':')}`;
+  return run(['sh', join(IMAGE, 'rtk-hook'), 'claude'], { PATH: path, HOME: home }, '{"tool_name":"Bash"}');
+}
+
+test('rtk-hook hands the hook call to rtk, by default and when the setting is on', () => {
+  for (const settings of [null, '{}', '{"token_efficiency": true}']) {
+    rmSync(join(dir, 'home'), { recursive: true, force: true });
+    const out = rtkHook(settings);
+    expect(out.code).toBe(0);
+    expect(out.stdout).toBe('{"tool_name":"Bash"}'); // rtk's answer, stdin passed through
+    expect(readFileSync(join(dir, 'home', 'ran'), 'utf8')).toBe('rtk hook claude\n');
+  }
+});
+
+test('rtk-hook does nothing while token efficiency is off, with the key spaced either way', () => {
+  for (const settings of ['{"token_efficiency": false}', '{"token_efficiency":false,"code_mode":true}']) {
+    rmSync(join(dir, 'home'), { recursive: true, force: true });
+    const out = rtkHook(settings);
+    expect({ code: out.code, stdout: out.stdout }).toEqual({ code: 0, stdout: '' });
+    expect(existsSync(join(dir, 'home', 'ran'))).toBe(false);
+  }
+});
+
+test('rtk-hook lets the command run as asked when rtk is missing or fails', () => {
+  const missing = rtkHook(null, null);
+  expect({ code: missing.code, stdout: missing.stdout }).toEqual({ code: 0, stdout: '' });
+  rmSync(join(dir, 'bin'), { recursive: true, force: true });
+  const failing = rtkHook(null, '#!/bin/sh\necho partial; echo boom >&2; exit 2\n'); // exit 2 would block the command
+  expect({ code: failing.code, stdout: failing.stdout, stderr: failing.stderr }).toEqual({
+    code: 0,
+    stdout: '',
+    stderr: '',
+  });
+});
+
 test("the policy lets a worktree's chat reach the workspace its links point into, without asking", () => {
   const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
     permissions: { additionalDirectories: string[] };
