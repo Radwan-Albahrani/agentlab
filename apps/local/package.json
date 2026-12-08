@@ -2,7 +2,7 @@
   "name": "@agentlab/local",
   "private": true,
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "scripts": {
     "build": "bun src/build.ts",
     "start": "bun src/main.ts"
