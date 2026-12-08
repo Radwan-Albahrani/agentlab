@@ -9,6 +9,10 @@ const files = Object.entries(sources).map(([path, text]) => ({
   path: path.replace(/^(?:\.\.\/)+apps\/web\/src\//, ''),
   text,
 }));
+// the unit tests' setup uses a ds export too (it clears the toasts after every test)
+const support = Object.values(
+  import.meta.glob<string>('../../support/setup.ts', { query: '?raw', import: 'default', eager: true }),
+);
 
 /** Each file (outside `allowed`) where `pattern` matches, with what it matched. */
 function offenders(pattern: RegExp, allowed: (path: string) => boolean = () => false): string[] {
@@ -148,7 +152,8 @@ describe('architecture', () => {
       // the index re-exports everything, so it never counts as a use
       const unused = exported.filter(
         ({ path, name }) =>
-          !files.some((f) => f.path !== path && f.path !== 'ds/index.ts' && new RegExp(`\\b${name}\\b`).test(f.text)),
+          !files.some((f) => f.path !== path && f.path !== 'ds/index.ts' && new RegExp(`\\b${name}\\b`).test(f.text)) &&
+          !support.some((text) => new RegExp(`\\b${name}\\b`).test(text)),
       );
       expect(exported.length).toBeGreaterThan(50);
       expect(unused.map(({ path, name }) => `${path}: ${name}`)).toEqual([]);
