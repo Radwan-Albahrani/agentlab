@@ -356,7 +356,13 @@ export function companionRouting(v: View, name: string): Json {
   const list = apps(v.ctx.cluster, name);
   const config = v.hub.companions.config(name);
   const r = config.routing(list);
-  return { notices: r.notices, rules: r.rules, broken: r.broken, apps: list, home: config.read(list).home };
+  return {
+    notices: r.notices,
+    rules: r.rules,
+    broken: r.broken,
+    apps: list,
+    home: v.hub.companions.settingsOf(name).home,
+  };
 }
 
 // A dry run: where a notice of `kind` about the example work in `b` would go now, decided as the companion decides
@@ -393,7 +399,7 @@ export function companionRoutingTry(v: View, name: string, b: Json): Json {
     .companion(name)
     .apps.filter((a) => a.state === 'live')
     .map((a) => a.id);
-  const home = config.read(list).home;
+  const home = v.hub.companions.settingsOf(name).home;
   const where = (k: policy.NoticeKind): Json => {
     const d = policy.decide(k, event, rules, r.notices, home, live);
     const to = d.to === policy.ORIGIN ? event.origin || home : d.to;

@@ -157,6 +157,7 @@ async function checkSetup(): Promise<void> {
 export async function run(): Promise<void> {
   for (const d of [DATA, FILES, drafts.DRAFTS, outbox.OUTBOX]) mkdirSync(d, { recursive: true });
   jobs.useQueues(connection());
+  await channels.learnSettings(); // which channel is home and which are off, before they plug in
   channels.plug(); // before the migration: what it carries over speaks through them
   await migrate();
   decisions.restore();

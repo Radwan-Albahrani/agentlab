@@ -2,7 +2,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHANNELS_PORT } from '@agentlab/core/channels';
-import type { Keys } from './api.ts';
+
+export interface Keys {
+  control: string;
+  companions: ReadonlyMap<string, string>; // companion name -> its key
+}
 
 export interface Env {
   port: number;

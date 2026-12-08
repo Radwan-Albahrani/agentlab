@@ -22,6 +22,7 @@ COPY --from=deps /app/package.json ./
 COPY --from=deps /app/node_modules/ node_modules/
 COPY --from=deps /app/packages/ packages/
 COPY --from=deps /app/apps/channels/src/ apps/channels/src/
+COPY --from=deps /app/apps/channels/drizzle/ apps/channels/drizzle/
 COPY --from=deps /app/apps/channels/package.json /app/apps/channels/tsconfig.json apps/channels/
 USER 10003:10003
 EXPOSE 8794 8791

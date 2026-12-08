@@ -5,7 +5,7 @@
 //   bun test --isolate ./tests/companion/app/integration/.remote
 import './channels.ts';
 import '../../../support/env.ts';
-import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
 import type { Directory, Inbound, Lookup, LookupCall, Policy, Query, Send, Sent } from '@agentlab/core/channels';
 import * as chat from '#companion/src/chat/index.ts';
@@ -168,5 +168,35 @@ describe('policy: each channel is told who may give work there', () => {
     expect(config.accessList()).toContain('work-slack/U_CARA');
     await channels.tellPolicies();
     expect(links['work-slack'].policies.at(-1)?.access).toEqual(['U_BEN', 'U_CARA']);
+  });
+});
+
+describe('settings: what the owner set on each attachment, as the service keeps it', () => {
+  const list = (home: string, paused: string[] = []): Parameters<typeof config.useSettings>[0] =>
+    ['leafy-slack', 'leafy-whatsapp', 'work-slack'].map((channel) => ({
+      channel,
+      companion: 'leafy',
+      app: channel.endsWith('whatsapp') ? 'whatsapp' : 'slack',
+      home: channel === home,
+      paused: paused.includes(channel),
+    }));
+  afterEach(() => {
+    config.useSettings([]);
+    chat.setPaused([]);
+  });
+
+  test('the home channel is the one flagged, by its key; none flagged leaves the first channel', () => {
+    expect(config.home()).toBe('');
+    config.useSettings(list('leafy-whatsapp', ['work-slack']));
+    expect([config.home(), config.paused()]).toEqual(['whatsapp', ['work-slack']]);
+  });
+
+  test('a setting the service tells while the companion runs changes home and pauses at once', async () => {
+    config.useSettings(list('leafy-slack'));
+    await channels.heard({ kind: 'setting', channel: 'leafy-whatsapp', home: true, paused: false });
+    await channels.heard({ kind: 'setting', channel: 'leafy-slack', home: false, paused: true });
+    expect([config.home(), config.paused()]).toEqual(['whatsapp', ['slack']]);
+    expect(chat.home()).toBe('whatsapp');
+    expect(await chat.post('C0123ABC', null, 'hi')).toBeNull(); // Slack is turned off now
   });
 });

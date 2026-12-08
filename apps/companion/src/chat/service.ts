@@ -2,7 +2,15 @@
 // keyed as config.keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
 // policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
 import { readFileSync } from 'node:fs';
-import { companionQueueUser, inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/core/channels';
+import {
+  channels as api,
+  companionQueueUser,
+  inboundQueue,
+  INBOUND_JOB,
+  Inbound,
+  type Policy,
+} from '@agentlab/core/channels';
+import { invoke } from '@agentlab/core';
 import { connection, defineJob, handle, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Worker } from 'bullmq';
 import { normalise, type Field } from '@agentlab/platform/companion';
@@ -46,6 +54,19 @@ function serviceLink(channel: string): ChannelLink {
   outbox ??= new Outbox(channelsQueue(), config.ID);
   lookups ??= new SyncLookups(service);
   return new ServiceLink({ channel, service, outbox, lookups, log: config.log });
+}
+
+// What the owner set on this companion's attachments (home, paused), asked of the service; unchanged while it is down.
+export async function learnSettings(): Promise<void> {
+  if (!config.CHANNELS.length) return;
+  const service = new Service(config.CHANNELS_URL, config.CHANNELS_KEY);
+  try {
+    config.useSettings(
+      await invoke(api.settings, {}, { base: service.base, headers: service.headers(), timeoutMs: 10_000 }),
+    );
+  } catch (error) {
+    config.log.warn('the channels service did not give its settings:', String(error));
+  }
 }
 
 // A RemoteTransport per attached channel, plugged into chat (main.ts, before anything speaks through them; tests with
@@ -126,6 +147,11 @@ export async function heard(ev: Inbound): Promise<void> {
   if (ev.kind === 'grant') {
     config.giveAccess(r.t.up(ev.user), ev.on);
     told.delete(r.t.id);
+    return;
+  }
+  if (ev.kind === 'setting') {
+    config.useSetting(ev.channel, ev.home, ev.paused);
+    chat.setPaused(config.paused());
     return;
   }
   await r.t.deliver(ev);

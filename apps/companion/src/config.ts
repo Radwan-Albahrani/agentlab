@@ -10,6 +10,7 @@ import {
   type Field,
   type GithubPair,
 } from '@agentlab/platform/companion';
+import type { ChannelSetting } from '@agentlab/core/channels';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
@@ -257,14 +258,28 @@ export function config(): ConfigSnapshot {
   return COMP.config();
 }
 
-// The app the owner made home on the hub ('' when none is set: chat.home() then takes its first app).
-export function home(): string {
-  return COMP.config().home;
+// What the owner set on this companion's attachments, as the channels service keeps it: asked at start, then told
+// whenever it changes.
+let settings: readonly ChannelSetting[] = [];
+
+export function useSettings(list: readonly ChannelSetting[]): void {
+  settings = list;
 }
 
-// The apps the owner turned off on the hub (chat reads them once, at start: pausing restarts the companion).
+export function useSetting(channel: string, home: boolean, paused: boolean): void {
+  settings = settings.map((s) => (s.channel === channel ? { ...s, home, paused } : s));
+}
+
+// The key of the channel the owner made home ('' when none is set: chat.home() then takes its first channel).
+export function home(): string {
+  const made = settings.find((s) => s.home);
+  const channel = CHANNELS.find((c) => c.channel === made?.channel);
+  return channel ? keyFor(channel) : '';
+}
+
+// The keys of the channels the owner turned off (chat reads them as channels plug in, and when told of a change).
 export function paused(): string[] {
-  return COMP.config().paused;
+  return CHANNELS.filter((c) => settings.some((s) => s.channel === c.channel && s.paused)).map(keyFor);
 }
 
 export function noticePrefs(): Record<string, string> {

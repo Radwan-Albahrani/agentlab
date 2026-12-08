@@ -163,16 +163,12 @@ describe("the hub's config.db", () => {
     db.run('create table unrelated (x)');
     expect(fresh()).toEqual(noConfig());
     for (const stmt of CONFIG_SQL.split('--> statement-breakpoint')) db.run(stmt);
-    db.run("insert into channel_settings values ('telegram', 1, 0, 1.0, 'owner@example.com')");
-    db.run("insert into channel_settings values ('slack', 0, 1, 1.0, 'owner@example.com')");
     db.run("insert into notice_prefs values ('approval', 'telegram', 1.0, '')");
     const rule = { id: 'a1', position: 0, enabled: true, match: {}, action: { do: 'approval' }, note: '' };
     db.run("insert into routing_rules values ('a1', 0, 1, '{}', '{\"do\": \"approval\"}', '', 1.0, '')");
     db.run("insert into instructions values ('companion', 'Be brief.', 1.0, '')");
     db.run("insert into channel_features values ('telegram', 'topics', 'false', 1.0, '')");
     const full = {
-      home: 'telegram',
-      paused: ['slack'],
       notices: { approval: 'telegram' },
       rules: [rule],
       instructions: { companion: 'Be brief.' },
@@ -184,7 +180,6 @@ describe("the hub's config.db", () => {
       ['instructions', { instructions: {} }],
       ['routing_rules', { rules: [] }],
       ['notice_prefs', { notices: {} }],
-      ['channel_settings', { home: '', paused: [] }],
     ] as const) {
       db.run(`drop table ${table}`);
       Object.assign(full, gone);

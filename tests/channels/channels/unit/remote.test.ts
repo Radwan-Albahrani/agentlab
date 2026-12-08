@@ -4,7 +4,7 @@
 // the service said, answers go back through the actor to the app, a send never throws, files travel through the
 // spool, and the companion's policy decides who may give work.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Action, Button, Message } from '@agentlab/platform/chat';
@@ -24,9 +24,9 @@ import type {
   Sent,
 } from '@agentlab/core/channels';
 import { logger } from '@agentlab/platform/log';
-import { ChannelActor, type Opener, type Sink } from '#channels/src/actor.ts';
-import { openDb, policyOf, type Db } from '#channels/src/db/index.ts';
-import { NO_HOOKS } from '#channels/src/hooks.ts';
+import { ChannelActor, type ActorDeps, type Opener, type Sink } from '#channels/src/features/channels/index.ts';
+import { depsOf, openMemory, seedChannel, type Memory } from '../../support/db.ts';
+import { NO_HOOKS } from '#channels/src/features/channels/utils/hooks.ts';
 
 const log = logger('remote-test', () => {});
 const OWNER = String(OWNER_ID);
@@ -90,7 +90,8 @@ interface Side {
   link: InProcess;
   fake: FakeChannel;
   heard: Message[];
-  db: Db;
+  memory: Memory;
+  deps: ActorDeps;
 }
 
 interface World {
@@ -102,7 +103,13 @@ interface World {
 const worlds: World[] = [];
 afterEach(async () => {
   await settled();
-  for (const w of worlds.splice(0)) for (const s of w.sides) await s.actor.stop();
+  for (const w of worlds.splice(0)) {
+    for (const s of w.sides) {
+      await s.actor.stop();
+      s.memory.close();
+    }
+    rmSync(w.dir, { recursive: true, force: true });
+  }
 });
 
 function world(): World {
@@ -134,10 +141,9 @@ async function side(
   writeFileSync(join(secrets, 'telegram-owner.txt'), OWNER);
   writeFileSync(join(secrets, 'telegram-bot-token.txt'), '123:TEST');
   const channel: Channel = { id, app: 'telegram', owner: 'sam', label: id, attach: [attach('leafy')] };
-  const db = openDb('');
+  const memory = openMemory();
   const paths = { secrets: join(w.dir, 'secrets'), spool: join(w.dir, 'spool') };
-  const actor = new ChannelActor(channel, {
-    db,
+  const deps = depsOf(memory.db, {
     log,
     sink: w.sink,
     hooks: NO_HOOKS,
@@ -146,6 +152,8 @@ async function side(
     watchMs: 60_000,
     ...(approve ? { approve } : {}),
   });
+  seedChannel(deps, channel);
+  const actor = new ChannelActor(channel, deps);
   const link = new InProcess(actor, 'leafy');
   const t = new RemoteTransport({
     channel: id,
@@ -165,7 +173,7 @@ async function side(
   w.sink.transports.set(id, t);
   await actor.start();
   await t.connect();
-  const s: Side = { actor, t, link, fake: fakes[0] as FakeChannel, heard, db };
+  const s: Side = { actor, t, link, fake: fakes[0] as FakeChannel, heard, memory, deps };
   w.sides.push(s);
   return s;
 }
@@ -282,5 +290,5 @@ test("the companion's policy is the channel's: who may give work, dry run, its f
   const s = await side(w, 'leafy-telegram', true);
   const policy: Policy = { access: ['2002'], dryRun: false, features: { auto_settle: true } };
   await s.t.pushPolicy(policy);
-  expect(policyOf(s.db, 'leafy-telegram', 'leafy')).toEqual(policy);
+  expect(s.deps.policies.of('leafy-telegram', 'leafy')).toEqual(policy);
 });

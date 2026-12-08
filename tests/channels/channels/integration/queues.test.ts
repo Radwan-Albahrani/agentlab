@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { inboundQueue, outboundQueue, type Inbound, type Outbound, type Sent } from '@agentlab/core/channels';
 import { add, connection, queueOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import { NotLive } from '#channels/src/errors.ts';
-import { outboundJob, QueueSink, sendWorker } from '#channels/src/queues.ts';
+import { NotLive } from '#channels/src/features/channels/errors.ts';
+import { outboundJob, QueueSink, sendWorker } from '#channels/src/features/channels/jobs.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 
@@ -79,7 +79,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     let live = false;
     workers.push(
       sendWorker('home-slack', 'leafy', conn, (data): Promise<Sent> => {
-        if (!live) return Promise.reject(new NotLive('connecting'));
+        if (!live) return Promise.reject(new NotLive({ state: 'connecting' }));
         ran.push(data);
         return Promise.resolve({ ts: `${ran.length}.0`, thread: null, refused: null });
       }),

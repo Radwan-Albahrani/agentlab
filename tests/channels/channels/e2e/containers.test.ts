@@ -15,8 +15,9 @@ import {
   type Channel,
   type ChannelStatus,
 } from '@agentlab/core/channels';
-import { channels, openDb, store } from '#channels/src/db/index.ts';
-import { Lifecycle } from '#channels/src/machine.ts';
+import { openChannels } from '#channels/src/utils/db.ts';
+import { Lifecycle } from '#channels/src/features/channels/machine.ts';
+import { reposOf } from '../../support/db.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
 
 const IMAGE = process.env['AGENTLAB_CHANNELS_IMAGE'] ?? '';
@@ -56,7 +57,8 @@ function write(path: string, text: string): void {
 
 // channels.db with each channel offline, Slack after 7 retries (the cap is 8), and WhatsApp's session and who linked it.
 function staleDb(path: string): void {
-  const db = openDb(path);
+  const { db, close } = openChannels(path);
+  const repos = reposOf(db);
   for (const [c, retries] of [
     [SLACK, 7],
     [WHATSAPP, 2],
@@ -71,15 +73,11 @@ function staleDb(path: string): void {
       life.send({ type: 'RETRY' });
       life.send({ type: 'DROPPED' });
     }
-    db.insert(channels).values({ id: c.id, config: c, snapshot, updated: 1 }).run();
+    repos.channels.sync([c], 1);
+    repos.channels.saveSnapshot(c.id, snapshot, 1);
   }
-  db.insert(store)
-    .values([
-      { channel: WHATSAPP.id, key: 'wa:device', value: 'leafy' },
-      { channel: WHATSAPP.id, key: 'wa:meta', value: { owner: OWNER } },
-    ])
-    .run();
-  db.$client.close();
+  repos.store.put(WHATSAPP.id, { 'wa:device': 'leafy', 'wa:meta': { owner: OWNER } });
+  close();
 }
 
 function logs(): string {

@@ -88,8 +88,9 @@ export function collision(app: ChatApp, attach: readonly Attachment[]): string {
   return defaults > 1 ? 'a channel has at most one default companion' : '';
 }
 
+export const WHATSAPP_LINK_STATES = ['qr', 'code', 'failed'] as const;
 export const WhatsappLink = z.strictObject({
-  state: z.enum(['qr', 'code', 'failed']),
+  state: z.enum(WHATSAPP_LINK_STATES),
   qr: z.string().optional(),
   code: z.string().optional(),
   expires: z.number().optional(),
@@ -97,6 +98,17 @@ export const WhatsappLink = z.strictObject({
   at: z.number().optional(),
 });
 export type WhatsappLink = z.infer<typeof WhatsappLink>;
+
+// What the owner set for a companion on one channel's attachment: whether that app is where what belongs to no
+// conversation reaches them (home, one app a companion), and whether the companion is turned off there.
+export const ChannelSetting = z.strictObject({
+  channel: ChannelId,
+  companion: CompanionName,
+  app: z.enum(CHAT_APPS),
+  home: z.boolean(),
+  paused: z.boolean(),
+});
+export type ChannelSetting = z.infer<typeof ChannelSetting>;
 
 // What anyone allowed to see a channel sees; admins see app, state and reason only (the hub cuts the rest).
 export const ChannelStatus = z.strictObject({
@@ -234,6 +246,8 @@ export const Inbound = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('directory'), channel: ChannelId, directory: Directory }),
   // the owner gave `user` access (or took it back) in the chat itself (WhatsApp's /allow): the companion keeps it
   z.strictObject({ kind: z.literal('grant'), channel: ChannelId, user: z.string(), on: z.boolean() }),
+  // the owner made this channel's app home for the companion, or turned it off or on (see ChannelSetting)
+  z.strictObject({ kind: z.literal('setting'), channel: ChannelId, home: z.boolean(), paused: z.boolean() }),
 ]);
 export type Inbound = z.infer<typeof Inbound>;
 
@@ -482,6 +496,29 @@ export const channels = {
     method: 'POST',
     path: '/api/channels/policy',
     input: z.strictObject({ channel: ChannelId, policy: Policy }),
+    output: Done,
+  }),
+  // every attachment's home and paused setting (the control key), or the caller companion's own (its key)
+  settings: call({
+    method: 'GET',
+    path: '/api/channels/settings',
+    input: z.object({}),
+    output: z.array(ChannelSetting),
+  }),
+  // the control key's: make `companion`'s `app` home, or turn it off or on there; refused with why when the rules say
+  // no (a paused app can't be home, the home can't be paused, the last app stays on)
+  setting: call({
+    method: 'POST',
+    path: '/api/channels/setting',
+    input: z.strictObject({
+      companion: CompanionName,
+      app: z.enum(CHAT_APPS),
+      change: z.discriminatedUnion('set', [
+        z.strictObject({ set: z.literal('home') }),
+        z.strictObject({ set: z.literal('paused'), paused: z.boolean() }),
+      ]),
+      by: z.string().max(200),
+    }),
     output: Done,
   }),
   // the control key's: start linking a WhatsApp channel to the person's phone (a QR code, or a code for `phone`)

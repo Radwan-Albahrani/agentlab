@@ -90,6 +90,8 @@ void loop('web push', PUSH_POLL * 1000, () =>
   }),
 );
 
+void loop('channel settings', 30_000, () => hub.settings.refresh());
+
 // the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
 void hub.agents.summaries(ids(hub.cluster()));
 

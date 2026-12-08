@@ -7,20 +7,30 @@ companion talks to its chat apps only through it.
 
 - **Adapters**: each app's transport comes from `@agentlab/platform/chat` (loaded by id from the registry in
   `@agentlab/core/chat-apps`), built from a context this service makes: the channel's secrets folder, its rows in
-  `channels.db`, and default handling made from its attachments.
-- **Lifecycle** (`src/machine.ts`): `unconfigured → connecting → live`, `pairing`, `offline` (retry n of 8, backoff to
+  `channels.db`, and default handling made from its attachments. The adapters stay in `@agentlab/platform/chat`: the companion uses its Slack transport, the remote transport and the text helpers too, and its tests drive all four adapters with fakes.
+- **Lifecycle** (`src/features/channels/machine.ts`): `unconfigured → connecting → live`, `pairing`, `offline` (retry n of 8, backoff to
   5 min), `failed` (typed reason), `paused`, `removing → removed`. An illegal move throws; the snapshot is persisted.
 - **Inbound**: what a channel hears is routed to one attached companion (the thread's owner, then a trigger word or
   name, then the channel's default for a DM or bare mention, else nobody) and queued on `channel-in.<companion>` with
   job id `<channel>.<conversation>.<event ts>`, so a re-delivery never queues twice.
 - **Outbound**: a companion's sends on `channel-out.<channel>` (job id `<companion>.<key>`, one at a time); its
-  `beforeSend` and `render` hooks run, then the safety floor (`src/floor.ts`), which nothing can loosen.
-- **Hooks** (`src/hooks.ts`): a companion may take over `canGiveWork`, `isTriggered`, `route`, `onInbound`, `render`
+  `beforeSend` and `render` hooks run, then the safety floor (`utils/floor.ts`), which nothing can loosen.
+- **Hooks** (`utils/hooks.ts`): a companion may take over `canGiveWork`, `isTriggered`, `route`, `onInbound`, `render`
   and `beforeSend` by serving `@agentlab/core/channels` `hooks` at its attachment's URL; a slow, failing or
   wrong-version hook counts as not there and the default decides.
-- **API** (`src/api.ts`, :8794): `GET /api/channels`, `POST /api/channels/query` (a companion's key, through channels it
-  is attached to), `POST /api/channels/apply` and `/control` (the control key). Attachments that collide on one channel
-  (a trigger word for two companions, two defaults) are refused whole.
+- **Settings**: which of a companion's apps is its home and which the owner turned off live on each attachment
+  (`home`, `paused`), and the service's rules decide what is allowed (`utils/setting-rules.ts`). The hub reads them
+  (`GET /api/channels/settings`, a companion's key its own) and changes them (`POST /api/channels/setting`); the
+  companion asks at start and is told of each change as a `setting` event.
+- **Storage** (`channels.db`, Drizzle, `drizzle/`): channels, attachments (with their trigger words and access), policies,
+  threads, contacts, the adapters' store, WhatsApp links and the watch buttons, in tables with foreign keys that
+  cascade (a channel or attachment the cluster drops takes everything on it), times in milliseconds. Starting on an
+  older database converts it once, a copy kept in `backups/` first; what pointed at nothing is logged and left out.
+- **API** (`src/features/channels/controller.ts`, :8794): `GET /api/channels`, `GET /api/channels/settings`,
+  `POST /api/channels/query` and `/policy` (a companion's key, through channels it is attached to),
+  `POST /api/channels/apply`, `/setting`, `/link` and `/control` (the control key). Attachments that collide on one
+  channel (a trigger word for two companions, two defaults) are refused whole. GOWA's webhook (`/whatsapp/<channel>`,
+  :8791, on each WhatsApp channel's own network) goes through the same controller.
 
 Env: `CHANNELS_DATA` (/data: channels.db, files/, spool/), `CHANNELS_SECRETS` (/secrets/<channel id>/),
 `CHANNELS_KEYS` (/keys: control.key, companions/<name>.key), `AGENTLAB_QUEUE` (the person's Valkey socket).

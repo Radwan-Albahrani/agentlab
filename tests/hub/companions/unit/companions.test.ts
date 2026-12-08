@@ -14,7 +14,8 @@ import * as policy from '@agentlab/core/policy';
 import { person } from '@agentlab/platform/cluster';
 import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as actions from '#hub/src/actions.ts';
 import { apps } from '#hub/src/cluster.ts';
@@ -191,7 +192,22 @@ function bothOnAdmin(more: Record<string, string[]> = {}): void {
     conf['companions'] = (conf['companions'] as Json[]).map((c) => ({ ...c, agent: 'admin' }));
     conf['channels'] = Object.entries(apps).flatMap(([name, list]) => channelsOf(name, person(ADMIN_EMAIL), list));
   });
+  // the channels service has them attached, each companion's first app home
+  const homed = new Set<string>();
+  t.up.channelSettings[person(ADMIN_EMAIL)] = t.hub.cluster().channels.flatMap((ch) =>
+    ch.attach.map((a) => {
+      const home = !homed.has(a.companion);
+      homed.add(a.companion);
+      return { channel: ch.id, companion: a.companion, app: ch.app, home, paused: false };
+    }),
+  );
 }
+
+// what the channels service keeps for a companion: [app, home, paused] of each attachment
+const kept = (name: string): unknown[] =>
+  (t.up.channelSettings[person(ADMIN_EMAIL)] ?? [])
+    .filter((s) => s.companion === name)
+    .map((s) => [s.app, s.home, s.paused]);
 
 describe('chat apps', () => {
   test("the chat apps come from the config, and each one's link from the heartbeat", async () => {
@@ -274,19 +290,16 @@ describe('chat apps', () => {
     expect(await act('scout', 'home', { app: 'telegram' })).toContain('Telegram is home');
     expect(homes()).toEqual(['telegram']);
     for (const refused of ['whatsapp', '']) await refusal(act('scout', 'home', { app: refused }));
-    expect(rowsOf(db, 'select app, home, by from channel_settings order by app')).toEqual([
-      ['slack', 0, 'local'],
-      ['telegram', 1, 'local'],
+    expect(kept('scout')).toEqual([
+      ['slack', false, false],
+      ['telegram', true, false],
     ]);
-    bothOnAdmin(); // telegram taken off: the first app is home again, as the bot reads it
-    expect(t.hub.companions.config('scout').read(apps(t.hub.cluster(), 'scout'))).toEqual({
-      home: 'slack',
-      paused: [],
-    });
-  }, 20_000); // making config.db runs its migrations, which a loaded run can hold past 5 s
+    bothOnAdmin(); // telegram taken off: the first app is home again
+    expect(t.hub.companions.settingsOf('scout')).toEqual({ home: 'slack', paused: [] });
+    expect(existsSync(db)).toBe(false); // the hub keeps none of it in config.db now
+  });
 
-  test('pausing a channel writes config and restarts, and never takes the home or the last', async () => {
-    const db = join(folder('scout'), 'config.db');
+  test('pausing a channel restarts the companion, and never takes the home or the last', async () => {
     bothOnAdmin({ scout: ['slack', 'telegram'] });
     expect(await refusal(act('scout', 'pause', { app: 'slack' }))).toContain('home');
     expect(await act('scout', 'pause', { app: 'telegram' })).toContain('Telegram is paused');
@@ -294,12 +307,12 @@ describe('chat apps', () => {
     const telegram = (page('scout')['apps'] as Json[])[1];
     expect([telegram?.['paused'], telegram?.['state']]).toEqual([true, 'paused']);
     expect(await refusal(act('scout', 'home', { app: 'telegram' }))).toContain('paused');
-    expect(rowsOf(db, 'select app, home, paused from channel_settings order by app')).toEqual([
-      ['slack', 1, 0],
-      ['telegram', 0, 1],
+    expect(kept('scout')).toEqual([
+      ['slack', true, false],
+      ['telegram', false, true],
     ]);
     expect(await act('scout', 'pause', { app: 'telegram', paused: false })).toContain('Telegram is on again');
-    expect(t.hub.companions.config('scout').read(['slack', 'telegram']).paused).toEqual([]);
+    expect(t.hub.companions.settingsOf('scout').paused).toEqual([]);
     // a home no longer among its apps: pausing the one app left is still refused
     bothOnAdmin({ scout: ['slack'] });
     await refusal(act('scout', 'pause', { app: 'slack' }));
@@ -440,10 +453,30 @@ describe('chat apps', () => {
   });
 
   test('a new config is seeded with the first app', () => {
-    expect(t.hub.companions.config('helper').read(apps(t.hub.cluster(), 'helper'))).toEqual({
-      home: 'telegram',
-      paused: [],
-    });
+    expect(t.hub.companions.settingsOf('helper')).toEqual({ home: 'telegram', paused: [] });
+  });
+
+  test("an older config.db's home and paused rows go to the channels service once, then the table is dropped", async () => {
+    bothOnAdmin({ scout: ['slack', 'telegram'] });
+    mkdirSync(folder('scout'), { recursive: true });
+    const old = new Database(join(folder('scout'), 'config.db'), { create: true });
+    old.run(
+      'create table channel_settings (app text primary key, home integer, paused integer, by text, updated real)',
+    );
+    old.run("insert into channel_settings values ('slack', 1, 0, 'local', 1), ('telegram', 0, 1, 'local', 1)");
+    old.close();
+    const config = t.hub.companions.config('scout');
+    expect(config.legacySettings()?.length).toBeGreaterThan(0);
+    await t.hub.settings.refresh();
+    expect(config.legacySettings()).toBeNull();
+    expect(existsSync(join(folder('scout'), '.pre-channels-v2', 'config.db'))).toBe(true);
+    expect(kept('scout')).toEqual([
+      ['slack', true, false],
+      ['telegram', false, true],
+    ]);
+    expect(t.hub.companions.settingsOf('scout')).toEqual({ home: 'slack', paused: ['telegram'] });
+    await t.hub.settings.refresh(); // nothing left to hand over
+    expect(t.up.channelsAsked.filter((c) => c.path.endsWith('/setting'))).toHaveLength(2); // home, then paused
   });
 
   test('a Slack and a Telegram companion on one agent, side by side', async () => {

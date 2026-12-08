@@ -168,13 +168,9 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0001_v2', timestamp: Date.UTC(2026, 11, 8), sql: V2 },
 ];
 
-// config.db as the hub makes it (the hub runs these; the companion only reads).
+// config.db as the hub makes it (the hub runs these; the companion only reads). Home and paused are the channels
+// service's, on each attachment; an older config.db's channel_settings table is folded into it by the hub, then dropped.
 export const CONFIG_SQL = `
-CREATE TABLE IF NOT EXISTS channel_settings (app TEXT PRIMARY KEY, home BOOLEAN NOT NULL DEFAULT 0,
-  paused BOOLEAN NOT NULL DEFAULT 0, updated FLOAT NOT NULL, by TEXT NOT NULL DEFAULT '');
---> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS channel_settings_home ON channel_settings (home) WHERE home = 1;
---> statement-breakpoint
 CREATE TABLE IF NOT EXISTS notice_prefs (kind TEXT PRIMARY KEY, dest TEXT NOT NULL, updated FLOAT NOT NULL,
   by TEXT NOT NULL DEFAULT '');
 --> statement-breakpoint

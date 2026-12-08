@@ -3,7 +3,7 @@
 import { expect, test } from 'bun:test';
 import { HOOKS_VERSION } from '@agentlab/core/channels';
 import { logger } from '@agentlab/platform/log';
-import { HttpHooks } from '#channels/src/hooks.ts';
+import { HttpHooks } from '#channels/src/features/channels/utils/hooks.ts';
 
 const BASE = 'http://leafy:8790';
 const ASK = { hook: 'render', channel: 'home-slack', conversation: 'D1', md: '**hi**' } as const;

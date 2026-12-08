@@ -187,7 +187,8 @@ export class RemoteTransport implements Transport {
         this.useDirectory(inbound.directory);
         return;
       case 'grant':
-        return; // the companion's own settings take it (channels.ts), not the transport
+      case 'setting':
+        return; // the companion takes these (chat/service.ts), not the transport
     }
   }
 

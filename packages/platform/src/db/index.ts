@@ -3,9 +3,14 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
+import { type SQL, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
+
+// A CHECK that column `name` holds one of `values` (a contract's enum).
+export const oneOf = (name: string, values: readonly string[]): SQL =>
+  sql.raw(`"${name}" in (${values.map((v) => `'${v.replaceAll("'", "''")}'`).join(', ')})`);
 
 export interface Opened {
   sqlite: Database;

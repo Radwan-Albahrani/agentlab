@@ -25,7 +25,8 @@ import {
   type Manage,
   type Usage,
 } from '@agentlab/core/host';
-import { channels, type ChannelStatus } from '@agentlab/core/channels';
+import { channels, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
+import { refusalOf } from '#channels/src/features/channels/utils/setting-rules.ts';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import { newestOwnerChat, readT3 } from '@agentlab/t3/db';
@@ -275,6 +276,8 @@ export class Upstream {
   hostAsked: { path: string; body: unknown }[] = [];
   // each person's channels service (http://channels-<person>:8794): its channels, and each call with the key it came with
   channelStatuses: Record<string, ChannelStatus[]> = {};
+  // what its owner set for each companion's attachments (the service keeps these)
+  channelSettings: Record<string, ChannelSetting[]> = {};
   channelsAsked: { person: string; path: string; body: unknown; key: string }[] = [];
   // Docket
   docketNeeds: Record<string, Partial<Output<typeof docket.needs>>> = {};
@@ -714,6 +717,21 @@ export class Upstream {
     serve(app, channels.list, (input, req) => {
       asked(channels.list.path, input, req.headers.authorization);
       return Promise.resolve(this.channelStatuses[person] ?? []);
+    });
+    serve(app, channels.settings, (input, req) => {
+      asked(channels.settings.path, input, req.headers.authorization);
+      return Promise.resolve(this.channelSettings[person] ?? []);
+    });
+    serve(app, channels.setting, (input, req) => {
+      asked(channels.setting.path, input, req.headers.authorization);
+      const mine = (this.channelSettings[person] ?? []).filter((s) => s.companion === input.companion);
+      const why = refusalOf(mine, input.app, input.change);
+      if (why) throw refuse(409, why);
+      for (const s of mine) {
+        if (input.change.set === 'home') s.home = s.app === input.app;
+        else if (s.app === input.app) s.paused = input.change.paused;
+      }
+      return Promise.resolve({ ok: true as const });
     });
     serve(app, channels.control, (input, req) => {
       asked(channels.control.path, input, req.headers.authorization);

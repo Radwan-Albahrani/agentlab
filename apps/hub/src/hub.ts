@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountsKey, accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
+import { CompanionConfig } from './db/config.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
@@ -14,6 +15,7 @@ import { cancelledRuns, T3Files } from './notify/t3.ts';
 import type { Watcher } from './notify/watcher.ts';
 import { WebPush } from './notify/webpush.ts';
 import type { Background } from './queue.ts';
+import { ChannelSettings } from './store/channel-settings.ts';
 import { Companions } from './store/companions.ts';
 import { Inbox } from './store/inbox.ts';
 import { Secrets, type MapEntry } from './store/secrets.ts';
@@ -46,6 +48,7 @@ export interface Hub {
   readonly background: Background;
   readonly companionApi: CompanionApi;
   readonly channels: ChannelsApi;
+  readonly settings: ChannelSettings; // what the owner set for each companion on its channels (the channels service's)
   readonly displayFile: string;
   build: string; // the web app's build, sent on every reply
   watcher: Watcher | null; // the phone-ping loop, when Bark is set up
@@ -85,6 +88,13 @@ export function makeHub(env: Env, parts: Parts): Hub {
     (id) => accountsKey(env.secrets, id),
     parts.fetch,
   );
+  const channels = new ChannelsApi(env.secrets, parts.fetch);
+  const settings = new ChannelSettings(
+    channels,
+    cluster,
+    (name) => new CompanionConfig(join(env.companions, name)),
+    log,
+  );
   return {
     env,
     log,
@@ -96,7 +106,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     changes: new Changes(),
     secrets,
-    companions: new Companions(env.companions, cluster, env.agents, secrets),
+    companions: new Companions(env.companions, cluster, env.agents, secrets, settings),
     stacks: new Stacks(env.rendered),
     inbox: new Inbox(env.data),
     phones,
@@ -115,7 +125,8 @@ export function makeHub(env: Env, parts: Parts): Hub {
       (name) => companionKey(env.secrets, name),
       parts.fetch,
     ),
-    channels: new ChannelsApi(env.secrets, parts.fetch),
+    channels,
+    settings,
     displayFile: displayFile(env.data),
     build: buildId(env.static),
     watcher: null,
