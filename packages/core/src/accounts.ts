@@ -335,6 +335,14 @@ export const accounts = {
     input: z.object({ kind: z.enum(['browser', 'app']), label: z.string().default(''), host: z.string().default('') }),
     output: PairLink,
   }),
+  // A browser's sign-in to T3's web app (the gate's "Open T3"): T3's Set-Cookie for a browser paired now, [] when it
+  // is signed in already or T3 can't be asked. Accounts mints the one-time credential and redeems it on localhost.
+  browserSession: call({
+    method: 'POST',
+    path: '/api/browser-session',
+    input: z.object({ cookie: z.string().default(''), userAgent: z.string().default(''), ip: z.string().default('') }),
+    output: z.object({ cookies: z.array(z.string()) }),
+  }),
   nudges: call({
     method: 'GET',
     path: '/api/nudges',

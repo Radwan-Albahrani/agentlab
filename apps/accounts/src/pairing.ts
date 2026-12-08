@@ -59,6 +59,15 @@ export async function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host
   );
 }
 
+// A browser's T3 sign-in done here, beside T3: [] when it is signed in already or T3 can't be asked (its wide event
+// has why). `io` is for tests: a fake T3.
+export function browserSession(ctx: Ctx, browser: auth.Browser, io: auth.Io = {}): Promise<string[]> {
+  const base = ctx.env.t3Mcp.replace(/\/mcp$/, '');
+  const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base };
+  const mint = (): Promise<string> => t3(auth.pair(t3Cli(ctx), ask).pipe(Effect.map((made) => made.token)));
+  return t3(auth.signIn(base, browser, mint, io).pipe(Effect.catch(() => Effect.succeed([] as string[]))));
+}
+
 // [] when T3 can't say (its wide event has why).
 export function devices(ctx: Ctx): Promise<z.infer<typeof Device>[]> {
   return t3(auth.devices(t3Cli(ctx)).pipe(Effect.catch(() => Effect.succeed([]))));

@@ -115,6 +115,7 @@
         "@agentlab/platform": "workspace:*",
         "@agentlab/t3": "workspace:*",
         "effect": "4.1.7",
+        "evlog": "2.38.0",
         "fastify": "5.12.8",
         "jose": "6.2.18",
         "xstate": "5.33.4",
@@ -151,7 +152,7 @@
     },
     "apps/local": {
       "name": "@agentlab/local",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "dependencies": {
         "@agentlab/core": "workspace:*",
         "@agentlab/platform": "workspace:*",

@@ -90,7 +90,8 @@ export const PING = '127.0.0.1:8082';
 const PING_FLAGS = [`--entrypoints.ping.address=${PING}`, '--ping=true', '--ping.entrypoint=ping'];
 // X-Agentlab-Proof: the gate's signature over the other three, which the hub checks in every signed-in mode
 export const IDENTITY = ['X-Agentlab-User', 'X-Agentlab-Admin', 'X-Agentlab-Agent', 'X-Agentlab-Proof'];
-export const CLIENT_HEADERS = [...IDENTITY, 'X-Agentlab-Site', 'X-Agentlab-Target'];
+export const HOOK_HEADERS = ['X-Agentlab-Hook', 'X-Agentlab-Proof']; // what the gate's webhook answer carries
+export const CLIENT_HEADERS = [...IDENTITY, 'X-Agentlab-Hook', 'X-Agentlab-Site', 'X-Agentlab-Target'];
 export const TINYAUTH_HEADERS = ['Remote-User', 'Remote-Email', 'Remote-Name', 'Remote-Groups'];
 
 // Pass-2 priorities: an agent's tools beat the gate's menu, which beats T3's catch-all path.
@@ -236,7 +237,11 @@ export function edgeService(cfg: Cluster): Doc {
     volumes,
     extra_hosts: ['host.docker.internal:host-gateway'],
     // Aliases make Docker's DNS answer the private names (cloudflared asks it, not its hosts file).
-    networks: { [EDGE_NETWORK]: { aliases: ['edge', ...privateNames(cfg)], ipv4_address: EDGE_IP } },
+    networks: {
+      [EDGE_NETWORK]: { aliases: ['edge', ...privateNames(cfg)], ipv4_address: EDGE_IP },
+      // webhooks (off without hooks_domain) go straight to Docket, which owns the facts they change
+      ...(cfg.hooks_domain ? { [DOCKET_NETWORK]: {} } : {}),
+    },
     healthcheck: {
       test: ['CMD', 'traefik', 'healthcheck', ...PING_FLAGS],
       interval: '30s',
@@ -796,6 +801,20 @@ export function edge(cfg: Cluster): Doc {
     }
     route(`in-${siteName}`, rule, 'pass2', [strip(`site-${siteName}`, siteName), ...checks], entry);
   }
+  if (cfg.hooks_domain && ingress !== 'tailscale') {
+    // A webhook has no person to sign in: the gate only names its integration, and the target checks the signature.
+    middlewares['gate-hook'] = {
+      forwardAuth: { address: 'http://gate:8080/verify', trustForwardHeader: true, authResponseHeaders: HOOK_HEADERS },
+    };
+    middlewares['hook-rate'] = { rateLimit: { average: 50, burst: 100, period: '1s' } };
+    route(
+      'in-hook',
+      `Host(\`${cfg.hooks_domain}\`)`,
+      'pass2',
+      [strip('site-hook', 'hook'), 'hook-rate', 'gate-hook'],
+      pass1,
+    );
+  }
   if (mode === 'tinyauth') {
     lb('tinyauth', 'http://tinyauth:3000');
     route('in-tinyauth', `Host(\`${auth.tinyauth.domain}\`)`, 'tinyauth', [strip('strip')], pass1);
@@ -854,6 +873,24 @@ export function edge(cfg: Cluster): Doc {
   }
   lb('hub', 'http://hub:8080');
   route('hub', site('hub'), 'hub', [], ['routed']);
+  if (cfg.hooks_domain && ingress !== 'tailscale') {
+    lb('docket-hooks', 'http://docket:8080');
+    middlewares['hooks-path'] = { replacePathRegex: { regex: '^/(github|linear)$', replacement: '/hooks/$1' } };
+    route(
+      'hook',
+      `${site('hook')} && Header(\`X-Agentlab-Hook\`, \`github\`)`,
+      'docket-hooks',
+      ['hooks-path'],
+      ['routed'],
+    );
+    route(
+      'hook-linear',
+      `${site('hook')} && Header(\`X-Agentlab-Hook\`, \`linear\`)`,
+      'docket-hooks',
+      ['hooks-path'],
+      ['routed'],
+    );
+  }
   if (cfg.coolify_domain && ingress !== 'tailscale') {
     lb('coolify', 'http://host.docker.internal:8000');
     route('coolify', site('coolify'), 'coolify', [], ['routed']);

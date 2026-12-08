@@ -21,6 +21,7 @@
     "./files": "./src/files/index.ts",
     "./files/safe": "./src/files/safe.ts",
     "./log": "./src/log/index.ts",
+    "./log/wide": "./src/log/wide.ts",
     "./queue": "./src/queue/index.ts",
     "./queue/fastify": "./src/queue/fastify.ts",
     "./queue/flow": "./src/queue/flow.ts",

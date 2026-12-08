@@ -5,8 +5,16 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { CALLBACK, PENDING, Provider, SESSION, SESSION_TTL, SignIn, type Post } from '#gate/src/oidc.ts';
-import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, quiet, TEAM } from '#gate/src/testing.ts';
+import {
+  CALLBACK,
+  PENDING,
+  Provider,
+  SESSION,
+  SESSION_TTL,
+  SignIn,
+  type Post,
+} from '#gate/src/features/sessions/index.ts';
+import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, quiet, TEAM } from '../../support/harness.ts';
 
 const FIXTURES = join(import.meta.dir, '..', 'fixtures', 'python');
 const SECRETS = join(FIXTURES, 'gate-secrets');
@@ -95,12 +103,12 @@ describe("the Python gate's files and cookies", () => {
 
   describe('through the gate', () => {
     let g: Harness;
-    beforeEach(() => {
+    beforeEach(async () => {
       g = new Harness();
       const data = cluster();
       data.auth.cloudflare = { ...data.auth.cloudflare, https: true };
       g.write(data);
-      g.gate.signin = at(60);
+      await g.use({ signin: at(60) });
     });
     afterEach(async () => {
       await g.close();
@@ -115,7 +123,7 @@ describe("the Python gate's files and cookies", () => {
       });
       expect(r.status).toBe(200);
       expect(r.header('x-agentlab-user')).toBe('sara@example.com');
-      g.gate.signin = at(0);
+      await g.use({ signin: at(0) });
       const again = await g.http('/verify', {
         'X-Forwarded-Host': DOMAIN,
         'X-Forwarded-Uri': '/chat/1',

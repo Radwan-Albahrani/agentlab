@@ -167,6 +167,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     domain: null,
     hub_domain: '',
     coolify_domain: '',
+    hooks_domain: '',
+    publish_via_gate: false,
     pair_domain: '',
     short_host: '', // '' finds it: the first part of a MagicDNS domain, when this machine resolves it
     timezone: 'UTC',
@@ -757,17 +759,23 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       ? hostname(c['hub_domain'] || c['domain'], '[cluster] hub_domain', problems, true, true)
       : hostname(c['hub_domain'], '[cluster] hub_domain', problems, true, local);
   c['coolify_domain'] = hostname(c['coolify_domain'], '[cluster] coolify_domain', problems, false);
+  c['hooks_domain'] = hostname(c['hooks_domain'], '[cluster] hooks_domain', problems, false);
   const shortGiven = str(c['short_host']).trim().toLowerCase();
   if (shortGiven && !LABEL.test(shortGiven)) {
     problems.push(
       `[cluster] short_host ${repr(c['short_host'])} must be one name with no dots, e.g. "box" ("" finds it)`,
     );
   }
-  let hosts = [str(c['domain']), str(c['coolify_domain']), mode === 'tinyauth' ? str(authTa['domain']) : ''];
+  let hosts = [
+    str(c['domain']),
+    str(c['coolify_domain']),
+    str(c['hooks_domain']),
+    mode === 'tinyauth' ? str(authTa['domain']) : '',
+  ];
   if (mode !== 'tailscale') hosts.push(str(c['hub_domain']));
   hosts = hosts.filter(Boolean);
   if (new Set(hosts).size !== hosts.length) {
-    problems.push('domain, hub_domain, coolify_domain and the tinyauth domain must all differ');
+    problems.push('domain, hub_domain, coolify_domain, hooks_domain and the tinyauth domain must all differ');
   }
   const pair = str(c['pair_domain']).toLowerCase();
   if (pair && (!pair.includes('{id}') || !DOMAIN.test(pair.replace('{id}', 'x')))) {
@@ -1001,6 +1009,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       hostname: barkHost,
     },
     coolify_domain: str(c['coolify_domain']),
+    hooks_domain: str(c['hooks_domain']),
+    publish_via_gate: c['publish_via_gate'] === true,
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),

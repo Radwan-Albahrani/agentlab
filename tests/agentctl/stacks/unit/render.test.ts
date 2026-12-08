@@ -67,6 +67,31 @@ describe('Rendering', () => {
     }
   });
 
+  test('webhooks have no route until hooks_domain is set', () => {
+    expect(Object.keys(routers).filter((name) => name.includes('hook'))).toEqual([]);
+    expect(at(render.edgeService(cfg), 'networks')).not.toHaveProperty('agentlab-docket');
+  });
+
+  test('a webhook host is stamped hook, rate limited and named by the gate, then goes to Docket', () => {
+    const on = resolve(PUBLIC, { cluster__hooks_domain: 'agents-hooks.example.com' });
+    const dynamic = at(render.edge(on), 'http');
+    const router = rec(at(dynamic, 'routers', 'in-hook'));
+    expect(router['rule']).toBe('Host(`agents-hooks.example.com`)');
+    expect(router['service']).toBe('pass2');
+    expect(router['middlewares']).toEqual(['site-hook', 'hook-rate', 'gate-hook']);
+    const stamped = rec(at(dynamic, 'middlewares', 'site-hook', 'headers', 'customRequestHeaders'));
+    expect(stamped['X-Agentlab-Site']).toBe('hook');
+    for (const header of render.CLIENT_HEADERS) if (header !== 'X-Agentlab-Site') expect(stamped[header]).toBe('');
+    expect(at(dynamic, 'middlewares', 'gate-hook', 'forwardAuth', 'authResponseHeaders')).toEqual(render.HOOK_HEADERS);
+    expect(at(dynamic, 'routers', 'hook', 'rule')).toBe(
+      'Header(`X-Agentlab-Site`, `hook`) && Header(`X-Agentlab-Hook`, `github`)',
+    );
+    expect(at(dynamic, 'routers', 'hook-linear', 'service')).toBe('docket-hooks');
+    expect(at(dynamic, 'services', 'docket-hooks', 'loadBalancer', 'servers')).toEqual([{ url: 'http://docket:8080' }]);
+    expect(at(dynamic, 'middlewares', 'hooks-path', 'replacePathRegex', 'replacement')).toBe('/hooks/$1');
+    expect(at(render.edgeService(on), 'networks')).toHaveProperty('agentlab-docket');
+  });
+
   test('the pair host tells T3 a request came over https, so the desktop app’s DPoP proof matches (#162)', () => {
     expect(at(middlewares, 'pair-https', 'headers', 'customRequestHeaders')).toEqual({ 'X-Forwarded-Proto': 'https' });
     const tls = rec(at(render.edge(resolve(HTTPS, { cluster__pair_domain: '{id}-t3.example.com' })), 'http'));

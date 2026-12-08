@@ -10,7 +10,6 @@
     "apps/companion/src/t3.ts",
     "apps/companion/src/t3worker.ts",
     "apps/companion/src/tasks.ts",
-    "apps/gate/src/t3.ts",
     "apps/host/src/janitor/hostagent.ts",
     "apps/host/src/watch/alerts.ts",
     "apps/hub/src/db/testing.ts",

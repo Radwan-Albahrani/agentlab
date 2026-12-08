@@ -1,19 +1,11 @@
 // Cloudflare Access tokens: signed by the team's keys, for this application, with an email.
 import type { KeyObject } from 'node:crypto';
 import type { Logger } from '@agentlab/platform/log';
-import { claims, emailClaim, rs256Kid, rsaKeys, TokenError } from './jwt.ts';
-
-export type FetchKeys = (team: string) => Promise<unknown>; // the JWKS's `keys`
-
-export async function fetchKeys(team: string): Promise<unknown> {
-  const res = await fetch(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`, {
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const body = (await res.json()) as { keys?: unknown };
-  if (!Array.isArray(body.keys)) throw new Error('no keys in the answer');
-  return body.keys;
-}
+import { Context, type Effect, Layer } from 'effect';
+import { attempt } from '../../utils/attempt.ts';
+import { TokenError } from './errors.ts';
+import { fetchKeys, type FetchKeys } from './utils/http.ts';
+import { claims, emailClaim, rs256Kid, rsaKeys } from './utils/jwt.ts';
 
 // Cached signing keys; an unknown kid refetches at most once per `gap` s, so junk tokens can't hammer Cloudflare.
 export class AccessKeys {
@@ -44,7 +36,7 @@ export class AccessKeys {
       await this.loading;
     }
     const key = kid === undefined ? undefined : this.keys.get(kid);
-    if (!key) throw new TokenError('unknown signing key');
+    if (!key) throw new TokenError({ why: 'unknown signing key' });
     return key;
   }
 
@@ -67,14 +59,31 @@ export class AccessKeys {
   }
 }
 
-export async function emailOf(token: string, team: string, audience: string, keys: AccessKeys): Promise<string> {
-  if (!token) throw new TokenError('no token');
-  if (!team || !audience) throw new TokenError('auth.cloudflare.team / audience not configured');
-  const key = await keys.get(team, rs256Kid(token));
-  const payload = await claims(token, key, {
-    audience,
-    issuer: `https://${team}.cloudflareaccess.com`,
-    required: ['exp', 'iat', 'iss', 'aud'],
-  });
-  return emailClaim(payload);
+export interface TokensOptions {
+  keys: AccessKeys;
+}
+
+export class TokensService extends Context.Service<
+  TokensService,
+  {
+    // The lowercased email of an Access token for this team and application, or why it is no good.
+    readonly emailOf: (token: string, team: string, audience: string) => Effect.Effect<string, TokenError>;
+  }
+>()('agentlab/gate/sessions/TokensService') {
+  static layer(opts: TokensOptions): Layer.Layer<TokensService> {
+    const emailOf = async (token: string, team: string, audience: string): Promise<string> => {
+      if (!token) throw new TokenError({ why: 'no token' });
+      if (!team || !audience) throw new TokenError({ why: 'auth.cloudflare.team / audience not configured' });
+      const key = await opts.keys.get(team, rs256Kid(token));
+      const payload = await claims(token, key, {
+        audience,
+        issuer: `https://${team}.cloudflareaccess.com`,
+        required: ['exp', 'iat', 'iss', 'aud'],
+      });
+      return emailClaim(payload);
+    };
+    return Layer.succeed(TokensService, {
+      emailOf: (token, team, audience) => attempt(TokenError, () => emailOf(token, team, audience)),
+    });
+  }
 }

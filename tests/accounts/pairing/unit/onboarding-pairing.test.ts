@@ -172,6 +172,41 @@ describe('pairing', () => {
     expect(await pairing.devices(ctx)).toEqual([]);
   });
 
+  test("a browser's T3 sign-in pairs it with a credential made here, and a signed-in browser is left alone", async () => {
+    const ctx = t3();
+    answering(ctx, { 'pairing create': made('cred-1') });
+    const redeemed: string[] = [];
+    const session = 't3_session_3773_x=s1';
+    const fake = ((input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : input.toString();
+      expect(url.startsWith('http://127.0.0.1:3773/')).toBe(true);
+      if (url.endsWith('/api/auth/session')) {
+        const sent = new Headers(init?.headers).get('cookie') ?? '';
+        return Promise.resolve(Response.json({ authenticated: sent === session }));
+      }
+      redeemed.push(
+        (JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { credential: string }).credential,
+      );
+      return Promise.resolve(Response.json({}, { headers: { 'set-cookie': `${session}; Path=/; HttpOnly` } }));
+    }) as typeof fetch;
+    const browser = { cookie: '', userAgent: 'Phone/1', ip: '203.0.113.7' };
+    expect(await pairing.browserSession(ctx, browser, { fetch: fake })).toEqual([`${session}; Path=/; HttpOnly`]);
+    expect(redeemed).toEqual(['cred-1']);
+    expect(await pairing.browserSession(ctx, { ...browser, cookie: session }, { fetch: fake })).toEqual([]);
+    expect(redeemed).toEqual(['cred-1']);
+  });
+
+  test("a browser's T3 sign-in that T3 can't do gives no cookie", async () => {
+    const ctx = t3();
+    answering(ctx, { 'pairing create': { code: 1, out: 'T3 is not running' } });
+    const browser = { cookie: '', userAgent: '', ip: '' };
+    expect(
+      await pairing.browserSession(ctx, browser, {
+        fetch: ((_input: string | URL | Request) => Promise.reject(new Error('down'))) as typeof fetch,
+      }),
+    ).toEqual([]);
+  });
+
   test('a device says which T3 app it is: the apps hold a bearer token, a browser a cookie', async () => {
     const ctx = t3();
     const session = (id: string, method: string, deviceType: string) => ({

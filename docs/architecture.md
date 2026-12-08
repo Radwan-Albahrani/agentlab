@@ -212,6 +212,12 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
    → the gate (menu, picker, "no agent yet"); site `hub` → hub; site `coolify` → host `:8000`. A lowest-priority catch-all
    returns 404.
 
+Two more gate modes exist and are off until `cluster.toml` turns them on. **Webhooks** (`hooks_domain`): the edge stamps
+site `hook` (rate limited) and the gate, with no sign-in and no person, answers `X-Agentlab-Hook: github|linear` and a
+proof that names the hook; pass 2 sends it to Docket's `/hooks/<integration>`, which checks the integration's signature (Docket answers 404 there until its handlers land).
+An integration that is off, or a path that names none, is a 404. **Published port** (`publish_via_gate`): site
+`published` is served as the person the port is published to (the first agent's owner), with the same proof.
+
 The gate decides everything in pass 1: who you are (per mode), which agent you get (an admin's `agentlab_view` cookie
 naming an agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
 with an agent; coolify: admins only), and onboarding (below). Routers in pass 2 only follow its answer.
@@ -282,6 +288,7 @@ First-level hostnames, so Cloudflare's free Universal SSL covers them and no wil
 | `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as | anyone with an agent; admins |
 | `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")            | anyone with an agent; admins |
 | `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                           | admins                       |
+| `cluster.hooks_domain` (optional, off by default)                    | webhooks: the gate's `hook` mode names the integration | the integration's signature |
 | `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app          | T3's own pairing only        |
 | `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                              | anyone                       |
 
@@ -336,7 +343,7 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
    whoever serves a page on that host can tell whether this browser is signed in and set a new cookie: the hub when T3
    is published on a port of the hub's own host (cookies ignore ports), else the gate at `/_agentlab/t3/<id>?next=`
    on the cluster domain (the view switch plus the sign-in). Either one passes the browser's `t3_session_*` cookies
-   to T3; when T3 doesn't take them, it mints a one-time browser credential through the agent's Accounts app (`t3 auth
+   to the agent's Accounts app (`POST /api/browser-session`, which alone talks to T3); when T3 doesn't take them, it mints a one-time browser credential (`t3 auth
 pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`, as the browser's user agent and
    address) and hands the browser T3's Set-Cookie with the redirect, so the credential never reaches the browser, a
    URL or a log. Only the agent's owner is paired; an admin opening someone else's agent and the host agent (whose T3
@@ -612,6 +619,8 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
   "domain": "agents.example.com",
   "hub_domain": "agents-hub.example.com",
   "coolify_domain": "",
+  "hooks_domain": "",
+  "publish_via_gate": false,
   "pair_domain": "{id}-t3.example.com",
   "short_host": "",
   "short_host_set": false,
