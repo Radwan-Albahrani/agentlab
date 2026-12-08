@@ -203,7 +203,7 @@ export function projectOf(
     const history = d.db
       .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts })
       .from(runs)
-      .orderBy(desc(runs.updated))
+      .orderBy(desc(runs.updatedMs))
       .all()
       .filter((r) => r.runId !== runId && (r.dispatch as Dispatch).issue.board.id === dispatch.issue.board.id)
       .map((r) => str((r.facts as Partial<Facts>).project))

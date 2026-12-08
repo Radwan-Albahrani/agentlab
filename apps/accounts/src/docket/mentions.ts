@@ -10,6 +10,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { Effect } from 'effect';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/core/accounts';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
@@ -18,9 +19,10 @@ import * as companions from '../companions.ts';
 import { mentions, type RunsDb } from '../db/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { toMs } from '@agentlab/platform/utils/time';
 import type { mentionRun } from '../queue.ts';
 import { seen, type Chats } from './chats.ts';
-import type { Grants } from './grants.ts';
+import type { ChatsShape } from '../layers.ts';
 import { going, pause } from './stopping.ts';
 import {
   freshMention,
@@ -55,7 +57,7 @@ export interface MentionDeps {
   ctx: Ctx;
   db: RunsDb;
   chats: Chats;
-  grants: Grants;
+  owners: ChatsShape; // whose each chat is (src/features/chats)
   pausedUntil(): Promise<number | undefined>;
   report(
     mentionId: string,
@@ -275,11 +277,15 @@ async function openChat(
     mkdirSync(join(d.ctx.paths.handoff, 'mentions'), { recursive: true });
     const title = `@${who?.handle ?? d.ctx.env.agentId} on ${m.issue.identifier} ${m.issue.title}`;
     const text = prompt(d.ctx, m, who, companions.ownTools(d.ctx));
-    const started = await d.grants.granting(async () => {
-      const got = await d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast');
-      if ('thread' in got && who) d.grants.grant(got.thread, who.id, d.ctx.now());
-      return got;
-    });
+    const atMs = toMs(d.ctx.now());
+    const open = Effect.promise(() => d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast')).pipe(
+      Effect.tap((got) =>
+        'thread' in got && who
+          ? d.owners.startedForMention({ threadId: got.thread, mentionId: m.mentionId, personaId: who.id, atMs })
+          : Effect.void,
+      ),
+    );
+    const started = await Effect.runPromise(d.owners.granting(open));
     if ('error' in started) return advance(d, m, { type: 'fail', why: `T3 did not start the chat: ${started.error}` });
     thread = started.thread;
   }

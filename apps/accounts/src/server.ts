@@ -21,7 +21,7 @@ import * as page from './page.ts';
 import * as pairing from './pairing.ts';
 import { publicUrl } from './public-url.ts';
 import { DEFS } from './queue.ts';
-import * as resumer from './resumer.ts';
+import { toMs } from '@agentlab/platform/utils/time';
 import * as signin from './signin.ts';
 import { summary } from './summary.ts';
 import { t3, t3Of } from './t3.ts';
@@ -89,7 +89,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
-  serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue, watch: a.watch });
+  serveBridge(app, { ctx, db: a.db, features: a.features, agentQueue: a.agentQueue, watch: a.watch });
   await serveLink(app, ctx, a.link);
   return app;
 }
@@ -124,23 +124,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
   });
   serve(app, accounts.pair, (input) => pairing.pair(ctx, input.kind, input.label, input.host));
   serve(app, accounts.browserSession, async (input) => ({ cookies: await pairing.browserSession(ctx, input) }));
-  serve(app, accounts.nudges, async () => ({ nudges: await resumer.listing(a.agentQueue) }));
-  serve(app, accounts.nudgeNow, async (input) => {
-    const why = await resumer.nudgeNow(ctx, a.agentQueue, input.run);
-    if (why) throw refuse(409, why);
-    return { ok: true as const };
-  });
-  serve(app, accounts.nudgeAll, () => resumer.nudgeAll(ctx, a.agentQueue));
-  serve(app, accounts.nudgeCancel, async (input) => {
-    const why = await resumer.cancel(ctx, a.agentQueue, input.run);
-    if (why) throw refuse(409, why);
-    return { ok: true as const };
-  });
-  serve(app, accounts.nudgeRestore, async (input) => {
-    const why = await resumer.restore(ctx, a.agentQueue, input.run);
-    if (why) throw refuse(409, why);
-    return { ok: true as const };
-  });
+  a.features.waitsController.routes(app, () => toMs(ctx.now()));
   serve(app, accounts.envValue, (input) =>
     Promise.resolve({ key: input.k, value: envfile.load(ctx.paths.envFile)[input.k] ?? null }),
   );
