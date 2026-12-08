@@ -1,6 +1,6 @@
 // A board deleted for good by one of its owners: its jobs cancelled and its agents' runs stopped first, then the board
 // and everything on it in one transaction, then its uploaded files and its Linear key. Nothing in Linear changes.
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { eq, inArray, or } from 'drizzle-orm';
 import { ownedBoard, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import {
@@ -85,9 +85,7 @@ export async function deleteBoard(
     tx.delete(members).where(eq(members.board, board.id)).run();
     tx.delete(invites).where(eq(invites.board, board.id)).run();
     tx.delete(grants).where(eq(grants.board, board.id)).run();
-    tx.delete(notices)
-      .where(and(eq(notices.issue, ''), eq(notices.board, board.id)))
-      .run();
+    tx.delete(notices).where(eq(notices.board, board.id)).run(); // its invitations: an issue's notice has no board
     tx.delete(boards).where(eq(boards.id, board.id)).run();
   });
 

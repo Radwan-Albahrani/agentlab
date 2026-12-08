@@ -1,5 +1,6 @@
 // Shared helpers: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
 import { writeFileAtomic } from '@agentlab/platform/files';
+import { pyDumps } from '@agentlab/platform/utils/json';
 import { chmodSync, chownSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
@@ -188,25 +189,9 @@ export function writeAtomic(path: string, text: string, mode = 0o644, owner?: Ow
   if ((statSync(path).mode & 0o7777) !== mode) chmodSync(path, mode); // the umask aside
 }
 
-// JSON as Python's json.dumps wrote it: indent n, or one line with ', ' and ': ' between items.
-export function dumps(data: unknown, indent?: number): string {
-  if (indent !== undefined) return JSON.stringify(data, null, indent);
-  return oneLine(data);
-}
-
-function oneLine(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(oneLine).join(', ')}]`;
-  if (typeof v === 'object' && v !== null) {
-    return `{${Object.entries(v)
-      .filter(([, x]) => x !== undefined)
-      .map(([k, x]) => `${JSON.stringify(k)}: ${oneLine(x)}`)
-      .join(', ')}}`;
-  }
-  return v === undefined ? 'null' : JSON.stringify(v);
-}
-
+// agentctl's files keep text past ASCII as it is (Python's ensure_ascii off).
 export function writeJson(path: string, data: unknown, indent?: number, mode = 0o644): void {
-  writeAtomic(path, dumps(data, indent), mode);
+  writeAtomic(path, pyDumps(data, indent === undefined ? { ascii: false } : { indent, ascii: false }), mode);
 }
 
 // True when the file was (re)written.

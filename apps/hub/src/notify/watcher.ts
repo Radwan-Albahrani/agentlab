@@ -2,9 +2,9 @@
 // once per finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job in the hub's
 // queue, which delivers it.
 import { epoch } from '@agentlab/t3/db';
-import type { Watched, WorkerRun } from '@agentlab/t3/db/watch';
+import { fromRun } from '@agentlab/t3/db/limits';
+import type { Json, Watched, WorkerRun } from '@agentlab/t3/db/watch';
 import { ping, type Ping } from './bark.ts';
-import { limitedRun } from './limited.ts';
 import type { BarkSettings, PhoneSettings } from './settings.ts';
 import { describeApproval, describeQuestion, requestItem, type T3Files } from './t3.ts';
 import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from './text.ts';
@@ -26,6 +26,11 @@ export const KINDS: Readonly<Record<Kind, readonly [string, string, string]>> = 
   done: ['✅', 'Done', 'active'],
   stopped: ['⏸', 'Stopped', 'active'],
 };
+
+// Whether a usage limit stopped a failed run (paused, not failed): T3's rule, from its error item and its last words.
+function limitedRun(error: Json | undefined, said: string): boolean {
+  return fromRun(error ? JSON.stringify(error) : '', [said], Date.now() / 1000)[0];
+}
 
 // A top-level chat at work: from its first finished run until it pings (or a run of it is cancelled).
 export interface Job {
@@ -162,7 +167,7 @@ export class Watcher {
         proj: r.proj,
         projId: r.projId,
       });
-      if (r.status === 'failed' && limitedRun(errors.get(r.rid), [reads.text(r.rid)])) {
+      if (r.status === 'failed' && limitedRun(errors.get(r.rid), reads.text(r.rid))) {
         jobs.delete(r.tid); // a usage limit: paused, not failed; the agent's resumer starts it again, no ping
       } else if (r.status === 'failed') {
         jobs.delete(r.tid);

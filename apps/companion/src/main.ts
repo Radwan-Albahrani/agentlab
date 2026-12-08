@@ -2,6 +2,7 @@
 // the queue's workers and schedules, the hub's API, then the sensing pass: every POLL seconds each followed task's
 // outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs.
 import { mkdirSync } from 'node:fs';
+import { initWideEvents } from '@agentlab/platform/log';
 import { connection, defineJob, handle, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
@@ -192,4 +193,7 @@ export async function run(): Promise<void> {
   await chat.serve();
 }
 
-if (import.meta.main) await run();
+if (import.meta.main) {
+  initWideEvents('companion'); // its T3 calls' wide events
+  await run();
+}

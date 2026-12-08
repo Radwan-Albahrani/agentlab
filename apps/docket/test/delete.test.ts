@@ -29,7 +29,9 @@ import {
   subscribers,
 } from '../src/db/schema.ts';
 import { FileStore } from '../src/files.ts';
+import { inbox } from '../src/inbox.ts';
 import { createIssue, findIssue, moveIssue, relate } from '../src/issues.ts';
+import { moveIssues } from '../src/move.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from './helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);
@@ -155,6 +157,7 @@ describe('deleting a board', () => {
     expect(left(invites, eq(invites.board, board.id))).toBe(0);
     expect(left(grants, eq(grants.board, board.id))).toBe(0);
     expect(left(notices, eq(notices.board, board.id))).toBe(0);
+    expect(left(notices, eq(notices.issue, running.id))).toBe(0);
     expect(left(comments, eq(comments.issue, running.id))).toBe(0);
     expect(left(reactions, eq(reactions.comment, said.comment.id))).toBe(0);
     expect(left(history, eq(history.issue, running.id))).toBe(0);
@@ -166,6 +169,20 @@ describe('deleting a board', () => {
     expect(readdirSync(files).sort()).toEqual([keptId, `${keptId}.json`]);
     expect(existsSync(join(secrets, 'linear', `${board.id}.key`))).toBe(false);
     expect(findIssue(w.ctx, 'ENG-1')).toBeUndefined();
+  });
+
+  test('a notice follows its issue to another board: kept when the old board goes, gone with the new one', async () => {
+    const { w, a, board } = await setup();
+    const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Passkeys' });
+    await comment(w.ctx, person(SARA), issue.id, 'Have a look @omar');
+    const other = createBoard(w.ctx, person(SARA), 'team', 'OPS', 'Operations');
+    await setMember(w.ctx, person(SARA), other.id, OMAR, 'member');
+    await moveIssues(w.ctx, person(SARA), [issue.id], 'OPS');
+    expect((await post(a, SARA, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(200);
+    const mentions = () => inbox(w.ctx, OMAR).items.filter((n) => n.kind === 'mention');
+    expect(mentions()).toMatchObject([{ issue: 'OPS-1', board: 'OPS', title: 'Passkeys' }]);
+    expect((await post(a, SARA, 'delete-board', { board: other.id, confirm: 'OPS' })).status).toBe(200);
+    expect(mentions()).toEqual([]);
   });
 });
 

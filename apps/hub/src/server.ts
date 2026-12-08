@@ -4,14 +4,12 @@ import { UPLOAD_MAX } from '@agentlab/core/docket';
 import { notify as docketNotify } from '@agentlab/core/docket-notify';
 import { serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import type { HubEvent } from '@agentlab/core/hub';
-import { fromHost, identify, keyBytes, type Viewer } from '@agentlab/platform/auth';
+import { fromHost, headerOf, identify, keyBytes, type Viewer } from '@agentlab/platform/auth';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Effect, Fiber, PubSub } from 'effect';
 import { set, withLogger } from 'evlog/effect';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { extname, join, sep } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
 import { GET, POST } from './api.ts';
 import { requestHost } from './cluster.ts';
 import type { Ctx } from './ctx.ts';
@@ -25,32 +23,11 @@ import { OPEN_T3, openT3, type Opened } from './t3open.ts';
 import { screensOf, type Told } from './upstream/changes.ts';
 import { identityOf } from './upstream/docket.ts';
 import { notifyDocket } from './notify/docket.ts';
+import { isRefused, json, sameOrigin, send, staticFile } from './utils/http.ts';
 
 export const EVENTS_EVERY = 2500; // ms between looks for changes on /api/events (screens no changes feed tells)
 const EVENTS_GATHER_MS = 50; // the changes a feed tells within this go to a tab as one notice
 export const EVENTS_FOR = 300_000; // ms a stream lasts before the browser reconnects (and the gate checks again)
-
-const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', // the installable app's manifest
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.ttf': 'font/ttf',
-  '.wasm': 'application/wasm',
-  '.txt': 'text/plain; charset=utf-8',
-  '.map': 'application/json',
-};
 
 export interface ServerOptions {
   eventsEvery?: number;
@@ -58,13 +35,6 @@ export interface ServerOptions {
   // the listener behind a one-person cluster's published port, where a request with no sign-in is that person's;
   // never the one the edge, Docket, companions and the channels services reach
   published?: boolean;
-}
-
-function header(req: FastifyRequest): (name: string) => string | undefined {
-  return (name) => {
-    const v = req.headers[name];
-    return Array.isArray(v) ? v[0] : v;
-  };
 }
 
 // Who is asking, or why not: the edge's X-Agentlab-User, trusted only with the gate's proof; on the published listener,
@@ -81,80 +51,14 @@ export function viewerOf(
     key = undefined; // no session key proves nothing: nobody gets in
   }
   const trust = { key, publishedOwner: published ? h.env.publishedOwner : '', allowNone: h.env.allowNone };
-  return identify(h.cluster(), header(req), trust);
-}
-
-function textual(type: string): boolean {
-  return type.startsWith('text/') || ['json', 'javascript', 'svg'].some((t) => type.includes(t));
-}
-
-function takesGzip(req: FastifyRequest): boolean {
-  return String(req.headers['accept-encoding'] ?? '').includes('gzip');
-}
-
-// One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
-// time), never cached unless asked, never framed, and the app's build on every reply.
-function send(
-  h: Hub,
-  req: FastifyRequest,
-  reply: FastifyReply,
-  code: number,
-  body: string | Uint8Array,
-  type = 'application/json',
-  cache = 'no-store',
-  gzipped = false,
-): FastifyReply {
-  let bytes = typeof body === 'string' ? Buffer.from(body) : Buffer.from(body);
-  const text = textual(type);
-  const zipped = gzipped || (text && bytes.length > 1024 && takesGzip(req));
-  if (zipped && !gzipped) bytes = gzipSync(bytes, { level: 6 });
-  reply.code(code).header('Content-Type', type);
-  if (text) reply.header('Vary', 'Accept-Encoding');
-  if (zipped) reply.header('Content-Encoding', 'gzip');
-  return reply
-    .header('Content-Length', String(bytes.length))
-    .header('Cache-Control', cache)
-    .header('X-Content-Type-Options', 'nosniff')
-    .header('X-Frame-Options', 'DENY')
-    .header('X-Hub-Build', h.build) // the polling page's way to see a newer app
-    .send(bytes);
-}
-
-function json(h: Hub, req: FastifyRequest, reply: FastifyReply, value: unknown, code = 200): FastifyReply {
-  return send(h, req, reply, code, JSON.stringify(value ?? null));
-}
-
-function staticFile(h: Hub, req: FastifyRequest, reply: FastifyReply, path: string): FastifyReply {
-  const root = h.env.static;
-  let file = '';
-  try {
-    const real = realpathSync(join(root, path.replace(/^\/+/, '')));
-    if (real.startsWith(realpathSync(root) + sep) && statSync(real).isFile()) file = real;
-  } catch {
-    file = '';
-  }
-  if (file) {
-    const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
-    const type = TYPES[extname(file)] ?? 'application/octet-stream';
-    // the build gzips the bundle once, so a request never compresses a megabyte of script
-    const zipped = existsSync(`${file}.gz`) && takesGzip(req);
-    return send(h, req, reply, 200, readFileSync(zipped ? `${file}.gz` : file), type, cache, zipped);
-  }
-  if (path.startsWith('/assets/')) return send(h, req, reply, 404, 'not found', 'text/plain');
-  let index: Buffer;
-  try {
-    index = readFileSync(join(root, 'index.html'));
-  } catch {
-    return send(h, req, reply, 404, 'The web app is not built.', 'text/plain');
-  }
-  return send(h, req, reply, 200, index, 'text/html; charset=utf-8', 'no-cache');
+  return identify(h.cluster(), headerOf(req.headers), trust);
 }
 
 function ctxOf(h: Hub, req: FastifyRequest, viewer: Viewer): Ctx {
   return {
     cluster: h.cluster(),
     viewer,
-    host: requestHost(header(req)('host')),
+    host: requestHost(headerOf(req.headers)('host')),
     display: loadDisplay(h.displayFile),
   };
 }
@@ -173,7 +77,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   app.get('/api/events', async (req, reply) => {
     const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
-    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)), docket };
+    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(headerOf(req.headers)), docket };
     return events(h, v, reply, opts);
   });
 
@@ -188,9 +92,9 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     const out = await docket.forward(
       req.method,
       req.url,
-      identityOf(header(req)),
+      identityOf(headerOf(req.headers)),
       body,
-      header(req)('if-none-match'),
+      headerOf(req.headers)('if-none-match'),
       req.headers['content-type'],
     );
     reply.headers(out.headers);
@@ -213,7 +117,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
     const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
-    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)), docket };
+    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(headerOf(req.headers)), docket };
     const url = new URL(req.url, 'http://hub');
     const path = url.pathname.replace(/\/+$/, '');
     let input: Json;
@@ -249,19 +153,19 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     const who = viewerOf(h, req, opts.published);
     if (!who.ok) return text(403, `Not allowed (${who.why}).`);
     // another site's page may not pair this browser: only the hub's own pages, or an address typed in
-    const site = header(req)('sec-fetch-site');
+    const site = headerOf(req.headers)('sec-fetch-site');
     if (site !== undefined && site !== 'same-origin' && site !== 'none')
       return text(403, 'Cross-site request refused.');
-    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)), docket };
+    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(headerOf(req.headers)), docket };
     const url = new URL(req.url, 'http://hub');
     const agent = url.pathname.split('/')[3] ?? '';
     let opened: Opened;
     try {
       resolve([OPEN_T3], v.ctx, 'GET', url.pathname.replace(/\/+$/, ''));
-      const forwarded = (header(req)('x-forwarded-for') ?? '').split(',')[0]?.trim();
+      const forwarded = (headerOf(req.headers)('x-forwarded-for') ?? '').split(',')[0]?.trim();
       opened = await openT3(v, agent, url.searchParams.get('to') ?? '/', {
-        cookie: header(req)('cookie') ?? '',
-        userAgent: header(req)('user-agent') ?? '',
+        cookie: headerOf(req.headers)('cookie') ?? '',
+        userAgent: headerOf(req.headers)('user-agent') ?? '',
         ip: forwarded || req.ip,
       });
     } catch (error) {
@@ -288,22 +192,6 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     return staticFile(h, req, reply, new URL(req.url, 'http://hub').pathname);
   });
   return app;
-}
-
-// A refusal from a module that has its own (config.db's, the policy's).
-function isRefused(error: unknown): boolean {
-  return error instanceof Error && error.name === 'Refused';
-}
-
-// A POST from another site's page is refused: its Origin must be this host.
-function sameOrigin(req: FastifyRequest): boolean {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch {
-    return false;
-  }
 }
 
 // Server-sent change notices: the names of the viewer's screens that changed, so the page refetches only those. What a

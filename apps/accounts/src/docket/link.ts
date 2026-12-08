@@ -1,8 +1,8 @@
 // The Docket link's agent end: the Docket service dials ws://agent-<id>:8790/api/docket/link with this agent's link key
 // (an agent may not open connections to shared services), and both sides then call each other over that one socket.
 // One link at a time: a new one replaces the old.
-import { timingSafeEqual } from 'node:crypto';
 import websocket from '@fastify/websocket';
+import { sameKey } from '@agentlab/platform/auth';
 import type { FastifyInstance } from 'fastify';
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Client } from '@agentlab/core';
@@ -17,11 +17,7 @@ export const SERVED = { ...toAgent, ...toAgentSteer };
 
 // Whether `given` is the key in `file`, compared in constant time; no key file (or an empty one) lets nobody in.
 export function keyMatches(file: string, given: string): boolean {
-  const want = (readText(file) ?? '').trim();
-  if (!want) return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(want);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return sameKey(given, (readText(file) ?? '').trim());
 }
 
 export class DocketLink {

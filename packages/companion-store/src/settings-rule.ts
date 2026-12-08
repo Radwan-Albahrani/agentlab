@@ -2,6 +2,7 @@
 // settings with it (keeping the good entries), the hub writes them (refusing the value if anything was refused) and so
 // does the host for an agent's request (naming what it refused).
 import { isPersonId } from '@agentlab/core/chat-apps';
+import { pyDumps } from '@agentlab/platform/utils/json';
 import type { Field } from './tables.ts';
 
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -79,9 +80,5 @@ function truthy(value: unknown): boolean {
 // settings.json's text: whoever writes it, the same bytes for the same values (one-space indent, a trailing newline,
 // everything past ASCII's printable characters escaped, as Python's json.dumps did).
 export function dumps(settings: Record<string, unknown>): string {
-  const text = JSON.stringify(settings, null, 1).replace(
-    /[\u007F-￿]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
-  return `${text}\n`;
+  return `${pyDumps(settings, { indent: 1 })}\n`;
 }

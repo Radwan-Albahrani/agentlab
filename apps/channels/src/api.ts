@@ -1,8 +1,8 @@
 // The service's HTTP API (contracts/channels `channels`): the control key (the watcher's) lists every channel, applies
 // the cluster's channels and attachments and gives lifecycle events; a companion's key lists and reads through the
 // channels it is attached to. Bearer keys, compared in constant time.
-import { timingSafeEqual } from 'node:crypto';
 import { channels as api } from '@agentlab/core/channels';
+import { sameKey } from '@agentlab/platform/auth';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { NotLive, Refused } from './errors.ts';
@@ -15,17 +15,11 @@ export interface Keys {
 
 type Caller = { control: true } | { control: false; companion: string };
 
-function same(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 function callerOf(req: FastifyRequest, keys: Keys): Caller {
   const header = req.headers.authorization ?? '';
   const key = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (key && keys.control && same(key, keys.control)) return { control: true };
-  for (const [companion, k] of keys.companions) if (key && k && same(key, k)) return { control: false, companion };
+  if (key && sameKey(key, keys.control)) return { control: true };
+  for (const [companion, k] of keys.companions) if (key && sameKey(key, k)) return { control: false, companion };
   throw refuse(401, 'a channels key is needed');
 }
 

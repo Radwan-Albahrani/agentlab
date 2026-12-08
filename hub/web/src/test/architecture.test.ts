@@ -46,7 +46,7 @@ describe('architecture', () => {
   it("takes the hub's shapes from its contracts as types, and values only from core's rules", () => {
     // scripts/boundaries.ts also holds every name the hub's contracts export to this
     expect(offenders(/\btype\s+Tone\s*=/)).toEqual([]);
-    const value = /^(?:import|export)\s+(?!type\b)[^;]*from\s+'@agentlab\/(?!core\/(?:[a-z]+-rules|chat-apps)')[^']+';$/m;
+    const value = /^(?:import|export)\s+(?!type\b)[^;]*from\s+'@agentlab\/(?!core\/(?:[a-z]+-rules|chat-apps|emoji)')[^']+';$/m;
     expect(offenders(value)).toEqual([]);
   });
 

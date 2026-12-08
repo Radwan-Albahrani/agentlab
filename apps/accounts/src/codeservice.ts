@@ -10,6 +10,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
+import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
@@ -129,16 +130,16 @@ export class Connector {
     };
     this.client = client;
     try {
-      await within(probeMs, 'initialize', client.connect(transport, { timeout: probeMs }));
+      await withTimeout(client.connect(transport, { timeout: probeMs }), probeMs, () =>
+        noAnswer('initialize', probeMs),
+      );
       this.alive = true;
       this.pid = transport.pid ?? undefined;
       const tools: McpTool[] = [];
       let cursor: string | undefined;
       do {
-        const page = await within(
-          probeMs,
-          'tools/list',
-          client.listTools(cursor ? { cursor } : {}, { timeout: probeMs }),
+        const page = await withTimeout(client.listTools(cursor ? { cursor } : {}, { timeout: probeMs }), probeMs, () =>
+          noAnswer('tools/list', probeMs),
         );
         tools.push(...page.tools);
         cursor = page.nextCursor;
@@ -248,18 +249,8 @@ export class Connector {
   }
 }
 
-async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`no answer to ${what} in ${ms / 1000}s`));
-    }, ms);
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
+function noAnswer(what: string, ms: number): string {
+  return `no answer to ${what} in ${ms / 1000}s`;
 }
 
 // pctx.json: each connector that answered, through its socket (nc relays pctx's stdio to it); the instructions name

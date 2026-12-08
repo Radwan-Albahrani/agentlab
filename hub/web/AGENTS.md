@@ -11,7 +11,8 @@ read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also 
 - What the hub answers is typed by `@agentlab/core` (`hub*.ts`, and Docket's, the jobs' and the channels' own),
   imported with `import type` only; never declare one of those shapes here (`scripts/boundaries.ts` checks both).
   Rules the backends check too (trigger words, channel and watch states, Docket's roles, identifiers and uploads, the
-  chat-app registry) come as values from core's `*-rules.ts` and `chat-apps.ts`, which import no Zod; never copy one.
+  chat-app registry, the :shortcode: table) come as values from core's `*-rules.ts`, `chat-apps.ts` and `emoji.ts`,
+  which import no Zod; never copy one.
 - Data comes through hooks in `src/api/` (React Query); `src/lib/` is pure: times, dates, counts and sizes go through
   `lib/format.ts`, chat app names and what each app does differently through `lib/companion.ts`.
 - `src/test/architecture.test.ts` holds these lines (and every `ds/` export being used); it runs with the unit tests.

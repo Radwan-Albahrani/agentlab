@@ -137,8 +137,8 @@ function cycles(list: Member[]): string[] {
 // Zod), so the rules the backends check are the ones the web shows and nothing else of the workspace is bundled.
 const WEB = 'hub/web/src';
 const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
-const WEB_VALUES = /^@agentlab\/core\/(?:[a-z]+-rules|chat-apps)$/;
-const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps)\.ts$/;
+const WEB_VALUES = /^@agentlab\/core\/(?:[a-z]+-rules|chat-apps|emoji)$/;
+const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps|emoji)\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
   if (!existsSync(join(root, WEB))) return [];

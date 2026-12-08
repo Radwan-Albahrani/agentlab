@@ -2,19 +2,8 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '@agentlab/platform/files';
+import { pyDumps } from '@agentlab/platform/utils/json';
 import { DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN } from './settings.ts';
-
-// Python's json.dumps(indent=1, sort_keys=True): the file stays byte for byte what it was.
-function dumps(history: Record<string, number[]>): string {
-  const keys = Object.keys(history).sort();
-  if (!keys.length) return '{}';
-  const rows = keys.map((k) => {
-    const list = history[k] ?? [];
-    const body = list.length ? `[\n${list.map((n) => `  ${n}`).join(',\n')}\n ]` : '[]';
-    return ` ${JSON.stringify(k)}: ${body}`;
-  });
-  return `{\n${rows.join(',\n')}\n}`;
-}
 
 export class Peaks {
   readonly history: Record<string, number[]>;
@@ -49,6 +38,7 @@ export class Peaks {
   record(signature: string, peakMb: number): void {
     this.history[signature] = [...(this.history[signature] ?? []), peakMb].slice(-PEAK_HISTORY);
     mkdirSync(this.dir, { recursive: true });
-    writeFileAtomic(join(this.dir, 'peaks.json'), dumps(this.history));
+    // the bytes the Python host wrote
+    writeFileAtomic(join(this.dir, 'peaks.json'), pyDumps(this.history, { indent: 1, sortKeys: true }));
   }
 }

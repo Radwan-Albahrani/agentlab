@@ -358,8 +358,9 @@ export const notices = sqliteTable(
   {
     id: integer().primaryKey({ autoIncrement: true }),
     person: text().notNull(),
-    board: text().notNull(),
-    issue: text().notNull().default(''), // '' : about the board (an invitation)
+    // an invitation's board; a notice about an issue is on whichever board its issue is now
+    board: text().references(() => boards.id, { onDelete: 'cascade' }),
+    issue: text().references(() => issues.id, { onDelete: 'cascade' }), // null: about the board (an invitation)
     kind: text().$type<'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status'>().notNull(),
     comment: text().notNull().default(''),
     canceled: integer({ mode: 'boolean' }).notNull().default(false), // a status notice: canceled, else done
@@ -367,7 +368,11 @@ export const notices = sqliteTable(
     at: integer().notNull(),
     read: integer({ mode: 'boolean' }).notNull().default(false),
   },
-  (t) => [index('notices_person').on(t.person, t.read)],
+  (t) => [
+    index('notices_person').on(t.person, t.read),
+    index('notices_issue').on(t.issue),
+    index('notices_board').on(t.board),
+  ],
 );
 
 // a companion asked by @mention, running on the writer's own agent

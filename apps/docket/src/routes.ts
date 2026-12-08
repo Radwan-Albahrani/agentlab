@@ -4,7 +4,7 @@ import { record } from '@agentlab/platform/changes';
 import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/core/docket';
 import { jobs } from '@agentlab/core/jobs';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
-import { identify, type Trust } from '@agentlab/platform/auth';
+import { headerOf, identify, type Trust } from '@agentlab/platform/auth';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { agentsOf, boardFor, canRead, need, type IssueRow, type PersonWho } from './access.ts';
@@ -30,6 +30,7 @@ import { deleteBoard } from './delete.ts';
 import { attachment, fileHeaders, linearFile, upload, type FileStore, type Served } from './files.ts';
 import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
+import { guarded, unchanged } from './utils/http.ts';
 import {
   addLink,
   archivedOf,
@@ -65,29 +66,10 @@ export interface RouteDeps {
 }
 
 function viewerOf(ctx: Ctx, deps: RouteDeps, req: FastifyRequest): PersonWho {
-  const header = (name: string): string | undefined => {
-    const v = req.headers[name];
-    return Array.isArray(v) ? v[0] : v;
-  };
-  const found = identify(ctx.cluster(), header, deps.trust());
+  const found = identify(ctx.cluster(), headerOf(req.headers), deps.trust());
   if (!found.ok) throw refuse(401, found.why);
   if (!found.viewer.email || found.viewer.email === 'local') throw refuse(403, 'Docket is for the cluster’s people.');
   return { kind: 'person', email: found.viewer.email, admin: found.viewer.admin };
-}
-
-// Whether an If-None-Match names this version (weak or strong, alone or in a list).
-function unchanged(asked: string | undefined, version: string): boolean {
-  if (!asked) return false;
-  return asked.split(',').some((tag) => tag.trim().replace(/^W\//, '') === `"${version}"` || tag.trim() === '*');
-}
-
-async function guarded<T>(fn: () => Promise<T> | T): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (error instanceof DocketError) throw refuse(error.status, error.message, error.offer);
-    throw error;
-  }
 }
 
 export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {

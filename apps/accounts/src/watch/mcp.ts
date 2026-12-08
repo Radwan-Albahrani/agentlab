@@ -3,6 +3,7 @@
 // Code and Codex use (code mode's spec), so mcp-remote renews an OAuth token before it expires under its own lease,
 // shared with every chat's copy. One process per connector while the watches use it, closed when idle. A sign-in
 // mcp-remote can't renew shows as it asking for a browser sign-in on stderr: that is an AuthError, never a hang.
+import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import * as connectors from '../connectors.ts';
@@ -101,7 +102,9 @@ export class McpPool implements Mcp {
       this.open.delete(server);
     };
     try {
-      await within(TIMES.connectMs, client.connect(transport, { timeout: TIMES.connectMs }), () => said(stderr));
+      await withTimeout(client.connect(transport, { timeout: TIMES.connectMs }), TIMES.connectMs, () =>
+        `no answer in ${TIMES.connectMs / 1000}s ${said(stderr)}`.trim(),
+      );
     } catch (error) {
       await client.close().catch(() => undefined);
       throw classify(server, error, stderr);
@@ -187,18 +190,4 @@ function classify(server: string, error: unknown, stderr: string[]): McpError {
     return new McpError('auth', `${server} needs a new sign-in${log ? `: ${log.split('\n').at(-1) ?? ''}` : ''}`);
   }
   return new McpError('down', `${server} did not answer: ${why}${log ? ` (${log.split('\n').at(-1) ?? ''})` : ''}`);
-}
-
-async function within<T>(ms: number, work: Promise<T>, why: () => string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`no answer in ${ms / 1000}s ${why()}`.trim()));
-    }, ms);
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

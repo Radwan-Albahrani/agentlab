@@ -1,7 +1,7 @@
 // Private HTTPS sign-in: the gate as an OIDC client (code flow + PKCE) of an Access for SaaS application. Its cookies
 // are Fernet tokens under keys derived from session.key, exactly as the Python gate minted them.
-import { createHash, randomBytes, timingSafeEqual, type KeyObject } from 'node:crypto';
-import { cookieFernet, keyBytes, proof } from '@agentlab/platform/auth';
+import { createHash, randomBytes, type KeyObject } from 'node:crypto';
+import { cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
 import { z } from 'zod';
 import { claims, emailClaim, rs256Kid, rsaKeys, TokenError } from './jwt.ts';
@@ -62,12 +62,6 @@ const Jwks = z.object({ keys: z.array(z.unknown()) });
 // Python's urllib.parse.quote(s, safe=''): only letters, digits and _.-~ stay as they are.
 function quote(text: string): string {
   return encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
-function sameSecret(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
 }
 
 function monotonic(): number {
@@ -202,7 +196,7 @@ export class Provider {
         issuer: conf.issuer,
         required: ['exp', 'iat', 'iss', 'aud', 'nonce'],
       });
-      if (!sameSecret(String(payload['nonce']), nonce)) throw new SignInError('wrong nonce');
+      if (!sameKey(String(payload['nonce']), nonce)) throw new SignInError('wrong nonce');
       if (Array.isArray(payload.aud) && payload.aud.length > 1 && payload['azp'] !== clientId) {
         throw new SignInError('token issued to another client');
       }
@@ -319,7 +313,7 @@ export class SignIn {
   // The person who signed in, from the callback's query and the pending sign-in it must belong to.
   async finish(team: string, host: string, query: URLSearchParams, pending: PendingData | undefined): Promise<string> {
     if (!pending || pending.h !== host) throw new SignInError('no sign-in in progress (or it took too long)');
-    if (!sameSecret(query.get('state') ?? '', pending.s)) throw new SignInError('wrong state');
+    if (!sameKey(query.get('state') ?? '', pending.s)) throw new SignInError('wrong state');
     const error = query.get('error');
     if (error) throw new SignInError(`Access said: ${error}`);
     const code = query.get('code') ?? '';

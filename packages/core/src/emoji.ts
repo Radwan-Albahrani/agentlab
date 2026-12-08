@@ -1,11 +1,11 @@
-// The :shortcodes: companions and people write most (Slack's names), instead of a whole emoji table in every page.
-// One that is not here stays as typed.
-export const EMOJI: Record<string, string> = {
+// The Slack :shortcodes: companions and people write most, as Unicode: one table for the chat apps and the hub's web
+// app, so a companion's :shortcode: reads the same everywhere. What a reader does with one not listed is its own.
+export const EMOJI: Readonly<Record<string, string>> = {
+  '100': '💯',
   '+1': '👍',
   '-1': '👎',
   thumbsup: '👍',
   thumbsdown: '👎',
-  '100': '💯',
   white_check_mark: '✅',
   heavy_check_mark: '✔️',
   x: '❌',
@@ -37,7 +37,7 @@ export const EMOJI: Record<string, string> = {
   arrow_up: '⬆️',
   arrow_down: '⬇️',
   point_right: '👉',
-  point_up: '☝',
+  point_up: '☝️',
   heavy_plus_sign: '➕',
   heavy_minus_sign: '➖',
   red_circle: '🔴',
@@ -73,7 +73,7 @@ export const EMOJI: Record<string, string> = {
   file_folder: '📁',
   open_file_folder: '📂',
   package: '📦',
-  wastebasket: '🗑',
+  wastebasket: '🗑️',
   broom: '🧹',
   recycle: '♻️',
   key: '🔑',
@@ -90,7 +90,7 @@ export const EMOJI: Record<string, string> = {
   gear: '⚙',
   wrench: '🔧',
   hammer: '🔨',
-  hammer_and_wrench: '🛠',
+  hammer_and_wrench: '🛠️',
   bug: '🐛',
   test_tube: '🧪',
   microscope: '🔬',
@@ -139,4 +139,7 @@ export const EMOJI: Record<string, string> = {
   partying_face: '🥳',
   see_no_evil: '🙈',
   ghost: '👻',
+  camera: '📷',
+  tv: '📺',
+  clock3: '🕒',
 };
