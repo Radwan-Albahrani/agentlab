@@ -61,7 +61,8 @@ check with `apps/web/test.sh all`; or wait for the weekly bun update.
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,
   `scripts/boundaries.ts` and the lint plugin `scripts/lint/agentlab-plugin.ts` for who may import whom) must pass.
   oxlint runs under Bun (`bun --bun oxlint`), which loads the plugin's TypeScript. The plugin's breaks that remain
-  are listed in `scripts/lint/known-breaks.json`; the list only shrinks: fix a new break, never list it;
+  are listed in `scripts/lint/known-breaks.json`; the list only shrinks: fix a new break, never list it; CI's lint
+  shards leave the plugin out (its runtime costs every run 0.5-1 s) and `lint (layout)` runs it once over the repo;
   tests are `bun test`, in `tests/<app or package>/<feature>/` (`unit`, `integration`, `e2e`), never beside the
   source. They reach an app's code through the root package.json's `#<app>/*` imports; what several features of an
   app share is in `tests/<app>/support`, the harness every test loads in `tests/support`.
