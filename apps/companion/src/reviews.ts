@@ -1,9 +1,10 @@
 // The companion side of pull request review and QA (the generic part is in reviewer/). Every review asked for is a
 // `review` job on the reviews queue: it opens the lead chat (its start retried with backoff, a restarted job continuing
 // the chat it started) and holds one of the queue's slots ("Reviews at a time", the queue's global concurrency) until
-// the review ends. The 1.5 s pass (tick) follows the chats to their outcome as before; a batch's one "All N reviews
-// done" is its `review-batch` job, the parent of the batch's review jobs (a flow). What a card says about a review that
-// waits is read from its job, never kept beside it.
+// the review ends, a pause on the usage limit or a sign-in included: that chat is woken outside the queue (Accounts'
+// nudge), so only a held slot keeps "Reviews at a time" true. The 1.5 s pass (tick) follows the chats to their outcome
+// as before; a batch's one "All N reviews done" is its `review-batch` job, the parent of the batch's review jobs (a
+// flow). What a card says about a review that waits is read from its job, never kept beside it.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type {
@@ -25,7 +26,6 @@ import {
   nextTry,
   reasonText,
   stateOf,
-  waitOutUsageLimit,
 } from '@agentlab/platform/queue';
 import { addFlow } from '@agentlab/platform/queue/flow';
 import { prLinks } from '@agentlab/platform/utils/github-ref';
@@ -880,6 +880,7 @@ export const batchJob = defineJob({
 });
 
 export const AGENT_WAIT = 15; // seconds a start waits while the agent restarts, without using up a try
+export const SLOT_LOOK = 3; // seconds a start waits for "Reviews at a time" to have room, without using up a try
 
 // A job id from a review's request: one per asking message (else per `at`: the hub's request time), never ':'.
 function jobIdFor(item: Queued, at = String(Date.now())): string {
@@ -971,6 +972,9 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled:
     let e = entryOf(id);
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
     if (!(await t3.agentUp())) await later_(job, AGENT_WAIT, 'the agent is restarting');
+    // a slot of the queue is not enough: reviews working (or held, and first in line) fill "Reviews at a time" too
+    if (onQueue() && working().length + held().length >= config.reviewSlots())
+      await later_(job, SLOT_LOOK, 'a free slot');
     try {
       const k = await openChat(item, e, id);
       await job.updateData({ ...data, task: k });
@@ -992,9 +996,8 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled:
     const x = entryOf(id);
     const v = x ? verdictOf(x) : 'gone';
     if (v && !publishing.has(x?.task ?? '')) return v;
-    // waiting on the usage limit or the owner is no work: the slot goes to another review until then
-    if (x && REVIEW.is(x.state, 'paused') && x.signin) await delayUntil(Date.now() + LOOK_AGAIN * 1000, SIGNIN_WAIT);
-    if (x && REVIEW.is(x.state, 'paused')) await waitOutUsageLimit(pausedUntil(x));
+    // a review paused on a limit or a sign-in keeps its slot: its chat is woken outside this queue, so a freed slot would
+    // let another review start beside the resumed ones
     if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'an answer');
     await idle(POLL * 1000);
   }
@@ -1020,13 +1023,7 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
   }
 }
 
-export const LOOK_AGAIN = 60; // seconds between looks at a review that waits on the owner or a limit with no known end
-export const SIGNIN_WAIT = 'you to sign in again'; // what a review's job waits on, as the Jobs page says it
-
-// When a paused review's job looks again: just after the limit's reset, or in a minute when its reset is unknown.
-function pausedUntil(e: ReviewEntry): number {
-  return e.paused && e.paused * 1000 > Date.now() ? e.paused * 1000 + 5000 : Date.now() + LOOK_AGAIN * 1000;
-}
+export const LOOK_AGAIN = 60; // seconds between looks at a review that waits on the owner
 
 // Whether a review job that failed only because restarts left it stalled can go on: it has not opened its chat yet,
 // or that chat is still known here (the run again follows it, never opens another).
@@ -1053,14 +1050,14 @@ async function runBatch(_data: z.output<typeof BatchData>, job: Job): Promise<vo
 
 jobs.register(handle(reviewJob, runReview), handle(batchJob, runBatch));
 
-let slots = 0;
+let slots = { queue: null as Queue | null, n: 0 };
 
 // "Reviews at a time": the reviews queue's global concurrency, set again whenever the hub's setting changed.
 export async function useSlots(): Promise<void> {
   const want = config.reviewSlots();
-  if (!onQueue() || want === slots) return;
+  if (!onQueue() || (want === slots.n && reviewsQueue() === slots.queue)) return;
   await reviewsQueue().setGlobalConcurrency(want);
-  slots = want;
+  slots = { queue: reviewsQueue(), n: want };
   log.info(`reviews at a time: ${want}`);
 }
 
@@ -1078,6 +1075,86 @@ async function requeueLost(): Promise<void> {
   }
 }
 
+export const SLOT_NUDGE =
+  'Continue: this review was held because more reviews were working than "Reviews at a time" allows, and a slot is ' +
+  'free now. Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) were ' +
+  'stopped only to make room. Pick up exactly where you left off. Before anything else, check each helper you ' +
+  'started and start again, with the same brief, any whose run was stopped.';
+export const RESUME_GRACE = 120; // seconds a "continue" to a held review may take before it is told again
+
+function slotHeld(t: Task): boolean {
+  return machine.paused(t)?.why === 'slot';
+}
+
+function byAge(a: Task, b: Task): number {
+  return (a.turn?.at ?? 0) - (b.turn?.at ?? 0);
+}
+
+// The review chats working now, oldest first, whatever started them: running (a usage-limit or sign-in wait included,
+// T3 or the companion wakes it there), not one waiting on an answer, not one held over the cap unless just told to go on.
+function working(at = Date.now() / 1000): Task[] {
+  return Object.values(state.tasks)
+    .filter((t) => reviewOf(t).id && machine.running(t) && !machine.asking(t))
+    .filter((t) => !slotHeld(t) || at - (machine.paused(t)?.told ?? 0) < RESUME_GRACE)
+    .sort(byAge);
+}
+
+// The review chats held over the cap and not told to go on yet, oldest first.
+function held(at = Date.now() / 1000): Task[] {
+  return Object.values(state.tasks)
+    .filter((t) => reviewOf(t).id && machine.running(t) && slotHeld(t))
+    .filter((t) => at - (machine.paused(t)?.told ?? 0) >= RESUME_GRACE)
+    .sort(byAge);
+}
+
+// A running review chat beyond "Reviews at a time" is stopped with its helpers and held (paused 'slot').
+async function holdOver(t: Task, at: number): Promise<void> {
+  let helpers: string[] = [];
+  try {
+    helpers = t3
+      .snapshot(t.thread, t.seen)
+      .workers.filter(([, , busy]) => busy)
+      .map(([id]) => id);
+  } catch {
+    return; // T3 can't be read now: held on a later pass, never stopped half
+  }
+  t.owner_stop = at; // the interrupt this causes is no restart's cut
+  const res = await t3.stop(t.thread);
+  if (!res.ok) {
+    delete t.owner_stop;
+    log.warn('holding a review over reviews at a time:', t.thread, t3.errorText(res).slice(0, 200));
+    return;
+  }
+  for (const id of helpers) await t3.stop(id);
+  machine.pause(t, at, null, null, 'slot');
+  log.info('review held over reviews at a time:', reviewOf(t).id);
+  COMP.event('paused', `Held for a free slot: ${reviewOf(t).id}`, {
+    task: keyOf(t),
+    detail: `more reviews were working than ${config.reviewSlots()} at a time; it carries on when one ends`,
+  });
+}
+
+// "Reviews at a time", whatever let a chat past it (a limit's resume, a restart, a job that lost its slot, a lowered
+// setting): the working count is the one owner. The newest chats over the cap are held, and free slots go to held
+// reviews oldest first, ahead of any review not started yet.
+export async function keepSlots(): Promise<void> {
+  const cap = config.reviewSlots();
+  const at = Date.now() / 1000;
+  for (const t of working(at).slice(cap)) if (!machine.paused(t)) await holdOver(t, at); // a limit's wait works nothing
+  for (const t of held(at)) {
+    if (working(at).length >= cap) break;
+    const p = machine.paused(t);
+    if (!p) continue;
+    p.told = at;
+    const res = await t3.send(t.thread, SLOT_NUDGE);
+    if (!res.ok) {
+      delete p.told;
+      log.warn('telling a held review to go on:', t.thread, t3.errorText(res).slice(0, 200));
+    }
+  }
+  save();
+}
+
 // The 1.5 s pass's part: stacks moved on, the batch's reviews followed to their end, colleagues kept posted.
 export async function tick(): Promise<void> {
   await useSlots();
@@ -1085,6 +1162,7 @@ export async function tick(): Promise<void> {
   await tidy();
   await requeueLost();
   await settle();
+  await keepSlots();
   await followEnded();
   await followReruns();
   await keepPosted();
@@ -1197,6 +1275,8 @@ export function verdictOf(e: ReviewEntry): Verdict | null {
 function look(e: ReviewEntry): Look {
   const s = REVIEW.of(e.state);
   if (s === 'paused' && e.signin) return 'signin';
+  const t = state.tasks[e.task ?? ''];
+  if (s === 'paused' && t && slotHeld(t)) return 'queued'; // held over the cap: it waits for a slot as a queued one
   return s === 'asked' ? 'waiting' : s;
 }
 

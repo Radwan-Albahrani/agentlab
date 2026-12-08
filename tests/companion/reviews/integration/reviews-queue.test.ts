@@ -1,6 +1,6 @@
 // The reviews queue on a real Valkey (AGENTLAB_TEST_QUEUE): a start T3 refuses retries and ends failed with its reason,
 // "Reviews at a time" holds across the queue, a batch's job runs after its reviews, and a review run again after its
-// worker died continues the chat it opened, a restart or a usage-limit pause never holds or fails its job.
+// worker died continues the chat it opened, a restart never fails its job, and a usage-limit pause keeps its slot.
 import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '../../support/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
@@ -186,26 +186,92 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await until('the job to complete', async () => (await q.getJobState(id)) === 'completed');
   });
 
-  test('a review paused for the usage limit lets its slot go and goes on with the same chat after the reset', async () => {
-    expect(await reviews.request(REPO, 5922)).toBe('');
-    const id = entry(5922)?.job ?? '';
-    const q = jobs.queue('reviews');
-    await until('its checkpoint', async () => Boolean(await checkpointOf(id)));
-    const t = reviewing()[0];
-    if (!t) throw new Error('no review');
+  // Six reviews asked for, four slots: the first four have chats, the last two wait for a slot.
+  async function sixAsked(): Promise<string[]> {
+    setSettings({ review_slots: '4' });
+    await reviews.useSlots();
+    const numbers = [5922, 5923, 5924, 5925, 5926, 5927];
+    for (const n of numbers) expect(await reviews.request(REPO, n)).toBe('');
+    await until('four started', () => told.length === 4);
+    await Bun.sleep(300);
+    expect(told).toHaveLength(4);
+    return numbers.map((n) => entry(n)?.job ?? '');
+  }
+
+  // The usage limit stops every chat that works: the pass marks each review paused.
+  async function limitHits(): Promise<void> {
     const now = Date.now() / 1000;
-    machine.pause(t, now, now + 3, null); // its job looks again 5 s after the reset
+    for (const t of reviewing()) machine.pause(t, now, now + 3600, null);
     await reviews.tick();
-    expect(entry(5922)?.state).toBe('paused');
-    await until('the job delayed', async () => (await q.getJobState(id)) === 'delayed');
-    expect(await q.getActiveCount()).toBe(0);
-    machine.unpause(t); // T3 resumed the chat at the reset
+  }
+
+  test('reviews paused for the usage limit keep their slots, so only four resume and the next starts as one ends', async () => {
+    const ids = await sixAsked();
+    const q = jobs.queue('reviews');
+    await limitHits();
+    for (const n of [5922, 5923, 5924, 5925]) expect(entry(n)?.state).toBe('paused');
+    await Bun.sleep(300);
+    expect(await q.getActiveCount()).toBe(4); // the limit freed no slot: the last two are still queued
+    expect(told).toHaveLength(4);
+    expect(entry(5926)?.state).toBe('queued');
+    for (const t of reviewing()) machine.unpause(t); // the limit reset: the nudges woke the four chats
     await reviews.tick();
-    await until('the job running again', async () => (await q.getJobState(id)) === 'active');
-    expect(told).toEqual([id]);
-    expect((await q.getJob(id))?.attemptsMade).toBe(0); // the wait used no try
+    await Bun.sleep(300);
+    expect(told).toHaveLength(4); // never more than four reviews work
+    expect(reviewing().filter((t) => machine.running(t))).toHaveLength(4);
     await endReview(5922);
-    await until('the job to complete', async () => (await q.getJobState(id)) === 'completed');
+    await until('the fifth started', () => told.length === 5);
+    expect(told[4]).toBe(ids[4]); // oldest first
+    await Bun.sleep(300);
+    expect(told).toHaveLength(5);
+  });
+
+  test('a restart in the middle of the limit keeps the four slots held', async () => {
+    await sixAsked();
+    const q = jobs.queue('reviews');
+    await limitHits();
+    await stopWorkers(workers); // a deploy's SIGTERM
+    workers = jobs.startWorkers({ reviews: 8 });
+    await until('four jobs running again', async () => (await q.getActiveCount()) === 4);
+    await Bun.sleep(300);
+    expect(await q.getActiveCount()).toBe(4);
+    expect(told).toHaveLength(4); // no review of the last two, and none opened twice
+    expect(reviewing()).toHaveLength(4);
+  });
+
+  test('reviews working beyond the cap whatever the cause are held, and a freed slot resumes the oldest held first', async () => {
+    setSettings({ review_slots: '6' });
+    await reviews.useSlots();
+    const numbers = [5922, 5923, 5924, 5925, 5926, 5927];
+    for (const n of numbers) expect(await reviews.request(REPO, n)).toBe('');
+    await until('six started', () => told.length === 6);
+    const stopped: string[] = [];
+    spyOn(t3, 'snapshot').mockReturnValue({ running: true, workers: [] } as never);
+    const sent: [string, string][] = [];
+    spyOn(t3, 'stop').mockImplementation((thread) => {
+      stopped.push(thread);
+      return Promise.resolve({ ok: true } as never);
+    });
+    spyOn(t3, 'send').mockImplementation((thread, message) => {
+      sent.push([thread, message]);
+      return Promise.resolve({ ok: true, delivery: 'sent' } as never);
+    });
+    setSettings({ review_slots: '4' }); // six chats work, four may: the same state a restart or a lost slot leaves
+    await reviews.tick();
+    const heldNow = (): number[] =>
+      numbers.filter((n) => reviewing().some((t) => reviewOf(t).number === n && machine.paused(t)?.why === 'slot'));
+    expect(heldNow()).toEqual([5926, 5927]); // the newest two
+    expect(stopped).toHaveLength(2);
+    await reviews.tick();
+    expect(stopped).toHaveLength(2); // held once
+    expect(sent).toEqual([]); // no slot is free
+    await endReview(5922);
+    await until('the oldest held told to go on', () => sent.length === 1);
+    expect(sent[0]?.[1]).toBe(reviews.SLOT_NUDGE);
+    expect(sent[0]?.[0]).toBe(`T_${told[4]}`); // 5926 first
+    await reviews.tick();
+    expect(sent).toHaveLength(1); // 5927 waits: 5926 holds the freed slot
+    expect(entry(5926)?.state).toBe('paused');
   });
 
   test('a review job restarts failed is recovered only while its chat is still known', async () => {

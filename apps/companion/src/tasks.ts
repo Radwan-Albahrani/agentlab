@@ -987,7 +987,13 @@ export function unpause(task: Task): void {
   if (p) {
     Object.assign(task, { last_status: '', last_status_at: 0 });
     machine.unpause(task);
-    log.info(p.why === 'signin' ? 'resumed after sign-in' : 'resumed after the usage limit', task.thread);
+    if (p.why === 'slot') delete task.owner_stop; // its stop was ours: a restart's cut counts again
+    const after = {
+      signin: 'resumed after sign-in',
+      slot: 'resumed in a free slot',
+      limit: 'resumed after the usage limit',
+    };
+    log.info(after[p.why], task.thread);
   }
 }
 
@@ -1012,8 +1018,11 @@ export function signinLine(task: Task): string {
   return `Waiting for ${who} to sign in again; I'll carry on then.`;
 }
 
+export const SLOT_LINE = 'Waiting for a free review slot; the review carries on then.';
+
 function heldLine(task: Task): string {
   const p = machine.paused(task);
+  if (p?.why === 'slot') return SLOT_LINE;
   return p?.why === 'signin' ? signinLine(task) : pausedLine(p?.resumes_at ?? null);
 }
 
@@ -1194,6 +1203,7 @@ export async function tick(task: Task): Promise<void> {
     }
     return;
   }
+  if (machine.paused(task)?.why === 'slot') return; // held over "Reviews at a time": the reviews pass resumes it
   if (!task.quiet_since) task.quiet_since = at;
   if (task.workers_said && at - task.quiet_since < SETTLE) return; // orchestrators may start more workers
   if (handingOn(task, s, at)) return;
