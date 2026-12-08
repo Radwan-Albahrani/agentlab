@@ -437,3 +437,12 @@ export const companions = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.agent, t.handle] })],
 );
+
+// What changed, for the hub (@agentlab/changes): written by the triggers db/feed.ts makes, in the same transaction as
+// the change, and trimmed to the newest rows by one of them. `seq` only grows; a reader keeps the last it saw.
+export const changes = sqliteTable('changes', {
+  seq: integer().primaryKey({ autoIncrement: true }),
+  topic: text().notNull(),
+  id: text().notNull(),
+  atMs: integer('at_ms').notNull(),
+});

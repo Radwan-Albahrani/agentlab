@@ -1,4 +1,5 @@
-// The service put together: the HTTP app people reach through the hub, and what each job does.
+// The service put together: the HTTP app people reach through the hub, its changes feed, and what each job does.
+import { serveFeed, type Allowed, type FeedApi } from '@agentlab/changes';
 import { invoke } from '@agentlab/contracts';
 import { useContracts } from '@agentlab/contracts/fastify';
 import { notify } from '@agentlab/contracts/docket-notify';
@@ -12,13 +13,21 @@ import { linearBoards, pull, push, repair, runImport, type LinearDeps } from './
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from './history.ts';
 import { mergeOkRan, startMissed } from './runs.ts';
+import { stuckRan } from './stuck.ts';
 import { unreached } from './unreached.ts';
 
-export function buildApp(ctx: Ctx, deps: RouteDeps, links?: Links): FastifyInstance {
+// `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).
+export function buildApp(
+  ctx: Ctx,
+  deps: RouteDeps,
+  links?: Links,
+  feed?: { api: FeedApi; allowed: Allowed },
+): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 1 << 20 });
   useContracts(app);
   app.get('/healthz', () => Promise.resolve({ ok: true, links: links?.states() ?? {} }));
   registerRoutes(app, ctx, deps);
+  if (feed) serveFeed(app, feed.api, feed.allowed);
   return app;
 }
 
@@ -73,6 +82,9 @@ export function workers(ctx: Ctx, links: Links, linear: LinearDeps, hub: string)
     },
     linearResync: async (board) => {
       if (linearBoards(ctx).includes(board)) await ctx.jobs.linearRepair(board); // its sync was turned off meanwhile
+    },
+    runStuck: (runId) => {
+      stuckRan(ctx, runId);
     },
   };
 }

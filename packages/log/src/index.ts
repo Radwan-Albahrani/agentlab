@@ -1,4 +1,6 @@
 // One line per event in every service: '<ISO time> <service> <level> <message>' on stderr.
+import { initLogger } from 'evlog';
+
 export type Level = 'info' | 'warn' | 'error';
 
 export interface Logger {
@@ -60,4 +62,10 @@ export class Failing {
   worked(label: string): void {
     if (this.last.delete(label)) this.log.info(`${label} works again`);
   }
+}
+
+// Once, at a service's start, for its evlog wide events (one per request, job or step): pretty in a terminal (dev), one
+// JSON line per event otherwise.
+export function initWideEvents(service: string): void {
+  initLogger({ env: { service }, pretty: process.stderr.isTTY });
 }

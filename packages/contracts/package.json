@@ -6,7 +6,6 @@
     ".": "./src/index.ts",
     "./approval": "./src/approval.ts",
     "./bridge": "./src/bridge.ts",
-    "./changes": "./src/changes.ts",
     "./channels": "./src/channels.ts",
     "./docket": "./src/docket.ts",
     "./docket-link": "./src/docket-link.ts",

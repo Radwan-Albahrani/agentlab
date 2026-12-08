@@ -1,4 +1,5 @@
 // The service's jobs on BullMQ (its own Valkey): what the rest of the service calls Jobs, and the worker that runs them.
+import { record } from '@agentlab/changes';
 import { add, cancelJob, handle, queueOf, Refused, retryFailed, titleOf, viewOf, workerOf } from '@agentlab/queue';
 import { CallError } from '@agentlab/contracts';
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
@@ -16,6 +17,7 @@ import {
   mergeOk,
   notify,
   RESYNC_PATTERN,
+  runStuck,
   type DispatchData,
   type NotifyData,
 } from './defs.ts';
@@ -145,6 +147,9 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
       const job = await add(queue, linearRepair, { board }, { deduplication: { id: `repair-${board}` } });
       return job?.id ?? '';
     },
+    runStuck: async (runId, atMs) => {
+      await add(queue, runStuck, { runId }, { jobId: `stuck-${runId}-${atMs}`, delay: Math.max(0, atMs - now()) });
+    },
     ofIssue: async (issue) => {
       const out: JobView[] = [];
       for (const job of await list([...STATES, 'completed'])) {
@@ -214,6 +219,7 @@ export interface Workers {
   ) => Promise<void>;
   linearRepair: (board: string, progress: (done: number, total: number) => Promise<void>) => Promise<void>;
   linearResync: (board: string) => Promise<void>;
+  runStuck: (runId: string) => void;
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
@@ -268,12 +274,29 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
         w.linearRepair(data.board, (done, total) => job.updateProgress({ done, total })),
       ),
       handle(linearResync, async (data) => w.linearResync(data.board)),
+      handle(runStuck, (data) => {
+        w.runStuck(data.runId);
+        return Promise.resolve();
+      }),
     ],
     connection,
     { concurrency: 8 },
   );
   worker.on('failed', (job, error) => {
     ctx.log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed:`, error.message);
+    // out of tries, a call to an agent is counted for its owner (Needs you) and shown on its issue: no row says so
+    if (job?.name !== dispatch.name) return;
+    const data = job.data as DispatchData;
+    void job
+      .isFailed()
+      .then((failed) => {
+        if (!failed) return;
+        record(ctx.db.$client, 'jobs', data.agent);
+        record(ctx.db.$client, 'issue', data.issue);
+      })
+      .catch((e: unknown) => {
+        ctx.log.warn(`reading job ${job.id ?? ''} failed:`, e);
+      });
   });
   return worker;
 }

@@ -9,9 +9,12 @@ let open = false;
 /** A query's refetch interval: `ms` when polling is all there is, the safety net while live updates arrive. */
 export const every = (ms: number) => () => (open ? Math.max(ms, SAFETY_MS) : ms);
 
-/** Which queries each changed screen (hub screens.changes) stands for. */
-function keysFor(changed: string): unknown[][] {
+/** Which queries each changed screen (hub screens.changes, or `docket:<topic>` from Docket's changes feed) stands for:
+ * a Docket topic refetches every Docket page shown, each asking with its version (a 304 while its own is the same),
+ * except the person's inbox, which changes alone, and with it their Needs-you rows and the menu's count. */
+export function keysFor(changed: string): unknown[][] {
   const [screen, name] = changed.split(':');
+  if (screen === 'docket' && name === 'inbox') return [['docket', 'inbox'], ['overview'], ['nav']];
   if (screen === 'companion' && name)
     return [
       ['companion', name],

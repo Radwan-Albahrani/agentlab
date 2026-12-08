@@ -155,11 +155,17 @@ export function stuckQueued(
   run: { stage: Stage; wait: RunWait | null; updated: number } | undefined,
   now: number,
 ): boolean {
-  if (run?.stage !== 'queued' || now - run.updated < QUEUED_STUCK_MS) return false;
+  const at = stuckAt(run);
+  return at !== null && now >= at;
+}
+
+// When a queued run turns stuck if nothing changes it (null: it doesn't, by time alone).
+export function stuckAt(run: { stage: Stage; wait: RunWait | null; updated: number } | undefined): number | null {
+  if (run?.stage !== 'queued') return null;
   const wait = run.wait;
-  if (!wait) return true;
-  if (wait.why !== 'usage') return false;
-  return wait.until > 0 && now - wait.until >= QUEUED_STUCK_MS;
+  if (!wait) return run.updated + QUEUED_STUCK_MS;
+  if (wait.why !== 'usage' || wait.until <= 0) return null;
+  return Math.max(run.updated, wait.until) + QUEUED_STUCK_MS;
 }
 
 // What a failed or stopped run's owner can take it back to: its agent keeps a chat holding the issue's plan, one the

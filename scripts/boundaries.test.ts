@@ -6,9 +6,12 @@ import { check } from './boundaries.ts';
 
 let root = '';
 
+// the workspace's folders of members, as the root package.json lists them
+const ROOT_MANIFEST = JSON.stringify({ workspaces: ['packages/*', 'packages/kernel/*', 'apps/*'] });
+
 function tree(files: Record<string, string>): string {
   root = mkdtempSync(join(tmpdir(), 'boundaries-'));
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, text] of Object.entries({ 'package.json': ROOT_MANIFEST, ...files })) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
@@ -31,6 +34,18 @@ test('a clean workspace has no problems', () => {
     'apps/hub/src/y.ts': 'export const y = 2;\n',
   });
   expect(check(r)).toEqual([]);
+});
+
+test("a kernel package is a member: what it imports and who imports it are checked like any package's", () => {
+  const r = tree({
+    'packages/kernel/changes/package.json': manifest('@agentlab/changes'),
+    'packages/kernel/changes/src/index.ts': "import { x } from '@agentlab/log';\nexport { x };\n",
+    'packages/log/package.json': manifest('@agentlab/log'),
+    'packages/log/src/index.ts': 'export const x = 1;\n',
+  });
+  expect(check(r)).toEqual([
+    'packages/kernel/changes/src/index.ts: imports @agentlab/log, which packages/kernel/changes does not list',
+  ]);
 });
 
 test('layering, listing, reaching outside, cycles, one-place code and secrets in jobs', () => {

@@ -1,9 +1,10 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
 // only), a one-person cluster's published port on :8082, the phone-ping, homelab-alert and web-push loops, and the
 // workers of its own queue.
-import { Failing, logger } from '@agentlab/log';
+import { Failing, initWideEvents, logger } from '@agentlab/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { LOCAL } from '@agentlab/scope';
+import { Effect } from 'effect';
 import { ids, owner } from './cluster.ts';
 import { as } from './ctx.ts';
 import { loadDisplay } from './display.ts';
@@ -18,6 +19,7 @@ import { waitingCases } from './screens/home.ts';
 import { buildInternal, buildServer } from './server.ts';
 
 const log = logger('hub');
+initWideEvents('hub');
 const env = readEnv();
 for (const step of migrate(env)) log.info(`migrated: ${step}`);
 if (!env.queue) throw new Error('AGENTLAB_QUEUE is not set: the hub needs its queue (pushes and asks to companions)');
@@ -90,6 +92,10 @@ void loop('web push', PUSH_POLL * 1000, () =>
 
 // the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
 void hub.agents.summaries(ids(hub.cluster()));
+
+// Docket's changes, followed once for every tab; both of its listeners answer from the same database
+const dockets = hub.publishedDocket ? [hub.docket, hub.publishedDocket] : [hub.docket];
+Effect.runFork(hub.changes.follow('docket', env.docketUrl, dockets));
 
 await buildServer(hub).listen({ host: '0.0.0.0', port: env.port });
 await buildInternal(hub, new URL(env.docketUrl).hostname).listen({ host: '0.0.0.0', port: env.internalPort });

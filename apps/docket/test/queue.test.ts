@@ -45,6 +45,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   const missed: string[] = [];
   const imported: boolean[] = [];
   const resyncs: string[] = [];
+  const stuckLooks: string[] = [];
   let release = (): void => undefined;
   let repairing = Promise.resolve();
   let pushing = Promise.resolve(); // a push runs until this settles
@@ -58,7 +59,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   // each test starts on an empty queue, a worker of its own and nothing recorded
   beforeEach(async () => {
     for (const seen of [reachable, refusing]) seen.clear();
-    for (const list of [called, merged, pushed, gaveUp, missed, imported, resyncs]) list.length = 0;
+    for (const list of [called, merged, pushed, gaveUp, missed, imported, resyncs, stuckLooks]) list.length = 0;
     repairing = new Promise<void>((done) => (release = done)); // a repair runs until the test ends
     pushing = Promise.resolve();
     await obliterateAll(queue);
@@ -95,6 +96,9 @@ describe.skipIf(!socket)('on a real queue', () => {
       linearResync: (board) => {
         resyncs.push(board);
         return Promise.resolve();
+      },
+      runStuck: (runId) => {
+        stuckLooks.push(runId);
       },
     });
   });
@@ -196,6 +200,19 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(await jobs.dismiss('stop-r3')).toBe(true);
     expect(await jobs.find('stop-r3')).toBeUndefined();
     refusing.delete('sara');
+  });
+
+  test('a queued run is looked at once when it would turn stuck, however often its change asks', async () => {
+    const at = Date.now() + 200;
+    await jobs.runStuck('r9', at);
+    await jobs.runStuck('r9', at);
+    expect((await jobs.list('delayed')).map((j) => j.view.id)).toEqual([`stuck-r9-${at}`]);
+    await until(
+      () => Promise.resolve(stuckLooks),
+      (s) => s.length > 0,
+    );
+    await Bun.sleep(100);
+    expect(stuckLooks).toEqual(['r9']);
   });
 
   test('an import is one job per board, for its importer, its progress done of total', async () => {

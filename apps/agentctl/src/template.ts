@@ -14,6 +14,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { withAgentFolder } from './agentfolder.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
 import * as deploy from './deploy.ts';
+import { memberDirs } from './images.ts';
 import * as render from './render.ts';
 import { exec as t3Exec } from './t3.ts';
 import {
@@ -68,24 +69,6 @@ export function copyTree(src: string, dst: string): void {
   cpSync(src, dst, { recursive: true, filter: keep, verbatimSymlinks: true });
 }
 
-// The @agentlab/* packages a package.json lists, and theirs, in the order found.
-function workspaceDeps(manifest: string, seen = new Set<string>()): string[] {
-  let pkg: unknown;
-  try {
-    pkg = JSON.parse(readFileSync(manifest, 'utf8'));
-  } catch {
-    return [];
-  }
-  const listed = isObject(pkg) && isObject(pkg['dependencies']) ? Object.keys(pkg['dependencies']) : [];
-  for (const dep of listed.filter((d) => d.startsWith('@agentlab/'))) {
-    const dir = dep.slice('@agentlab/'.length);
-    if (seen.has(dir)) continue;
-    seen.add(dir);
-    workspaceDeps(join(REPO, 'packages', dir, 'package.json'), seen);
-  }
-  return [...seen];
-}
-
 // The template tree in `dst`: the release's prebuilt copy, else assembled from apps/companion and its packages.
 export function writeTemplate(dst: string): void {
   if (isDir(PREBUILT)) {
@@ -115,8 +98,8 @@ function assemble(dst: string): void {
   copyTree(APP, dst);
   cpSync(join(REPO, 'bunfig.toml'), join(dst, 'bunfig.toml'));
   for (const f of TEST_GUARD) cpSync(join(REPO, f), join(dst, f));
-  for (const dir of workspaceDeps(join(APP, 'package.json')))
-    copyTree(join(REPO, 'packages', dir), join(dst, 'packages', dir));
+  const packages = memberDirs(REPO, [relative(REPO, APP)]).filter((dir) => dir.startsWith('packages/'));
+  for (const dir of packages) copyTree(join(REPO, dir), join(dst, dir));
   const manifest = join(dst, 'package.json');
   let pkg: Json = {};
   try {
@@ -125,7 +108,7 @@ function assemble(dst: string): void {
   } catch {
     pkg = { name: '@agentlab/companion', private: true, type: 'module' };
   }
-  writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: ['packages/*'] }, null, 2)}\n`);
+  writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: packages }, null, 2)}\n`);
 }
 
 export function statePath(cfg: Cluster): string {

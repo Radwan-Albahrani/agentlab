@@ -180,15 +180,15 @@ export function readInbox(ctx: Ctx, email: string, issue?: string): number {
   return unread;
 }
 
-// The queued runs (of these agents; all of them when none are named) that nothing holds any more: stuck.
-function stuckRuns(ctx: Ctx, agents?: string[]) {
+// The queued runs of these agents that nothing holds any more: stuck.
+function stuckRuns(ctx: Ctx, agents: string[]) {
   const now = ctx.now();
   return ctx.db
     .select({ issue: runs.issue, stage: runs.stage, wait: runs.wait, updated: runs.updated, agent: runs.agent })
     .from(runs)
-    .where(eq(runs.stage, 'queued'))
+    .where(and(eq(runs.stage, 'queued'), inArray(runs.agent, agents)))
     .all()
-    .filter((r) => (!agents || agents.includes(r.agent)) && stuckQueued(r, now));
+    .filter((r) => stuckQueued(r, now));
 }
 
 // An issue as a Needs-you row names it: identifier, board key and title ('' when it is gone).
@@ -258,28 +258,5 @@ export async function needs(ctx: Ctx, email: string): Promise<Omit<Needs, 'resum
       const about = needIssue(ctx, r.issue);
       return about ? [{ ...about, agent: r.agent, at: r.updated }] : [];
     }),
-    version: version(ctx),
   };
-}
-
-// What Docket's pages show, as one statement: the issues' fields people see, counts and newest times of the rest. Sync
-// stamps (Linear's last pull, an issue's last seen) are left out, so a sync that changed nothing changes nothing here.
-const SHOWN = `select
-  (select group_concat(json_array(id, title, status, position, priority, labels, project, estimate, due, parent,
-    assignee, run, start, archived, updated, linearAssignee, cycle, milestone)) from issues) as issues,
-  (select json_array(count(*), max(created), max(edited), sum(deleted)) from comments) as comments,
-  (select json_array(count(*), max(updated)) from runs) as runs,
-  (select json_array(count(*), sum(read)) from notices) as notices,
-  (select group_concat(json_array(id, name, kind, description, pipeline, archived)) from boards) as boards,
-  (select group_concat(json_array(id, name, type, color, position, role)) from statuses) as statuses,
-  (select json_array(count(*), sum(gone)) from relations) as relations,
-  (select json_array(count(*), sum(gone)) from links) as links,
-  (select json_array((select count(*) from labels), (select count(*) from views), (select count(*) from members),
-    (select count(*) from reactions), (select count(*) from invites), (select count(*) from grants))) as rest`;
-
-// Changes whenever what Docket shows does (a hash of SHOWN; about 3 ms for a thousand issues), and when a queued run
-// turns stuck with time alone.
-export function version(ctx: Ctx): string {
-  const row = ctx.db.$client.query(SHOWN).get() as Record<string, string | null>;
-  return Bun.hash([...Object.values(row), stuckRuns(ctx).length].join('|')).toString(36);
 }
