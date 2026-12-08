@@ -53,8 +53,11 @@ jobs:
         with: { name: local-dist, path: dist }
       - working-directory: dist
         run: |
+          # the hash of the file itself, as install.sh takes it: macOS's BSD sha256sum can't check a list from stdin
           if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
-          grep " ${{ matrix.asset }}\$" SHA256SUMS | "${sha[@]}" -c
+          want=$(awk -v a="${{ matrix.asset }}" '$2 == a { print $1 }' SHA256SUMS)
+          got=$("${sha[@]}" "${{ matrix.asset }}" | awk '{ print $1 }')
+          [ -n "$want" ] && [ "$got" = "$want" ] || { echo "checksum mismatch: want '$want', got '$got'"; exit 1; }
           chmod +x "${{ matrix.asset }}"
           "./${{ matrix.asset }}" --version
           "./${{ matrix.asset }}" --help
