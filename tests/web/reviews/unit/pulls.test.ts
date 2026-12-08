@@ -68,15 +68,18 @@ describe('pull requests', () => {
       complexity: 'small',
       risk: false,
       guard: false,
-      sized: 'haiku',
-      reviewer: 'sonnet',
+      sized: 'quick',
+      reviewer: 'standard',
       lanes: 2,
       models: '',
     } as const;
-    expect(planLine(plan)).toBe('Haiku sized it · Sonnet lead');
-    expect(planLine({ ...plan, sized: 'sonnet', advised: 2 })).toBe('Sonnet sized it · Sonnet lead · Opus advised 2×');
-    expect(planLine({ ...plan, sized: 'opus', reviewer: 'opus' })).toBe('Opus sized it · Opus lead');
-    expect(planLine({ ...plan, sized: 'none', reviewer: 'opus' })).toBe('Sizing failed · Opus lead');
+    expect(planLine(plan)).toBe('Quick sized it · Standard lead');
+    expect(planLine({ ...plan, sized: 'standard', advised: 2 })).toBe(
+      'Standard sized it · Standard lead · Deep advised 2×',
+    );
+    expect(planLine({ ...plan, sized: 'deep', reviewer: 'deep' })).toBe('Deep sized it · Deep lead');
+    expect(planLine({ ...plan, sized: 'fixed', reviewer: 'deep' })).toBe('Fixed tier · Deep lead');
+    expect(planLine({ ...plan, sized: 'none', reviewer: 'deep' })).toBe('Sizing failed · Deep lead');
   });
 
   it('says what a review was sized as', () => {
@@ -84,8 +87,8 @@ describe('pull requests', () => {
       complexity: 'small',
       risk: false,
       guard: false,
-      sized: 'haiku',
-      reviewer: 'sonnet',
+      sized: 'quick',
+      reviewer: 'standard',
       lanes: 2,
       models: '',
     } as const;

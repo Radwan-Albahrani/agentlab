@@ -11,6 +11,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
+import { levelOf, type Effort, type ModelSettings, type Tier } from '@agentlab/core/models';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import * as companions from './companions.ts';
@@ -26,8 +27,8 @@ import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { release } from './queue.ts';
 import { loginChangedAt } from './signin.ts';
-import { T3Refused, T3Unreachable } from '@agentlab/t3';
-import { t3, t3Of } from './t3.ts';
+import { T3Refused, T3Unreachable, type Model } from '@agentlab/t3';
+import { modelSettingsOf, t3, t3Of } from './t3.ts';
 import type { WatchDeps } from './watch/engine.ts';
 import { serveWatchBridge } from './watch/routes.ts';
 
@@ -36,7 +37,7 @@ const WITHDRAWN_SHOWN_S = 3600; // a withdrawn hand-over is listed this long, fo
 export interface BridgeDeps {
   ctx: Ctx;
   db: RunsDb;
-  features: Pick<Features, 'chats' | 'waits'>;
+  features: Pick<Features, 'chats' | 'waits' | 'models'>;
   agentQueue: Queue;
   watch?: WatchDeps | undefined; // PR watches (watch/routes.ts)
 }
@@ -78,6 +79,12 @@ export async function start(b: BridgeDeps, companion: string, input: StartInput)
   return work;
 }
 
+// default: T3's default model; leafy: the owner's tier for tasks; else the tier asked for.
+function modelOf(settings: ModelSettings, tier: StartInput['tier'], effort: Effort | undefined): Model {
+  if (tier === 'default') return { kind: 'default', effort };
+  return { kind: 'tier', tier: tier === 'leafy' ? settings.uses.leafy : tier, effort };
+}
+
 function startNew(b: BridgeDeps, companion: string, request: string, input: StartInput): Promise<string> {
   const { chats } = b.features;
   const p = companions.ofContainer(b.ctx, companion);
@@ -88,7 +95,7 @@ function startNew(b: BridgeDeps, companion: string, request: string, input: Star
         project: input.project,
         title: input.title ?? '',
         prompt: role + input.message,
-        model: { kind: input.tier === 'standard' ? 'standard' : 'default', effort: input.effort },
+        model: modelOf(modelSettingsOf(b.ctx), input.tier, input.effort),
       }),
     ).catch((error: unknown) => t3Failed(error, 'T3 did not start the chat')),
   ).pipe(
@@ -114,24 +121,27 @@ function claudeEnv(ctx: Ctx): Record<string, string | undefined> {
   return env;
 }
 
-// One read-only model call on T3's default provider: the quick model, or Sonnet (standard) or Opus (deep) at an effort.
-const TRIAGE_MODEL = { quick: 'haiku', standard: 'sonnet', deep: 'opus' } as const;
-
+// One read-only model call on T3's default provider, on a tier (the owner's triage tier unless asked) at an effort.
 export async function triage(
   ctx: Ctx,
   prompt: string,
-  tier: keyof typeof TRIAGE_MODEL = 'quick',
-  effort?: 'low' | 'medium',
+  tier?: Tier,
+  effort?: Effort,
 ): Promise<{ ok: boolean; text: string }> {
-  const model = str(t3Of(ctx).selection.default()?.['model']);
-  if (model.startsWith('claude')) {
+  const resolved = await t3(t3Of(ctx).tiers);
+  const asked = tier ?? modelSettingsOf(ctx).uses.triage;
+  if (!resolved) return { ok: false, text: 'T3 reports no model yet' };
+  const chosen = resolved.tiers[asked];
+  const level = levelOf(chosen, effort ?? (asked === 'quick' ? 'lowest' : undefined));
+  const driver = resolved.driver;
+  if (driver === 'claudeAgent') {
     // no MCP servers, settings, tools or saved session: about 2 s instead of 4-7
     const argv = [
       'claude',
       '-p',
       '--model',
-      TRIAGE_MODEL[tier],
-      ...(effort ? ['--effort', effort] : []),
+      chosen.model,
+      ...(level ? ['--effort', level] : []),
       '--max-turns',
       '1',
       '--strict-mcp-config',
@@ -145,6 +155,7 @@ export async function triage(
     const text = r.stdout.trim();
     return { ok: r.code === 0 && Boolean(text), text: text || r.stderr.slice(-300) };
   }
+  if (driver !== 'codex') return { ok: false, text: `no headless model call for the ${driver} provider` };
   const out = join('/tmp', `triage-${process.pid}-${crypto.randomUUID()}.txt`);
   try {
     const argv = [
@@ -154,8 +165,9 @@ export async function triage(
       '--ephemeral',
       '-s',
       'read-only',
-      '-c',
-      `model_reasoning_effort="${effort ?? 'low'}"`,
+      '-m',
+      chosen.model,
+      ...(level ? ['-c', `model_reasoning_effort="${level}"`] : []),
       '-o',
       out,
       '-',
@@ -238,6 +250,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       if (!r.ok) throw refuse(502, r.text || 'no answer');
       return { text: r.text };
     });
+    serve(scope, bridge.models, () => Effect.runPromise(b.features.models.view));
     serve(scope, bridge.login, () => Promise.resolve({ changedAt: loginChangedAt(ctx) }));
     serve(scope, bridge.restarts, async (input, req) => {
       mine(req, input.thread);

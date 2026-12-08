@@ -40,6 +40,7 @@ import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useR
 import { ContainerRow, stackTitle } from '../../stacks';
 import { Conversion } from '../../storage';
 import { Watches } from '../../watches';
+import { useModels } from '../../models';
 
 /** "Ready · Claude + Codex · no GitHub", or why it isn't. */
 function readiness(a: AgentCard): string {
@@ -437,6 +438,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
   const a = d.agent;
   const r = a.resources;
   const connectors = a.connectors?.filter((c) => c.signedIn).length ?? 0;
+  const models = useModels(name, d.mine && !a.host).data;
   // the jobs running for this agent, by name (its owner's jobs only: `owned`)
   const jobs = useJobs(d.mine && canSee('/jobs')).data?.jobs;
   const going = (jobs ?? []).filter((j) => j.agent === name && j.owned && groupOf(j) === 'running');
@@ -452,6 +454,17 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
           detail={a.online ? `${readiness(a)} · ${plural(connectors, 'connector')}` : undefined}
           chevron
           render={page(`/agents/${name}/accounts`)}
+        />
+      )}
+      {d.mine && !a.host && (
+        <Row
+          icon={<GlyphTile icon="sparkle" />}
+          title="Models"
+          detail={
+            models ? (models.settings.enabled ? 'Token efficiency mode on' : 'Token efficiency mode off') : undefined
+          }
+          chevron
+          render={page(`/agents/${name}/models`)}
         />
       )}
       {own && <OwnRows name={name} host={!!a.host} />}

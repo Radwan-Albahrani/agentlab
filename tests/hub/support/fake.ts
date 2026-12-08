@@ -14,6 +14,8 @@ import {
 } from '@agentlab/core/accounts';
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
+import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
+import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
   host,
@@ -284,6 +286,7 @@ export class Upstream {
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   docketNeedsAsked = 0; // Home's counts, asked
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
+  modelSettings: Record<string, ModelSettings> = {}; // each agent's saved model settings (Token efficiency mode on by default)
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
@@ -445,6 +448,12 @@ export class Upstream {
     };
     serve(app, accounts.summary, () => Promise.resolve(this.summary(agent)));
     serve(app, accounts.page, () => Promise.resolve(this.page(agent)));
+    serve(app, accounts.models, () => Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS)));
+    serve(app, accounts.saveModels, (input) => {
+      did('/api/models', input);
+      this.modelSettings[agent] = input;
+      return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
+    });
     serve(app, accounts.onboarding, () => Promise.resolve(this.onboarding(agent)));
     serve(app, accounts.finishOnboarding, () => {
       this.onboarded.add(agent);

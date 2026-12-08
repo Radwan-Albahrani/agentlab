@@ -206,7 +206,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
       d.title,
       d.message,
       job.id ?? turnId(d.task, task.trigger_ts),
-      d.tier,
+      d.tier === 'standard' ? 'leafy' : 'default',
     );
     if (!id) {
       const [limited, reset] = limits.parse(err);

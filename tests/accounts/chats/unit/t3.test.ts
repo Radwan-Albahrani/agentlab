@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/core/accounts';
@@ -15,6 +15,8 @@ import {
 } from '#accounts/src/db/t3-fixture.ts';
 import { t3, t3Of } from '#accounts/src/t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type TestCtx } from '#accounts/src/testing.ts';
+import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
+import { CLAUDE, listing, manifestFile } from '../../../support/t3-models.ts';
 
 // The agent's T3 as the Accounts app reaches it, through @agentlab/t3's client on its paths and shell.
 const appIds = (ctx: TestCtx) => t3(t3Of(ctx).appIds);
@@ -26,7 +28,6 @@ const pendingRequests = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).pending(t
 const submitted = (ctx: TestCtx, run: string) => t3(t3Of(ctx).submitted(run));
 const compacted = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).compacted(thread));
 const runtimeModeOf = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).mode(thread));
-const strongestModel = (ctx: TestCtx) => t3Of(ctx).selection.strongest();
 const holdApproval = (ctx: TestCtx, thread: string) => t3(t3Of(ctx).setMode(thread, 'approval-required'));
 const respond = (ctx: TestCtx, thread: string, id: string, decision: 'accept' | 'decline') =>
   t3(t3Of(ctx).respond(thread, id, decision));
@@ -222,6 +223,8 @@ describe("changes to a chat over T3's WebSocket RPC", () => {
 
 describe("a watch's check chats as T3 shows them", () => {
   const ctxs: string[] = [];
+  afterEach(resetTiers);
+
   afterAll(() => {
     for (const home of ctxs) rmSync(home, { recursive: true, force: true });
   });
@@ -317,21 +320,36 @@ describe("a watch's check chats as T3 shows them", () => {
     expect(await Promise.all(modes)).toEqual(['approval-required', 'full-access', '']);
   });
 
-  test('the strongest model: the first current model of the default provider in T3’s manifest, else the default', () => {
-    const ctx = chats();
-    const settings = {
-      defaultModelSelection: { instanceId: 'claude', model: 'claude-sonnet-4-5' },
-      textGenerationModelSelection: { instanceId: 'claude', model: 'claude-haiku-4-5' },
-      providerInstances: { claude: { driver: 'claudeAgent' } },
-    };
-    mkdirSync(dirname(ctx.paths.t3Settings), { recursive: true });
-    writeFileSync(ctx.paths.t3Settings, JSON.stringify(settings));
-    expect(strongestModel(ctx)).toEqual(settings.defaultModelSelection); // no manifest yet
-    const manifest = {
-      manifest: { currentModels: { claudeAgent: ['claude-opus-4-5', 'claude-sonnet-4-5'], codex: ['gpt-5.5'] } },
-    };
-    writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifest));
-    expect(strongestModel(ctx)).toEqual({ instanceId: 'claude', model: 'claude-opus-4-5' });
+  test('the tiers of the default provider: from T3’s manifest order, its live listing and the owner’s settings', async () => {
+    const t3Mcp = fakeT3Mcp({ orchestrator_capabilities: () => listing(CLAUDE) });
+    try {
+      const ctx = chats();
+      ctx.env.t3Mcp = t3Mcp.url;
+      t3Sessions(ctx.sh);
+      mkdirSync(dirname(ctx.paths.t3Settings), { recursive: true });
+      writeFileSync(
+        ctx.paths.t3Settings,
+        JSON.stringify({
+          defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
+          textGenerationModelSelection: { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+        }),
+      );
+      writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CLAUDE)));
+      const models = async () => Object.values((await t3(t3Of(ctx).tiers))?.tiers ?? {}).map((c) => c.model);
+      expect(await models()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
+      // the owner pins the quick tier: the tiers follow their settings file with no restart
+      mkdirSync(dirname(ctx.paths.modelSettings), { recursive: true });
+      writeFileSync(
+        ctx.paths.modelSettings,
+        JSON.stringify({ pins: { claudeAgent: { quick: { model: 'claude-sonnet-5-5', effort: 'low' } } } }),
+      );
+      expect((await t3(t3Of(ctx).tiers))?.tiers.quick).toMatchObject({ model: 'claude-sonnet-5-5', level: 'low' });
+      mkdirSync(dirname(ctx.paths.settings), { recursive: true });
+      writeFileSync(ctx.paths.settings, JSON.stringify({ token_efficiency: false }));
+      expect(await models()).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5']); // Token efficiency mode off
+    } finally {
+      t3Mcp.stop();
+    }
   });
 
   test('held to approval-required mode, answered, and settled over T3’s RPC', async () => {

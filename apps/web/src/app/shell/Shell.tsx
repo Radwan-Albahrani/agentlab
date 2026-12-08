@@ -49,6 +49,7 @@ const NeedsYou = lazy(() => import('../../features/inbox/screens/NeedsYou'));
 const Agents = lazy(() => import('../../features/agents/screens/Agents'));
 const Agent = lazy(() => import('../../features/agents/screens/Agent'));
 const Accounts = lazy(() => import('../../features/sign-ins/screens/Accounts'));
+const Models = lazy(() => import('../../features/models/screens/Models'));
 const Onboarding = lazy(() => import('../../features/sign-ins/screens/Onboarding'));
 const Companions = lazy(() => import('../../features/companions/screens/Companions'));
 const Companion = lazy(() => import('../../features/companions/screens/Companion'));
@@ -258,6 +259,7 @@ export function Shell() {
                       <Route path="/agents" element={<Agents />} />
                       <Route path="/agents/:name" element={<Agent />} />
                       <Route path="/agents/:name/accounts" element={<Accounts />} />
+                      <Route path="/agents/:name/models" element={<Models />} />
                       <Route path="/agents/:name/onboarding" element={<Onboarding />} />
                       <Route path="/agents/:profile/:name/*" element={<CompanionMoved />} />
                       <Route path="/companions" element={<Companions />} />

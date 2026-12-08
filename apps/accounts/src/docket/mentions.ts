@@ -278,7 +278,9 @@ async function openChat(
     const title = `@${who?.handle ?? d.ctx.env.agentId} on ${m.issue.identifier} ${m.issue.title}`;
     const text = prompt(d.ctx, m, who, companions.ownTools(d.ctx));
     const atMs = toMs(d.ctx.now());
-    const open = Effect.promise(() => d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast')).pipe(
+    const open = Effect.promise(() =>
+      d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast' ? 'quick' : undefined),
+    ).pipe(
       Effect.tap((got) =>
         'thread' in got && who
           ? d.owners.startedForMention({ threadId: got.thread, mentionId: m.mentionId, personaId: who.id, atMs })

@@ -2,8 +2,10 @@
 // a test that moves T3 (its endpoint, its shell) is followed.
 import { join } from 'node:path';
 import { client, inAgent, type Cli, type T3Client } from '@agentlab/t3';
+import { readSettings } from './features/models/index.ts';
 import { Effect } from 'effect';
 import type { Ctx } from './ctx.ts';
+import type { ModelSettings } from '@agentlab/core/models';
 
 export function t3Userdata(ctx: Ctx): string {
   return join(ctx.paths.t3Home, 'userdata');
@@ -27,10 +29,16 @@ export function t3Of(ctx: Ctx): T3Client {
     mcp: ctx.env.t3Mcp,
     exec: (argv, opts) => ctx.sh.exec(argv, opts),
     state: ctx.paths.state,
+    modelSettings: () => modelSettingsOf(ctx),
   });
 }
 
 // One T3 operation from promise code: its value, or its typed failure as the rejection.
 export function t3<A, E>(work: Effect.Effect<A, E>): Promise<A> {
   return Effect.runPromise(work);
+}
+
+// The owner's model settings for this agent (Token efficiency mode is its `token_efficiency` setting).
+export function modelSettingsOf(ctx: Ctx): ModelSettings {
+  return readSettings({ models: ctx.paths.modelSettings, agent: ctx.paths.settings });
 }

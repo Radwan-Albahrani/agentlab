@@ -11,15 +11,15 @@ What it does:
   big work into T3 child threads. Replies and files (screenshots, documents) go into that thread. Settings →
   "People who can tag it" lets colleagues give it work too; their sensitive steps wait for your Approve.
 - **Side answers.** A status question in a task's thread ("status?", "any update?", "what's going on") or anything
-  starting with `btw` is answered on the side: the agent's quick model (Haiku, through the bridge's triage) reads a
+  starting with `btw` is answered on the side: the agent's quick tier (through the bridge's triage) reads a
   short digest of the chat (its latest steps, workers, PRs) and replies in two sentences at most. The chat is never
   messaged or interrupted.
-- **Sonnet first, Opus when needed.** Each new task is sized by the quick model while the thread is read: most asks
-  (questions, lookups, gathering info, summaries, research, drafting, a one-file change), and an unsure or slow
-  verdict, start their chat on Sonnet (the standard model, derived by the agent on a Claude default; any other
-  provider starts on its default model); deep work (multi-file code, PR reviews, hard debugging, architecture,
-  anything risky) start on the agent's default model; a PR review is sized first (below). A Sonnet chat that finds the work bigger
-  writes `{"type": "escalate"}` to its outbox: the same chat switches to the default model (`/api/t3/escalate`) and
+- **Standard first, the default model when needed.** Each new task is sized by the quick tier while the thread is read:
+  most asks (questions, lookups, gathering info, summaries, research, drafting, a one-file change), and an unsure or
+  slow verdict, start their chat on the owner's tier for Leafy's tasks (standard unless changed under Token efficiency
+  mode in the hub; with the mode off, the agent's default model); deep work (multi-file code, PR reviews, hard
+  debugging, architecture, anything risky) start on the agent's default model; a PR review is sized first (below). A
+  chat on the standard tier that finds the work bigger writes `{"type": "escalate"}` to its outbox: the same chat switches to the default model (`/api/t3/escalate`) and
   carries on, once, with its whole conversation.
 - **Answered where it was asked.** Every message is answered in the thread it was written in: its side answer, the
   "queued" note, the thinking line and the turn's final message. Each turn records its `place` (`thread` or `case`);
@@ -70,27 +70,31 @@ What it does:
   screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
   hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
   one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
-  first** (Claude agents only, no setting): a ladder, so a cheap model decides whenever it can. Haiku (low effort)
-  reads only the PR's facts and answers its size (trivial, small, medium, large), a risk flag, a guard flag (security
-  or auth, secrets, data loss or migrations, concurrency in shared state), whether it is runnable and removes
-  behaviour, and whether it is sure; the changed files can only raise that. When Haiku is sure, that is the plan. When
-  it is unsure, fails, is too slow or answers garbage, Sonnet (medium) reads the diff (capped at 60 000 characters,
-  90 s) and sizes it again, and says whether it can lead the review or the PR needs Opus. When Sonnet fails (or the
-  diff is over the cap, which skips it) Opus (medium, 100 s) sizes it the same way, and when Opus fails too Opus
-  (medium) leads the review with every lane. No review runs un-sized; only an agent that is not on Claude gets the
-  plain brief on its default model. From the sizing come the lead's model and effort, the finding lanes (none for a
-  trivial PR, which the lead reviews in one pass; no QA for docs-only; the traced lane only from medium up or when
-  risky) and a model and effort per child (`@agentlab/platform/review`, shared with Docket's review chat; the model ids are `COMPANION_MODEL_QUICK`,
-  `_STANDARD` and `_DEEP`). Effort ceilings: Haiku low, Sonnet medium (low for trivial and small diffs, docs and
-  tests), Opus medium; high exists only as the second step of an advisor consult, for a confirmed serious finding
-  medium could not settle. Sonnet leads, runs the lanes and the verify, and Haiku the context and the rules lane (the
-  context of a large PR: Sonnet). Opus is an advisor: when the lead or a lane meets a candidate it cannot judge, or one
-  hard call, the lead asks one fresh Opus (medium) child one narrow question with just the hunks it turns on, through
-  `delegate_task` with the exact model and options its brief names. The guard keeps quality where an advisor would only
-  see what the lead noticed: a PR the path rules or either model's call mark as guarded gets Opus (medium) on the
-  correctness lanes and the verify directly, still led by Sonnet (a trivial one is reviewed by Opus in one pass), and a
-  PR Sonnet says it cannot lead runs on Opus. The plan is kept on the review (the hub shows "Sonnet sized it · Sonnet
-  lead · Opus advised 2×") and the GitHub review ends with a "Models" line. Reviews asked
+  first** (on a ladder of model tiers, so a cheap model decides whenever it can; the owner can fix one tier for
+  reviews instead, under Token efficiency mode in the hub). A tier is a position among the models T3 reports for the
+  agent's provider, never a model name: deep is the strongest, quick the weakest (or T3's text-generation model) and
+  standard the one between, and the hub shows what each runs now. The quick tier (lowest effort) reads only the PR's
+  facts and answers its size (trivial, small, medium, large), a risk flag, a guard flag (security or auth, secrets,
+  data loss or migrations, concurrency in shared state), whether it is runnable and removes behaviour, and whether it
+  is sure; the changed files can only raise that. When it is sure, that is the plan. When it is unsure, fails, is too
+  slow or answers garbage, the standard tier (default effort) reads the diff (capped at 60 000 characters, 90 s) and
+  sizes it again, and says whether it can lead the review or the PR needs the deep tier. When the standard tier fails
+  (or the diff is over the cap, which skips it) the deep tier (default effort, 100 s) sizes it the same way, and when
+  it fails too the deep tier leads the review with every lane. No review runs un-sized; an agent that reports no
+  models gets the plain brief on its default model. From the sizing come the lead's tier and effort, the finding
+  lanes (none for a trivial PR, which the lead reviews in one pass; no QA for docs-only; the traced lane only from
+  medium up or when risky) and a tier and effort per child (`@agentlab/platform/review`, shared with Docket's review
+  chat). Effort ceilings: the quick tier lowest, the standard tier default (lowest for trivial and small diffs, docs
+  and tests), the deep tier default; highest exists only as the second step of an advisor consult, for a confirmed
+  serious finding default could not settle. The standard tier leads, runs the lanes and the verify, and the quick tier
+  the context and the rules lane (the context of a large PR: standard). The deep tier is an advisor: when the lead or a
+  lane meets a candidate it cannot judge, or one hard call, the lead asks one fresh deep-tier child (default effort)
+  one narrow question with just the hunks it turns on, through `delegate_task` with the exact model and options its
+  brief names. The guard keeps quality where an advisor would only see what the lead noticed: a PR the path rules or
+  either model's call mark as guarded gets the deep tier on the correctness lanes and the verify directly, still led
+  by the standard tier (a trivial one is reviewed by the deep tier in one pass), and a PR the standard tier says it
+  cannot lead runs on the deep tier. The plan is kept on the review (the hub shows "Standard sized it · Standard
+  lead · Deep advised 2×") and the GitHub review ends with a "Models" line. Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:

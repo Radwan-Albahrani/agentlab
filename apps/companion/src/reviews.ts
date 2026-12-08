@@ -49,6 +49,7 @@ import * as pulls from './reviewer/pulls.ts';
 import type { Target, Thread } from './reviewer/pulls.ts';
 import * as report from './reviewer/report.ts';
 import type { Finding, Severity } from './reviewer/report.ts';
+import { NO_MODELS } from '@agentlab/platform/review/brief';
 import * as triage from '@agentlab/platform/review/triage';
 import {
   Origin,
@@ -1658,17 +1659,21 @@ async function wrapUp(b: ReviewBatch): Promise<void> {
 
 const askRung: triage.Ask = (prompt, rung) => triage.askRung(t3.triage, prompt, rung);
 
-// The models and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan). Null (the
-// plain brief on the agent's default model) only when the agent's models are not Claude's, which the tiers are.
+// The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan), or the one
+// tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
+// reports no models.
 export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
-  if (!config.claudeAgent()) return null;
+  const view = await t3.models();
+  if (!view?.tiers) return null;
+  const fixed = view.settings.uses.reviews;
+  if (fixed !== 'ladder') return triage.fixed(f, fixed);
   const a = app();
   const diff = async (): Promise<string | null> => {
     if (!a) return null;
     try {
       return await pulls.diffText(a, f, triage.MAX_DIFF);
     } catch {
-      return null; // the diff could not be read: Sonnet is skipped, and Opus sizes it from the facts
+      return null; // the diff could not be read: the standard tier is skipped, and the deep one sizes it from the facts
     }
   };
   const plan = await triage.ladder(f, askRung, diff);
@@ -1707,12 +1712,18 @@ async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promis
     project: inProject ? whereTo.project : '',
     rereview,
     plan,
-    models: config.REVIEW_MODELS,
+    models: (await t3.models())?.tiers?.tiers ?? NO_MODELS,
   });
   const prId = `${f.repo}#${f.number}`;
   const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);
-  const tier = plan?.reviewer.model === 'sonnet' ? 'standard' : 'default';
-  const [tid, err] = await t3.startThread(whereTo.project, title, message, requestId, tier, plan?.reviewer.effort);
+  const [tid, err] = await t3.startThread(
+    whereTo.project,
+    title,
+    message,
+    requestId,
+    plan?.reviewer.model ?? 'default',
+    plan?.reviewer.effort,
+  );
   if (!tid) throw new StartFailedError(`T3 didn't start the chat: ${err}`);
   const known = Object.entries(state.tasks).find(([, t]) => t.thread === tid);
   if (known) return known[0]; // a run before this one opened it (the start is keyed by the job's id)

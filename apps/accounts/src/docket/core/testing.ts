@@ -9,11 +9,11 @@ import { TestClock } from 'effect/testing';
 import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_S, type Stage } from '@agentlab/core/docket-model';
+import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
 import { stageOf } from '../pipeline-machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { endedHow, type ChatRuns, type Start, type T3Client, type Tree, type Turn } from '@agentlab/t3';
 import { stubClient } from '@agentlab/t3/testing';
-import type { Pick } from '@agentlab/platform/review/triage';
 import { effects, openRuns, runs } from '../../db/index.ts';
 import { testCtx, type TestCtx } from '../../testing.ts';
 import type { Chats } from '../chats.ts';
@@ -57,7 +57,7 @@ export interface FakeChat {
   project: string;
   title: string;
   message: string;
-  model: boolean | Pick;
+  model: boolean | { model: string; effort: string };
   tree: Tree;
   runs: T3Run[];
   gone: '' | 'archived' | 'deleted';
@@ -180,7 +180,10 @@ export class FakeT3 {
     });
   }
 
+  tiers: Resolved | undefined; // what T3 reports for the tiers (none: reviews are not sized)
+
   readonly service: T3Client = stubClient({
+    tiers: Effect.suspend(() => Effect.succeed(this.tiers)),
     start: (s: Start) =>
       Effect.suspend(() => {
         const failure = this.down('start a chat') ?? this.refused('start a chat');
@@ -195,7 +198,7 @@ export class FakeT3 {
           project: s.project,
           title: s.title,
           message,
-          model: s.model?.kind === 'pick' ? s.model.pick : false,
+          model: s.model?.kind === 'tier' ? { model: s.model.tier, effort: s.model.effort ?? 'default' } : false,
           tree: s.tree ?? { branch: '' },
           runs: [],
           gone: '',
@@ -431,7 +434,6 @@ export class World {
   files: Record<string, string[]> = {};
   answer = ''; // what the quick model call answers
   bot = false; // the owner has a companion bot that reviews as its GitHub App
-  claude = false;
   rungs: Record<string, string | null> = {};
   asked: string[] = []; // what the quick model call was asked
   asks: string[] = []; // the review ladder's rungs asked, in order
@@ -498,7 +500,7 @@ export class World {
         this.asks.push(rung);
         return Promise.resolve(this.rungs[rung] ?? null);
       },
-      claude: () => this.claude,
+      modelSettings: () => DEFAULT_SETTINGS,
       pollMs: 2000,
       pickupS: 300,
       companionWaitS: 900, // past twice the pickup window; short, as every simulated look costs real time

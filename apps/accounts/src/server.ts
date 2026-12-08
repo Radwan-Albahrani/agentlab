@@ -125,6 +125,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
   serve(app, accounts.pair, (input) => pairing.pair(ctx, input.kind, input.label, input.host));
   serve(app, accounts.browserSession, async (input) => ({ cookies: await pairing.browserSession(ctx, input) }));
   a.features.waitsController.routes(app, () => toMs(ctx.now()));
+  a.features.modelsController.routes(app);
   serve(app, accounts.envValue, (input) =>
     Promise.resolve({ key: input.k, value: envfile.load(ctx.paths.envFile)[input.k] ?? null }),
   );

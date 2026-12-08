@@ -2,7 +2,7 @@
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
 import { initWideEvents } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
-import { agentOf, docketSweep, reposLoop, scanLoop, workers } from './agent.ts';
+import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
 import * as codeindex from './codeindex.ts';
 import { clearIndexQueue, indexLoop, scheduleNightly } from './codeindex-job.ts';
@@ -54,6 +54,7 @@ async function accounts(ctx: Ctx): Promise<void> {
   process.on('SIGTERM', () => void stop());
   process.on('SIGINT', () => void stop());
   scanLoop(agent); // chats a usage limit stopped go on after the reset
+  modelsLoop(agent); // the model tiers follow T3, and the agent's instructions follow them
   reposLoop(agent); // the workspace's repositories, for the board settings' Repository menu
   indexLoop(ctx, agent.indexQueue); // the T3 projects' repositories indexed, and updated after chat turns change them
   const background = (label: string, work: Promise<unknown>) => {

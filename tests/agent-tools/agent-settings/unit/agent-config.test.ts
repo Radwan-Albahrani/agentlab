@@ -17,6 +17,7 @@ import {
   codexWithoutRtkHook,
   installSkills,
   rtkConfig,
+  MODEL_TIERS,
   SETTINGS,
   tokenEfficiency,
   writeCodex,
@@ -25,6 +26,8 @@ import {
   type NotesOptions,
 } from '#agent-tools/src/agent-config.ts';
 import { names } from '#agent-tools/src/companion/live.ts';
+import { DEFAULT_SETTINGS } from '@agentlab/core/models';
+import { CLAUDE, CODEX, tiersOf } from '../../../support/t3-models.ts';
 
 const BROWSER = '/usr/local/bin/browser-mcp-lazy';
 const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
@@ -213,6 +216,46 @@ test("writeRtk writes rtk's config, drops the old Codex hook and a second run ch
     writeRtk(home);
   }).toThrow();
   expect(text('.codex/hooks.json')).toBe('not json');
+});
+
+const TIERED =
+  'top\n<!-- token-efficiency -->\nTiers:\n{{MODELS}}\n<!-- /token-efficiency -->\n<!-- no-token-efficiency -->\nOwn model\n<!-- /no-token-efficiency -->\nend\n';
+
+test('the models fill-in names each tier of the provider with its model and effort levels, and follows what T3 reports', () => {
+  const opts = instructions(TIERED);
+  put(MODEL_TIERS, JSON.stringify({ tiers: tiersOf(CLAUDE), settings: DEFAULT_SETTINGS }));
+  writeNotes('example', home, opts);
+  const claude = text('.config/agent/environment.md');
+  expect(claude).toContain('- **quick** (triage: sorting, classifying, short checks): model `claude-haiku-5-5`');
+  expect(claude).toContain('- **standard** (helpers and most tasks): model `claude-sonnet-5-5`');
+  expect(claude).toContain('effort is the option `effort`: lowest `low`, default `high`, highest `max`');
+  expect(claude).toContain('Helpers run on the **standard** tier and triage on the **quick** tier.');
+  expect(claude).not.toContain('Own model');
+  // the manifest changes and the default provider is Codex: the same instructions name its models and option
+  put(MODEL_TIERS, JSON.stringify({ tiers: tiersOf(CODEX), settings: DEFAULT_SETTINGS }));
+  writeNotes('example', home, opts);
+  const codex = text('.config/agent/environment.md');
+  expect(codex).toContain(`model \`${tiersOf(CODEX).tiers.deep.model}\`; effort is the option \`reasoningEffort\``);
+  expect(codex).not.toContain('claude-');
+});
+
+test('the models section says helpers use the own model when Token efficiency mode is off', () => {
+  const opts = instructions(TIERED);
+  put(MODEL_TIERS, JSON.stringify({ tiers: tiersOf(CLAUDE), settings: DEFAULT_SETTINGS }));
+  put(SETTINGS, JSON.stringify({ token_efficiency: false }));
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nOwn model\nend\n');
+});
+
+test('with no tiers resolved yet the notes say how to find them, and efficiency is on', () => {
+  const opts = instructions(TIERED);
+  writeNotes('example', home, opts);
+  const notes = text('.config/agent/environment.md');
+  expect(notes).toContain('orchestrator_capabilities');
+  expect(notes).not.toContain('Own model');
+  put(MODEL_TIERS, 'not json');
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toContain('orchestrator_capabilities');
 });
 
 const OLD_BEGIN = '<!-- BEGIN agent-environment (managed by the container; edits here are overwritten) -->';

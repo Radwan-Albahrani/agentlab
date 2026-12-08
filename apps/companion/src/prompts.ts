@@ -151,7 +151,7 @@ export function standardOrDeep(ask: string): string {
   );
 }
 
-// The task prompt's part for a chat started on the standard model (Sonnet).
+// The task prompt's part for a chat started on the standard model.
 export function standardStart(box: string): string {
   return (
     '\n\n## You are on the standard model\nDo the work yourself: answers, lookups, gathering information,' +

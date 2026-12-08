@@ -5,5 +5,6 @@ export { asHostAgent, inAgent, inContainer, type Cli } from './cli.ts';
 export * from './client.ts';
 export * from './ended.ts';
 export * from './errors.ts';
-export { REVIEW_MODELS, type Model } from './models.ts';
+export { type Model } from './models.ts';
+export { chooseTiers, resetTiers } from './tiers.ts';
 export { serverStarted } from './runtime.ts';

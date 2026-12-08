@@ -1,9 +1,11 @@
 // Sizes a run's pull request on the review ladder (the companion's, `@agentlab/platform/review`) and writes its review chat's brief.
+import type { Tier } from '@agentlab/core/models';
 import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
 import {
   MAX_DIFF,
   MAX_FILES_SHOWN,
   everything,
+  fixed,
   ladder,
   type Ask,
   type Facts,
@@ -65,8 +67,9 @@ async function diffOf(gh: Gh, pr: Pr, first: Record<string, unknown>[], cap: num
   }
 }
 
-// The review's plan: the ladder's. A PR that cannot be read is sized as nothing known, so Opus leads it with every lane.
-export async function size(gh: Gh, ask: Ask, pr: Pr): Promise<Plan> {
+// The review's plan: the ladder's, or the owner's one tier. A PR that cannot be read is sized as nothing known, so the
+// deep tier leads it with every lane.
+export async function size(gh: Gh, ask: Ask, pr: Pr, reviews: 'ladder' | Tier = 'ladder'): Promise<Plan> {
   let first: Record<string, unknown>[] = [];
   let facts: Facts;
   try {
@@ -75,6 +78,7 @@ export async function size(gh: Gh, ask: Ask, pr: Pr): Promise<Plan> {
   } catch {
     return everything({ title: '', body: '', changed: 0, files: [] });
   }
+  if (reviews !== 'ladder') return fixed(facts, reviews);
   return ladder(facts, ask, () => diffOf(gh, pr, first, MAX_DIFF));
 }
 
@@ -126,7 +130,7 @@ ${steps(plan, models, box, 'the PR head')}
 Write ${box}/review.json LAST (there is no qa.md here: what QA found goes in the findings, lane "qa", and the summary):
 {"verdict": "approve" | "changes", "summary": "<one or two sentences>",
  "findings": [{"title": "...", "path": "<file>", "line": <PR-side line>, "body": "..."}],
- "advised": <the number of questions you put to the Opus advisor, 0 for none>}
+ "advised": <the number of questions you put to the deep-tier advisor, 0 for none>}
 "changes" when any finding is blocking under the repository's rules, a documented contract or the PR's own scope;
 otherwise "approve" (non-blocking findings listed all the same). Approve only what you would merge. Then end your turn
 with one short line; that line is never the hand-over.`;

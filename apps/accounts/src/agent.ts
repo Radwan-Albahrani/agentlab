@@ -10,7 +10,7 @@ import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentl
 import type { z } from 'zod';
 import { askRung } from '@agentlab/platform/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
-import { t3Of } from './t3.ts';
+import { modelSettingsOf, t3Of } from './t3.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { runs, type RunsDb } from './db/index.ts';
@@ -42,6 +42,7 @@ import {
 } from './queue.ts';
 import { postpone, resume, SCAN_MS } from './features/waits/index.ts';
 import { featuresOf, type Features } from './layers.ts';
+import { shQuote } from './shell.ts';
 import * as pool from './pool.ts';
 import { SignIns } from './signin.ts';
 import { realWatchChats } from './watch/chats.ts';
@@ -94,7 +95,15 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const indexQueue = queueOf(CODE_INDEX, connection);
   const watchQueue = queueOf(WATCH, connection);
   const lookQueue = queueOf(LOOK, connection);
-  const features = featuresOf(db, agentQueue, t3Of(ctx));
+  const features = featuresOf(db, agentQueue, t3Of(ctx), {
+    models: ctx.paths.modelSettings,
+    agent: ctx.paths.settings,
+    notes: ctx.paths.modelTiers,
+    refreshNotes: async () => {
+      const r = await ctx.sh.run(`agent-config notes ${shQuote(ctx.env.agentId)}`);
+      if (r.code) ctx.log.warn('the agent notes were not updated:', r.out.slice(0, 200));
+    },
+  });
   const workspace = workspaceOf(ctx);
   const link = new DocketLink(ctx, async (client) => {
     await tellCompanions(ctx, client, workspace);
@@ -144,7 +153,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       return r.ok ? r.text : '';
     },
     rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
-    claude: () => t3Of(ctx).selection.claude(),
+    modelSettings: () => modelSettingsOf(ctx),
     pollMs: 5000,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
@@ -412,6 +421,23 @@ export function reposLoop(a: Agent): () => void {
       a.ctx.log.warn('telling Docket our repositories failed:', error);
     }
   };
+  const timer = setInterval(() => void tick(), 60_000);
+  return () => {
+    clearInterval(timer);
+  };
+}
+
+// The models feature's follow, each minute: the tiers are resolved again when T3's settings or manifest changed, and
+// the agent's instructions are rewritten when they differ from the last written.
+export function modelsLoop(a: Agent): () => void {
+  const tick = async () => {
+    try {
+      await Effect.runPromise(a.features.models.follow);
+    } catch (error) {
+      a.ctx.log.warn('following the model tiers failed:', error);
+    }
+  };
+  void tick();
   const timer = setInterval(() => void tick(), 60_000);
   return () => {
     clearInterval(timer);

@@ -408,7 +408,7 @@ export interface ShownPlan {
   complexity: string;
   risk: boolean;
   guard: boolean;
-  sized: string; // haiku, sonnet, or unsure when neither could
+  sized: string; // the tier that sized it (quick, standard, deep), fixed when the owner fixed one, or none when none could
   reviewer: string;
   advised?: number;
   lanes: number;

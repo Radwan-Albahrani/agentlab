@@ -407,7 +407,7 @@ test('a question starts on the standard model and is answered there', async () =
   await tasks.start('D_OWNER', '70.1', '70.1', 'how many CI runs failed this week?');
   expect(begun).toHaveLength(1);
   const [prompt, tier] = begun[0] ?? ['', ''];
-  expect(tier).toBe('standard');
+  expect(tier).toBe('leafy'); // the owner's tier for tasks, which Accounts resolves
   expect(asked[0]).toContain('how many CI runs failed this week?');
   expect(asked[0]).toContain('Reply with one word: standard or deep.');
   expect(prompt).toContain('## You are on the standard model');
@@ -429,7 +429,7 @@ for (const verdict of [
     spyOn(t3, 'triage').mockResolvedValue(verdict);
     const begun = starts();
     await tasks.start('D_OWNER', '71.1', '71.1', 'hi');
-    expect(begun.map(([, tier]) => tier)).toEqual(['standard']);
+    expect(begun.map(([, tier]) => tier)).toEqual(['leafy']);
   });
 }
 

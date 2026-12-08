@@ -1,5 +1,4 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { secretsIn } from '@agentlab/platform/chat/secret';
 import {
@@ -453,25 +452,6 @@ export function evidenceRepo(): string {
 export function reviewSlots(): number {
   const n = Math.trunc(Number(setting('review_slots')));
   return Number.isNaN(n) ? 4 : Math.max(1, n);
-}
-
-// The models a review's chat and children run on, by tier. The quick one also sizes it.
-export const REVIEW_MODELS = {
-  haiku: env['COMPANION_MODEL_QUICK'] || 'claude-haiku-5-5',
-  sonnet: env['COMPANION_MODEL_STANDARD'] || 'claude-sonnet-5-5',
-  opus: env['COMPANION_MODEL_DEEP'] || 'claude-opus-5-5',
-};
-
-// Whether the agent's default model is a Claude one: the tiers above are Claude models.
-export function claudeAgent(): boolean {
-  try {
-    const settings = JSON.parse(readFileSync(join(T3, 'settings.json'), 'utf8')) as {
-      defaultModelSelection?: { model?: string };
-    };
-    return (settings.defaultModelSelection?.model ?? '').startsWith('claude');
-  } catch {
-    return false;
-  }
 }
 
 export function githubUser(): string {

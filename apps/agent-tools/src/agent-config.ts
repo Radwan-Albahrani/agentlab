@@ -5,11 +5,13 @@
 //   agent-config skills                          install our skills for Claude Code and Codex (only our own folders)
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { ModelsView, TIERS, type Resolved, type Tier } from '@agentlab/core/models';
 import { dirname, join } from 'node:path';
 import { names } from './companion/live.ts';
 
 export const INSTRUCTIONS = '/etc/agent/agent-instructions.md';
 export const SETTINGS = join('.config', 'agent', 'settings.json'); // in the home; the Accounts app writes it
+export const MODEL_TIERS = join('.config', 'agent', 'model-tiers.json'); // the tiers Accounts resolved (its models feature)
 export const SKILLS = '/etc/agent/skills';
 const BUILTIN_BEGIN = '# BEGIN agent-builtin (written by the container entrypoint on every start)';
 const ALREADY_TOLD = ['agent-environment', 'Your environment (agent:', 'Your environment (agent profile'];
@@ -152,6 +154,41 @@ export function writeRtk(home: string): void {
   }
 }
 
+// The models Accounts last resolved and the owner's settings for them; undefined until it wrote them.
+export function modelView(home: string): ModelsView | undefined {
+  try {
+    const parsed = ModelsView.safeParse(JSON.parse(read(join(home, MODEL_TIERS))));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const TIER_USE: Record<Tier, string> = {
+  quick: 'triage: sorting, classifying, short checks',
+  standard: 'helpers and most tasks',
+  deep: 'only where your owner asks or a ladder escalates',
+};
+
+// The tiers as the agent reads them: each one's model and its effort levels on its own provider.
+export function modelNotes(view: ModelsView | undefined): string {
+  const tiers: Resolved | null = view?.tiers ?? null;
+  if (!tiers) {
+    return 'Your tiers are not resolved yet (T3 has reported no models): ask T3 (`orchestrator_capabilities`) which models your provider offers; the strongest is the deep tier, the weakest the quick tier and the one between them the standard tier.';
+  }
+  const uses = view?.settings.uses;
+  const lines = TIERS.map((tier) => {
+    const c = tiers.tiers[tier];
+    const effort = c.effort
+      ? `; effort is the option \`${c.effort.option}\`: lowest \`${c.effort.levels[0]}\`, default \`${c.level ?? c.effort.default}\`, highest \`${c.effort.levels.at(-1)}\``
+      : '';
+    return `- **${tier}** (${TIER_USE[tier]}): model \`${c.model}\`${effort}`;
+  });
+  const head = `Your provider is \`${tiers.instance}\` (${tiers.driver}). Its tiers right now, from what T3 reports (they change when T3's models do):`;
+  const tail = uses ? `\nHelpers run on the **${uses.helpers}** tier and triage on the **${uses.triage}** tier.` : '';
+  return `${head}\n${lines.join('\n')}${tail}`;
+}
+
 export interface NotesOptions {
   android?: boolean;
   companions?: readonly string[];
@@ -161,15 +198,19 @@ export interface NotesOptions {
 // Writes environment.md and refreshes (or appends once) our block in CLAUDE.md (an @import) and AGENTS.md (the text).
 export function writeNotes(agent: string, home: string, opts: NotesOptions = {}): void {
   const companions = opts.companions ?? [];
+  const models = modelView(home);
+  const efficient = tokenEfficiency(home);
   let text = read(opts.instructions ?? INSTRUCTIONS)
     .replaceAll('{{AGENT_ID}}', agent)
-    .replaceAll('{{COMPANIONS}}', companions.join(', '));
+    .replaceAll('{{COMPANIONS}}', companions.join(', '))
+    .replaceAll('{{MODELS}}', modelNotes(models));
   text = sections(text, {
+    'token-efficiency': efficient,
+    'no-token-efficiency': !efficient,
     android: opts.android ?? false,
     companions: companions.length > 0,
     'code-mode': codeMode(home),
     'code-index': codeIndex(home),
-    'token-efficiency': tokenEfficiency(home),
   });
   const own = read(join(home, '.config', 'agent', 'notes.md')).trim(); // the owner's: their tools, their rules
   if (own) text += `\n\n## From your owner\n\n${own}`;
