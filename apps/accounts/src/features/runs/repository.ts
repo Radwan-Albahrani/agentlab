@@ -1,5 +1,5 @@
 // runs.db's runs and effects rows: reads and writes only.
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { RunsDatabase } from '../../utils/db.ts';
 import type { Lane } from './utils/owed.ts';
@@ -9,15 +9,29 @@ export type RunRow = typeof runs.$inferSelect;
 export type NewRun = typeof runs.$inferInsert;
 export type EffectRow = typeof effects.$inferSelect;
 export type NewEffect = Omit<typeof effects.$inferInsert, 'id'>;
-// what the scans over all runs read of each
+// what a read of several runs carries of each
 export type RunSummary = Pick<RunRow, 'runId' | 'dispatch' | 'facts' | 'stage'>;
+// the issue a dispatch names: Docket's id, or (from a Docket before ids) its board and identifier
+export interface IssueRef {
+  id: string | undefined;
+  board: string;
+  identifier: string;
+}
+const OVER = ['stopping', 'stopped', 'failed', 'merged'];
 
 export class RunsRepository extends Context.Service<
   RunsRepository,
   {
     readonly row: (runId: string) => Effect.Effect<RunRow | undefined>;
-    // every run, the newest first
-    readonly recent: () => Effect.Effect<RunSummary[]>;
+    // the run and the runs of its issue (Docket names them in `earlier`; a Docket before ids is matched by board and
+    // identifier), the newest first
+    readonly ofIssue: (runId: string, issue: IssueRef, earlier: readonly string[]) => Effect.Effect<RunSummary[]>;
+    // another run that has not ended works in this chat
+    readonly threadReused: (runId: string, thread: string) => Effect.Effect<boolean>;
+    // the newest run of each issue
+    readonly newestPerIssue: () => Effect.Effect<RunSummary[]>;
+    // the repository each other run of the board settled on, the newest first
+    readonly projectsOnBoard: (runId: string, board: string) => Effect.Effect<string[]>;
     readonly insert: (run: NewRun) => Effect.Effect<void>;
     readonly save: (runId: string, columns: Partial<NewRun>) => Effect.Effect<void>;
     // the run as saved with its new move and the effects it owes, in one transaction
@@ -30,11 +44,14 @@ export class RunsRepository extends Context.Service<
     // effects held after their tries ran out are pending again
     readonly releaseHeld: (runId: string) => Effect.Effect<void>;
     readonly pendingLanes: () => Effect.Effect<{ runId: string; lane: Lane }[]>;
-    readonly stages: () => Effect.Effect<{ runId: string; stage: string }[]>;
+    // the runs that are not over (stopped or merged)
+    readonly going: () => Effect.Effect<string[]>;
+    readonly stageOf: (runId: string) => Effect.Effect<string | undefined>;
   }
 >()('agentlab/runs/RunsRepository', {
   make: Effect.gen(function* make() {
     const db = yield* RunsDatabase;
+    const summary = { runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts, stage: runs.stage };
     const dropOwed = (tx: Pick<typeof db, 'update'>, runId: string) =>
       tx
         .update(effects)
@@ -49,13 +66,50 @@ export class RunsRepository extends Context.Service<
         .run();
     return {
       row: (runId) => Effect.sync(() => db.select().from(runs).where(eq(runs.runId, runId)).get()),
-      recent: () =>
+      ofIssue: (runId, issue, earlier) =>
+        Effect.sync(() => {
+          const same = issue.id
+            ? inArray(runs.runId, [...earlier])
+            : and(eq(runs.board, issue.board), eq(runs.identifier, issue.identifier));
+          return db
+            .select(summary)
+            .from(runs)
+            .where(or(eq(runs.runId, runId), same))
+            .orderBy(desc(runs.updatedMs))
+            .all();
+        }),
+      threadReused: (runId, thread) =>
+        Effect.sync(
+          () =>
+            db
+              .select({ runId: runs.runId })
+              .from(runs)
+              .where(and(ne(runs.runId, runId), notInArray(runs.stage, OVER), eq(runs.thread, thread)))
+              .limit(1)
+              .get() !== undefined,
+        ),
+      newestPerIssue: () =>
         Effect.sync(() =>
           db
-            .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts, stage: runs.stage })
+            .select(summary)
             .from(runs)
+            .where(
+              sql`${runs.runId} in (select run_id from (select run_id, row_number() over (
+                partition by coalesce(issue_id, board || '/' || identifier) order by updated_ms desc) as n from runs)
+                where n = 1)`,
+            )
             .orderBy(desc(runs.updatedMs))
             .all(),
+        ),
+      projectsOnBoard: (runId, board) =>
+        Effect.sync(() =>
+          db
+            .select({ project: sql<string | null>`json_extract(${runs.facts}, '$.project')` })
+            .from(runs)
+            .where(and(ne(runs.runId, runId), eq(runs.board, board)))
+            .orderBy(desc(runs.updatedMs))
+            .all()
+            .flatMap((r) => (typeof r.project === 'string' && r.project ? [r.project] : [])),
         ),
       insert: (run) => Effect.sync(() => void db.insert(runs).values(run).run()),
       save: (runId, columns) => Effect.sync(() => void db.update(runs).set(columns).where(eq(runs.runId, runId)).run()),
@@ -89,7 +143,7 @@ export class RunsRepository extends Context.Service<
           () =>
             void db
               .update(effects)
-              .set({ state: 'pending', tries: 0, due: 0 })
+              .set({ state: 'pending', tries: 0, dueMs: 0 })
               .where(and(eq(effects.runId, runId), eq(effects.state, 'held')))
               .run(),
         ),
@@ -102,7 +156,17 @@ export class RunsRepository extends Context.Service<
             .groupBy(effects.runId, effects.lane)
             .all(),
         ),
-      stages: () => Effect.sync(() => db.select({ runId: runs.runId, stage: runs.stage }).from(runs).all()),
+      going: () =>
+        Effect.sync(() =>
+          db
+            .select({ runId: runs.runId })
+            .from(runs)
+            .where(notInArray(runs.stage, ['stopped', 'merged']))
+            .all()
+            .map((r) => r.runId),
+        ),
+      stageOf: (runId) =>
+        Effect.sync(() => db.select({ stage: runs.stage }).from(runs).where(eq(runs.runId, runId)).get()?.stage),
     };
   }),
 }) {

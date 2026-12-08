@@ -2,6 +2,7 @@
 // the companion over the bridge, and withdrawn when the owner stops the review or the run no longer wants it. Every
 // move goes through the hand-over machine (handover.machine.ts). Times are epoch seconds, from the caller's clock.
 import { Context, Effect, Layer } from 'effect';
+import { toMs } from '@agentlab/platform/utils/time';
 import { handoverOver, moveHandover, type HandoverEvent } from './handover.machine.ts';
 import { ReviewsRepository, type Open } from './repository.ts';
 import type { Handover, NewHandover } from './schema.ts';
@@ -45,7 +46,7 @@ export class ReviewsService extends Context.Service<
     const refuse = (row: Handover, why: string, nowS: number) =>
       Effect.gen(function* refuse() {
         const state = moved(row.state, 'refuse');
-        yield* repo.update(row.id, { state, problem: why, answered: nowS });
+        yield* repo.update(row.id, { state, problem: why, answeredMs: toMs(nowS) });
         return { ...row, state, problem: why };
       });
 
@@ -53,7 +54,7 @@ export class ReviewsService extends Context.Service<
       repo.update(open.id, {
         state: moved(open.state, 'withdraw'),
         problem: 'the run no longer wants it',
-        answered: nowS,
+        answeredMs: toMs(nowS),
       });
 
     return {
@@ -69,8 +70,8 @@ export class ReviewsService extends Context.Service<
             url: kept.url,
             head: kept.head,
             taker: kept.taker,
-            taken: nowS,
-            answered: nowS,
+            takenMs: toMs(nowS),
+            answeredMs: toMs(nowS),
           }),
         }),
       reviewedAt: repo.reviewedAt,
@@ -84,13 +85,17 @@ export class ReviewsService extends Context.Service<
       dropWithdrawn: repo.dropWithdrawn,
       openAll: repo.openAll,
       withdraw,
-      listedFor: (caller, shownS, nowS) => repo.listedFor(caller, nowS - shownS),
+      listedFor: (caller, shownS, nowS) => repo.listedFor(caller, toMs(nowS - shownS)),
       take: (id, caller, nowS) =>
         Effect.gen(function* take() {
           const row = yield* repo.get(id);
           if (!row || handoverOver(row.state)) return 'gone' as const;
           if (row.taker && row.taker !== caller) return 'elsewhere' as const;
-          yield* repo.update(id, { state: moved(row.state, 'take'), taken: row.taken ?? nowS, taker: caller });
+          yield* repo.update(id, {
+            state: moved(row.state, 'take'),
+            takenMs: row.takenMs ?? toMs(nowS),
+            taker: caller,
+          });
           return 'taken' as const;
         }),
       handBack: (id, caller, answer, nowS) =>
@@ -102,7 +107,7 @@ export class ReviewsService extends Context.Service<
             answer.state === 'done'
               ? { verdict: answer.verdict, summary: answer.summary, url: answer.url, head: answer.head }
               : { problem: answer.problem };
-          yield* repo.update(id, { ...given, state: moved(row.state, ANSWERED[answer.state]), answered: nowS });
+          yield* repo.update(id, { ...given, state: moved(row.state, ANSWERED[answer.state]), answeredMs: toMs(nowS) });
           return 'ok' as const;
         }),
     };

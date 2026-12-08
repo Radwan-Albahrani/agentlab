@@ -55,9 +55,7 @@ export class RunsService extends Context.Service<
       drain: (runId, lane) => given('effects', { ...of(runId), effect: { lane } }, drain(runId, lane)),
       reportResumables: given('resumables', {}, reportResumables()),
       pending: Effect.provideContext(pendingRuns(), services),
-      going: Effect.map(repo.stages(), (all) =>
-        all.filter((r) => r.stage !== 'stopped' && r.stage !== 'merged').map((r) => r.runId),
-      ),
+      going: repo.going(),
       card: (runId) =>
         Effect.map(repo.row(runId), (row) => {
           const issue = row && loadedOf(row).dispatch.issue;

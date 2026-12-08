@@ -57,12 +57,12 @@ describe('runs.db v2', () => {
         .from(runs)
         .orderBy(runs.runId)
         .all()
-        .map((r) => [r.runId, r.stage, r.stopCause, r.stopBy, r.resumeTo, r.updatedMs]),
+        .map((r) => [r.runId, r.stage, r.updatedMs]),
       effects: db
         .select()
         .from(effects)
         .all()
-        .map((e) => [e.runId, e.key]),
+        .map((e) => [e.runId, e.key, e.atMs]),
     });
     const got = rows(first.db);
     expect(got).toEqual({
@@ -74,12 +74,12 @@ describe('runs.db v2', () => {
         ['t-plain', 'bridge', null, 'stray', null, 'stray/r2', 4000],
       ],
       runs: [
-        ['declined', 'stopped', 'person', '', '', 12_000],
-        ['failed', 'failed', 'failed', 'agentlab', '', 13_000],
-        ['going', 'working', '', '', '', 10_250],
-        ['stopped', 'stopped', 'docket', 'owner@example.com', '', 11_000],
+        ['declined', 'stopped', 12_000],
+        ['failed', 'failed', 13_000],
+        ['going', 'working', 10_250],
+        ['stopped', 'stopped', 11_000],
       ],
-      effects: [['going', 'k1']],
+      effects: [['going', 'k1', 10_000]], // seconds became ms
     });
     first.close();
     const copy = join(dir, 'backups', 'runs-1000.db');

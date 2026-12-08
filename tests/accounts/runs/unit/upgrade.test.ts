@@ -39,7 +39,7 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
         resume: true,
       },
       saved: {
-        stage: 'stopped',
+        stage: over.stage ?? 'stopped',
         halt: 'halted',
         context: {
           halts: 2,
@@ -79,7 +79,6 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
         worktree: '/workspace/worktrees/app/AGE-1',
         ...over.facts,
       },
-      stage: over.stage ?? 'stopped',
       updatedMs: 10_000, // saved after the chat's last turn (ended at 2)
     })
     .run();
@@ -93,7 +92,7 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
       number: 12,
       state: 'refused',
       problem: 'the review ended without publishing',
-      created: 1,
+      createdMs: 1000,
     })
     .run();
 }

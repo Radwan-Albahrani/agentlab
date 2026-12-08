@@ -23,8 +23,8 @@ export class ReviewsRepository extends Context.Service<
     // the companion's finished review of the PR at that head, the latest first
     readonly reviewedAt: (repo: string, number: number, head: string) => Effect.Effect<Handover | undefined>;
     // what the companion may see: the open ones, its own taken ones (and any taken before takers were kept), and its
-    // own withdrawn since `sinceS`
-    readonly listedFor: (taker: string, sinceS: number) => Effect.Effect<Handover[]>;
+    // own withdrawn since `sinceMs`
+    readonly listedFor: (taker: string, sinceMs: number) => Effect.Effect<Handover[]>;
     readonly openAll: () => Effect.Effect<Open[]>;
     readonly all: () => Effect.Effect<Handover[]>;
   }
@@ -64,10 +64,10 @@ export class ReviewsRepository extends Context.Service<
                 inArray(handovers.verdict, ['approve', 'changes']),
               ),
             )
-            .orderBy(desc(handovers.answered))
+            .orderBy(desc(handovers.answeredMs))
             .get(),
         ),
-      listedFor: (taker, sinceS) =>
+      listedFor: (taker, sinceMs) =>
         Effect.sync(() => {
           const mineOrAnyone = or(isNull(handovers.taker), eq(handovers.taker, taker));
           return db
@@ -77,7 +77,7 @@ export class ReviewsRepository extends Context.Service<
               or(
                 eq(handovers.state, 'open'),
                 and(eq(handovers.state, 'taken'), mineOrAnyone),
-                and(eq(handovers.state, 'withdrawn'), mineOrAnyone, gte(handovers.answered, sinceS)),
+                and(eq(handovers.state, 'withdrawn'), mineOrAnyone, gte(handovers.answeredMs, sinceMs)),
               ),
             )
             .all();

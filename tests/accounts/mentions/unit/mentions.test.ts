@@ -531,7 +531,7 @@ describe('mention runs', () => {
     mentions.dispatched(w.deps, m);
     w.db
       .update(rows)
-      .set({ state: 'started', thread: 't9', context: null, at: w.ctx.now() })
+      .set({ state: 'started', thread: 't9', context: null, atMs: w.ctx.now() * 1000 })
       .where(eq(rows.mentionId, 'm1'))
       .run();
     w.live.add('t9');

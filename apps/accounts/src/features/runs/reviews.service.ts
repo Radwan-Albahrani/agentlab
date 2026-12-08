@@ -16,9 +16,8 @@ export class RunReviews extends Context.Service<
     return {
       withdrawStranded: (nowS) =>
         Effect.gen(function* withdrawStranded() {
-          const stages = new Map((yield* repo.stages()).map((r) => [r.runId, r.stage]));
           for (const h of yield* reviews.openAll()) {
-            const stage = stages.get(h.runId);
+            const stage = yield* repo.stageOf(h.runId);
             if (stage !== undefined && isOver(stage as Stage)) yield* reviews.withdraw(h, nowS);
           }
         }),

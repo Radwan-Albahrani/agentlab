@@ -445,7 +445,7 @@ describe('the bridge', () => {
         repo: 'o/r',
         number: 4,
         state: 'open',
-        created: 1,
+        createdMs: 1000,
       })
       .run();
     const listed = await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY });
@@ -464,15 +464,15 @@ describe('the bridge', () => {
     const ctx = testCtx();
     const { app, db, post } = await bridged(ctx);
     db.insert(handovers)
-      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', created: 1 })
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
     const taken = db.select().from(handovers).get();
     expect(taken?.state).toBe('taken');
-    expect(taken?.taken).toBeGreaterThan(1);
+    expect(taken?.takenMs).toBeGreaterThan(1000);
     // taking it again keeps the first time
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
-    expect(db.select().from(handovers).get()?.taken).toBe(taken?.taken ?? null);
+    expect(db.select().from(handovers).get()?.takenMs).toBe(taken?.takenMs ?? null);
     // a companion that lost its job for it finds it again
     expect((await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY })).json()).toEqual({
       items: [{ id: 'h1', kind: 'review', repo: 'o/r', number: 4, state: 'taken' }],
@@ -489,14 +489,14 @@ describe('the bridge', () => {
     const ctx = testCtx();
     const { db, post } = await bridged(ctx);
     db.insert(handovers)
-      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'withdrawn', created: 1 })
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'withdrawn', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h1' })).body).toEqual({ ok: true, taken: false });
     expect(db.select().from(handovers).get()).toMatchObject({ state: 'withdrawn', taker: null });
     expect((await post('/api/handovers/take', { id: 'gone' })).body).toEqual({ ok: true, taken: false });
 
     db.insert(handovers)
-      .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'open', created: 1 })
+      .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h2' })).body).toEqual({ ok: true, taken: true });
     const done = { id: 'h2', state: 'done', verdict: 'approve', summary: 'fine', url: 'u', head: 'abc123' };
@@ -508,13 +508,22 @@ describe('the bridge', () => {
     const ctx = testCtx();
     const { app, db } = await bridged(ctx);
     const run = (runId: string, stage: string) =>
-      db.insert(runs).values({ runId, dispatch: {}, saved: {}, facts: {}, stage, updatedMs: 1000 }).run();
+      db.insert(runs).values({ runId, dispatch: {}, saved: { stage }, facts: {}, updatedMs: 1000 }).run();
     run('over', 'stopped');
     run('going', 'reviewing');
     db.insert(handovers)
       .values([
-        { id: 'h1', runId: 'over', kind: 'review', repo: 'o/r', number: 4, state: 'taken', taker: 'leafy', created: 1 },
-        { id: 'h2', runId: 'going', kind: 'review', repo: 'o/r', number: 5, state: 'open', created: 1 },
+        {
+          id: 'h1',
+          runId: 'over',
+          kind: 'review',
+          repo: 'o/r',
+          number: 4,
+          state: 'taken',
+          taker: 'leafy',
+          createdMs: 1000,
+        },
+        { id: 'h2', runId: 'going', kind: 'review', repo: 'o/r', number: 5, state: 'open', createdMs: 1000 },
       ])
       .run();
     const listed = (await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY })).json<{
@@ -530,11 +539,14 @@ describe('the bridge', () => {
     const ctx = testCtx();
     const { app, db, post } = await bridged(ctx);
     db.insert(handovers)
-      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', created: 1 })
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
-    const withdraw = (answered: number) =>
-      db.update(handovers).set({ state: 'withdrawn', problem: 'the run no longer wants it', answered }).run();
+    const withdraw = (answeredS: number) =>
+      db
+        .update(handovers)
+        .set({ state: 'withdrawn', problem: 'the run no longer wants it', answeredMs: answeredS * 1000 })
+        .run();
     const listed = async (headers: Record<string, string>) =>
       (await app.inject({ method: 'GET', url: '/api/handovers', headers })).json<{ items: { state: string }[] }>()
         .items;
@@ -549,7 +561,7 @@ describe('the bridge', () => {
     const ctx = testCtx();
     const { app, db, post } = await bridged(ctx);
     db.insert(handovers)
-      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', created: 1 })
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
     expect(db.select().from(handovers).get()?.taker).toBe('leafy');
@@ -563,7 +575,7 @@ describe('the bridge', () => {
     expect((await post('/api/handovers/done', done)).status).toBe(200);
     // one taken before takers were kept is anyone's, as it was
     db.insert(handovers)
-      .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'taken', created: 1 })
+      .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'taken', createdMs: 1000 })
       .run();
     expect(await listed(SAGE)).toBe(1);
     expect((await post('/api/handovers/done', { ...done, id: 'h2' }, SAGE)).status).toBe(200);

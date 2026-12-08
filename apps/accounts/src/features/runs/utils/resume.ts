@@ -22,9 +22,13 @@ export function earlier(
 ): Effect.Effect<Earlier | undefined, T3Unreachable, RunsRepository | T3> {
   return Effect.gen(function* earlier() {
     const t3 = yield* T3;
-    const rows = yield* (yield* RunsRepository).recent();
+    const { issue } = dispatch;
+    const rows = yield* (yield* RunsRepository).ofIssue(
+      runId,
+      { id: issue.id, board: issue.board.id, identifier: issue.identifier },
+      dispatch.earlier,
+    );
     for (const r of rows) {
-      if (!sameIssue(r.runId, r.dispatch as Dispatch, runId, dispatch)) continue;
       if (r.stage === 'merged' || (r.runId !== runId && !isOver(r.stage as never))) continue;
       const facts = factsFrom(r.facts as Partial<Facts>);
       const thread = facts.plan.length ? facts.planThread || facts.thread : '';
@@ -36,14 +40,6 @@ export function earlier(
     }
     return undefined;
   });
-}
-
-// Whether a stored run is of the dispatched issue: Docket names the issue's runs, since its identifier changes when
-// Linear renames it or it moves board; a Docket from before that is matched by identifier.
-function sameIssue(storedRun: string, stored: Dispatch, runId: string, dispatch: Dispatch): boolean {
-  if (storedRun === runId) return true;
-  if (dispatch.issue.id) return dispatch.earlier.includes(storedRun);
-  return stored.issue.identifier === dispatch.issue.identifier && stored.issue.board.id === dispatch.issue.board.id;
 }
 
 const RESUMABLE = { plan: 'plan', work: 'approved', review: 'review' } as const;

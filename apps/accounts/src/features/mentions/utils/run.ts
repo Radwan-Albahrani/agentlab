@@ -145,6 +145,12 @@ export function fromOwner(ctx: Ctx, by: Mention['comment']['by']): boolean {
   return by.kind === 'person' && owner !== '' && by.email.toLowerCase() === owner;
 }
 
+// Docket's id of the issue, which never changes (its identifier changes when Linear renames it or it moves board); an
+// identifier only from a Docket before ids.
+function issueKey(issue: Pick<Mention['issue'], 'id' | 'identifier'>): string {
+  return issue.id ?? issue.identifier;
+}
+
 function rootOf(m: Pick<Mention, 'root' | 'comment'>): string {
   return m.root ?? m.comment.id;
 }
@@ -155,12 +161,12 @@ export function dispatched(d: MentionDeps, m: Pick<Mention, 'mentionId' | 'issue
   Effect.runSync(
     d.repo.add({
       mentionId: m.mentionId,
-      issue: m.issue.identifier,
+      issue: issueKey(m.issue),
       root: rootOf(m),
       companion: m.companion ?? '',
       state: mentionState(first),
       context: first.context,
-      at: d.ctx.now(),
+      atMs: toMs(d.ctx.now()),
     }),
   );
 }
@@ -169,7 +175,7 @@ export function dispatched(d: MentionDeps, m: Pick<Mention, 'mentionId' | 'issue
 export function mentionOf(d: MentionDeps, mentionId: string): MentionSnapshot | undefined {
   const row = Effect.runSync(d.repo.get(mentionId));
   if (!row) return undefined;
-  return restoreMention(row.state, row.context ?? { thread: row.thread, started: row.at, reply: '', why: '' });
+  return restoreMention(row.state, row.context ?? { thread: row.thread, started: row.atMs / 1000, reply: '', why: '' });
 }
 
 // The machine takes event; its new state is kept, and told to the service when it shows there.
@@ -179,7 +185,12 @@ async function advance(d: MentionDeps, m: Mention, event: MentionEvent): Promise
   const after = moveMention(before, event);
   const state = mentionState(after);
   Effect.runSync(
-    d.repo.update(m.mentionId, { state, context: after.context, thread: after.context.thread, at: d.ctx.now() }),
+    d.repo.update(m.mentionId, {
+      state,
+      context: after.context,
+      thread: after.context.thread,
+      atMs: toMs(d.ctx.now()),
+    }),
   );
   const told = reportOf(after);
   if (told && state !== mentionState(before)) {
@@ -355,7 +366,7 @@ async function post(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<M
     jsonrpc: '2.0',
     id: `reply-${m.mentionId}`,
     method: 'tools/call',
-    params: { name: 'comment', arguments: { issue: m.issue.identifier, body: reply, parent: rootOf(m) } },
+    params: { name: 'comment', arguments: { issue: issueKey(m.issue), body: reply, parent: rootOf(m) } },
   };
   const out = await d.mcp(thread, m.companion, call);
   const error = out?.['error'];

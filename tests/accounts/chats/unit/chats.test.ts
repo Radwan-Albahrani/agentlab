@@ -69,7 +69,7 @@ describe('chats', () => {
   test('a mention’s chat keeps its record and mention; archiving keeps the row', async () => {
     const { owners, db } = opened();
     db.run(
-      "insert into mentions (mention_id, issue, root, companion, thread, state, at) values ('m1', 'i', 'c', 'p', '', 'chat', 1)",
+      "insert into mentions (mention_id, issue, root, companion, thread, state, at_ms) values ('m1', 'i', 'c', 'p', '', 'chat', 1000)",
     );
     await run(owners.startedForMention({ threadId: 't-m', mentionId: 'm1', personaId: 'p-sage', atMs: 7 }));
     await run(owners.archived('t-m', 9));

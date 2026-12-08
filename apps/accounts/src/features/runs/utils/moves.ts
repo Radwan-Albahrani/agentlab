@@ -17,7 +17,7 @@ import {
   type SavedRun,
 } from '../machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '../turn.machine.ts';
-import { CHAT_STAGES, type Hold, type Resumable, type Stage } from '@agentlab/core/docket-model';
+import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
 import { toMs } from '@agentlab/platform/utils/time';
 import { resumeToOf, stopOf } from './over.ts';
 import { ReviewsService } from '../../reviews/index.ts';
@@ -27,7 +27,6 @@ import {
   chatOf,
   factsFrom,
   HALT_RETRY_S,
-  isOver,
   messageOf,
   type Dispatch,
   type Facts,
@@ -73,18 +72,9 @@ export function store(runId: string, run: Loaded): Effect.Effect<void, never, Ru
   });
 }
 
-// The run's columns as it is now; an over run's resume_to changes only when a report says it (read from T3 as it ends).
-export function columnsOf(run: Loaded, now: number, resumable?: Resumable) {
-  const saved = save(run.snapshot);
-  const over = isOver(stageOf(run.snapshot));
-  return {
-    saved,
-    facts: run.facts,
-    stage: saved.stage,
-    ...stopOf(saved.stage, run.facts.ended),
-    ...(!over ? { resumeTo: '' as const } : resumable !== undefined ? { resumeTo: resumeToOf(resumable) } : {}),
-    updatedMs: toMs(now),
-  };
+// The run's columns as it is now: its snapshot and facts, from which its stage and thread are read.
+export function columnsOf(run: Loaded, now: number) {
+  return { saved: save(run.snapshot), facts: run.facts, updatedMs: toMs(now) };
 }
 
 // The facts alone, saved (nothing else runs in between: no await inside).
@@ -215,10 +205,10 @@ function commit(
       lane: 'link',
       effect: { effect: 'report', report: reportOf(runId, now, run, report) },
       state: 'pending',
-      at: now,
+      atMs: toMs(now),
     };
     const repo = yield* RunsRepository;
-    yield* repo.commit(runId, columnsOf(run, now, report.resumable), [...rows, reported]);
+    yield* repo.commit(runId, columnsOf(run, now), [...rows, reported]);
     return new Set([...rows, reported].map((r) => r.lane));
   });
 }
@@ -293,8 +283,8 @@ function owedRows(
       lane: laneOf(owed),
       effect: owed,
       state: 'pending',
-      due,
-      at: now,
+      dueMs: toMs(due),
+      atMs: toMs(now),
     });
     if (e.effect === 'nudge' && hold === 'refused') {
       yield* (yield* RunsRepository).releaseHeld(runId);
