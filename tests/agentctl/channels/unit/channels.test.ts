@@ -71,6 +71,7 @@ describe('Channels stack', () => {
     expect(svc['user']).toBe('10003:1000');
     expect(JSON.stringify(svc['entrypoint'])).toContain('umask 007');
     expect(strings(svc['volumes'])).toEqual([
+      '/opt/agentlab/releases:/opt/agentlab/releases:ro', // its code: the current release
       `/srv/agentlab/channels/${SARA}:/data`,
       `/srv/agentlab/rendered/channels/${SARA}:/config:ro`,
       `/srv/agentlab/secrets/channels-keys/${SARA}:/keys:ro`,

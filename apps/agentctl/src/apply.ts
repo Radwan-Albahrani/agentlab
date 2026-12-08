@@ -798,7 +798,8 @@ export async function apply(
   await deploy.revive(cfg, plan, only ?? undefined);
   await deploy.connect(cfg, plan);
   await deploy.isolate(cfg, plan);
-  if (only === null && inPlace) await reload.reload(cfg, plan);
+  // a host with no release (a checkout run in development) has nothing to restart in place
+  if (only === null && inPlace && reload.currentRelease()) await reload.reload(cfg, plan);
   let templates: Record<string, template.Result> = {};
   if (only === null) {
     await cloudflare.syncPeople(cfg, plan);
