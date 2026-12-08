@@ -2,9 +2,9 @@
 // earlier runs, its name, then the model; why it picked goes on the card.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
-import type { Dispatch } from '#accounts/src/docket/pipeline.ts';
-import { startRun } from '#accounts/src/docket/core/owner.ts';
-import { dispatch, loudLog, PLAN, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import type { Dispatch } from '#accounts/src/features/runs/utils/pipeline.ts';
+import { startRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { dispatch, loudLog, PLAN, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

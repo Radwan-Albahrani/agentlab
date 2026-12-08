@@ -1,17 +1,16 @@
 // What the Docket service sends for the owner: a run to start (or start again), a stop, an answer to what the run
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
-import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { toMs } from '@agentlab/platform/utils/time';
-import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '../pipeline-machine.ts';
+import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '../machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
-import { effects, runs } from '../../db/index.ts';
-import { approvedIn, freshFacts, type Decision, type Dispatch } from '../pipeline.ts';
-import { NotWaiting, type T3Unreachable } from './errors.ts';
+import { RunsRepository } from '../repository.ts';
+import { approvedIn, freshFacts, type Decision, type Dispatch } from './pipeline.ts';
+import { NotWaiting, type T3Unreachable } from '../errors.ts';
 import { set } from './log.ts';
-import { Deps, locked, nowS, T3, type Services } from './services.ts';
+import { locked, nowS, T3, type Services } from '../layer.ts';
 import { resumableOf } from './resume.ts';
-import { applyUnlocked, loadWith, note, noteUnlocked, store } from './store.ts';
+import { applyUnlocked, columnsOf, load, note, noteUnlocked } from './moves.ts';
 
 // A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op,
 // but one still queued here ticks now (its owner tried again).
@@ -20,10 +19,10 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
   return locked(
     runId,
     Effect.gen(function* startRun() {
-      const d = yield* Deps;
+      const repo = yield* RunsRepository;
       const now = yield* nowS;
       const settings = dispatch.settings;
-      const old = loadWith(d, runId);
+      const old = yield* load(runId);
       yield* set({ run: { id: runId }, issue: { key: dispatch.issue.identifier }, decision: { event: 'start' } });
       if (old) {
         const stage = stageOf(old.snapshot);
@@ -54,34 +53,20 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
         const planThread = plan.length ? old.facts.planThread || old.facts.thread : ''; // its plan and chat are kept
         const kept = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
         old.facts = { ...freshFacts(), ...kept, planThread, approved: approvedIn(old.facts) };
-        yield* store(runId, old);
-        d.db.update(runs).set({ dispatch }).where(eq(runs.runId, runId)).run(); // the issue and settings as now
-        // what the old attempt still owed (a chat's message, a merge) is not this attempt's
-        d.db
-          .update(effects)
-          .set({ state: 'dropped' })
-          .where(
-            and(
-              eq(effects.runId, runId),
-              inArray(effects.state, ['pending', 'held']),
-              inArray(effects.lane, ['t3', 'gh']),
-            ),
-          )
-          .run();
+        // the run, the issue and settings as now, and what the old attempt still owed (a chat's message, a merge: not
+        // this attempt's) dropped, in one write
+        yield* repo.requeue(runId, { ...columnsOf(old, now), dispatch });
       } else {
-        d.db
-          .insert(runs)
-          .values({
-            runId,
-            dispatch,
-            saved: save(begin(settings)),
-            facts: freshFacts(),
-            stage: 'queued',
-            updatedMs: toMs(now),
-          })
-          .run();
+        yield* repo.insert({
+          runId,
+          dispatch,
+          saved: save(begin(settings)),
+          facts: freshFacts(),
+          stage: 'queued',
+          updatedMs: toMs(now),
+        });
       }
-      const attempt = loadWith(d, runId)?.snapshot.context.attempt ?? 1;
+      const attempt = (yield* load(runId))?.snapshot.context.attempt ?? 1;
       yield* noteUnlocked(runId, { detail: `attempt ${attempt}` });
     }),
   );
@@ -121,9 +106,8 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
   return locked(
     id,
     Effect.gen(function* decide() {
-      const d = yield* Deps;
       const now = yield* nowS;
-      const run = loadWith(d, id);
+      const run = yield* load(id);
       if (!run) return yield* Effect.fail(NotWaiting.of('No such run.'));
       yield* set({
         run: { id },
@@ -195,12 +179,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
 // (or while the link was down) become resumable too.
 export function reportResumables(): Effect.Effect<void, T3Unreachable, Services> {
   return Effect.gen(function* reportResumables() {
-    const d = yield* Deps;
-    const rows = d.db
-      .select({ runId: runs.runId, dispatch: runs.dispatch, stage: runs.stage })
-      .from(runs)
-      .orderBy(desc(runs.updatedMs))
-      .all();
+    const rows = yield* (yield* RunsRepository).recent();
     const seen = new Set<string>();
     for (const r of rows) {
       const dispatch = r.dispatch as Dispatch;
@@ -216,10 +195,9 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
 
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run
 // works; whether it took it.
-export function steer(runId: string, text: string): Effect.Effect<boolean, never, Deps | T3> {
+export function steer(runId: string, text: string): Effect.Effect<boolean, never, RunsRepository | T3> {
   return Effect.gen(function* steer() {
-    const d = yield* Deps;
-    const run = loadWith(d, runId);
+    const run = yield* load(runId);
     if (!run?.facts.thread || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
     const said = `The owner commented on ${run.dispatch.issue.identifier}: ${text.slice(0, 2000)}`;
     const t3 = yield* T3;

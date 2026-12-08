@@ -594,9 +594,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   own moves go to Linear too, and Linear's state is taken only when it changed after Docket's last move: a pull or
   re-sync that read Linear before Docket's move reached it never undoes it, and a state no person set (an integration,
   an automation) never moves an issue a run works on. Only a person's move in Linear stops a run.
-  The agent drives its runs with a reconciler (`apps/accounts/src/docket/core`): a `docket-tick` job per run reads T3's
+  The agent drives its runs with a reconciler (`apps/accounts/src/features/runs`): a `docket-tick` job per run reads T3's
   database, the chat's hand-over files, the companion's hand-over and the PR, moves the run's state machine
-  (`apps/accounts/src/docket/pipeline-machine.ts`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
+  (`apps/accounts/src/features/runs/machine.ts`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
   carry out per lane (T3, GitHub, the Docket link), each effect idempotent by its key, so a restart of T3, the agent or
   Docket at any moment repeats nothing and loses nothing. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the

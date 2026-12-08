@@ -11,13 +11,13 @@ import {
   planPrompt,
   RESTART_GRACE_S,
   workPrompt,
-} from '#accounts/src/docket/pipeline.ts';
-import { drain } from '#accounts/src/docket/core/effects.ts';
-import { NotWaiting } from '#accounts/src/docket/core/errors.ts';
-import { decide, fail, startRun, steer, stopRun } from '#accounts/src/docket/core/owner.ts';
-import { HELD_LOOK_MS, tick } from '#accounts/src/docket/core/reconcile.ts';
-import { run } from '#accounts/src/docket/core/services.ts';
-import { dispatch, logged, loudLog, PLAN, PR, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+} from '#accounts/src/features/runs/utils/pipeline.ts';
+import { drain } from '#accounts/src/features/runs/utils/effects.ts';
+import { NotWaiting } from '#accounts/src/features/runs/errors.ts';
+import { decide, fail, startRun, steer, stopRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { HELD_LOOK_MS, tick } from '#accounts/src/features/runs/utils/reconcile.ts';
+import { run } from '#accounts/src/features/runs/layer.ts';
+import { dispatch, logged, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

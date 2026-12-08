@@ -1,11 +1,11 @@
 // Runs saved before the Effect core (runs.db rows in the old shape) load, report what they can be resumed to, and
 // resume to their real step after the upgrade: the shape below is a stopped live run's, its texts made up.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { stageOf, stuckOf } from '#accounts/src/docket/pipeline-machine.ts';
+import { stageOf, stuckOf } from '#accounts/src/features/runs/machine.ts';
 import { handovers, runs } from '#accounts/src/db/index.ts';
-import { tick } from '#accounts/src/docket/core/reconcile.ts';
-import { reportResumables, startRun } from '#accounts/src/docket/core/owner.ts';
-import { dispatch, loudLog, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import { tick } from '#accounts/src/features/runs/utils/reconcile.ts';
+import { reportResumables, startRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { dispatch, loudLog, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

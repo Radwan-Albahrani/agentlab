@@ -1,8 +1,6 @@
 // runs.db: what the Accounts app keeps between restarts besides its queue's jobs. Small; the agent user's alone. The
 // tables of features already in src/features are in each feature's schema.ts; the rest move with their features.
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { HANDOVER_STATES } from '../docket/handover-machine.ts';
-import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.ts';
 import {
   CLAIM_STATES,
   FIX_STATES,
@@ -20,45 +18,6 @@ import type { FixContext } from '../watch/fix-machine.ts';
 import type { SigninContext } from '../watch/signin-machine.ts';
 import type { Ask, CheckOut, Claim, Plan, RepoConfig } from '../watch/spec.ts';
 import type { WatchContext } from '../watch/watch-machine.ts';
-
-// A companion's @mention run: its chat, so a reply in the same thread to the same companion goes on there.
-export const mentions = sqliteTable(
-  'mentions',
-  {
-    mentionId: text('mention_id').primaryKey(),
-    issue: text('issue').notNull(), // its identifier
-    root: text('root').notNull(), // the thread's first comment
-    companion: text('companion').notNull(), // the handle asked; '' for the agent itself
-    thread: text('thread').notNull().default(''),
-    state: text('state', { enum: MENTION_STATES }).notNull(), // its machine's (mention-machine.ts)
-    context: text('context', { mode: 'json' }).$type<MentionContext>(), // ...and its context; null on a row from before
-    at: real('at').notNull(),
-  },
-  (t) => [index('mentions_state').on(t.state)],
-);
-
-// A pull request handed to the owner's companion to review as its GitHub App (bridge handovers/handBack).
-export const handovers = sqliteTable(
-  'handovers',
-  {
-    id: text('id').primaryKey(), // run, attempt, kind and round: handing the same one back twice is a no-op
-    runId: text('run_id').notNull(),
-    kind: text('kind', { enum: ['review'] }).notNull(), // review only: merges are the owner's, never a GitHub App's
-    repo: text('repo').notNull(),
-    number: integer('number').notNull(),
-    state: text('state', { enum: HANDOVER_STATES }).notNull(), // its machine's (handover-machine.ts)
-    verdict: text('verdict').notNull().default(''),
-    summary: text('summary').notNull().default(''),
-    url: text('url').notNull().default(''),
-    head: text('head').notNull().default(''), // the commit its review was published at ('' : unknown)
-    problem: text('problem').notNull().default(''),
-    created: real('created').notNull(),
-    taken: real('taken'),
-    taker: text('taker'), // the companion that took it: only it answers it
-    answered: real('answered'),
-  },
-  (t) => [index('handovers_run').on(t.runId, t.state), index('handovers_pr').on(t.repo, t.number)],
-);
 
 // A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: nowhere,
 // the hub and its T3 chat show it), its machine's state and context (watch/watch-machine.ts), its T3 chat, the release

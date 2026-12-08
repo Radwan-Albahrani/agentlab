@@ -184,6 +184,16 @@ export const RESUME_WORDS: Record<Exclude<Resumable, ''>, string> = {
   review: 'review again',
 };
 
+// Where an over run can be taken back to, which its agent saves once as the run ends ('': nowhere); Resumable's words
+// for the stage a resume goes to.
+export const RESUME_TO = ['', 'plan', 'work', 'review'] as const;
+export type ResumeTo = (typeof RESUME_TO)[number];
+
+// Why a run is over ('' while it is not): the person who stopped it, Docket's own stop, a usage limit, a failure, or
+// agentlab (a restart or its own stop).
+export const STOP_CAUSES = ['', 'person', 'docket', 'limit', 'failed', 'agentlab'] as const;
+export type StopCause = (typeof STOP_CAUSES)[number];
+
 // Why a run in a chat stage is stuck there, waiting on its owner: quiet, its chat showed no activity for STALL_S;
 // owner, they stopped the chat in T3 (final until they act); refused, T3 would not take what the run owes the chat;
 // restart, T3 cut its turns more often than CONTINUES; gone, the chat was archived or deleted in T3.

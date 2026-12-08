@@ -10,20 +10,30 @@ import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_S, type Stage } from '@agentlab/core/docket-model';
 import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
-import { stageOf } from '../pipeline-machine.ts';
+import { stageOf } from '#accounts/src/features/runs/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { endedHow, type ChatRuns, type Start, type T3Client, type Tree, type Turn } from '@agentlab/t3';
 import { stubClient } from '@agentlab/t3/testing';
-import { effects, openRuns, runs } from '../../db/index.ts';
-import { testCtx, type TestCtx } from '../../testing.ts';
-import type { Chats } from '../chats.ts';
-import type { Lane, ReportInput } from '../owed.ts';
-import { folder, type Dispatch, type Facts, type PipelineDeps } from '../pipeline.ts';
-import { drain } from './effects.ts';
-import { DocketRefused, LinkDown, T3Refused, T3Unreachable } from './errors.ts';
-import { tick } from './reconcile.ts';
-import { Deps, GitHub, Jobs, Link, run, T3, type DocketLink, type Services } from './services.ts';
-import { loadWith } from './store.ts';
+import { effects, openRuns, runs } from '#accounts/src/db/index.ts';
+import { testCtx, type TestCtx } from '#accounts/src/testing.ts';
+import type { Chats } from '#accounts/src/utils/chats.ts';
+import type { Lane, ReportInput } from '#accounts/src/features/runs/utils/owed.ts';
+import { folder, type Dispatch, type Facts, type PipelineDeps } from '#accounts/src/features/runs/utils/pipeline.ts';
+import { drain } from '#accounts/src/features/runs/utils/effects.ts';
+import { DocketRefused, LinkDown, T3Refused, T3Unreachable } from '#accounts/src/features/runs/errors.ts';
+import { tick } from '#accounts/src/features/runs/utils/reconcile.ts';
+import {
+  Deps,
+  GitHub,
+  Jobs,
+  Link,
+  run,
+  storageLayer,
+  T3,
+  type DocketLink,
+  type Services,
+} from '#accounts/src/features/runs/layer.ts';
+import { loadedOf } from '#accounts/src/features/runs/utils/moves.ts';
 
 export const START_MS = Date.UTC(2026, 11, 7, 9); // the TestClock's start: a real date, so every epoch is past 0
 
@@ -519,6 +529,7 @@ export class World {
       Layer.succeed(GitHub, this.github.service),
       Layer.succeed(Jobs, this.jobs.service),
       Layer.succeed(Clock.Clock, this.clock),
+      storageLayer(this.deps.db),
     ) as Layer.Layer<Services>;
   }
 
@@ -613,16 +624,17 @@ export class World {
   }
 
   stage(runId = 'run1'): Stage | undefined {
-    const run = loadWith(this.deps, runId);
+    const run = this.loaded(runId);
     return run && stageOf(run.snapshot);
   }
 
   loaded(runId = 'run1') {
-    return loadWith(this.deps, runId);
+    const row = this.row(runId);
+    return row && loadedOf(row);
   }
 
   facts(runId = 'run1'): Facts | undefined {
-    return loadWith(this.deps, runId)?.facts;
+    return this.loaded(runId)?.facts;
   }
 
   outbox(runId = 'run1') {

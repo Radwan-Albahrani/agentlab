@@ -2,8 +2,8 @@
 // holding its chat or its companion's review.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { RESTART_CUT_S } from '@agentlab/t3';
-import { approved, companion, toReview } from '#accounts/src/docket/core/flows.ts';
-import { loudLog, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import { approved, companion, toReview } from '../../../support/accounts/flows.ts';
+import { loudLog, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

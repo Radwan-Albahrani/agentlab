@@ -1,4 +1,4 @@
-// What a watch asks of T3 beyond Docket's chats (docket/chats.ts): its read-only check chats (each turn's answer held
+// What a watch asks of T3 beyond Docket's chats (utils/chats.ts): its read-only check chats (each turn's answer held
 // to a schema, the approvals it waits on, its runtime mode), and the models its own chat's turns run on. Tests replace
 // it.
 import { APPROVAL_REQUIRED, type Pending } from '@agentlab/t3';

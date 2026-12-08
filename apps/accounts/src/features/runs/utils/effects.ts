@@ -5,27 +5,17 @@
 // saved in the row so it outlives a restart), never in a loop here; a message or chat start T3 keeps refusing holds
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
 import { mkdirSync, rmSync } from 'node:fs';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
-import { haltOf, stageOf, stuckOf } from '../pipeline-machine.ts';
-import { restoreTurn, saveTurn, turnStep } from '../turn-machine.ts';
+import { haltOf, stageOf, stuckOf } from '../machine.ts';
+import { restoreTurn, saveTurn, turnStep } from '../turn.machine.ts';
 import { NO_MODELS } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
-import { effects, handovers, runs } from '../../db/index.ts';
-import { seen, type ChatRuns } from '../chats.ts';
-import type { Lane, Owed } from '../owed.ts';
-import {
-  branchOf,
-  CI_WAITS,
-  folder,
-  holdText,
-  planPrompt,
-  reviewPrompt,
-  type Loaded,
-  type PipelineDeps,
-} from '../pipeline.ts';
-import { size as sizeReview } from '../review-plan.ts';
+import { RunsRepository, type EffectRow, type RunSummary } from '../repository.ts';
+import { seen, type ChatRuns } from '../../../utils/chats.ts';
+import type { Lane, Owed } from './owed.ts';
+import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
+import { ReviewsService, sizeReview } from '../../reviews/index.ts';
 import {
   GitHubFailed,
   type DocketError,
@@ -33,17 +23,17 @@ import {
   type LinkDown,
   type T3Refused,
   type T3Unreachable,
-} from './errors.ts';
-import { pulls } from '../../utils/github.ts';
-import { prState } from './github.ts';
+} from '../errors.ts';
+import { pulls } from '../../../utils/github.ts';
+import { prState } from './pr.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner.ts';
-import { Deps, GitHub, Jobs, Link, locked, nowS, T3, type Services } from './services.ts';
-import { apply, loadWith, note, patch, withdrawReviews } from './store.ts';
+import { Deps, GitHub, Jobs, Link, locked, nowS, T3, type Services } from '../layer.ts';
+import { apply, load, note, patch, withdrawReviews } from './moves.ts';
 
 export const RETRY_S = [5, 15, 30, 60, 90, 120]; // between an effect's tries: over 5 minutes, past a T3 restart
 
-type Row = typeof effects.$inferSelect;
+type Row = EffectRow;
 type Outcome = { done: true } | { retry: DocketError } | { later: number } | { dropped: true };
 const DONE: Outcome = { done: true };
 // what one effect's try can fail with: each becomes a later try (or, for a report Docket refused, done)
@@ -54,34 +44,24 @@ export function drain(runId: string, lane: Lane): Effect.Effect<number | undefin
   return locked(
     `${runId}:${lane}`,
     Effect.gen(function* drain() {
-      const d = yield* Deps;
+      const repo = yield* RunsRepository;
       const jobs = yield* Jobs;
       for (;;) {
-        const row = d.db
-          .select()
-          .from(effects)
-          .where(and(eq(effects.runId, runId), eq(effects.lane, lane), eq(effects.state, 'pending')))
-          .orderBy(asc(effects.id))
-          .limit(1)
-          .get();
+        const row = yield* repo.nextOwed(runId, lane);
         if (!row) return undefined;
         const now = yield* nowS;
         if (row.due > now) return row.due * 1000;
         const outcome = yield* performOne(runId, row);
         const said = Object.keys(outcome)[0] ?? '';
         yield* set({ effect: { kind: row.effect.effect, key: row.key, lane, try: row.tries + 1, outcome: said } });
-        if ('done' in outcome) put(d, row, { state: 'done', why: '' });
-        else if ('dropped' in outcome) put(d, row, { state: 'dropped' });
-        else if ('later' in outcome) put(d, row, { due: now + outcome.later });
+        if ('done' in outcome) yield* repo.putOwed(row.id, { state: 'done', why: '' });
+        else if ('dropped' in outcome) yield* repo.putOwed(row.id, { state: 'dropped' });
+        else if ('later' in outcome) yield* repo.putOwed(row.id, { due: now + outcome.later });
         else yield* failed(row, outcome.retry);
         yield* jobs.kick(runId);
       }
     }),
   );
-}
-
-function put(d: PipelineDeps, row: Row, change: Partial<Row>): void {
-  d.db.update(effects).set(change).where(eq(effects.id, row.id)).run();
 }
 
 // A try that failed: tried again after RETRY_S; out of tries, a chat's message or start holds its run until its owner's
@@ -93,11 +73,15 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     const tries = row.tries + 1;
     const wait = RETRY_S[Math.min(tries - 1, RETRY_S.length - 1)] ?? 120;
     const holds = row.lane === 't3' && tries > RETRY_S.length && holdsRun(row.effect);
-    put(d, row, { tries, why: error.why, ...(holds ? { state: 'held' } : { due: now + wait }) });
+    yield* (yield* RunsRepository).putOwed(row.id, {
+      tries,
+      why: error.why,
+      ...(holds ? { state: 'held' } : { due: now + wait }),
+    });
     yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${wait} s`);
     if (row.effect.effect === 'report') return;
     const said = `T3 did not take the ${WHAT[row.effect.effect]}: ${error.why}`;
-    const run = loadWith(d, row.runId);
+    const run = yield* load(row.runId);
     if (!run) return;
     if (!holds) {
       if (!stuckOf(run.snapshot)) yield* note(row.runId, { detail: `${said} (try ${tries}, again in ${wait} s)` });
@@ -172,7 +156,7 @@ function wanted(run: Loaded, row: Row): boolean {
 
 function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Services> {
   return Effect.gen(function* performOne() {
-    const run = loadWith(yield* Deps, runId);
+    const run = yield* load(runId);
     if (!run || !wanted(run, row)) return { dropped: true } as const;
     const owed = row.effect;
     const work: Effect.Effect<Outcome, Tried, Services> = (() => {
@@ -273,24 +257,10 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
 // review of an unchanged PR says nothing new, so its verdict is kept instead of handing the PR over again.
 function keptReview(facts: Loaded['facts']) {
   return Effect.gen(function* keptReview() {
-    const d = yield* Deps;
     const pr = facts.pr;
     const at = yield* prState(facts).pipe(Effect.orElseSucceed(() => undefined));
     if (!pr || !at?.head) return undefined;
-    return d.db
-      .select()
-      .from(handovers)
-      .where(
-        and(
-          eq(handovers.repo, pr.repo),
-          eq(handovers.number, pr.number),
-          eq(handovers.head, at.head),
-          eq(handovers.state, 'done'),
-          inArray(handovers.verdict, ['approve', 'changes']),
-        ),
-      )
-      .orderBy(desc(handovers.answered))
-      .get();
+    return yield* (yield* ReviewsService).reviewedAt(pr.repo, pr.number, at.head);
   });
 }
 
@@ -310,21 +280,12 @@ function startReview(
     if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
       const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
       const kept = yield* keptReview(run.facts);
-      const answer = kept && {
-        state: 'done' as const,
-        verdict: kept.verdict,
-        summary: kept.summary,
-        url: kept.url,
-        head: kept.head,
-        taker: kept.taker,
-        taken: now,
-        answered: now,
-      };
-      d.db
-        .insert(handovers)
-        .values({ id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: now, ...answer })
-        .onConflictDoNothing()
-        .run();
+      const reviews = yield* ReviewsService;
+      yield* reviews.handOver(
+        { id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: now },
+        kept,
+        now,
+      );
       if (kept)
         yield* note(runId, { detail: `Unchanged since its review at ${kept.head.slice(0, 12)}: that verdict holds` });
       yield* patch(runId, (f) => {
@@ -404,27 +365,25 @@ export interface ReadChat {
 }
 
 // The run's chats as T3 shows them; one a later run of the issue went back to is that run's, not this one's to stop.
-export function chatsOf(runId: string, run: Loaded): Effect.Effect<ReadChat[], T3Unreachable, Deps | T3> {
+export function chatsOf(runId: string, run: Loaded): Effect.Effect<ReadChat[], T3Unreachable, RunsRepository | T3> {
   return Effect.gen(function* chatsOf() {
-    const d = yield* Deps;
+    const all = yield* (yield* RunsRepository).recent();
     const t3 = yield* T3;
     const chats = [
       { name: 'the chat', thread: run.facts.thread },
       { name: 'the review chat', thread: run.facts.reviewThread },
-    ].filter((c) => c.thread && !reused(d, runId, c.thread));
+    ].filter((c) => c.thread && !reused(all, runId, c.thread));
     const out: ReadChat[] = [];
     for (const c of chats) out.push({ ...c, runs: yield* t3.runs(c.thread) });
     return out;
   });
 }
 
-function reused(d: PipelineDeps, runId: string, thread: string): boolean {
+function reused(others: readonly RunSummary[], runId: string, thread: string): boolean {
   const over = new Set(['stopping', 'stopped', 'failed', 'merged']);
-  return d.db
-    .select({ runId: runs.runId, stage: runs.stage, facts: runs.facts })
-    .from(runs)
-    .all()
-    .some((r) => r.runId !== runId && !over.has(r.stage) && (r.facts as { thread?: string }).thread === thread);
+  return others.some(
+    (r) => r.runId !== runId && !over.has(r.stage) && (r.facts as { thread?: string }).thread === thread,
+  );
 }
 
 // T3's stop for each of the run's chats a read shows running (none: they are settled), as one fact for its machine.
@@ -532,11 +491,8 @@ function split(runId: string, run: Loaded): Effect.Effect<Outcome, LinkDown | Do
 }
 
 // The pending effects of every run (a restart left them): each run's lanes are kicked once.
-export function pendingRuns(d: PipelineDeps): { runId: string; lane: Lane }[] {
-  return d.db
-    .select({ runId: effects.runId, lane: effects.lane })
-    .from(effects)
-    .where(eq(effects.state, 'pending'))
-    .groupBy(effects.runId, effects.lane)
-    .all();
+export function pendingRuns(): Effect.Effect<{ runId: string; lane: Lane }[], never, RunsRepository> {
+  return Effect.gen(function* pendingRuns() {
+    return yield* (yield* RunsRepository).pendingLanes();
+  });
 }

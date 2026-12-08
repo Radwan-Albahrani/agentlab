@@ -46,7 +46,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   const features = featuresOf(db, agentQueue, t3Of(ctx));
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  serveBridge(app, { ctx, db, features, agentQueue });
+  serveBridge(app, { ctx, features, agentQueue });
   await app.ready();
   stops.push(() => void app.close());
   const post = async (url: string, payload: unknown = {}, headers: Record<string, string> = KEY) => {

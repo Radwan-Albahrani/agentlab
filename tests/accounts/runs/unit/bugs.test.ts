@@ -1,10 +1,10 @@
 // One named regression per Docket bug the state machines were built to rule out (the design doc's §6), on the core's
 // fake services. The companion's and the hub's halves live with their code.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { SEND_BACKS } from '#accounts/src/docket/pipeline-machine.ts';
-import { approved, toReview } from '#accounts/src/docket/core/flows.ts';
-import { decide, startRun, stopRun } from '#accounts/src/docket/core/owner.ts';
-import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#accounts/src/docket/core/testing.ts';
+import { SEND_BACKS } from '#accounts/src/features/runs/machine.ts';
+import { decide, startRun, stopRun } from '#accounts/src/features/runs/utils/owner.ts';
+import { approved, toReview } from '../../../support/accounts/flows.ts';
+import { dispatch, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);
