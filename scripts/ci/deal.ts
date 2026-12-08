@@ -8,19 +8,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-// How long a shard's items take on `workers` workers that each take the next item when free, when the longest come
-// last (the browser suite runs in its projects' order, not by length): on one worker, their total.
-export function wallTime(weights: number[], workers: number): number {
-  const free = Array.from({ length: workers }, () => 0);
-  for (const w of weights.toSorted((a, b) => a - b)) {
-    const next = free.indexOf(Math.min(...free));
-    free[next] = (free[next] ?? 0) + w;
-  }
-  return Math.max(...free);
-}
+// The longest a shard's items can take on `workers` workers that each take the next item when free, in whatever order
+// they run (the browser suite runs in its projects' order, not by length): their share of the total plus most of the
+// longest, which may start last (Graham's bound). On one worker, their total.
+export const wallBound = (sum: number, longest: number, workers: number) =>
+  sum / workers + (longest * (workers - 1)) / workers;
 
 // Shards of `items`, by `weight` (undefined: not known, weighed as the known ones' median, or `guess` if none is), each
-// item to the shard whose wall time it raises the least (on one worker: the shard with the least so far).
+// item to the shard whose wall bound it raises the least (on one worker: the shard with the least so far).
 export function byWeight(
   items: string[],
   weight: (item: string) => number | undefined,
@@ -35,15 +30,15 @@ export function byWeight(
   const median = known[Math.floor(known.length / 2)] ?? guess;
   const weighed = items.map((item) => ({ item, w: weight(item) ?? median }));
   weighed.sort((a, b) => b.w - a.w || a.item.localeCompare(b.item));
-  const shards = Array.from({ length: n }, () => ({ w: 0, weights: [] as number[], items: [] as string[] }));
-  const after = (s: (typeof shards)[number], w: number) => wallTime([...s.weights, w], workers);
+  const shards = Array.from({ length: n }, () => ({ w: 0, longest: 0, items: [] as string[] }));
+  const after = (s: (typeof shards)[number], w: number) => wallBound(s.w + w, Math.max(s.longest, w), workers);
   for (const { item, w } of weighed) {
     const best = shards.reduce((a, b) => {
       const by = after(b, w) - after(a, w);
       return by < 0 || (by === 0 && b.w < a.w) ? b : a;
     });
     best.w += w;
-    best.weights.push(w);
+    best.longest = Math.max(best.longest, w);
     best.items.push(item);
   }
   return shards.map((s) => s.items);
