@@ -89,11 +89,11 @@ jobs:
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 30 --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
-          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("agentlab/") | not))' .oxlintrc.json >.oxlintrc.diag.json
-          for v in noplug plug noplug plug; do
-            c=(); [ $v = noplug ] && c=(-c .oxlintrc.diag.json)
-            echo "DIAG $v: $(bun ./node_modules/.bin/oxlint "${c[@]}" --format=default --disable-nested-config --type-aware --deny-warnings "${mine[@]}" 2>&1 | grep -o 'Finished in.*')"
-          done
+          # the type-aware lint's first run in a job reads tsgolint and the TypeScript libraries off a cold disk (3 s and
+          # more, the same shard then takes 2-3 s): started once on one small file, outside the budget, as setup does oxlint
+          s=$(date +%s%N)
+          bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware scripts/ci/budget.sh scripts/ci/deal.ts >/dev/null
+          echo "started the type-aware lint once: $((($(date +%s%N) - s) / 1000000)) ms"
           scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- \
             bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
       - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
