@@ -4,7 +4,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useDocketAct } from '../../api/docket';
-import type { ArchivedBoard as DocketArchivedBoard, Board as DocketBoard, BoardKind as DocketBoardKind } from '@agentlab/core/docket';
+import type {
+  ArchivedBoard as DocketArchivedBoard,
+  Board as DocketBoard,
+  BoardKind as DocketBoardKind,
+} from '@agentlab/core/docket';
 import { deleteLines, namesBoard } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
 import { plural } from '../../lib/format';
