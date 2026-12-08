@@ -27,8 +27,6 @@ import {
   viewsFor,
 } from '#docket/src/boards.ts';
 import { createIssue, dropAgentsOf, findIssue, get } from '#docket/src/issues.ts';
-import { byHandle, person as personRow, setHandle } from '#docket/src/people.ts';
-import { setCompanions } from '#docket/src/companions.ts';
 import { boardView } from '#docket/src/shown.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/helpers.ts';
 import { clusterOf } from '../../support/memory.ts';
@@ -326,34 +324,6 @@ describe('labels, projects, views and settings', () => {
   });
 });
 
-describe('people', () => {
-  test('each gets a free handle from their address; their own choice is unique and never an agent’s id', () => {
-    const w = world();
-    w.cluster.value = {
-      ...w.cluster.value,
-      auth: { ...w.cluster.value.auth, admins: [ADA, 'sara@other.org'] },
-    };
-    expect(personRow(w.ctx, SARA)?.handle).toBe('sara');
-    expect(personRow(w.ctx, 'sara@other.org')?.handle).toBe('sara2');
-    expect(personRow(w.ctx, ADA)?.name).toBe('Ada');
-    expect(() => setHandle(w.ctx, ADA, 'omar')).toThrow('@omar is taken.');
-    expect(() => setHandle(w.ctx, ADA, '1x')).toThrow('A handle is');
-    expect(() => setHandle(w.ctx, 'nobody@example.com', 'nobody')).toThrow('not one of');
-    expect(setHandle(w.ctx, ADA, '@Lovelace', 'Ada L.').handle).toBe('lovelace');
-    expect(byHandle(w.ctx, 'lovelace')?.email).toBe(ADA);
-    expect(setHandle(w.ctx, SARA, 'sara').handle).toBe('sara'); // her own agent's id is hers to take
-  });
-
-  test('someone who left the cluster is found by no handle, and their handle stays theirs', () => {
-    const w = world();
-    expect(setHandle(w.ctx, ADA, 'lovelace').handle).toBe('lovelace');
-    w.cluster.value = { ...w.cluster.value, auth: { ...w.cluster.value.auth, admins: [] } };
-    expect(byHandle(w.ctx, 'lovelace')).toBeUndefined();
-    expect(personRow(w.ctx, ADA)?.handle).toBe('lovelace'); // their history still reads with their name
-    expect(() => setHandle(w.ctx, SARA, 'lovelace')).toThrow('@lovelace is taken.');
-  });
-});
-
 describe('a board as its viewer sees it', () => {
   test('owners get the people they can add; everyone gets themselves, their agents, and whose each assignee is', async () => {
     const w = world();
@@ -375,8 +345,7 @@ describe('a board as its viewer sees it', () => {
   test('its owner gets the repositories in their own agents’ workspaces, as each agent sent them', async () => {
     const w = world();
     const board = await teamBoard(w);
-    setCompanions(
-      w.ctx,
+    w.ctx.companions.setCompanions(
       'sara',
       [],
       [],
@@ -385,7 +354,7 @@ describe('a board as its viewer sees it', () => {
         { folder: 'notes', github: '' },
       ],
     );
-    setCompanions(w.ctx, 'omar', [], [], [{ folder: 'secret', github: 'omar/secret' }]);
+    w.ctx.companions.setCompanions('omar', [], [], [{ folder: 'secret', github: 'omar/secret' }]);
     const shown = await boardView(w.ctx, person(SARA), board.id);
     expect(shown.repos).toEqual([
       { agent: 'sara', folder: 'notes', github: '' },

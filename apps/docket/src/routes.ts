@@ -4,7 +4,7 @@ import { record } from '@agentlab/platform/changes';
 import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/core/docket';
 import { jobs } from '@agentlab/core/jobs';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
-import { headerOf, identify, type Trust } from '@agentlab/platform/auth';
+import type { Trust } from '@agentlab/platform/auth';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { agentsOf, boardFor, canRead, need, type IssueRow, type PersonWho } from './access.ts';
@@ -25,12 +25,14 @@ import {
   setStatuses,
 } from './boards.ts';
 import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
-import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
+import { DocketError, type Ctx } from './ctx.ts';
+import type { JobInfo } from './docket.ts';
 import { deleteBoard } from './delete.ts';
 import { attachment, fileHeaders, linearFile, upload, type FileStore, type Served } from './files.ts';
 import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
 import { guarded, unchanged } from './utils/http.ts';
+import { viewerOf } from './utils/viewer.ts';
 import {
   addLink,
   archivedOf,
@@ -54,7 +56,7 @@ import type { LinearDeps } from './linear/sync.ts';
 import { importBoard, importStates, setKey, setSettings, teamsFor } from './linear/sync.ts';
 import { catalogue } from './mcp/tools.ts';
 import { moveIssues } from './move.ts';
-import { setHandle } from './people.ts';
+import { PeopleController } from './features/people/index.ts';
 import { decide, dismissResume, pickUp, resume, resumesOf, start, stop, undo } from './runs.ts';
 import { boardsView, boardView, card, closedPage, issueView, toolsView } from './shown.ts';
 import { retrying } from './unreached.ts';
@@ -63,13 +65,6 @@ export interface RouteDeps {
   trust: () => Trust;
   linear: LinearDeps;
   files: FileStore;
-}
-
-function viewerOf(ctx: Ctx, deps: RouteDeps, req: FastifyRequest): PersonWho {
-  const found = identify(ctx.cluster(), headerOf(req.headers), deps.trust());
-  if (!found.ok) throw refuse(401, found.why);
-  if (!found.viewer.email || found.viewer.email === 'local') throw refuse(403, 'Docket is for the cluster’s people.');
-  return { kind: 'person', email: found.viewer.email, admin: found.viewer.admin };
 }
 
 export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
@@ -198,12 +193,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       return { message: 'Saved.', issue: null };
     }),
   );
-  serve(app, docket.setHandle, async (i, req) =>
-    guarded(() => {
-      const me = setHandle(ctx, viewerOf(ctx, deps, req).email, i.handle, i.name);
-      return { message: `You are @${me.handle}.`, issue: null };
-    }),
-  );
+  new PeopleController(ctx.people, (req) => viewerOf(ctx, deps, req)).register(app);
 
   // files: raw routes, bytes in and out (contracts' `docketFiles`)
   const queryOf = <S extends z.ZodType>(schema: S, req: FastifyRequest): z.output<S> => {

@@ -28,14 +28,14 @@ import {
   type Who,
 } from './access.ts';
 import { projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
-import { DocketError, type Ctx, type Jobs } from './ctx.ts';
+import { DocketError, type Ctx } from './ctx.ts';
+import type { Jobs } from './docket.ts';
 import { boardById, insertIssue, issueById, issuesWhere, newId, saveIssue, type IssueValues } from './db/rows.ts';
 import { searchMatch } from './db/search.ts';
 import { companions, history, issues, links, redirects, relations, subscribers, type LinearRef } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { identifier, tellClosed } from './inbox.ts';
 import { prOf } from './linear/api.ts';
-import { syncPeople } from './people.ts';
 import { positionBefore } from './positions.ts';
 import { archived, assigned, closed, isRunning, moved, pushLinear, runOf, stopRun, textOf, unblocked } from './runs.ts';
 
@@ -715,7 +715,7 @@ export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValue
       if (values[f] !== undefined) checked(ctx, board, issue, f, values[f]);
     }
   }
-  syncPeople(ctx); // the cluster's new people in first: a rollback must not take the rows it remembers adding
+  ctx.people.syncPeople(); // the cluster's new people in first: a rollback must not take the rows it remembers adding
   const held = heldJobs(ctx.jobs);
   const inside = { ...ctx, jobs: held.jobs };
   ctx.db.$client.run('begin immediate');

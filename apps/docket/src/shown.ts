@@ -25,7 +25,6 @@ import {
   type StatusOf,
 } from './boards.ts';
 import { commentCounts, commentsOf } from './comments.ts';
-import { agentSets, companionsOf, reposOf } from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { issuesWhere } from './db/rows.ts';
 import { companions, grants, invites, issues, members } from './db/schema.ts';
@@ -42,7 +41,6 @@ import {
   type LinkRow,
 } from './issues.ts';
 import { mentionsOf } from './mentions.ts';
-import { displayName, emailsOf, person, syncPeople } from './people.ts';
 import { closed, resumeOf, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
@@ -217,7 +215,7 @@ function memberList(ctx: Ctx, board: BoardRow) {
           .all();
   return rows
     .map((m) => {
-      const p = person(ctx, m.email);
+      const p = ctx.people.person(m.email);
       return { email: m.email, handle: p?.handle ?? '', name: p?.name ?? m.email, role: m.role };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -238,7 +236,7 @@ function closedIds(all: { id: string; type: string }[]): Set<string> {
 }
 
 export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<Board> {
-  syncPeople(ctx);
+  ctx.people.syncPeople();
   const board = boardFor(ctx, who, ref, 'viewer');
   const role = roleOn(ctx, board, who.email) ?? 'viewer';
   const all = statusesOf(ctx, board.id);
@@ -251,7 +249,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
   const older = every.length - list.length;
   const got = lookups(ctx, list);
   const team = memberList(ctx, board);
-  const me = person(ctx, who.email);
+  const me = ctx.people.person(who.email);
   const assignable: Board['assignable'] = [];
   for (const m of team) {
     assignable.push({ assignee: { kind: 'person', email: m.email }, name: m.name, handle: m.handle, owner: m.email });
@@ -274,7 +272,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     .all()
     .filter((g) => role === 'owner' || g.by === who.email)
     .map((g) => ({ agent: g.agent, owner: g.by, level: g.level }));
-  const repos = role === 'owner' ? reposOf(ctx, agentsOf(ctx, who.email)) : []; // for its Repository setting
+  const repos = role === 'owner' ? ctx.companions.reposOf(agentsOf(ctx, who.email)) : []; // for its Repository setting
   const view: Omit<Board, 'version'> = {
     board: {
       id: board.id,
@@ -316,10 +314,11 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     members: team,
     people:
       role === 'owner' && board.kind === 'team'
-        ? emailsOf(ctx)
+        ? ctx.people
+            .emailsOf()
             .filter((email) => !team.some((m) => m.email === email))
             .map((email) => {
-              const p = person(ctx, email);
+              const p = ctx.people.person(email);
               return { email, handle: p?.handle ?? '', name: p?.name ?? email };
             })
         : [],
@@ -330,11 +329,11 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
             .from(invites)
             .where(eq(invites.board, board.id))
             .all()
-            .map((i) => ({ email: i.email, by: displayName(ctx, i.by), at: i.at }))
+            .map((i) => ({ email: i.email, by: ctx.people.displayName(i.by), at: i.at }))
         : [],
     grants: visibleGrants,
     assignable,
-    companions: companionsOf(ctx, agentsOf(ctx, who.email)),
+    companions: ctx.companions.companionsOf(agentsOf(ctx, who.email)),
     issues: list.map((i) => card(ctx, i, board, who.email, got)),
     closed: { since, older, next: older ? `${since}:` : '' },
     jobs: await troubles(ctx, new Set(list.map((i) => i.id))),
@@ -405,8 +404,8 @@ export async function issueView(ctx: Ctx, who: PersonWho, ref: string): Promise<
 
 // A person's boards with their counts; admins also get every board they are not on, as counts only.
 export function boardsView(ctx: Ctx, who: PersonWho) {
-  syncPeople(ctx);
-  const me = person(ctx, who.email);
+  ctx.people.syncPeople();
+  const me = ctx.people.person(who.email);
   const boards = boardsOf(ctx, who.email).map(({ board, role }) => ({
     id: board.id,
     key: board.key,
@@ -421,7 +420,7 @@ export function boardsView(ctx: Ctx, who: PersonWho) {
     ? otherBoards(ctx, who.email).map((b) => ({
         id: b.id,
         kind: b.kind,
-        label: b.kind === 'private' ? `${displayName(ctx, b.owner)}’s private board` : `${b.key} ${b.name}`,
+        label: b.kind === 'private' ? `${ctx.people.displayName(b.owner)}’s private board` : `${b.key} ${b.name}`,
         counts: countsOf(ctx, b),
       }))
     : [];
@@ -439,5 +438,5 @@ export function toolsView(
   catalogue: { name: Tool; title: string; description: string; writes: boolean }[],
 ) {
   const mine = agentsOf(ctx, who.email);
-  return { tools: catalogue, agents: agentSets(ctx, mine), companions: companionsOf(ctx, mine) };
+  return { tools: catalogue, agents: ctx.companions.agentSets(mine), companions: ctx.companions.companionsOf(mine) };
 }

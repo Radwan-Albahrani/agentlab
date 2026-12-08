@@ -31,7 +31,6 @@ import {
 } from '../access.ts';
 import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf } from '../boards.ts';
 import { comment, react, resolveThread } from '../comments.ts';
-import { companionsOf } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { issuesWhere } from '../db/rows.ts';
 import { companions, issues, members } from '../db/schema.ts';
@@ -53,7 +52,6 @@ import {
   type Fields,
 } from '../issues.ts';
 import { moveIssues } from '../move.ts';
-import { byHandle, person } from '../people.ts';
 import { closed, isRunning, runOf, waitingOn } from '../runs.ts';
 import { countsOf } from '../shown.ts';
 import { PRIORITY_NAMES, activity, blockers, branchName, brief, threads, tidy, when, whole } from './view.ts';
@@ -134,7 +132,7 @@ function assigneeOf(ctx: Ctx, who: AgentWho, value: unknown): Assignee | null | 
       ? { kind: 'agent', agent: who.agent, companion: who.companion }
       : { kind: 'agent', agent: who.agent };
   }
-  const someone = byHandle(ctx, ref);
+  const someone = ctx.people.byHandle(ref);
   if (someone) return { kind: 'person', email: someone.email };
   if (ownerOf(ctx, ref)) return { kind: 'agent', agent: ref };
   const companion = ctx.db.select().from(companions).where(eq(companions.handle, ref)).all();
@@ -277,7 +275,7 @@ function assigneeFilter(ctx: Ctx, who: AgentWho, raw: string): (i: IssueRow) => 
   if (ref === 'none' || ref === '') return (i) => !i.assignee && !i.linearAssignee;
   if (ref === 'agents') return (i) => i.assignee?.kind === 'agent';
   // a person's handle, an agent's id or a companion's handle may be the same word: any of them matches
-  const email = byHandle(ctx, ref)?.email;
+  const email = ctx.people.byHandle(ref)?.email;
   return (i) =>
     (i.assignee?.kind === 'person' && i.assignee.email === email) ||
     (i.assignee?.kind === 'agent' && (i.assignee.agent === ref || i.assignee.companion === ref)) ||
@@ -468,7 +466,7 @@ export const DEFS: Record<string, Def> = {
         }),
       ),
       priorities: { 0: 'none', 1: 'urgent', 2: 'high', 3: 'medium', 4: 'low' },
-      companions: companionsOf(ctx, [who.agent]).map((c) => ({ handle: `@${c.handle}`, name: c.name })),
+      companions: ctx.companions.companionsOf([who.agent]).map((c) => ({ handle: `@${c.handle}`, name: c.name })),
     }),
   },
   list_statuses: {
@@ -562,7 +560,7 @@ export const DEFS: Record<string, Def> = {
                 .map((m) => m.email);
         const out: Record<string, unknown>[] = [];
         for (const email of emails) {
-          const p = person(ctx, email);
+          const p = ctx.people.person(email);
           out.push({
             kind: 'person',
             name: p?.name ?? 'someone',
@@ -570,7 +568,7 @@ export const DEFS: Record<string, Def> = {
             role: roleOn(ctx, b, email),
           });
           for (const agent of ctx.cluster().agents.filter((a) => a.owner.toLowerCase() === email)) {
-            const theirs = companionsOf(ctx, [agent.id]).map((c) => `@${c.handle} (${c.name})`);
+            const theirs = ctx.companions.companionsOf([agent.id]).map((c) => `@${c.handle} (${c.name})`);
             out.push(
               tidy({
                 kind: 'agent',
@@ -805,7 +803,7 @@ export const DEFS: Record<string, Def> = {
         throw new DocketError(`It waits on ${open.join(', ')}: it starts once those are closed, not before.`);
       }
       const as = str(args, 'as').replace(/^@/, '').toLowerCase();
-      if (as && !companionsOf(ctx, [who.agent]).some((c) => c.handle === as))
+      if (as && !ctx.companions.companionsOf([who.agent]).some((c) => c.handle === as))
         throw new DocketError(`You have no companion @${as}.`);
       const assignee: Assignee = as
         ? { kind: 'agent', agent: who.agent, companion: as }

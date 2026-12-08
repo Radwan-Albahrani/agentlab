@@ -14,7 +14,8 @@ import {
 import { CallError } from '@agentlab/core';
 import type { JobState, JobView } from '@agentlab/core/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
-import type { Ctx, JobInfo, Jobs } from '../ctx.ts';
+import type { Ctx } from '../ctx.ts';
+import type { JobInfo, Jobs } from '../docket.ts';
 import {
   DEFS,
   QUEUE,

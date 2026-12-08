@@ -34,7 +34,6 @@ import {
 } from '../db/schema.ts';
 import { actorName, log } from '../history.ts';
 import { applyEdit, applyMove, createIssue, subscribe } from '../issues.ts';
-import { person } from '../people.ts';
 import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../runs.ts';
 import { authorKey, insertComment, tellFollowers, type CommentRow } from '../thread.ts';
 import {
@@ -761,7 +760,7 @@ async function takeComments(
 ): Promise<void> {
   const authorOf: AuthorOf = (name, email) => {
     const member = memberOf(ctx, board, me, '', email);
-    const someone = member ?? (email ? person(ctx, email)?.email : undefined);
+    const someone = member ?? (email ? ctx.people.person(email)?.email : undefined);
     return someone ? { kind: 'person' as const, email: someone } : { kind: 'linear' as const, id: email || name, name };
   };
   const replied = new Set<string>(); // threads a reply from Linear just opened again here

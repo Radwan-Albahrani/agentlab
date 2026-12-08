@@ -4,7 +4,6 @@
 import { describe, expect, test } from 'bun:test';
 import { setGrant, setMember, statusesOf } from '#docket/src/boards.ts';
 import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '#docket/src/comments.ts';
-import { setCompanions } from '#docket/src/companions.ts';
 import { DocketError } from '#docket/src/ctx.ts';
 import { dismissNotice, excerptOf, inbox, markNotice, needs, readInbox } from '#docket/src/inbox.ts';
 import { createIssue, moveIssue } from '#docket/src/issues.ts';
@@ -15,13 +14,16 @@ import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '..
 async function setup() {
   const w = world();
   const board = await teamBoard(w);
-  setCompanions(
-    w.ctx,
+  w.ctx.companions.setCompanions(
     'sara',
     ['search_issues', 'get_issue', 'comment'],
     [{ handle: 'reviewer', displayName: 'Reviewer', tools: ['get_issue', 'comment'], bot: '' }],
   );
-  setCompanions(w.ctx, 'omar', [], [{ handle: 'reviewer', displayName: 'Rex', tools: ['comment'], bot: 'slack' }]);
+  w.ctx.companions.setCompanions(
+    'omar',
+    [],
+    [{ handle: 'reviewer', displayName: 'Rex', tools: ['comment'], bot: 'slack' }],
+  );
   const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Login breaks' });
   w.jobs.notified.length = 0;
   return { w, board, issue };
@@ -277,8 +279,7 @@ describe('mentions of companions', () => {
 
   test('at most three companions per comment', async () => {
     const { w, board, issue } = await setup();
-    setCompanions(
-      w.ctx,
+    w.ctx.companions.setCompanions(
       'sara',
       [],
       ['a1', 'a2', 'a3', 'a4'].map((h) => ({ handle: h, displayName: h, tools: [], bot: '' })),

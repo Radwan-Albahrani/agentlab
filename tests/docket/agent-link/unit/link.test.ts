@@ -10,7 +10,6 @@ import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/cor
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
-import { toolsOf } from '#docket/src/companions.ts';
 import { Links } from '#docket/src/link/dialer.ts';
 import { backoffMs, linkMachine } from '#docket/src/link/machine.ts';
 import { Mcp } from '#docket/src/mcp/server.ts';
@@ -139,9 +138,9 @@ describe('the link', () => {
       own: ['search_issues', 'comment'],
       companions: [{ handle: 'rex', displayName: 'Rex', tools: ['get_issue'], bot: '' }],
     });
-    expect(toolsOf(w.ctx, 'omar')).toEqual(['search_issues', 'comment']);
-    expect(toolsOf(w.ctx, 'omar', 'rex')).toEqual(['get_issue']);
-    expect(toolsOf(w.ctx, 'sara', 'rex')).toEqual([]); // what omar's agent sent is omar's only
+    expect(w.ctx.companions.toolsOf('omar')).toEqual(['search_issues', 'comment']);
+    expect(w.ctx.companions.toolsOf('omar', 'rex')).toEqual(['get_issue']);
+    expect(w.ctx.companions.toolsOf('sara', 'rex')).toEqual([]); // what omar's agent sent is omar's only
     const refused: unknown = await omar.service
       ?.report({ runId: 'nope', stage: 'planning', atMs: 0, detail: '' })
       .catch((error: unknown) => error);

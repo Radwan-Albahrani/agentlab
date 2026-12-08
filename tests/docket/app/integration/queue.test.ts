@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { CallError } from '@agentlab/core';
 import { cancelledJob, connection, obliterateAll } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import type { Jobs } from '#docket/src/ctx.ts';
+import type { Jobs } from '#docket/src/docket.ts';
 import type { DispatchData } from '#docket/src/jobs/defs.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from '#docket/src/jobs/queue.ts';
 import { world } from '../../support/helpers.ts';

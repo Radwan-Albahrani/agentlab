@@ -7,7 +7,6 @@ import { Effect } from 'effect';
 import { setGrant, setPipeline, setProjects, statusesOf } from '#docket/src/boards.ts';
 import { comment } from '#docket/src/comments.ts';
 import { historyOf } from '#docket/src/history.ts';
-import { setCompanions } from '#docket/src/companions.ts';
 import { inbox, needs } from '#docket/src/inbox.ts';
 import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '#docket/src/issues.ts';
 import {
@@ -26,7 +25,6 @@ import {
 } from '#docket/src/runs.ts';
 import { handlersFor } from '#docket/src/link/handlers.ts';
 import { Mcp } from '#docket/src/mcp/server.ts';
-import { setHandle } from '#docket/src/people.ts';
 import { card } from '#docket/src/shown.ts';
 import { scheduleStuck, stuckRan } from '#docket/src/stuck.ts';
 import { retrying, unreached } from '#docket/src/unreached.ts';
@@ -75,7 +73,7 @@ describe('starting a run', () => {
 
   test('in a companion’s role, the run says which', async () => {
     const { w, board, role } = await setup();
-    setCompanions(w.ctx, 'omar', [], [{ handle: 'builder', displayName: 'Builder', tools: [], bot: '' }]);
+    w.ctx.companions.setCompanions('omar', [], [{ handle: 'builder', displayName: 'Builder', tools: [], bot: '' }]);
     const issue = await createIssue(w.ctx, person(OMAR), board, {
       title: 'X',
       assignee: { kind: 'agent', agent: 'omar', companion: 'builder' },
@@ -661,11 +659,11 @@ describe('whose words a run works on', () => {
     const { w, board, role } = await setup();
     const a = await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s', body: 'Do X', assignee: OMARS });
     await moveIssue(w.ctx, person(OMAR), a.id, role('ready'));
-    setHandle(w.ctx, SARA, 'sara-b'); // no name chosen: she keeps her name, never goes by her handle
+    Effect.runSync(w.ctx.people.setHandle(SARA, 'sara-b')); // no name chosen: she keeps her name, never goes by her handle
     expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).ask?.text).toBe(
       'Sara wrote it: it runs on this text, as it is now.',
     );
-    setHandle(w.ctx, SARA, 'sara-b', 'Sara B.');
+    Effect.runSync(w.ctx.people.setHandle(SARA, 'sara-b', 'Sara B.'));
     expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).ask?.text).toBe(
       'Sara B. wrote it: it runs on this text, as it is now.',
     );

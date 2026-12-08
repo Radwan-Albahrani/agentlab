@@ -5,7 +5,6 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import type { Writer } from './db/rows.ts';
 import { companions, history } from './db/schema.ts';
-import { person } from './people.ts';
 
 export function keyOf(by: Actor | string): string {
   return typeof by === 'string' ? by : actorKey(by);
@@ -40,7 +39,7 @@ export function log(
 export function nameOf(ctx: Ctx, key: string): string {
   if (key.startsWith('person:')) {
     const email = key.slice('person:'.length);
-    return person(ctx, email)?.name ?? email;
+    return ctx.people.person(email)?.name ?? email;
   }
   if (key.startsWith('agent:')) {
     const [agent = '', companion] = key.slice('agent:'.length).split('/');

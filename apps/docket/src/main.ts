@@ -5,10 +5,9 @@ import { ClusterFile } from '@agentlab/platform/cluster';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { initWideEvents, logger } from '@agentlab/platform/log';
 import { fromHost, keyBytes } from '@agentlab/platform/auth';
-import { Effect, Fiber, ManagedRuntime } from 'effect';
+import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import { readFileSync } from 'node:fs';
 import { buildApp, workers } from './app.ts';
-import type { Ctx } from './ctx.ts';
 import { openDb, orphans } from './db/index.ts';
 import { readEnv, trustOf } from './env.ts';
 import { FileStore } from './files.ts';
@@ -17,6 +16,7 @@ import { Links } from './link/dialer.ts';
 import { sdkLinear } from './linear/api.ts';
 import { linearBoards, unrepaired } from './linear/sync.ts';
 import { Mcp } from './mcp/server.ts';
+import { contextOf, featuresOf } from './services.ts';
 import { followRuns, scheduleQueued } from './stuck.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
@@ -39,12 +39,13 @@ async function main(): Promise<void> {
   initWideEvents('docket');
   const db = openDb(env.db);
   for (const o of orphans(db)) log.warn(`a ${o.table} row (${o.rowid}) points at a missing ${o.parent}`);
-  // the changes feed lives as long as the service: closed by `stop`
-  const runtime = ManagedRuntime.make(ChangesFeed.layer(db.$client));
-  const feed = await runtime.runPromise(Effect.service(ChangesFeed));
   const conn = connection();
   const queue = docketQueue(conn);
-  const ctx: Ctx = { db, now: Date.now, cluster: () => cluster.get(), jobs: bullJobs(queue), log };
+  const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: bullJobs(queue), log };
+  // the changes feed and the features' services live as long as the service: closed by `stop`
+  const runtime = ManagedRuntime.make(Layer.mergeAll(ChangesFeed.layer(db.$client), featuresOf(base)));
+  const feed = await runtime.runPromise(Effect.service(ChangesFeed));
+  const ctx = await runtime.runPromise(contextOf);
   const mcp = new Mcp(ctx);
   const links = new Links(ctx, mcp, {
     secrets: env.secrets,

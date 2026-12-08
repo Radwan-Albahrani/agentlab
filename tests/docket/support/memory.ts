@@ -2,8 +2,16 @@
 // people and their agents, and a queue that records what would be queued.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
-import type { JobInfo, Jobs } from '#docket/src/ctx.ts';
+import { Effect } from 'effect';
+import type { Ctx } from '#docket/src/ctx.ts';
+import type { Base, JobInfo, Jobs } from '#docket/src/docket.ts';
 import type { DispatchData, NotifyData } from '#docket/src/jobs/defs.ts';
+import { contextOf, featuresOf } from '#docket/src/services.ts';
+
+// The service's Ctx over `base`, its features' services built as main builds them.
+export function contextFor(base: Base): Ctx {
+  return Effect.runSync(contextOf.pipe(Effect.provide(featuresOf(base))));
+}
 
 function agent(id: string, owner: string): ClusterJson['agents'][number] {
   return {

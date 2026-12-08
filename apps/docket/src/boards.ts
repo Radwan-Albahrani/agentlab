@@ -31,7 +31,6 @@ import {
 } from './db/schema.ts';
 import { log } from './history.ts';
 import { addNotice } from './inbox.ts';
-import { inCluster, person } from './people.ts';
 
 export type StatusRow = typeof statuses.$inferSelect;
 
@@ -69,7 +68,7 @@ const ROLE_WORD: Record<StatusRole, string> = {
 // --- boards ---------------------------------------------------------------------------------------------------------
 
 export function createBoard(ctx: Ctx, who: PersonWho, kind: BoardKind, key: string, name: string): BoardRow {
-  if (!inCluster(ctx, who.email)) throw new DocketError('You are not one of this cluster’s people.', 403);
+  if (!ctx.people.inCluster(who.email)) throw new DocketError('You are not one of this cluster’s people.', 403);
   if (findBoard(ctx, key)) throw new DocketError(`${key} is taken: pick another key.`);
   const id = newId();
   const now = ctx.now();
@@ -194,7 +193,7 @@ export async function setMember(ctx: Ctx, who: PersonWho, ref: string, email: st
   const board = boardFor(ctx, who, ref, 'owner');
   teamBoard(board);
   const them = email.trim().toLowerCase();
-  if (!inCluster(ctx, them)) throw new DocketError(`${them} is not one of this cluster’s people.`);
+  if (!ctx.people.inCluster(them)) throw new DocketError(`${them} is not one of this cluster’s people.`);
   const was = roleOn(ctx, board, them);
   if (was === 'owner' && role !== 'owner' && owners(ctx, board).length === 1) {
     throw new DocketError('A board keeps at least one owner: make someone else an owner first.');
@@ -286,7 +285,7 @@ export async function answerInvite(
     return 'Not added.';
   }
   await setMember(ctx, who, board.id, them, role);
-  return `Added ${person(ctx, them)?.name ?? them}.`;
+  return `Added ${ctx.people.person(them)?.name ?? them}.`;
 }
 
 export function setGrant(

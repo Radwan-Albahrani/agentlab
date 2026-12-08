@@ -14,7 +14,6 @@ import {
   statusesOf,
 } from '#docket/src/boards.ts';
 import { comment, react } from '#docket/src/comments.ts';
-import { setCompanions } from '#docket/src/companions.ts';
 import { saveIssue } from '#docket/src/db/rows.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { addLink, createIssue, editIssue, findIssue, get, moveIssue, relate } from '#docket/src/issues.ts';
@@ -105,7 +104,7 @@ const READS = [
 async function setup(own: Tool[] = EVERYTHING, rex: Tool[] = ['get_issue', 'comment']) {
   const w = world();
   const board = await teamBoard(w);
-  setCompanions(w.ctx, 'omar', own, [{ handle: 'reviewer', displayName: 'Rex', tools: rex, bot: '' }]);
+  w.ctx.companions.setCompanions('omar', own, [{ handle: 'reviewer', displayName: 'Rex', tools: rex, bot: '' }]);
   setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
   const mcp = new Mcp(w.ctx);
   const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
@@ -230,7 +229,7 @@ describe('which tools a chat gets', () => {
       'resolve_thread',
       'start_work',
     ]);
-    setCompanions(w.ctx, 'omar', ['search_issues'], []);
+    w.ctx.companions.setCompanions('omar', ['search_issues'], []);
     expect(await chat.tools()).toEqual(['list_issues', 'list_my_issues']);
     expect(await chat.call('get_issue', { issue: 'ENG-1' })).toMatchObject({ error: true });
     const gone = new Chat(mcp, agentWho('omar', OMAR, 'reviewer'), 't-rex');
@@ -280,7 +279,7 @@ describe('which tools a chat gets', () => {
     const renamed = await chat.call('update_issue', { issue: 'ENG-1', title: 'Renamed' });
     expect(renamed.error).toBe(true);
     expect(renamed.text).toContain('(update_issue)');
-    setCompanions(w.ctx, 'omar', ['get_issue', 'update_issue'], []);
+    w.ctx.companions.setCompanions('omar', ['get_issue', 'update_issue'], []);
     const blocked = await chat.call('update_issue', { issue: 'ENG-1', status: 'Backlog', title: 'Both' });
     expect(blocked.error).toBe(true);
     expect(blocked.text).toContain('(move_issue)');
@@ -782,7 +781,7 @@ describe('writes', () => {
     expect(plain.w.jobs.pushed).toEqual([]);
 
     const { w, board } = await connected();
-    setCompanions(w.ctx, 'omar', EVERYTHING, []);
+    w.ctx.companions.setCompanions('omar', EVERYTHING, []);
     setGrant(w.ctx, person(OMAR), board, 'omar', 'work');
     const chat = new Chat(new Mcp(w.ctx), agentWho('omar', OMAR), 't-linear');
     await chat.open();

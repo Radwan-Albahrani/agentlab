@@ -9,7 +9,7 @@ import type { Ctx } from '#docket/src/ctx.ts';
 import { openDb, type Db } from '#docket/src/db/index.ts';
 import { DEFAULT_PIPELINE } from '#docket/src/db/rows.ts';
 import type { PipelineSettings } from '#docket/src/db/schema.ts';
-import { clusterOf, RecordedJobs } from './memory.ts';
+import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';
 export const OMAR = 'omar@example.com';
@@ -27,13 +27,13 @@ export function world(cluster: ClusterJson = clusterOf()): World {
   const clock = { now: 1_780_000_000_000 };
   const jobs = new RecordedJobs();
   const holder = { value: cluster };
-  const ctx: Ctx = {
+  const ctx = contextFor({
     db: openDb(''),
     now: () => clock.now,
     cluster: () => holder.value,
     jobs,
     log: logger('docket-test'),
-  };
+  });
   return {
     ctx,
     jobs,
