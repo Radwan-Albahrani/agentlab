@@ -13,7 +13,7 @@ for f in "${files[@]}"; do
   case "$f" in
     hub/web/e2e/*) e2e+=("${f#hub/web/e2e/}") ;;
     hub/web/*) web+=("${f#hub/web/}") ;;
-    apps/* | packages/* | scripts/*) ws+=("$f") ;;
+    apps/* | packages/* | tests/* | scripts/*) ws+=("$f") ;;
   esac
 done
 rc=0

@@ -43,11 +43,11 @@ on_ci() {
 # split into their apps and packages that have tests.
 test_targets() {
   local t d
-  for t in ${TESTS:-packages apps scripts}; do
+  for t in ${TESTS:-packages apps tests scripts}; do
     case "${t%/}" in
-      apps | packages)
+      apps | packages | tests)
         for d in "$REPO/${t%/}"/*/; do
-          [ -f "$d/package.json" ] || continue
+          [ "${t%/}" = tests ] || [ -f "$d/package.json" ] || continue
           d=${d#"$REPO/"}
           find "$REPO/$d" -name node_modules -prune -o -name '*.test.ts' -print | grep -q . && echo "${d%/}"
         done ;;

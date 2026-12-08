@@ -26,6 +26,7 @@
     "apps/*/test",
     "apps/*/launcher",
     "apps/*/test/.*/*.ts",
+    "tests",
     "scripts/*.ts",
     "scripts/ci/*.ts"
   ]

@@ -3,8 +3,9 @@ import { ApiProvider } from '../api/provider';
 import type { Connector } from '@agentlab/core/accounts';
 import { AskProvider } from '../ds';
 import { copyText } from './act';
+import { installCommand } from '@agentlab/core/local-rules';
 import { ConnectComputer, startCommand, WAYS } from './connectComputer';
-import { ConnectorRow } from './signIns';
+import { AddConnector, ConnectorRow } from './signIns';
 
 vi.mock('./act', async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -12,12 +13,62 @@ vi.mock('./act', async (original) => ({
 }));
 
 function open(onAdd = vi.fn<() => void>()) {
-  render(<ConnectComputer onAdd={onAdd} />);
+  render(<ConnectComputer agent="sara" onAdd={onAdd} />);
   fireEvent.click(screen.getByRole('button', { name: /Connect your computer/ }));
   return onAdd;
 }
 
-describe('connect your computer', () => {
+function byHand(onAdd = vi.fn<() => void>()) {
+  open(onAdd);
+  fireEvent.click(screen.getByRole('button', { name: /Set it up by hand/ }));
+  return onAdd;
+}
+
+const HUB = `${window.location.origin}/agents/sara/accounts`;
+
+describe('connect your computer with one command', () => {
+  it('leads with the install command for the chosen system, carrying this agent’s sign-ins page', () => {
+    open();
+    fireEvent.click(screen.getByRole('radio', { name: 'Linux' }));
+    expect(screen.getByText(installCommand('linux', HUB))).toBeTruthy();
+    expect(screen.getByText('Run this in a terminal')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Windows' }));
+    expect(screen.getByText(installCommand('windows', HUB))).toBeTruthy();
+    expect(screen.getByText('Run this in PowerShell')).toBeTruthy();
+    // the manual guide stays folded away until asked for
+    expect(screen.queryByText('1 · Run the server on your computer')).toBeNull();
+  });
+
+  it('Copy copies the command exactly as shown', () => {
+    open();
+    fireEvent.click(screen.getByRole('radio', { name: 'macOS' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy: Run this in a terminal' }));
+    expect(copyText).toHaveBeenCalledWith(installCommand('mac', HUB), 'Command copied');
+  });
+
+  it('Add your computer opens the add form', () => {
+    const onAdd = open();
+    fireEvent.click(screen.getByRole('button', { name: /Add your computer/ }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('the form agentlab-local’s link opens is filled in, and says so', () => {
+    const link = { name: 'laptop', url: 'https://laptop.example.ts.net/mcp', token: 'ab'.repeat(32) };
+    render(
+      <ApiProvider>
+        <AskProvider>
+          <AddConnector agent="sara" open onOpenChange={vi.fn<(open: boolean) => void>()} prefill={link} />
+        </AskProvider>
+      </ApiProvider>,
+    );
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('laptop');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Address' }).value).toBe(link.url);
+    expect(screen.getByLabelText<HTMLInputElement>('Token').value).toBe(link.token);
+    expect(screen.getByText(/Filled in by agentlab-local/)).toBeTruthy();
+  });
+});
+
+describe('connect your computer by hand', () => {
   it('the start command keeps the token out of argv and listens on loopback only', () => {
     for (const os of ['mac', 'windows', 'linux'] as const) {
       for (const level of ['files', 'terminal'] as const) {
@@ -43,7 +94,7 @@ describe('connect your computer', () => {
   });
 
   it('the guide shows both levels, the commands for the chosen system, and the ways to reach it', () => {
-    open();
+    byHand();
     expect(screen.getByRole('radio', { name: /Files only/ }).getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByText('It acts as you')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /Files and terminal/ }));
@@ -61,15 +112,17 @@ describe('connect your computer', () => {
   });
 
   it('Copy copies the commands exactly as shown', () => {
-    open();
+    byHand();
     fireEvent.click(screen.getByRole('radio', { name: 'Linux' }));
     fireEvent.click(screen.getByRole('button', { name: 'Copy: Start it' }));
     expect(copyText).toHaveBeenCalledWith(startCommand('files', 'linux'), 'Commands copied');
   });
 
-  it('Add your computer opens the add sheet', () => {
-    const onAdd = open();
-    fireEvent.click(screen.getByRole('button', { name: /Add your computer/ }));
+  it('its own Add your computer opens the add sheet too', () => {
+    const onAdd = byHand();
+    const adds = screen.getAllByRole('button', { name: /Add your computer/ });
+    expect(adds).toHaveLength(2);
+    fireEvent.click(adds[1]!);
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
 });

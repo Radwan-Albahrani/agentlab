@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { useAccounts, useEnvValue, useNav } from '../api/queries';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
+import { readConnectorLink } from '@agentlab/core/local-rules';
 import { agentName } from '../lib/hostAgent';
 import { ago, plural } from '../lib/format';
 import {
@@ -84,7 +85,12 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
   const tools = [d.github, ...d.tools];
   const added = d.connectors.filter((c) => c.added);
   const ready = added.filter((c) => c.ready).length;
-  const [adding, setAdding] = useState(false);
+  // agentlab-local's link: the connector rides in the fragment, read once and taken out of the address bar
+  const [prefill] = useState(() => readConnectorLink(window.location.hash));
+  const [adding, setAdding] = useState(prefill !== undefined);
+  useEffect(() => {
+    if (prefill) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  }, [prefill]);
   return (
     <>
       {d.notice && (
@@ -121,8 +127,9 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
         {d.connectors.map((c) => (
           <ConnectorRow key={c.key} agent={agent} c={c} />
         ))}
-        <AddConnector agent={agent} open={adding} onOpenChange={setAdding} />
+        <AddConnector agent={agent} open={adding} onOpenChange={setAdding} prefill={prefill} />
         <ConnectComputer
+          agent={agent}
           onAdd={() => {
             setAdding(true);
           }}

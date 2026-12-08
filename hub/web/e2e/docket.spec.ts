@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { isPhone, menuItem, sheetsSettled, shots, toast } from './support';
+import { fakeKeyboard, isPhone, keyboard, menuItem, sheetsSettled, shots, toast } from './support';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -752,35 +752,6 @@ test('@mention a companion that can’t read the board: one tap gives it access 
   await expect(box).toHaveValue('');
   expect(errors).toEqual([]);
 });
-
-// A keyboard as iOS opens one: the visible viewport shrinks under it while the layout viewport stays. The page's
-// visualViewport is a stand-in that `testKeyboard(px)` raises or lowers.
-async function fakeKeyboard(page: Page) {
-  await page.addInitScript(() => {
-    let up = 0;
-    const fake = new EventTarget();
-    Object.defineProperties(fake, {
-      height: { get: () => window.innerHeight - up },
-      width: { get: () => window.innerWidth },
-      offsetTop: { value: 0 },
-      offsetLeft: { value: 0 },
-      pageTop: { get: () => window.scrollY },
-      pageLeft: { value: 0 },
-      scale: { value: 1 },
-    });
-    Object.defineProperty(window, 'visualViewport', { value: fake, configurable: true });
-    Object.assign(window, {
-      testKeyboard: (px: number) => {
-        up = px;
-        fake.dispatchEvent(new Event('resize'));
-      },
-    });
-  });
-}
-const keyboard = (page: Page, px: number) =>
-  page.evaluate((n) => {
-    (window as unknown as { testKeyboard: (px: number) => void }).testKeyboard(n);
-  }, px);
 
 for (const width of [390, 320])
   test(`a phone at ${width}: an issue’s comment box is pinned in the tab bar’s place, opens up and rides the keyboard @phone @keyboard`, async ({

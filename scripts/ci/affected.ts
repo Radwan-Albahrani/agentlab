@@ -61,11 +61,23 @@ const GLOBAL = [
   /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\.json|\.oxlintrc\.json|\.bun-version|versions\.json|\.dockerignore)$/,
 ];
 
-export function select(files: string[], all: Member[]): Selection {
+// An app's tests in the top-level tests/ folder: tests/<app> for apps/<app>.
+const testsOf = (dir: string): string => (dir.startsWith('apps/') ? `tests/${dir.slice('apps/'.length)}` : '');
+
+export function select(
+  files: string[],
+  all: Member[],
+  hasTests: (dir: string) => boolean = (dir) => existsSync(join(ROOT, dir)),
+): Selection {
   if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
   const dirs = new Set(all.map((m) => m.dir));
-  // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
-  const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
+  // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts; apps/local holds
+  // tests/local/server/unit/token.test.ts), else ''
+  const memberOf = (f: string) =>
+    [...dirs].find((d) => f.startsWith(`${d}/`) || (testsOf(d) !== '' && f.startsWith(`${testsOf(d)}/`))) ?? '';
+  // each member with its tests/ folder beside it, when it has one
+  const withTests = (list: Iterable<string>) =>
+    [...list].flatMap((d) => (testsOf(d) && hasTests(testsOf(d)) ? [d, testsOf(d)] : [d]));
   const webApp = (f: string) => f.startsWith('hub/web/') && !f.startsWith('hub/web/e2e/');
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
   const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webApp(f) && !f.startsWith('hub/web/e2e/'));
@@ -73,10 +85,10 @@ export function select(files: string[], all: Member[]): Selection {
   if (files.some(webApp)) inMembers.add('apps/hub');
   const hit = reached(all, inMembers);
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
-  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : [...hit].sort().join(' ');
+  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : withTests(hit).sort().join(' ');
   // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any
   const changed = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
-  const linted = [...reached(all, changed)];
+  const linted = withTests(reached(all, changed));
   if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
   const lint = linted.sort().join(' ');
   const web = files.some(webApp) || hit.has('packages/core');

@@ -1,14 +1,32 @@
 import { useState } from 'react';
-import { choose, CopyBlock, GlyphTile, Group, PageSheet, press, Row, SegmentedControl, SegmentedControlItem, Stack } from '../ds';
+import {
+  installCommand,
+  LEVELS,
+  LOCAL_SYSTEMS,
+  SYSTEM_NAMES,
+  TERMINAL_WARNING,
+  WAYS as LOCAL_WAYS,
+  type LocalLevel as Level,
+  type LocalSystem as Os,
+} from '@agentlab/core/local-rules';
+import {
+  choose,
+  CopyBlock,
+  Disclosure,
+  GlyphTile,
+  Group,
+  PageSheet,
+  press,
+  Row,
+  SegmentedControl,
+  SegmentedControlItem,
+  Stack,
+} from '../ds';
 import { copyText } from './act';
 
 // How a person lets their agent use their own computer: an MCP server there, behind a token, reached over whatever
 // way they have (a tunnel, their own domain, a private network), then added here as a connector with that token.
-
-type Os = 'mac' | 'windows' | 'linux';
-type Level = 'files' | 'terminal';
-
-const OS_NAMES: Record<Os, string> = { mac: 'macOS', windows: 'Windows', linux: 'Linux' };
+// One command does it all (agentlab-local, apps/local); the steps it takes stay below to do by hand.
 
 const SERVERS: Record<Level, Record<Os, string>> = {
   files: {
@@ -61,8 +79,7 @@ interface Way {
 
 const TAILSCALE: Way = {
   key: 'tailscale',
-  title: 'Tailscale Funnel',
-  detail: 'Free · a fixed address',
+  ...LOCAL_WAYS.tailscale,
   steps: 'Install Tailscale from tailscale.com/download and sign in. The first run asks you to allow Funnel in the browser.',
   commands: 'tailscale funnel --bg 8000',
   address: 'https://<computer>.<tailnet>.ts.net/mcp',
@@ -73,8 +90,7 @@ export const WAYS: Way[] = [
   TAILSCALE,
   {
     key: 'ngrok',
-    title: 'ngrok',
-    detail: 'Free tier · a fixed address',
+    ...LOCAL_WAYS.ngrok,
     steps: 'Install ngrok from ngrok.com/download and copy your authtoken from its dashboard. It serves on your free dev domain.',
     commands: 'ngrok config add-authtoken <your authtoken>\nngrok http 8000',
     address: 'https://<your dev domain>/mcp',
@@ -82,8 +98,7 @@ export const WAYS: Way[] = [
   },
   {
     key: 'cloudflare',
-    title: 'Cloudflare Tunnel',
-    detail: 'Free · on your own domain',
+    ...LOCAL_WAYS.cloudflare,
     steps:
       'Install cloudflared. In Cloudflare’s dashboard, create a tunnel and give it a public hostname on your domain that points to http://localhost:8000, then run the command it shows. Quick tunnels (trycloudflare.com) don’t work: they drop streaming and change address every run.',
     commands: 'cloudflared tunnel run --token <the tunnel’s token>',
@@ -102,8 +117,7 @@ export const WAYS: Way[] = [
   },
   {
     key: 'network',
-    title: 'Same private network',
-    detail: 'Free · a LAN or VPN',
+    ...LOCAL_WAYS.network,
     steps:
       'When the agent’s server can reach your computer (the same LAN, a VPN, a tailnet), leave out --host 127.0.0.1 so the server listens on your network, and use your computer’s private address. Plain http works only for private addresses, and isn’t encrypted on the network. A fixed address (a DHCP reservation) keeps it the same.',
     commands: {
@@ -123,13 +137,15 @@ function guessOs(): Os {
   return 'mac';
 }
 
-/** The guide: run a server on your computer, make it reachable, add it here, and how to stop it. */
-export function ConnectComputer({ onAdd }: { onAdd: () => void }) {
+// The agent's sign-ins page, where agentlab-local's link opens the add form already filled in.
+export const hubLink = (agent: string): string =>
+  typeof window === 'undefined' ? '' : `${window.location.origin}/agents/${encodeURIComponent(agent)}/accounts`;
+
+/** The sheet: the one command for this computer, the add form it fills in, and the same steps by hand. */
+export function ConnectComputer({ agent, onAdd }: { agent: string; onAdd: () => void }) {
   const [open, setOpen] = useState(false);
-  const [level, setLevel] = useState<Level>('files');
   const [os, setOs] = useState<Os>(guessOs);
-  const [chosen, setChosen] = useState<Way>(TAILSCALE);
-  const copy = (text: string) => void copyText(text, 'Commands copied');
+  const copy = (text: string) => void copyText(text, 'Command copied');
   return (
     <>
       <Row
@@ -143,34 +159,6 @@ export function ConnectComputer({ onAdd }: { onAdd: () => void }) {
       />
       <PageSheet open={open} onOpenChange={setOpen} title="Connect your computer">
         <Stack>
-          <Group
-            header="1 · Run the server on your computer"
-            footer="Files only is the safer choice. It prints a token to paste here; closing its window cuts access."
-          >
-            <Row
-              icon={<GlyphTile icon="folder" />}
-              title="Files only"
-              detail="Only the folders you name"
-              render={choose(level === 'files', () => {
-                setLevel('files');
-              })}
-              trailing={level === 'files' ? <GlyphTile icon="check" tone="accent" /> : undefined}
-            />
-            <Row
-              icon={<GlyphTile icon="terminal" />}
-              title="Files and terminal"
-              detail="Runs commands as you"
-              render={choose(level === 'terminal', () => {
-                setLevel('terminal');
-              })}
-              trailing={level === 'terminal' ? <GlyphTile icon="check" tone="accent" /> : undefined}
-            />
-          </Group>
-          {level === 'terminal' && (
-            <Group footer="Its folder and command limits don’t hold back the terminal, and a web page or issue it reads could steer it. It sends usage stats unless you set “telemetryEnabled”: false in .claude-server-commander/config.json in your home folder.">
-              <Row icon={<GlyphTile icon="alert" tone="warn" />} title="It acts as you" detail="What you can do, the agent can" />
-            </Group>
-          )}
           <SegmentedControl
             stretch
             aria-label="Your computer"
@@ -179,49 +167,19 @@ export function ConnectComputer({ onAdd }: { onAdd: () => void }) {
               setOs(v === 'windows' || v === 'linux' ? v : 'mac');
             }}
           >
-            {(['mac', 'windows', 'linux'] as const).map((o) => (
+            {LOCAL_SYSTEMS.map((o) => (
               <SegmentedControlItem key={o} value={o}>
-                {OS_NAMES[o]}
+                {SYSTEM_NAMES[o]}
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
-          <CopyBlock header="Node.js 24 or newer, once" text={NODE[os]} onCopy={copy} />
           <CopyBlock
-            header={os === 'windows' ? 'Start it, in PowerShell' : 'Start it'}
-            footer={
-              level === 'files'
-                ? 'Change projects to the folder to share; more folders go after it, separated by spaces. Each start makes a new token.'
-                : 'Each start makes a new token.'
-            }
-            text={startCommand(level, os)}
+            header={os === 'windows' ? 'Run this in PowerShell' : 'Run this in a terminal'}
+            footer="It asks what to share and how the agent reaches your computer, then keeps it running in the background. At the end it opens the form below with the address and token filled in."
+            text={installCommand(os, hubLink(agent))}
             onCopy={copy}
           />
-          <Group
-            header="2 · Make it reachable from the agent"
-            footer="Any of these works; pick what you have. Each answers on the port the server listens on, 8000."
-          >
-            {WAYS.map((w) => (
-              <Row
-                key={w.key}
-                title={w.title}
-                detail={w.detail}
-                render={choose(w === chosen, () => {
-                  setChosen(w);
-                })}
-                trailing={w === chosen ? <GlyphTile icon="check" tone="accent" /> : undefined}
-              />
-            ))}
-          </Group>
-          <CopyBlock
-            header={chosen.title}
-            footer={chosen.steps}
-            text={typeof chosen.commands === 'string' ? chosen.commands : chosen.commands[os]}
-            onCopy={copy}
-          />
-          <Group
-            header="3 · Add it here"
-            footer={`A short name, the address (${chosen.address}) and the token the server printed.`}
-          >
+          <Group>
             <Row
               icon={<GlyphTile icon="plus" />}
               title="Add your computer…"
@@ -232,13 +190,99 @@ export function ConnectComputer({ onAdd }: { onAdd: () => void }) {
               })}
             />
           </Group>
-          <Group header="Stop it">
-            <Row icon={<GlyphTile icon="pause" />} title="Stop the server" detail="Ctrl+C in its window" />
-            <Row icon={<GlyphTile icon="globe" />} title="Close the address" detail={chosen.close} />
-            <Row icon={<GlyphTile icon="trash" />} title="Forget the token here" detail="Disconnect, in its menu" />
-          </Group>
+          <Disclosure summary="Set it up by hand">
+            <ByHand
+              os={os}
+              onAdd={() => {
+                setOpen(false);
+                onAdd();
+              }}
+            />
+          </Disclosure>
         </Stack>
       </PageSheet>
     </>
+  );
+}
+
+/** The guide: run a server on your computer, make it reachable, add it here, and how to stop it. */
+function ByHand({ os, onAdd }: { os: Os; onAdd: () => void }) {
+  const [level, setLevel] = useState<Level>('files');
+  const copy = (text: string) => void copyText(text, 'Commands copied');
+  const [chosen, setChosen] = useState<Way>(TAILSCALE);
+  return (
+    <Stack>
+      <Group
+        header="1 · Run the server on your computer"
+        footer="Files only is the safer choice. It prints a token to paste here; closing its window cuts access."
+      >
+        <Row
+          icon={<GlyphTile icon="folder" />}
+          title={LEVELS.files.title}
+          detail={LEVELS.files.detail}
+          render={choose(level === 'files', () => {
+            setLevel('files');
+          })}
+          trailing={level === 'files' ? <GlyphTile icon="check" tone="accent" /> : undefined}
+        />
+        <Row
+          icon={<GlyphTile icon="terminal" />}
+          title={LEVELS.terminal.title}
+          detail={LEVELS.terminal.detail}
+          render={choose(level === 'terminal', () => {
+            setLevel('terminal');
+          })}
+          trailing={level === 'terminal' ? <GlyphTile icon="check" tone="accent" /> : undefined}
+        />
+      </Group>
+      {level === 'terminal' && (
+        <Group
+          footer={`${TERMINAL_WARNING.more} It sends usage stats unless you set “telemetryEnabled”: false in .claude-server-commander/config.json in your home folder.`}
+        >
+          <Row icon={<GlyphTile icon="alert" tone="warn" />} title={TERMINAL_WARNING.title} detail={TERMINAL_WARNING.detail} />
+        </Group>
+      )}
+      <CopyBlock header="Node.js 24 or newer, once" text={NODE[os]} onCopy={copy} />
+      <CopyBlock
+        header={os === 'windows' ? 'Start it, in PowerShell' : 'Start it'}
+        footer={
+          level === 'files'
+            ? 'Change projects to the folder to share; more folders go after it, separated by spaces. Each start makes a new token.'
+            : 'Each start makes a new token.'
+        }
+        text={startCommand(level, os)}
+        onCopy={copy}
+      />
+      <Group
+        header="2 · Make it reachable from the agent"
+        footer="Any of these works; pick what you have. Each answers on the port the server listens on, 8000."
+      >
+        {WAYS.map((w) => (
+          <Row
+            key={w.key}
+            title={w.title}
+            detail={w.detail}
+            render={choose(w === chosen, () => {
+              setChosen(w);
+            })}
+            trailing={w === chosen ? <GlyphTile icon="check" tone="accent" /> : undefined}
+          />
+        ))}
+      </Group>
+      <CopyBlock
+        header={chosen.title}
+        footer={chosen.steps}
+        text={typeof chosen.commands === 'string' ? chosen.commands : chosen.commands[os]}
+        onCopy={copy}
+      />
+      <Group header="3 · Add it here" footer={`A short name, the address (${chosen.address}) and the token the server printed.`}>
+        <Row icon={<GlyphTile icon="plus" />} title="Add your computer…" variant="action" render={press(onAdd)} />
+      </Group>
+      <Group header="Stop it">
+        <Row icon={<GlyphTile icon="pause" />} title="Stop the server" detail="Ctrl+C in its window" />
+        <Row icon={<GlyphTile icon="globe" />} title="Close the address" detail={chosen.close} />
+        <Row icon={<GlyphTile icon="trash" />} title="Forget the token here" detail="Disconnect, in its menu" />
+      </Group>
+    </Stack>
   );
 }

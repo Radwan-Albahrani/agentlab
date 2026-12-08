@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ConnectorLink } from '@agentlab/core/local-rules';
 import type { Connector, Flow, Pool as AccountPool, PoolAccount } from '@agentlab/core/accounts';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { span } from '../lib/format';
@@ -536,17 +537,20 @@ export function AddConnector({
   agent,
   open,
   onOpenChange,
+  prefill,
 }: {
   agent: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  prefill?: ConnectorLink | undefined; // what agentlab-local's link carried
 }) {
   const run = useAccountAct(agent);
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [token, setToken] = useState('');
+  const [name, setName] = useState(prefill?.name ?? '');
+  const [url, setUrl] = useState(prefill?.url ?? '');
+  const [token, setToken] = useState(prefill?.token ?? '');
   const [busy, setBusy] = useState(false);
   const plain = /^http:\/\//i.test(url.trim());
+  const filled = !!prefill && url === prefill.url && token === prefill.token;
   return (
     <>
       <Row
@@ -582,9 +586,11 @@ export function AddConnector({
       >
         <Group
           footer={
-            plain
-              ? 'Plain http only reaches a private address (a LAN or VPN), and isn’t encrypted on that network.'
-              : 'The address from the service’s docs, or your computer’s. With a token it needs no sign-in.'
+            filled
+              ? 'Filled in by agentlab-local on your computer. Add checks the address with the token first.'
+              : plain
+                ? 'Plain http only reaches a private address (a LAN or VPN), and isn’t encrypted on that network.'
+                : 'The address from the service’s docs, or your computer’s. With a token it needs no sign-in.'
           }
         >
           <Row

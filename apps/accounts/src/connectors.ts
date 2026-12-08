@@ -5,6 +5,7 @@ import { rmSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { join } from 'node:path';
 import type { LoginState } from '@agentlab/core/accounts';
+import { CONNECTOR_NAME } from '@agentlab/core/local-rules';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, writeText } from './files.ts';
 import { shQuote } from './shell.ts';
@@ -23,7 +24,7 @@ export const CATALOG: Record<string, { name: string; url: string; what: string }
     what: 'Product analytics, flags, experiments (US or EU, by account)',
   },
 };
-export const NAME = /^[a-z][a-z0-9-]{1,30}$/;
+export const NAME = CONNECTOR_NAME;
 export const RESERVED = new Set(['playwright', 'github', 'code', 'docket', 'channels']); // code mode's, Docket's, the channels tools
 export const LOCAL_CALLBACK = /^(https?:\/\/)?(localhost|127\.0\.0\.1):\d+\/\S+$/;
 const URL_RE = /https:\/\/\S+/g;

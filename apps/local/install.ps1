@@ -1,0 +1,62 @@
+# Installs agentlab-local on Windows, then starts its setup:
+#   irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1 | iex
+# It downloads the binary from the newest local-v* release, checks it against the release's SHA256SUMS, and puts it
+# in %LOCALAPPDATA%\Programs\agentlab-local, on your PATH. AGENTLAB_LOCAL_BASE (a release's download folder) and
+# AGENTLAB_LOCAL_DIR (where it goes) change those. Errors are thrown, never `exit`: under iex that would close the window.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$repo = 'Radwan-Albahrani/agentlab'
+$asset = 'agentlab-local-windows-x64.exe'
+$base = $env:AGENTLAB_LOCAL_BASE
+$dir = $env:AGENTLAB_LOCAL_DIR
+if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\agentlab-local' }
+
+if (-not $base) {
+  $releases = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=50"
+  $tag = ($releases | Where-Object { $_.tag_name -like 'local-v*' } | Select-Object -First 1).tag_name
+  if (-not $tag) { throw 'agentlab-local: found no release' }
+  $base = "https://github.com/$repo/releases/download/$tag"
+}
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+  $sums = Join-Path $tmp 'SHA256SUMS'
+  $download = Join-Path $tmp $asset
+  Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
+  Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $download
+  $want = Get-Content $sums | ForEach-Object {
+    $parts = $_ -split '\s+'
+    if ($parts.Count -ge 2 -and $parts[1] -eq $asset) { $parts[0] }
+  } | Select-Object -First 1
+  if (-not $want) { throw "agentlab-local: SHA256SUMS lists no $asset" }
+  $got = (Get-FileHash -Algorithm SHA256 -Path $download).Hash.ToLowerInvariant()
+  if ($got -ne $want.ToLowerInvariant()) {
+    throw "agentlab-local: the download's checksum doesn't match SHA256SUMS: not installing it"
+  }
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $bin = Join-Path $dir 'agentlab-local.exe'
+  # an older one that is running holds its file: stopped first, so the new one starts in its place
+  if (Test-Path $bin) { try { & $bin stop | Out-Null } catch { } }
+  Move-Item -Force -Path $download -Destination $bin
+} finally {
+  Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
+}
+Write-Host "Installed agentlab-local in $dir"
+
+if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (-not (($userPath -split ';') -contains $dir)) {
+    [Environment]::SetEnvironmentVariable('Path', (@($userPath, $dir) | Where-Object { $_ }) -join ';', 'User')
+    Write-Host "Added $dir to your PATH; new windows find agentlab-local there."
+  }
+  if (-not (($env:Path -split ';') -contains $dir)) { $env:Path = "$env:Path;$dir" }
+}
+
+# the setup asks questions: only when someone is at this window
+if (-not [Console]::IsOutputRedirected -and -not [Console]::IsInputRedirected) {
+  & $bin
+} else {
+  Write-Host "Run $bin to set it up."
+}

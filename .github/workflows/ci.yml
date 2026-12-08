@@ -80,7 +80,7 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
           LINT: ${{ steps.setup.outputs.lint }}
         run: |
-          [ "$LINT" = all ] && LINT=$(echo apps/*/ packages/*/ scripts/)
+          [ "$LINT" = all ] && LINT=$(echo apps/*/ packages/*/ tests/*/ scripts/)
           # shellcheck disable=SC2086  # a space-separated list of folders
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
@@ -170,7 +170,7 @@ jobs:
           for w in $(seq 1 "$workers"); do
             for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
           done
-          [ "$TESTS" = all ] && TESTS='packages apps scripts'
+          [ "$TESTS" = all ] && TESTS='packages apps tests scripts'
           update=() && [ "$MEASURE" = true ] && update=(--update-timings)
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
@@ -238,7 +238,7 @@ jobs:
             [ -f .e2e-timings.json ] || echo '{}' > .e2e-timings.json
             jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
           fi
-          bun scripts/ci/deal.ts measure apps/*/ packages/*/ scripts/ > .lint-timings.json
+          bun scripts/ci/deal.ts measure apps/*/ packages/*/ tests/*/ scripts/ > .lint-timings.json
           jq -c . .lint-timings.json
       - if: hashFiles('.test-timings.json') != ''
         uses: actions/cache/save@v6.1.0

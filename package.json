@@ -5,13 +5,16 @@
   "engines": {
     "bun": ">=1.4.4"
   },
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "verify": "bun run typecheck && bun run lint && bun run format:check && bun run boundaries",
     "typecheck": "bun check --no-script",
-    "lint": "oxlint --type-aware --deny-warnings packages apps scripts",
-    "format": "bun fmt --no-script packages apps scripts/*.ts scripts/ci/*.ts",
-    "format:check": "bun fmt --no-script --check packages apps scripts/*.ts scripts/ci/*.ts",
+    "lint": "oxlint --type-aware --deny-warnings packages apps tests scripts",
+    "format": "bun fmt --no-script packages apps tests scripts/*.ts scripts/ci/*.ts",
+    "format:check": "bun fmt --no-script --check packages apps tests scripts/*.ts scripts/ci/*.ts",
     "boundaries": "bun scripts/boundaries.ts",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
