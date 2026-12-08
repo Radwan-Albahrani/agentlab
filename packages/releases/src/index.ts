@@ -252,7 +252,7 @@ export function buildBlamesPins(log: string): boolean {
   return (
     /did not complete successfully: exit code: (?!137\b|143\b)\d+/.test(log) ||
     /failed to resolve source metadata[^\n]*not found/.test(log) ||
-    /does not run codebase-memory-mcp/.test(log)
+    log.includes('does not run codebase-memory-mcp')
   );
 }
 

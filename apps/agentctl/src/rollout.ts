@@ -248,7 +248,7 @@ export async function rollBackAgentImage(
 export const BATCH_MAX = 3;
 const START_MB = 3072; // what a starting agent takes (its T3 install and chats), as the host's throttle reserves
 const PRESSURE_MAX = 10; // PSI memory "some" avg10 %, the host throttle's own limit
-const BATCHED: readonly StackKind[] = ['agent', 'companion'];
+const BATCHED: ReadonlySet<StackKind> = new Set(['agent', 'companion']);
 
 export function batchWidth(availableMb: number, pressure: number): number {
   if (pressure > PRESSURE_MAX) return 1;
@@ -299,11 +299,10 @@ export async function deployStacks(
   for (let at = 0; at < rows.length;) {
     const kind = rows[at]?.[1];
     let end = at + 1;
-    if (kind && BATCHED.includes(kind))
-      while (end < rows.length && rows[end]?.[1] === kind && end - at < width) end += 1;
+    if (kind && BATCHED.has(kind)) while (end < rows.length && rows[end]?.[1] === kind && end - at < width) end += 1;
     const results = await Promise.allSettled(rows.slice(at, end).map(one));
     const failed = results.find((r) => r.status === 'rejected');
-    if (failed) throw (failed as PromiseRejectedResult).reason;
+    if (failed) throw failed.reason;
     at = end;
   }
   return timings;

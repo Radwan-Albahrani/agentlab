@@ -130,9 +130,9 @@ export async function runAsync(
     return [127, `${cmd[0]}: not installed`];
   }
   // our own timer: a program that handles SIGTERM (docker build) exits 1 on it, with no signal to tell a timeout by
-  let timedOut = false;
+  const timed = { out: false };
   const timer = setTimeout(() => {
-    timedOut = true;
+    timed.out = true;
     p.kill();
   }, timeout);
   const [stdout, stderr] = await Promise.all([
@@ -141,7 +141,7 @@ export async function runAsync(
   ]);
   await p.exited;
   clearTimeout(timer);
-  if (timedOut) throw new TimeoutExpired(`${cmd.join(' ')} timed out after ${timeout / 1000} s`);
+  if (timed.out) throw new TimeoutExpired(`${cmd.join(' ')} timed out after ${timeout / 1000} s`);
   const out = `${stdout}${stderr}`.trim();
   const code = p.exitCode ?? 1; // killed by a signal: no exit code of its own
   if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);

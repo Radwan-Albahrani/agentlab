@@ -158,9 +158,9 @@ describe('a Files app update that breaks', () => {
 
   test('is rolled back: the version before runs on its data as it was, and the new one is held', async () => {
     const data = render.filesData(cfg, cfg.agents[0] as Cluster['agents'][number]);
-    expect(
-      await rollout.deployStack(cfg, stack, 'agent', 'sara', new Plan(false), false, () => Promise.resolve()),
-    ).toBe(true);
+    expect(await rollout.deployStack(cfg, stack, 'agent', 'sara', new Plan(false), false, () => Bun.sleep(0))).toBe(
+      true,
+    );
     expect(deployed).toEqual([stack, stack]);
     expect(pins.rolledBack(cfg)['image:filebrowser']).toMatchObject({
       version: FILES,
@@ -178,7 +178,7 @@ describe('a Files app update that breaks', () => {
     state = ['running', ''];
     restarts = '0';
     const data = render.filesData(cfg, cfg.agents[0] as Cluster['agents'][number]);
-    await rollout.deployStack(cfg, stack, 'agent', 'sara', new Plan(false), false, () => Promise.resolve());
+    await rollout.deployStack(cfg, stack, 'agent', 'sara', new Plan(false), false, () => Bun.sleep(0));
     expect(deployed).toEqual([stack]);
     expect(pins.rolledBack(cfg)).toEqual({});
     expect(existsSync(`${data}${rollout.SNAPSHOT}`)).toBe(false);
@@ -263,7 +263,7 @@ describe('the rollout', () => {
       new Plan(false),
       () => false,
       2,
-      () => Promise.resolve(),
+      () => Bun.sleep(0),
     );
     expect(most).toBe(2);
     expect(order.slice(0, 2)).toEqual(['start agentlab-core', 'end agentlab-core']);
@@ -287,7 +287,7 @@ describe('the rollout', () => {
         new Plan(false),
         () => false,
         2,
-        () => Promise.resolve(),
+        () => Bun.sleep(0),
       )
       .catch((e: unknown) => e);
     expect((error as Error).message).toBe('a1 did not come up');
