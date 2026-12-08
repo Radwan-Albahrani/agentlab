@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { CHANGES_PATH, CHANGES_STREAM_PATH, type ChangeEvent } from './contract.ts';
 import { useContracts } from '@agentlab/contracts/fastify';
 import { Effect, Fiber, Schedule } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { initLogger } from 'evlog';
+import { clearMemoryLogs, createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { openFeed, record, watch, type FeedApi } from './table.ts';
 import { follow, frames } from './subscribe.ts';
 import { serveFeed } from './serve.ts';
@@ -125,5 +127,79 @@ describe('following a feed', () => {
     await until(() => got.length === 2);
     expect(got.map((e) => e.id)).toEqual(['b1', 'b2']);
     expect(told.filter((t) => t.startsWith('reset'))).toEqual(['reset 0']); // resumed, not started over
+  });
+});
+
+describe('logging a restart of the service', () => {
+  const STORE = 'changes-follow-test';
+  beforeAll(() => {
+    initLogger({ env: { service: 'hub' }, silent: true, drain: createMemoryDrain({ store: STORE }) });
+  });
+  afterAll(() => {
+    initLogger({ env: { service: 'hub' } });
+  });
+  beforeEach(() => {
+    clearMemoryLogs(STORE);
+  });
+
+  // the events of one test's upstream: another test's stream ends, and says so, after its own test did
+  const events = (upstream: string) =>
+    readMemoryLogs({ store: STORE }).filter(
+      (e) => e['action'] === 'changes.follow' && (e['changes'] as { upstream: string }).upstream === upstream,
+    );
+  const listener: Parameters<typeof follow>[1] = {
+    change: () => undefined,
+    reset: () => undefined,
+    down: () => undefined,
+  };
+
+  // refuses `refusals` times (as a restarting service does), then answers with a quiet stream
+  function restarting(refusals: number): typeof fetch {
+    let calls = 0;
+    return ((_url, init) => {
+      if (++calls <= refusals) return Promise.reject(new TypeError('connect ECONNREFUSED 127.0.0.1:1'));
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event: reset\nid: 0\ndata: {}\n\n'));
+          init?.signal?.addEventListener('abort', () => {
+            controller.close();
+          });
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    }) as typeof fetch;
+  }
+
+  test('a restart is one warn with how long it took, and never an error', async () => {
+    const fiber = Effect.runFork(
+      follow('http://restarts.test', listener, {
+        fetch: restarting(3),
+        retry: Schedule.spaced('10 millis'),
+        again: Schedule.spaced('1 hour'),
+      }),
+    );
+    fibers.push(fiber);
+    await until(() => events('http://restarts.test').some((e) => e['level'] === 'warn'));
+    const logged = events('http://restarts.test');
+    expect(logged.map((e) => e['level'])).toEqual(['warn']);
+    const recovered = (logged.at(0)?.['changes'] as { recovered: { ms: number; attempts: number } } | undefined)
+      ?.recovered;
+    expect(recovered?.attempts).toBe(3);
+    expect(recovered?.ms).toBeGreaterThanOrEqual(20);
+  });
+
+  test('an upstream that stays unreachable past the retries is one error', async () => {
+    const fiber = Effect.runFork(
+      follow('http://down.test', listener, {
+        fetch: restarting(Infinity),
+        retry: Schedule.max([Schedule.spaced('5 millis'), Schedule.recurs(2)]),
+        again: Schedule.spaced('1 hour'),
+      }),
+    );
+    fibers.push(fiber);
+    await until(() => events('http://down.test').length > 0);
+    const logged = events('http://down.test');
+    expect(logged.map((e) => e['level'])).toEqual(['error']);
+    expect((logged.at(0)?.['changes'] as { outage: { attempts: number } } | undefined)?.outage.attempts).toBe(3);
   });
 });
