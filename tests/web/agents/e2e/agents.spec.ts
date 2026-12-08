@@ -19,6 +19,8 @@ import {
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 
 const bottom = (box: { y: number; height: number } | null) => (box ? box.y + box.height : Infinity);
+// what the install command carries: admin's page in this hub, https:// left off (the test hubs are plain http)
+const hubArg = (page: Page) => `${new URL(page.url()).origin.replace(/^https:\/\//, '')}/agents/admin`;
 
 // Agents: the list, an agent's page and its parts (devices, sign-ins), setting one up, and who sees what.
 
@@ -160,10 +162,9 @@ test('connect your computer: the guide, a token connector added, and one offline
     await still(guide);
     await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-computer-1440') });
   }
-  const host = new URL(page.url()).host;
-  await expect(guide).toContainText(`install.sh | sh -s ${host}/agents/admin`);
+  await expect(guide).toContainText(`install.sh | sh -s ${hubArg(page)}`);
   await guide.getByRole('radio', { name: 'Windows' }).click();
-  await expect(guide).toContainText(`install.ps1))) ${host}/agents/admin`);
+  await expect(guide).toContainText(`install.ps1))) ${hubArg(page)}`);
   await guide.getByRole('button', { name: /Set it up by hand/ }).click();
   await guide.getByRole('radio', { name: 'Linux' }).click();
   if (shots) {
@@ -177,7 +178,7 @@ test('connect your computer: the guide, a token connector added, and one offline
     .getByRole('button', { name: /^Add your computer/ })
     .first()
     .click();
-  const form = await opened(page.getByRole('dialog', { name: 'Your computer' }));
+  const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
   await expect(form.getByRole('textbox', { name: 'Name' })).toHaveAttribute('placeholder', 'my-laptop');
   await form.getByRole('textbox', { name: 'Name' }).fill('laptop2');
   await form.getByRole('textbox', { name: 'Address' }).fill('http://192.168.1.21:8000/mcp');
@@ -211,7 +212,7 @@ for (const width of [390, 320])
     await guide.getByRole('radio', { name: 'macOS' }).tap();
     // the whole command shows, wrapped: nothing of it is out of sight sideways
     const command = guide.locator('pre[aria-label="Run this in a terminal"]');
-    await expect(command).toContainText(`install.sh | sh -s ${new URL(page.url()).host}/agents/admin`);
+    await expect(command).toContainText(`install.sh | sh -s ${hubArg(page)}`);
     expect(await command.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (shots) {
@@ -228,7 +229,7 @@ for (const width of [390, 320])
       .getByRole('button', { name: /^Add your computer/ })
       .first()
       .tap();
-    const form = await opened(page.getByRole('dialog', { name: 'Your computer' }));
+    const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
     await form.getByRole('textbox', { name: 'Address' }).fill('https://laptop.example.com/mcp');
     await expect(form.getByRole('textbox', { name: 'Address' })).toBeFocused();
     await keyboard(page, 300);
@@ -263,7 +264,7 @@ test('agentlab-local’s link opens the add form filled in, and its token leaves
   const token = 'ab'.repeat(32);
   const fragment = new URLSearchParams({ connect: '1', name: 'laptop', url: 'https://laptop.example.com/mcp', token });
   await page.goto(`/agents/admin/accounts#${fragment.toString()}`);
-  const form = await opened(page.getByRole('dialog', { name: 'Your computer' }));
+  const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
   await expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('laptop');
   await expect(form.getByRole('textbox', { name: 'Address' })).toHaveValue('https://laptop.example.com/mcp');
   await expect(form.getByLabel('Token')).toHaveValue(token);
