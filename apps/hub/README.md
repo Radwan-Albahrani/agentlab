@@ -63,6 +63,7 @@ recorded in `<data>/.migrations.json`), its tables unchanged and the Python file
 
 ## Tests
 
-`bun test apps/hub` (the queue tests need a Valkey at `AGENTLAB_TEST_QUEUE`; without one they are skipped).
-`test/golden.test.ts` holds the screens to what the Python hub sent (`test/fixtures/python/golden_screens.json`). `test/instance.ts` is the
-throwaway hub the browser suite clicks through (`apps/web/test.sh instance`).
+`bun test ./tests/hub` (the queue tests need a Valkey at `AGENTLAB_TEST_QUEUE`; without one they are skipped).
+`tests/hub/app/unit/golden.test.ts` holds the screens to what the Python hub sent
+(`tests/hub/support/fixtures/python/golden_screens.json`). `tests/hub/support/instance.ts` is the throwaway hub the
+browser suite clicks through (`apps/web/test.sh instance`).

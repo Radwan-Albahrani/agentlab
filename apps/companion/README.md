@@ -339,7 +339,8 @@ How to add something:
 
 Then:
 
-1. Add or change a test in `test/` (they fake Slack, Telegram, WhatsApp, Discord, T3 and GitHub; look at a neighbouring test).
+1. Add or change a test in `tests/companion/<feature>/` (they fake Slack, Telegram, WhatsApp, Discord, T3 and GitHub;
+   look at a neighbouring test).
 2. `companion test <name>` runs the checkout's tests (`bun install --frozen-lockfile`, then `bun test`). Fix until
    they pass.
 3. Commit (`git commit -am "<what and why>"`): the commit is the companion's version, shown in its status.
@@ -377,10 +378,13 @@ bun test
 ```
 
 Tests replace Slack, Telegram, WhatsApp, Discord, T3 and GitHub with recording fakes; nothing leaves the machine. The queue
-tests need a Valkey at `AGENTLAB_TEST_QUEUE` and are skipped without one. The suites for other chat apps are in
-`test/.telegram`, `test/.whatsapp`, `test/.discord` and `test/.apps`: `test/suites.test.ts` runs each in a `bun test --isolate` of its
-own with its `COMPANION_TEST_APPS`. `test/fixtures/python/` holds what the Python companion's own code left (its
-companion.db, an untaken `send.json`, an untaken ask); `test/first-start.test.ts` starts on it.
+tests need a Valkey at `AGENTLAB_TEST_QUEUE` and are skipped without one. The tests are in
+`tests/companion/<feature>/{unit,integration}` and reach the code through `#companion/*` (the root package.json's
+imports); what several share is in `tests/companion/support`. The suites for other chat apps are in
+`tests/companion/app/integration/{.telegram,.whatsapp,.discord,.apps,.remote}`: `suites.test.ts` beside them runs each in
+a `bun test --isolate` of its own with its `COMPANION_TEST_APPS`. `tests/companion/support/fixtures/python/` holds what
+the Python companion's own code left (its companion.db, an untaken `send.json`, an untaken ask);
+`tests/companion/migrate/unit/first-start.test.ts` starts on it.
 
 In the agentlab repo the base image is `apps/companion/Dockerfile`, built from the release's
 `dist/companion-template` (`agentctl images build companion`).

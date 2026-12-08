@@ -2,14 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  forgetConfig,
-  loadConfig,
-  newToken,
-  saveConfig,
-  type Config,
-} from '../../../../apps/local/src/utils/config.ts';
-import { configDir } from '../../../../apps/local/src/utils/paths.ts';
+import { forgetConfig, loadConfig, newToken, saveConfig, type Config } from '#local/src/utils/config.ts';
+import { configDir } from '#local/src/utils/paths.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'local-config-'));
 afterAll(() => {

@@ -2,18 +2,19 @@
 # Check every part of the repo in pinned containers, so only Docker is needed and every machine (and CI) checks with
 # the same tools. Usage: scripts/check.sh [part ...]   parts: types tests shell hub channels browser
 #   types    the TypeScript workspace but the web app (apps/, packages/, scripts/): types, lint, format, boundaries
-#   tests    its tests (TESTS=<folders or files>: only those), each folder in a `bun test` of its own, the queue tests
-#            on a real Valkey of their own
+#   tests    its tests under tests/ (TESTS=<folders or files>: only those), each folder in a `bun test` of its own, the
+#            queue tests on a real Valkey of their own
 #   shell    shellcheck over every shell script
 #   hub      the hub's web app: types, lint, format, unit tests, production build (apps/web/test.sh check)
-#   channels the channels image with its real transports against fakes of their far ends (apps/channels/test/live)
+#   channels the channels image with its real transports against fakes of their far ends (tests/channels/channels/e2e)
 #   browser  the hub's image over the example data, clicked through in Playwright (apps/web/test.sh browser;
 #            SPEC=<file>: only that spec, one of tests/web/*/e2e)
 # FIX=1 formats the workspace and lets the web app's linter fix first. CHECK_MEMORY=6g caps the checks' containers.
 # Parts run side by side; each prints its output when done, in order.
 # Outside CI (`CI` unset: the homelab, a laptop) the full suites never run: a `bun test` over the workspace once grew to
-# 28 GB and took the homelab down. They run on GitHub Actions; here `tests` takes one app, package or test file
-# (TESTS=apps/host, TESTS=apps/host/test/deps.test.ts) and `browser` one spec (SPEC=docket.spec.ts), each capped
+# 28 GB and took the homelab down. They run on GitHub Actions; here `tests` takes one app's or package's tests, one
+# feature's or one test file (TESTS=tests/host, TESTS=tests/host/deps, TESTS=tests/host/deps/unit/deps-machine.test.ts)
+# and `browser` one spec (SPEC=docket.spec.ts), each capped
 # (CHECK_MEMORY, default 3g, and LIMIT_S, default 900 s); with no parts it runs types, shell and hub, capped.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,24 +40,18 @@ on_ci() {
   return 1
 }
 
-# The folders `tests` runs, each in a `bun test` of its own: TESTS's folders and files, with apps and packages each
-# split into their apps and packages that have tests, and tests into its folders (tests/web and tests/ui are Vitest's).
+# The folders `tests` runs, each in a `bun test` of its own: TESTS's folders and files, with tests split into its
+# folders (tests/web and tests/ui are Vitest's, tests/support the harness).
 test_targets() {
   local t d
-  for t in ${TESTS:-packages apps tests scripts}; do
+  for t in ${TESTS:-tests}; do
     case "${t%/}" in
       tests)
         for d in "$REPO"/tests/*/; do
           d=${d#"$REPO/"}
-          case "$d" in tests/web/ | tests/ui/) ;; *) echo "${d%/}" ;; esac
+          case "$d" in tests/web/ | tests/ui/ | tests/support/) ;; *) echo "./${d%/}" ;; esac
         done ;;
-      apps | packages)
-        for d in "$REPO/${t%/}"/*/; do
-          [ -f "$d/package.json" ] || continue
-          d=${d#"$REPO/"}
-          find "$REPO/$d" -name node_modules -prune -o -name '*.test.ts' -print | grep -q . && echo "${d%/}"
-        done ;;
-      *) echo "${t%/}" ;;
+      *) echo "./${t%/}" ;;
     esac
   done
 }
@@ -82,7 +77,9 @@ part_channels() {  # the channels image on a container network against its far e
   # shellcheck disable=SC2064  # the tag is fixed now; each part runs in a subshell of its own, so this trap is its own
   trap "docker rmi '$tag' >/dev/null 2>&1" EXIT
   docker build -q --label agentlab.check=1 -t "$tag" -f "$REPO/apps/channels/Dockerfile" "$REPO" >/dev/null || return 1
-  (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" bun test --timeout 180000 apps/channels/test/live)
+  # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
+  (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" bun test --path-ignore-patterns='tests/web/**' --timeout 180000 \
+    ./tests/channels/channels/e2e)
 }
 part_browser() {
   if [ -n "${CI:-}" ]; then
@@ -151,9 +148,9 @@ part_types() {
 }
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" targets
-  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages|tests)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
+  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^(tests/[^/[:space:]]+(/[^/[:space:]]+)?/?|tests/[^[:space:]]+\.test\.ts)$ ]] ||
     [ ! -e "$REPO/$TESTS" ]; }; then
-    on_ci "the full test suite" "TESTS=<one app, package or test file> scripts/check.sh tests"
+    on_ci "the full test suite" "TESTS=<one app's, package's or feature's tests, or a test file> scripts/check.sh tests"
     return
   fi
   targets=$(test_targets | tr '\n' ' ')
@@ -165,7 +162,7 @@ part_tests() {
   # shellcheck disable=SC2016  # expanded in the container; a test that builds a whole hub takes seconds under load
   # (a setDefaultTimeout in a shared helper only reaches the first file that imports it). Each folder in a process of
   # its own, so one app's leak never stacks on another's; timeout 0 is none (CI has its job's own)
-  # the test guard (scripts/test-guard.ts) kills a bun test past AGENTLAB_TEST_RSS_MB, well before the container's cap
+  # the test guard (tests/support/guard.ts) kills a bun test past AGENTLAB_TEST_RSS_MB, well before the container's cap
   in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TARGETS="$targets" -e LIMIT_S="${LIMIT_S:-0}" \
     -e AGENTLAB_TEST_RSS_MB="${AGENTLAB_TEST_RSS_MB:-1536}" -- '
     for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done

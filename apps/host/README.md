@@ -100,11 +100,13 @@ queue):
   start too (`takeOld` in `src/watch/agent-requests.ts`); it goes with the Python image.
 
 Unchanged and read as they are: `state.json`, `usage.json`, `containers.json`, `events.jsonl`, the throttle's
-`peaks.json`, agentctl's `<data>/state/*`. Tested on files in the Python formats (`test/fixtures/python/`).
+`peaks.json`, agentctl's `<data>/state/*`. Tested on files in the Python formats
+(`tests/host/support/fixtures/python/`).
 
 ## Tests
 
-On CI, or one file at a time on a host (`TESTS=apps/host/test/deps.test.ts scripts/check.sh tests`, capped).
-`test/queue.test.ts` needs a Valkey (`AGENTLAB_TEST_QUEUE`, as `scripts/check.sh tests` sets);
-`test/install.test.ts` runs the repo's `host/install` steps; `test/migrate.test.ts` starts on files in the Python
-watcher's formats (`test/fixtures/python/`), twice.
+In `tests/host/<feature>/`: on CI, or one feature or file at a time on a host
+(`TESTS=tests/host/deps scripts/check.sh tests`, capped). `app/integration/queue.test.ts` needs a Valkey
+(`AGENTLAB_TEST_QUEUE`, as `scripts/check.sh tests` sets); `setup/unit/install.test.ts` runs the repo's `host/install`
+steps; `migrate/unit/migrate.test.ts` starts on files in the Python watcher's formats
+(`tests/host/support/fixtures/python/`), twice.

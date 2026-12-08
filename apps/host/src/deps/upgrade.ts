@@ -331,12 +331,16 @@ const hasTests = (root: string, dir: string): boolean =>
     (f) => f.endsWith('.test.ts') && !f.split('/').includes('node_modules'),
   );
 
-// Every app and package with tests, and the scripts': each one test run, as scripts/check.sh runs them.
+// Every folder under tests/ with bun tests (the web app's are Vitest's, tests/support the harness): each one test run,
+// as scripts/check.sh runs them.
 export function testFolders(root: string): string[] {
-  const members = manifests(root)
-    .slice(1)
-    .map((rel) => dirname(rel));
-  return [...members, 'scripts'].filter((d) => hasTests(root, d));
+  const top = join(root, 'tests');
+  if (!existsSync(top)) return [];
+  return readdirSync(top)
+    .filter((d) => !['web', 'ui', 'support'].includes(d))
+    .map((d) => `tests/${d}`)
+    .filter((d) => hasTests(root, d))
+    .sort();
 }
 
 // The folders whose tests the set can affect: the copy's own scripts/ci/affected.ts, reading its dependency files

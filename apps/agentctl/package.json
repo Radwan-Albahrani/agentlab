@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test"
+    "test": "cd ../.. && bun test ./tests/agentctl"
   },
   "dependencies": {
     "@agentlab/core": "workspace:*",

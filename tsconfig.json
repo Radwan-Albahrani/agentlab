@@ -21,14 +21,13 @@
   },
   "include": [
     "packages/*/src",
-    "packages/*/test",
     "apps/*/src",
-    "apps/*/test",
     "apps/*/launcher",
-    "apps/*/test/.*/*.ts",
     "scripts/*.ts",
     "scripts/ci/*.ts",
-    "tests"
+    "scripts/lint/*.ts",
+    "tests",
+    "tests/*/*/*/.*/*.ts"
   ],
   "exclude": ["apps/web", "packages/ui", "tests/web", "tests/ui"]
 }

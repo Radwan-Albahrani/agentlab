@@ -354,7 +354,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
     finished.push(route.request().method());
     return route.fulfill({ json: { ok: true, message: '(test) finished' } });
   });
-  // the hub's redirect, which pairs this browser on the way (its own tests: apps/hub/test/t3open.test.ts)
+  // the hub's redirect, which pairs this browser on the way (its own tests: tests/hub/pairing/unit/t3open.test.ts)
   await page.route(/\/api\/agents\/sara\/t3$/, (route) => route.fulfill({ body: 'T3', contentType: 'text/plain' }));
   await page.goto('/agents/sara/onboarding');
   await settled(page);

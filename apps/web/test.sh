@@ -7,8 +7,8 @@
 #   build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test-<this checkout>, so checkouts
 #                    side by side never run on each other's builds); check it first with `check`
 #   clean [tag]      remove the images `build` made (default: this checkout's; `instance stop` does it too)
-#   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (apps/hub/test/instance.ts), with
-#                    fake agents and host, a real seeded Docket of its own (apps/docket/test/instance.ts, on
+#   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (tests/hub/support/instance.ts),
+#                    with fake agents and host, a real seeded Docket of its own (tests/docket/support/instance.ts, on
 #                    7239), sign-in off and no phone pushes
 #                    (HUBS=<n>: n of them, on 7189 and up; SLOT=<k>: a separate set, on 7189+100k)
 #   e2e [url,...] [spec ...]   Playwright click-through, a worker per hub (default: the throwaway hubs and every
@@ -147,10 +147,10 @@ cmd_instance() {
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
         docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
-          -v "${REPO}/apps/docket/test:/app/apps/docket/test:ro" "${docket_image}" bun apps/docket/test/instance.ts >/dev/null &
+          -v "${REPO}/tests/docket:/app/tests/docket:ro" "${docket_image}" bun tests/docket/support/instance.ts >/dev/null &
         docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
-          -v "${REPO}/apps/hub/test:/app/apps/hub/test:ro" "${image}" bun apps/hub/test/instance.ts /tmp/hub >/dev/null &
+          -v "${REPO}/tests/hub:/app/tests/hub:ro" "${image}" bun tests/hub/support/instance.ts /tmp/hub >/dev/null &
       done
       wait
       for i in $(seq 0 $((${HUBS:-1} - 1))); do

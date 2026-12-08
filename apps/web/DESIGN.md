@@ -74,13 +74,14 @@ variant`. Phone sizes are iOS's; desktop is denser. Mono (`<Mono>`) is for ident
 
 - `bun run lint:web` (`.oxlintrc.web.json` overrides): screens and the shell import neither the kit, `@ui-sdk/*`,
   StyleX nor React Query; `packages/ui` and the `components/` folders import no screens, no app and no API hooks;
-  `utils/` and `api/` import no UI. `scripts/boundaries.ts`: the web app imports only `@agentlab/ui` and
-  `@agentlab/core`, a feature reaches another only through its `index.ts`, and `shared/` imports no feature.
+  `utils/` and `api/` import no UI. The lint plugin (`scripts/lint/agentlab-plugin.ts`): the web app imports only
+  `@agentlab/ui` and `@agentlab/core`, a feature reaches another only through its `index.ts`, its `utils/` stay
+  inside it, `shared/` imports no feature, and nothing outside `packages/ui` writes a style, class name or colour.
 - `tests/web/app/unit/architecture.test.ts` ("the design system"): no inline styles, class names, px, font sizes or families in
   screens; no raw colour outside `theme.ts`; no `<label>` or bare `<Switch>` and no control right after a label; at
   most one filled button per screen; `<Mono>` only around identifiers; motion only in the design system and the
   `components/` folders; every `@agentlab/ui` export used.
-- `tests/ui/unit/theme.test.ts`: every text role reaches 4.5:1 on every surface in light, dark and Increase Contrast;
+- `tests/ui/theme/unit/theme.test.ts`: every text role reaches 4.5:1 on every surface in light, dark and Increase Contrast;
   Increase Contrast is always stronger.
 - `tests/web/design/e2e/design.spec.ts`: screenshots of `/design` at 390 and 1440, light and dark, compared on every
   run.

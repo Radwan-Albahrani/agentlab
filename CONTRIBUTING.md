@@ -18,7 +18,7 @@ simple bar: small, tested, and easy to read.
 3. Run the checks. They need only Docker:
    ```sh
    scripts/check.sh                   # types, shell and hub (the full tests and browser suite run on CI)
-   TESTS=apps/gate scripts/check.sh tests   # the tests of one app, package or test file, capped
+   TESTS=tests/gate scripts/check.sh tests  # the tests of one app, package, feature or test file, capped
    FIX=1 scripts/check.sh types       # format first, then check types, lint and boundaries
    ```
 4. Add or update tests for what you changed. Security-relevant code (gate, hub access, firewall, anything that reads
@@ -59,8 +59,12 @@ check with `apps/web/test.sh all`; or wait for the weekly bun update.
 - TypeScript on Bun, one workspace (`apps/`, `packages/`): Fastify and Zod for every API (its contract in
   `packages/core`), Drizzle on `bun:sqlite`, XState for real state machines, BullMQ through `@agentlab/platform/queue` for
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,
-  `scripts/boundaries.ts` for who may import whom) must pass; tests are `bun test`, in `tests/<app or package>/<feature>/`
-  (`unit`, `integration`, `e2e`) as each app moves there.
+  `scripts/boundaries.ts` and the lint plugin `scripts/lint/agentlab-plugin.ts` for who may import whom) must pass.
+  oxlint runs under Bun (`bun --bun oxlint`), which loads the plugin's TypeScript. The plugin's breaks that remain
+  are listed in `scripts/lint/known-breaks.json`; the list only shrinks: fix a new break, never list it;
+  tests are `bun test`, in `tests/<app or package>/<feature>/` (`unit`, `integration`, `e2e`), never beside the
+  source. They reach an app's code through the root package.json's `#<app>/*` imports; what several features of an
+  app share is in `tests/<app>/support`, the harness every test loads in `tests/support`.
 - Shell: `set -eu`, passes `shellcheck`.
 - Web app (`apps/web` and its design system `packages/ui`, their tests in `tests/web` and `tests/ui`): TypeScript, React, StyleX, Base UI; `bun`.
   `apps/web/test.sh check` must pass (types, lint, format, vitest and the production build).

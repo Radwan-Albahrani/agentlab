@@ -54,7 +54,7 @@ export function defineJob<S extends z.ZodType>(def: {
 }
 
 // Every queue and worker made here that is not closed yet, with where it was made (under bun test): what a test run
-// left open is a leak the test guard names (scripts/test-guard.ts).
+// left open is a leak the test guard names (tests/support/guard.ts).
 const made = new Map<Queue | Worker, string>();
 
 function track<T extends Queue | Worker>(it: T): T {

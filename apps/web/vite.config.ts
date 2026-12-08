@@ -71,7 +71,7 @@ export default defineConfig({
   },
   server: { proxy: { '/api': process.env.HUB_URL ?? 'http://127.0.0.1:7189' } },
   test: {
-    // the tests live in the repo's tests/, by feature: tests/web/<feature>/unit and the design system's tests/ui/unit
+    // the tests live in the repo's tests/, by feature: tests/web/<feature>/unit and the design system's tests/ui/<part>/unit
     dir: fileURLToPath(new URL('../../tests', import.meta.url)),
     environment: 'jsdom',
     globals: true,

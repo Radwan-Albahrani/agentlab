@@ -90,14 +90,17 @@ export function prebuild(dst: string): void {
 }
 
 // The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
-const TEST_GUARD = ['scripts/test-guard.ts', 'scripts/test-watch.ts'];
+const TEST_GUARD = ['tests/support/guard.ts', 'scripts/test-watch.ts'];
+// The companion's tests, as in the repo: they reach its code through #companion/*, which the template maps to its root
+const TESTS = 'tests/companion';
 
-// apps/companion at the root, the packages it imports under packages/, one workspace with the repo's install and test
-// settings.
+// apps/companion at the root, its tests under tests/, the packages it imports under packages/, one workspace with the
+// repo's install and test settings.
 function assemble(dst: string): void {
   copyTree(APP, dst);
   cpSync(join(REPO, 'bunfig.toml'), join(dst, 'bunfig.toml'));
   for (const f of TEST_GUARD) cpSync(join(REPO, f), join(dst, f));
+  copyTree(join(REPO, TESTS), join(dst, TESTS));
   const packages = memberDirs(REPO, [relative(REPO, APP)]).filter((dir) => dir.startsWith('packages/'));
   for (const dir of packages) copyTree(join(REPO, dir), join(dst, dir));
   const manifest = join(dst, 'package.json');
@@ -108,7 +111,8 @@ function assemble(dst: string): void {
   } catch {
     pkg = { name: '@agentlab/companion', private: true, type: 'module' };
   }
-  writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: packages }, null, 2)}\n`);
+  const imports = { '#companion/*': './*' };
+  writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: packages, imports }, null, 2)}\n`);
 }
 
 export function statePath(cfg: Cluster): string {

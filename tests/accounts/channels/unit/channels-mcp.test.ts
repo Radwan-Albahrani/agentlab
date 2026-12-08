@@ -1,0 +1,360 @@
+// The channels MCP server against a fake host: each tool is the request it should be, the bot/self rules are kept
+// before anything reaches the host, waits end with a reason, and only the agent's own chats get the tools.
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { THREAD_HEADER } from '@agentlab/core/mcp';
+import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/platform/requests';
+import { botMade, ChannelsMcp, ChannelTools, fileAsk, newChannelId, type Ask } from '#accounts/src/channels-mcp.ts';
+import * as companions from '#accounts/src/companions.ts';
+import { bridgedThreads, openRuns } from '#accounts/src/db/index.ts';
+import { Grants } from '#accounts/src/docket/grants.ts';
+import { DocketLink } from '#accounts/src/docket/link.ts';
+import { ensureKey, relayServer } from '#accounts/src/docket/relay.ts';
+import { testCtx, type TestCtx } from '#accounts/src/testing.ts';
+
+interface Row {
+  id: string;
+  app: string;
+  label: string;
+  state: string | null;
+  reason: string | null;
+  detail: string;
+  linking: { state: string; code: string; qr: string; error: string } | null;
+  attached: {
+    companion: string;
+    yours: boolean;
+    name: string;
+    default: boolean;
+    triggers: string[];
+    access: string[];
+  }[];
+  secrets: Record<string, boolean>;
+}
+
+const row = (over: Partial<Row>): Row => ({
+  id: 'work-slack',
+  app: 'slack',
+  label: 'Work',
+  state: 'live',
+  reason: null,
+  detail: '',
+  linking: null,
+  attached: [],
+  secrets: {},
+  ...over,
+});
+
+// The host as the tools see it: their owner's channels, and every request they made.
+class FakeHost {
+  rows: Row[] = [];
+  asked: ChannelRequest[] = [];
+  answer: (r: ChannelRequest) => Partial<Result> = () => ({});
+
+  ask: Ask = (request) => {
+    this.asked.push(request);
+    const base = { id: request.id, action: request.action, companion: '', channel: request.channel, at: 1 };
+    if (request.action === 'channel-list') return Promise.resolve({ ...base, ok: true, message: '', data: this.rows });
+    return Promise.resolve({ ok: true, message: 'done', ...base, ...this.answer(request) });
+  };
+
+  changes(): Record<string, unknown>[] {
+    return this.asked
+      .filter((r) => r.action !== 'channel-list')
+      .map((r) => {
+        const { id: _id, at: _at, ...rest } = r;
+        return rest;
+      });
+  }
+}
+
+const text = (out: { content: unknown[] }): string =>
+  out.content
+    .map((c) => ((c as { type: string }).type === 'text' ? (c as { text: string }).text : '[image]'))
+    .join('\n');
+
+const noSleep = (): Promise<void> => Promise.resolve();
+
+test('create picks a fresh id from the label and says what comes next', async () => {
+  const host = new FakeHost();
+  const tools = new ChannelTools(host.ask, noSleep);
+  const out = await tools.create('telegram', 'Phone Bot');
+  expect(out.isError).toBeUndefined();
+  const [made] = host.changes();
+  expect(made).toMatchObject({ action: 'channel-create', app: 'telegram', label: 'Phone Bot' });
+  expect(made?.channel).toMatch(/^phone-bot-[0-9a-f]{4}$/);
+  expect(text(out)).toContain('telegram-bot-token.txt');
+  expect(newChannelId('9 lives', 'slack', 'abcd')).toBe('slack-9-lives-abcd');
+  expect((await tools.create('irc', 'x')).isError).toBe(true);
+});
+
+test('a bot channel takes one companion and no triggers; a self channel shares with triggers', async () => {
+  const host = new FakeHost();
+  host.rows = [
+    row({ id: 'work-slack', attached: [] }),
+    row({
+      id: 'taken-slack',
+      attached: [{ companion: 'leafy', yours: true, name: 'Leafy', default: true, triggers: [], access: [] }],
+    }),
+    row({
+      id: 'my-whatsapp',
+      app: 'whatsapp',
+      attached: [{ companion: 'leafy', yours: true, name: 'Leafy', default: true, triggers: ['/leafy'], access: [] }],
+    }),
+  ];
+  const made: string[] = [];
+  const tools = new ChannelTools(host.ask, noSleep, undefined, (name) => made.push(name));
+  expect(text(await tools.attach('work-slack', 'scout', { triggers: ['/scout'] }))).toContain('no trigger words');
+  expect(text(await tools.attach('taken-slack', 'scout', {}))).toContain('one companion per bot channel');
+  expect((await tools.attach('work-slack', 'scout', { access: ['U0X'] })).isError).toBeUndefined();
+  expect((await tools.attach('my-whatsapp', 'scout', { triggers: ['/scout'] })).isError).toBeUndefined();
+  expect(text(await tools.attach('my-whatsapp', 'scout', { triggers: ['scout'] }))).toContain('a trigger is a /');
+  // the same five-word limit as the hub, agentctl and the request files
+  const six = ['/a', '/b', '/c', '/d', '/e', '/f'];
+  expect(text(await tools.attach('my-whatsapp', 'scout', { triggers: six }))).toContain('Five trigger words at most.');
+  expect(text(await tools.move('my-whatsapp', 'scout'))).toContain('attach and detach');
+  expect((await tools.move('taken-slack', 'scout')).isError).toBeUndefined();
+  expect((await tools.rename('work-slack', 'Day job')).isError).toBeUndefined();
+  expect((await tools.detach('my-whatsapp', 'scout')).isError).toBeUndefined();
+  expect(text(await tools.attach('gone', 'scout', {}))).toContain("not one of your owner's channels");
+  expect(host.changes()).toEqual([
+    {
+      channel: 'work-slack',
+      action: 'channel-attach',
+      companion: 'scout',
+      name: '',
+      default: true,
+      triggers: [],
+      access: ['U0X'],
+    },
+    {
+      channel: 'my-whatsapp',
+      action: 'channel-attach',
+      companion: 'scout',
+      name: '',
+      default: false,
+      triggers: ['/scout'],
+      access: [],
+    },
+    { channel: 'taken-slack', action: 'channel-move', companion: 'scout' },
+    { channel: 'work-slack', action: 'channel-rename', label: 'Day job' },
+    { channel: 'my-whatsapp', action: 'channel-detach', companion: 'scout' },
+  ]);
+  expect(made).toEqual(['scout', 'scout', 'scout']); // each attach and move the host made
+});
+
+test("the host's refusal is the tool's error, word for word", async () => {
+  const host = new FakeHost();
+  host.answer = () => ({ ok: false, message: "their-slack is not one of your owner's channels" });
+  const made: string[] = [];
+  const tools = new ChannelTools(host.ask, noSleep, undefined, (name) => made.push(name));
+  expect((await tools.move('their-slack', 'scout')).isError).toBe(true);
+  expect(made).toEqual([]);
+  const out = await tools.rename('their-slack', 'Mine');
+  expect(out.isError).toBe(true);
+  expect(text(out)).toBe("their-slack is not one of your owner's channels");
+  expect(text(await tools.people('their-slack'))).toBe("their-slack is not one of your owner's channels");
+});
+
+test('wait_live ends live, or with what the channel waits on', async () => {
+  const host = new FakeHost();
+  const tools = new ChannelTools(host.ask, noSleep);
+  host.rows = [row({ state: 'live' })];
+  expect(text(await tools.waitLive('work-slack'))).toContain('work-slack is live.');
+  host.rows = [row({ state: 'unconfigured', secrets: { 'owner.txt': true, 'bot-token.txt': true } })];
+  expect(text(await tools.waitLive('work-slack'))).toContain('waits for its secrets: app-token.txt');
+  host.rows = [row({ state: 'failed', reason: 'token_revoked', detail: 'invalid_auth' })];
+  expect(text(await tools.waitLive('work-slack'))).toContain('failed (token_revoked)');
+  host.rows = [row({ id: 'wa', app: 'whatsapp', state: 'pairing' })];
+  expect(text(await tools.waitLive('wa'))).toContain('whatsapp_link');
+  host.rows = [row({ state: 'connecting' })];
+  let clock = 0;
+  const ticking = new ChannelTools(
+    host.ask,
+    (ms) => {
+      clock += ms;
+      return Promise.resolve();
+    },
+    () => clock,
+  );
+  const out = await ticking.waitLive('work-slack', 5);
+  expect(text(out)).toContain('not live yet');
+  expect(clock).toBe(6_000); // polled every 3 s until past the timeout
+});
+
+test('whatsapp_link answers the pairing code, or the QR as an image', async () => {
+  const host = new FakeHost();
+  const tools = new ChannelTools(host.ask, noSleep);
+  host.rows = [
+    row({
+      id: 'wa',
+      app: 'whatsapp',
+      state: 'pairing',
+      linking: { state: 'code', code: 'ABCD-1234', qr: '', error: '' },
+    }),
+  ];
+  expect(text(await tools.whatsappLink('wa', '+1 555 010 0000'))).toContain('Pairing code for wa: ABCD-1234');
+  expect(host.changes()).toEqual([{ channel: 'wa', action: 'channel-link', phone: '+15550100000' }]);
+  host.rows = [
+    row({
+      id: 'wa',
+      app: 'whatsapp',
+      state: 'pairing',
+      linking: { state: 'qr', code: '', qr: 'data:image/png;base64,iVBORw0KGgo=', error: '' },
+    }),
+  ];
+  const qr = await tools.whatsappLink('wa');
+  expect(qr.content[1]).toEqual({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' });
+  expect(text(await tools.whatsappLink('wa', 'call me'))).toContain('country code');
+});
+
+test('people filters the directory by name', async () => {
+  const host = new FakeHost();
+  host.answer = () => ({
+    message: '2 people on work-slack',
+    data: {
+      workspace: 'Example',
+      owner: 'U0ME',
+      people: [
+        { id: 'U1', name: 'Ana' },
+        { id: 'U2', name: 'Bo' },
+      ],
+    },
+  });
+  const out = await new ChannelTools(host.ask, noSleep).people('work-slack', 'an');
+  expect(text(out)).toContain('"name": "Ana"');
+  expect(text(out)).not.toContain('"Bo"');
+});
+
+test('no tool takes a person, an owner or an agent: the host decides whose channels from where the request comes', async () => {
+  const mcp = new ChannelsMcp(new ChannelTools(new FakeHost().ask, noSleep));
+  await mcp.handle('t1', {
+    jsonrpc: '2.0',
+    id: 0,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+  });
+  const listed = (await mcp.handle('t1', { jsonrpc: '2.0', id: 1, method: 'tools/list' })) as unknown as {
+    result: { tools: { name: string; inputSchema: { properties?: Record<string, unknown> } }[] };
+  };
+  const tools = listed.result.tools;
+  expect(tools.map((t) => t.name).toSorted()).toEqual(
+    [
+      'apps',
+      'attach',
+      'create',
+      'detach',
+      'list',
+      'move',
+      'people',
+      'rename',
+      'status',
+      'wait_live',
+      'whatsapp_link',
+    ].toSorted(),
+  );
+  for (const t of tools)
+    for (const arg of Object.keys(t.inputSchema.properties ?? {}))
+      expect(['owner', 'person', 'agent']).not.toContain(arg);
+  const apps = (await mcp.handle('t1', {
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'apps', arguments: { companion: 'leafy', display_name: 'Leafy' } },
+  })) as unknown as { result: { content: { text: string }[] } };
+  const said = apps.result.content[0]?.text ?? '';
+  expect(said).toContain('"account": "self"');
+  expect(said).toContain('@BotFather');
+  expect(said).not.toContain('whatsapp-gowa.env'); // agentctl's own
+});
+
+// --- the file round trip and the relay route ------------------------------------------------------------------
+
+let ctx: TestCtx;
+let close: () => void = () => undefined;
+beforeAll(() => {
+  ctx = testCtx();
+});
+afterEach(() => {
+  close();
+  close = () => undefined;
+});
+afterAll(() => {
+  rmSync(ctx.env.home, { recursive: true, force: true });
+});
+
+test('a request is a private file in the home; its answer is read and removed', async () => {
+  const home = ctx.env.home;
+  const ask = fileAsk(home, async () => {
+    const dir = join(home, REQUESTS_DIR);
+    for (const f of readdirSync(dir)) {
+      const r = JSON.parse(readFileSync(join(dir, f), 'utf8')) as ChannelRequest;
+      rmSync(join(dir, f));
+      mkdirSync(join(home, RESULTS_DIR), { recursive: true });
+      const answer = {
+        id: r.id,
+        action: r.action,
+        companion: '',
+        channel: r.channel,
+        ok: true,
+        message: 'm',
+        data: [],
+        at: 1,
+      };
+      writeFileSync(join(home, RESULTS_DIR, f), JSON.stringify(answer));
+    }
+    await Promise.resolve();
+  });
+  const out = await ask({ id: '0000000000001-0000abcd', channel: '', at: 1, action: 'channel-list' }, 5_000);
+  expect(out).toMatchObject({ ok: true, data: [] });
+  expect(readdirSync(join(home, RESULTS_DIR))).toEqual([]);
+  const none = await fileAsk(home, () => Promise.resolve())(
+    { id: '0000000000002-0000abcd', channel: '', at: 1, action: 'channel-list' },
+    1,
+  );
+  expect(none).toMatchObject({ ok: false });
+  expect(readdirSync(join(home, REQUESTS_DIR))).toEqual([]); // never left for the host to take later
+});
+
+test("a companion's first channel names its bot in its record; a record with one keeps it", () => {
+  const scout = companions.save(ctx, { name: 'Scout', handle: 'scout' });
+  const kept = companions.save(ctx, { name: 'Kept', handle: 'kept', container: 'kept-bot' });
+  botMade(ctx, 'scout');
+  botMade(ctx, 'kept');
+  botMade(ctx, 'nobody');
+  expect(companions.find(ctx, scout.id)?.container).toBe('scout');
+  expect(companions.ofContainer(ctx, 'scout')?.id).toBe(scout.id); // the bridge finds it so
+  expect(companions.find(ctx, kept.id)?.container).toBe('kept-bot');
+});
+
+test("only the agent's own chats get the channels tools, with this agent's key", async () => {
+  const runs = openRuns(':memory:');
+  close = runs.close;
+  const grants = new Grants(runs.db);
+  grants.grant('t-companion', 'companion-id', 1);
+  runs.db.insert(bridgedThreads).values({ thread: 't-recordless', companion: 'stray-bot', at: 1 }).run();
+  const key = ensureKey(ctx);
+  const host = new FakeHost();
+  const app = relayServer(
+    ctx,
+    grants,
+    new DocketLink(ctx, () => Promise.resolve()),
+    new ChannelsMcp(new ChannelTools(host.ask)),
+  );
+  const call = (thread: string, auth = key) =>
+    app.inject({
+      method: 'POST',
+      url: '/mcp/channels',
+      headers: { authorization: `Bearer ${auth}`, [THREAD_HEADER]: thread },
+      payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list', arguments: {} } },
+    });
+  expect((await call('t-own', 'f'.repeat(64))).statusCode).toBe(401);
+  const companion = (await call('t-companion')).json<{ error: { message: string } }>();
+  expect(companion.error.message).toContain("not a companion's");
+  const recordless = (await call('t-recordless')).json<{ error: { message: string } }>();
+  expect(recordless.error.message).toContain("not a companion's"); // a companion's bridge chat with no record is not the owner's
+  const own = await call('t-own');
+  expect(own.statusCode).toBe(200);
+  expect(host.asked.map((r) => r.action)).toEqual(['channel-list']); // the companions' calls never reached the host
+  await app.close();
+});
