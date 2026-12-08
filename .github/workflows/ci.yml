@@ -356,6 +356,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    env:
+      HUBS: 4 # a shard's hubs, one per Playwright worker
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
@@ -387,7 +389,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo/tests/web "$playwright" /repo/node_modules/.bin/playwright test --list \
             > /tmp/e2e-all.txt
           bun scripts/ci/e2e-shard.ts deal /tmp/e2e-all.txt .e2e-timings.json \
-            ${{ strategy.job-total }} ${{ matrix.shard }} > tests/web/.shard.txt
+            ${{ strategy.job-total }} ${{ matrix.shard }} "$HUBS" > tests/web/.shard.txt
           echo "$(wc -l < tests/web/.shard.txt) of $(grep -c '^ *\[' /tmp/e2e-all.txt) tests"
       - if: steps.setup.outputs.needed == 'true'
         name: browser
@@ -398,7 +400,6 @@ jobs:
           TEST_LIST: .shard.txt
           REPORT: ${{ env.MEASURE == 'true' && '.report.json' || '' }}
           SHARD_NAME: ${{ matrix.shard }}/${{ strategy.job-total }}
-          HUBS: 4
           RESULTS: ${{ runner.temp }}/e2e-results
         run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- apps/web/test.sh browser
       # a flaky failure is found from what the page showed: each failed test's page snapshot and screenshot

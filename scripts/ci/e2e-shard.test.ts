@@ -42,6 +42,20 @@ test('the long tests are spread over the shards, not put side by side', () => {
   for (const shard of shards) expect(shard.filter((t) => long.includes(t))).toHaveLength(1);
 });
 
+test('on four workers a shard with a long test gets less beside it, as that test may start last', () => {
+  const long = line('phone-webkit', 1, 'long');
+  const short = Array.from({ length: 12 }, (_, i) => line('dark', i + 10, `s${i}`));
+  const times = Object.fromEntries([[key(long), 30_000], ...short.map((t) => [key(t), 4000])]) as Record<
+    string,
+    number
+  >;
+  // one worker: the totals even out (30 + 2 × 4 against 10 × 4); four: the long test's share is its wall time
+  expect(deal([long, ...short], times, 2).map((s) => s.length)).toEqual([3, 10]);
+  const [withLong = [], other = []] = deal([long, ...short], times, 2, 4);
+  expect(withLong).toContain(long);
+  expect(withLong.length).toBeLessThan(other.length);
+});
+
 test("a report's times are keyed as the list names its tests, describes included", () => {
   const report = {
     suites: [

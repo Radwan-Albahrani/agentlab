@@ -1,7 +1,8 @@
-// Deals the browser suite's tests to shards by their measured time, longest first, each to the shard with the least so
-// far: Playwright's own --shard cuts the list into runs of neighbours, which puts the long phone walks together.
-// Every listed test lands in exactly one shard. Usage:
-//   bun scripts/ci/e2e-shard.ts deal <list.txt> <timings.json> <n> <me>   prints shard me's lines for --test-list
+// Deals the browser suite's tests to shards by their measured time, longest first, each to the shard whose wall time
+// it raises the least: Playwright's own --shard cuts the list into runs of neighbours, which puts the long phone walks
+// together. Every listed test lands in exactly one shard. Usage:
+//   bun scripts/ci/e2e-shard.ts deal <list.txt> <timings.json> <n> <me> [workers]
+//                                                                          prints shard me's lines for --test-list
 //   bun scripts/ci/e2e-shard.ts timings <report.json>...                  prints the reports' times as timings.json
 // list.txt is `playwright test --list`'s output; timings.json maps "[project] › file › title" to milliseconds.
 import { existsSync, readFileSync } from 'node:fs';
@@ -11,10 +12,11 @@ import { byWeight } from './deal.ts';
 export const key = (line: string) =>
   line.trim().replace(/^(\[[^\]]+\] › )(?:[^:›]*\/)?([^/:›]+?)(?::\d+:\d+)? ›/, '$1$2 ›');
 
-// a new test weighs the median of the listed ones measured; 10 s when none is
-export function deal(tests: string[], times: Record<string, number>, n: number): string[][] {
+// a new test weighs the median of the listed ones measured; 10 s when none is. `workers`: each shard's Playwright
+// workers, which run its tests side by side, so a shard holding a long test gets less beside it.
+export function deal(tests: string[], times: Record<string, number>, n: number, workers = 1): string[][] {
   const measured = Object.fromEntries(Object.entries(times).map(([test, ms]) => [key(test), ms]));
-  return byWeight(tests, (t) => measured[key(t)], n, 10_000);
+  return byWeight(tests, (t) => measured[key(t)], n, 10_000, workers);
 }
 
 interface Suite {
@@ -42,13 +44,13 @@ export function timings(report: { suites: Suite[] }): Record<string, number> {
 if (import.meta.main) {
   const [what, ...args] = process.argv.slice(2);
   if (what === 'deal') {
-    const [list = '', times = '', n = '1', me = '1'] = args;
+    const [list = '', times = '', n = '1', me = '1', workers = '1'] = args;
     const tests = readFileSync(list, 'utf8')
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.startsWith('['));
     const known = existsSync(times) ? (JSON.parse(readFileSync(times, 'utf8')) as Record<string, number>) : {};
-    console.log((deal(tests, known, Number(n))[Number(me) - 1] ?? []).join('\n'));
+    console.log((deal(tests, known, Number(n), Number(workers))[Number(me) - 1] ?? []).join('\n'));
   } else if (what === 'timings') {
     const merged = Object.assign(
       {},
@@ -56,7 +58,7 @@ if (import.meta.main) {
     ) as Record<string, number>;
     console.log(JSON.stringify(merged, null, 1));
   } else {
-    console.error('usage: e2e-shard.ts deal <list> <timings> <n> <me> | timings <report.json>...');
+    console.error('usage: e2e-shard.ts deal <list> <timings> <n> <me> [workers] | timings <report.json>...');
     process.exit(2);
   }
 }
