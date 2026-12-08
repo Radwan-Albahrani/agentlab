@@ -6,7 +6,7 @@ import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions 
 import type { z } from 'zod';
 import { log } from './config.ts';
 import { touched } from './flush.ts';
-import * as t3 from './t3.ts';
+import { away } from './later.ts';
 
 export const QUEUES = {
   turns: 'turns', // a message to T3 for a task: start its chat or send to it
@@ -126,7 +126,7 @@ export async function enqueue<S extends z.ZodType>(
     await handler.run(checked, inlineJob(def, id, checked), new AbortController().signal);
   } catch (error) {
     run.error = error instanceof Error ? error.message : String(error);
-    if (!(await t3.restarting(error))) log.warn(`${def.name} ${id} failed:`, run.error);
+    if (!(await away(error))) log.warn(`${def.name} ${id} failed:`, run.error);
   }
   return id;
 }
@@ -146,8 +146,8 @@ export function startWorkers(
     const worker = workerOf(name + suffix, renamed, connection, { concurrency: concurrency[name] ?? 4, ...opts });
     worker.on('failed', (job, error) => {
       // a job the agent's restart cut tries again (its attempts, or its next schedule): no warning for it
-      void t3.restarting(error).then((away) => {
-        if (!away) log.warn(`${job?.name ?? 'job'} ${job?.id ?? ''} failed:`, error.message);
+      void away(error).then((gone) => {
+        if (!gone) log.warn(`${job?.name ?? 'job'} ${job?.id ?? ''} failed:`, error.message);
       });
     });
     for (const ended of ['completed', 'failed'] as const) worker.on(ended, touched);

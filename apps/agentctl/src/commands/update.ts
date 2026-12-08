@@ -350,6 +350,13 @@ export interface UpdateOptions {
 
 // When the update began, carried over the re-run on the pulled code so the summary times all of it.
 const STARTED_ENV = 'AGENTLAB_UPDATE_STARTED';
+// When the launcher began this run: the release it built first is part of the update's time.
+const LAUNCHED_ENV = 'AGENTLAB_LAUNCHED';
+
+// The update's start: the one a run before the pull carried over, else the launcher's, else now.
+export function startedAt(): number {
+  return Number(process.env[STARTED_ENV]) || Number(process.env[LAUNCHED_ENV]) || clock.now();
+}
 
 export const logPath = (cfg: Cluster): string => join(cfg.data, 'state', 'update.log');
 
@@ -467,7 +474,7 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
 export const shown = new WeakSet<object>();
 
 async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions, steps: Steps): Promise<UpdateRecord> {
-  const started = Number(process.env[STARTED_ENV]) || clock.now();
+  const started = startedAt();
   const scheduled = opts.scheduled ?? false;
   const u = cfg.updates;
   const progress = progressOf(cfg, scheduled);
