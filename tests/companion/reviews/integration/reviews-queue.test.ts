@@ -246,7 +246,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     for (const n of numbers) expect(await reviews.request(REPO, n)).toBe('');
     await until('six started', () => told.length === 6);
     const stopped: string[] = [];
-    spyOn(t3, 'snapshot').mockReturnValue({ running: true, workers: [] } as never);
+    spyOn(t3, 'snapshot').mockResolvedValue({ running: true, workers: [] } as never);
     const sent: [string, string][] = [];
     spyOn(t3, 'stop').mockImplementation((thread) => {
       stopped.push(thread);

@@ -1094,18 +1094,22 @@ describe('reminders', () => {
     t3QuietSends();
     const task = await started();
     const e = batchPrs().at(0);
-    spyOn(t3, 'snapshot').mockImplementation(() => ({
-      running: false,
-      last_status: 'completed',
-      last_done: '2026-12-02T09:00:00.000Z',
-      messages: [],
-      requests: [],
-      asked: [],
-      workers: [],
-      prs: [],
-      interrupted_at: null,
-      typed: null,
-    }));
+    spyOn(t3, 'snapshot').mockImplementation(
+      () =>
+        Promise.resolve({
+          running: false,
+          last_status: 'completed',
+          last_done: '2026-12-02T09:00:00.000Z',
+          messages: [],
+          requests: [],
+          asked: [],
+          workers: [],
+          prs: [],
+          interrupted_at: null,
+          typed: null,
+          limit: [false, null],
+        }) as never,
+    );
     machine.pause(task, Date.now() / 1000, null, null, 'slot');
     for (let i = 0; i < 3; i++) {
       await idleTick(task);

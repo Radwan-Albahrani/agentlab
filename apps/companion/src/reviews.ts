@@ -1103,10 +1103,7 @@ function held(at = Date.now() / 1000): Task[] {
 async function holdOver(t: Task, at: number): Promise<void> {
   let helpers: string[] = [];
   try {
-    helpers = t3
-      .snapshot(t.thread, t.seen)
-      .workers.filter(([, , busy]) => busy)
-      .map(([id]) => id);
+    helpers = (await t3.snapshot(t.thread, t.seen)).workers.filter(([, , busy]) => busy).map(([id]) => id);
   } catch {
     return; // T3 can't be read now: held on a later pass, never stopped half
   }
