@@ -91,6 +91,17 @@ RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cb
  && install -m 755 /tmp/codebase-memory-mcp /usr/local/bin/codebase-memory-mcp \
  && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
 
+# rtk-oss: compresses shell output before the model reads it (hooks: image/rtk-hook). The Apache-2.0 edition (same
+# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum.
+ARG RTK_VERSION
+ARG RTK_SHA256
+RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rtk.tar.gz \
+      "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-x86_64-unknown-linux-musl.tar.gz" \
+ && echo "${RTK_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/rtk.tar.gz -C /tmp rtk \
+ && install -m 755 /tmp/rtk /usr/local/bin/rtk \
+ && rm -f /tmp/rtk.tar.gz /tmp/rtk && rtk --version
+
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" \
@@ -136,6 +147,7 @@ COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
+COPY --chmod=755 image/rtk-hook /usr/local/bin/
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --from=git /out/usr/local/ /usr/local/
@@ -157,6 +169,8 @@ RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
 
 USER agent
 ENV HOME=/home/agent \
+    # rtk (image/rtk-hook) sends nothing anywhere
+    RTK_TELEMETRY_DISABLED=1 \
     DISPLAY=:99 \
     BASH_ENV=/etc/agent/load-env.sh \
     EDITOR=nano \

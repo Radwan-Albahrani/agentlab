@@ -231,6 +231,27 @@ describe('images and build pins', () => {
     expect(await buildCandidate(src, 'codebase-memory-mcp', `0.13.0@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
   });
 
+  test('rtk-oss moves on by itself: its newest stable release past the grace, with the OSS static build’s checksum', async () => {
+    const asset = (sum: string) => [
+      { name: 'rtk-x86_64-unknown-linux-musl.tar.gz', digest: `sha256:${'f'.repeat(64)}` },
+      { name: 'rtk-oss-x86_64-unknown-linux-musl.tar.gz', digest: `sha256:${sum.repeat(64)}` },
+    ];
+    const src = sources(
+      {},
+      {
+        'rtk-ai/rtk': [
+          { tag_name: 'v1.5.0', published_at: daysAgo(3), assets: asset('e') },
+          { tag_name: 'dev-1.4.0-rc.718', published_at: daysAgo(9), prerelease: true, assets: asset('c') },
+          { tag_name: 'v1.4.0', published_at: daysAgo(9), assets: asset('d') },
+          { tag_name: 'v1.3.0', published_at: daysAgo(50), assets: asset('a') },
+        ],
+      },
+    );
+    const pinned = `1.3.0@sha256:${'a'.repeat(64)}`;
+    expect(await buildCandidate(src, 'rtk-oss', pinned, NOW)).toBe(`1.4.0@sha256:${'d'.repeat(64)}`);
+    expect(await buildCandidate(src, 'rtk-oss', `1.4.0@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
+  });
+
   test('every build pin in versions.json has a source that moves it on', async () => {
     const pinned = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', '..', '..', 'versions.json'), 'utf8')) as {
       builds: Record<string, string>;

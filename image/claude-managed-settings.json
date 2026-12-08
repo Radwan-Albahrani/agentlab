@@ -6,6 +6,10 @@
       {
         "matcher": "^(Agent|Task|TeamCreate)$",
         "hooks": [{ "type": "command", "command": "/usr/local/bin/use-t3-threads", "timeout": 5 }]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "/usr/local/bin/rtk-hook claude", "timeout": 5 }]
       }
     ]
   }

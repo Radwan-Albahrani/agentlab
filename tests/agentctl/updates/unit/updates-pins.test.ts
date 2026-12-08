@@ -56,9 +56,12 @@ describe('pins', () => {
       'PCTX_SHA256',
       'CBM_VERSION',
       'CBM_SHA256',
+      'RTK_VERSION',
+      'RTK_SHA256',
     ]);
     expect(args['PCTX_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     expect(args['CBM_SHA256']).toMatch(/^[0-9a-f]{64}$/);
+    expect(args['RTK_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
     expect(rollout.holdBuilds(cfg, before, 'build', 'apt failed')).toEqual([`node ${pins.versions().builds.node}`]);
     expect(pins.builds(cfg).node).toBe('node:26.12.0-bookworm');

@@ -46,7 +46,7 @@ and retries or dismisses failed jobs through the jobs API on the same socket.
 
 `deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
 images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
-and pctx) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
+pctx and rtk-oss) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
 `@agentlab/platform/releases`; stable releases only, in the tag's variant), in a scratch copy of the deployed release with the
 accepted overlay, and tested on this machine: when packages or Bun moved, the install (with network, a scope in
 `agentlab.slice` capped at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, a

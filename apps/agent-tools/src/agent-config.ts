@@ -1,6 +1,7 @@
 // Per-start configuration the entrypoint delegates:
 //   agent-config codex <config.toml> <command>   register the browser tool in Codex's config, replacing older forms
 //   agent-config notes <agent id>                environment notes for the agents (CLAUDE.md / AGENTS.md are theirs)
+//   agent-config rtk                             Codex's rtk hook and rtk's config (Pro hint and telemetry off)
 //   agent-config skills                          install our skills for Claude Code and Codex (only our own folders)
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -20,6 +21,7 @@ const MANAGED = '.agentlab-managed'; // marks a skill folder as ours to replace
 const USAGE = `usage:
   agent-config codex <config.toml> <command>   register the browser tool in Codex's config
   agent-config notes <agent id>                environment notes for the agents
+  agent-config rtk                             Codex's rtk hook and rtk's config (Pro hint and telemetry off)
   agent-config skills                          install our skills for Claude Code and Codex
 `;
 
@@ -96,6 +98,58 @@ export function codeIndex(home: string): boolean {
   return setting(home, 'code_index') !== false;
 }
 
+// Whether token efficiency mode is on (rtk compresses shell output): unless the owner turned it off (the hub's toggle).
+// image/rtk-hook reads the same key from the same file.
+export function tokenEfficiency(home: string): boolean {
+  return setting(home, 'token_efficiency') !== false;
+}
+
+export const RTK_CODEX_HOOK = '/usr/local/bin/rtk-hook codex';
+
+// Codex's hooks.json with exactly one rtk entry (what `rtk init -g --codex` registers, through our switchable hook);
+// the owner's other hooks stay. Throws on a file that isn't JSON, which is then left as it is.
+export function codexWithRtkHook(current: string): string {
+  const doc = (current.trim() ? JSON.parse(current) : {}) as { hooks?: { PreToolUse?: unknown } };
+  const hooks = { ...doc.hooks };
+  const mine = (entry: unknown): boolean => JSON.stringify(entry).includes('rtk-hook codex');
+  const pre = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]).filter((e) => !mine(e)) : [];
+  pre.push({ matcher: 'Bash', hooks: [{ type: 'command', command: RTK_CODEX_HOOK }] });
+  return `${JSON.stringify({ ...doc, hooks: { ...hooks, PreToolUse: pre } }, null, 2)}\n`;
+}
+
+// rtk's config with its Pro hint and telemetry off, other settings kept (a key already there is replaced in place,
+// a missing section is added).
+export function rtkConfig(current: string): string {
+  let text = current;
+  for (const [section, key, value] of [
+    ['display', 'pro_hint', 'false'],
+    ['telemetry', 'enabled', 'false'],
+  ] as const) {
+    const header = new RegExp(`^\\[${section}\\][^\\n]*\\n`, 'm');
+    const body = new RegExp(`(^\\[${section}\\][^\\n]*\\n(?:(?!\\[)[^\\n]*\\n)*?)${key}[ \\t]*=[^\\n]*`, 'm');
+    if (body.test(text)) text = text.replace(body, `$1${key} = ${value}`);
+    else if (header.test(text)) text = text.replace(header, (h) => `${h}${key} = ${value}\n`);
+    else text = `${text.trimEnd()}${text.trim() ? '\n\n' : ''}[${section}]\n${key} = ${value}\n`;
+  }
+  return text;
+}
+
+// rtk's setup for this agent: Codex's hook and rtk's config. Claude Code's hook is in the managed settings.
+export function writeRtk(home: string): void {
+  const hooks = join(home, '.codex', 'hooks.json');
+  const config = join(home, '.config', 'rtk', 'config.toml');
+  const hooked = codexWithRtkHook(read(hooks));
+  const configured = rtkConfig(read(config));
+  Bun.TOML.parse(configured);
+  for (const [path, body] of [
+    [hooks, hooked],
+    [config, configured],
+  ] as const) {
+    mkdirSync(dirname(path), { recursive: true });
+    if (body !== read(path)) writeFileSync(path, body);
+  }
+}
+
 export interface NotesOptions {
   android?: boolean;
   companions?: readonly string[];
@@ -113,6 +167,7 @@ export function writeNotes(agent: string, home: string, opts: NotesOptions = {})
     companions: companions.length > 0,
     'code-mode': codeMode(home),
     'code-index': codeIndex(home),
+    'token-efficiency': tokenEfficiency(home),
   });
   const own = read(join(home, '.config', 'agent', 'notes.md')).trim(); // the owner's: their tools, their rules
   if (own) text += `\n\n## From your owner\n\n${own}`;
@@ -180,6 +235,14 @@ export function main(argv: readonly string[]): number {
   }
   if (command === 'notes' && rest.length === 1) {
     writeNotes(rest[0] ?? '', homedir(), { android: androidAvailable(), companions: names() });
+    return 0;
+  }
+  if (command === 'rtk' && rest.length === 0) {
+    try {
+      writeRtk(homedir());
+    } catch (error) {
+      process.stderr.write(`rtk setup left as it was: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
     return 0;
   }
   if (command === 'skills' && rest.length === 0) {

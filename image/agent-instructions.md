@@ -47,6 +47,12 @@ Your owner's companions ({{COMPANIONS}}) are bots that run next to you; their co
 and yours to change. Use the `companion` skill for how (test, commit, restart, logs, what lives in the hub).
 <!-- /companions -->
 
+<!-- token-efficiency -->
+### Shell output is compressed
+- A hook condenses your shell commands' output (tests, git, ls, grep, lint, docker) to save tokens; exit codes are
+  unchanged. Run `rtk bypass <cmd>` when you need the raw output.
+<!-- /token-efficiency -->
+
 ### Installing tools
 - No sudo. Use `brew install <tool>` (Homebrew; packages persist), `bun add -g` (or `npm i -g`), `pip install --user`,
   or a tool's own user-level installer (e.g. `curl -fsSL https://bun.sh/install | bash`).
