@@ -60,6 +60,7 @@ export class Output {
   warnLine: ((msg: string) => void) | null = null; // steps.ts in a terminal: a warning drawn under its step
   messages: string[] = [];
   warnings: string[] = [];
+  warned = 0; // every warning said so far, however it was shown
   changes: Change[] = [];
 }
 
@@ -73,6 +74,7 @@ export function say(...parts: unknown[]): void {
 }
 
 export function warn(msg: string): void {
+  OUT.warned++;
   if (OUT.json) {
     OUT.warnings.push(msg);
     return;

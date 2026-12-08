@@ -7,10 +7,8 @@ import { workspaceMembers } from '@agentlab/platform/workspace';
 import { hashTree } from '../../../utils/treehash.ts';
 import { importedFiles } from '../../../utils/imports.ts';
 import { Failed, loadObject, readText, run } from '../../../utils/util.ts';
-import { BIN } from './layout.ts';
+import { BIN, COMMANDS_KEY } from './layout.ts';
 
-// {command: key} of the bundles in BIN: what each was made from.
-export const COMMANDS_KEY = '.commands-key';
 const ENTRIES = 'apps/agent-tools/src/bin';
 const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 

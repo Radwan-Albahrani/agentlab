@@ -10,6 +10,7 @@ import type { Call, Input, Output } from '@agentlab/core';
 import { accounts, KEY_HEADER } from '@agentlab/core/accounts';
 import { runtime, type Project } from '@agentlab/core/runtime';
 import { answer, curl } from '@agentlab/platform/rpc/curl';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   lstatSync,
@@ -28,7 +29,9 @@ import { builder, buildArgs, builds, codeIndexVersion, names, render } from '../
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from '../../../utils/config.ts';
 import type { Checks } from '../../stacks/index.ts';
 import { BUN, HOST_VALKEY, RELEASE } from '../../setup/index.ts';
+import * as verified from '../../../utils/verified.ts';
 import {
+  clock,
   differs,
   exists,
   Failed,
@@ -739,6 +742,90 @@ async function codeIndexTool(cfg: Cluster, plan: Plan): Promise<void> {
     });
 }
 
+const SLOW_S = 1;
+
+// Runs `fn`, and says what it was when it took SLOW_S or more: a host agent that needs nothing should take no time.
+async function lapped<T>(what: string, fn: () => T | Promise<T>): Promise<T> {
+  const began = clock.monotonic();
+  try {
+    return await fn();
+  } finally {
+    const took = clock.monotonic() - began;
+    if (took >= SLOW_S) say(`  host agent: ${what} took ${took.toFixed(1)}s`);
+  }
+}
+
+// Only Accounts runs release code: restarting it alone keeps T3, and the chat running this, up.
+async function restartAccounts(cfg: Cluster, plan: Plan): Promise<void> {
+  await plan.do('restart the host agent’s Accounts on the new release', [
+    'supervisorctl',
+    '-c',
+    supervisorConf(cfg),
+    'restart',
+    'accounts',
+  ]);
+}
+
+export const SETTLED = 'host-agent';
+
+// What the host agent is, hashed: this file (what apply does to it), [host_agent] and what it renders from it, what is
+// installed in its folders and the code index it links. The same again as a clean apply left it, running in the pool,
+// means apply would change nothing.
+export function settledKey(cfg: Cluster): string {
+  const ha = cfg.host_agent;
+  const home = ha.home;
+  const hook = `${folder(cfg)}/bin/use-t3-threads`;
+  const files = [
+    supervisorConf(cfg),
+    host.unitPath,
+    dockerShimPath(cfg),
+    `${home}/.claude/settings.json`,
+    host.codexRequirements,
+    `${home}/${CLAUDE_MD}`,
+    `${home}/${AGENTS_MD}`,
+    `${home}/${T3_SETTINGS}`,
+    appliedPath(cfg),
+    `${home}/${GITCONFIG}`,
+  ];
+  const link = codeIndexLink(cfg);
+  return verified.keyOf(
+    SETTLED,
+    createHash('sha256')
+      .update(readFileSync(import.meta.path))
+      .digest('hex'),
+    ha,
+    cfg.auth.admins[0],
+    supervisord(cfg),
+    unit(cfg),
+    dockerShim(),
+    t3Defaults(cfg),
+    codeIndexVersion(builds(cfg)),
+    codexRequirements(undefined, hook),
+    files.map((p) => [readText(p), modeOf(p)]),
+    [folder(cfg), home, ha.workspace, `${folder(cfg)}/bin`, `${folder(cfg)}/run`, queueDir(cfg)].map(isDir),
+    [modeOf(home), modeOf(host.codeIndexCache), exists(host.dropInPath)],
+    missingTools(home),
+    WRAPPERS.map((name) => realpath(`${folder(cfg)}/bin/${name}`)),
+    lexists(link) ? readlinkSync(link) : '',
+    oldCodeIndex(cfg).map(lexists),
+  );
+}
+
+// `ensure` for apply: left out while the host agent is what a clean apply left, running in the pool; then only an
+// Accounts that started before this release is restarted. Not looked at again: the T3 projects, the code index's
+// version and cache, the folders containers can write (the doctor's host-agent checks do, as does the next full apply,
+// for a day at most).
+export async function settle(cfg: Cluster, plan: Plan, movingIntoPool: boolean): Promise<void> {
+  const key = cfg.host_agent.enabled && !plan.dry && !movingIntoPool ? settledKey(cfg) : '';
+  if (key && verified.fresh(cfg, SETTLED, key) && host.active() && host.cgroup().startsWith(`/${POOL_SLICE}/`)) {
+    if (host.accountsStale(cfg)) await restartAccounts(cfg, plan);
+    return;
+  }
+  const warned = OUT.warned;
+  await ensure(cfg, plan, true, movingIntoPool);
+  if (key && OUT.warned === warned && host.active()) verified.record(cfg, SETTLED, settledKey(cfg));
+}
+
 // Make the host match [host_agent]: on, its folders, tools, settings and running unit; off, no unit. start=false
 // writes everything but never touches systemd (a setup into a throwaway root). movingIntoPool: the job moving its folder
 // into the pool (poolfolders.ts) stops and starts it after this agentctl, so this restarts nothing.
@@ -751,7 +838,9 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true, movingIntoP
       });
     return;
   }
-  const unsafe = ha.projects.length || ha.context ? unsafePaths(cfg, containerWritable(cfg)) : [];
+  const unsafe = await lapped('looking at the containers’ mounts', () =>
+    ha.projects.length || ha.context ? unsafePaths(cfg, containerWritable(cfg)) : [],
+  );
   for (const [p, mount] of unsafe) {
     warn(`the host agent leaves out ${p}: a container can write it (through ${mount}), and it runs as root`);
   }
@@ -784,7 +873,7 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true, movingIntoP
     await plan.do(`install the host agent's ${missing.join(', ')}`, null, () => {
       installTools(cfg);
     });
-  await codeIndexTool(cfg, plan);
+  await lapped('the code index', () => codeIndexTool(cfg, plan));
   const settings = `${ha.home}/.claude/settings.json`;
   if (!exists(settings)) {
     const text = `${JSON.stringify(CLAUDE_SETTINGS, null, 2)}\n`;
@@ -810,8 +899,8 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true, movingIntoP
   await contextFiles(safe, plan);
   const last = readApplied(cfg);
   await t3Settings(safe, plan, last);
-  const added = await projects(safe, plan, last);
-  await safeDirectories(safe, plan);
+  const added = await lapped('T3’s projects', () => projects(safe, plan, last));
+  await lapped('git’s safe folders', () => safeDirectories(safe, plan));
   const applied: Applied = { t3: t3Defaults(cfg), projects: added };
   if (!Bun.deepEquals(readApplied(cfg), applied) || !isFile(appliedPath(cfg))) {
     await write(
@@ -844,14 +933,7 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true, movingIntoP
   }
   if (movingIntoPool) return;
   if (start && active && !(confChanged || unitChanged || moving) && host.accountsStale(cfg)) {
-    // only Accounts runs release code: restarting it alone keeps T3, and the chat running this, up
-    await plan.do('restart the host agent’s Accounts on the new release', [
-      'supervisorctl',
-      '-c',
-      supervisorConf(cfg),
-      'restart',
-      'accounts',
-    ]);
+    await restartAccounts(cfg, plan);
     return;
   }
   if (!start || !(confChanged || unitChanged || moving || !active)) return;
