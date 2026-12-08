@@ -718,6 +718,9 @@ tests/
   `no-loose-helpers`, `no-raw-style`; the rules one file shows) and `scripts/boundaries.ts` (what needs several files:
   what a package lists, cycles, which code lives in one place only, where tests live). Every rule is on for all of
   `apps/` and `packages/`, with no exception list: `scripts/lint/known-breaks.json` stays empty and `boundaries` fails on an entry.
+  `scripts/arch-check.ts` measures the move to the target layout (apps `web`, `backend`, `agentctl` and `local`; every
+  backend feature once, on Effect services, with one entry per deploy target): it prints every violation by app and
+  feature and fails when the total is above `scripts/arch-check.count`, which only goes down.
 
 ## Server layout
 
