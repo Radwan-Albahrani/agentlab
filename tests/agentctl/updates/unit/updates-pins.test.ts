@@ -68,6 +68,16 @@ describe('pins', () => {
     expect(pins.builds(cfg).git).toBe(pins.versions().builds.git);
   });
 
+  test('an agent image build stopped for time holds no build pins: it is rethrown, not built again', async () => {
+    const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
+    const built = spyOn(images, 'build').mockRejectedValue(new util.TimeoutExpired('docker build timed out'));
+    const error = await rollout.build(cfg, new Plan(false), before).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(util.TimeoutExpired);
+    expect(built).toHaveBeenCalledTimes(1);
+    expect(pins.builds(cfg).node).toBe(pins.versions().builds.node);
+    expect(pins.rolledBack(cfg)).toEqual({});
+  });
+
   test("a failed update takes the agent image back, but holds its build pins only when agents weren't healthy", async () => {
     const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
     const ran: string[][] = [];
