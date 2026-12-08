@@ -1,22 +1,37 @@
 // The phone pings and what the hub reads of T3 (hub/tests/test_hub.py Pings and T3Reads), on agent lab's own T3
-// database, which it has none of otherwise.
-import { accounts } from '@agentlab/core/accounts';
+// database, which its fake Accounts app reads (it has none of its own otherwise).
+import { runtime } from '@agentlab/core/runtime';
 import { epoch, readT3, type Payload } from '@agentlab/t3/db';
 import { requestItems, runningChats, watch, workerRuns } from '@agentlab/t3/db/watch';
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ids, owner } from '#hub/src/cluster.ts';
-import { addT3, type T3Rows } from '#hub/src/db/testing.ts';
+import { addT3, type T3Rows } from '../../support/t3db.ts';
 import type { Ping } from '#hub/src/notify/bark.ts';
-import { failedChats, pausedChats, requestItem, T3Files } from '#hub/src/notify/t3.ts';
+import { requestItem, T3Activity, type Live } from '#hub/src/notify/t3.ts';
 import { Watcher } from '#hub/src/notify/watcher.ts';
-import { editCluster, testHub, type TestHub } from '../../support/harness.ts';
+import { editCluster, t3Db, testHub, type TestHub } from '../../support/harness.ts';
 
 // thread payloads as T3 writes them: started by the owner, by a tool (a worker), or a subagent of another chat
 const PAYLOADS = JSON.parse(
   readFileSync(join(import.meta.dir, '..', '..', 'support', 'fixtures', 't3-payloads.json'), 'utf8'),
 ) as Record<'user' | 'mcp' | 'subagent', Payload>;
+
+// An agent with no chats, as its Accounts app answers
+const IDLE = {
+  environment: '',
+  newest: '',
+  chats: [],
+  running: 0,
+  background: 0,
+  waiting: 0,
+  done: 0,
+  failed: 0,
+  recovered: 0,
+  paused: [],
+  failedChats: [],
+};
 
 // T3's time `seconds` ago
 function ago(seconds: number): string {
@@ -27,11 +42,17 @@ let t: TestHub;
 let db: string;
 beforeEach(() => {
   t = testHub();
-  db = t.hub.t3.db('lab');
+  db = t3Db(t, 'lab');
 });
 
 const add = (rows: T3Rows): void => {
   addT3(db, rows);
+};
+
+// How busy lab is, asked of its Accounts app now
+const live = async (): Promise<Live> => {
+  await t.hub.t3.fresh('lab');
+  return t.hub.t3.live('lab');
 };
 
 describe('pings', () => {
@@ -254,8 +275,8 @@ describe('T3 reads', () => {
     expect(requestItem(items.get('running') ?? [], 'q2')).toEqual({});
   });
 
-  test('the running chats are named: each with its title, state and start, newest first, no subagent or deleted chat', () => {
-    const { chats } = t.hub.t3.live('lab');
+  test('the running chats are named: each with its title, state and start, newest first, no subagent or deleted chat', async () => {
+    const { chats } = await live();
     expect(chats.map((c) => c.thread).toSorted()).toEqual(
       ['queued', 'running', 'waiting', 'w-queued', 'w-running', 'w-waiting'].toSorted(),
     );
@@ -269,7 +290,7 @@ describe('T3 reads', () => {
     expect(by.get('waiting')?.since).toBeCloseTo(epoch(askedAt), 1);
   });
 
-  test('a chat that only waits on an answer is listed as waiting', () => {
+  test('a chat that only waits on an answer is listed as waiting', async () => {
     add({
       threads: [{ threadId: 'asks', projectId: 'p', title: 'Needs a decision', payload: PAYLOADS.user }],
       runs: [{ runId: 'r-asks', threadId: 'asks', status: 'completed', requestedAt: ago(60), completedAt: ago(30) }],
@@ -284,13 +305,13 @@ describe('T3 reads', () => {
         },
       ],
     });
-    const mine = t.hub.t3.live('lab').chats.find((c) => c.thread === 'asks');
+    const mine = (await live()).chats.find((c) => c.thread === 'asks');
     expect(mine).toMatchObject({ title: 'Needs a decision', waiting: true });
     expect(Date.now() / 1000 - (mine?.since ?? 0)).toBeLessThan(60);
   });
 
-  test('live counts', () => {
-    expect({ ...t.hub.t3.live('lab'), chats: [] }).toEqual({
+  test('live counts', async () => {
+    expect({ ...(await live()), chats: [] }).toEqual({
       chats: [],
       running: 3,
       background: 3,
@@ -303,7 +324,7 @@ describe('T3 reads', () => {
     });
   });
 
-  test('a chat a usage limit stopped is paused, not failed', () => {
+  test('a chat a usage limit stopped is paused, not failed', async () => {
     const resets = '2030-01-01T14:05:00Z';
     add({
       threads: [
@@ -322,11 +343,11 @@ describe('T3 reads', () => {
         payload: { runId: `r-${thread}`, failure: { class: 'usage_limit', resetAt: resets, message: 'Usage limit' } },
       })),
     });
-    const live = t.hub.t3.live('lab');
-    expect([live.failed, live.limited, live.resumesAt]).toEqual([2, 1, epoch(resets)]); // the subagent folds into its lead
+    const now = await live();
+    expect([now.failed, now.limited, now.resumesAt]).toEqual([2, 1, epoch(resets)]); // the subagent folds into its lead
   });
 
-  test('the paused list is what the card counts: no subagent, settled chat or cancelled restart', () => {
+  test('the paused list is what the card counts: no subagent, settled chat or cancelled restart', async () => {
     const resets = '2030-01-01T14:05:00Z';
     const chats: Record<string, Payload> = {
       limit: PAYLOADS.user,
@@ -353,7 +374,7 @@ describe('T3 reads', () => {
       })),
     });
     const threads = (list: { thread: string }[]) => list.map((c) => c.thread).toSorted();
-    expect(threads(readT3(db, (d) => pausedChats(d)))).toEqual(['cancel', 'limit', 'review']);
+    expect(threads((await t.hub.t3.fresh('lab'))?.paused ?? [])).toEqual(['cancel', 'limit', 'review']);
     t.hub.t3.keepCancelled('lab', ['r-cancel']); // the owner cancelled that one's restart
     const paused = t.hub.t3.paused('lab').toSorted((a, b) => a.thread.localeCompare(b.thread));
     expect(paused.map((c) => [c.thread, c.background])).toEqual([
@@ -366,7 +387,7 @@ describe('T3 reads', () => {
     expect(t.hub.t3.live('lab')).toMatchObject({ limited: 0, resumesAt: null });
   });
 
-  test('failed chats say why and whether they worked since', () => {
+  test('failed chats say why and whether they worked since', async () => {
     add({
       threads: [
         { threadId: 'fixed', projectId: 'p', title: 'fixed', payload: PAYLOADS.user },
@@ -388,7 +409,8 @@ describe('T3 reads', () => {
         },
       ],
     });
-    const chats = readT3(db, (d) => failedChats(d));
+    expect(await live()).toMatchObject({ failed: 4, recovered: 1 });
+    const chats = t.hub.t3.failed('lab');
     expect(chats.map((c) => [c.thread, c.since, c.background])).toEqual([
       ['again', 'working', false],
       ['failed', 'failed', false],
@@ -397,7 +419,6 @@ describe('T3 reads', () => {
     ]);
     expect(chats.find((c) => c.thread === 'fixed')?.reason).toBe('Your sign-in expired');
     expect(chats.find((c) => c.thread === 'failed')?.reason).toBe('It stopped with an error.');
-    expect(t.hub.t3.live('lab')).toMatchObject({ failed: 4, recovered: 1 });
   });
 
   test('running chats and worker runs', () => {
@@ -415,16 +436,15 @@ describe('T3 reads', () => {
   });
 });
 
-describe("the host agent's T3 data", () => {
+describe("an agent's T3 through its Accounts app", () => {
   const HOST = { id: 'host', owner: 'admin@example.com', upstream: 'http://10.207.0.1', publish: { t3: 7181 } };
 
-  test('a round asks its Accounts app, never its files, and pings its owner, the first admin, linked to the chat', async () => {
+  test("a round asks the host agent's Accounts app and pings its owner, the first admin, linked to the chat", async () => {
     editCluster(t, (conf) => {
       conf['host_agent'] = { ...HOST, host: true };
     });
     t.hub.phones.update('admin@example.com', { device_key: 'adminkey' });
-    // its database where only its Accounts app reads it: the hub's path for it has none
-    const host = t.hub.t3.db('on-the-host');
+    const host = t3Db(t, 'on-the-host');
     t.up.t3['host'] = { db: host, environment: 'env-h' };
     const sent: Ping[] = [];
     const watcher = new Watcher(
@@ -440,7 +460,6 @@ describe("the host agent's T3 data", () => {
     expect(ids(t.hub.cluster())).toContain('host');
     await watcher.round(ids(t.hub.cluster()));
     expect(watcher.status.get('host')).toBe('watching'); // started from now
-    expect(existsSync(t.hub.t3.db('host'))).toBe(false);
     for (let i = 0; i < 100 && !t.hub.t3.environment('host'); i++) await Bun.sleep(5); // its ids, asked behind it
     addT3(host, {
       projects: [{ projectId: 'p', title: 'agentlab' }],
@@ -463,19 +482,16 @@ describe("the host agent's T3 data", () => {
 
   test('an Accounts app that does not answer fails the poll, and the next poll asks again', async () => {
     let up = false;
-    const files = new T3Files(
-      t.hub.t3.userdata('{id}'),
-      () => '',
-      undefined,
-      undefined,
-      () => (ask) => {
+    const host = t3Db(t, 'on-the-host');
+    const files = new T3Activity(
+      () => Promise.reject(new Error('not asked here')),
+      () => Promise.resolve([]),
+      (_id, ask) => {
         if (!up) return Promise.reject(new Error('host is not reachable right now'));
-        return Promise.resolve(
-          accounts.t3Watch.output.parse(readT3(t.hub.t3.db('on-the-host'), (db) => watch(db, ask))),
-        );
+        return Promise.resolve(runtime.watch.output.parse(readT3(host, (db) => watch(db, ask))));
       },
     );
-    addT3(t.hub.t3.db('on-the-host'), {});
+    addT3(host, {});
     const watcher = new Watcher(
       files,
       t.hub.phones,
@@ -489,32 +505,29 @@ describe("the host agent's T3 data", () => {
     expect(watcher.status.get('host')).toBe('watching');
   });
 
-  test('its app links come from asking it, answered behind the first look, never from its files', async () => {
+  test('its app links come from asking it, answered behind the first look', async () => {
     let asked = 0;
-    const files = new T3Files(
-      '/nonexistent/{id}',
-      (id) => `/nonexistent/${id}`,
-      (id) =>
-        id === 'host'
-          ? () => {
-              asked += 1;
-              return Promise.resolve({ environment: 'env-h', newest: 'chat-1' });
-            }
-          : null,
+    const files = new T3Activity(
+      (id) => {
+        asked += 1;
+        if (id !== 'host') return Promise.reject(new Error('down'));
+        return Promise.resolve({ ...IDLE, environment: 'env-h', newest: 'chat-1' });
+      },
+      () => Promise.resolve([]),
+      () => Promise.reject(new Error('not asked here')),
     );
     expect(files.newestChatLink('host')).toBe(''); // the web page until it has answered
     await Bun.sleep(0);
     expect(files.newestChatLink('host')).toBe('t3code://threads/env-h/chat-1');
     expect(files.threadLink('host', 'other')).toBe('t3code://threads/env-h/other');
-    expect(asked).toBe(1); // kept for NEWEST_TTL
-    expect(files.newestChatLink('lab')).toBe(''); // a container agent's files, none here
+    expect(asked).toBe(1); // kept for LIVE_FRESH
   });
 
   test('an agent that does not answer leaves the web page', async () => {
-    const files = new T3Files(
-      '/nonexistent/{id}',
-      (id) => id,
-      () => () => Promise.reject(new Error('down')),
+    const files = new T3Activity(
+      () => Promise.reject(new Error('down')),
+      () => Promise.resolve([]),
+      () => Promise.reject(new Error('down')),
     );
     expect(files.newestChatLink('host')).toBe('');
     await Bun.sleep(0);

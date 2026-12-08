@@ -22,16 +22,7 @@ describe('open T3 signed in, through the gate', () => {
       'agentlab_view=sara; Path=/; HttpOnly; SameSite=Lax; Secure',
       't3_session_3773_x=s1; Path=/; HttpOnly',
     ]);
-    expect(g.minted).toEqual(['sara http://agent-sara']);
-    expect(g.redeemed).toEqual([
-      {
-        url: 'http://agent-sara:3773/api/auth/browser-session',
-        credential: 'credential-1',
-        userAgent: 'Phone/1',
-        ip: '203.0.113.7',
-      },
-    ]);
-    expect(r.header('location')).not.toContain('credential');
+    expect(g.paired).toEqual([{ agent: 'sara http://agent-sara', userAgent: 'Phone/1', ip: '203.0.113.7' }]);
   });
 
   test('a browser already signed in goes straight there: no pairing', async () => {
@@ -43,7 +34,7 @@ describe('open T3 signed in, through the gate', () => {
     });
     expect([r.status, r.header('location')]).toEqual([303, CHAT]);
     expect(r.cookies()).toHaveLength(1); // the view switch's alone
-    expect(g.minted).toEqual([]);
+    expect(g.paired).toEqual([]);
   });
 
   test("T3's home is T3, not the front door", async () => {
@@ -61,13 +52,13 @@ describe('open T3 signed in, through the gate', () => {
     const r = await g.page('/_agentlab/t3/omar?next=/x', { user: 'admin@example.com', admin: '1', agent: 'gate' });
     expect([r.status, r.header('location')]).toEqual([303, '/x']);
     expect(r.cookies()).toEqual(['agentlab_view=omar; Path=/; HttpOnly; SameSite=Lax; Secure']);
-    expect(g.minted).toEqual([]);
+    expect(g.paired).toEqual([]);
   });
 
-  test("someone else's agent is refused, and nothing is minted", async () => {
+  test("someone else's agent is refused, and nothing is paired", async () => {
     expect((await g.page('/_agentlab/t3/omar', { agent: 'gate' })).status).toBe(403);
     expect((await g.page('/_agentlab/t3/ghost', { agent: 'gate' })).status).toBe(403);
-    expect(g.minted).toEqual([]);
+    expect(g.paired).toEqual([]);
   });
 
   test('it never leaves the site', async () => {
@@ -77,6 +68,6 @@ describe('open T3 signed in, through the gate', () => {
 
   test('the plain view switch never pairs', async () => {
     await g.page('/_agentlab/view/sara?next=/x', { agent: 'gate' });
-    expect(g.minted).toEqual([]);
+    expect(g.paired).toEqual([]);
   });
 });

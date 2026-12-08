@@ -5,14 +5,15 @@
 import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
+import { runtime, type WorktreeUse } from '@agentlab/core/runtime';
 import { overCap } from '@agentlab/core/storage';
-import type { Host, T3Ports, WorktreeUse } from '../../../utils/context.ts';
+import { askAccounts } from '../../../utils/accounts.ts';
+import type { Host } from '../../../utils/context.ts';
 import { measuredBudget } from '../../storage/index.ts';
 import { trimCaches } from './caches.ts';
 import { entries, size } from './walk.ts';
 
 export const IDLE_DAYS = 7;
-export const T3_DB = '.t3/userdata/statev2.sqlite'; // in the home
 export const T3_TREES = '.t3/worktrees'; // in the home: <project>/<name>
 const DAY = 86400;
 
@@ -80,9 +81,9 @@ async function remove(git: Git, wt: string): Promise<string> {
 // The home's idle, safe T3 worktrees removed (`dry`: listed), each one an item; the rest listed as skipped with why.
 export async function pruneTrees(
   git: Git,
-  worktreeUse: T3Ports['worktreeUse'],
   home: string,
   agent: string,
+  uses: Map<string, WorktreeUse> | undefined, // its chats' use of each, from its T3; undefined when it can't say
   dry: boolean,
   now = Date.now() / 1000,
   days = IDLE_DAYS,
@@ -97,12 +98,6 @@ export async function pruneTrees(
     why,
     bytes,
   });
-  let uses: Map<string, WorktreeUse> | undefined;
-  try {
-    uses = worktreeUse(join(home, T3_DB), now);
-  } catch {
-    uses = undefined;
-  }
   if (!uses) return trees.map((wt) => item(wt, 'skipped', "T3's database cannot be read"));
   const out: CleanupItem[] = [];
   for (const wt of trees) {
@@ -140,6 +135,10 @@ export async function tidyHostAgent(host: Host, dry: boolean, now = Date.now() /
   if (!ha?.folder) return [];
   const home = join(ha.folder, 'home');
   const git: Git = (args) => host.run(['git', ...args]);
-  const items = await pruneTrees(git, host.t3.worktreeUse, home, ha.id, dry, now);
+  const uses = await askAccounts(host, ha.id, null, runtime.worktrees, {}).then(
+    (r) => (r.known ? new Map(Object.entries(r.trees)) : undefined),
+    () => undefined,
+  );
+  const items = await pruneTrees(git, home, ha.id, uses, dry, now);
   return [...items, ...trimCaches(ha.folder, 'home', ha.id, dry, overItsCap(host), now)];
 }

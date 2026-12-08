@@ -6,7 +6,7 @@ import { client, CallError, type Client, type Input, type Output } from '@agentl
 import { accounts, KEY_HEADER, type Summary } from '@agentlab/core/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { watchOwner } from '@agentlab/core/watch';
-import type { WatchAsk, Watched } from '@agentlab/t3/db/watch';
+import { runtime, type Activity, type Browser, type WatchAsk, type Watched } from '@agentlab/core/runtime';
 import { Refusal } from '../store/files.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
@@ -207,15 +207,23 @@ export class Agents {
     }
   }
 
-  // The ids the T3 app's links need, from the agent itself (the host agent: the hub may not read its T3 files).
-  async t3App(agent: string): Promise<{ environment: string; newest: string }> {
-    return this.api(agent, 10_000).t3App({});
+  // How busy the agent's chats are, with the ids the T3 app's links need (contracts' `runtime.activity`).
+  t3Activity(agent: string): Promise<Activity> {
+    return client(runtime, this.options(agent, 10_000)).activity({});
   }
 
-  // What a phone-ping poll reads of the agent's T3 database, from the agent itself (the host agent, as above); short,
-  // as the poll waits on it.
-  async t3Watch(agent: string, ask: WatchAsk): Promise<Watched> {
-    return this.api(agent, 3_000).t3Watch(ask);
+  // What a phone-ping poll reads of the agent's T3 (contracts' `runtime.watch`); short, as the poll waits on it.
+  t3Watch(agent: string, ask: WatchAsk): Promise<Watched> {
+    return client(runtime, this.options(agent, 3_000)).watch(ask);
+  }
+
+  // A browser's sign-in to the agent's T3 web app: T3's Set-Cookie, [] when it is signed in already or can't be asked.
+  async t3Session(agent: string, browser: Browser): Promise<string[]> {
+    try {
+      return (await client(runtime, this.options(agent, 10_000)).browserSession(browser)).cookies;
+    } catch {
+      return [];
+    }
   }
 
   forget(agent: string): void {

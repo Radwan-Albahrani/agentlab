@@ -51,7 +51,8 @@ export interface ClientOptions {
 
 export type Client<C extends Calls> = { [K in keyof C]: (input: Input<C[K]>) => Promise<Output<C[K]>> };
 
-function query(input: unknown): string {
+// A GET call's input as its URL's query ('' with none).
+export function query(input: unknown): string {
   if (input === undefined || input === null) return '';
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(input as Record<string, unknown>)) {

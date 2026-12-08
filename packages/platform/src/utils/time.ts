@@ -12,3 +12,11 @@ export const toMs = (seconds: number): number => Math.round(seconds * 1000);
 export function stamp(at?: number): string {
   return new Date(at === undefined ? Date.now() : at * 1000).toISOString();
 }
+
+// Such a time (T3's, a store's) in epoch seconds; 0 when there is none, a RangeError when it isn't a time.
+export function epoch(iso: unknown): number {
+  if (typeof iso !== 'string' || !iso) return 0;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) throw new RangeError(`not a T3 time: ${iso}`);
+  return ms / 1000;
+}

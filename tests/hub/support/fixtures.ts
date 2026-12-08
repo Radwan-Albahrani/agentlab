@@ -19,7 +19,8 @@ import {
 } from '@agentlab/platform/companion';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { emptyCompanionDb, writeChats, type Chat as T3Chat } from '#hub/src/db/testing.ts';
+import { emptyCompanionDb } from '#hub/src/db/testing.ts';
+import { writeChats, type Chat as T3Chat } from './t3db.ts';
 
 export const PYTHON = join(import.meta.dir, 'fixtures', 'python');
 export const AGENTS = ['admin', 'sara', 'lab'] as const;

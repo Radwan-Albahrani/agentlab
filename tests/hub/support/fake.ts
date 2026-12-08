@@ -31,7 +31,11 @@ import { channels, type ChannelSetting, type ChannelStatus } from '@agentlab/cor
 import { refusalOf } from '@agentlab/core/channel-settings';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
-import { newestOwnerChat, readT3 } from '@agentlab/t3/db';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runtime } from '@agentlab/core/runtime';
+import { readT3 } from '@agentlab/t3/db';
+import { activity, NO_CHATS } from '@agentlab/t3/db/activity';
 import { watch } from '@agentlab/t3/db/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
@@ -105,7 +109,8 @@ export class Upstream {
     sara: [],
     lab: [],
   };
-  t3: Record<string, { db: string; environment: string }> = {}; // agent -> the T3 its Accounts app reads (the host's)
+  t3: Record<string, { db: string; environment: string }> = {}; // agent -> the T3 its Accounts app reads
+  agentsRoot = ''; // the example data's agents, each with its T3 under home/.t3/userdata
   nudges: Record<string, Record<string, Nudge>> = {
     admin: {
       r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
@@ -426,12 +431,25 @@ export class Upstream {
   }
 
   private readonly agentApps = new Map<string, FastifyInstance>();
-  private readonly t3Apps = new Map<string, FastifyInstance>();
   private readonly companionApps = new Map<string, FastifyInstance>();
   private readonly channelsApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
   private docketApp: FastifyInstance | undefined;
   private barkApp: FastifyInstance | undefined;
+
+  // The T3 an agent's Accounts app reads: one a test set, else the example data's.
+  private t3Of(agent: string): { db: string; environment: string } {
+    const set = this.t3[agent];
+    if (set) return set;
+    const userdata = join(this.agentsRoot, agent, 'home', '.t3', 'userdata');
+    let environment = '';
+    try {
+      environment = readFileSync(join(userdata, 'environment-id'), 'utf8').trim();
+    } catch {
+      // T3 has no environment id yet
+    }
+    return { db: join(userdata, 'statev2.sqlite'), environment };
+  }
 
   private agentApp(agent: string): FastifyInstance {
     const made = this.agentApps.get(agent);
@@ -485,15 +503,25 @@ export class Upstream {
       });
     });
     serve(app, accounts.nudges, () => Promise.resolve({ nudges: Object.values(this.nudges[agent] ?? {}) }));
-    serve(app, accounts.t3App, () => {
-      const t3 = this.t3[agent];
-      if (!t3) throw refuse(404, 'no T3 here');
-      return Promise.resolve({ environment: t3.environment, newest: readT3(t3.db, newestOwnerChat) });
+    serve(app, runtime.activity, () => {
+      const t3 = this.t3Of(agent);
+      const chats = existsSync(t3.db) ? readT3(t3.db, (db) => activity(db)) : NO_CHATS;
+      return Promise.resolve({ environment: t3.environment, ...chats });
     });
-    serve(app, accounts.t3Watch, (input) => {
-      const t3 = this.t3[agent];
-      if (!t3) throw refuse(404, 'no T3 here');
+    serve(app, runtime.watch, (input) => {
+      const t3 = this.t3Of(agent);
+      if (!existsSync(t3.db)) throw refuse(502, 'no T3 here');
       return Promise.resolve(readT3(t3.db, (db) => watch(db, input)));
+    });
+    // T3's browser sign-in as the agent's Accounts app makes it: none for a browser signed in already
+    serve(app, runtime.browserSession, (input) => {
+      if (this.down.has(`t3:${agent}`)) return Promise.resolve({ cookies: [] });
+      const name = `t3_session_3773_${agent}`;
+      if (input.cookie.split('; ').some((c) => this.t3Sessions.has(c))) return Promise.resolve({ cookies: [] });
+      this.t3Redeemed.push({ agent, credential: 'example-browser', userAgent: input.userAgent, ip: input.ip });
+      const value = `${name}=s${this.t3Redeemed.length}`;
+      this.t3Sessions.add(value);
+      return Promise.resolve({ cookies: [`${value}; Path=/; HttpOnly; SameSite=Lax`] });
     });
     serve(app, accounts.nudgeNow, (input) => {
       const n = this.nudges[agent]?.[input.run];
@@ -618,30 +646,6 @@ export class Upstream {
       });
     }
     this.agentApps.set(agent, app);
-    return app;
-  }
-
-  // An agent's T3, its browser sign-in only: whether a session cookie is signed in, and a credential redeemed once.
-  private t3App(agent: string): FastifyInstance {
-    const made = this.t3Apps.get(agent);
-    if (made) return made;
-    const app = Fastify();
-    const name = `t3_session_3773_${agent}`;
-    app.get('/api/auth/session', (req, reply) => {
-      const sent = String(req.headers.cookie ?? '').split('; ');
-      return reply.send({ authenticated: sent.some((c) => this.t3Sessions.has(c)), auth: { sessionCookieName: name } });
-    });
-    app.post('/api/auth/browser-session', (req, reply) => {
-      const { credential } = req.body as { credential: string };
-      if (!this.t3Credentials.delete(`${agent}:${credential}`))
-        return reply.code(401).send({ reason: 'invalid_credential' });
-      const header = (k: string) => String(req.headers[k] ?? '');
-      this.t3Redeemed.push({ agent, credential, userAgent: header('user-agent'), ip: header('x-forwarded-for') });
-      const value = `${name}=s${this.t3Redeemed.length}`;
-      this.t3Sessions.add(value);
-      return reply.header('set-cookie', `${value}; Path=/; HttpOnly; SameSite=Lax`).send({ authenticated: true });
-    });
-    this.t3Apps.set(agent, app);
     return app;
   }
 
@@ -911,11 +915,6 @@ export class Upstream {
       const [, agent = '', ...rest] = url.pathname.split('/');
       if (this.down.has(agent)) throw new TypeError('fetch failed: connection refused');
       app = this.agentApp(agent);
-      path = `/${rest.join('/')}${url.search}`;
-    } else if (url.host === 't3') {
-      const [, agent = '', ...rest] = url.pathname.split('/');
-      if (this.down.has(`t3:${agent}`)) throw new TypeError('fetch failed: connection refused');
-      app = this.t3App(agent);
       path = `/${rest.join('/')}${url.search}`;
     } else if (
       url.host === 'companions' &&

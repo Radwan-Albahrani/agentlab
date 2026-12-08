@@ -69,16 +69,8 @@ export function isAsk(): SQL {
   return or(typedInT3(), sql`${field(Message.payload, 'creationSource')} = 'mcp'`) ?? sql`0`;
 }
 
-// A T3 time (ISO 8601 in UTC, ending in Z) in epoch seconds; 0 when there is none.
-export function epoch(iso: unknown): number {
-  if (typeof iso !== 'string' || !iso) return 0;
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) throw new RangeError(`not a T3 time: ${iso}`);
-  return ms / 1000;
-}
-
-// Epoch seconds (default now) as T3 writes times; compared as strings with T3's.
-export { stamp } from '@agentlab/platform/utils/time';
+// T3's times (ISO 8601 in UTC, ending in Z) and epoch seconds, both ways; compared as strings with T3's.
+export { epoch, stamp } from '@agentlab/platform/utils/time';
 
 // statev2.sqlite read-only (T3 writes it all the time): open for one use, closed after.
 export function openT3(path: string, timeoutMs = 5000): { db: T3; close: () => void } {

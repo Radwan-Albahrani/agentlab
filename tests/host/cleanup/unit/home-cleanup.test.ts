@@ -1,17 +1,15 @@
 // The cleanup in homes: caches trimmed (caches.ts) and the host agent's idle T3 worktrees removed (hostagent.ts), with
-// real git repositories and a T3 database made in temporary folders.
+// real git repositories made in temporary folders.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3/db';
-import { FakeT3Db } from '@agentlab/t3/db/fake';
+import type { WorktreeUse } from '@agentlab/core/runtime';
 import { CACHE_DAYS, trimCaches } from '#host/src/features/cleanup/utils/caches.ts';
-import { pruneTrees, T3_DB, T3_TREES, tidyHostAgent } from '#host/src/features/cleanup/utils/hostagent.ts';
+import { pruneTrees, T3_TREES, tidyHostAgent } from '#host/src/features/cleanup/utils/hostagent.ts';
 import * as janitor from '#host/src/features/cleanup/utils/janitor.ts';
-import { worktreeUse } from '#host/src/janitor/hostagent.ts';
 import { run } from '#host/src/utils/run.ts';
-import { fakeHost, write } from '../../support/helpers.ts';
+import { accountsAnswer, fakeHost, worktreesAnswer, write } from '../../support/helpers.ts';
 
 const DAY = 86400;
 const made: string[] = [];
@@ -136,8 +134,14 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
 
   const NAMES = ['archived', 'stale', 'fresh', 'running', 'dirty', 'unpushed', 'orphan-old', 'orphan-new'];
 
-  // A home with a repository (pushed to a remote), a worktree per case and T3's database saying who uses which.
-  function setup(): { folder: string; home: string; now: number; tree: (name: string) => string } {
+  // A home with a repository (pushed to a remote), a worktree per case and what its Accounts app says uses which.
+  function setup(): {
+    folder: string;
+    home: string;
+    now: number;
+    tree: (name: string) => string;
+    uses: Map<string, WorktreeUse>;
+  } {
     const folder = temp('hostagent-');
     const home = join(folder, 'home');
     mkdirSync(home);
@@ -164,33 +168,29 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     for (const f of ['index', 'HEAD', 'logs/HEAD']) {
       if (existsSync(join(gitDir, f))) utimesSync(join(gitDir, f), now - 10 * DAY, now - 10 * DAY);
     }
-    const t3 = new FakeT3Db(join(home, T3_DB));
-    const chat = (name: string, ranDaysAgo: number, open = false): void => {
-      t3.startThread(name, 'p', name, stamp(now - 30 * DAY));
-      t3.patchThread(name, { worktreePath: tree(name) });
-      const at = stamp(now - ranDaysAgo * DAY);
-      t3.addRun(`run-${name}`, name, open ? 'running' : 'completed', at, open ? null : at);
-    };
-    chat('archived', 1);
-    t3.patchThread('archived', { archivedAt: stamp(now - 3600) });
-    chat('stale', 10);
-    chat('fresh', 1);
-    chat('running', 30, true);
-    t3.patchThread('running', { archivedAt: stamp(now - 3600) });
-    for (const name of ['dirty', 'unpushed']) {
-      chat(name, 1);
-      t3.patchThread(name, { archivedAt: stamp(now - 3600) });
-    }
-    t3.close();
-    return { folder, home, now, tree };
+    const use = (open: number, ranDaysAgo: number, running = false): WorktreeUse => ({
+      done: running ? null : now - ranDaysAgo * DAY,
+      running,
+      open,
+      last: now - ranDaysAgo * DAY,
+    });
+    const uses = new Map<string, WorktreeUse>([
+      [tree('archived'), use(0, 1)],
+      [tree('stale'), use(1, 10)],
+      [tree('fresh'), use(1, 1)],
+      [tree('running'), use(0, 30, true)],
+      [tree('dirty'), use(0, 1)],
+      [tree('unpushed'), use(0, 1)],
+    ]);
+    return { folder, home, now, tree, uses };
   }
 
   const byName = (items: { name: string; outcome: string; why: string }[]): Record<string, string> =>
     Object.fromEntries(items.map((i) => [i.name.replace('app/', ''), `${i.outcome}: ${i.why}`]));
 
   test('an idle worktree with nothing unsaved goes; the rest are listed with why', async () => {
-    const { home, now, tree } = setup();
-    const dry = await pruneTrees(gitRun, worktreeUse, home, 'host', true, now);
+    const { home, now, tree, uses } = setup();
+    const dry = await pruneTrees(gitRun, home, 'host', uses, true, now);
     const expected = {
       archived: 'cleaned: its chats are archived or deleted',
       stale: 'cleaned: no chat ran in it for 7 days',
@@ -204,7 +204,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     expect(byName(dry)).toEqual(expected);
     for (const name of NAMES) expect(existsSync(tree(name))).toBe(true);
 
-    const done = await pruneTrees(gitRun, worktreeUse, home, 'host', false, now);
+    const done = await pruneTrees(gitRun, home, 'host', uses, false, now);
     expect(byName(done)).toEqual(expected);
     expect(done.find((i) => i.name === 'app/archived')?.bytes).toBeGreaterThan(0);
     for (const name of ['archived', 'stale', 'orphan-old']) expect(existsSync(tree(name))).toBe(false);
@@ -215,18 +215,20 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     expect(listed).toContain(tree('fresh'));
   });
 
-  test("without T3's database every worktree stays", async () => {
+  test("without its T3's answer every worktree stays", async () => {
     const { home, now, tree } = setup();
-    rmSync(join(home, T3_DB));
-    const items = await pruneTrees(gitRun, worktreeUse, home, 'host', false, now);
+    const items = await pruneTrees(gitRun, home, 'host', undefined, false, now);
     expect(items.every((i) => i.outcome === 'skipped' && i.why === "T3's database cannot be read")).toBe(true);
     expect(existsSync(tree('archived'))).toBe(true);
   });
 
   test('the cleanup reaches the host agent through cluster.json, and the report says so', async () => {
-    const { folder, tree } = setup();
+    const { folder, tree, uses } = setup();
     const fake = fakeHost({ cluster: { agents: [], host_agent: { id: 'host', folder } } });
-    fake.answer = (cmd, opts) => run(cmd, opts);
+    fake.answer = (cmd, opts) =>
+      cmd.at(-1)?.endsWith('/api/t3/worktrees')
+        ? accountsAnswer({ known: true, trees: Object.fromEntries(uses) })
+        : run(cmd, opts);
     const items = await tidyHostAgent(fake.host, true);
     expect(items.some((i) => i.agent === 'host' && i.name === 'app/stale' && i.outcome === 'cleaned')).toBe(true);
     const parts = { tidy: janitor.tidy, trim: () => Promise.resolve([]), leftovers: () => Promise.resolve([]) };
@@ -244,7 +246,7 @@ describe("an agent's own T3 worktrees", () => {
     write(join(root, 'home/.t3/worktrees/app/t3-1/.git'), '');
     write(join(root, 'workspace/worktrees/app/t3-2/.git'), '');
     const done = { '/home/agent/.t3/worktrees/app/t3-1': now - 20 * 3600, '/workspace/worktrees/app/t3-2': null };
-    fake.answer = () => ({ code: 0, out: JSON.stringify(done) });
-    expect(await janitor.idleWorktrees(fake.host, 'c1', root, now)).toEqual(['/home/agent/.t3/worktrees/app/t3-1']);
+    fake.answer = () => worktreesAnswer(done);
+    expect(await janitor.idleWorktrees(fake.host, 'sara', 'c1', root, now)).toEqual(['/home/agent/.t3/worktrees/app/t3-1']);
   });
 });

@@ -5,13 +5,13 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
+import { accountsKey, accountsUrl, isHostAgent, withHostAgent } from './cluster.ts';
 import { CompanionConfig } from './db/config.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
 import { PhoneSettings } from './notify/settings.ts';
-import { cancelledRuns, T3Files } from './notify/t3.ts';
+import { cancelledRuns, T3Activity } from './notify/t3.ts';
 import type { Watcher } from './notify/watcher.ts';
 import { WebPush } from './notify/webpush.ts';
 import type { Background } from './queue.ts';
@@ -44,7 +44,7 @@ export interface Hub {
   readonly phones: PhoneSettings;
   readonly bark: Bark;
   readonly webpush: WebPush;
-  readonly t3: T3Files;
+  readonly t3: T3Activity;
   readonly background: Background;
   readonly companionApi: CompanionApi;
   readonly channels: ChannelsApi;
@@ -112,12 +112,10 @@ export function makeHub(env: Env, parts: Parts): Hub {
     phones,
     bark: new Bark(env.barkUrl, phones, parts.fetch),
     webpush: new WebPush(env.data),
-    t3: new T3Files(
-      env.t3,
-      (id) => agentDir(cluster(), env.agents, id),
-      (id) => (isHostAgent(cluster(), id) ? () => agents.t3App(id) : null),
+    t3: new T3Activity(
+      (id) => agents.t3Activity(id),
       async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
-      (id) => (isHostAgent(cluster(), id) ? (ask) => agents.t3Watch(id, ask) : null),
+      (id, ask) => agents.t3Watch(id, ask),
     ),
     background: parts.background,
     companionApi: new CompanionApi(

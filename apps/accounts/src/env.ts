@@ -13,6 +13,7 @@ export interface AgentEnv {
   published: string; // "t3=7101,accounts=7102,..." when the tools are published on host ports
   publishedHub: string;
   codexHome: string;
+  t3Url: string; // T3's server, which only this app calls
   t3Mcp: string; // T3's own MCP endpoint
   // The host agent (agentctl's host_agent) runs this app on the host, with its own folders and supervisord.
   workspace: string;
@@ -28,6 +29,7 @@ export interface AgentEnv {
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
   const home = env['HOME'] ?? homedir();
+  const t3Url = env['AGENT_T3_URL'] || 'http://127.0.0.1:3773';
   return {
     agentId: env['AGENT_ID'] ?? 'agent',
     owner: env['AGENT_OWNER'] ?? '',
@@ -39,7 +41,8 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     published: env['AGENTLAB_PUBLISHED'] ?? '',
     publishedHub: env['AGENTLAB_PUBLISHED_HUB'] ?? '',
     codexHome: env['CODEX_HOME'] || join(home, '.codex'),
-    t3Mcp: `${env['AGENT_T3_URL'] || 'http://127.0.0.1:3773'}/mcp`,
+    t3Url,
+    t3Mcp: `${t3Url}/mcp`,
     workspace: env['AGENT_WORKSPACE'] || '/workspace',
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',

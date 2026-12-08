@@ -29,6 +29,11 @@ export function shownCompanions(v: View, profile?: string): Companion[] {
     .map(([n]) => v.hub.companions.companion(n));
 }
 
+// The viewer's own agents' first answers of how busy they are, before a screen reads them.
+export function ownT3Ready(v: View): Promise<void> {
+  return v.hub.t3.ready(shownProfiles(v).filter((p) => mine(v.ctx, p)));
+}
+
 // Chat opens your newest chat (the T3 app's link, which the web app opens in the app or on the web) for your own
 // agent, or its T3 on the web signed in before any chat; the web page for an agent you only see.
 export function chatLink(v: View, p: string): string {

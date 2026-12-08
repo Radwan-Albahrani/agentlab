@@ -35,6 +35,7 @@ import {
   docketNeeds,
   failedJobs,
   myDisk,
+  ownT3Ready,
   ownWatchAsks,
   ownWatches,
   shownCompanions,
@@ -57,7 +58,7 @@ const SYSTEM: [string, string, string][] = [
 ];
 
 export async function nav(v: View): Promise<Json> {
-  const snapshot = await v.hub.host.snapshot();
+  const [snapshot] = await Promise.all([v.hub.host.snapshot(), ownT3Ready(v)]);
   const items = snapshot.containers.items;
   const profiles = shownProfiles(v);
   const comps = shownCompanions(v);
@@ -127,7 +128,7 @@ function withState(stack: StackRow, states: Map<string, AgentState>): StackRow {
 }
 
 export async function overview(v: View): Promise<Json> {
-  const snapshot = await v.hub.host.snapshot();
+  const [snapshot] = await Promise.all([v.hub.host.snapshot(), ownT3Ready(v)]);
   const profiles = shownProfiles(v);
   const sums = await v.hub.agents.summaries(profiles);
   const states = agentStates(snapshot, sums);
@@ -286,8 +287,9 @@ export function search(v: View, q: string): Json {
 
 // How busy each of the viewer's own agents is, as counts read from its T3 database (cheap: the page polls it every few
 // seconds). Never what the chats are about, and never someone else's agent, admins included.
-export function now(v: View): Json {
+export async function now(v: View): Promise<Json> {
   if (!shown(v.ctx, 'overview.now')) return { agents: [] };
+  await ownT3Ready(v);
   const own = shownProfiles(v).filter((p) => mine(v.ctx, p));
   const agents = own.map((p) => {
     const live = v.hub.t3.live(p);
@@ -336,7 +338,7 @@ export async function changes(v: View): Promise<Record<string, string>> {
   const seen = snapshot.containers.items.map((r) => [r.name, r.state, healthy(r)]); // not when the watcher looked
   const out: Record<string, string> = {
     nav: fingerprint(await nav(v)),
-    now: fingerprint(now(v)['agents']),
+    now: fingerprint((await now(v))['agents']),
     overview: fingerprint({ ...home, stacks: seen }, calm),
   };
   for (const c of shownCompanions(v)) {
@@ -388,7 +390,7 @@ export function agentCard(v: View, n: string, s: Summary | null, comps: Companio
 }
 
 export async function agents(v: View): Promise<Json> {
-  const sums = await v.hub.agents.summaries(shownProfiles(v));
+  const [sums] = await Promise.all([v.hub.agents.summaries(shownProfiles(v)), ownT3Ready(v)]);
   const comps = shownCompanions(v);
   const states = agentStates(await v.hub.host.snapshot(), sums);
   const out: Json = { agents: [...sums].map(([n, s]) => ({ ...agentCard(v, n, s, comps), state: states.get(n) })) };

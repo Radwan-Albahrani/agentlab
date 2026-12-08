@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { links, requestHost } from '#hub/src/cluster.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
-import { addT3 } from '#hub/src/db/testing.ts';
+import { addT3 } from '../../support/t3db.ts';
 import { agentState, containerNames, domainOf } from '#hub/src/domains.ts';
 import { secretNeeds } from '#hub/src/needs.ts';
 import { askedIn, companionPage, health, outcome } from '#hub/src/screens/companion.ts';
@@ -29,7 +29,7 @@ import type { AppLink } from '#hub/src/store/companions.ts';
 import { buildId } from '#hub/src/hub.ts';
 import { screensOf } from '#hub/src/upstream/changes.ts';
 import { GB, OMAR } from '../../support/fixtures.ts';
-import { get, post, proved, testHub, viewAs, type TestHub } from '../../support/harness.ts';
+import { get, post, proved, t3Db, t3Userdata, testHub, viewAs, type TestHub } from '../../support/harness.ts';
 
 type Json = Record<string, unknown>;
 const ADMIN = proved('admin@example.com');
@@ -191,8 +191,8 @@ describe('home', () => {
     }
   });
 
-  test('Now counts the chats and names them for their owner', () => {
-    const listed = (now(local()) as { agents: Json[] }).agents;
+  test('Now counts the chats and names them for their owner', async () => {
+    const listed = ((await now(local())) as { agents: Json[] }).agents;
     const admin = listed.find((a) => a['name'] === 'admin') ?? {};
     // one owner chat (its two subagents fold into it) and one background review
     const counts = Object.fromEntries(['running', 'background', 'waiting', 'done', 'failed'].map((k) => [k, admin[k]]));
@@ -202,10 +202,10 @@ describe('home', () => {
     expect(titles).toHaveLength(3); // the working chat, the review, and the one asking a question
   });
 
-  test("Now shows only the viewer's own agents, even to an admin", () => {
+  test("Now shows only the viewer's own agents, even to an admin", async () => {
     const v = as('admin@example.com');
     expect(v.ctx.viewer.admin).toBe(true);
-    expect((now(v) as { agents: Json[] }).agents.map((a) => a['name'])).toEqual(['admin']);
+    expect(((await now(v)) as { agents: Json[] }).agents.map((a) => a['name'])).toEqual(['admin']);
   });
 
   test('search finds cases, people and pull requests of your own companions', () => {
@@ -549,17 +549,17 @@ describe('agents', () => {
   });
 
   test('Chat opens the T3 app at your newest chat once paired', async () => {
-    writeFileSync(join(t.hub.t3.userdata('admin'), 'environment-id'), 'env-1');
+    writeFileSync(join(t3Userdata(t, 'admin'), 'environment-id'), 'env-1');
     const card = ((await agents(local())) as { agents: { links: { chat: string } }[] }).agents[0];
     expect(card?.links.chat).toStartWith('t3code://threads/env-1/');
-    expect((now(local()) as { agents: { chat: string }[] }).agents[0]?.chat ?? '').toStartWith(
+    expect(((await now(local())) as { agents: { chat: string }[] }).agents[0]?.chat ?? '').toStartWith(
       't3code://threads/env-1/',
     );
   });
 
-  test('Now names the running chats, each with its link, for the agent’s owner alone', () => {
-    writeFileSync(join(t.hub.t3.userdata('sara'), 'environment-id'), 'env-2');
-    addT3(t.hub.t3.db('sara'), {
+  test('Now names the running chats, each with its link, for the agent’s owner alone', async () => {
+    writeFileSync(join(t3Userdata(t, 'sara'), 'environment-id'), 'env-2');
+    addT3(t3Db(t, 'sara'), {
       projects: [{ projectId: 'p', title: 'web' }],
       threads: [{ threadId: 'c1', projectId: 'p', title: 'Fix the login', payload: {} }],
       runs: [
@@ -569,12 +569,12 @@ describe('agents', () => {
     interface Board {
       agents: { name: string; chats: { title: string; link: string; since: number }[] }[];
     }
-    const board = (email: string) => now(viewAs(t, email)) as unknown as Board;
-    const hers = board('sara@example.com').agents.find((a) => a.name === 'sara');
+    const board = async (email: string) => (await now(viewAs(t, email))) as unknown as Board;
+    const hers = (await board('sara@example.com')).agents.find((a) => a.name === 'sara');
     expect(hers?.chats[0]).toMatchObject({ title: 'Fix the login', link: 't3code://threads/env-2/c1' }); // newest first
     // an admin sees status only: not her agent in Now, nor what its chats are
-    expect(JSON.stringify(board('admin@example.com'))).not.toContain('Fix the login');
-    expect(board('admin@example.com').agents.map((a) => a.name)).not.toContain('sara');
+    expect(JSON.stringify(await board('admin@example.com'))).not.toContain('Fix the login');
+    expect((await board('admin@example.com')).agents.map((a) => a.name)).not.toContain('sara');
   });
 
   test('a T3 update stuck for hours is flagged', async () => {

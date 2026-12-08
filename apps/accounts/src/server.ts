@@ -3,6 +3,7 @@
 // companion's bridge routes its own key, the jobs API either (the owner's job commands in a companion's chats), the
 // Docket link the agent's link key; health and the two redirects (/ and /browser, which the edge sends behind the
 // gate) need none.
+import { ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accounts, KEY_HEADER } from '@agentlab/core/accounts';
 import { KEY_HEADER as BRIDGE_KEY_HEADER, health } from '@agentlab/core/bridge';
@@ -24,7 +25,8 @@ import { DEFS } from './queue.ts';
 import { toMs } from '@agentlab/platform/utils/time';
 import * as signin from './signin.ts';
 import { summary } from './summary.ts';
-import { t3, t3Of } from './t3.ts';
+import { Runtime, RuntimeController, type Run } from './features/runtime/index.ts';
+import { cancelledIn } from './resumer.ts';
 import { WATCH_DEFS } from './watch/jobs.ts';
 import { serveWatchOwner } from './watch/routes.ts';
 
@@ -44,7 +46,10 @@ function bad(error: unknown): never {
 
 export async function server(a: Agent): Promise<FastifyInstance> {
   const { ctx } = a;
+  const runtime = ManagedRuntime.make(Runtime.layer(ctx, (thread) => cancelledIn(a.agentQueue, thread)));
+  const run: Run = (work) => runtime.runPromise(work);
   const app = Fastify({ bodyLimit: 1_048_576 });
+  app.addHook('onClose', () => runtime.dispose());
   useContracts(app);
   app.addHook('onRequest', (_req, reply, done) => {
     reply.header('cache-control', 'no-store');
@@ -77,7 +82,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     owner.addHook('onRequest', async (req, reply) => {
       if (!owners(req)) return reply.code(403).send({ error: 'only the hub and the gate call this' });
     });
-    ownerRoutes(owner, a);
+    ownerRoutes(owner, a, run);
     done();
   });
   // the agent's jobs: the hub's Jobs page, and the owner's job commands in their companions' chats
@@ -89,14 +94,14 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
-  serveBridge(app, { ctx, features: a.features, agentQueue: a.agentQueue, watch: a.watch });
+  serveBridge(app, { ctx, features: a.features, agentQueue: a.agentQueue, watch: a.watch, run });
   await serveLink(app, ctx, a.link);
   return app;
 }
 
 // What the hub (for the agent's owner) and the gate ask: sign-ins, pairing and devices, env vars, nudges and companion
 // records. A companion never has their key.
-function ownerRoutes(app: FastifyInstance, a: Agent): void {
+function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
   const { ctx, signIns } = a;
   serveWatchOwner(app, a.watch);
   serve(app, accounts.page, () => page.page(ctx, signIns, a.indexQueue));
@@ -108,8 +113,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent): void {
     throw refuse(404, 'no such sign-in');
   });
   serve(app, accounts.summary, () => summary(ctx, signIns, a.indexQueue));
-  serve(app, accounts.t3App, () => t3(t3Of(ctx).appIds));
-  serve(app, accounts.t3Watch, (input) => t3(t3Of(ctx).watched(input)));
+  RuntimeController.owner(app, run);
   serve(app, accounts.onboarding, () => onboarding.state(ctx, signIns));
   serve(app, accounts.finishOnboarding, async () => {
     const why = await onboarding.finish(ctx, signIns);

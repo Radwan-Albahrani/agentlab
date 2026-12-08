@@ -13,7 +13,6 @@ export interface Fields {
   device?: string;
   label?: string;
   ttl?: string;
-  via?: string; // how T3 was reached: agent, container, host-agent
 }
 
 // Reads emit only when they fail: a poll reads every few seconds.

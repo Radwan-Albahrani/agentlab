@@ -3,10 +3,8 @@
 //
 // The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
 // makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
+import { runtime } from '@agentlab/core/runtime';
 import { SafeFolder } from '@agentlab/platform/files/safe';
-import { inContainer } from '@agentlab/t3';
-import { addProject, startChat } from '@agentlab/t3/host';
-import { Effect } from 'effect';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +14,6 @@ import type { Cluster, CompanionCfg } from './config.ts';
 import * as deploy from './deploy.ts';
 import { memberDirs } from './images.ts';
 import * as render from './render.ts';
-import { exec as t3Exec } from './t3.ts';
 import {
   AGENT_UID,
   clock,
@@ -664,102 +661,19 @@ export function portAsk(name: string, files: string, changes: string): string {
 
 // Start a chat in the companion's agent asking it to merge (or, with `changes`, to port its Python changes to the
 // TypeScript template); true once started.
-export async function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, changes = ''): Promise<boolean> {
+export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, changes = ''): Promise<boolean> {
   const agent = render.agentOf(cfg, comp);
-  const first = deploy.containers(cfg, `agentlab-agent-${agent.id}`, 'agent')[0];
-  if (!first) return false;
-  const where = `/workspace/companions/${comp.name}`;
-  const t3 = inContainer(first, where, t3Exec);
-  // a chat starts in a T3 project, and /workspace itself is none: the checkout is one (already added is fine)
-  await Effect.runPromise(Effect.ignore(addProject(t3, `${comp.name} companion`, where)));
-  // a project added here has no default model of its own, and T3 then refuses the chat: always name one it has
-  const model = chooseModel(t3Json(first, 'settings.json'), t3Json(first, 'model-manifest.json'));
-  if (!model) {
-    warn(
-      `${comp.name}: could not ask the ${agent.id} agent to merge the template: its T3 has no enabled provider with a ` +
-        'known model (turn one on in T3 Code settings → Providers)',
-    );
-    return false;
-  }
-  const started = startChat(t3, {
-    project: where,
+  // a chat starts in a T3 project, and /workspace itself is none: its Accounts app makes the checkout one first
+  const started = deploy.askT3(cfg, agent, runtime.startChat, {
+    project: `/workspace/companions/${comp.name}`,
+    projectTitle: `${comp.name} companion`,
     title: changes ? `Port ${comp.name}'s changes to TypeScript` : `Merge the ${comp.name} template update`,
-    provider: model[0],
-    model: model[1],
     prompt: changes ? portAsk(comp.name, files, changes) : mergeAsk(comp.name, files),
   });
-  return Effect.runPromise(
-    started.pipe(
-      Effect.as(true),
-      Effect.catch((e) =>
-        Effect.sync(() => {
-          warn(
-            `${comp.name}: could not ask the ${agent.id} agent to merge the template (on ${model.join(' ')}): ${e.why}`,
-          );
-          return false;
-        }),
-      ),
-    ),
-  );
-}
-
-// A file of the agent's T3 (~/.t3/userdata), read as the agent inside its container; {} when it is missing or garbage.
-function t3Json(container: string, name: string): Json {
-  const [rc, out] = run(['docker', 'exec', '-u', 'agent', container, 'sh', '-c', `cat "$HOME/.t3/userdata/${name}"`], {
-    check: false,
-    timeout: 30,
-  });
-  if (rc !== 0) return {};
-  try {
-    const parsed: unknown = JSON.parse(out);
-    return isObject(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-// T3's built-in provider instances, each named after its driver; settings.json's providerInstances adds or turns off.
-const BUILT_IN_INSTANCES = ['claudeAgent', 'codex'];
-const CLAUDE = 'claudeAgent';
-
-// The [provider instance, model] a chat started by agentctl runs on, from what the agent's T3 has: its default model
-// when that provider is on, else the best Claude model of an enabled Claude instance, else any enabled provider's chat
-// model. Providers and models come from T3's settings and its model manifest (what orchestrator_capabilities reads).
-export function chooseModel(settings: Json, manifest: Json): [string, string] | null {
-  const raw = isObject(settings['providerInstances']) ? settings['providerInstances'] : {};
-  const instances = new Map<string, string>(); // enabled instance -> driver
-  for (const id of BUILT_IN_INSTANCES) instances.set(id, id);
-  for (const [id, v] of Object.entries(raw)) {
-    if (!isObject(v)) continue;
-    if (v['enabled'] === false) instances.delete(id);
-    else instances.set(id, typeof v['driver'] === 'string' && v['driver'] ? v['driver'] : id);
-  }
-  const m = isObject(manifest['manifest']) ? manifest['manifest'] : {};
-  const providers = isObject(m['providers']) ? m['providers'] : {};
-  const current = isObject(m['currentModels']) ? m['currentModels'] : {};
-  // a driver's models, best first: its chat default, then its current models in the manifest's order
-  const modelsOf = (driver: string): string[] => {
-    const p = isObject(providers[driver]) ? providers[driver] : {};
-    const defaults = isObject(p['defaults']) ? p['defaults'] : {};
-    const listed = Array.isArray(current[driver]) ? (current[driver] as unknown[]) : [];
-    const known = Array.isArray(p['models']) ? (p['models'] as unknown[]) : [];
-    const live = known.filter((x) => isObject(x) && x['status'] === 'current').map((x) => (x as Json)['slug']);
-    const all = [defaults['chat'], ...listed, ...live].filter((s): s is string => typeof s === 'string' && s !== '');
-    return [...new Set(all)];
-  };
-  const def = isObject(settings['defaultModelSelection']) ? settings['defaultModelSelection'] : {};
-  const [defInstance, defModel] = [def['instanceId'], def['model']];
-  if (typeof defInstance === 'string' && instances.has(defInstance) && typeof defModel === 'string' && defModel) {
-    return [defInstance, defModel];
-  }
-  const enabled = [...instances].sort(
-    ([a, da], [b, db]) => Number(db === CLAUDE) - Number(da === CLAUDE) || a.localeCompare(b),
-  );
-  for (const [id, driver] of enabled) {
-    const best = modelsOf(driver)[0];
-    if (best) return [id, best];
-  }
-  return null;
+  if (started === deploy.T3.STOPPED) return Promise.resolve(false);
+  if (typeof started === 'object') return Promise.resolve(true);
+  warn(`${comp.name}: could not ask the ${agent.id} agent to merge the template: ${started}`);
+  return Promise.resolve(false);
 }
 
 // What an update reaches outside the checkout; tests replace these.

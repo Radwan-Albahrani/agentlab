@@ -8,7 +8,7 @@ import type { Nudge } from '@agentlab/core/accounts';
 import { readApproval } from '@agentlab/platform/auth/approval';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#hub/src/actions.ts';
-import { addT3 } from '#hub/src/db/testing.ts';
+import { addT3 } from '../../support/t3db.ts';
 import { overview } from '#hub/src/screens/home.ts';
 import { accessSetup } from '#hub/src/screens/system.ts';
 import {
@@ -17,6 +17,7 @@ import {
   post,
   proved,
   refusal,
+  t3Db,
   testHub,
   viewAs,
   type Answer,
@@ -102,7 +103,7 @@ describe('routes', () => {
       r1: { ...(t.up.nudges['admin']?.['r1'] as Nudge), state: 'scheduled' },
       r4: { ...(t.up.nudges['admin']?.['r1'] as Nudge), run: 'r4', state: 'cancelled' },
     };
-    addT3(t.hub.t3.db('admin'), {
+    addT3(t3Db(t, 'admin'), {
       threads: chats.map(([id, , payload]) => ({ threadId: id, projectId: 'p', title: id, payload })),
       runs: chats.map(([id, run]) => ({
         runId: run,

@@ -2,6 +2,10 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CallError, type Call, type Input, type Output } from '@agentlab/core';
+import { KEY_HEADER } from '@agentlab/core/accounts';
+import { runtime } from '@agentlab/core/runtime';
+import { answer, curl } from '@agentlab/platform/rpc/curl';
 import * as channels from './channels.ts';
 import * as coolify from './coolify.ts';
 import type { StackKind } from './coolify.ts';
@@ -150,47 +154,41 @@ export function staleImages(cfg: Cluster, stack: string): string[] {
 // Why an agent gave no answer about its T3 chats.
 export const T3 = {
   STOPPED: 'its container is not running',
-  UNREADABLE: 'agent-t3 failed or answered garbage',
+  UNREADABLE: 'its Accounts app did not answer',
 } as const;
-export type T3Reason = (typeof T3)[keyof typeof T3];
-const T3_REASONS: readonly unknown[] = Object.values(T3);
-
-export function isT3Reason(v: unknown): v is T3Reason {
-  return T3_REASONS.includes(v);
-}
-
 export const ASK_T3_S = 60;
 
-// The agent's own answer about its T3 chats (`agent-t3 <question>` in its container, JSON), or why there is none.
-// The host never opens the database itself: the agent's image carries the typed reader.
-export function askT3(cfg: Cluster, agent: AgentCfg, question: string): unknown {
-  const ids = containers(cfg, `agentlab-agent-${agent.id}`, 'agent');
-  const first = ids[0];
+// The agent's own answer about its T3 (contracts' `runtime`, asked of its Accounts app inside its container), or why
+// there is none (one of T3, or T3's refusal in its words). The host never opens T3's database itself.
+export function askT3<C extends Call>(cfg: Cluster, agent: AgentCfg, spec: C, input: Input<C>): Output<C> | string {
+  const first = containers(cfg, `agentlab-agent-${agent.id}`, 'agent')[0];
   if (!first) return T3.STOPPED;
+  const key = (readText(`${cfg.data}/${render.ACCOUNTS_KEYS_DIR}/${agent.id}.key`) ?? '').trim();
+  const asked = curl(spec, input, `http://127.0.0.1:${render.PORTS.accounts}`, { [KEY_HEADER]: key }, ASK_T3_S);
   let rc: number;
   let out: string;
   try {
-    [rc, out] = run(['docker', 'exec', '-u', 'agent', first, 'agent-t3', question], {
+    [rc, out] = run(['docker', 'exec', '-i', '-u', 'agent', first, ...asked.argv], {
       check: false,
-      timeout: ASK_T3_S,
+      timeout: ASK_T3_S + 5,
+      input: asked.stdin,
     });
   } catch (error) {
     if (error instanceof TimeoutExpired) return T3.UNREADABLE;
     throw error;
   }
-  if (rc) return T3.UNREADABLE;
   try {
-    return JSON.parse(out) as unknown;
-  } catch {
-    return T3.UNREADABLE;
+    return answer(spec, rc, out);
+  } catch (error) {
+    return error instanceof CallError && error.status === 409 ? error.message : T3.UNREADABLE;
   }
 }
 
 // Whether a T3 turn is in progress; a stopped agent is idle, one that can't answer counts as busy.
 export function agentBusy(cfg: Cluster, agent: AgentCfg): boolean {
-  const got = askT3(cfg, agent, 'busy');
+  const got = askT3(cfg, agent, runtime.busy, {});
   if (got === T3.STOPPED) return false;
-  return typeof got === 'boolean' ? got : true;
+  return typeof got === 'object' ? got.busy : true;
 }
 
 export function agentOf(cfg: Cluster, stack: string): AgentCfg | undefined {

@@ -99,7 +99,6 @@ export function testEnv(root: string, more: Record<string, string> = {}): Env {
   return readEnv({
     HUB_CONFIG: join(root, 'cluster.json'),
     HUB_AGENT_URL: AGENT_URL,
-    HUB_T3_URL: 'http://t3/{id}',
     HUB_DOCKET_URL: DOCKET_URL,
     HUB_COMPANION_URL: COMPANION_URL,
     HUB_HOST_SOCKET: join(root, 'host.sock'),
@@ -110,7 +109,6 @@ export function testEnv(root: string, more: Record<string, string> = {}): Env {
     COMPANIONS_DIR: join(root, 'companions'),
     SECRETS_DIR: join(root, 'secrets'),
     NOTIFY_DATA: join(root, 'data'),
-    NOTIFY_T3: join(root, 'agents', '{id}', 'home', '.t3', 'userdata'),
     AGENTS_DIR: join(root, 'agents'),
     HUB_ALLOW_NONE: '1',
     BARK_URL: 'http://bark',
@@ -125,6 +123,7 @@ export function testHub(more: Record<string, string> = {}): TestHub {
   writeFileSync(join(root, 'gate-session.key'), GATE_KEY_TEXT);
   const env = testEnv(root, more);
   const up = new Upstream();
+  up.agentsRoot = join(root, 'agents');
   const background = new MemoryBackground();
   const logged: string[] = [];
   const silent: Logger = {
@@ -210,6 +209,15 @@ export async function refusal(p: Promise<unknown>): Promise<string> {
     return error instanceof Error ? error.message : String(error);
   }
   throw new Error('it was not refused');
+}
+
+// The example data's T3 folder of an agent, which its fake Accounts app reads.
+export function t3Userdata(t: TestHub, agent: string): string {
+  return join(t.root, 'agents', agent, 'home', '.t3', 'userdata');
+}
+
+export function t3Db(t: TestHub, agent: string): string {
+  return join(t3Userdata(t, agent), 'statev2.sqlite');
 }
 
 // Changes cluster.json (the hub re-reads it when it changes).

@@ -19,21 +19,30 @@ import {
   type Pending,
   type RunsRead,
 } from './db/chats.ts';
+import type { Routing } from '@agentlab/core/bridge';
+import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
+import { activity, NO_CHATS } from './db/activity.ts';
+import { projectsOf } from './db/chats.ts';
+import { chatRecord, readChats, routing, type ChatsRead } from './db/snapshot.ts';
+import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
-import { watch, type WatchAsk, type Watched } from './db/watch.ts';
+import { watch } from './db/watch.ts';
+import { busy, chatWorktrees, inflight, worktrees } from './db/worktrees.ts';
 import type { ModelSettings, Resolved } from '@agentlab/core/models';
 import type { Pick } from '@agentlab/platform/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';
 import { failure, NotSettled, T3Refused, T3Unreachable } from './errors.ts';
+import { addProject, notice, startInProject, type ProjectChat } from './host.ts';
 import { defaultSelection, modelArgs, modelId, type Model } from './models.ts';
 import { op } from './op.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { environmentId, serverStarted, type Json } from './runtime.ts';
+import { restart, up } from './server.ts';
 import { tiers } from './tiers.ts';
 
-export type { Pending, Turn, Watched, WatchAsk, Model, Pick };
+export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead };
 export type { Exec, ExecOptions, Run } from './cli.ts';
 
 // Where T3's files are: enough for reads.
@@ -46,6 +55,8 @@ export interface Where {
 export interface Config extends Where, cli.Reach {
   state: string; // a private folder of agentlab's own, for files T3's CLI reads (a check's schema)
   modelSettings?: () => ModelSettings; // the owner's model settings (Accounts' models feature); the defaults when none
+  url: string; // T3's server, e.g. http://127.0.0.1:3773
+  supervisor: string; // the supervisord.conf that runs T3's server
 }
 
 export interface ChatRuns extends RunsRead {
@@ -75,6 +86,7 @@ export interface Start {
 export const APPROVAL_REQUIRED = 'approval-required';
 
 export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
+const ROUTING_CHATS = 1500; // the newest chats a companion's routing learns its projects' words from
 
 export interface T3Reads {
   restarted: Effect.Effect<number>; // when the running T3 server started (epoch s, 0: unknown)
@@ -119,16 +131,33 @@ export interface T3Client extends T3Reads {
   ): Effect.Effect<{ thread: string; model: string }, T3Unreachable | T3Refused>;
   // drops the worktrees of the chat and the chats it started, keeping nothing: what it did
   release(thread: string): Effect.Effect<string, T3Unreachable | T3Refused>;
-  limited: Effect.Effect<unknown, T3Unreachable>; // the chats a usage limit stopped (agent-t3 limited)
-  settledRuns(runs: readonly string[]): Effect.Effect<unknown, T3Unreachable>; // why each stopped run needs no nudge
+  limited: Effect.Effect<Limited[], T3Unreachable>; // the chats a usage limit stopped
+  // why each stopped run needs no nudge
+  settledRuns(runs: readonly string[]): Effect.Effect<Record<string, string>, T3Unreachable>;
   pending(thread: string): Effect.Effect<Pending[], T3Unreachable>;
   runStatus(run: string): Effect.Effect<string, T3Unreachable>;
   submitted(run: string): Effect.Effect<unknown, T3Unreachable>; // what a check run handed T3's submit tool
   compacted(thread: string): Effect.Effect<boolean, T3Unreachable>;
   model(thread: string): Effect.Effect<string, T3Unreachable>;
   mode(thread: string): Effect.Effect<string, T3Unreachable>;
-  appIds: Effect.Effect<{ environment: string; newest: string }>; // for links into T3's app ('' each until there is)
+  live: Effect.Effect<Activity, T3Unreachable>; // how busy its chats are, with its ids for links into T3's app
   watched(ask: WatchAsk): Effect.Effect<Watched, T3Unreachable>; // a hub ping poll's read
+  busy: Effect.Effect<boolean, T3Unreachable>; // a run in progress
+  inflight: Effect.Effect<[string, string][], T3Unreachable>; // [run, thread] of the runs without a finished status
+  // per worktree path its chats' use; undefined before T3 has a database
+  worktrees: Effect.Effect<Map<string, WorktreeUse> | undefined, T3Unreachable>;
+  projects: Effect.Effect<Project[], T3Unreachable>;
+  addProject(title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused>;
+  // a chat in a project (made one first) on chatModel's pick: its thread; refused when T3 has no model to run it on
+  startInProject(s: ProjectChat): Effect.Effect<string, T3Unreachable | T3Refused>;
+  // a short notice into the owner's most recently active chat: the chat it went to, '' when there is none
+  notice(text: string): Effect.Effect<string, T3Unreachable | T3Refused>;
+  // a companion's pass: its chats' snapshots by [thread, since] and the chats with an open run
+  chats(chats: readonly [string, string][]): Effect.Effect<ChatsRead, T3Unreachable>;
+  record(thread: string): Effect.Effect<ReturnType<typeof chatRecord>, T3Unreachable>;
+  routing: Effect.Effect<Routing, T3Unreachable>; // its projects and newest chats, for routing a companion's chat
+  restartServer: Effect.Effect<void, T3Refused>; // supervisord's restart of T3's server
+  up: Effect.Effect<boolean>; // T3's server answers on its port
   selection: {
     default: () => Json | undefined; // T3's default model
   };
@@ -240,6 +269,9 @@ function settles(
 export function client(c: Config): T3Client {
   const r = reads(c);
   const read = <A>(what: string, query: (db: Db) => A) => reading(c, what, query);
+  // a read of a T3 that has no database yet (it never ran) answers `none`
+  const ifDb = <A>(what: string, query: (db: Db) => A, none: A) =>
+    Effect.suspend(() => (existsSync(c.db) ? read(what, query) : Effect.succeed(none)));
   const call = <A>(label: string, work: () => Promise<A>): Effect.Effect<A, T3Unreachable | T3Refused> =>
     Effect.tryPromise({ try: work, catch: (e) => failure(label, e) });
   const threaded = (label: string, args: string[], text: string, fallback: string) =>
@@ -318,10 +350,8 @@ export function client(c: Config): T3Client {
 
   const release = (thread: string) =>
     Effect.gen(function* release() {
-      const trees = yield* call('read its worktrees', () => cli.agentT3(c, 'worktrees-of', thread));
-      if (!isRecord(trees))
-        return yield* Effect.fail(T3Unreachable.of('T3 could not say which worktrees the chat has'));
-      const there = Object.keys(trees).filter((w) => existsSync(w));
+      const trees = yield* ifDb('its worktrees', (db) => [...chatWorktrees(db, thread).keys()], []);
+      const there = trees.filter((w) => existsSync(w));
       if (!there.length) return 'no worktrees left';
       const done = yield* Effect.promise(() =>
         c.exec(['agent-worktree-remove'], {
@@ -344,13 +374,6 @@ export function client(c: Config): T3Client {
       if (!run) return yield* Effect.fail(T3Refused.of('ask a check: T3 did not take it'));
       return run;
     });
-
-  const helper = (label: string, ...args: string[]) =>
-    Effect.flatMap(
-      Effect.promise(() => cli.agentT3(c, ...args)),
-      (got) =>
-        got === undefined ? Effect.fail(T3Unreachable.of(`${label}: agent-t3 could not say`)) : Effect.succeed(got),
-    );
 
   return {
     ...r,
@@ -435,12 +458,17 @@ export function client(c: Config): T3Client {
         }),
       ),
     release: (thread) => op('release', { chat: thread }, release(thread)),
-    limited: op('limited', {}, helper('read the limited chats', 'limited'), 'onError'),
+    // no database yet: no chats, so nothing a limit stopped and every run gone
+    limited: op('limited', {}, ifDb('the limited chats', (db) => limited(db, Date.now() / 1000), []), 'onError'),
     settledRuns: (runs) =>
       op(
         'settled-runs',
         {},
-        runs.length ? helper('read settled runs', 'settled', ...runs) : Effect.succeed({}),
+        ifDb(
+          'settled runs',
+          (db) => settled(db, runs),
+          Object.fromEntries(runs.map((run) => [run, SETTLED_BY.deleted])),
+        ),
         'onError',
       ),
     pending: (thread) =>
@@ -494,15 +522,37 @@ export function client(c: Config): T3Client {
         read('its mode', (db) => modeOf(db, thread)),
         'onError',
       ),
-    appIds: Effect.sync(() => {
-      let newest = '';
-      try {
-        newest = readT3(c.db, newestOwnerChat);
-      } catch {
-        newest = ''; // no database yet
-      }
-      return { environment: environmentId(c.userdata), newest };
-    }),
+    live: op(
+      'live',
+      {},
+      Effect.map(ifDb('its chats', activity, NO_CHATS), (chats) => ({
+        environment: environmentId(c.userdata),
+        ...chats,
+      })),
+      'onError',
+    ),
+    busy: op('busy', {}, ifDb('its runs', busy, false), 'onError'),
+    inflight: op('inflight', {}, ifDb<[string, string][]>('its runs', inflight, []), 'onError'),
+    worktrees: op('worktrees', {}, ifDb('its worktrees', (db) => worktrees(db), undefined), 'onError'),
+    projects: op('projects', {}, ifDb('its projects', projectsOf, []), 'onError'),
+    addProject: (title, path) => addProject(cli.inAgent(c), title, path),
+    startInProject: (s) => startInProject(cli.inAgent(c), c.userdata, s),
+    notice: (text) => notice(cli.inAgent(c), ifDb('its newest chat', newestOwnerChat, ''), text),
+    chats: (chats) =>
+      op(
+        'chats',
+        {},
+        ifDb(
+          'its chats',
+          (db) => readChats(db, chats, Date.now() / 1000, serverStarted(c.userdata)),
+          { snapshots: {}, open: [] },
+        ),
+        'onError',
+      ),
+    record: (thread) => op('record', { chat: thread }, read('its record', (db) => chatRecord(db, thread)), 'onError'),
+    routing: op('routing', {}, ifDb('its projects', (db) => routing(db, ROUTING_CHATS), { projects: [], chats: [] })),
+    restartServer: restart(c.exec, c.supervisor),
+    up: up(c.url),
     watched: (ask) =>
       op(
         'watched',

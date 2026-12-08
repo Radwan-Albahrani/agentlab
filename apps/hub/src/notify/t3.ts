@@ -1,77 +1,41 @@
-// Reading an agent's T3 database (statev2.sqlite, read-only through @agentlab/t3/db) for what a ping says and how busy
-// the agent is (counts only), and its failed and paused chats for its owner alone.
-import {
-  epoch,
-  isActive,
-  isSubagent,
-  isWorker,
-  newestOwnerChat,
-  readT3,
-  Request,
-  Run,
-  stamp,
-  Thread,
-  type T3,
-} from '@agentlab/t3/db';
-import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'drizzle-orm';
-import { limited, limitStops, settled, type Limited } from '@agentlab/t3/db/stopped';
-import { lastTexts, runErrors, watch, type WatchAsk, type Watched } from '@agentlab/t3/db/watch';
-import { readFileSync } from 'node:fs';
+// Each agent's T3 as its Accounts app tells it (contracts' `runtime`): what a ping says and how busy the agent is
+// (counts only), and its failed and paused chats for its owner alone. An answer is kept and asked again behind the
+// kept one, so a request never waits on an agent.
+import type { Activity, PausedChat, RunningChat, SinceFailing, WatchAsk, Watched } from '@agentlab/core/runtime';
 import { text } from '../shapes.ts';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import { short, lastQuestion, plain } from './text.ts';
-import type { LiveAsk } from './t3worker.ts';
 
 export type Json = Record<string, unknown>;
+export type { PausedChat, RunningChat, SinceFailing };
 
-export interface AppIds {
-  environment: string;
-  newest: string;
-}
-
-// For an agent whose T3 files the hub may not read (the host agent): how to ask it for its ids; null for the rest.
-export type AskIds = (profile: string) => (() => Promise<AppIds>) | null;
+// How busy an agent's chats are, from its Accounts app.
+export type ActivityOf = (profile: string) => Promise<Activity>;
 
 // The runs whose restart (the resumer's nudge) the agent's owner cancelled, from its Accounts app.
 export type CancelledOf = (profile: string) => Promise<string[]>;
 
-// For an agent whose T3 files the hub may not read (the host agent): how to ask it what a ping poll reads; null for
-// the rest.
-export type WatchOf = (profile: string) => ((ask: WatchAsk) => Promise<Watched>) | null;
+// What one ping poll reads of the agent's T3, from its Accounts app.
+export type WatchOf = (profile: string, ask: WatchAsk) => Promise<Watched>;
 
-export class T3Files {
-  private readonly template: string; // tests: '<folder>/{id}/...'
-  private readonly agentDir: (id: string) => string;
-  private readonly newest = new Map<string, [number, string]>(); // agent -> (when looked up, its newest chat)
-  private readonly askIds: AskIds;
-  private readonly asked = new Map<string, [number, AppIds]>(); // agent -> (when answered, its ids)
-  private readonly asking = new Set<string>();
-  private readonly lives = new Map<string, [number, LiveRead]>(); // agent -> (when read, how busy it was)
-  private readonly reading = new Set<string>();
+export class T3Activity {
+  private readonly activityOf: ActivityOf;
   private readonly cancelledOf: CancelledOf;
+  private readonly watchOf: WatchOf;
+  private readonly kept = new Map<string, [number, Activity]>(); // agent -> (when answered, its activity)
+  private readonly asking = new Map<string, Promise<Activity | undefined>>();
   private readonly cancels = new Map<string, [number, ReadonlySet<string>]>(); // agent -> (when asked, cancelled runs)
   private readonly cancelling = new Set<string>();
-  private readonly watchOf: WatchOf;
 
-  constructor(
-    template: string,
-    agentDir: (id: string) => string,
-    askIds: AskIds = () => null,
-    cancelledOf: CancelledOf = () => Promise.resolve([]),
-    watchOf: WatchOf = () => null,
-  ) {
-    this.template = template;
-    this.agentDir = agentDir;
-    this.askIds = askIds;
+  constructor(activityOf: ActivityOf, cancelledOf: CancelledOf, watchOf: WatchOf) {
+    this.activityOf = activityOf;
     this.cancelledOf = cancelledOf;
     this.watchOf = watchOf;
   }
 
-  // What one ping poll reads of the agent's T3 database: read here, or asked of the agent.
-  async watch(profile: string, ask: WatchAsk): Promise<Watched> {
-    const asked = this.watchOf(profile);
-    if (asked) return asked(ask);
-    return this.read(profile, (db) => watch(db, ask));
+  // What one ping poll reads of the agent's T3.
+  watch(profile: string, ask: WatchAsk): Promise<Watched> {
+    return this.watchOf(profile, ask);
   }
 
   // The agent's cancelled restarts as last asked, asked again behind the answer once NEWEST_TTL s old (the first look
@@ -97,45 +61,39 @@ export class T3Files {
     this.cancels.set(profile, [performance.now(), new Set(runs)]);
   }
 
-  // The asked agent's last answer, asked again behind it once NEWEST_TTL s old (the first look has none yet).
-  private remoteIds(profile: string, ask: () => Promise<AppIds>): AppIds | undefined {
-    const kept = this.asked.get(profile);
-    if ((!kept || performance.now() - kept[0] >= NEWEST_TTL * 1000) && !this.asking.has(profile)) {
-      this.asking.add(profile);
-      void ask()
-        .then(
-          (ids) => {
-            this.asked.set(profile, [performance.now(), ids]);
-          },
-          () => undefined,
-        )
-        .finally(() => this.asking.delete(profile));
-    }
+  // The agent's last answer, asked again behind it once LIVE_FRESH ms old (the first look has none yet); an agent that
+  // can't answer keeps its last one.
+  activity(profile: string): Activity | undefined {
+    const kept = this.kept.get(profile);
+    if (!kept || performance.now() - kept[0] >= LIVE_FRESH) void this.fresh(profile);
     return kept?.[1];
+  }
+
+  // The agent's answer asked now (joining one already asked), kept for the sync reads; the last one when it can't say.
+  fresh(profile: string): Promise<Activity | undefined> {
+    const asked = this.asking.get(profile);
+    if (asked) return asked;
+    const made = this.activityOf(profile)
+      .then(
+        (a) => {
+          this.kept.set(profile, [performance.now(), a]);
+          return a;
+        },
+        () => this.kept.get(profile)?.[1],
+      )
+      .finally(() => this.asking.delete(profile));
+    this.asking.set(profile, made);
+    return made;
+  }
+
+  // The first answer of each of these agents that has none yet, so a screen's first look counts its chats.
+  async ready(profiles: readonly string[]): Promise<void> {
+    await Promise.all(profiles.filter((p) => !this.kept.has(p)).map((p) => this.fresh(p)));
   }
 
   // The agent's T3 environment id, which its chat links name ('' until known).
   environment(profile: string): string {
-    const ask = this.askIds(profile);
-    if (ask) return this.remoteIds(profile, ask)?.environment ?? '';
-    try {
-      return readFileSync(`${this.userdata(profile)}/environment-id`, 'utf8').trim();
-    } catch {
-      return '';
-    }
-  }
-
-  userdata(profile: string): string {
-    if (this.template) return this.template.replaceAll('{id}', profile);
-    return `${this.agentDir(profile)}/home/.t3/userdata`;
-  }
-
-  db(profile: string): string {
-    return `${this.userdata(profile)}/statev2.sqlite`;
-  }
-
-  read<T>(profile: string, read: (db: T3) => T): T {
-    return readT3(this.db(profile), read);
+    return this.activity(profile)?.environment ?? '';
   }
 
   // A t3code:// link that opens this chat in the T3 iPhone app ('' until the app is paired).
@@ -144,92 +102,40 @@ export class T3Files {
     return env ? `t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(tid)}` : '';
   }
 
-  // Link to the agent's most recent owner-started chat, or '' (looked up at most every NEWEST_TTL s).
+  // Link to the agent's most recent owner-started chat, or ''.
   newestChatLink(profile: string): string {
-    const ask = this.askIds(profile);
-    if (ask) {
-      const newest = this.remoteIds(profile, ask)?.newest ?? '';
-      return newest ? this.threadLink(profile, newest) : '';
-    }
-    const kept = this.newest.get(profile);
-    let tid = kept?.[1] ?? '';
-    if (!kept || performance.now() - kept[0] >= NEWEST_TTL * 1000) {
-      try {
-        tid = this.read(profile, newestOwnerChat);
-      } catch {
-        return '';
-      }
-      if (tid) this.newest.set(profile, [performance.now(), tid]); // no chat yet is asked again: the first shows at once
-    }
-    return tid ? this.threadLink(profile, tid) : '';
+    const newest = this.activity(profile)?.newest ?? '';
+    return newest ? this.threadLink(profile, newest) : '';
   }
 
-  // How busy the agent is (readLive): read here the first time, then at most LIVE_FRESH ms old, read again on the
-  // reader thread behind the answer, so a request never waits on T3's large database.
+  // How busy the agent is, without the paused chats whose restart the owner cancelled.
   live(profile: string): Live {
-    const kept = this.lives.get(profile);
-    if (!kept) {
-      const out = this.readLive(profile);
-      this.lives.set(profile, [performance.now(), out]);
-      return counted(out, this.cancelled(profile));
-    }
-    if (performance.now() - kept[0] >= LIVE_FRESH && !this.reading.has(profile)) {
-      this.reading.add(profile);
-      void liveOffLoop(this.db(profile))
-        .then(
-          (out) => {
-            this.lives.set(profile, [performance.now(), out]);
-          },
-          () => undefined,
-        )
-        .finally(() => this.reading.delete(profile));
-    }
-    return counted(kept[1], this.cancelled(profile));
+    const a = this.activity(profile);
+    if (!a) return { ...NO_LIVE };
+    const { chats, running, background, waiting, done, failed, recovered } = a;
+    const left = this.paused(profile);
+    const resets = left.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
+    const resumesAt = resets.length ? Math.min(...resets) : null;
+    return { chats, running, background, waiting, done, failed, recovered, limited: left.length, resumesAt };
   }
 
-  private readLive(profile: string): LiveRead {
-    try {
-      return this.read(profile, (db) => readLive(db));
-    } catch {
-      // no database yet (an agent that never ran T3), or T3 holds a lock past the timeout
-      return { ...NO_LIVE, paused: [] };
-    }
-  }
-
-  // The chats a usage limit paused (pausedChats), but those whose restart the owner cancelled; for the agent's owner.
+  // The chats a usage limit paused, but those whose restart the owner cancelled; for the agent's owner.
   paused(profile: string, cancelled: ReadonlySet<string> = this.cancelled(profile)): PausedChat[] {
-    try {
-      return this.read(profile, (db) => pausedChats(db)).filter((c) => !cancelled.has(c.run));
-    } catch {
-      return [];
-    }
+    return (this.activity(profile)?.paused ?? []).filter((c) => !cancelled.has(c.run));
   }
 
-  // The chats that failed in the last hours (failedChats), for the agent's owner; none when T3 can't be read.
+  // The chats that failed in the last hours, for the agent's owner; none until the agent answers.
   failed(profile: string): FailedChat[] {
-    try {
-      return this.read(profile, (db) => failedChats(db));
-    } catch {
-      return [];
-    }
+    return (this.activity(profile)?.failedChats ?? []).map(({ error, said, ...c }) => ({
+      ...c,
+      reason: short(plain(error), 200) || short(plain(said), 200) || 'It stopped with an error.',
+    }));
   }
 }
 
 // The runs of these nudges whose restart the owner cancelled.
 export const cancelledRuns = (nudges: readonly { run: string; state: string }[]): string[] =>
   nudges.filter((n) => n.state === 'cancelled').map((n) => n.run);
-
-// What readLive reads: the counts, with the paused chats' runs so the owner's cancelled restarts can be left out.
-export interface LiveRead extends Live {
-  paused: { run: string; resets_at: number | null }[];
-}
-
-// The live counts without the paused chats whose restart the owner cancelled: nobody continues those.
-export function counted({ paused, ...live }: LiveRead, cancelled: ReadonlySet<string>): Live {
-  const left = paused.filter((p) => !cancelled.has(p.run));
-  const resets = left.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
-  return { ...live, limited: left.length, resumesAt: resets.length ? Math.min(...resets) : null };
-}
 
 const NO_LIVE: Live = {
   chats: [],
@@ -243,206 +149,7 @@ const NO_LIVE: Live = {
   resumesAt: null,
 };
 export const LIVE_FRESH = 2_000; // ms
-
-type LiveAnswer = { id: number; ok: true; live: LiveRead } | { id: number; ok: false; error: string };
-
-let reader: Worker | null = null;
-let asks = 0;
-const waiting = new Map<number, (a: LiveAnswer) => void>();
-
-// The T3 reader thread (t3worker.ts), started on first use; one that crashed fails what waited on it and is replaced.
-function readerThread(): Worker {
-  if (reader) return reader;
-  const w = new Worker(new URL('t3worker.ts', import.meta.url).href);
-  w.unref(); // it never keeps the hub (or a test run) alive
-  w.onmessage = (event: MessageEvent<LiveAnswer>) => {
-    waiting.get(event.data.id)?.(event.data);
-    waiting.delete(event.data.id);
-  };
-  w.onerror = (event: ErrorEvent) => {
-    for (const [id, done] of waiting) done({ id, ok: false, error: event.message || 'the T3 reader stopped' });
-    waiting.clear();
-    if (reader === w) reader = null;
-    w.terminate();
-  };
-  reader = w;
-  return w;
-}
-
-// readLive of the database at `path` on the reader thread.
-async function liveOffLoop(path: string): Promise<LiveRead> {
-  const ask: LiveAsk = { id: ++asks, path };
-  const a = await new Promise<LiveAnswer>((resolve) => {
-    waiting.set(ask.id, resolve);
-    readerThread().postMessage(ask);
-  });
-  if (!a.ok) throw new Error(a.error);
-  return a.live;
-}
-
-// How busy the agent is, as counts only: chats running (the owner's, and background ones such as a companion's),
-// waiting on an answer, finished or failed in the last hours, and paused by a usage limit (a limit stop is no
-// failure: the resumer continues it). Subagents don't count as chats of their own.
-export function readLive(db: T3, at = Date.now() / 1000): LiveRead {
-  const out: Live = { ...NO_LIVE };
-  const cutoff = stamp(at - RECENT_S);
-  const worker = sql<number>`${isWorker()}`;
-  const active = db
-    .select({ worker, n: countDistinct(Thread.threadId) })
-    .from(Run)
-    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-    .where(and(isActive(), isNull(Thread.deletedAt), not(isSubagent())))
-    .groupBy(worker)
-    .all();
-  for (const { worker: background, n } of active) {
-    if (background) out.background += n;
-    else out.running += n;
-  }
-  const waiting = db
-    .select({ n: countDistinct(Request.threadId) })
-    .from(Request)
-    .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt)))
-    .get();
-  out.waiting = waiting?.n ?? 0;
-  const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
-  const done = db
-    .select({ n: countDistinct(Thread.threadId) })
-    .from(Run)
-    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-    .where(and(recent, eq(Run.status, 'completed')))
-    .get();
-  out.done = done?.n ?? 0;
-  const failed = failedRuns(db, cutoff);
-  const since = sinceFailing(db, failed);
-  out.failed = failed.length;
-  out.recovered = [...since.values()].filter((s) => s === 'recovered').length;
-  out.chats = activeChats(db);
-  const paused = pausedChats(db, at).map((p) => ({ run: p.run, resets_at: p.resets_at }));
-  return { ...counted({ ...out, paused }, new Set()), paused };
-}
-
-// The chats working or waiting on an answer, newest first; a subagent is part of its lead's.
-function activeChats(db: T3): RunningChat[] {
-  const worker = sql<number>`${isWorker()}`;
-  const running = db
-    .select({ thread: Thread.threadId, title: Thread.title, since: sql<string>`max(${Run.requestedAt})`, worker })
-    .from(Run)
-    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-    .where(and(isActive(), isNull(Thread.deletedAt), not(isSubagent())))
-    .groupBy(Thread.threadId)
-    .all();
-  const asking = db
-    .select({ thread: Thread.threadId, title: Thread.title, since: sql<string>`min(${Request.createdAt})`, worker })
-    .from(Request)
-    .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), not(isSubagent())))
-    .groupBy(Thread.threadId)
-    .all();
-  const waiting = new Set(asking.map((c) => c.thread));
-  const chats = new Map<string, RunningChat>();
-  for (const c of [...asking, ...running])
-    chats.set(c.thread, {
-      thread: c.thread,
-      title: c.title ?? '',
-      since: epoch(c.since),
-      waiting: waiting.has(c.thread),
-      background: Boolean(c.worker),
-    });
-  return [...chats.values()].toSorted((a, b) => b.since - a.since);
-}
-
-// A chat a usage limit paused, as Live.limited counts it.
-export interface PausedChat extends Limited {
-  background: boolean; // started through T3's API, e.g. a companion's review
-}
-
-// The chats behind Live.limited, newest stop first: a subagent's folds into its lead's, and a settled chat (marked
-// settled in T3, written in since) is continued by nobody, so both are left out.
-export function pausedChats(db: T3, at = Date.now() / 1000): PausedChat[] {
-  const stopped = limited(db, at);
-  if (!stopped.length) return [];
-  const done = settled(
-    db,
-    stopped.map((p) => p.run),
-  );
-  const paused = stopped.filter((p) => !done[p.run]);
-  if (!paused.length) return [];
-  const kinds = db
-    .select({ thread: Thread.threadId, subagent: sql<number>`${isSubagent()}`, worker: sql<number>`${isWorker()}` })
-    .from(Thread)
-    .where(
-      inArray(
-        Thread.threadId,
-        paused.map((p) => p.thread),
-      ),
-    )
-    .all();
-  const kind = new Map(kinds.map((k) => [k.thread, k]));
-  return paused
-    .filter((p) => !kind.get(p.thread)?.subagent)
-    .map((p) => ({ ...p, background: Boolean(kind.get(p.thread)?.worker) }))
-    .toSorted((a, b) => b.stopped - a.stopped);
-}
-
-interface FailedRun {
-  run: string;
-  thread: string;
-  status: string | null;
-  done: string | null;
-  title: string | null;
-  worker: number;
-}
-
-// Each chat's newest run that failed since `cutoff`, newest first; a usage-limit stop is no failure.
-function failedRuns(db: T3, cutoff: string): FailedRun[] {
-  const rows = db
-    .select({
-      run: Run.runId,
-      thread: Run.threadId,
-      status: Run.status,
-      done: Run.completedAt,
-      title: Thread.title,
-      worker: sql<number>`${isWorker()}`,
-    })
-    .from(Run)
-    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-    .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), eq(Run.status, 'failed')))
-    .orderBy(desc(Run.completedAt))
-    .all();
-  const stops = limitStops(db, rows);
-  const seen = new Set<string>();
-  return rows.filter((r) => {
-    if (stops.get(r.run)?.[0] || seen.has(r.thread)) return false;
-    seen.add(r.thread);
-    return true;
-  });
-}
-
-export type SinceFailing = 'failed' | 'working' | 'recovered';
-
-// What each failed chat did after its failure: working again now, finished a run since, or nothing yet.
-function sinceFailing(db: T3, failed: readonly FailedRun[]): Map<string, SinceFailing> {
-  const out = new Map<string, SinceFailing>(failed.map((r) => [r.thread, 'failed']));
-  if (!failed.length) return out;
-  const threads = [...out.keys()];
-  const later = db
-    .select({ thread: Run.threadId, status: Run.status, done: Run.completedAt, active: sql<number>`${isActive()}` })
-    .from(Run)
-    .where(inArray(Run.threadId, threads))
-    .all();
-  const failedAt = new Map(failed.map((r) => [r.thread, r.done ?? '']));
-  for (const r of later) {
-    if (r.active) out.set(r.thread, 'working');
-    else if (
-      r.status === 'completed' &&
-      (r.done ?? '') > (failedAt.get(r.thread) ?? '') &&
-      out.get(r.thread) !== 'working'
-    )
-      out.set(r.thread, 'recovered');
-  }
-  return out;
-}
+export const NEWEST_TTL = 10; // s
 
 // A chat that failed in the last hours: what it is, when and why it failed, and whether it has worked since.
 export interface FailedChat {
@@ -452,45 +159,6 @@ export interface FailedChat {
   reason: string;
   background: boolean; // started through T3's API, e.g. a companion's review
   since: SinceFailing;
-}
-
-// The chats behind Live.failed, newest failure first.
-export function failedChats(db: T3, at = Date.now() / 1000): FailedChat[] {
-  const failed = failedRuns(db, stamp(at - RECENT_S));
-  if (!failed.length) return [];
-  const since = sinceFailing(db, failed);
-  const runs = new Set(failed.map((r) => r.run));
-  const errors = runErrors(db, new Set(failed.map((r) => r.thread)), runs);
-  const said = lastTexts(db, runs);
-  return failed.map((r) => ({
-    thread: r.thread,
-    title: r.title ?? '',
-    at: epoch(r.done),
-    reason: errorReason(errors.get(r.run)) || short(plain(said.get(r.run)), 200) || 'It stopped with an error.',
-    background: Boolean(r.worker),
-    since: since.get(r.thread) ?? 'failed',
-  }));
-}
-
-// The words of a T3 `error` turn item: its failure's message, else its own message or title.
-function errorReason(item: Json | undefined): string {
-  if (!item) return '';
-  const failure = item['failure'];
-  const f = typeof failure === 'object' && failure !== null ? (failure as Json) : {};
-  const words = [f['message'], item['message'], item['title']].find((w) => typeof w === 'string' && w.trim());
-  return typeof words === 'string' ? short(plain(words), 200) : '';
-}
-
-export const NEWEST_TTL = 10; // s
-export const RECENT_S = 6 * 3600;
-
-// A chat that is working or waits on its owner right now; for the agent's owner alone.
-export interface RunningChat {
-  thread: string;
-  title: string;
-  since: number; // epoch seconds its run was asked for
-  waiting: boolean; // asking a question or an approval
-  background: boolean; // started through T3's API, e.g. a companion's review
 }
 
 export interface Live {

@@ -1,7 +1,10 @@
-// What a companion reads of its chats in T3's database, free of any config so its T3 reader thread can run it too: a
-// chat's snapshot, its latest error, the chats with an open run, what a side answer tells of a chat, the projects.
-import { and, asc, desc, eq, gt, inArray, isNull, like, not, sql } from 'drizzle-orm';
+// What a companion reads of its chats in T3's database, answered by the agent's Accounts app over the companion's
+// bridge (contracts' `bridge.read`, `bridge.record`, `bridge.routing`): a chat's snapshot, the chats with an open run,
+// what a side answer tells of a chat, the projects.
+import { readKey, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
+import { and, asc, desc, eq, gt, inArray, isNull, like, max, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
+import { stopCause } from '../ended.ts';
 import {
   answeredByMessage,
   epoch,
@@ -9,30 +12,20 @@ import {
   isAsk,
   isOpen,
   parentOf,
-  readT3,
   textOf,
   typedInT3,
   type T3,
 } from './index.ts';
+import { fromRun } from './limits.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 import { settled } from './stopped.ts';
 
 type Json = Record<string, unknown>;
 
-// A chat's state at a glance: its runs, new answers, open questions, workers and pull requests.
-export interface Snapshot {
-  running: boolean;
-  last_status: string | null;
-  last_done: string | null;
-  messages: [string, string | null, string | null][]; // [id, created_at, text] of new answers
-  requests: [string, string | null, Json][]; // [id, kind, its turn item] of questions the chat waits on
-  asked: Json[]; // questions answered by any message (the turn ended on them)
-  workers: [string, string | null, boolean][]; // [thread id, title, running]
-  prs: Json[];
-  interrupted_at: string | null;
-  typed: string | null; // the chat's latest ask when the owner typed it in T3 itself, else null
-  title?: string | null; // the chat's title now (it is renamed by the agent or in T3)
-}
+export type { Snapshot };
+
+// What snapshotIn reads; the rest of a Snapshot is judged from it (chatSnapshot).
+type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit'>;
 
 // A worker chat of a lead: [thread id, title, updated_at, has an open run].
 export type Child = [string, string | null, string | null, boolean];
@@ -67,7 +60,7 @@ const NATIVE_AGENT = /native-thread.*?([0-9a-f]{12,})$/;
 const SUBAGENT_STALE = 20 * 60;
 
 // A Claude subagent's chat has no T3 runs: it is working until the lead hears its report (by its agent id).
-export function subagentBusy(wTid: string, updated: string | null, reported: readonly string[], now?: number): boolean {
+function subagentBusy(wTid: string, updated: string | null, reported: readonly string[], now?: number): boolean {
   const m = NATIVE_AGENT.exec(wTid);
   const id = m?.[1];
   if (!id) return false;
@@ -103,8 +96,8 @@ export function workersOf(db: T3, leads: string[]): Map<string, Child[]> {
   return out;
 }
 
-// One chat's snapshot (its new answers after `sinceIso`); `children` when workersOf already read them.
-export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, children?: Child[]): Snapshot {
+// One chat's read (its new answers after `sinceIso`); `children` when workersOf already read them.
+function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, children?: Child[]): Read {
   const openRun = db
     .select({ id: Run.runId })
     .from(Run)
@@ -176,6 +169,12 @@ export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, c
     .all();
   const payloads = new Map(rows.map((r) => [r.id, r.payload]));
   const title = rows.find((r) => r.id === tid)?.title ?? null;
+  const requested =
+    db
+      .select({ at: max(Run.requestedAt) })
+      .from(Run)
+      .where(eq(Run.threadId, tid))
+      .get()?.at ?? null;
   const lead = payloads.get(tid);
   const prs = lead ? list(lead['pullRequests']) : [];
   for (const [w] of workers) {
@@ -188,6 +187,7 @@ export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, c
     running: Boolean(openRun),
     last_status: lastRun?.[0] ?? null,
     last_done: lastRun?.[1] ?? null,
+    requested,
     messages: msgs,
     requests: pending
       .filter((p) => !p.byMessage)
@@ -202,7 +202,7 @@ export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, c
 }
 
 // The chat's latest `error` turn item, as T3 wrote it (JSON), or ''.
-export function runErrorIn(db: T3, tid: string): string {
+function runErrorIn(db: T3, tid: string): string {
   const payload = db
     .select({ payload: TurnItem.payload })
     .from(TurnItem)
@@ -214,7 +214,7 @@ export function runErrorIn(db: T3, tid: string): string {
 }
 
 // The chats with an open run, and their parents.
-export function openChatsIn(db: T3): string[] {
+function openChatsIn(db: T3): string[] {
   const rows = db
     .select({ thread: Run.threadId, parent: field(Thread.payload, 'lineage.parentThreadId') })
     .from(Run)
@@ -224,34 +224,57 @@ export function openChatsIn(db: T3): string[] {
   return [...new Set(rows.flatMap((r) => [r.thread, r.parent]).filter((t): t is string => Boolean(t)))];
 }
 
-// One pass's reads, done together in one opening of the database: each chat's snapshot (by `thread since`), the
-// latest error of each chat whose last run failed, and the chats with an open run.
-export interface Batch {
-  snapshots: Record<string, Snapshot>;
-  errors: Record<string, string>;
+// A chat's snapshot at `now`: its read, its last run's error when that failed, whether a usage limit stopped that run
+// (from its error item and its last answer), and who cut a cancelled or interrupted run (`restart`: when the running
+// T3 server started, epoch s).
+function chatSnapshot(db: T3, tid: string, since: string, now: number, restart: number, kids?: Child[]): Snapshot {
+  const read = snapshotIn(db, tid, since, now, kids);
+  const error = read.last_status === 'failed' ? runErrorIn(db, tid) : '';
+  const ended = read.last_status === 'failed' || read.last_status === 'completed';
+  const stopped = read.last_done ? epoch(read.last_done) : now;
+  const cut = (at: string | null) => (at ? stopCause({ ended: epoch(at) }, restart, now) : null);
+  return {
+    ...read,
+    last_cut: read.last_status === 'cancelled' ? cut(read.last_done) : null,
+    interrupted_cut: cut(read.interrupted_at),
+    error,
+    limit: ended ? fromRun(error, [lastAnswer(db, tid)], stopped) : [false, null],
+  };
+}
+
+export interface ChatsRead {
+  snapshots: Record<string, Snapshot>; // by readKey(thread, since)
   open: string[];
 }
 
-export function batchKey(tid: string, since: string): string {
-  return `${tid} ${since}`;
+// One companion pass's reads, in one opening of the database: each chat's snapshot by `[thread, since]`, and the chats
+// with an open run.
+export function readChats(db: T3, chats: readonly [string, string][], now: number, restart: number): ChatsRead {
+  const kids = workersOf(db, [...new Set(chats.map(([t]) => t))]);
+  const snapshots: Record<string, Snapshot> = {};
+  for (const [tid, since] of chats) snapshots[readKey(tid, since)] = chatSnapshot(db, tid, since, now, restart, kids.get(tid));
+  return { snapshots, open: openChatsIn(db) };
 }
 
-export function readBatch(path: string, chats: [string, string][], now: number): Batch {
-  return readT3(path, (db) => {
-    const kids = workersOf(db, [...new Set(chats.map(([t]) => t))]);
-    const snapshots: Record<string, Snapshot> = {};
-    const errors: Record<string, string> = {};
-    for (const [tid, since] of chats) {
-      const s = snapshotIn(db, tid, since, now, kids.get(tid));
-      snapshots[batchKey(tid, since)] = s;
-      if (s.last_status === 'failed') errors[tid] = runErrorIn(db, tid);
-    }
-    return { snapshots, errors, open: openChatsIn(db) };
-  });
+// What a side answer and a status reply tell of a chat, with its run that ended last and why that chat counts as
+// settled ('' while it does not; ['', ''] with none): the Accounts app adds a cancelled restart.
+export function chatRecord(db: T3, tid: string): Omit<ChatRecord, 'pause_closed'> & { ended: [string, string] } {
+  const workers = (workersOf(db, [tid]).get(tid) ?? []).map(([w]) => w);
+  return {
+    open_since: openRunSince(db, tid),
+    last_answer: lastAnswer(db, tid),
+    question: waitingQuestion(db, tid),
+    first_ask: firstAsk(db, tid),
+    asks: said(db, tid, 'user', 6),
+    said: said(db, tid, 'assistant', 12),
+    steps: stepsOf(db, [tid], 6).get(tid) ?? [],
+    worker_steps: Object.fromEntries(stepsOf(db, workers, 2)),
+    ended: lastEnded(db, tid),
+  };
 }
 
 // The chat's run that ended last, and why its chat counts as settled ('' while it does not); ['', ''] with none.
-export function lastEnded(db: T3, tid: string): [run: string, settledBy: string] {
+function lastEnded(db: T3, tid: string): [run: string, settledBy: string] {
   const last = db
     .select({ run: Run.runId })
     .from(Run)
@@ -270,7 +293,7 @@ const STEP_TEXT: Readonly<Record<string, string>> = {
 };
 
 // Each chat's latest steps, oldest first: what it thought, said and ran, one short line each.
-export function stepsOf(db: T3, tids: string[], limit: number): Map<string, string[]> {
+function stepsOf(db: T3, tids: string[], limit: number): Map<string, string[]> {
   const out = new Map<string, string[]>(tids.map((t) => [t, []]));
   if (!tids.length) return out;
   const ranked = db
@@ -309,7 +332,7 @@ export function stepsOf(db: T3, tids: string[], limit: number): Map<string, stri
 }
 
 // The chat's latest finished messages by `role`, oldest first: [created_at, text with its whitespace collapsed].
-export function said(db: T3, tid: string, role: string, limit: number): [string | null, string][] {
+function said(db: T3, tid: string, role: string, limit: number): [string | null, string][] {
   const rows = db
     .select({ at: Message.createdAt, text: textOf(Message.payload) })
     .from(Message)
@@ -321,7 +344,7 @@ export function said(db: T3, tid: string, role: string, limit: number): [string 
 }
 
 // The chat's first message from its owner (what it was asked), or ''.
-export function firstAsk(db: T3, tid: string): string {
+function firstAsk(db: T3, tid: string): string {
   return (
     db
       .select({ text: textOf(Message.payload) })
@@ -333,20 +356,8 @@ export function firstAsk(db: T3, tid: string): string {
   );
 }
 
-// A run of the chat was asked for after `iso`.
-export function runAfter(db: T3, tid: string, iso: string): boolean {
-  return Boolean(
-    db
-      .select({ id: Run.runId })
-      .from(Run)
-      .where(and(eq(Run.threadId, tid), gt(Run.requestedAt, iso)))
-      .limit(1)
-      .get(),
-  );
-}
-
 // When the chat's oldest open run was asked for, or null with none.
-export function openRunSince(db: T3, tid: string): string | null {
+function openRunSince(db: T3, tid: string): string | null {
   return (
     db
       .select({ at: Run.requestedAt })
@@ -358,7 +369,7 @@ export function openRunSince(db: T3, tid: string): string | null {
   );
 }
 
-export function lastAnswer(db: T3, tid: string): string {
+function lastAnswer(db: T3, tid: string): string {
   return (
     db
       .select({ text: textOf(Message.payload) })
@@ -371,7 +382,7 @@ export function lastAnswer(db: T3, tid: string): string {
 }
 
 // An open question box; a question answered by message just takes the next message.
-export function waitingQuestion(db: T3, tid: string): boolean {
+function waitingQuestion(db: T3, tid: string): boolean {
   return Boolean(
     db
       .select({ id: Request.runtimeRequestId })
@@ -389,13 +400,14 @@ export function waitingQuestion(db: T3, tid: string): boolean {
   );
 }
 
-// T3's projects and its newest chats (up to `limit`), for routing a new chat.
-export interface ProjectRows {
-  projects: { id: string; title: string | null; root: string | null }[];
-  chats: { project: string | null; title: string | null; payload: Json }[];
+// The repositories of a chat's pull requests, lower case.
+function reposOf(payload: Json): string[] {
+  const repos = list(payload['pullRequests']).map((pr) => pr['repository']);
+  return [...new Set(repos.filter((r): r is string => typeof r === 'string' && r !== '').map((r) => r.toLowerCase()))];
 }
 
-export function projectRows(db: T3, limit: number): ProjectRows {
+// T3's projects and its newest chats (up to `limit`), for routing a new chat.
+export function routing(db: T3, limit: number): Routing {
   const projects = db
     .select({ id: Project.projectId, title: Project.title, root: Project.workspaceRoot })
     .from(Project)
@@ -407,6 +419,7 @@ export function projectRows(db: T3, limit: number): ProjectRows {
     .where(isNull(Thread.deletedAt))
     .orderBy(desc(Thread.createdAt))
     .limit(limit)
-    .all();
+    .all()
+    .map((c) => ({ project: c.project, title: c.title, repos: reposOf(c.payload) }));
   return { projects, chats };
 }

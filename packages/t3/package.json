@@ -6,7 +6,6 @@
     ".": "./src/index.ts",
     "./auth": "./src/auth.ts",
     "./ended": "./src/ended.ts",
-    "./host": "./src/host.ts",
     "./testing": "./src/testing.ts",
     "./db": "./src/db/index.ts",
     "./db/*": "./src/db/*.ts"

@@ -9,7 +9,7 @@ import * as janitor from '#host/src/features/cleanup/utils/janitor.ts';
 import { containers, epoch, images, networks, temps, volumes } from '#host/src/features/cleanup/utils/leftovers.ts';
 import { cleanupLog, RUNS_KEPT } from '#host/src/features/cleanup/utils/log.ts';
 import { kindOf, readProcs, sweepProcesses } from '#host/src/features/cleanup/utils/procs.ts';
-import { fakeHost, write, type Fake } from '../../support/helpers.ts';
+import { accountsAnswer, fakeHost, worktreesAnswer, write, type Fake } from '../../support/helpers.ts';
 
 const NOW = 1_800_000_000; // epoch s
 const BOOT = NOW - 10 * 86400;
@@ -59,9 +59,8 @@ function agentAnswers(fake: Fake, trees: Record<string, number | null> | null, b
     const line = cmd.join(' ');
     if (line.startsWith('docker inspect -f {{.State.Pid}}')) return { code: 0, out: String(INIT) };
     if (line.includes('supervisorctl')) return { code: 0, out: own };
-    if (line.endsWith('agent-t3 worktrees'))
-      return trees ? { code: 0, out: JSON.stringify(trees) } : { code: 1, out: '' };
-    if (line.endsWith('agent-t3 busy')) return { code: 0, out: String(busy) };
+    if (line.endsWith('/api/t3/worktrees')) return trees ? worktreesAnswer(trees) : { code: 7, out: 'refused' };
+    if (line.endsWith('/api/t3/busy')) return accountsAnswer({ busy });
     return { code: 0, out: '' };
   };
 }
@@ -76,7 +75,7 @@ async function sweep(
   const killed: number[] = [];
   const { chatsDone } = janitor;
   const items = await sweepProcesses(fake.host, 'sara', 'cid', dry, {
-    chats: () => chatsDone(fake.host, 'cid'),
+    chats: () => chatsDone(fake.host, 'sara', 'cid'),
     proc,
     now: NOW,
     kill: (pid) => {
