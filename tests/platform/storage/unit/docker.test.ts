@@ -77,6 +77,7 @@ const df = SystemDf.parse({
     image('agentlab/agent', 'latest', 'sha256:agent', '5GB', '1'),
     image('agentlab/agent', 'previous', 'sha256:old-agent', '5GB'),
     image('agentlab/hub', 'latest', 'sha256:hub', '400MB'),
+    image('agentlab/gate', 'runtime', 'sha256:gate-runtime', '100MB'),
     image('agentlab/hub', 'test-123', 'sha256:hub-test', '200MB'),
     image('agentlab/hub', 'run-1', 'sha256:hub-run', '200MB', '2'),
     image('agentlab/docket', 'test-123', 'sha256:hub', '400MB'),
@@ -116,7 +117,12 @@ describe('the GC', () => {
 
   test('never touches an image a container uses, or one agentlab did not build', () => {
     const names = unusedImages(df).map((r) => r.name);
-    for (const kept of ['agentlab/hub:run-1', 'jellyfin/jellyfin:latest', 'coollabsio/coolify:4.7.10']) {
+    for (const kept of [
+      'agentlab/hub:run-1',
+      'agentlab/gate:runtime', // built, not started yet: the next deploy runs it
+      'jellyfin/jellyfin:latest',
+      'coollabsio/coolify:4.7.10',
+    ]) {
       expect(names).not.toContain(kept);
     }
     expect(names).not.toContain('sha256:dangling-other');
