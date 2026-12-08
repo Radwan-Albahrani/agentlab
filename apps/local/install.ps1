@@ -42,6 +42,8 @@ try {
   # an older one that is running holds its file: stopped first, so the new one starts in its place
   if (Test-Path $bin) { try { & $bin stop | Out-Null } catch { } }
   Move-Item -Force -Path $download -Destination $bin
+  # PowerShell on Linux or macOS (the tests) runs a file only when it is executable
+  if ([Environment]::OSVersion.Platform -ne 'Win32NT') { & chmod +x $bin }
 } finally {
   Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
 }
