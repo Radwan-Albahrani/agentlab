@@ -207,7 +207,7 @@ export function check(root: string): string[] {
   }
   const contracts = byName.get('@agentlab/core');
   problems.push(...webProblems(root, contracts ? sources(root, contracts.dir) : []));
-  problems.push(...testsMirror(root, list));
+  problems.push(...testsMirror(root, list), ...listedBreaks(root));
   return problems;
 }
 
@@ -249,35 +249,20 @@ function testsMirror(root: string, list: Member[]): string[] {
   return problems;
 }
 
-// The lint plugin's known breaks (scripts/lint/known-breaks.json) only shrink: a rule or file the list at `base` does
-// not have is a new break, to be fixed rather than listed.
-type Breaks = Record<string, string[]>;
-
-export function grownBreaks(now: Breaks, base: Breaks): string[] {
-  const problems: string[] = [];
-  for (const [rule, files] of Object.entries(now)) {
-    const before = new Set(base[rule]);
-    for (const file of files) {
-      if (!before.has(file)) problems.push(`${KNOWN_BREAKS}: ${file} is a new break of ${rule}; fix it instead`);
-    }
-  }
-  return problems;
-}
-
-// the list as the main branch has it, from where this branch left it; none outside git or before the list existed
-function baseBreaks(root: string): Breaks | undefined {
-  const git = (...args: string[]) => Bun.spawnSync(['git', ...args], { cwd: root, stderr: 'ignore' });
-  const base = git('merge-base', 'HEAD', 'origin/main');
-  if (base.exitCode !== 0) return undefined;
-  const shown = git('show', `${base.stdout.toString().trim()}:${KNOWN_BREAKS}`);
-  return shown.exitCode === 0 ? (JSON.parse(shown.stdout.toString()) as Breaks) : undefined;
+// The lint plugin's known-breaks list (scripts/lint/known-breaks.json) stays empty: every rule holds for every file, and
+// a break is fixed rather than listed.
+function listedBreaks(root: string): string[] {
+  const file = join(root, KNOWN_BREAKS);
+  if (!existsSync(file)) return [];
+  const listed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string[]>;
+  return Object.entries(listed).flatMap(([rule, files]) =>
+    files.map((f) => `${KNOWN_BREAKS}: ${f} is listed as a break of ${rule}; fix it instead`),
+  );
 }
 
 if (import.meta.main) {
   const root = resolve(process.argv[2] ?? join(import.meta.dir, '..'));
   const problems = check(root);
-  const base = baseBreaks(root);
-  if (base) problems.push(...grownBreaks(JSON.parse(readFileSync(join(root, KNOWN_BREAKS), 'utf8')) as Breaks, base));
   for (const p of problems) process.stderr.write(`${p}\n`);
   process.stdout.write(problems.length ? `boundaries: ${problems.length} problem(s)\n` : 'boundaries ok\n');
   process.exit(problems.length ? 1 : 0);

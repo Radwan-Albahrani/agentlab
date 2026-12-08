@@ -52,8 +52,8 @@ describe('architecture', () => {
   });
 
   it('keeps colours in the theme', () => {
-    // the palette is ui's theme.ts, and boot paints the phone's status bar before any style loads
-    const exempt = (path: string) => path === 'ui/theme.ts' || path === 'app/boot.tsx';
+    // the palette, and the phone's status bar painted before any style loads, are ui's theme.ts
+    const exempt = (path: string) => path === 'ui/theme.ts';
     expect(offenders(/['"`\s(]#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/, exempt)).toEqual([]);
   });
 

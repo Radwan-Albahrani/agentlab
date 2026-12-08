@@ -4,7 +4,7 @@
 import { Effect, Layer } from 'effect';
 import { initWideEvents } from '@agentlab/platform/log';
 import { LOCAL_BIN } from '@agentlab/core/local-rules';
-import { runInstance } from './features/server/run.ts';
+import { runInstance } from './features/instance/index.ts';
 import { ServerLive } from './features/server/index.ts';
 import { ServiceLive, type Service } from './features/service/index.ts';
 import { connect, type Connect } from './features/setup/index.ts';

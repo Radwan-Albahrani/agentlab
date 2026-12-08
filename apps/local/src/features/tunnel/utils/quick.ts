@@ -2,7 +2,7 @@
 // which the hub's relay hides from the agent. It is ready once cloudflared has said the address and registered a
 // connection.
 import { QUICK_TUNNEL } from '@agentlab/core/local-rules';
-import { openChild } from '../child.ts';
+import { openChild } from './child.ts';
 import type { Opened } from '../types.ts';
 
 const ADDRESS = /https:\/\/[a-z0-9-]+\.trycloudflare\.com(?![\w.-])/;

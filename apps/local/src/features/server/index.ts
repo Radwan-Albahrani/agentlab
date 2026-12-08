@@ -1,11 +1,11 @@
 // The server feature: the MCP server for the chosen level, behind the token, over streamable HTTP.
 import { Context, Data, Effect, Layer } from 'effect';
-import { startBridge, type Bridge, type BridgeOptions } from './bridge.ts';
+import { startBridge, type Bridge, type BridgeOptions } from './utils/bridge.ts';
 
 export type { Bridge, BridgeOptions };
 export { startBridge };
-export { serverCommand, telemetryOff, PACKAGES } from './mcp.ts';
-export { tokenMatches } from './token.ts';
+export { serverCommand, telemetryOff, PACKAGES } from './utils/command.ts';
+export { tokenMatches } from './utils/token.ts';
 
 export class ServerFailed extends Data.TaggedError('ServerFailed')<{ message: string }> {
   static of(message: string) {

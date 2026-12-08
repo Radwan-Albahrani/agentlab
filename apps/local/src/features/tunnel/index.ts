@@ -2,7 +2,7 @@
 // address the agent will use.
 import { Context, Data, Effect, Layer } from 'effect';
 import type { Config } from '../../utils/config.ts';
-import { checkAddress, type Checked } from './check.ts';
+import { checkAddress, type Checked } from './utils/check.ts';
 import { ensureCloudflared } from './utils/cloudflared.ts';
 import { openQuick } from './utils/quick.ts';
 import type { Opened } from './types.ts';

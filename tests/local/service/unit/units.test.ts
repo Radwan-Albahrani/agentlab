@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { launchdPlist, systemdUnit, windowsTask } from '#local/src/features/service/units.ts';
+import { launchdPlist, systemdUnit, windowsTask } from '#local/src/features/service/utils/units.ts';
 
 describe('what each service manager is given', () => {
   test('systemd runs the binary in the foreground, restarts it on failure and starts it with the user', () => {

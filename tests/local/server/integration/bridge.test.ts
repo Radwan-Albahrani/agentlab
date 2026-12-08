@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { startBridge, type Bridge } from '#local/src/features/server/bridge.ts';
-import { checkAddress } from '#local/src/features/tunnel/check.ts';
+import { startBridge, type Bridge } from '#local/src/features/server/utils/bridge.ts';
+import { checkAddress } from '#local/src/features/tunnel/utils/check.ts';
 
 const TOKEN = 'f'.repeat(64);
 const ECHO = join(import.meta.dir, '..', '..', 'support', 'echo-server.ts');

@@ -64,6 +64,12 @@ export function applyHubTheme() {
   if (className) document.documentElement.classList.add(...className.split(' '));
 }
 
+/** Safari's bars take the page's colour: the grouped background. */
+export function paintBars() {
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+    meta.content = meta.media.includes('dark') ? '#000000' : '#f2f2f7';
+}
+
 /** The sign-in providers' and connectors' marks keep their brand colours. */
 export const BRAND_COLORS: Readonly<Record<string, string>> = {
   claude: '#d97757',
