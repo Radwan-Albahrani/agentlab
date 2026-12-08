@@ -74,12 +74,16 @@ part_hub() { "$REPO/apps/web/test.sh" check; }
 part_channels() {  # the channels image on a container network against its far ends; the test runs on this host's Bun
   local tag="agentlab/channels:check-$$-$RANDOM"  # (it mounts host folders into the containers it starts)
   command -v bun >/dev/null || { echo "channels: needs Bun on this host"; return 1; }
+  local release
+  release=$(mktemp -d "${TMPDIR:-/tmp}/agentlab-release-XXXXXX")
   # shellcheck disable=SC2064  # the tag is fixed now; each part runs in a subshell of its own, so this trap is its own
-  trap "docker rmi '$tag' >/dev/null 2>&1" EXIT
+  trap "docker rmi '$tag' >/dev/null 2>&1; rm -rf '$release'" EXIT
+  # the image holds only the runtime: the service's code is a release folder, mounted into it
   docker build -q --label agentlab.check=1 -t "$tag" -f "$REPO/apps/channels/Dockerfile" "$REPO" >/dev/null || return 1
+  "$REPO/scripts/ci/release.sh" "$release" || return 1
   # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
-  (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" bun test --path-ignore-patterns='tests/web/**' --timeout 180000 \
-    ./tests/channels/channels/e2e)
+  (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" AGENTLAB_CHANNELS_RELEASE="$release" bun test \
+    --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/channels/channels/e2e)
 }
 part_browser() {
   if [ -n "${CI:-}" ]; then

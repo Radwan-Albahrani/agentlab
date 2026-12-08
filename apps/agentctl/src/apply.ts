@@ -41,6 +41,7 @@ import * as images from './images.ts';
 import * as install from './install.ts';
 import * as poolfolders from './poolfolders.ts';
 import { queueFolders } from './queuefolders.ts';
+import * as reload from './reload.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safeguards from './safeguards.ts';
@@ -727,6 +728,7 @@ export async function apply(
   build = false,
   only: ReadonlySet<string> | null = null,
   force = false,
+  inPlace = true, // false: the caller restarts the services onto the current release itself (update's own step)
 ): Promise<Applied> {
   const plan = new Plan(dry);
   if (!dry) needRoot('agentctl apply');
@@ -796,6 +798,8 @@ export async function apply(
   await deploy.revive(cfg, plan, only ?? undefined);
   await deploy.connect(cfg, plan);
   await deploy.isolate(cfg, plan);
+  // a host with no release (a checkout run in development) has nothing to restart in place
+  if (only === null && inPlace && reload.currentRelease()) await reload.reload(cfg, plan);
   let templates: Record<string, template.Result> = {};
   if (only === null) {
     await cloudflare.syncPeople(cfg, plan);

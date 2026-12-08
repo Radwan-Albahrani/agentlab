@@ -8,6 +8,7 @@ import * as images from '#agentctl/src/images.ts';
 import { needed } from '#agentctl/src/images.ts';
 import { PLAIN } from '#agentctl/src/look.ts';
 import * as pins from '#agentctl/src/pins.ts';
+import * as reload from '#agentctl/src/reload.ts';
 import { Steps } from '#agentctl/src/steps.ts';
 import * as util from '#agentctl/src/util.ts';
 import { Plan } from '#agentctl/src/util.ts';
@@ -135,7 +136,7 @@ describe('build when stale', () => {
       most = Math.max(most, running);
       await Bun.sleep(5);
       running--;
-      if (cmd.includes('agentlab/hub:latest')) throw new util.Failed('hub did not build');
+      if (cmd.includes('agentlab/hub:runtime')) throw new util.Failed('hub did not build');
       return [0, ''];
     });
     const error = await images.build(cfg, new Plan(false), undefined, true).catch((e: unknown) => e);
@@ -167,10 +168,22 @@ describe('build when stale', () => {
     expect(images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1'])).toBe(one);
     expect(images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.56.1'])).not.toBe(one);
     expect(images.sourceKey('hub', ['--build-arg', 'GIT_VERSION=2.50.1'])).not.toBe(one);
+    expect(images.sourceKey('hub', ['--build-arg', 'BUN_VERSION=1.4.6'])).not.toBe(images.sourceKey('hub', []));
   });
 });
 
-describe('the files an image is built from', () => {
+describe('an image that holds only its runtime', () => {
+  test('its key moves with its Dockerfile and build arguments, never with the app code a release carries', () => {
+    for (const name of ['gate', 'hub', 'docket', 'channels'] as const) {
+      expect(images.inputs(name)).toEqual([images.DOCKERFILES[name], '.dockerignore'].sort());
+      expect(images.ref(resolve(BASE), name)).toBe(`agentlab/${name}:runtime`);
+    }
+    expect(images.inputs('agent')).toContain('apps/accounts');
+    expect(images.ref(resolve(BASE), 'agent')).toBe('agentlab/agent:latest');
+  });
+});
+
+describe('the code key of a service in a release', () => {
   const repo = mkdtempSync(join(tmpdir(), 'agentctl-images-'));
   afterAll(() => {
     rmSync(repo, { recursive: true, force: true });
@@ -206,22 +219,29 @@ describe('the files an image is built from', () => {
     put('apps/docket/src/main.ts', 'docket();');
   }
 
+  const RUNS = { gate: ['apps/gate'], hub: ['apps/hub'], docket: ['apps/docket'] } as const;
   const keys = (): Record<string, string> =>
-    Object.fromEntries((['gate', 'hub', 'docket'] as const).map((n) => [n, images.sourceKey(n, [], repo)]));
+    Object.fromEntries(Object.entries(RUNS).map(([id, runs]) => [id, reload.codeKey(repo, { id, runs: [...runs] })]));
 
-  test('a change to one app rebuilds its image alone', () => {
+  test('a change to one app restarts its service alone', () => {
     workspace();
     const before = keys();
     put('apps/hub/src/main.ts', 'hub(2);');
     expect(keys()).toEqual({ ...before, hub: keys()['hub'] ?? '' });
     expect(keys()['hub']).not.toBe(before['hub']);
-    put('apps/web/src/app.tsx', 'app(2);');
-    const web = keys();
-    expect(web['hub']).not.toBe(before['hub']);
-    expect(web['gate']).toBe(before['gate']);
   });
 
-  test('a package rebuilds every image that depends on it, and only those', () => {
+  test("the hub's web app reaches it through the bundle in its folder, not the web app's source", () => {
+    workspace();
+    const before = keys();
+    put('apps/web/src/app.tsx', 'app(2);');
+    expect(keys()).toEqual(before);
+    put('apps/hub/static/index.html', '<html>2');
+    expect(keys()['hub']).not.toBe(before['hub']);
+    expect(keys()['gate']).toBe(before['gate']);
+  });
+
+  test('a package restarts every service that depends on it, and only those', () => {
     workspace();
     const before = keys();
     put('packages/docket/src/index.ts', 'export const docket = 2;');
@@ -232,7 +252,7 @@ describe('the files an image is built from', () => {
     for (const n of ['gate', 'hub', 'docket']) expect(keys()[n]).not.toBe(after[n]);
   });
 
-  test("the lockfile or any member's package.json rebuilds them all; what .dockerignore leaves out does not", () => {
+  test('the lockfile restarts them all, and a package.json the services that depend on it; what .dockerignore leaves out is no change', () => {
     workspace();
     const before = keys();
     put('apps/gate/node_modules/x/index.js', 'x');
@@ -242,7 +262,8 @@ describe('the files an image is built from', () => {
     const locked = keys();
     for (const n of ['gate', 'hub', 'docket']) expect(locked[n]).not.toBe(before[n]);
     put('packages/docket/package.json', pkg('@agentlab/docket', ['@agentlab/log', 'zod']));
-    for (const n of ['gate', 'hub', 'docket']) expect(keys()[n]).not.toBe(locked[n]);
+    expect(keys()['docket']).not.toBe(locked['docket']);
+    expect(keys()['gate']).toBe(locked['gate']);
   });
 
   test('a file added or removed is a change too', () => {

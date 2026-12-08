@@ -84,8 +84,9 @@ export function buildCacheBytes(df: SystemDf): number {
 
 // Every image agentctl builds carries this label (the hash of what it was built from), dangling ones too.
 export const SOURCE_LABEL = 'agentlab.source';
-// The local tags kept: agentlab/<name>:latest is what the stacks run, agentlab/agent:previous what a rollback goes back to.
-export const KEPT_TAGS: ReadonlySet<string> = new Set(['latest', 'previous']);
+// The local tags kept: agentlab/<name>:latest and :runtime (an image that holds only its runtime) are what the stacks
+// run, agentlab/agent:previous what a rollback goes back to.
+export const KEPT_TAGS: ReadonlySet<string> = new Set(['latest', 'runtime', 'previous']);
 // The agent image and the host's Valkey are built from it: its newest version stays.
 export const VALKEY_IMAGE = 'agentlab/valkey';
 

@@ -126,12 +126,15 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
   );
   // An image is built for what changes how it builds: its Dockerfile, what it installs from (a member's package.json),
   // and its own build inputs. Source alone builds the same steps, which typecheck and the tests check here; the merge
-  // queue builds every image anyway. The browser suite builds the hub's and Docket's images whenever it runs.
+  // queue builds every image anyway. The browser suite builds the hub's and Docket's images whenever it runs. The
+  // gate's, hub's, Docket's and channels' images hold only the runtime (their code is a release, release.ts): only their
+  // Dockerfile builds them, and an install that changes is tried by the release the channels live test builds.
   const installs = files.some((f) => dirs.has(memberOf(f)) && f.endsWith('/package.json'));
+  const runtimeOnly = new Set<(typeof IMAGES)[number]>(['apps/gate', 'apps/hub', 'apps/docket', 'apps/channels']);
   const own: Record<(typeof IMAGES)[number], (f: string) => boolean> = {
     image: (f) => f.startsWith('image/') || f.startsWith('host/valkey/'),
     'apps/gate': (f) => f === 'apps/gate/Dockerfile',
-    'apps/hub': (f) => f === 'apps/hub/Dockerfile' || f === `${WEB}/vite.config.ts`,
+    'apps/hub': (f) => f === 'apps/hub/Dockerfile',
     'apps/docket': (f) => f === 'apps/docket/Dockerfile',
     'apps/companion': (f) =>
       f === 'apps/companion/Dockerfile' ||
@@ -139,10 +142,10 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
       f === 'apps/agentctl/src/prebuild.ts',
     'apps/channels': (f) => f === 'apps/channels/Dockerfile',
   };
-  // the channels image is also run against its far ends (tests/channels/channels/e2e): built for any change that
-  // reaches it
-  const live = (img: (typeof IMAGES)[number]) => img === 'apps/channels' && hit.has(img);
-  const images = IMAGES.filter((img) => installs || files.some(own[img]) || live(img));
+  // the channels image is also run against its far ends (tests/channels/channels/e2e), over a release built from the
+  // checkout: for any change that reaches it, and for any install
+  const live = (img: (typeof IMAGES)[number]) => img === 'apps/channels' && (hit.has(img) || installs);
+  const images = IMAGES.filter((img) => (installs && !runtimeOnly.has(img)) || files.some(own[img]) || live(img));
   return { tests, lint, web, e2e, shell, images };
 }
 

@@ -21,6 +21,7 @@ import * as install from './install.ts';
 import * as lock from './lock.ts';
 import * as poolfolders from './poolfolders.ts';
 import * as privileges from './privileges.ts';
+import * as reload from './reload.ts';
 import * as secret from './secret.ts';
 import * as setup from './setup.ts';
 import * as sizing from './sizing.ts';
@@ -130,6 +131,10 @@ export const CLI: Command = {
           help: 'redeploy every stack, even agents in the middle of a T3 turn',
         },
       ],
+    },
+    reload: {
+      help: "restart in place the services whose code the current release changed (apply and update do it; a rollback's first move)",
+      opts: [{ flag: '--dry-run', kind: 'flag', help: 'print the restarts, make none' }],
     },
     agent: {
       help: 'add, remove or list agents',
@@ -375,6 +380,7 @@ export const CLI: Command = {
 
 export const CHANGES = new Set([
   'apply',
+  'reload',
   'agent',
   'storage',
   'address',
@@ -591,6 +597,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
       ...(await apply.apply(cfg, path, dry, args.value('stack'), args.flag('build'), null, args.flag('force'))),
     };
   }
+  if (cmd === 'reload') return { ...(await reload.reload(cfg, new Plan(dry))) };
   if (cmd === 'secret' && action === 'set') return secret.setSecret(cfg, need(args, 'name'));
   if (cmd === 'secret') {
     const rows = secret.listing(cfg);

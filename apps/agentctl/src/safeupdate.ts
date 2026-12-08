@@ -11,6 +11,7 @@ import * as deploy from './deploy.ts';
 import * as health from './health.ts';
 import * as install from './install.ts';
 import * as lock from './lock.ts';
+import { mounted } from './release.ts';
 import * as render from './render.ts';
 import { clock, exists, Failed, run, say, type Sleep } from './util.ts';
 
@@ -253,19 +254,24 @@ export function rollbackTarget(from: string | undefined = process.env['AGENTLAB_
 }
 
 export const rollbackRun = {
-  // agentctl apply as the release `name` runs it, its own code on the host's Bun
-  apply: (name: string, configPath: string): [number, string] =>
+  // agentctl <command> as the release `name` runs it, its own code on the host's Bun
+  command: (name: string, command: string, configPath: string): [number, string] =>
     run(
-      [install.BUN, join(releases.dir, name, 'apps', 'agentctl', 'src', 'main.ts'), 'apply', '--config', configPath],
+      [install.BUN, join(releases.dir, name, 'apps', 'agentctl', 'src', 'main.ts'), command, '--config', configPath],
       {
         check: false,
         capture: false,
       },
     ),
+  apply: (name: string, configPath: string): [number, string] => rollbackRun.command(name, 'apply', configPath),
+  // the services back onto that release's code, where they run: seconds
+  reload: (name: string, configPath: string): [number, string] => rollbackRun.command(name, 'reload', configPath),
 };
 
 // `current` back to the last good release, the failed one held (the launcher won't rebuild it until HEAD moves on),
-// and the good release's apply, so the stacks and host units are its again. The release gone back to, or why not.
+// the services restarted onto its code at once (a release built for mounts; one from before has its code in its
+// images, which its apply puts back), and its apply, so the stacks and host units are its again. The release gone back
+// to, or why not.
 export function rollBack(configPath: string): { to: string; error: string } {
   const bad = currentRelease();
   const to = rollbackTarget();
@@ -273,9 +279,16 @@ export function rollBack(configPath: string): { to: string; error: string } {
   relink('current', to);
   writeHeld(bad);
   say(`  rolling back: release ${bad} -> ${to}, applying it`);
-  lock.letGo(); // the apply below takes the change lock itself
+  lock.letGo(); // what runs below takes the change lock itself
+  const reloaded = mounted(join(releases.dir, to)) ? rollbackRun.reload(to, configPath)[0] : 0;
   const [rc] = rollbackRun.apply(to, configPath);
-  return { to, error: rc ? `apply of ${to} failed (exit ${rc})` : '' };
+  const error = [
+    reloaded ? `restarting onto ${to} failed (exit ${reloaded})` : '',
+    rc ? `apply of ${to} failed (exit ${rc})` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+  return { to, error };
 }
 
 function writeHeld(name: string): void {
@@ -284,7 +297,7 @@ function writeHeld(name: string): void {
 
 // --- After the deploy ---------------------------------------------------------------------------------------------
 
-export const SETTLE_S = 30;
+export const SETTLE_S = 10; // a host unit restarts itself after 5 s (RestartSec): a crash on start shows within this
 const UNITS = ['agentlab-watch.service', 'agentlab-throttle.service', 'agentlab-queue.service'];
 
 // When each unit and container (by id) last started, in seconds; those that can't be told are left out.
@@ -313,12 +326,14 @@ export async function servicesDown(
   cfg: Cluster,
   sleep: Sleep = clock.sleep,
   now: () => number = clock.now,
+  steady: readonly string[] = [],
 ): Promise<string> {
   const stacks: [string, string[]][] = [
     ['agentlab-core', Object.keys(render.core(cfg).services)],
     [render.DOCKET_STACK, Object.keys(render.docket(cfg)['services'] ?? {})],
   ];
-  const ids = stacks.flatMap(([stack]) => deploy.containers(cfg, stack));
+  // a container an in-place restart brought up has stayed healthy through its own gate (reload.ts): no wait for it
+  const ids = stacks.flatMap(([stack]) => deploy.containers(cfg, stack)).filter((id) => !steady.includes(id));
   const starts = startedAt(UNITS, ids);
   const newest = starts.length ? Math.max(...starts) : now(); // nothing to tell by: the whole wait, as before
   const wait = Math.min(SETTLE_S, newest + SETTLE_S - now());

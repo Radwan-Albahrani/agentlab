@@ -20,6 +20,7 @@ import * as pins from './pins.ts';
 import { machine, moveTo, stateOf } from './machine.ts';
 import * as overlay from './overlay.ts';
 import * as privileges from './privileges.ts';
+import * as reload from './reload.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safe from './safeupdate.ts';
@@ -559,17 +560,24 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
     throw error;
   }
   let applied: apply.Applied;
+  let reloaded: reload.Reloaded;
   let waited: Waited;
   const armed = safe.rollbackTarget() !== null;
   try {
     applied = await steps.run(
       'apply',
-      () => apply.apply(cfg, configPath),
+      () => apply.apply(cfg, configPath, false, null, false, null, false, false),
       (a) => {
         const n = deploy.DEPLOYED.size;
         const files = a.changed_files.length ? `, ${a.changed_files.length} files changed` : '';
         return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}`;
       },
+    );
+    // the services whose code the new release changed restart where they are, side by side, each on its own health gate
+    reloaded = await steps.run(
+      'reload',
+      () => reload.reload(cfg, plan, opts.sleep),
+      (r) => (r.restarted.length ? `${r.restarted.join(', ')} restarted in place` : 'no service needed a restart'),
     );
     const templates = templatesLine(applied.companion_templates);
     const notes = Object.entries(applied.companion_templates)
@@ -590,7 +598,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
     progress.send({ type: 'deployed' });
     const down = await steps.run(
       'services',
-      () => safe.servicesDown(cfg, opts.sleep),
+      () => safe.servicesDown(cfg, opts.sleep, undefined, reloaded.containers),
       (d) => (d ? 'unhealthy' : 'healthy'),
     );
     if (down) throw new Failed(`came up unhealthy: ${down}`);
@@ -607,7 +615,8 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   await depsAgain(cfg);
   const dependencies = deps.read(cfg);
   steps.mark('dependencies', deps.line(dependencies), !dependencies.held.length);
-  const rolledOut = built.length > 0 || deploy.DEPLOYED.size > 0 || waited.updated.length > 0;
+  const rolledOut =
+    built.length > 0 || deploy.DEPLOYED.size > 0 || reloaded.restarted.length > 0 || waited.updated.length > 0;
   const out = record(cfg, {
     scheduled,
     result,

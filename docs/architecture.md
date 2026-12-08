@@ -283,14 +283,14 @@ naming an agent you may not open is ignored.
 
 First-level hostnames, so Cloudflare's free Universal SSL covers them and no wildcard DNS is needed:
 
-| Host                                                                 | What                                               | Who                          |
-| -------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------- |
-| `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as | anyone with an agent; admins |
-| `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")            | anyone with an agent; admins |
-| `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                           | admins                       |
-| `cluster.hooks_domain` (optional, off by default)                    | webhooks: the gate's `hook` mode names the integration | the integration's signature |
-| `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app          | T3's own pairing only        |
-| `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                              | anyone                       |
+| Host                                                                 | What                                                   | Who                          |
+| -------------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------- |
+| `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as     | anyone with an agent; admins |
+| `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")                | anyone with an agent; admins |
+| `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                               | admins                       |
+| `cluster.hooks_domain` (optional, off by default)                    | webhooks: the gate's `hook` mode names the integration | the integration's signature  |
+| `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app              | T3's own pairing only        |
+| `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                                  | anyone                       |
 
 In `tailscale` mode there is one MagicDNS name: `domain` is served on 443 and the hub on `auth.hub_port` (default
 8443), each by its own `tailscale serve` mapping onto its own ingress entrypoint; `pair_domain` isn't needed (apps on
@@ -691,7 +691,8 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 <data>/queues/<stack>/              each stack's queue (Valkey's socket and append-only files): host
                                     (agentlab-queue.service), hub, docket, companion-<name>
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
-                                    program and the host agent run (releases/current)
+                                    program, the host agent and the gate, hub, Docket and channels containers (which
+                                    mount the folder read-only) run (releases/current)
 <data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark)
 <data>/rendered/                    generated: cluster.json, compose/<stack>/docker-compose.yml, edge/dynamic.yml,
                                     firewall/agentlab.nft
@@ -879,6 +880,14 @@ minutes on a first start.
   is linked as `/opt/agentlab/releases/good`. A deploy that fails or comes up unhealthy puts the previous agent image
   back, re-links `current` to the last good release and runs that release's `apply`; the failed release goes into
   `releases/held`, and the launcher doesn't build it again until the commit or the dependency overlay moves on.
+- **Code runs from the release, not the image.** The gate's, hub's, Docket's and channels' images hold only Bun (and
+  the gate's user); they change only with their Dockerfile or the Bun version. Each stack mounts
+  `/opt/agentlab/releases` read-only and starts its program from `releases/current` (the hub's web app is built into
+  the release, `apps/hub/static`). After the launcher switches `current`, `update` restarts, in place and side by side,
+  each service whose code key (a hash of the files it runs, `reload.ts`) moved since it last started, each behind its own
+  health gate (up, healthy and steady for a few seconds): the container is never recreated, so it needs no Coolify
+  deploy. A failed gate rolls `current` back and restarts the same services onto the release before. A release built
+  before this layout has no `.layout` marker; going back to one runs the old images and `apply` as before.
 - The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
   plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
 - Its output is a line per step with a short result and how long it took, and a closing summary with the total (`rollback armed` only when a last good

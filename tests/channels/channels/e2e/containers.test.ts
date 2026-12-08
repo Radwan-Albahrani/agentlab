@@ -1,7 +1,9 @@
 // The channels service as it runs on a homelab: its image, a Valkey, a container network, and the real Slack and
 // WhatsApp transports reaching their far ends over that network (fakes.ts), restarted on a channels.db that has both
 // channels offline (Slack near its retry cap) and WhatsApp linked under another device. Both channels go live and stay
-// live. Needs Docker and the image to test: AGENTLAB_CHANNELS_IMAGE=<tag> (scripts/check.sh channels).
+// live. Needs Docker, the runtime image to test (AGENTLAB_CHANNELS_IMAGE=<tag>) and a release folder it runs the code
+// from, mounted read-only like a stack does (AGENTLAB_CHANNELS_RELEASE=<folder>, scripts/ci/release.sh); scripts/check.sh
+// channels sets both.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,7 +22,8 @@ import { Lifecycle } from '#channels/src/features/channels/machine.ts';
 import { reposOf } from '../../support/db.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
 
-const IMAGE = process.env['AGENTLAB_CHANNELS_IMAGE'] ?? '';
+const RELEASE = process.env['AGENTLAB_CHANNELS_RELEASE'] ?? '';
+const IMAGE = RELEASE ? (process.env['AGENTLAB_CHANNELS_IMAGE'] ?? '') : '';
 const ROOT = join(import.meta.dir, '../../../..');
 const VALKEY = (JSON.parse(readFileSync(join(ROOT, 'versions.json'), 'utf8')) as { images: { valkey: string } }).images
   .valkey;
@@ -150,7 +153,9 @@ beforeAll(() => {
     '--network-alias',
     gowaHost(WHATSAPP.id),
     '-v',
-    `${join(import.meta.dir, 'fakes.ts')}:/app/tests/channels/channels/e2e/fakes.ts:ro`,
+    `${RELEASE}:/app:ro`,
+    '-w',
+    '/app',
     '--entrypoint',
     'bun',
     IMAGE,
@@ -186,7 +191,13 @@ beforeAll(() => {
     `${dir}/secrets:/secrets:ro`,
     '-v',
     `${dir}/queue:/queue`,
+    '-v',
+    `${RELEASE}:/app:ro`,
+    '-w',
+    '/app',
     IMAGE,
+    'bun',
+    'apps/channels/src/main.ts',
   ]);
   base = `http://${docker(['port', `${RUN}-channels`, '8794/tcp']).split('\n')[0]}`;
 });

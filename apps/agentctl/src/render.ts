@@ -17,7 +17,18 @@ import {
   type CompanionCfg,
 } from './config.ts';
 import * as channels from './channels.ts';
-import { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET } from './compose.ts';
+import {
+  agentOf,
+  external,
+  fromRelease,
+  GOWA_EVENTS,
+  GOWA_UID,
+  queue,
+  QUEUE_MOUNT,
+  queueDir,
+  QUEUE_SOCKET,
+  RELEASES_MOUNT,
+} from './compose.ts';
 import type { StackKind } from './coolify.ts';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
@@ -339,7 +350,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
   const gateEnv: Record<string, string> = { AGENTLAB_CLUSTER: '/etc/agentlab/cluster.json', TZ: cfg.timezone };
   if (none) gateEnv['GATE_ALLOW_NONE'] = '1'; // local testing only: the edge is loopback-bound either way
   // each agent's Accounts key, for the onboarding check (the hub reads them in /secrets)
-  let gateMounts = [...mounts, `${data}/${ACCOUNTS_KEYS_DIR}:${GATE_ACCOUNTS_KEYS}:ro`];
+  let gateMounts = [...mounts, RELEASES_MOUNT, `${data}/${ACCOUNTS_KEYS_DIR}:${GATE_ACCOUNTS_KEYS}:ro`];
   gateEnv['GATE_ACCOUNTS_KEYS'] = GATE_ACCOUNTS_KEYS;
   if (!none) {
     // the session key signs X-Agentlab-Proof, the only sign-in the hub trusts; HTTPS adds its client
@@ -355,6 +366,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     ...(none ? { HUB_ALLOW_NONE: '1' } : {}),
   };
   const hubVolumes = [
+    RELEASES_MOUNT,
     `${data}/rendered:/etc/agentlab:ro`,
     `${data}/rendered:/rendered:ro`,
     `${data}/hub/data:/data`,
@@ -373,6 +385,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
   ];
   const hub: Doc & { environment: Record<string, string>; volumes: string[] } = {
     ...image(cfg, 'hub'),
+    ...fromRelease('apps/hub/src/main.ts'),
     restart: 'unless-stopped',
     init: true,
     environment: hubEnv,
@@ -388,6 +401,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     edge: edgeService(cfg),
     gate: {
       ...image(cfg, 'gate'),
+      ...fromRelease('apps/gate/src/main.ts'),
       user: `${GATE_UID}:${GATE_UID}`, // the group the Accounts keys are readable by
       restart: 'unless-stopped',
       init: true,
@@ -440,6 +454,7 @@ export function docket(cfg: Cluster): Doc {
     services: {
       docket: {
         ...image(cfg, 'docket'),
+        ...fromRelease('apps/docket/src/main.ts'),
         restart: 'unless-stopped',
         init: true,
         user: `${DOCKET_UID}:${DOCKET_UID}`,
@@ -462,6 +477,7 @@ export function docket(cfg: Cluster): Doc {
           TZ: cfg.timezone,
         },
         volumes: [
+          RELEASES_MOUNT,
           `${data}/rendered:/etc/agentlab:ro`,
           `${data}/docket:/data`,
           `${data}/${DOCKET_SECRETS_DIR}:/secrets`,

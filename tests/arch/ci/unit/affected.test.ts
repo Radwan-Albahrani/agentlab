@@ -85,11 +85,13 @@ test('an image builds when how it builds changes: its Dockerfile, its own inputs
   expect(select(['apps/gate/Dockerfile'], ws).images).toEqual(['apps/gate']);
   expect(select(['apps/channels/Dockerfile'], ws).images).toEqual(['apps/channels']);
   expect(select(['apps/companion/launcher/launcher.ts'], ws).images).toEqual(['apps/companion']);
-  expect(select(['apps/web/vite.config.ts'], ws).images).toEqual(['apps/hub']);
   expect(select(['host/valkey/Dockerfile'], ws).images).toEqual(['image']);
-  expect(select(['apps/host/package.json'], ws).images).toHaveLength(6);
-  // the web app installs from the one lockfile with the rest: its manifest is every image's
-  expect(select(['apps/web/package.json'], ws).images).toHaveLength(6);
+  // the runtime-only images (the code is a release) are built for their Dockerfile alone: an install is tried by the
+  // release the channels live test builds
+  expect(select(['apps/web/vite.config.ts'], ws).images).toEqual([]);
+  expect(select(['apps/host/package.json'], ws).images).toEqual(['image', 'apps/companion', 'apps/channels']);
+  // the web app installs from the one lockfile with the rest: its manifest is every install's
+  expect(select(['apps/web/package.json'], ws).images).toEqual(['image', 'apps/companion', 'apps/channels']);
 });
 
 test('the channels image, run against its far ends, builds for any change that reaches the channels service', () => {
