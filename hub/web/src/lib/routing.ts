@@ -1,4 +1,14 @@
-import type { Channel, Match, NoticeKind, Routing, RoutingTry, Rule, RuleAction, Where, Work } from '@agentlab/core/hub-companions';
+import type {
+  Channel,
+  Match,
+  NoticeKind,
+  Routing,
+  RoutingTry,
+  Rule,
+  RuleAction,
+  Where,
+  Work,
+} from '@agentlab/core/hub-companions';
 import type { ChatAppId } from '@agentlab/core/hub-parts';
 import { CHAT_APPS, chatApp } from './companion';
 

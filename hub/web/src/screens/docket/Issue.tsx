@@ -10,7 +10,14 @@ import {
   useDocketUpload,
   type DocketAct,
 } from '../../api/docket';
-import type { AskView as DocketAsk, Board as DocketBoard, CommentView as DocketComment, Issue as DocketIssue, IssueCard as DocketCard, MentionRun as DocketMentionRun } from '@agentlab/core/docket';
+import type {
+  AskView as DocketAsk,
+  Board as DocketBoard,
+  CommentView as DocketComment,
+  Issue as DocketIssue,
+  IssueCard as DocketCard,
+  MentionRun as DocketMentionRun,
+} from '@agentlab/core/docket';
 import {
   bulkShown,
   findCard,
