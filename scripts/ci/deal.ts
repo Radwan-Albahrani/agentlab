@@ -6,7 +6,7 @@
 // A path's weight: with a times file (main's, from `measure`), its lint time less the fastest path's (the start every
 // oxlint run pays once, whatever it lints), and the median for a path not measured; without one, its TypeScript files.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // The longest a shard's items can take on `workers` workers that each take the next item when free, in whatever order
 // they run (the browser suite runs in its projects' order, not by length): their share of the total plus most of the
@@ -57,6 +57,24 @@ export function lintWeights(times: Times): (path: string) => number | undefined 
   return (path) => {
     const ms = times.ms[bare(path)];
     return ms === undefined ? undefined : Math.max(ms - start, 1);
+  };
+}
+
+// A piece not measured yet weighs its share, by files, of the nearest folder up that was (times measured before the
+// folder was dealt in pieces).
+export function inheritedWeight(
+  weight: (unit: string) => number | undefined,
+  files: (path: string) => number,
+): (unit: string) => number | undefined {
+  return (unit) => {
+    const own = weight(unit);
+    if (own !== undefined) return own;
+    const mine = pathsOf(unit).reduce((sum, path) => sum + files(path), 0);
+    for (let up = dirname(unit.replace(/\/\*\.ts(?::\d+)?$/, '/x')); up !== '.' && up !== '/'; up = dirname(up)) {
+      const above = weight(up);
+      if (above !== undefined) return (above * mine) / Math.max(files(up), 1);
+    }
+    return undefined;
   };
 }
 
@@ -155,7 +173,7 @@ if (import.meta.main) {
     const file = at >= 0 ? (rest[at + 1] ?? '') : '';
     const paths = at >= 0 ? rest.filter((_, i) => i !== at && i !== at + 1) : rest;
     const times = file && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Times) : undefined;
-    const weight = times && Object.keys(times.ms).length ? lintWeights(times) : unitFiles;
+    const weight = times && Object.keys(times.ms).length ? inheritedWeight(lintWeights(times), tsFiles) : unitFiles;
     const units = paths.flatMap((path) => unitsOf(path, max));
     for (const unit of byWeight(units, weight, Number(n))[Number(me) - 1] ?? [])
       for (const p of pathsOf(unit)) console.log(p);

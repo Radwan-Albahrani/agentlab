@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { byWeight, finishedIn, lintWeights, pathsOf, unitsOf } from '../../../../scripts/ci/deal.ts';
+import { byWeight, finishedIn, inheritedWeight, lintWeights, pathsOf, unitsOf } from '../../../../scripts/ci/deal.ts';
 
 const times = {
   version: 1 as const,
@@ -60,4 +60,12 @@ describe('a big folder is dealt in pieces', () => {
     expect(new Set(files).size).toBe(15);
     expect(unitsOf(join(root, 'small'), 10)).toEqual([join(root, 'small')]);
   });
+});
+
+test("a piece not measured weighs its files' share of the nearest measured folder up", () => {
+  const files = (path: string) => ({ 'apps/hub': 40, 'apps/hub/src/store': 10, 'apps/hub/src': 40 })[path] ?? 0;
+  const weight = inheritedWeight((unit) => ({ 'apps/hub': 4000, 'apps/hub/src/db': 700 })[unit], files);
+  expect(weight('apps/hub/src/store')).toBe(1000);
+  expect(weight('apps/hub/src/db')).toBe(700);
+  expect(weight('apps/none/src')).toBeUndefined();
 });
