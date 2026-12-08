@@ -29,6 +29,7 @@ import {
   type Person,
 } from '@agentlab/platform/chat/discord/fake';
 import { ROOT } from '../../../support/env.ts';
+import { claudeView } from '../../../../support/t3-models.ts';
 import { channelContext } from '#companion/src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, got, setSettings, t3Quiet } from '../../../support/harness.ts';
@@ -69,6 +70,7 @@ export async function fresh(): Promise<FakeDiscord> {
   delete state.pending_requests;
   requests.known.clear();
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
+  spyOn(t3, 'models').mockResolvedValue(claudeView());
   setSettings({});
   await dc.connect();
   api.calls = [];

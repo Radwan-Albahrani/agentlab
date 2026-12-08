@@ -23,9 +23,8 @@ import { keyOf, newTask, reload, reviewOf, save, state } from '#companion/src/st
 import * as t3 from '#companion/src/t3.ts';
 import * as tasks from '#companion/src/tasks.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { DEFAULT_SETTINGS, type ModelsView } from '@agentlab/core/models';
 import { FakeGitHub, PATCH, REPO } from '../../support/fakes/github.ts';
-import { CLAUDE, tiersOf } from '../../../support/t3-models.ts';
+import { claudeView } from '../../../support/t3-models.ts';
 import { agentSends } from '../../support/helpers-decisions.ts';
 import { holdReviews, type ReviewQueue } from '../../support/helpers-reviews.ts';
 
@@ -387,9 +386,6 @@ describe('starting a review', () => {
     expect(reviews.NUDGE).toContain('"settle"');
   });
 });
-
-// What the agent's Accounts reports for a Claude agent (the fixtures' models).
-const claudeView = (): ModelsView => ({ tiers: tiersOf(CLAUDE), settings: DEFAULT_SETTINGS });
 
 describe('asking in a chat', () => {
   test('asking in slack reviews in that thread', async () => {

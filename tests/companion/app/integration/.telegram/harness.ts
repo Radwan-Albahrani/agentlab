@@ -20,6 +20,7 @@ import { state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';
 import { FakeStore, FakeTelegram, group, message } from '@agentlab/platform/chat/telegram/fake';
 import { ROOT } from '../../../support/env.ts';
+import { claudeView } from '../../../../support/t3-models.ts';
 import { channelContext } from '#companion/src/chat/context.ts';
 
 export {
@@ -68,6 +69,7 @@ export async function fresh(): Promise<FakeTelegram> {
   delete state.pending_requests;
   requests.known.clear();
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
+  spyOn(t3, 'models').mockResolvedValue(claudeView());
   setSettings({});
   await tg.connect();
   api.calls = [];

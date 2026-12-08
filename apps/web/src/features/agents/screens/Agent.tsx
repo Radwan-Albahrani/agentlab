@@ -438,7 +438,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
   const a = d.agent;
   const r = a.resources;
   const connectors = a.connectors?.filter((c) => c.signedIn).length ?? 0;
-  const models = useModels(name, d.mine).data;
+  const models = useModels(name, d.mine && !a.host).data;
   // the jobs running for this agent, by name (its owner's jobs only: `owned`)
   const jobs = useJobs(d.mine && canSee('/jobs')).data?.jobs;
   const going = (jobs ?? []).filter((j) => j.agent === name && j.owned && groupOf(j) === 'running');
@@ -456,7 +456,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
           render={page(`/agents/${name}/accounts`)}
         />
       )}
-      {d.mine && (
+      {d.mine && !a.host && (
         <Row
           icon={<GlyphTile icon="sparkle" />}
           title="Models"
