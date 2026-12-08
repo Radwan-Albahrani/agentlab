@@ -142,7 +142,8 @@ export async function runAsync(
     new Response(p.stderr as ReadableStream).text(),
   ]);
   await p.exited;
-  if (p.signalCode && performance.now() - start >= timeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
+  // A child that handles the signal exits with a code of its own (docker build: 130), so the clock decides, not how it ended.
+  if (p.exitCode !== 0 && performance.now() - start >= timeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
   const out = `${stdout}${stderr}`.trim();
   const code = p.exitCode ?? 1; // killed by a signal: no exit code of its own
   if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);

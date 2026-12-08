@@ -113,7 +113,9 @@ export async function clean(cfg: Cluster, plan: Plan): Promise<Cleaned> {
 // What building `names` adds, about: the images they replace (a new one is about as big), else the build cache's cap.
 export function growth(cfg: Cluster, names: readonly images.ImageName[]): number {
   if (!names.length) return 0;
-  const refs = new Set(names.map((n) => images.ref(cfg, n)));
+  // an image that holds only its runtime is replaced by a new one under :runtime; before its first one, the :latest it
+  // came from (code inside) is about as big
+  const refs = new Set(names.flatMap((n) => [images.ref(cfg, n), `agentlab/${n}:latest`]));
   const rows = (host.df()?.Images ?? []).filter((i) => refs.has(`${i.Repository}:${i.Tag}`));
   return rows.reduce((n, i) => n + dockerBytes(i.UniqueSize), 0) || cacheCap(cfg);
 }
