@@ -10,15 +10,8 @@
     "apps/*"
   ],
   "imports": {
-    "#accounts/*": "./apps/accounts/*",
-    "#agent-tools/*": "./apps/agent-tools/*",
     "#agentctl/*": "./apps/agentctl/*",
-    "#channels/*": "./apps/channels/*",
-    "#companion/*": "./apps/companion/*",
-    "#docket/*": "./apps/docket/*",
-    "#gate/*": "./apps/gate/*",
-    "#host/*": "./apps/host/*",
-    "#hub/*": "./apps/hub/*",
+    "#backend/*": "./apps/backend/*",
     "#local/*": "./apps/local/*"
   },
   "scripts": {

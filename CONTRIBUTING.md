@@ -18,7 +18,7 @@ simple bar: small, tested, and easy to read.
 3. Run the checks. They need only Docker:
    ```sh
    scripts/check.sh                   # types, shell and hub (the full tests and browser suite run on CI)
-   TESTS=tests/gate scripts/check.sh tests  # the tests of one app, package, feature or test file, capped
+   TESTS=tests/backend/gate scripts/check.sh tests  # the tests of one app, package, feature or test file, capped
    FIX=1 scripts/check.sh types       # format first, then check types, lint and boundaries
    ```
 4. Add or update tests for what you changed. Security-relevant code (gate, hub access, firewall, anything that reads
@@ -47,7 +47,7 @@ pull request title is the commit message: write it in the same format.
 ## Dependencies
 
 Each agentlab host moves the workspace's packages, Bun and Valkey itself: a daily job takes versions at least 7 days
-old, runs the checks on them and keeps only what passes (`apps/host/src/deps`). Dependabot opens grouped weekly updates
+old, runs the checks on them and keeps only what passes (`apps/backend/src/features/deps`). Dependabot opens grouped weekly updates
 for Actions, the web app's bun packages and the Docker base images. Its
 automatic *security* fix pull requests for the web app fail: they run as npm and can't rewrite `bun.lock`. When an
 alert names a web package, bump it in `apps/web/package.json`, run `bun install` at the root to update `bun.lock`, and

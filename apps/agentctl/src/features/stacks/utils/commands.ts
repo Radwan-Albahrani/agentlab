@@ -5,11 +5,11 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { join } from 'node:path';
 import { workspaceMembers } from '@agentlab/platform/workspace';
 import { hashTree } from '../../../utils/treehash.ts';
-import { importedFiles } from '../../../utils/imports.ts';
+import { importedFiles } from '@agentlab/platform/imports';
 import { Failed, loadObject, readText, run } from '../../../utils/util.ts';
-import { BIN, COMMANDS_KEY } from './layout.ts';
+import { BIN, COMMANDS_KEY, COMMAND_ENTRIES as ENTRIES } from './layout.ts';
 
-const ENTRIES = 'apps/agent-tools/src/bin';
+const BUILDER = 'apps/backend/src/agent-tools/build.ts';
 const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 
 export interface Built {
@@ -18,7 +18,7 @@ export interface Built {
   reused: number;
 }
 
-// The commands of a release: one per script in the agent tools' bin folder.
+// The commands of a release: one per entry file of the agent tools.
 export function commandNames(release: string): string[] {
   const folder = join(release, ENTRIES);
   if (!existsSync(folder)) return [];
@@ -66,7 +66,7 @@ export function build(release: string, previous: string | null, bun: string): Bu
       todo.push(name);
     }
   }
-  if (todo.length) run([bun, 'apps/agent-tools/src/build.ts', out, ...todo], { cwd: release });
+  if (todo.length) run([bun, BUILDER, out, ...todo], { cwd: release });
   const names = Object.keys(keys);
   const missing = names.filter((name) => !existsSync(join(out, name)));
   if (!names.length || missing.length) {

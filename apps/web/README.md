@@ -1,8 +1,8 @@
 # web
 
 The hub's React app (React, StyleX, Base UI on [Liquid Glass UI](https://github.com/Radwan-Albahrani/liquid-glass-ui),
-built with Bun and Vite), a member of the one workspace. The backend that serves it is [`apps/hub`](../hub/README.md);
-a release (`apps/agentctl/src/features/stacks/utils/release.ts`) builds this app into `apps/hub/static` and the hub serves it. Its tests live in `tests/web` (unit and e2e) and
+built with Bun and Vite), a member of the one workspace. The backend that serves it is [`apps/backend`](../backend/docs/hub.md);
+a release (`apps/agentctl/src/features/stacks/utils/release.ts`) builds this app into `apps/backend/static` and the hub serves it. Its tests live in `tests/web` (unit and e2e) and
 `tests/ui` (the design system's).
 
 ## Develop and test
@@ -15,8 +15,8 @@ apps/web/test.sh build [tag]      build agentlab/hub:<tag> and agentlab/docket:<
                                   which `instance` runs: worktrees side by side never run on each other's builds)
 apps/web/test.sh clean [tag]      remove the images `build` made (default: this checkout's)
 apps/web/test.sh instance start   a throwaway hub on 127.0.0.1:7189 over example data
-                                  (tests/hub/support/instance.ts), with fake agents and host, and a real Docket of its
-                                  own on 7239 (tests/docket/support/instance.ts, seeded; POST /test/reset puts the seed
+                                  (tests/backend/support/hub/instance.ts), with fake agents and host, and a real Docket of its
+                                  own on 7239 (tests/backend/support/docket/instance.ts, seeded; POST /test/reset puts the seed
                                   back)
 apps/web/test.sh e2e [url] [spec] Playwright click-through, a worker per hub (url: comma-separated; SHOTS=<dir> saves
                                   screenshots; extra args go to playwright)

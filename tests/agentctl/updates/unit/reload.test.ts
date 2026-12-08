@@ -13,22 +13,23 @@ let dir = '';
 let done: () => void = () => undefined;
 let now = 1000;
 
-// A release folder of a small workspace: gate, hub and docket over one shared package; `mounted` writes its marker.
+const ENTRY = 'apps/backend/src/entry';
+
+// A release folder of a small workspace: the backend's entries for the gate, hub, docket and channels, the gate and the
+// hub over one shared package; `mounted` writes its marker.
 function release(name: string, edits: Record<string, string> = {}, layout: number | null = 2): void {
   const files: Record<string, string> = {
     'package.json': '{"workspaces":["apps/*","packages/*"]}',
     'bun.lock': 'lock',
     'bunfig.toml': '',
     'packages/log/package.json': '{"name":"@agentlab/log"}',
-    'packages/log/src/index.ts': 'log',
-    'apps/gate/package.json': '{"name":"@agentlab/gate","dependencies":{"@agentlab/log":"workspace:*"}}',
-    'apps/gate/src/main.ts': 'gate',
-    'apps/hub/package.json': '{"name":"@agentlab/hub","dependencies":{"@agentlab/log":"workspace:*"}}',
-    'apps/hub/src/main.ts': 'hub',
-    'apps/docket/package.json': '{"name":"@agentlab/docket-service"}',
-    'apps/docket/src/main.ts': 'docket',
-    'apps/channels/package.json': '{"name":"@agentlab/channels"}',
-    'apps/channels/src/main.ts': 'channels',
+    'packages/log/src/index.ts': 'log();',
+    'apps/backend/package.json': '{"name":"@agentlab/backend","dependencies":{"@agentlab/log":"workspace:*"}}',
+    [`${ENTRY}/gate.ts`]: `import '@agentlab/log';\ngate();`,
+    [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub();`,
+    [`${ENTRY}/docket.ts`]: `import '../docket/store.ts';\ndocket();`,
+    'apps/backend/src/docket/store.ts': 'store();',
+    [`${ENTRY}/channels.ts`]: 'channels();',
     ...edits,
   };
   for (const [rel, text] of Object.entries(files)) {
@@ -104,19 +105,23 @@ function cfg(): ReturnType<typeof resolve> {
 describe('the key of a unit', () => {
   test('it moves with the files the unit runs and the lock, and with nothing else', () => {
     release('a');
-    release('b', { 'apps/hub/src/main.ts': 'hub 2' });
-    release('c', { 'apps/docket/src/other.ts': 'x' });
+    release('b', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
+    release('c', { 'apps/backend/src/docket/store.ts': 'store(2);' });
     release('d', { 'bun.lock': 'lock 2' });
-    const key = (name: string, id: string, runs: string[]): string => reload.codeKey(join(dir, name), { id, runs });
-    expect(key('b', 'hub', ['apps/hub'])).not.toBe(key('a', 'hub', ['apps/hub']));
-    expect(key('b', 'gate', ['apps/gate'])).toBe(key('a', 'gate', ['apps/gate']));
-    expect(key('c', 'docket', ['apps/docket'])).not.toBe(key('a', 'docket', ['apps/docket']));
-    for (const [id, runs] of [
-      ['gate', ['apps/gate']],
-      ['hub', ['apps/hub']],
-    ] as const) {
-      expect(key('d', id, [...runs])).not.toBe(key('a', id, [...runs]));
-    }
+    release('e', { 'apps/backend/src/docket/unread.ts': 'unread();' });
+    release('f', { 'apps/backend/drizzle/docket/0001_init/migration.sql': 'create table t (id int);' });
+    const key = (name: string, id: string, reads: string[] = []): string =>
+      reload.codeKey(join(dir, name), { id, entry: `${ENTRY}/${id}.ts`, reads });
+    expect(key('b', 'hub')).not.toBe(key('a', 'hub'));
+    expect(key('b', 'gate')).toBe(key('a', 'gate'));
+    expect(key('c', 'docket')).not.toBe(key('a', 'docket'));
+    expect(key('c', 'hub')).toBe(key('a', 'hub'));
+    for (const id of ['gate', 'hub']) expect(key('d', id)).not.toBe(key('a', id));
+    // a file no entry imports is no change, a folder an entry reads is
+    expect(key('e', 'docket')).toBe(key('a', 'docket'));
+    const migrations = ['apps/backend/drizzle/docket'];
+    expect(key('f', 'docket', migrations)).not.toBe(key('a', 'docket', migrations));
+    expect(key('f', 'docket')).toBe(key('a', 'docket'));
   });
 
   test("the services are the gate, the hub, Docket and each person's channels service", () => {
@@ -137,7 +142,7 @@ describe('reload', () => {
     mock.restore();
     now = 1000;
     spyOn(util.clock, 'now').mockImplementation(() => now);
-    release('b', { 'apps/hub/src/main.ts': 'hub 2' });
+    release('b', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
     switchTo('b');
     const calls = docker();
     const out = await reload.reload(c, new Plan(false), sleep, dir);
@@ -193,7 +198,7 @@ describe('reload', () => {
     await reload.reload(c, new Plan(false), sleep, dir);
     mock.restore();
     spyOn(util.clock, 'now').mockImplementation(() => now);
-    release('b', { 'packages/log/src/index.ts': 'log 2' });
+    release('b', { 'packages/log/src/index.ts': 'log(2);' });
     switchTo('b');
     const calls = docker({ unhealthy: ['hub'] });
     const error = await reload.reload(c, new Plan(false), sleep, dir).catch((e: unknown) => e);
@@ -237,7 +242,7 @@ describe('reload', () => {
     await reload.reload(c, new Plan(false), sleep, dir);
     mock.restore();
     spyOn(util.clock, 'now').mockImplementation(() => now);
-    release('b', { 'apps/hub/src/main.ts': 'hub 2' });
+    release('b', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
     switchTo('b');
     docker();
     await reload.reload(c, new Plan(false), sleep, dir);
@@ -250,8 +255,7 @@ function agentRelease(name: string, edits: Record<string, string> = {}): void {
   release(
     name,
     {
-      'apps/accounts/package.json': '{"name":"@agentlab/accounts"}',
-      'apps/accounts/src/main.ts': 'accounts',
+      [`${ENTRY}/accounts.ts`]: 'accounts();',
       'bin/agent-worker': 'worker',
       'bin/agent-shim-sync': 'shim',
       'bin/docker-on-demand': 'proxy',
@@ -295,14 +299,14 @@ describe('the agents', () => {
   test('the Accounts app restarts when its files, or a package it uses, change; code mode only while it runs', async () => {
     const c = cfg();
     await first(c);
-    agentRelease('b', { 'apps/accounts/src/main.ts': 'accounts 2' });
+    agentRelease('b', { [`${ENTRY}/accounts.ts`]: 'accounts(2);' });
     switchTo('b');
     const calls = docker();
     await reload.reload(c, new Plan(false), sleep, dir);
     expect(programs(calls, 'sara')).toEqual(['accounts']); // code-mode is stopped: it starts from the release when asked
     mock.restore();
     spyOn(util.clock, 'now').mockImplementation(() => now);
-    agentRelease('c', { 'apps/accounts/src/main.ts': 'accounts 3' });
+    agentRelease('c', { [`${ENTRY}/accounts.ts`]: 'accounts(3);' });
     switchTo('c');
     const running = docker({ running: ['code-mode'] });
     await reload.reload(c, new Plan(false), sleep, dir);

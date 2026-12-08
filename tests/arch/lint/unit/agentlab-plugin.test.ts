@@ -23,7 +23,7 @@ function lint(files: Record<string, string>): string[] {
     'packages/ui/package.json': manifest('@agentlab/ui'),
     'packages/t3/package.json': manifest('@agentlab/t3'),
     'packages/platform/package.json': manifest('@agentlab/platform'),
-    'apps/accounts/package.json': manifest('@agentlab/accounts'),
+    'apps/backend/package.json': manifest('@agentlab/backend'),
     'apps/hub/package.json': manifest('@agentlab/hub'),
     'apps/gate/package.json': manifest('@agentlab/gate'),
     'apps/web/package.json': manifest('@agentlab/web'),
@@ -73,17 +73,48 @@ test('a package imports only packages; an app never imports another app, nor rea
   ]);
 });
 
-test('only accounts reaches T3, and the web app imports only ui and core', () => {
+test('a backend target other than accounts never reaches T3, and the web app imports only ui and core', () => {
   expect(
     lint({
-      'apps/accounts/src/a.ts': "import '@agentlab/t3/db';\n",
-      'apps/hub/src/a.ts': "import type { X } from '@agentlab/t3';\nexport type { X };\n",
+      'apps/backend/src/accounts/a.ts': "import '@agentlab/t3/db';\n",
+      'apps/backend/src/features/runs/accounts/utils/a.ts': "import '@agentlab/t3/db';\n",
+      'apps/backend/src/hub/a.ts': "import type { X } from '@agentlab/t3';\nexport type { X };\n",
+      'apps/backend/src/features/runs/hub/utils/a.ts': "import '@agentlab/t3';\n",
+      'apps/backend/src/entry/gate.ts': "import '@agentlab/t3';\n",
+      // what no target owns is checked over what each entry reaches (scripts/boundaries.ts)
+      'apps/backend/src/features/runs/utils/a.ts': "import '@agentlab/t3';\n",
       'apps/web/src/app/a.ts':
         "import '@agentlab/ui';\nimport '@agentlab/core/hub';\nimport '@agentlab/platform/runs';\n",
     }),
   ).toEqual([
-    'apps/hub/src/a.ts: imports @agentlab/t3; only accounts reaches T3',
+    'apps/backend/src/entry/gate.ts: imports @agentlab/t3; only accounts reaches T3',
+    'apps/backend/src/features/runs/hub/utils/a.ts: imports @agentlab/t3; only accounts reaches T3',
+    'apps/backend/src/hub/a.ts: imports @agentlab/t3; only accounts reaches T3',
     'apps/web/src/app/a.ts: imports @agentlab/platform/runs; the web app imports only @agentlab/ui and @agentlab/core',
+  ]);
+});
+
+test("a backend target's folders are its own: no other target's code, and a feature's index per target", () => {
+  expect(
+    lint({
+      'apps/backend/src/hub/a.ts':
+        "import '../docket/b.ts';\nimport '../features/runs/hub/index.ts';\nimport '../features/runs/docket/index.ts';\nimport '../features/runs/index.ts';\n",
+      'apps/backend/src/docket/b.ts': 'export {};\n',
+      'apps/backend/src/features/runs/index.ts': 'export {};\n',
+      'apps/backend/src/features/runs/hub/index.ts': 'export {};\n',
+      'apps/backend/src/features/runs/hub/service.ts': 'export {};\n',
+      'apps/backend/src/features/runs/hub/utils/c.ts': 'export {};\n',
+      'apps/backend/src/features/runs/docket/index.ts': 'export {};\n',
+      'apps/backend/src/features/runs/docket/helpers.ts': 'export {};\n',
+      'apps/backend/src/features/alerts/service.ts':
+        "import '../runs/hub/index.ts';\nimport '../runs/hub/utils/c.ts';\nimport '../runs/hub/service.ts';\n",
+    }),
+  ).toEqual([
+    'apps/backend/src/features/alerts/service.ts: imports apps/backend/src/features/runs/hub/service.ts; another feature is reached only through its index.ts',
+    "apps/backend/src/features/alerts/service.ts: imports apps/backend/src/features/runs/hub/utils/c.ts; a feature's utils stay inside that feature",
+    'apps/backend/src/features/runs/docket/helpers.ts: helpers.ts is no role; name it <role>.ts or <qualifier>.<role>.ts, or put it in utils/',
+    "apps/backend/src/hub/a.ts: imports apps/backend/src/docket/b.ts; a deploy target never imports another target's code",
+    "apps/backend/src/hub/a.ts: imports apps/backend/src/features/runs/docket/index.ts; a deploy target never imports another target's code",
   ]);
 });
 
@@ -167,8 +198,9 @@ test('a known break is not reported, and a fixed one says to take it off the lis
       'scripts/lint/known-breaks.json': JSON.stringify({
         'agentlab/zones': ['apps/hub/src/a.ts', 'apps/hub/src/b.ts'],
       }),
-      'apps/hub/src/a.ts': "import '@agentlab/t3';\n",
+      'apps/hub/src/a.ts': "import '../../gate/src/x.ts';\n",
       'apps/hub/src/b.ts': "import '@agentlab/core';\n",
+      'apps/gate/src/x.ts': 'export {};\n',
     }),
   ).toEqual([
     'apps/hub/src/b.ts: apps/hub/src/b.ts no longer breaks agentlab/zones; take it off scripts/lint/known-breaks.json',

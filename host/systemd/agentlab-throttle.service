@@ -6,7 +6,7 @@ After=docker.service agentlab-disks.service
 
 [Service]
 Environment=AGENTLAB_CLUSTER=@CLUSTER@ AGENTLAB_CONFIG=@CONFIG@
-ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts throttle
+ExecStart=@BUN@ @RELEASE@/apps/backend/src/entry/host.ts throttle
 Restart=always
 RestartSec=3
 Nice=-5

@@ -6,14 +6,14 @@
 #            queue tests on a real Valkey of their own
 #   shell    shellcheck over every shell script
 #   hub      the hub's web app: types, lint, format, unit tests, production build (apps/web/test.sh check)
-#   channels the channels image with its real transports against fakes of their far ends (tests/channels/channels/e2e)
+#   channels the channels image with its real transports against fakes of their far ends (tests/backend/channels/e2e)
 #   browser  the hub's image over the example data, clicked through in Playwright (apps/web/test.sh browser;
 #            SPEC=<file>: only that spec, one of tests/web/*/e2e)
 # FIX=1 formats the workspace and lets the web app's linter fix first. CHECK_MEMORY=6g caps the checks' containers.
 # Parts run side by side; each prints its output when done, in order.
 # Outside CI (`CI` unset: the homelab, a laptop) the full suites never run: a `bun test` over the workspace once grew to
 # 28 GB and took the homelab down. They run on GitHub Actions; here `tests` takes one app's or package's tests, one
-# feature's or one test file (TESTS=tests/host, TESTS=tests/host/deps, TESTS=tests/host/deps/unit/deps-machine.test.ts)
+# feature's or one test file (TESTS=tests/agentctl, TESTS=tests/backend/deps, TESTS=tests/backend/deps/unit/deps-machine.test.ts)
 # and `browser` one spec (SPEC=docket.spec.ts), each capped
 # (CHECK_MEMORY, default 3g, and LIMIT_S, default 900 s); with no parts it runs types, shell and hub, capped.
 set -uo pipefail
@@ -79,11 +79,11 @@ part_channels() {  # the channels image on a container network against its far e
   # shellcheck disable=SC2064  # the tag is fixed now; each part runs in a subshell of its own, so this trap is its own
   trap "docker rmi '$tag' >/dev/null 2>&1; rm -rf '$release'" EXIT
   # the image holds only the runtime: the service's code is a release folder, mounted into it
-  docker build -q --label agentlab.check=1 -t "$tag" -f "$REPO/apps/channels/Dockerfile" "$REPO" >/dev/null || return 1
+  docker build -q --label agentlab.check=1 -t "$tag" -f "$REPO/apps/backend/docker/channels.Dockerfile" "$REPO" >/dev/null || return 1
   "$REPO/scripts/ci/release.sh" "$release" || return 1
   # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
   (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" AGENTLAB_CHANNELS_RELEASE="$release" bun test \
-    --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/channels/channels/e2e)
+    --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/backend/channels/e2e)
 }
 part_browser() {
   if [ -n "${CI:-}" ]; then

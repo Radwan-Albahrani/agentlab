@@ -369,7 +369,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
   ];
   const hub: Doc & { environment: Record<string, string>; volumes: string[] } = {
     ...image(cfg, 'hub'),
-    ...fromRelease('apps/hub/src/main.ts'),
+    ...fromRelease('hub'),
     restart: 'unless-stopped',
     init: true,
     environment: hubEnv,
@@ -383,7 +383,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     edge: edgeService(cfg),
     gate: {
       ...image(cfg, 'gate'),
-      ...fromRelease('apps/gate/src/main.ts'),
+      ...fromRelease('gate'),
       user: `${GATE_UID}:${GATE_UID}`, // the group the Accounts keys are readable by
       restart: 'unless-stopped',
       init: true,
@@ -436,7 +436,7 @@ export function docket(cfg: Cluster): Doc {
     services: {
       docket: {
         ...image(cfg, 'docket'),
-        ...fromRelease('apps/docket/src/main.ts'),
+        ...fromRelease('docket'),
         restart: 'unless-stopped',
         init: true,
         user: `${DOCKET_UID}:${DOCKET_UID}`,

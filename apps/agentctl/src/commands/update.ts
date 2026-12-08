@@ -14,7 +14,7 @@ import { deploy, health, images, pins, render } from '../features/stacks/index.t
 import { deps } from '../features/deps/index.ts';
 import { hostagent } from '../features/host-agent/index.ts';
 import { install } from '../features/setup/index.ts';
-import { importedFiles } from '../utils/imports.ts';
+import { importedFiles } from '@agentlab/platform/imports';
 import { machine, moveTo, stateOf } from '../utils/machine.ts';
 import { overlay, reload, rollout, safeupdate as safe } from '../features/updates/index.ts';
 import * as privileges from './privileges.ts';

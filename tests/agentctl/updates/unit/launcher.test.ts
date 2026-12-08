@@ -73,7 +73,7 @@ describe('Launcher', () => {
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/.built`)).toBe(true);
         // built for containers that mount it: the web app is in it and the marker says so
-        expect(existsSync(`${d}/rel/${head}-none/apps/hub/static/index.html`)).toBe(true);
+        expect(existsSync(`${d}/rel/${head}-none/apps/backend/static/index.html`)).toBe(true);
         expect(readFileSync(`${d}/rel/${head}-none/.layout`, 'utf8').trim()).toBe('3');
         expect(existsSync(`${d}/rel/${head}-none/bin/agent-worker`)).toBe(true); // the agents' commands
         // the first release seeds this install's own pins: later pulls keep them

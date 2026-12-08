@@ -220,9 +220,10 @@ describe('an image that holds only its runtime', () => {
         mkdirSync(dirname(join(repo, rel)), { recursive: true });
         writeFileSync(join(repo, rel), text);
       };
-      put('apps/companion/Dockerfile', 'FROM x');
-      put('apps/companion/launcher/launcher.ts', 'launcher');
+      put('apps/backend/docker/companion.Dockerfile', 'FROM x');
+      put('apps/backend/docker/companion-launcher.ts', 'launcher');
       put('dist/companion-template/package.json', '{}');
+      put('dist/companion-template/apps/backend/package.json', '{}');
       put('dist/companion-template/bun.lock', 'lock');
       put('dist/companion-template/src/main.ts', 'code');
       put('dist/companion-template/packages/log/package.json', '{}');
@@ -262,46 +263,45 @@ describe('the code key of a service in a release', () => {
     put('packages/log/package.json', pkg('@agentlab/log'));
     put('packages/log/src/index.ts', 'export const log = 1;');
     put('packages/docket/package.json', pkg('@agentlab/docket', ['@agentlab/log']));
-    put('packages/docket/src/index.ts', 'export const docket = 1;');
-    put('apps/gate/package.json', pkg('@agentlab/gate', ['@agentlab/log']));
-    put('apps/gate/Dockerfile', 'FROM gate');
-    put('apps/gate/src/main.ts', 'gate();');
-    put('apps/hub/package.json', pkg('@agentlab/hub', ['@agentlab/log']));
-    put('apps/hub/Dockerfile', 'FROM hub');
-    put('apps/hub/src/main.ts', 'hub();');
+    put('packages/docket/src/index.ts', `import '@agentlab/log';\nexport const docket = 1;`);
+    put('apps/backend/package.json', pkg('@agentlab/backend', ['@agentlab/log', '@agentlab/docket']));
+    put('apps/backend/src/entry/gate.ts', `import '@agentlab/log';\ngate();`);
+    put('apps/backend/src/entry/hub.ts', `import '@agentlab/log';\nhub();`);
+    put('apps/backend/src/entry/docket.ts', `import '@agentlab/docket';\ndocket();`);
+    put('apps/backend/src/features/shared/index.ts', 'export const shared = 1;');
+    put('apps/backend/drizzle/hub/0001_init/migration.sql', 'create table a (id int);');
+    put('apps/backend/drizzle/docket/0001_init/migration.sql', 'create table b (id int);');
+    put('apps/backend/static/index.html', '<html>');
     put('apps/web/package.json', pkg('@agentlab/web', ['@agentlab/log']));
     put('apps/web/src/app.tsx', 'app();');
-    put('apps/docket/package.json', pkg('@agentlab/docket-service', ['@agentlab/docket']));
-    put('apps/docket/Dockerfile', 'FROM docket');
-    put('apps/docket/src/main.ts', 'docket();');
   }
 
-  const RUNS = { gate: ['apps/gate'], hub: ['apps/hub'], docket: ['apps/docket'] } as const;
+  // the services as reload runs them: each one's entry and what it reads, keyed over the temporary workspace
   const keys = (): Record<string, string> =>
-    Object.fromEntries(Object.entries(RUNS).map(([id, runs]) => [id, reload.codeKey(repo, { id, runs: [...runs] })]));
+    Object.fromEntries(reload.units(resolve(BASE)).map((unit) => [unit.id, reload.codeKey(repo, unit)] as const));
 
-  test('a change to one app restarts its service alone', () => {
+  test('a change to one entry restarts its service alone', () => {
     workspace();
     const before = keys();
-    put('apps/hub/src/main.ts', 'hub(2);');
+    put('apps/backend/src/entry/hub.ts', `import '@agentlab/log';\nhub(2);`);
     expect(keys()).toEqual({ ...before, hub: keys()['hub'] ?? '' });
     expect(keys()['hub']).not.toBe(before['hub']);
   });
 
-  test("the hub's web app reaches it through the bundle in its folder, not the web app's source", () => {
+  test("the hub's web app reaches it through the bundle in the release, not the web app's source", () => {
     workspace();
     const before = keys();
     put('apps/web/src/app.tsx', 'app(2);');
     expect(keys()).toEqual(before);
-    put('apps/hub/static/index.html', '<html>2');
+    put('apps/backend/static/index.html', '<html>2');
     expect(keys()['hub']).not.toBe(before['hub']);
     expect(keys()['gate']).toBe(before['gate']);
   });
 
-  test('a package restarts every service that depends on it, and only those', () => {
+  test('a package restarts every service whose entry reaches it, and only those', () => {
     workspace();
     const before = keys();
-    put('packages/docket/src/index.ts', 'export const docket = 2;');
+    put('packages/docket/src/index.ts', `import '@agentlab/log';\nexport const docket = 2;`);
     const after = keys();
     expect(after['docket']).not.toBe(before['docket']);
     expect([after['gate'], after['hub']]).toEqual([before['gate'], before['hub']]);
@@ -309,32 +309,37 @@ describe('the code key of a service in a release', () => {
     for (const n of ['gate', 'hub', 'docket']) expect(keys()[n]).not.toBe(after[n]);
   });
 
-  test('the lockfile restarts them all, and a package.json the services that depend on it; what .dockerignore leaves out is no change', () => {
+  test('the lockfile or a manifest restarts them all; what no entry reaches is no change', () => {
     workspace();
     const before = keys();
-    put('apps/gate/node_modules/x/index.js', 'x');
+    put('apps/backend/node_modules/x/index.js', 'x');
     put('apps/web/dist/index.html', '<html>');
+    put('apps/backend/src/features/shared/unused.ts', 'export const u = 1;');
     expect(keys()).toEqual(before);
     put('bun.lock', 'lock 2');
     const locked = keys();
     for (const n of ['gate', 'hub', 'docket']) expect(locked[n]).not.toBe(before[n]);
     put('packages/docket/package.json', pkg('@agentlab/docket', ['@agentlab/log', 'zod']));
-    expect(keys()['docket']).not.toBe(locked['docket']);
-    expect(keys()['gate']).toBe(locked['gate']);
+    for (const n of ['gate', 'hub', 'docket']) expect(keys()[n]).not.toBe(locked[n]);
   });
 
-  test('a file added or removed is a change too', () => {
+  test("a file an entry imports is a change; a migration added to the entry's folder is one too, another target's is not", () => {
     workspace();
+    put('apps/backend/src/entry/gate.ts', `import '@agentlab/log';\nimport '../features/shared/index.ts';\ngate();`);
     const before = keys();
-    put('apps/gate/src/extra.ts', '');
+    put('apps/backend/src/features/shared/index.ts', 'export const shared = 2;');
     expect(keys()['gate']).not.toBe(before['gate']);
-    rmSync(join(repo, 'apps/gate/src/extra.ts'));
-    expect(keys()['gate']).toBe(before['gate']);
+    expect(keys()['hub']).toBe(before['hub']);
+    put('apps/backend/drizzle/hub/0002_more/migration.sql', 'alter table a add column c int;');
+    expect(keys()['hub']).not.toBe(before['hub']);
+    expect(keys()['docket']).toBe(before['docket']);
+    rmSync(join(repo, 'apps/backend/drizzle/hub/0002_more'), { recursive: true });
+    expect(keys()['hub']).toBe(before['hub']);
   });
 
   test("an image's members: those it runs and what they depend on", () => {
     workspace();
-    expect(images.memberDirs(repo, ['apps/docket'])).toEqual(['apps/docket', 'packages/docket', 'packages/log']);
+    expect(images.memberDirs(repo, ['apps/backend'])).toEqual(['apps/backend', 'packages/docket', 'packages/log']);
   });
 });
 

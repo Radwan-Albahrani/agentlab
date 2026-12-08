@@ -32,7 +32,7 @@ export function programKey(dir: string, p: Program): string {
     const made = release.commandKey(dir, p.bin);
     return made ? hashTree(dir, [], ['command', p.name, made]) : hashTree(dir, [`${release.BIN}/${p.bin}`], p.name);
   }
-  return codeKey(dir, { id: 'accounts', runs: ['apps/accounts'] });
+  return codeKey(dir, { id: 'accounts', entry: release.entry('accounts'), reads: [release.migrations('accounts')] });
 }
 
 const supervisor = (container: string, ...args: string[]): string[] => [

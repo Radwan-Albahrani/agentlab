@@ -101,6 +101,37 @@ function featureOf(rel: string): { app: string; layer: 'feature' | 'app' | 'shar
 
 const WEB_PACKAGES = new Set(['packages/ui', 'packages/core']);
 
+// The backend's deploy targets. Until every feature is one for all of them, a target's own code sits in
+// src/<target>/ or in a feature's <target>/ folder (src/features/<f>/<target>/), and its entry in src/entry/.
+export const BACKEND_TARGETS = new Set([
+  'accounts',
+  'agent-tools',
+  'channels',
+  'companion',
+  'docket',
+  'gate',
+  'host',
+  'hub',
+]);
+
+// The target a backend file belongs to, or undefined for code every target shares.
+export function deployTargetOf(rel: string): string | undefined {
+  const prefix = 'apps/backend/src/';
+  if (!rel.startsWith(prefix)) return undefined;
+  const inside = rel.slice(prefix.length).split('/');
+  const [first = '', second = '', third = ''] = inside;
+  const named = (name: string) => (BACKEND_TARGETS.has(name) ? name : undefined);
+  if (first === 'entry') return named(second.replace(/\.ts$/, ''));
+  if (first === 'features') return inside.length > 3 ? named(third) : undefined;
+  return named(first);
+}
+
+// A backend feature's path inside the feature, without the folder of the target whose code it is.
+function withoutTarget(inner: string): string {
+  const [first = '', ...more] = inner.split('/');
+  return BACKEND_TARGETS.has(first) && more.length > 0 ? more.join('/') : inner;
+}
+
 // What is wrong with one import, if anything.
 function zoneProblem(from: string, to: Target, dynamic: boolean): string | undefined {
   const here = placeOf(from);
@@ -123,7 +154,13 @@ function zoneProblem(from: string, to: Target, dynamic: boolean): string | undef
   if (to.spec.startsWith('#')) return `imports ${to.spec}; only tests reach an app through the root's #<app>/* imports`;
   if (member.startsWith('apps/') && another) return `imports ${to.spec}; an app never imports another app`;
   if (outside) return `${to.spec} reaches outside ${mine}; import its package`;
-  if (member === 'packages/t3' && here.name !== 'accounts') return `imports ${to.spec}; only accounts reaches T3`;
+  const target = here.name === 'backend' ? deployTargetOf(from) : undefined;
+  // a target's own file; what no target owns is checked by boundaries.ts, over what each entry reaches
+  if (member === 'packages/t3' && target !== undefined && target !== 'accounts')
+    return `imports ${to.spec}; only accounts reaches T3`;
+  const theirs = target !== undefined && to.rel ? deployTargetOf(to.rel) : undefined;
+  if (theirs !== undefined && theirs !== target)
+    return `imports ${to.rel ?? to.spec}; a deploy target never imports another target's code`;
   if (here.name === 'web' && member.startsWith('packages/') && !WEB_PACKAGES.has(member))
     return `imports ${to.spec}; the web app imports only @agentlab/ui and @agentlab/core`;
   if (!to.rel) return undefined;
@@ -133,7 +170,8 @@ function zoneProblem(from: string, to: Target, dynamic: boolean): string | undef
     return `imports ${to.rel}; shared code sits below the features and the app`;
   if (a.layer === 'feature' && b.layer === 'app') return `imports ${to.rel}; a feature never imports the app`;
   if (b.layer !== 'feature' || a.feature === b.feature) return undefined;
-  const inner = to.rel.slice(`apps/${b.app}/src/features/${b.feature ?? ''}/`.length);
+  const written = to.rel.slice(`apps/${b.app}/src/features/${b.feature ?? ''}/`.length);
+  const inner = b.app === 'backend' ? withoutTarget(written) : written;
   if (inner.startsWith('utils/')) return `imports ${to.rel}; a feature's utils stay inside that feature`;
   // the app may load a feature's screen lazily, by its path
   if (!/^index\.tsx?$/.test(inner) && !(dynamic && a.layer === 'app'))
@@ -224,7 +262,8 @@ const BACKEND_FOLDERS = new Set(['utils', 'migrations']);
 function roleProblem(rel: string): string | undefined {
   const m = /^apps\/([\w-]+)\/src\/features\/[\w-]+\/(.+)$/.exec(rel);
   if (!m) return undefined;
-  const [inner = '', web] = [m[2], m[1] === 'web'];
+  const web = m[1] === 'web';
+  const inner = m[1] === 'backend' ? withoutTarget(m[2] ?? '') : (m[2] ?? '');
   const [first = '', ...more] = inner.split('/');
   if (/^index\.tsx?$/.test(inner)) return undefined;
   if (more.length > 0) {

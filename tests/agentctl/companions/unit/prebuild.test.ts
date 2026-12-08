@@ -38,21 +38,22 @@ test('a previous template made under another key, or none, is built again', () =
   expect(template.prebuild(join(dir, 'third', 'companion-template'), join(dir, 'missing'))).toBe('built');
 });
 
-// A small repo: the companion, a package it imports, one it does not, and the hub.
+// A small repo: the backend with the companion's entry, a package it imports, one it does not, and the hub's entry.
 function repo(name: string, edits: Record<string, string> = {}): string {
   const files: Record<string, string> = {
     'package.json': '{"workspaces":["apps/*","packages/*"]}',
     'bun.lock': 'lock',
     'bunfig.toml': '',
-    'apps/companion/package.json': '{"name":"@agentlab/companion","dependencies":{"@agentlab/core":"workspace:*"}}',
-    'apps/companion/src/main.ts': 'companion',
-    'tests/companion/a.test.ts': 'test',
+    'apps/backend/package.json': '{"name":"@agentlab/backend","dependencies":{"@agentlab/core":"workspace:*"}}',
+    'apps/backend/src/entry/companion.ts': `import '../companion/main.ts';\ncompanion();`,
+    'apps/backend/src/companion/main.ts': `import '@agentlab/core';\nmain();`,
+    'apps/backend/src/entry/hub.ts': `import '../hub/main.ts';\nhub();`,
+    'apps/backend/src/hub/main.ts': 'main();',
+    'tests/backend/companion/a.test.ts': `import '../../../apps/backend/src/companion/main.ts';\ntest();`,
     'packages/core/package.json': '{"name":"@agentlab/core"}',
-    'packages/core/src/index.ts': 'core',
+    'packages/core/src/index.ts': 'core();',
     'packages/ui/package.json': '{"name":"@agentlab/ui"}',
-    'packages/ui/src/index.ts': 'ui',
-    'apps/hub/package.json': '{"name":"@agentlab/hub"}',
-    'apps/hub/src/main.ts': 'hub',
+    'packages/ui/src/index.ts': 'ui();',
     ...edits,
   };
   const root = join(dir, name);
@@ -65,11 +66,13 @@ function repo(name: string, edits: Record<string, string> = {}): string {
 
 test('the key moves with the companion, its tests, the packages it imports and the lock, and with nothing else', () => {
   const key = template.templateKey(repo('a'));
-  expect(template.templateKey(repo('hub', { 'apps/hub/src/main.ts': 'hub 2' }))).toBe(key);
-  expect(template.templateKey(repo('ui', { 'packages/ui/src/index.ts': 'ui 2' }))).toBe(key); // not imported by it
-  expect(template.templateKey(repo('code', { 'apps/companion/src/main.ts': 'companion 2' }))).not.toBe(key);
-  expect(template.templateKey(repo('tests', { 'tests/companion/a.test.ts': 'test 2' }))).not.toBe(key);
-  expect(template.templateKey(repo('core', { 'packages/core/src/index.ts': 'core 2' }))).not.toBe(key);
+  expect(template.templateKey(repo('hub', { 'apps/backend/src/hub/main.ts': 'main(2);' }))).toBe(key); // another target's
+  expect(template.templateKey(repo('ui', { 'packages/ui/src/index.ts': 'ui(2);' }))).toBe(key); // not imported by it
+  expect(
+    template.templateKey(repo('code', { 'apps/backend/src/companion/main.ts': `import '@agentlab/core';\nmain(2);` })),
+  ).not.toBe(key);
+  expect(template.templateKey(repo('tests', { 'tests/backend/companion/a.test.ts': 'test(2);' }))).not.toBe(key);
+  expect(template.templateKey(repo('core', { 'packages/core/src/index.ts': 'core(2);' }))).not.toBe(key);
   expect(template.templateKey(repo('lock', { 'bun.lock': 'lock 2' }))).not.toBe(key);
   expect(template.templateKey(repo('bunfig', { 'bunfig.toml': 'x' }))).not.toBe(key);
 });

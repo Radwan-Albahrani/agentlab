@@ -85,6 +85,22 @@ test("T3's CLI, RPC, runtime file and database are reached through @agentlab/t3 
   expect(problems.join('\n')).toContain('belongs only in packages/t3/**');
 });
 
+test('only the accounts entry reaches @agentlab/t3, through any file its imports lead to', () => {
+  const r = tree({
+    'packages/t3/package.json': manifest('@agentlab/t3'),
+    'packages/t3/src/index.ts': 'export const t3 = 1;\n',
+    'apps/backend/package.json': manifest('@agentlab/backend', ['@agentlab/t3']),
+    'apps/backend/src/entry/accounts.ts': "import '../features/runs/utils/t3.ts';\n",
+    'apps/backend/src/entry/hub.ts': "import '../features/runs/utils/t3.ts';\n",
+    'apps/backend/src/entry/gate.ts': "import '../features/runs/utils/plain.ts';\n",
+    'apps/backend/src/features/runs/utils/t3.ts': "import { t3 } from '@agentlab/t3';\nexport { t3 };\n",
+    'apps/backend/src/features/runs/utils/plain.ts': 'export {};\n',
+  });
+  expect(check(r)).toEqual([
+    'apps/backend/src/entry/hub.ts: reaches packages/t3/package.json; only the accounts entry reaches @agentlab/t3',
+  ]);
+});
+
 test("the web app reads the hub's contracts as types and never declares their names again", () => {
   const r = tree({
     'packages/core/package.json': manifest('@agentlab/core'),
@@ -146,7 +162,7 @@ test('tests live in tests/<app or package>/<feature>/<kind>, never beside the co
     'apps/hub/package.json': manifest('@agentlab/hub'),
     'apps/hub/test/routes.test.ts': '',
     'scripts/x.test.ts': '',
-    'tests/hub/routes/unit/routes.test.ts': "import '#hub/src/main.ts';\n",
+    'tests/hub/routes/unit/routes.test.ts': "import '#backend/src/entry/hub.ts';\n",
     'tests/hub/routes/fixtures/a.json': '{}',
     'tests/hub/routes/loose.test.ts': '',
     'tests/hub/routes/checks/a.test.ts': '',

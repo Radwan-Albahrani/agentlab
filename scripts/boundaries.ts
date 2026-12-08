@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { KNOWN_BREAKS } from './lint/agentlab-plugin.ts';
 // by path: the members are read the way CI's selection reads them, before anything is installed
+import { importGraph } from '../packages/platform/src/imports.ts';
 import { workspaceMembers } from '../packages/platform/src/workspace.ts';
 
 interface Member {
@@ -33,7 +34,7 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern: /\brenameSync\(/,
-    allowed: ['packages/platform/src/files/**', 'apps/companion/launcher/**'], // the launcher imports only node:*
+    allowed: ['packages/platform/src/files/**', 'apps/backend/docker/**'], // the companion launcher imports only node:*
     why: 'files are replaced through @agentlab/platform/files (atomic, secrets 0600 from creation)',
   },
   {
@@ -55,7 +56,7 @@ const ONLY_IN: OnlyIn[] = [
   {
     // T3's browser sign-in: its session cookie, its session check and its one-time credential's redemption
     pattern: /t3_session_|\/api\/auth\/(session|browser-session)/,
-    allowed: ['packages/t3/**', 'tests/gate/support/harness.ts'],
+    allowed: ['packages/t3/**', 'tests/backend/support/gate/harness.ts'],
     why: 'pairing and sign-in to T3 go through @agentlab/t3/auth alone (typed errors, one wide event per call)',
   },
   {
@@ -78,9 +79,10 @@ const ONLY_IN: OnlyIn[] = [
       'packages/platform/src/companion/**',
       'packages/platform/src/changes/**',
       'packages/platform/src/db/**',
-      'apps/*/src/db/**',
-      'apps/*/src/features/*/repository.ts', // a feature's repository owns its database's queries
-      'apps/*/src/features/*/utils/*-db.ts', // and the helpers that open and upgrade a database it does not own
+      'apps/agentctl/src/db/**',
+      'apps/backend/src/*/db/**', // a deploy target's own database folder, until its features own the queries
+      'apps/backend/src/features/*/repository.ts', // a feature's repository owns its database's queries
+      'apps/backend/src/features/*/utils/*-db.ts', // and the helpers that open and upgrade a database it does not own
     ],
     why: 'a database is opened by the package or db module that owns its schema',
   },
@@ -207,7 +209,23 @@ export function check(root: string): string[] {
   }
   const contracts = byName.get('@agentlab/core');
   problems.push(...webProblems(root, contracts ? sources(root, contracts.dir) : []));
-  problems.push(...testsMirror(root, list), ...listedBreaks(root));
+  problems.push(...t3Problems(root, list), ...testsMirror(root, list), ...listedBreaks(root));
+  return problems;
+}
+
+// T3 is reached by the accounts service alone: no other backend entry reaches a file of @agentlab/t3 through its imports.
+function t3Problems(root: string, list: Member[]): string[] {
+  const t3 = list.find((m) => m.name === '@agentlab/t3');
+  const entries = join(root, 'apps/backend/src/entry');
+  if (!t3 || !existsSync(entries)) return [];
+  const graph = importGraph(root);
+  const problems: string[] = [];
+  for (const f of readdirSync(entries, { recursive: true, encoding: 'utf8' })) {
+    if (!f.endsWith('.ts') || f === 'accounts.ts') continue;
+    const entry = `apps/backend/src/entry/${f}`;
+    const reached = graph.reach([entry]).find((r) => r.startsWith(`${t3.dir}/`));
+    if (reached) problems.push(`${entry}: reaches ${reached}; only the accounts entry reaches @agentlab/t3`);
+  }
   return problems;
 }
 

@@ -523,7 +523,7 @@ describe('Rendering: code from the release', () => {
     ] as const) {
       expect(strings(service['volumes'])).toContain(mount);
       expect(service['working_dir']).toBe('/opt/agentlab/releases/current');
-      expect(service['command']).toEqual(['bun', `/opt/agentlab/releases/current/apps/${entry}/src/main.ts`]);
+      expect(service['command']).toEqual(['bun', `/opt/agentlab/releases/current/apps/backend/src/entry/${entry}.ts`]);
     }
   });
 
@@ -539,7 +539,7 @@ describe('Rendering: code from the release', () => {
     expect(strings(service['volumes'])).toContain(mount);
     expect(service['working_dir']).toBe('/opt/agentlab/releases/current');
     expect(strings(service['entrypoint']).at(-1)).toBe(
-      'umask 007 && exec bun /opt/agentlab/releases/current/apps/channels/src/main.ts',
+      'umask 007 && exec bun /opt/agentlab/releases/current/apps/backend/src/entry/channels.ts',
     );
   });
 });

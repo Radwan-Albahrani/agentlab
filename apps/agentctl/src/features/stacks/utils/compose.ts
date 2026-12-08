@@ -18,9 +18,9 @@ export const QUEUE_SOCKET = `${QUEUE_MOUNT}/valkey.sock`;
 // at each time the container starts, so a restart is all a code change needs (reload.ts).
 export const RELEASES_MOUNT = `${release.DIR}:${release.DIR}:ro`;
 
-// The program a service starts, in the current release's folder.
-export function fromRelease(entry: string): { working_dir: string; command: string[] } {
-  return { working_dir: release.CURRENT, command: ['bun', `${release.CURRENT}/${entry}`] };
+// The program a service starts (the entry file of its deploy target), in the current release's folder.
+export function fromRelease(target: string): { working_dir: string; command: string[] } {
+  return { working_dir: release.CURRENT, command: ['bun', `${release.CURRENT}/${release.entry(target)}`] };
 }
 
 export function external(...names: string[]): Doc {
