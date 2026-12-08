@@ -1,5 +1,5 @@
-// agentlab-local (apps/local) and the hub's "Connect your computer" sheet show the same levels, ways and wording, and
-// hand the connector over through one link: they live here once, without Zod, so the web app can use them too.
+// agentlab-local (apps/local), the hub's relay for it and the hub's "Connect your computer" sheet share the same levels,
+// wording, relay paths and install command: they live here once, without Zod, so the web app can use them too.
 
 export const LOCAL_REPO = 'Radwan-Albahrani/agentlab';
 export const LOCAL_BIN = 'agentlab-local';
@@ -30,21 +30,6 @@ export const TERMINAL_WARNING = {
   more: 'Its folder and command limits don’t hold back the terminal, and a web page or issue it reads could steer it.',
 } as const;
 
-export const LOCAL_WAYS = ['tailscale', 'ngrok', 'cloudflare', 'network'] as const;
-export type LocalWay = (typeof LOCAL_WAYS)[number];
-
-export interface WayWords {
-  title: string;
-  detail: string; // what it costs, and whether the address stays
-}
-
-export const WAYS: Record<LocalWay, WayWords> = {
-  tailscale: { title: 'Tailscale Funnel', detail: 'Free · a fixed address' },
-  ngrok: { title: 'ngrok', detail: 'Free tier · a fixed address' },
-  cloudflare: { title: 'Cloudflare Tunnel', detail: 'Free · on your own domain' },
-  network: { title: 'Same private network', detail: 'Free · a LAN or VPN' },
-};
-
 // Where the hub's connector names come from; the CLI suggests one from the computer's name.
 export const CONNECTOR_NAME = /^[a-z][a-z0-9-]{1,30}$/;
 
@@ -64,52 +49,40 @@ const RAW = `https://raw.githubusercontent.com/${LOCAL_REPO}/main/apps/local`;
 export const INSTALL_SH = `${RAW}/install.sh`;
 export const INSTALL_PS1 = `${RAW}/install.ps1`;
 
-// What the install command carries from the hub, short: this agent's page there (`hub.example.com/agents/sara`), with
-// no https:// and only characters no shell treats specially.
-export function hubArgument(origin: string, agent: string): string {
-  return `${origin}/agents/${encodeURIComponent(agent)}`.replace(/^https:\/\//i, '').replace(/[^\w.:/%-]/g, '');
+// What the install command carries from the hub, each piece cut down to characters no shell treats specially.
+export interface InstallArgs {
+  hub: string; // the hub's public relay address, https://relay.example.com
+  agent: string;
+  code: string; // the one-time pairing code
 }
 
-// The sign-ins page that argument names, where the CLI's link opens the add-connector form; '' for anything else.
-export function hubPage(argument: string): string {
-  const given = argument.trim().replace(/#.*$/, '').replace(/\/+$/, '');
-  if (!given) return '';
-  try {
-    const url = new URL(/^https?:\/\//i.test(given) ? given : `https://${given}`);
-    if (!/^\/agents\/[^/]+(\/accounts)?$/.test(url.pathname)) return '';
-    return `${url.origin}${url.pathname.replace(/\/accounts$/, '')}/accounts`;
-  } catch {
-    return '';
-  }
-}
+const plain = (text: string) => text.replace(/[^\w.:/%-]/g, '');
 
-// The one command that installs the CLI and starts its setup, with the hub's argument after it.
-export function installCommand(system: LocalSystem, hub = ''): string {
-  const arg = hub.replace(/[^\w.:/%-]/g, '');
+// The one command that installs the CLI and does everything else: pairs, fetches its tunnel, runs in the background.
+export function installCommand(system: LocalSystem, a: InstallArgs): string {
+  const hub = plain(a.hub);
+  const agent = plain(a.agent);
+  const code = plain(a.code);
   if (system === 'windows') {
-    return arg ? `& ([scriptblock]::Create((irm ${INSTALL_PS1}))) ${arg}` : `irm ${INSTALL_PS1} | iex`;
+    return `& ([scriptblock]::Create((irm ${INSTALL_PS1}))) -Hub ${hub} -Agent ${agent} -Code ${code}`;
   }
-  return arg ? `curl -fsSL ${INSTALL_SH} | sh -s ${arg}` : `curl -fsSL ${INSTALL_SH} | sh`;
+  return `curl -fsSL ${INSTALL_SH} | sh -s -- --hub ${hub} --agent ${agent} --code ${code}`;
 }
 
-// What the CLI's link hands the add-connector form. It rides in the URL's fragment only, which the browser never sends
-// to a server; the hub reads it once and removes it.
-export interface ConnectorLink {
-  name: string;
-  url: string;
-  token: string;
-}
+// What the hub's relay serves, on its public host and nowhere else: the computer pairs once (a one-time code), then
+// reports its quick-tunnel address and is relayed to by the agent's connector. The edge routes exactly these paths.
+export const COMPUTER_ID = /^[0-9a-f]{16}$/;
+export const PAIRING_CODE = /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
+export const RELAY_PATH_PATTERN = '^/local/(pair|[0-9a-f]{16}/(mcp|report|forget))$'; // the edge's PathRegexp too
+export const RELAY_PATH = new RegExp(RELAY_PATH_PATTERN);
+export const PAIR_PATH = '/local/pair';
+export const mcpPath = (id: string) => `/local/${id}/mcp`;
+export const reportPath = (id: string) => `/local/${id}/report`;
+export const forgetPath = (id: string) => `/local/${id}/forget`;
 
-export function connectorLink(hub: string, c: ConnectorLink): string {
-  const fragment = new URLSearchParams({ connect: '1', name: c.name, url: c.url, token: c.token });
-  return `${hub.replace(/#.*$/, '')}#${fragment.toString()}`;
-}
-
-// The connector a page's fragment carries, or undefined when it carries none.
-export function readConnectorLink(hash: string): ConnectorLink | undefined {
-  const p = new URLSearchParams(hash.replace(/^#/, ''));
-  if (p.get('connect') !== '1') return undefined;
-  const url = p.get('url') ?? '';
-  if (!/^https?:\/\//i.test(url)) return undefined;
-  return { name: p.get('name') ?? '', url, token: p.get('token') ?? '' };
-}
+// The only addresses the hub relays to: a Cloudflare quick tunnel.
+export const QUICK_TUNNEL = /^https:\/\/[a-z0-9]+(-[a-z0-9]+)*\.trycloudflare\.com$/;
+// a computer that has not reported for this long is offline (it reports every minute)
+export const COMPUTER_STALE_S = 180;
+export const REPORT_EVERY_S = 60;
+export const PAIRING_TTL_S = 15 * 60; // how long a pairing code works

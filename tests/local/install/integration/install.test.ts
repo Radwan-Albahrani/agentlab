@@ -1,5 +1,5 @@
 // The install scripts against a fake release served here: they install only a download whose SHA-256 matches the
-// release's SHA256SUMS.
+// release's SHA256SUMS, then run it with the hub's arguments and ask nothing.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -65,22 +65,22 @@ describe('install.sh', () => {
   const sh = (root: string, bin: string, ...args: string[]) =>
     install(['sh', '-s', ...args], root, bin, readFileSync(join(APP, 'install.sh')));
 
-  test('piped in with the hub’s argument, it hands that to the setup as --hub', async () => {
+  test('piped in with the hub’s command, it installs and runs the program with exactly those arguments', async () => {
     sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');
     const { root, bin } = home();
-    const r = await sh(root, bin, 'hub.example.com/agents/sara');
+    const r = await sh(root, bin, '--', '--hub', 'https://relay.example.com', '--agent', 'sara', '--code', 'ABCD-2345');
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`Run ${join(bin, 'agentlab-local')} --hub hub.example.com/agents/sara to set it up.`);
+    expect(r.out).toContain('fake agentlab-local --hub https://relay.example.com --agent sara --code ABCD-2345');
   });
 
-  test('installs the download when its checksum matches, puts it on PATH and says how to start', async () => {
+  test('installs the download when its checksum matches, puts it on PATH and runs it', async () => {
     sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');
     const { root, bin } = home();
     const r = await sh(root, bin);
     expect(r.out).toContain(`Installed agentlab-local in ${bin}`);
     expect(r.code).toBe(0);
     expect(readFileSync(join(bin, 'agentlab-local'), 'utf8')).toBe(BINARY);
-    expect(r.out).toContain('Run ');
+    expect(r.out).toContain('fake agentlab-local');
     expect(r.out).toContain('Added ');
     expect(readFileSync(join(root, '.profile'), 'utf8')).toBe(`export PATH="${bin}:$PATH"\n`);
   });
@@ -109,15 +109,15 @@ describe.skipIf(!Bun.which('pwsh'))('install.ps1', () => {
   const ps = (root: string, bin: string) =>
     install(['pwsh', '-NoProfile', '-NonInteractive', '-File', join(APP, 'install.ps1')], root, bin);
 
-  test('with the hub’s argument, it hands that to the setup as --hub', async () => {
+  test('with the hub’s command, it runs the program with those arguments', async () => {
     sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');
     const { root, bin } = home();
-    // the hub's command: the script made a script block and given the argument
+    // the hub's command: the script made a script block and given the arguments
     const script = join(APP, 'install.ps1');
-    const run = `& ([scriptblock]::Create((Get-Content -Raw '${script}'))) hub.example.com/agents/sara`;
+    const run = `& ([scriptblock]::Create((Get-Content -Raw '${script}'))) -Hub https://relay.example.com -Agent sara -Code ABCD-2345`;
     const r = await install(['pwsh', '-NoProfile', '-NonInteractive', '-Command', run], root, bin);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain(`Run ${join(bin, 'agentlab-local.exe')} --hub hub.example.com/agents/sara to set it up.`);
+    expect(r.out).toContain(`Installed agentlab-local in ${bin}`);
+    expect(r.out).toContain('--hub https://relay.example.com --agent sara --code ABCD-2345');
   });
 
   test('installs the download when its checksum matches', async () => {

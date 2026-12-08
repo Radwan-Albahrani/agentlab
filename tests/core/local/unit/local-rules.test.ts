@@ -1,56 +1,83 @@
 import { describe, expect, test } from 'bun:test';
-import { ConnectorLinkSchema } from '../../../../packages/core/src/local.ts';
+import { PairRequest, ReportRequest } from '../../../../packages/core/src/local.ts';
 import {
-  connectorLink,
   connectorName,
-  hubArgument,
-  hubPage,
+  COMPUTER_ID,
   installCommand,
-  readConnectorLink,
+  mcpPath,
+  PAIRING_CODE,
+  QUICK_TUNNEL,
+  RELAY_PATH,
 } from '../../../../packages/core/src/local-rules.ts';
 
-const HUB = 'https://hub.example.com/agents/sara/accounts';
 const TOKEN = 'ab'.repeat(32);
 
 describe('agentlab-local’s shared words', () => {
-  test('the link carries the connector in its fragment only, and reads back the same', () => {
-    const c = { name: 'laptop', url: 'https://laptop.example.ts.net/mcp', token: TOKEN };
-    const link = connectorLink(`${HUB}#old`, c);
-    const url = new URL(link);
-    expect(url.search).toBe('');
-    expect(`${url.origin}${url.pathname}`).toBe(HUB);
-    expect(link).not.toContain('#old');
-    expect(readConnectorLink(url.hash)).toEqual(c);
-    expect(ConnectorLinkSchema.parse(readConnectorLink(url.hash))).toEqual(c);
-  });
-
-  test('a fragment that is not one of its links, or names a non-web address, reads as none', () => {
-    expect(readConnectorLink('')).toBeUndefined();
-    expect(readConnectorLink('#tab=2')).toBeUndefined();
-    expect(readConnectorLink('#connect=1&url=javascript:alert(1)&token=x')).toBeUndefined();
-  });
-
-  test('the install command carries the hub as one short argument no shell expands', () => {
-    const arg = hubArgument('https://hub.example.com', 'sara');
-    expect(arg).toBe('hub.example.com/agents/sara');
-    expect(installCommand('linux', arg)).toBe(
-      'curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s hub.example.com/agents/sara',
+  test('the install command carries the hub, agent and code, with no character a shell expands', () => {
+    const a = { hub: 'https://relay.example.com', agent: 'sara', code: 'ABCD-2345' };
+    expect(installCommand('linux', a)).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s -- --hub https://relay.example.com --agent sara --code ABCD-2345',
     );
-    expect(installCommand('windows', arg)).toBe(
-      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) hub.example.com/agents/sara',
+    expect(installCommand('windows', a)).toBe(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) -Hub https://relay.example.com -Agent sara -Code ABCD-2345',
     );
-    expect(installCommand('mac', "x.example.com/agents/a'; rm -rf ~")).toEndWith('| sh -s x.example.com/agents/arm-rf');
-    expect(installCommand('mac')).toEndWith('install.sh | sh');
-    expect(hubArgument('http://localhost:5173', 'a b')).toBe('http://localhost:5173/agents/a%20b');
+    expect(installCommand('mac', { ...a, agent: "a'; rm -rf ~", code: 'X$(id)' })).toEndWith(
+      '--agent arm-rf --code Xid',
+    );
   });
 
-  test('the argument names the agent’s sign-ins page, and nothing else does', () => {
-    expect(hubPage('hub.example.com/agents/sara')).toBe(HUB);
-    expect(hubPage(`${HUB}/`)).toBe(HUB);
-    expect(hubPage('http://localhost:5173/agents/a%20b')).toBe('http://localhost:5173/agents/a%20b/accounts');
-    expect(hubPage('')).toBe('');
-    expect(hubPage('hub.example.com')).toBe('');
-    expect(hubPage('hub.example.com/somewhere/else')).toBe('');
+  test('the relay serves exactly the pair, report, forget and mcp paths', () => {
+    for (const ok of [
+      '/local/pair',
+      mcpPath('0123456789abcdef'),
+      '/local/0123456789abcdef/report',
+      '/local/0123456789abcdef/forget',
+    ]) {
+      expect(RELAY_PATH.test(ok)).toBe(true);
+    }
+    for (const no of [
+      '/',
+      '/api/agents',
+      '/local/',
+      '/local/pair/',
+      '/local/0123456789abcdef',
+      '/local/0123456789ABCDEF/mcp',
+      '/local/pair/../x',
+      '/local/0123456789abcdef/mcp/x',
+      '/x/local/pair',
+    ]) {
+      expect(RELAY_PATH.test(no)).toBe(false);
+    }
+  });
+
+  test('ids, codes and tunnel addresses have one shape', () => {
+    expect(COMPUTER_ID.test('0123456789abcdef')).toBe(true);
+    expect(COMPUTER_ID.test('0123456789abcde')).toBe(false);
+    expect(PAIRING_CODE.test('ABCD-2345')).toBe(true);
+    for (const bad of ['abcd-2345', 'ABCD2345', 'ABCO-2345', 'ABCD-2341']) expect(PAIRING_CODE.test(bad)).toBe(false);
+    expect(QUICK_TUNNEL.test('https://quiet-river-demo.trycloudflare.com')).toBe(true);
+    for (const bad of [
+      'http://a.trycloudflare.com',
+      'https://a.trycloudflare.com/mcp',
+      'https://a.trycloudflare.com.evil.com',
+      'https://trycloudflare.com',
+      'https://-a.trycloudflare.com',
+      'https://a.b.trycloudflare.com',
+    ]) {
+      expect(QUICK_TUNNEL.test(bad)).toBe(false);
+    }
+  });
+
+  test('what the computer and the hub say to each other is checked', () => {
+    expect(PairRequest.safeParse({ code: 'ABCD-2345', agent: 'sara', name: 'laptop' }).success).toBe(true);
+    expect(PairRequest.safeParse({ code: 'ABCD-2345', agent: 'sara', name: 'laptop', token: 'short' }).success).toBe(
+      false,
+    );
+    expect(ReportRequest.parse({ url: 'https://a.trycloudflare.com' })).toEqual({
+      url: 'https://a.trycloudflare.com',
+      why: '',
+    });
+    expect(ReportRequest.safeParse({ url: 'https://example.com', token: TOKEN }).success).toBe(false);
   });
 
   test('a connector name is suggested from the computer’s name', () => {

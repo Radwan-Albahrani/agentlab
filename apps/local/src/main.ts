@@ -1,12 +1,13 @@
-// agentlab-local: lets an agentlab agent use this computer. One command sets up an MCP server here behind a token,
-// makes it reachable, checks it end to end, runs it in the background for good, and says what to paste in the hub.
+// agentlab-local: lets an agentlab agent use this computer. The hub's command pairs it, fetches cloudflared, runs an
+// MCP server here behind a token in the background, opens a quick tunnel, tells the hub where it is and checks the
+// connector address end to end. No prompts: everything it needs is in the command.
 import { Effect, Layer } from 'effect';
 import { initWideEvents } from '@agentlab/platform/log';
 import { LOCAL_BIN } from '@agentlab/core/local-rules';
 import { runInstance } from './features/server/run.ts';
 import { ServerLive } from './features/server/index.ts';
 import { ServiceLive, type Service } from './features/service/index.ts';
-import { Cancelled, setup } from './features/setup/index.ts';
+import { connect, type Connect } from './features/setup/index.ts';
 import { notSetUp, rotate, show, status, stop, uninstall } from './features/status/index.ts';
 import { TunnelLive } from './features/tunnel/index.ts';
 import { loadConfig } from './utils/config.ts';
@@ -16,20 +17,25 @@ import pkg from '../package.json' with { type: 'json' };
 
 const HELP = `${LOCAL_BIN} ${pkg.version}: let your agentlab agent use this computer
 
-  ${LOCAL_BIN}             set up the first time; afterwards, start what is saved (in the background)
-  ${LOCAL_BIN} setup       set up again: what to share and how the agent reaches it
+  ${LOCAL_BIN} --hub <address> --agent <name> --code <code>   pair, then run in the background (the hub shows this)
+  ${LOCAL_BIN}             start what is saved (in the background)
   ${LOCAL_BIN} status      whether it runs, its address, its last check and its log
   ${LOCAL_BIN} show        the connector address and token again
   ${LOCAL_BIN} stop        stop it; it stays stopped until you start it
   ${LOCAL_BIN} rotate      a new token (the old one stops working)
   ${LOCAL_BIN} uninstall   remove the background service, the setup and this program
 
-  --hub <page>       your agent's page in the hub (hub.example.com/agents/you): the end links to its form
+  --folder <path>    a folder the agent may read and change (repeat for more; default ~/agentlab)
+  --terminal         files and the terminal: the agent runs commands as you
+  --name <name>      this computer's name in the hub
   --foreground       run attached to this terminal instead, for debugging
 `;
 
-const COMMANDS = ['setup', 'status', 'show', 'stop', 'rotate', 'uninstall'] as const;
+const COMMANDS = ['status', 'show', 'stop', 'rotate', 'uninstall'] as const;
 type Command = (typeof COMMANDS)[number] | 'start';
+
+const VALUE_FLAGS = new Set(['--hub', '--agent', '--code', '--folder', '--name']);
+const SWITCHES = new Set(['--terminal', '--foreground', '--help', '-h', '--version']);
 
 const instance = Layer.mergeAll(ServerLive, TunnelLive);
 
@@ -51,12 +57,10 @@ function foreground(): Effect.Effect<void, Error> {
   );
 }
 
-function program(command: Command, hub: string): Effect.Effect<unknown, Error, Service> {
+function program(command: Command, args: Connect): Effect.Effect<unknown, Error, Service> {
   switch (command) {
     case 'start':
-      return setup(false, hub);
-    case 'setup':
-      return setup(true, hub);
+      return connect(args);
     case 'status':
       return status;
     case 'show':
@@ -70,6 +74,48 @@ function program(command: Command, hub: string): Effect.Effect<unknown, Error, S
   }
 }
 
+export interface Parsed {
+  command: Command;
+  args: Connect;
+  foreground: boolean;
+  unknown: string[];
+}
+
+// `--flag value` or `--flag=value`; a flag's value is never mistaken for a command
+export function parse(argv: string[]): Parsed {
+  const values: Record<string, string[]> = {};
+  const rest: string[] = [];
+  const unknown: string[] = [];
+  const on = new Set<string>();
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? '';
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const flag = eq < 0 ? arg : arg.slice(0, eq);
+    if (VALUE_FLAGS.has(flag)) {
+      const value = eq < 0 ? (argv[++i] ?? '') : arg.slice(eq + 1);
+      (values[flag] ??= []).push(value);
+    } else if (SWITCHES.has(flag)) on.add(flag);
+    else if (arg.startsWith('-')) unknown.push(arg);
+    else rest.push(arg);
+  }
+  const command = COMMANDS.find((c) => c === rest[0]) ?? 'start';
+  const extra = rest.slice(command === 'start' ? 0 : 1);
+  const one = (flag: string) => values[flag]?.[0] ?? '';
+  return {
+    command,
+    args: {
+      hub: one('--hub'),
+      agent: one('--agent'),
+      code: one('--code'),
+      name: one('--name'),
+      folders: values['--folder'] ?? [],
+      terminal: on.has('--terminal'),
+    },
+    foreground: on.has('--foreground'),
+    unknown: [...unknown, ...extra],
+  };
+}
+
 async function main(argv: string[]): Promise<void> {
   if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
     process.stdout.write(HELP);
@@ -79,27 +125,19 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(`${pkg.version}\n`);
     return;
   }
-  // --hub <page> (or --hub=<page>): set by the hub's install command
-  const at = argv.findIndex((a) => a === '--hub' || a.startsWith('--hub='));
-  const flag = at < 0 ? undefined : argv[at];
-  const hub = flag === undefined ? '' : flag.startsWith('--hub=') ? flag.slice(6) : (argv[at + 1] ?? '');
-  const rest = argv.filter((_, i) => i !== at && !(i === at + 1 && flag === '--hub'));
-  const words = rest.filter((a) => !a.startsWith('-'));
-  const unknown = rest.filter((a) => a.startsWith('-') && a !== '--foreground');
-  const command = COMMANDS.find((c) => c === words[0]) ?? 'start';
-  const extra = [...unknown, ...words.slice(command === 'start' ? 0 : 1)];
-  if (extra.length || (at >= 0 && !hub) || (hub && command !== 'start' && command !== 'setup')) {
-    process.stderr.write(`Unknown: ${[...extra, ...(at >= 0 ? ['--hub', hub] : [])].join(' ')}\n\n${HELP}`);
+  const p = parse(argv);
+  const needsCode = p.args.hub || p.args.agent || p.args.code;
+  if (p.unknown.length || (needsCode && p.command !== 'start')) {
+    process.stderr.write(`Unknown: ${p.unknown.join(' ') || argv.join(' ')}\n\n${HELP}`);
     process.exitCode = 2;
     return;
   }
   try {
-    if (argv.includes('--foreground')) await Effect.runPromise(foreground());
-    else await Effect.runPromise(program(command, hub).pipe(Effect.provide(ServiceLive)));
+    if (p.foreground) await Effect.runPromise(foreground());
+    else await Effect.runPromise(program(p.command, p.args).pipe(Effect.provide(ServiceLive)));
   } catch (e) {
-    if (e instanceof Cancelled) return;
     failed(e instanceof Error ? e.message : String(e));
   }
 }
 
-await main(process.argv.slice(2));
+if (import.meta.main) await main(process.argv.slice(2));

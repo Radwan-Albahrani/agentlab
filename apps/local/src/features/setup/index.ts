@@ -1,81 +1,128 @@
-// `agentlab-local`: set up (the first time, or `setup` again), then start in the background and wait until the
-// address is checked; with a saved setup, start it (or say it already runs) and show what to paste.
-import { intro, log, outro, spinner } from '@clack/prompts';
+// `agentlab-local --hub … --agent … --code …`, the command the hub's sheet shows: pairs this computer with the hub,
+// fetches cloudflared, starts the background service, and waits until the connector address answers through the hub.
+// It asks nothing: what to share has plain defaults, which flags change. With a saved setup and no code it starts what
+// is saved (or says it already runs).
+import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
+import { join, resolve } from 'node:path';
 import { Effect } from 'effect';
-import { hubPage } from '@agentlab/core/local-rules';
-import { loadConfig, saveConfig, type Config } from '../../utils/config.ts';
-import { configDir } from '../../utils/paths.ts';
-import { backgroundLine, connectorBox, failed } from '../../utils/say.ts';
-import { kind, Service } from '../service/index.ts';
+import { connectorName } from '@agentlab/core/local-rules';
+import { DEFAULT_PORT, loadConfig, newToken, paired, saveConfig, type Config } from '../../utils/config.ts';
 import { current, type Running } from '../../utils/running.ts';
-import { askSetup, Cancelled } from './flow.ts';
+import { failed, say } from '../../utils/say.ts';
+import { HubRefused, pair, relayOrigin } from '../hub/index.ts';
+import { freePort } from '../server/index.ts';
+import { Service } from '../service/index.ts';
+import { ensureCloudflared } from '../tunnel/index.ts';
 
-export { Cancelled };
+// what the command line says (everything is optional: a saved setup answers the rest)
+export interface Connect {
+  hub: string;
+  agent: string;
+  code: string;
+  name: string;
+  folders: string[];
+  terminal: boolean;
+}
 
-// Starts the background instance and waits for its first check; what it found decides what is shown.
+const expand = (p: string, home: string) => resolve(p.trim().replace(/^~(?=$|[/\\])/, home));
+
+function folderReady(folder: string): void {
+  if (!existsSync(folder)) mkdirSync(folder, { recursive: true });
+  else if (!statSync(folder).isDirectory()) throw new Error(`${folder} is a file, not a folder`);
+}
+
+// What to share: the flags over what was saved over the defaults (files only, in one folder of its own).
+export function shared(was: Config | undefined, a: Connect, home = homedir()): Pick<Config, 'level' | 'folders'> {
+  const level = a.terminal ? 'terminal' : (was?.level ?? 'files');
+  if (level === 'terminal') return { level, folders: [] };
+  const named = [...new Set(a.folders.map((f) => expand(f, home)))];
+  // with nothing said or saved: a folder of its own for the agent, made here
+  const folders = named.length ? named : was?.folders.length ? was.folders : [join(home, 'agentlab')];
+  for (const f of folders) folderReady(f);
+  return { level, folders };
+}
+
+const same = (a: Config, b: Config) => JSON.stringify(a) === JSON.stringify(b);
+
+// Starts the background instance and waits for its first check; what it found decides what is said.
 export const startBackground = (c: Config) =>
   Effect.gen(function* startIt() {
     const service = yield* Service;
     const since = Date.now();
-    const wait = spinner();
-    wait.start('Starting it in the background (the first start downloads the server)');
-    const started = yield* service.start().pipe(
-      Effect.tapError(() =>
-        Effect.sync(() => {
-          wait.error('It didn’t start');
-        }),
-      ),
-    );
+    say('Starting it in the background…');
+    const started = yield* service.start();
     const r: Running | undefined = yield* service.settled(since);
     if (r?.phase !== 'up' || !r.address) {
       const why = r?.error || 'It did not say it was up within 5 minutes.';
-      wait.error(current() ? 'It runs, but the address doesn’t work yet' : 'It stopped');
-      failed(
-        current()
-          ? `${why} It keeps trying; agentlab-local status shows how it goes.`
-          : `${why} agentlab-local status shows its log.`,
-      );
+      failed(`${why} ${current() ? 'It keeps trying; ' : ''}agentlab-local status shows how it goes.`);
       return false;
     }
-    wait.stop(`Checked ${r.address}: it answers with the token and refuses without it`);
-    if (c.address !== r.address) saveConfig({ ...c, address: r.address });
-    connectorBox(c, r.address);
-    if (started.note) log.warn(started.note);
-    outro(backgroundLine(started.kind !== 'detached'));
+    say('Reached it through the hub: it answers with the token and refuses without it.');
+    if (c.hub && r.address) say(`Connector address: ${r.address}`);
+    if (started.note) say(started.note);
+    say(
+      started.kind === 'detached'
+        ? 'It keeps running in the background. agentlab-local stop ends it.'
+        : 'It keeps running in the background and starts again after a restart. agentlab-local stop ends it.',
+    );
     return true;
   });
 
-// `hubArgument`: what the hub's install command passed (`--hub`), naming the agent the link at the end opens
-export const setup = (again: boolean, hubArgument = '') =>
-  Effect.gen(function* setUp() {
-    const given = hubPage(hubArgument);
-    if (hubArgument && !given) log.warn(`${hubArgument} isn’t an agent’s page in a hub; the end shows no link to it.`);
+export const connect = (a: Connect) =>
+  Effect.gen(function* connectIt() {
     const saved = loadConfig();
-    const was = saved && given && given !== saved.hub ? { ...saved, hub: given } : saved;
-    if (was && was !== saved) saveConfig(was);
-    const hub = given || (was?.hub ?? '');
-    intro(' agentlab-local ');
-    if (was && !again) {
-      const running = current();
-      if (running?.phase === 'up' && running.address) {
-        connectorBox(was, running.address);
-        const managed = (yield* Effect.promise(kind)) !== 'detached';
-        outro(`Already running. ${backgroundLine(managed)}`);
-        return;
+    let c: Config;
+    if (a.code) {
+      const hub = relayOrigin(a.hub);
+      if (!hub)
+        return yield* Effect.fail(
+          new Error('--hub needs the hub’s address (https://…): copy the command from the hub'),
+        );
+      if (!a.agent) return yield* Effect.fail(new Error('--agent is missing: copy the command from the hub'));
+      const base: Config = saved ?? {
+        version: 2,
+        name: a.name || connectorName(hostname()),
+        level: 'files',
+        folders: [],
+        port: freePort(DEFAULT_PORT),
+        token: newToken(),
+        hub: '',
+        id: '',
+      };
+      const wants = { ...base, ...shared(saved, a), ...(a.name ? { name: a.name } : {}) };
+      say('Pairing with the hub…');
+      // an install from before the relay keeps its token, so the connector the agent has keeps working
+      const got = yield* Effect.tryPromise({
+        try: () =>
+          pair(hub, { code: a.code, agent: a.agent, name: wants.name, ...(saved ? { token: saved.token } : {}) }),
+        catch: (e) => (e instanceof HubRefused ? e : new Error(e instanceof Error ? e.message : String(e))),
+      });
+      c = { ...wants, hub, id: got.id, token: got.token };
+    } else {
+      if (!saved)
+        return yield* Effect.fail(
+          new Error('Not set up yet: run the command from the hub’s “Connect your computer” sheet.'),
+        );
+      if (!paired(saved)) {
+        return yield* Effect.fail(
+          new Error('Not paired with a hub yet: run the command from the hub’s “Connect your computer” sheet.'),
+        );
       }
-      yield* startBackground(was);
+      c = { ...saved, ...shared(saved, a), ...(a.name ? { name: a.name } : {}) };
+    }
+    const running = current();
+    // nothing changed and it runs: nothing to do
+    if (!a.code && saved && same(c, saved) && running?.phase === 'up' && running.address) {
+      say(`Already running. Connector address: ${running.address}`);
+      say('Done.');
       return;
     }
-    log.message('Lets your agentlab agent use this computer through an MCP server here, behind a token.');
-    if (current()) {
-      yield* (yield* Service).stop();
-      log.info('Stopped the running one while you set it up again.');
-    }
-    const c = yield* Effect.tryPromise({
-      try: () => askSetup(was, hub),
-      catch: (e) => (e instanceof Cancelled ? e : new Error(e instanceof Error ? e.message : String(e))),
-    });
     saveConfig(c);
-    log.success(`Saved your setup in ${configDir()}`);
-    yield* startBackground(c);
+    if (running) yield* (yield* Service).stop();
+    yield* Effect.tryPromise({
+      try: () => ensureCloudflared(say),
+      catch: (e) => new Error(e instanceof Error ? e.message : String(e)),
+    });
+    if (yield* startBackground(c)) say('Done.');
   });

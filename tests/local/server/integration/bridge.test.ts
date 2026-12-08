@@ -92,8 +92,38 @@ describe('the stdio to HTTP bridge', () => {
   test('only /mcp answers, and a session starts with initialize', async () => {
     const auth = { authorization: `Bearer ${TOKEN}` };
     expect((await fetch(address.replace('/mcp', '/'), { headers: auth })).status).toBe(404);
-    expect((await fetch(address, { headers: auth })).status).toBe(400);
-    expect((await fetch(address, { headers: { ...auth, 'mcp-session-id': 'nope' } })).status).toBe(404);
+    expect((await fetch(address, { method: 'POST', headers: auth, body: '{}' })).status).toBe(400);
+    expect(
+      (await fetch(address, { method: 'POST', headers: { ...auth, 'mcp-session-id': 'nope' }, body: '{}' })).status,
+    ).toBe(404);
+  });
+
+  test('answers in plain JSON and has no event stream, which a quick tunnel can’t carry', async () => {
+    const auth = { authorization: `Bearer ${TOKEN}` };
+    const res = await initialize(auth);
+    const session = res.headers.get('mcp-session-id') ?? '';
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(((await res.json()) as { result: { serverInfo: unknown } }).result.serverInfo).toBeTruthy();
+    // a GET stream is refused, with a session or without one
+    for (const extra of [{}, { 'mcp-session-id': session }]) {
+      const stream = await fetch(address, { headers: { ...auth, accept: 'text/event-stream', ...extra } });
+      expect(stream.status).toBe(405);
+      expect(stream.headers.get('allow')).toBe('POST, DELETE');
+    }
+    // a tool call comes back as JSON too, never as an event stream
+    const call = await fetch(address, {
+      method: 'POST',
+      headers: {
+        ...auth,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-session-id': session,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+    });
+    expect(call.headers.get('content-type')).toContain('application/json');
+    await fetch(address, { method: 'DELETE', headers: { ...auth, 'mcp-session-id': session } });
+    expect(bridge.sessions()).toBe(0);
   });
 
   test('the end-to-end check passes when the token is required, and fails an address that lets anyone in', async () => {

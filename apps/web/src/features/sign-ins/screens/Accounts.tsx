@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useAccounts, useEnvValue, useNav } from '../../../shared/api/queries';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
-import { readConnectorLink } from '@agentlab/core/local-rules';
 import { agentName } from '../../../shared/utils/hostAgent';
 import { ago, plural } from '../../../shared/utils/format';
 import {
@@ -85,18 +84,7 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
   const tools = [d.github, ...d.tools];
   const added = d.connectors.filter((c) => c.added);
   const ready = added.filter((c) => c.ready).length;
-  // agentlab-local's link: the connector rides in the fragment, read once and taken out of the address bar
-  const [prefill] = useState(() => readConnectorLink(window.location.hash));
-  const [adding, setAdding] = useState(prefill !== undefined);
-  const [computer, setComputer] = useState(prefill !== undefined);
-  const add = (own: boolean) => {
-    setComputer(own);
-    setAdding(true);
-  };
-  useEffect(() => {
-    if (prefill)
-      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-  }, [prefill]);
+  const [adding, setAdding] = useState(false);
   return (
     <>
       {d.notice && (
@@ -139,20 +127,8 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
         {d.connectors.map((c) => (
           <ConnectorRow key={c.key} agent={agent} c={c} />
         ))}
-        <AddConnector
-          agent={agent}
-          open={adding}
-          computer={computer}
-          onOpen={add}
-          onOpenChange={setAdding}
-          prefill={prefill}
-        />
-        <ConnectComputer
-          agent={agent}
-          onAdd={() => {
-            add(true);
-          }}
-        />
+        <AddConnector agent={agent} open={adding} onOpenChange={setAdding} />
+        <ConnectComputer agent={agent} />
       </Group>
       <Group footer="Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first.">
         <SwitchRow

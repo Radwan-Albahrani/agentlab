@@ -1,13 +1,12 @@
 #!/bin/sh
-# Installs agentlab-local on macOS or Linux, then starts its setup:
-#   curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s [hub page]
+# Installs agentlab-local on macOS or Linux, then hands it the hub's command to do the rest, with no questions:
+#   curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s -- --hub <address> --agent <name> --code <code>
 # It downloads the binary for this system from the newest local-v* release, checks it against the release's
 # SHA256SUMS, and puts it in ~/.local/bin. AGENTLAB_LOCAL_BASE (a release's download folder) and AGENTLAB_LOCAL_DIR
-# (where it goes) change those. The hub page (hub.example.com/agents/you) goes to the setup as --hub.
+# (where it goes) change those. Every argument goes on to agentlab-local.
 set -eu
 
 REPO=Radwan-Albahrani/agentlab
-HUB=${1:-}
 BASE=${AGENTLAB_LOCAL_BASE:-}
 DIR=${AGENTLAB_LOCAL_DIR:-$HOME/.local/bin}
 
@@ -92,13 +91,5 @@ case ":$PATH:" in
     ;;
 esac
 
-# the setup asks questions: on the terminal, since this script's own input is the download
-if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
-  if [ -n "$HUB" ]; then exec "$bin" --hub "$HUB" </dev/tty; fi
-  exec "$bin" </dev/tty
-fi
-if [ -n "$HUB" ]; then
-  printf 'Run %s --hub %s to set it up.\n' "$bin" "$HUB"
-else
-  printf 'Run %s to set it up.\n' "$bin"
-fi
+# it pairs, fetches its tunnel and starts in the background; nothing on this script's input (the download) is read
+exec "$bin" "$@" </dev/null

@@ -9,7 +9,8 @@ export const RunningSchema = z.object({
   pid: z.int(),
   startedAt: z.number(),
   phase: z.enum(['starting', 'up', 'failed']),
-  address: z.string().default(''),
+  address: z.string().default(''), // the connector address (the hub's relay), once checked
+  tunnel: z.string().default(''), // the quick tunnel it reports to the hub now
   error: z.string().default(''), // why it could not start
   check: z.object({ ok: z.boolean(), why: z.string(), at: z.number() }).nullable().default(null),
 });

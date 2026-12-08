@@ -1,6 +1,7 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
 import { hubAddress } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
+import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -880,6 +881,15 @@ export function edge(cfg: Cluster): Doc {
       `${site('hook')} && Header(\`X-Agentlab-Hook\`, \`github\`)`,
       'docket-hooks',
       ['hooks-path'],
+      ['routed'],
+    );
+    // agentlab-local's relay on the same host: exactly the hub's /local paths (pair, report, forget, <id>/mcp), each
+    // guarded by its own code or bearer token; nothing else of the hub is reachable here
+    route(
+      'hook-local',
+      `${site('hook')} && Header(\`X-Agentlab-Hook\`, \`local\`) && PathRegexp(\`${RELAY_PATH_PATTERN}\`)`,
+      'hub',
+      [],
       ['routed'],
     );
     route(

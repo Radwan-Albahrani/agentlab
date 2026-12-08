@@ -94,7 +94,8 @@ only), the HTTPS sign-in is an XState machine (`machine.ts`).
 | `src/features/pairing/client.ts`             | "Open T3": the agent's Accounts app signs a browser in to T3 (`accounts.browserSession`) |
 
 Two modes beyond the signed-in domains are off until the cluster turns them on: `hook` (site `hook` on `hooks_domain`:
-no person, `X-Agentlab-Hook: github|linear` and a proof naming it, 404 for anything else) and `published` (site
+no person, `X-Agentlab-Hook: github|linear|local` and a proof naming it, 404 for anything else; `local` is the hub's
+relay for agentlab-local, which the edge routes only on its exact `/local` paths) and `published` (site
 `published` with `publish_via_gate`: served as the first agent's owner).
 
 ## From the Python gate

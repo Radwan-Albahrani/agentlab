@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { ConnectorLink } from '@agentlab/core/local-rules';
 import type { Connector, Flow, Pool as AccountPool, PoolAccount } from '@agentlab/core/accounts';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { span } from '../../../shared/utils/format';
@@ -549,28 +548,19 @@ function TokenConnectorRow({ agent, c }: { agent: string; c: Connector }) {
 export function AddConnector({
   agent,
   open,
-  computer,
-  onOpen,
   onOpenChange,
-  prefill,
 }: {
   agent: string;
   open: boolean;
-  computer?: boolean; // the person's own computer, running agentlab-local, rather than a service
-  onOpen?: (computer: boolean) => void; // its own row pressed: a service's form, unless the page tracks which
   onOpenChange: (open: boolean) => void;
-  prefill?: ConnectorLink | undefined; // what agentlab-local's link carried
 }) {
   const run = useAccountAct(agent);
-  const [name, setName] = useState(prefill?.name ?? '');
-  const [url, setUrl] = useState(prefill?.url ?? '');
-  const [token, setToken] = useState(prefill?.token ?? '');
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const plain = /^http:\/\//i.test(url.trim());
-  const filled = !!prefill && url === prefill.url && token === prefill.token;
-  const hint = computer
-    ? { name: 'my-laptop', url: 'https://…/mcp', token: 'Its token' }
-    : { name: 'stripe', url: 'https://mcp.example.com/mcp', token: 'Optional' };
+  const hint = { name: 'stripe', url: 'https://mcp.example.com/mcp', token: 'Optional' };
   return (
     <>
       <Row
@@ -578,14 +568,13 @@ export function AddConnector({
         title="Add any MCP server"
         variant="action"
         render={press(() => {
-          if (onOpen) onOpen(false);
-          else onOpenChange(true);
+          onOpenChange(true);
         })}
       />
       <FormSheet
         open={open}
         onOpenChange={onOpenChange}
-        title={computer ? 'Your computer' : 'MCP server'}
+        title="MCP server"
         submit="Add"
         busy={busy}
         canSubmit={!!name.trim() && /^https?:\/\//i.test(url.trim())}
@@ -607,13 +596,9 @@ export function AddConnector({
       >
         <Group
           footer={
-            filled
-              ? 'Filled in by agentlab-local on your computer. Add checks the address with the token first.'
-              : plain
-                ? 'Plain http only reaches a private address (a LAN or VPN), and isn’t encrypted on that network.'
-                : computer
-                  ? 'agentlab-local shows the address and token at the end of its setup; agentlab-local show prints them again.'
-                  : 'The address from the service’s docs, or your computer’s. With a token it needs no sign-in.'
+            plain
+              ? 'Plain http only reaches a private address (a LAN or VPN), and isn’t encrypted on that network.'
+              : 'The address from the service’s docs. With a token it needs no sign-in.'
           }
         >
           <Row

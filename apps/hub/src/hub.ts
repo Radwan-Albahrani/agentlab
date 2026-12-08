@@ -17,6 +17,7 @@ import { WebPush } from './notify/webpush.ts';
 import type { Background } from './queue.ts';
 import { ChannelSettings } from './store/channel-settings.ts';
 import { Companions } from './store/companions.ts';
+import { Computers } from './store/computers.ts';
 import { Inbox } from './store/inbox.ts';
 import { Secrets, type MapEntry } from './store/secrets.ts';
 import { Stacks } from './store/stacks.ts';
@@ -39,6 +40,7 @@ export interface Hub {
   readonly changes: Changes; // what changed upstream, for every open tab
   readonly secrets: Secrets;
   readonly companions: Companions;
+  readonly computers: Computers; // the computers agents use through agentlab-local, and the relay's view of them
   readonly stacks: Stacks;
   readonly inbox: Inbox;
   readonly phones: PhoneSettings;
@@ -107,6 +109,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     changes: new Changes(),
     secrets,
     companions: new Companions(env.companions, cluster, env.agents, secrets, settings, env.rendered),
+    computers: new Computers(env.data),
     stacks: new Stacks(env.rendered),
     inbox: new Inbox(env.data),
     phones,

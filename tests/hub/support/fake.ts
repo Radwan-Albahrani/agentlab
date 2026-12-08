@@ -906,6 +906,29 @@ export class Upstream {
     return app;
   }
 
+  // What reached computers' quick tunnels (agentlab-local's relay), and the tunnels that answer nothing.
+  readonly tunnelCalls: { host: string; method: string; path: string; headers: Headers; body: string }[] = [];
+  readonly tunnelsDown = new Set<string>();
+
+  // A computer's MCP server behind its tunnel: it answers an initialize with a session and anything else with ok.
+  private tunnel(url: URL, init?: RequestInit): Response {
+    if (this.tunnelsDown.has(url.host)) throw new TypeError('fetch failed: connection refused');
+    const body = init?.body instanceof Uint8Array ? Buffer.from(init.body).toString('utf8') : '';
+    this.tunnelCalls.push({
+      host: url.host,
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      headers: new Headers(init?.headers),
+      body,
+    });
+    const asked = body ? (JSON.parse(body) as { id?: number; method?: string }) : {};
+    const json =
+      asked.method === 'initialize'
+        ? { jsonrpc: '2.0', id: asked.id, result: { serverInfo: { name: 'fake-computer' } } }
+        : { jsonrpc: '2.0', id: asked.id, result: {} };
+    return Response.json(json, { headers: { 'mcp-session-id': 'session-1' } });
+  }
+
   // The fetch the hub is given: each URL to its fake, as a real HTTP exchange would carry it.
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -932,6 +955,8 @@ export class Upstream {
       const person = url.hostname.slice('channels-'.length);
       if (this.down.has(`channels:${person}`)) throw new TypeError('fetch failed: connection refused');
       app = this.channelsService(person);
+    } else if (url.hostname.endsWith('.trycloudflare.com')) {
+      return this.tunnel(url, init); // an agentlab-local computer's quick tunnel
     } else if (url.host === 'bark') {
       app = this.barkServer();
     } else if (url.host === 'docket' || url.host === DOCKET_PUBLISHED_HOST) {
