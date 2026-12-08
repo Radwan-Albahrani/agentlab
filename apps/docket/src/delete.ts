@@ -3,10 +3,10 @@
 import { eq, inArray, or } from 'drizzle-orm';
 import { ownedBoard, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
-import { boards, issues, mentionRuns, relations, runs } from './db/schema.ts';
+import { boards, issues, mentionRuns, relations } from './db/schema.ts';
 import type { FileStore } from './files.ts';
 import { dropKey, type LinearDeps } from './features/linear-sync/index.ts';
-import { isRunning } from './runs.ts';
+import { isRunning } from './features/runs/index.ts';
 
 // Whether `typed` names the board: its key (any case) or its name.
 export function names(board: BoardRow, typed: string): boolean {
@@ -30,7 +30,7 @@ export async function deleteBoard(
     .where(eq(issues.board, board.id))
     .all()
     .map((i) => i.id);
-  const going = ids.length ? ctx.db.select().from(runs).where(inArray(runs.issue, ids)).all() : [];
+  const going = ctx.runs.ofIssues(ids);
 
   await ctx.jobs.linearSchedule(board.id, false);
   await ctx.jobs.cancelFor(board.id, ids, who.email);
@@ -44,8 +44,7 @@ export async function deleteBoard(
 
   const ofBoard = ctx.db.select({ id: issues.id }).from(issues).where(eq(issues.board, board.id));
   ctx.db.transaction((tx) => {
-    // runs, mention runs and relations have no foreign key yet; everything else goes with the board by cascade
-    tx.delete(runs).where(inArray(runs.issue, ofBoard)).run();
+    // mention runs and relations have no foreign key yet; everything else goes with the board by cascade
     tx.delete(mentionRuns).where(inArray(mentionRuns.issue, ofBoard)).run();
     tx.delete(relations)
       .where(or(inArray(relations.issue, ofBoard), inArray(relations.to, ofBoard)))

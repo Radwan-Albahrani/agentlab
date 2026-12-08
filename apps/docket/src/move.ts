@@ -22,7 +22,7 @@ import { log } from './history.ts';
 import { identifier } from './inbox.ts';
 import { issueFor } from './features/issues/index.ts';
 import { positionBefore } from './positions.ts';
-import { isRunning, moved, pickUp, runOf } from './runs.ts';
+import { isRunning, moved, pickUp, runOf } from './features/runs/index.ts';
 
 export interface MoveOutcome {
   issue: string; // the identifier it had

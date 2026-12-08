@@ -7,8 +7,8 @@ import { comment, commentsOf, deleteComment, editComment, react, resolveThread }
 import { DocketError } from '#docket/src/ctx.ts';
 import { dismissNotice, excerptOf, inbox, markNotice, needs, readInbox } from '#docket/src/inbox.ts';
 import { createIssue, moveIssue } from '#docket/src/features/issues/index.ts';
-import { mentionReport, mentionsOf } from '#docket/src/mentions.ts';
-import { retrying, unreached } from '#docket/src/unreached.ts';
+import { mentionReport, mentionsOf } from '#docket/src/features/mentions/index.ts';
+import { retrying, unreached } from '#docket/src/jobs/calls.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/helpers.ts';
 
 async function setup() {

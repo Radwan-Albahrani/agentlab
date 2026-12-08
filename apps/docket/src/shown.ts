@@ -40,8 +40,17 @@ import {
   subscribed,
   type LinkRow,
 } from './features/issues/index.ts';
-import { mentionsOf } from './mentions.ts';
-import { closed, resumeOf, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
+import { mentionsOf } from './features/mentions/index.ts';
+import {
+  closed,
+  resumeOf,
+  runsOf,
+  slotsAhead,
+  startWhy,
+  waitingOnAll,
+  waitsOn,
+  type RunRow,
+} from './features/runs/index.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));

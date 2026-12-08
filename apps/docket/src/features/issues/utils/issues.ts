@@ -62,7 +62,7 @@ import {
   stopRun,
   textOf,
   unblocked,
-} from '../../../runs.ts';
+} from '../../runs/index.ts';
 import { projectsOf, roleStatus, statusById, takeNumber } from '../../boards/index.ts';
 import { findIssue, get, linkRows } from './reads.ts';
 
@@ -263,7 +263,6 @@ export async function createIssue(
       (values['assignee'] as Assignee | null | undefined) ??
       (who.kind === 'person' && !opts.creator ? actorOf(who) : null),
     creator,
-    run: '',
     part: '',
     start: null,
     approved: null,

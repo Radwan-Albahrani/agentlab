@@ -188,6 +188,8 @@ export const RESUME_WORDS: Record<Exclude<Resumable, ''>, string> = {
 // for the stage a resume goes to.
 export const RESUME_TO = ['', 'plan', 'work', 'review'] as const;
 export type ResumeTo = (typeof RESUME_TO)[number];
+export const RESUME_TO_OF: Record<Resumable, ResumeTo> = { '': '', plan: 'plan', approved: 'work', review: 'review' };
+export const RESUMABLE_OF: Record<ResumeTo, Resumable> = { '': '', plan: 'plan', work: 'approved', review: 'review' };
 
 // Why a run is over ('' while it is not): the person who stopped it, Docket's own stop, a usage limit, a failure, or
 // agentlab (a restart or its own stop).

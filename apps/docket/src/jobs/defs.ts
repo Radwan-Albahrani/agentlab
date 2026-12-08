@@ -9,15 +9,37 @@ import { QUEUE } from './queue-name.ts';
 
 export { QUEUE };
 
+// The run request a call carries out (jobs of before requests have none).
+const Request = z.string().optional();
+
 // One call to an agent over its link; retried (with "<agent> is not reachable") until the link delivers it. When every
-// try failed, what it meant shows on its issue (unreached.ts).
+// try failed, what it meant shows on its run (the features/runs unreached rules).
 export const DispatchData = z.discriminatedUnion('call', [
   z.object({ call: z.literal('runMention'), agent: z.string(), issue: z.string(), input: toAgent.runMention.input }),
-  z.object({ call: z.literal('startRun'), agent: z.string(), issue: z.string(), input: toAgent.startRun.input }),
-  z.object({ call: z.literal('decide'), agent: z.string(), issue: z.string(), input: toAgent.decide.input }),
-  z.object({ call: z.literal('stopRun'), agent: z.string(), issue: z.string(), input: toAgent.stopRun.input }),
+  z.object({
+    call: z.literal('startRun'),
+    request: Request,
+    agent: z.string(),
+    issue: z.string(),
+    input: toAgent.startRun.input,
+  }),
+  z.object({
+    call: z.literal('decide'),
+    request: Request,
+    agent: z.string(),
+    issue: z.string(),
+    input: toAgent.decide.input,
+  }),
+  z.object({
+    call: z.literal('stopRun'),
+    request: Request,
+    agent: z.string(),
+    issue: z.string(),
+    input: toAgent.stopRun.input,
+  }),
   z.object({
     call: z.literal('steer'),
+    request: Request,
     agent: z.string(),
     issue: z.string(),
     comment: z.string(),

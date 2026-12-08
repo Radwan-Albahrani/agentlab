@@ -5,7 +5,7 @@ import { setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
 import { saveLink } from '#docket/src/db/linear.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { createIssue, editIssue, get, moveIssue, relate } from '#docket/src/features/issues/index.ts';
-import { pickUp, report, runOf, start, stop } from '#docket/src/runs.ts';
+import { pickUp, report, runOf, start, stop } from '#docket/src/features/runs/index.ts';
 import { card } from '#docket/src/shown.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '../../support/helpers.ts';
 

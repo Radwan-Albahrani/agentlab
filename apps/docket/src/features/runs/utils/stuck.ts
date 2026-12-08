@@ -3,11 +3,9 @@
 // writes the change the hub follows.
 import { ChangesFeed, record } from '@agentlab/platform/changes';
 import { stuckAt, stuckQueued } from '@agentlab/core/docket-model';
-import { eq } from 'drizzle-orm';
 import { Data, Effect, PubSub } from 'effect';
 import { useLogger, withLogger } from 'evlog/effect';
-import type { Ctx } from './ctx.ts';
-import { runs } from './db/schema.ts';
+import type { Ctx } from '../../../ctx.ts';
 
 export class QueueUnreachable extends Data.TaggedError('QueueUnreachable')<{ why: string; message: string }> {
   static of(error: unknown) {
@@ -16,12 +14,10 @@ export class QueueUnreachable extends Data.TaggedError('QueueUnreachable')<{ why
   }
 }
 
-const runOf = (ctx: Ctx, runId: string) => ctx.db.select().from(runs).where(eq(runs.id, runId)).get();
-
 // The run's run-stuck job, when it is queued and would turn stuck later.
 export function scheduleStuck(ctx: Ctx, runId: string): Effect.Effect<void, QueueUnreachable> {
   return Effect.suspend(() => {
-    const at = stuckAt(runOf(ctx, runId));
+    const at = stuckAt(ctx.runs.run(runId));
     if (at === null || at <= ctx.now()) return Effect.void;
     return Effect.tryPromise({ try: () => ctx.jobs.runStuck(runId, at), catch: (e) => QueueUnreachable.of(e) });
   });
@@ -29,13 +25,12 @@ export function scheduleStuck(ctx: Ctx, runId: string): Effect.Effect<void, Queu
 
 // At start: the runs queued before it, which no change will bring to followRuns.
 export function scheduleQueued(ctx: Ctx): Effect.Effect<void, QueueUnreachable> {
-  const queued = ctx.db.select({ id: runs.id }).from(runs).where(eq(runs.stage, 'queued')).all();
-  return Effect.forEach(queued, (r) => scheduleStuck(ctx, r.id), { discard: true });
+  return Effect.forEach(ctx.runs.inStage('queued'), (id) => scheduleStuck(ctx, id), { discard: true });
 }
 
 // The run-stuck job: the run turned stuck, so it changed.
 export function stuckRan(ctx: Ctx, runId: string): void {
-  if (stuckQueued(runOf(ctx, runId), ctx.now())) record(ctx.db.$client, 'run', runId);
+  if (stuckQueued(ctx.runs.run(runId), ctx.now())) record(ctx.db.$client, 'run', runId);
 }
 
 // Follows the feed's run changes for as long as the service runs; a job that could not be queued is logged as its own

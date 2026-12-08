@@ -29,3 +29,4 @@ export {
   type NewIssue,
 } from './utils/issues.ts';
 export { findIssue, get, linkRows, linkRowsOf, searchText, subscribed, type LinkRow } from './utils/reads.ts';
+export { split } from './utils/split.ts';

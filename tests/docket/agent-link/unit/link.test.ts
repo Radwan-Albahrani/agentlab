@@ -10,8 +10,7 @@ import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/cor
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
-import { Links } from '#docket/src/link/dialer.ts';
-import { backoffMs, linkMachine } from '#docket/src/link/machine.ts';
+import { backoffMs, Links, linkMachine } from '#docket/src/features/agent-link/index.ts';
 import { Mcp } from '#docket/src/mcp/server.ts';
 import { world } from '../../support/helpers.ts';
 

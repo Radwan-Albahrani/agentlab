@@ -17,7 +17,7 @@ import {
   linearPushes,
   milestones,
   notices,
-  runs,
+  runView,
 } from '#docket/src/db/schema.ts';
 import { oldBoard } from '../../support/helpers.ts';
 
@@ -117,9 +117,9 @@ describe('the database', () => {
       const halts = Object.fromEntries(
         db
           .select()
-          .from(runs)
+          .from(runView)
           .all()
-          .map((r) => [r.id, [r.stage, r.halt]]),
+          .map((r) => [r.id, [r.stage, r.haltState ? { state: r.haltState, why: r.haltWhy, at: r.haltMs } : null]]),
       );
       expect(halts).toEqual({
         'stopped-here': ['stopped', { state: 'halted', why: 'w', at: 1_796_657_475_571 }],
@@ -129,6 +129,54 @@ describe('the database', () => {
         'no-halt': ['stopped', null],
       });
       db.$client.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('runs become run_view with their facts in columns, a stop under way stays a request, and a second open changes nothing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    try {
+      const before = join(dir, 'before');
+      const all = readdirSync(MIGRATIONS).sort();
+      for (const m of all.slice(0, all.indexOf('20261209100000_run_requests'))) {
+        cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      }
+      const path = join(dir, 'docket.db');
+      const old = openDb(path, 1, before);
+      const insert = (id: string, stage: string, extra: Record<string, string>) =>
+        old.$client.run(
+          `insert into runs (id, issue, agent, attempt, stage, by, started, updated, pr, ask, halt, resumable)
+           values (?, 'i1', 'sara', 1, ?, 'x', 1, 2, ?, ?, ?, ?)`,
+          [id, stage, extra.pr ?? null, extra.ask ?? null, extra.halt ?? null, extra.resumable ?? ''],
+        );
+      const pr = JSON.stringify({ repo: 'acme/app', number: 7, url: 'https://github.com/acme/app/pull/7' });
+      const ask = JSON.stringify({ kind: 'merge', text: 'Merge?', at: 5 });
+      insert('with-pr', 'merge_ok', { pr, ask });
+      insert('over', 'failed', { resumable: 'approved' });
+      const halt = (why: string) => JSON.stringify({ state: 'stuck', why, at: 3 });
+      insert('stuck-stop', 'stopping', { halt: halt('the stop did not reach sara: down') });
+      insert('plain-stop', 'stopping', { halt: JSON.stringify({ state: 'halting', why: '', at: 3 }) });
+      old.$client.close();
+      for (let open = 0; open < 2; open++) {
+        const db = openDb(path, 2);
+        const runs = Object.fromEntries(
+          db
+            .select()
+            .from(runView)
+            .all()
+            .map((r) => [r.id, r]),
+        );
+        expect(runs['with-pr']).toMatchObject({ prNumber: 7, prRepo: 'acme/app', askKind: 'merge', askText: 'Merge?' });
+        expect(runs.over).toMatchObject({ stage: 'failed', resumeTo: 'work' });
+        expect(runs['plain-stop']).toMatchObject({ stage: 'stopping', haltState: 'requesting' });
+        const requests = db.$client.query('select run_id, kind, state, why from run_requests order by run_id').all();
+        expect(requests).toEqual([
+          { run_id: 'plain-stop', kind: 'stop', state: 'sent', why: '' },
+          { run_id: 'stuck-stop', kind: 'stop', state: 'refused', why: 'the stop did not reach sara: down' },
+        ]);
+        db.$client.close();
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -159,7 +207,7 @@ describe('the database', () => {
     const stages = Object.fromEntries(
       db
         .select()
-        .from(runs)
+        .from(runView)
         .all()
         .map((r) => [r.id, r.stage]),
     );

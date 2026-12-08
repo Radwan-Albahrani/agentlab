@@ -12,11 +12,11 @@ import { openDb, orphans } from './db/index.ts';
 import { readEnv, trustOf } from './env.ts';
 import { FileStore } from './files.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './jobs/queue.ts';
-import { Links } from './link/dialer.ts';
+import { Links } from './features/agent-link/index.ts';
 import { LinearSyncService, sdkLinear } from './features/linear-sync/index.ts';
 import { Mcp } from './mcp/server.ts';
 import { contextOf, featuresOf } from './services.ts';
-import { followRuns, scheduleQueued } from './stuck.ts';
+import { followRuns, scheduleQueued } from './features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
 

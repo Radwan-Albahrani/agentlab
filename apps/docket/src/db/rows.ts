@@ -175,7 +175,6 @@ const PLAIN = [
   'priority',
   'estimate',
   'creator',
-  'run',
   'part',
   'approved',
   'archived',

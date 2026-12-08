@@ -23,8 +23,8 @@ import { comments, companions, reactions } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice } from './inbox.ts';
 import { issueFor, subscribe } from './features/issues/index.ts';
-import { askCompanion, lastAskedIn } from './mentions.ts';
-import { runOf } from './runs.ts';
+import { askCompanion } from './features/mentions/index.ts';
+import { runOf } from './features/runs/index.ts';
 import { authorKey, commentById, insertComment, tellFollowers, type CommentRow } from './thread.ts';
 
 const MAX_ASKED = 3; // companions one comment may start
@@ -122,7 +122,7 @@ export async function comment(
   }
   if (who.kind === 'person') {
     if (!asked.length && row.parent) {
-      const last = lastAskedIn(ctx, issue.id, root, who.email);
+      const last = ctx.mentions.lastAsked(issue.id, root, who.email);
       if (last && issueLevel(ctx, agentWho(ctx, last.agent), issue, board)) {
         asked.push({ agent: last.agent, companion: last.companion, name: last.companion || last.agent });
       }
@@ -149,12 +149,15 @@ export async function comment(
 async function steer(ctx: Ctx, email: string, issue: IssueRow, row: CommentRow): Promise<void> {
   const run = runOf(ctx, issue);
   if (!run || !STEERABLE.has(run.stage) || ownerOf(ctx, run.agent) !== email) return;
+  const by = `person:${email}`;
+  const request = ctx.runs.ask({ run: run.id, kind: 'steer', cause: 'person', by, payload: { comment: row.id } });
   await ctx.jobs.dispatch({
     call: 'steer',
+    request: request.id,
     agent: run.agent,
     issue: issue.id,
     comment: row.id,
-    input: { runId: run.id, text: row.body, by: `person:${email}` },
+    input: { runId: run.id, text: row.body, by },
   });
 }
 
