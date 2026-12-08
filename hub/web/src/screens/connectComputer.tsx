@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  hubArgument,
   installCommand,
   LEVELS,
   LOCAL_SYSTEMS,
@@ -137,10 +138,6 @@ function guessOs(): Os {
   return 'mac';
 }
 
-// The agent's sign-ins page, where agentlab-local's link opens the add form already filled in.
-export const hubLink = (agent: string): string =>
-  typeof window === 'undefined' ? '' : `${window.location.origin}/agents/${encodeURIComponent(agent)}/accounts`;
-
 /** The sheet: the one command for this computer, the add form it fills in, and the same steps by hand. */
 export function ConnectComputer({ agent, onAdd }: { agent: string; onAdd: () => void }) {
   const [open, setOpen] = useState(false);
@@ -175,8 +172,9 @@ export function ConnectComputer({ agent, onAdd }: { agent: string; onAdd: () => 
           </SegmentedControl>
           <CopyBlock
             header={os === 'windows' ? 'Run this in PowerShell' : 'Run this in a terminal'}
-            footer="It asks what to share and how the agent reaches your computer, then keeps it running in the background. At the end it opens the form below with the address and token filled in."
-            text={installCommand(os, hubLink(agent))}
+            footer="It asks what to share and how the agent reaches your computer, then keeps it running in the background. At the end it gives a link to the form below, with the address and token filled in."
+            text={installCommand(os, hubArgument(window.location.origin, agent))}
+            wrap
             onCopy={copy}
           />
           <Group>

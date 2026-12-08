@@ -2,6 +2,7 @@
 // address is checked; with a saved setup, start it (or say it already runs) and show what to paste.
 import { intro, log, outro, spinner } from '@clack/prompts';
 import { Effect } from 'effect';
+import { hubPage } from '@agentlab/core/local-rules';
 import { loadConfig, saveConfig, type Config } from '../../utils/config.ts';
 import { configDir } from '../../utils/paths.ts';
 import { backgroundLine, connectorBox, failed } from '../../utils/say.ts';
@@ -44,9 +45,15 @@ export const startBackground = (c: Config) =>
     return true;
   });
 
-export const setup = (again: boolean) =>
+// `hubArgument`: what the hub's install command passed (`--hub`), naming the agent the link at the end opens
+export const setup = (again: boolean, hubArgument = '') =>
   Effect.gen(function* setUp() {
-    const was = loadConfig();
+    const given = hubPage(hubArgument);
+    if (hubArgument && !given) log.warn(`${hubArgument} isn’t an agent’s page in a hub; the end shows no link to it.`);
+    const saved = loadConfig();
+    const was = saved && given && given !== saved.hub ? { ...saved, hub: given } : saved;
+    if (was && was !== saved) saveConfig(was);
+    const hub = given || (was?.hub ?? '');
     intro(' agentlab-local ');
     if (was && !again) {
       const running = current();
@@ -65,7 +72,7 @@ export const setup = (again: boolean) =>
       log.info('Stopped the running one while you set it up again.');
     }
     const c = yield* Effect.tryPromise({
-      try: () => askSetup(was),
+      try: () => askSetup(was, hub),
       catch: (e) => (e instanceof Cancelled ? e : new Error(e instanceof Error ? e.message : String(e))),
     });
     saveConfig(c);

@@ -1,12 +1,13 @@
 #!/bin/sh
 # Installs agentlab-local on macOS or Linux, then starts its setup:
-#   curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s [hub page]
 # It downloads the binary for this system from the newest local-v* release, checks it against the release's
 # SHA256SUMS, and puts it in ~/.local/bin. AGENTLAB_LOCAL_BASE (a release's download folder) and AGENTLAB_LOCAL_DIR
-# (where it goes) change those.
+# (where it goes) change those. The hub page (hub.example.com/agents/you) goes to the setup as --hub.
 set -eu
 
 REPO=Radwan-Albahrani/agentlab
+HUB=${1:-}
 BASE=${AGENTLAB_LOCAL_BASE:-}
 DIR=${AGENTLAB_LOCAL_DIR:-$HOME/.local/bin}
 
@@ -93,6 +94,11 @@ esac
 
 # the setup asks questions: on the terminal, since this script's own input is the download
 if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+  if [ -n "$HUB" ]; then exec "$bin" --hub "$HUB" </dev/tty; fi
   exec "$bin" </dev/tty
 fi
-printf 'Run %s to set it up.\n' "$bin"
+if [ -n "$HUB" ]; then
+  printf 'Run %s --hub %s to set it up.\n' "$bin" "$HUB"
+else
+  printf 'Run %s to set it up.\n' "$bin"
+fi

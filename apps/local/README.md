@@ -15,7 +15,16 @@ irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/
 
 The scripts download the binary for the system from the newest `local-v*` release, install it only when its SHA-256
 matches the release's `SHA256SUMS`, put it on the PATH and start the setup. The hub's "Connect your computer" sheet
-shows the command with `AGENTLAB_HUB` set, so the end of the setup links back to that agent's form.
+shows the command with one more argument, the agent's page in the hub, which the setup gets as `--hub`, so its end
+links back to that agent's form:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s hub.example.com/agents/sara
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) hub.example.com/agents/sara
+```
 
 ## Commands
 
@@ -29,6 +38,7 @@ shows the command with `AGENTLAB_HUB` set, so the end of the setup links back to
 | `agentlab-local rotate`       | A new token (the old one stops working at once); restarts it if it runs.                  |
 | `agentlab-local uninstall`    | Stops it, removes its background registration, its setup folder and the binary.           |
 | `agentlab-local --foreground` | Runs attached to the terminal, for debugging; what the background registration runs, too. |
+| `--hub <page>`                | With the first two: the agent's page in the hub, which the link at the end opens.         |
 
 ## What it shares
 

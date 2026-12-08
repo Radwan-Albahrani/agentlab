@@ -64,14 +64,32 @@ const RAW = `https://raw.githubusercontent.com/${LOCAL_REPO}/main/apps/local`;
 export const INSTALL_SH = `${RAW}/install.sh`;
 export const INSTALL_PS1 = `${RAW}/install.ps1`;
 
-// The one command that installs the CLI and starts its setup; `hub` (this agent's sign-ins page) is where its link
-// opens the add-connector form. Single quotes: neither shell expands anything inside them.
-export function installCommand(system: LocalSystem, hub = ''): string {
-  const quoted = `'${hub.replaceAll("'", '')}'`;
-  if (system === 'windows') {
-    return hub ? `$env:AGENTLAB_HUB=${quoted}; irm ${INSTALL_PS1} | iex` : `irm ${INSTALL_PS1} | iex`;
+// What the install command carries from the hub, short: this agent's page there (`hub.example.com/agents/sara`), with
+// no https:// and only characters no shell treats specially.
+export function hubArgument(origin: string, agent: string): string {
+  return `${origin}/agents/${encodeURIComponent(agent)}`.replace(/^https:\/\//i, '').replace(/[^\w.:/%-]/g, '');
+}
+
+// The sign-ins page that argument names, where the CLI's link opens the add-connector form; '' for anything else.
+export function hubPage(argument: string): string {
+  const given = argument.trim().replace(/#.*$/, '').replace(/\/+$/, '');
+  if (!given) return '';
+  try {
+    const url = new URL(/^https?:\/\//i.test(given) ? given : `https://${given}`);
+    if (!/^\/agents\/[^/]+(\/accounts)?$/.test(url.pathname)) return '';
+    return `${url.origin}${url.pathname.replace(/\/accounts$/, '')}/accounts`;
+  } catch {
+    return '';
   }
-  return hub ? `curl -fsSL ${INSTALL_SH} | AGENTLAB_HUB=${quoted} sh` : `curl -fsSL ${INSTALL_SH} | sh`;
+}
+
+// The one command that installs the CLI and starts its setup, with the hub's argument after it.
+export function installCommand(system: LocalSystem, hub = ''): string {
+  const arg = hub.replace(/[^\w.:/%-]/g, '');
+  if (system === 'windows') {
+    return arg ? `& ([scriptblock]::Create((irm ${INSTALL_PS1}))) ${arg}` : `irm ${INSTALL_PS1} | iex`;
+  }
+  return arg ? `curl -fsSL ${INSTALL_SH} | sh -s ${arg}` : `curl -fsSL ${INSTALL_SH} | sh`;
 }
 
 // What the CLI's link hands the add-connector form. It rides in the URL's fragment only, which the browser never sends

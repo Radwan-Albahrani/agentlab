@@ -1,8 +1,11 @@
 # Installs agentlab-local on Windows, then starts its setup:
 #   irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) <hub page>
 # It downloads the binary from the newest local-v* release, checks it against the release's SHA256SUMS, and puts it
 # in %LOCALAPPDATA%\Programs\agentlab-local, on your PATH. AGENTLAB_LOCAL_BASE (a release's download folder) and
-# AGENTLAB_LOCAL_DIR (where it goes) change those. Errors are thrown, never `exit`: under iex that would close the window.
+# AGENTLAB_LOCAL_DIR (where it goes) change those. The hub page (hub.example.com/agents/you) goes to the setup as
+# --hub. Errors are thrown, never `exit`: under iex that would close the window.
+param([string]$Hub = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -55,8 +58,11 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
 }
 
 # the setup asks questions: only when someone is at this window
+$setup = if ($Hub) { @('--hub', $Hub) } else { @() }
 if (-not [Console]::IsOutputRedirected -and -not [Console]::IsInputRedirected) {
-  & $bin
+  & $bin @setup
+} elseif ($Hub) {
+  Write-Host "Run $bin --hub $Hub to set it up."
 } else {
   Write-Host "Run $bin to set it up."
 }

@@ -24,6 +24,7 @@ const HELP = `${LOCAL_BIN} ${pkg.version}: let your agentlab agent use this comp
   ${LOCAL_BIN} rotate      a new token (the old one stops working)
   ${LOCAL_BIN} uninstall   remove the background service, the setup and this program
 
+  --hub <page>       your agent's page in the hub (hub.example.com/agents/you): the end links to its form
   --foreground       run attached to this terminal instead, for debugging
 `;
 
@@ -50,12 +51,12 @@ function foreground(): Effect.Effect<void, Error> {
   );
 }
 
-function program(command: Command): Effect.Effect<unknown, Error, Service> {
+function program(command: Command, hub: string): Effect.Effect<unknown, Error, Service> {
   switch (command) {
     case 'start':
-      return setup(false);
+      return setup(false, hub);
     case 'setup':
-      return setup(true);
+      return setup(true, hub);
     case 'status':
       return status;
     case 'show':
@@ -78,18 +79,23 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(`${pkg.version}\n`);
     return;
   }
-  const words = argv.filter((a) => !a.startsWith('-'));
-  const unknown = argv.filter((a) => a.startsWith('-') && a !== '--foreground');
+  // --hub <page> (or --hub=<page>): set by the hub's install command
+  const at = argv.findIndex((a) => a === '--hub' || a.startsWith('--hub='));
+  const flag = at < 0 ? undefined : argv[at];
+  const hub = flag === undefined ? '' : flag.startsWith('--hub=') ? flag.slice(6) : (argv[at + 1] ?? '');
+  const rest = argv.filter((_, i) => i !== at && !(i === at + 1 && flag === '--hub'));
+  const words = rest.filter((a) => !a.startsWith('-'));
+  const unknown = rest.filter((a) => a.startsWith('-') && a !== '--foreground');
   const command = COMMANDS.find((c) => c === words[0]) ?? 'start';
   const extra = [...unknown, ...words.slice(command === 'start' ? 0 : 1)];
-  if (extra.length) {
-    process.stderr.write(`Unknown: ${extra.join(' ')}\n\n${HELP}`);
+  if (extra.length || (at >= 0 && !hub) || (hub && command !== 'start' && command !== 'setup')) {
+    process.stderr.write(`Unknown: ${[...extra, ...(at >= 0 ? ['--hub', hub] : [])].join(' ')}\n\n${HELP}`);
     process.exitCode = 2;
     return;
   }
   try {
     if (argv.includes('--foreground')) await Effect.runPromise(foreground());
-    else await Effect.runPromise(program(command).pipe(Effect.provide(ServiceLive)));
+    else await Effect.runPromise(program(command, hub).pipe(Effect.provide(ServiceLive)));
   } catch (e) {
     if (e instanceof Cancelled) return;
     failed(e instanceof Error ? e.message : String(e));

@@ -204,12 +204,8 @@ async function chooseWay(was: Config | undefined, port: number): Promise<Pick<Co
   return { way, cloudflare: { token, hostname } };
 }
 
-function hubLink(was: string): string {
-  const given = process.env['AGENTLAB_HUB']?.trim() ?? '';
-  return /^https?:\/\/\S+$/i.test(given) ? given : was;
-}
-
-export async function askSetup(was: Config | undefined): Promise<Config> {
+// `hub`: the agent's sign-ins page, where the link at the end opens the add form ('' for none)
+export async function askSetup(was: Config | undefined, hub: string): Promise<Config> {
   const level = await chooseLevel(was?.level);
   const folders = level === 'files' ? await chooseFolders(was?.folders ?? []) : [];
   const port = was?.port ?? freePort(DEFAULT_PORT);
@@ -229,7 +225,7 @@ export async function askSetup(was: Config | undefined): Promise<Config> {
     folders,
     port,
     token: was?.token ?? newToken(),
-    hub: hubLink(was?.hub ?? ''),
+    hub,
     address: '',
     ...reach,
   };

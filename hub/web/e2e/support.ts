@@ -212,6 +212,14 @@ export async function fakeKeyboard(page: Page) {
     Object.assign(window, {
       testKeyboard: (px: number) => {
         up = px;
+        // drawn too, so a screenshot shows what the keyboard covers; presses go through it
+        document.querySelector('[data-test-keyboard]')?.remove();
+        if (px) {
+          const keys = document.createElement('div');
+          keys.dataset.testKeyboard = '';
+          keys.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${px}px;background:#8e8e93;opacity:.92;z-index:2147483647;pointer-events:none`;
+          document.body.append(keys);
+        }
         fake.dispatchEvent(new Event('resize'));
       },
     });

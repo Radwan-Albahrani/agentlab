@@ -44,7 +44,8 @@ function home() {
   return { root, bin: join(root, 'bin') };
 }
 
-async function install(command: string[], root: string, bin: string) {
+// `script`: piped in, as `curl … | sh -s` does
+async function install(command: string[], root: string, bin: string, script?: Buffer) {
   const proc = Bun.spawn(command, {
     env: {
       PATH: process.env['PATH'] ?? '',
@@ -54,14 +55,23 @@ async function install(command: string[], root: string, bin: string) {
     },
     stdout: 'pipe',
     stderr: 'pipe',
-    stdin: 'ignore',
+    stdin: script ?? 'ignore',
   });
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   return { code: await proc.exited, out: `${out}${err}` };
 }
 
 describe('install.sh', () => {
-  const sh = (root: string, bin: string) => install(['sh', join(APP, 'install.sh')], root, bin);
+  const sh = (root: string, bin: string, ...args: string[]) =>
+    install(['sh', '-s', ...args], root, bin, readFileSync(join(APP, 'install.sh')));
+
+  test('piped in with the hub’s argument, it hands that to the setup as --hub', async () => {
+    sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');
+    const { root, bin } = home();
+    const r = await sh(root, bin, 'hub.example.com/agents/sara');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Run ${join(bin, 'agentlab-local')} --hub hub.example.com/agents/sara to set it up.`);
+  });
 
   test('installs the download when its checksum matches, puts it on PATH and says how to start', async () => {
     sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');
@@ -98,6 +108,17 @@ describe('install.sh', () => {
 describe.skipIf(!Bun.which('pwsh'))('install.ps1', () => {
   const ps = (root: string, bin: string) =>
     install(['pwsh', '-NoProfile', '-NonInteractive', '-File', join(APP, 'install.ps1')], root, bin);
+
+  test('with the hub’s argument, it hands that to the setup as --hub', async () => {
+    sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');
+    const { root, bin } = home();
+    // the hub's command: the script made a script block and given the argument
+    const script = join(APP, 'install.ps1');
+    const run = `& ([scriptblock]::Create((Get-Content -Raw '${script}'))) hub.example.com/agents/sara`;
+    const r = await install(['pwsh', '-NoProfile', '-NonInteractive', '-Command', run], root, bin);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Run ${join(bin, 'agentlab-local.exe')} --hub hub.example.com/agents/sara to set it up.`);
+  });
 
   test('installs the download when its checksum matches', async () => {
     sums = NAMES.map((n) => `${sha(BINARY)}  ${n}`).join('\n');

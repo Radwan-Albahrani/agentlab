@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ApiProvider } from '../api/provider';
 import type { Connector } from '@agentlab/core/accounts';
+import type { ConnectorLink } from '@agentlab/core/local-rules';
 import { AskProvider } from '../ds';
 import { copyText } from './act';
-import { installCommand } from '@agentlab/core/local-rules';
+import { hubArgument, installCommand } from '@agentlab/core/local-rules';
 import { ConnectComputer, startCommand, WAYS } from './connectComputer';
 import { AddConnector, ConnectorRow } from './signIns';
 
@@ -24,7 +25,7 @@ function byHand(onAdd = vi.fn<() => void>()) {
   return onAdd;
 }
 
-const HUB = `${window.location.origin}/agents/sara/accounts`;
+const HUB = hubArgument(window.location.origin, 'sara');
 
 describe('connect your computer with one command', () => {
   it('leads with the install command for the chosen system, carrying this agent’s sign-ins page', () => {
@@ -52,15 +53,33 @@ describe('connect your computer with one command', () => {
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
 
-  it('the form agentlab-local’s link opens is filled in, and says so', () => {
-    const link = { name: 'laptop', url: 'https://laptop.example.ts.net/mcp', token: 'ab'.repeat(32) };
+  function form(computer: boolean, prefill?: ConnectorLink) {
     render(
       <ApiProvider>
         <AskProvider>
-          <AddConnector agent="sara" open onOpenChange={vi.fn<(open: boolean) => void>()} prefill={link} />
+          <AddConnector
+            agent="sara"
+            open
+            computer={computer}
+            onOpen={vi.fn<(computer: boolean) => void>()}
+            onOpenChange={vi.fn<(open: boolean) => void>()}
+            prefill={prefill}
+          />
         </AskProvider>
       </ApiProvider>,
     );
+  }
+
+  it('the form for a computer is titled so and hints at a computer, not a service', () => {
+    form(true);
+    expect(screen.getByRole('dialog', { name: 'Your computer' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Name' }).getAttribute('placeholder')).toBe('my-laptop');
+    expect(screen.getByRole('textbox', { name: 'Address' }).getAttribute('placeholder')).toBe('https://…/mcp');
+  });
+
+  it('the form agentlab-local’s link opens is filled in, and says so', () => {
+    const link = { name: 'laptop', url: 'https://laptop.example.ts.net/mcp', token: 'ab'.repeat(32) };
+    form(true, link);
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('laptop');
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Address' }).value).toBe(link.url);
     expect(screen.getByLabelText<HTMLInputElement>('Token').value).toBe(link.token);

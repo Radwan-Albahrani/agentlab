@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { ConnectorLinkSchema } from './local.ts';
-import { connectorLink, connectorName, installCommand, readConnectorLink } from './local-rules.ts';
+import {
+  connectorLink,
+  connectorName,
+  hubArgument,
+  hubPage,
+  installCommand,
+  readConnectorLink,
+} from './local-rules.ts';
 
 const HUB = 'https://hub.example.com/agents/sara/accounts';
 const TOKEN = 'ab'.repeat(32);
@@ -23,17 +30,27 @@ describe('agentlab-local’s shared words', () => {
     expect(readConnectorLink('#connect=1&url=javascript:alert(1)&token=x')).toBeUndefined();
   });
 
-  test('the install command has the hub link in single quotes, so no shell expands it', () => {
-    expect(installCommand('linux', HUB)).toBe(
-      `curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | AGENTLAB_HUB='${HUB}' sh`,
+  test('the install command carries the hub as one short argument no shell expands', () => {
+    const arg = hubArgument('https://hub.example.com', 'sara');
+    expect(arg).toBe('hub.example.com/agents/sara');
+    expect(installCommand('linux', arg)).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s hub.example.com/agents/sara',
     );
-    expect(installCommand('windows', HUB)).toBe(
-      `$env:AGENTLAB_HUB='${HUB}'; irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1 | iex`,
+    expect(installCommand('windows', arg)).toBe(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) hub.example.com/agents/sara',
     );
-    expect(installCommand('mac', "https://x.example.com/'; rm -rf ~")).toContain(
-      "AGENTLAB_HUB='https://x.example.com/; rm -rf ~'",
-    );
-    expect(installCommand('mac')).not.toContain('AGENTLAB_HUB');
+    expect(installCommand('mac', "x.example.com/agents/a'; rm -rf ~")).toEndWith('| sh -s x.example.com/agents/arm-rf');
+    expect(installCommand('mac')).toEndWith('install.sh | sh');
+    expect(hubArgument('http://localhost:5173', 'a b')).toBe('http://localhost:5173/agents/a%20b');
+  });
+
+  test('the argument names the agent’s sign-ins page, and nothing else does', () => {
+    expect(hubPage('hub.example.com/agents/sara')).toBe(HUB);
+    expect(hubPage(`${HUB}/`)).toBe(HUB);
+    expect(hubPage('http://localhost:5173/agents/a%20b')).toBe('http://localhost:5173/agents/a%20b/accounts');
+    expect(hubPage('')).toBe('');
+    expect(hubPage('hub.example.com')).toBe('');
+    expect(hubPage('hub.example.com/somewhere/else')).toBe('');
   });
 
   test('a connector name is suggested from the computer’s name', () => {
