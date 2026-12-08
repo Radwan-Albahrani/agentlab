@@ -79,6 +79,8 @@ const ONLY_IN: OnlyIn[] = [
       'packages/platform/src/changes/**',
       'packages/platform/src/db/**',
       'apps/*/src/db/**',
+      'apps/*/src/features/*/repository.ts', // a feature's repository owns its database's queries
+      'apps/*/src/features/*/utils/*-db.ts', // and the helpers that open and upgrade a database it does not own
     ],
     why: 'a database is opened by the package or db module that owns its schema',
   },

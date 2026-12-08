@@ -1,14 +1,12 @@
-// The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
+// The cluster's screens: Services, Configs, Storage, Manage agents and Cleanup.
+import { agentKey } from '../utils/display.ts';
 import { hubUrls, type ClusterJson } from '@agentlab/platform/cluster';
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/core/host';
 import type { JobView } from '@agentlab/core/jobs';
-import { anyPublished, companions, fixedOwner, isHostAgent, owner, owners } from '../cluster.ts';
-import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
-import { items as displayItems, modeOf } from '../display.ts';
+import { anyPublished, companions, fixedOwner, isHostAgent, owners } from '../cluster.ts';
+import { shown, type Ctx } from '../ctx.ts';
 import { byDomain, byStack, domainOf, healthy, stackLabel, stackRow, AGENT_STACK, type StackRow } from '../domains.ts';
-import { peopleDisks } from '../needs.ts';
-import { DEFAULTS } from '../notify/settings.ts';
-import type { SecretRow } from '../store/secrets.ts';
+import { peopleDisks } from '../utils/disks.ts';
 import { watcherAlive } from '../upstream/host.ts';
 import { converts, shownProfiles, type View } from './common.ts';
 
@@ -51,7 +49,7 @@ export function configs(v: View): Json {
 export async function config(v: View, sid: string): Promise<Json | undefined> {
   if (!v.hub.stacks.list().some((s) => s.id === sid)) return undefined;
   const [prof, role] = domainOf(v.ctx.cluster, sid);
-  if (prof && !shown(v.ctx, `profile.${prof}`)) return undefined;
+  if (prof && !shown(v.ctx, agentKey(prof))) return undefined;
   const events = (await v.hub.host.snapshot()).events.filter((e) => e.kind === 'deploy').slice(0, 50);
   return {
     id: sid,
@@ -281,89 +279,6 @@ export function accessSetup(ctx: Ctx): Json {
     published: anyPublished(ctx.cluster),
     fixedOwner: fixedOwner(ctx.cluster),
   };
-}
-
-export function effect(s: SecretRow): string {
-  if (!s.known) return 'Not mapped yet: nothing happens on change.';
-  const parts: string[] = [];
-  for (const r of s.apply) {
-    if ('copy' in r) parts.push('copied into the agent');
-    else if (r['restart'] !== undefined) parts.push(`restarts ${r['restart'].replace(/-+$/, '')}`);
-  }
-  return parts.length ? `On change: ${parts.join(', ')}.` : s.note || 'Read when used: nothing to apply.';
-}
-
-// What a change does, as filter categories: restart, copy, read or unmapped.
-export function kinds(s: SecretRow): string[] {
-  if (!s.known) return ['unmapped'];
-  const found = new Set<string>();
-  for (const r of s.apply) {
-    if ('copy' in r) found.add('copy');
-    else if ('restart' in r) found.add('restart');
-  }
-  return found.size ? [...found].sort() : ['read'];
-}
-
-export async function secrets(v: View): Promise<Json> {
-  const mine = v.hub.secrets.all().filter((s) => mineSecret(v.ctx, s.name));
-  const items = mine.map((s) => ({
-    name: s.name,
-    label: s.label,
-    used_by: s.used_by,
-    about: s.about,
-    how: s.how,
-    modified: s.modified,
-    versions: s.versions,
-    group: s.group,
-    effect: effect(s),
-    kinds: kinds(s),
-  }));
-  const events = (await v.hub.host.snapshot()).events.filter((e) => e.kind === 'secret').slice(0, 20);
-  return { items, events };
-}
-
-// The signed-in person's own phone: its settings, their agents being watched, and their own recent pushes.
-export async function notifications(v: View): Promise<Json> {
-  const who = person(v.ctx);
-  const s = who ? v.hub.phones.load(who) : { ...DEFAULTS };
-  const mine = shownProfiles(v).filter((p) => owner(v.ctx.cluster, p) === who); // pings go to an agent's owner only
-  const watching = v.hub.watcher?.status ?? new Map<string, string>();
-  const recent = (who ? v.hub.bark.history(who) : []).slice(0, 15).map((r) => ({
-    at: r.at,
-    kind: r.ok ? 'sent' : 'failed',
-    ok: r.ok,
-    title: r.title + (r.subtitle ? ` · ${r.subtitle}` : ''),
-    detail: r.ok ? r.body : `not sent: ${r.detail}`,
-  }));
-  return {
-    configured: Boolean(v.hub.bark.url),
-    barkUp: await v.hub.bark.serverUp(),
-    barkPublic: v.hub.env.barkPublic,
-    person: who,
-    agents: mine.length,
-    watching: mine.filter((n) => watching.get(n) === 'watching').length,
-    settings: {
-      deviceKey: s.device_key,
-      minMinutes: s.min_minutes,
-      muted: s.muted,
-      encrypt: s.encrypt,
-      encKey: s.enc_key,
-      reregister: s.device_key ? s.reregister : null, // Bark has no push token for this phone since then
-    },
-    alerts: v.ctx.viewer.admin ? s.alerts : null, // homelab alerts: admins only
-    recent,
-  };
-}
-
-export function displaySettings(ctx: Ctx): Json {
-  const groups = new Map<string, Json[]>();
-  for (const i of displayItems(ctx.cluster)) {
-    groups.set(i.group, [
-      ...(groups.get(i.group) ?? []),
-      { key: i.key, label: i.label, mode: modeOf(ctx.cluster, i.key, ctx.display) },
-    ]);
-  }
-  return { presenting: ctx.display.presenting, groups: [...groups].map(([name, list]) => ({ name, items: list })) };
 }
 
 const JANITOR_JOBS = new Set(['janitor', 'janitor-preview']);

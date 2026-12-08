@@ -5,21 +5,20 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, withHostAgent } from './cluster.ts';
-import { CompanionConfig } from './db/config.ts';
-import { displayFile } from './display.ts';
+import { accountsKey, accountsUrl, owners, withHostAgent } from './cluster.ts';
+import { CompanionConfig } from './features/routing-rules/index.ts';
 import type { Env } from './env.ts';
-import { Bark } from './notify/bark.ts';
-import { PhoneSettings } from './notify/settings.ts';
-import { cancelledRuns, T3Activity } from './notify/t3.ts';
-import type { Watcher } from './notify/watcher.ts';
-import { WebPush } from './notify/webpush.ts';
-import type { Background } from './queue.ts';
+import type { DisplayApi } from './features/display/index.ts';
+import { cancelledRuns, T3Activity } from './features/chats/index.ts';
+import type { InboxApi } from './features/inbox/index.ts';
+import type { Background } from './features/jobs/index.ts';
+import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from './features/push/index.ts';
+import { Secrets, type MapEntry } from './features/secrets/index.ts';
+import { importHubFiles } from './import.ts';
+import { featuresOf } from './layers.ts';
 import { ChannelSettings } from './store/channel-settings.ts';
 import { Companions } from './store/companions.ts';
 import { Computers } from './store/computers.ts';
-import { Inbox } from './store/inbox.ts';
-import { Secrets, type MapEntry } from './store/secrets.ts';
 import { Stacks } from './store/stacks.ts';
 import { Agents } from './upstream/agents.ts';
 import { CompanionApi } from './upstream/asks.ts';
@@ -27,6 +26,7 @@ import { Changes } from './upstream/changes.ts';
 import { ChannelsApi } from './upstream/channels.ts';
 import { Docket } from './upstream/docket.ts';
 import { Host } from './upstream/host.ts';
+import { hubDbPath, openHub } from './utils/db.ts';
 
 export interface Hub {
   readonly env: Env;
@@ -42,8 +42,10 @@ export interface Hub {
   readonly companions: Companions;
   readonly computers: Computers; // the computers agents use through agentlab-local, and the relay's view of them
   readonly stacks: Stacks;
-  readonly inbox: Inbox;
-  readonly phones: PhoneSettings;
+  readonly display: DisplayApi;
+  readonly inbox: InboxApi;
+  readonly push: PushApi; // push subscriptions, Bark settings, snoozes' log: hub.db
+  readonly sent: SentApi; // what was already sent, so a restart sends nothing twice: hub.db
   readonly bark: Bark;
   readonly webpush: WebPush;
   readonly t3: T3Activity;
@@ -51,7 +53,7 @@ export interface Hub {
   readonly companionApi: CompanionApi;
   readonly channels: ChannelsApi;
   readonly settings: ChannelSettings; // what the owner set for each companion on its channels (the channels service's)
-  readonly displayFile: string;
+  close(): void; // hub.db
   build: string; // the web app's build, sent on every reply
   watcher: Watcher | null; // the phone-ping loop, when Bark is set up
 }
@@ -78,7 +80,14 @@ export function makeHub(env: Env, parts: Parts): Hub {
     }
     return out;
   };
-  const phones = new PhoneSettings(env.data);
+  const store = openHub(hubDbPath(env.data));
+  importHubFiles({
+    db: store.db,
+    data: env.data,
+    people: () => [...owners(cluster()).keys(), ...cluster().auth.admins],
+    log,
+  });
+  const features = featuresOf({ db: store.db, now: Date.now, cluster, log });
   const secrets = new Secrets(
     env.secrets,
     parts.secretsMap ?? SECRETS,
@@ -111,9 +120,8 @@ export function makeHub(env: Env, parts: Parts): Hub {
     companions: new Companions(env.companions, cluster, env.agents, secrets, settings, env.rendered),
     computers: new Computers(env.data),
     stacks: new Stacks(env.rendered),
-    inbox: new Inbox(env.data),
-    phones,
-    bark: new Bark(env.barkUrl, phones, parts.fetch),
+    ...features,
+    bark: new Bark(env.barkUrl, parts.fetch),
     webpush: new WebPush(env.data),
     t3: new T3Activity(
       (id) => agents.t3Activity(id),
@@ -128,7 +136,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     ),
     channels,
     settings,
-    displayFile: displayFile(env.data),
+    close: store.close,
     build: buildId(env.static),
     watcher: null,
   };

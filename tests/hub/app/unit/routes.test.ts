@@ -9,7 +9,7 @@ import { readApproval } from '@agentlab/platform/auth/approval';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#hub/src/actions.ts';
 import { addT3 } from '../../support/t3db.ts';
-import { overview } from '#hub/src/screens/home.ts';
+import { overview } from '#hub/src/features/overview/index.ts';
 import { accessSetup } from '#hub/src/screens/system.ts';
 import {
   editCluster,

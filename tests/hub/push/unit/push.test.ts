@@ -1,12 +1,21 @@
 // Web push for what needs you (hub/tests/test_push.py): each person's own subscriptions, one notification per new case
 // (never the message), encrypted as RFC 8291 says and signed with the hub's VAPID key; and the queue's senders.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify } from 'node:crypto';
-import { sendBark, sendWebPush, type Senders } from '#hub/src/queue.ts';
-import { ping } from '#hub/src/notify/bark.ts';
-import { Pusher } from '#hub/src/notify/pusher.ts';
-import { b64, encrypt, unb64, type Subscription } from '#hub/src/notify/webpush.ts';
-import { overview, waitingCases } from '#hub/src/screens/home.ts';
+import type { Senders } from '#hub/src/features/jobs/index.ts';
+import { overview, waitingCases } from '#hub/src/features/overview/index.ts';
+import {
+  Pusher,
+  b64,
+  encrypt,
+  ping,
+  sendBark,
+  sendNow,
+  sendWebPush,
+  type Subscription,
+  unb64,
+} from '#hub/src/features/push/index.ts';
 import { UnrecoverableError } from 'bullmq';
 import { get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from '../../support/harness.ts';
 
@@ -52,7 +61,7 @@ function decrypt(ecdh: ReturnType<typeof createECDH>, auth: Buffer, body: Buffer
 }
 
 function senders(fetcher: typeof fetch): Senders {
-  return { webpush: t.hub.webpush, bark: t.hub.bark, phones: t.hub.phones, askBox: t.hub.companionApi, fetch: fetcher };
+  return { webpush: t.hub.webpush, bark: t.hub.bark, push: t.hub.push, askBox: t.hub.companionApi, fetch: fetcher };
 }
 
 describe('web push', () => {
@@ -85,7 +94,7 @@ describe('web push', () => {
     expect((await post(t, '/api/push/subscribe', { subscription: sub }, proved())).status).toBe(200);
     expect(((await get(t, '/api/push', proved())).json as { devices: number }).devices).toBe(1);
     expect(((await get(t, '/api/push', proved('sara@example.com'))).json as { devices: number }).devices).toBe(0);
-    expect(t.hub.webpush.people()).toContain('admin@example.com');
+    expect(t.hub.push.people()).toContain('admin@example.com');
   });
 
   test('one notification per new case, with who and where but never the message', async () => {
@@ -97,9 +106,9 @@ describe('web push', () => {
     expect(waitingCases(viewAs(t), 'sara@example.com')).toEqual({}); // not hers
 
     const { sub } = browser();
-    t.hub.webpush.subscribe('admin@example.com', sub);
+    Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
     const waiting: Record<string, Record<string, unknown>> = { ...cases };
-    const pusher = new Pusher(t.hub.webpush, t.background, () => Promise.resolve({ ...waiting }));
+    const pusher = new Pusher(t.hub.push, t.hub.sent, t.background, () => Promise.resolve({ ...waiting }));
     await pusher.check('admin@example.com'); // what waits already: no backlog
     waiting['scout/t9'] = { title: 'Scout needs your OK', body: 'Sara is waiting', url: '/' };
     await pusher.check('admin@example.com');
@@ -110,9 +119,22 @@ describe('web push', () => {
     expect(t.background.pushes[0]?.endpoint).toBe(sub.endpoint);
   });
 
+  test('a restart sends nothing twice, and a case that began waiting while the hub was down goes out', async () => {
+    const { sub } = browser();
+    Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
+    const waiting: Record<string, Record<string, unknown>> = { a: { title: 'A', body: 'a', url: '/' } };
+    const first = new Pusher(t.hub.push, t.hub.sent, t.background, () => Promise.resolve({ ...waiting }));
+    await first.check('admin@example.com'); // its first look: no backlog
+    waiting['b'] = { title: 'B', body: 'b', url: '/' }; // began waiting while the hub is down
+    const restarted = new Pusher(t.hub.push, t.hub.sent, t.background, () => Promise.resolve({ ...waiting }));
+    await restarted.check('admin@example.com');
+    await restarted.check('admin@example.com');
+    expect(t.background.pushes.map((p) => p.case)).toEqual(['b']);
+  });
+
   test('a subscription the push service calls gone is dropped', async () => {
     const { sub } = browser();
-    t.hub.webpush.subscribe('gone@example.com', sub);
+    Effect.runSync(t.hub.push.subscribe('gone@example.com', sub));
     const gone = (() => Promise.resolve(new Response('', { status: 410 }))) as unknown as typeof fetch;
     const job = {
       person: 'gone@example.com',
@@ -121,36 +143,36 @@ describe('web push', () => {
       message: { title: 't', body: '', url: '/' },
     };
     expect(await refusal(sendWebPush(senders(gone), job))).toContain('gone');
-    expect(t.hub.webpush.subscriptions('gone@example.com')).toEqual([]);
+    expect(t.hub.push.subscriptions('gone@example.com')).toEqual([]);
     expect(await sendWebPush(senders(gone), job)).toBe('the device unsubscribed');
   });
 
   test('a push the service takes is sent; one it refuses is tried again', async () => {
     const { sub } = browser();
-    t.hub.webpush.subscribe('admin@example.com', sub);
+    Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
     const job = { person: 'admin@example.com', endpoint: sub.endpoint, case: 'c', message: { title: 't' } };
     const took = (() => Promise.resolve(new Response('', { status: 201 }))) as unknown as typeof fetch;
     expect(await sendWebPush(senders(took), job)).toBe('sent');
     const busy = (() => Promise.resolve(new Response('', { status: 503 }))) as unknown as typeof fetch;
     expect(await refusal(sendWebPush(senders(busy), job))).toContain('503');
-    expect(t.hub.webpush.subscriptions('admin@example.com')).toHaveLength(1); // kept for the next try
+    expect(t.hub.push.subscriptions('admin@example.com')).toHaveLength(1); // kept for the next try
   });
 });
 
 describe('Bark', () => {
   test('a ping goes to the phone and is logged once it went, or on its last try', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey' });
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
     const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
     expect(await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 3 } })).toBe('sent');
     expect(t.up.barkPushes.at(-1)).toMatchObject({ device_key: 'SaraKey', title: 'Agents · lab', body: 'Done.' });
-    expect(t.hub.bark.history('sara@example.com').map((s) => s.ok)).toEqual([true]);
+    expect(t.hub.push.history('sara@example.com').map((s) => s.ok)).toEqual([true]);
     t.up.barkAnswer = { status: 500, body: { code: 500, message: 'busy' } };
     expect(await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 3 } }))).toContain(
       'busy',
     );
-    expect(t.hub.bark.history('sara@example.com')).toHaveLength(1); // a try that will be retried is not logged
+    expect(t.hub.push.history('sara@example.com')).toHaveLength(1); // a try that will be retried is not logged
     await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 2, opts: { attempts: 3 } }));
-    expect(t.hub.bark.history('sara@example.com').map((s) => s.ok)).toEqual([false, true]);
+    expect(t.hub.push.history('sara@example.com').map((s) => s.ok)).toEqual([false, true]);
   });
 
   test('nothing goes to a person without a linked phone', async () => {
@@ -160,7 +182,7 @@ describe('Bark', () => {
   });
 
   test('Bark saying no ends the push on its first try; a server error or no answer is tried again', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'SaraKey' });
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
     const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
     const first = { attemptsMade: 0, opts: { attempts: 5 } };
     const thrown = async (fetcher: typeof fetch): Promise<unknown> => {
@@ -177,33 +199,33 @@ describe('Bark', () => {
     };
     const bad = await thrown(t.up.fetch);
     expect(bad).toBeInstanceOf(UnrecoverableError);
-    expect(t.hub.bark.history('sara@example.com').map((s) => s.ok)).toEqual([false]); // its last try: logged
-    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull(); // a bad key is no missing token
+    expect(t.hub.push.history('sara@example.com').map((s) => s.ok)).toEqual([false]); // its last try: logged
+    expect(t.hub.push.settings('sara@example.com').reregister).toBeNull(); // a bad key is no missing token
     t.up.barkAnswer = { status: 503, body: { code: 503, message: 'busy' } };
     const busy = await thrown(t.up.fetch);
     expect([busy instanceof Error, busy instanceof UnrecoverableError]).toEqual([true, false]);
     const offline = (() => Promise.reject(new TypeError('connection refused'))) as unknown as typeof fetch;
     const gone = await thrown(offline);
     expect([gone instanceof Error, gone instanceof UnrecoverableError]).toEqual([true, false]);
-    expect(t.hub.bark.history('sara@example.com')).toHaveLength(1); // tries that will be retried are not logged
+    expect(t.hub.push.history('sara@example.com')).toHaveLength(1); // tries that will be retried are not logged
   });
 
   test('a phone Bark has no push token for is marked once, and later pushes are skipped', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey' });
+    t.hub.push.update('sara@example.com', { device_key: 'NoTokenKey' });
     const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
     const failed = await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } }));
     expect(failed).toBe('failed to get device token: device token invalid');
-    const mark = t.hub.phones.load('sara@example.com').reregister;
+    const mark = t.hub.push.settings('sara@example.com').reregister;
     expect(mark?.reason).toBe('failed to get device token: device token invalid');
     expect(mark?.at).toBeGreaterThan(0);
     const skipped = await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } });
     expect(skipped).toStartWith('skipped');
     expect(t.up.barkPushes).toHaveLength(1); // the skipped one never reached Bark
-    expect(t.hub.bark.history('sara@example.com')).toHaveLength(1);
+    expect(t.hub.push.history('sara@example.com')).toHaveLength(1);
   });
 
   test('the next push that goes clears the mark', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey' });
+    t.hub.push.update('sara@example.com', { device_key: 'NoTokenKey' });
     const p = ping({ person: 'sara@example.com', title: 'Agents · lab', body: 'Done.' });
     await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } }));
     // she allows notifications and adds the server again: Bark now has a token for her key
@@ -211,9 +233,9 @@ describe('Bark', () => {
     expect(await t.hub.bark.check('NoTokenKey')).toBe('unknown');
     t.up.barkKeys.add('NoTokenKey');
     expect(await t.hub.bark.check('NoTokenKey')).toBe('ok');
-    const [ok] = await t.hub.bark.send(p);
+    const [ok] = await sendNow(senders(t.up.fetch), p);
     expect(ok).toBe(true);
-    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
+    expect(t.hub.push.settings('sara@example.com').reregister).toBeNull();
     expect(await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 5 } })).toBe('sent');
   });
 });
@@ -232,39 +254,39 @@ describe('an iPhone Bark has no push token for', () => {
   });
 
   test('its settings and one Needs-you row say so, for its owner alone, while it lasts', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey', reregister: marked });
+    t.hub.push.update('sara@example.com', { device_key: 'NoTokenKey', reregister: marked });
     const page = (await get(t, '/api/notifications', SARA)).json as { settings: { reregister: unknown } };
     expect(page.settings.reregister).toEqual(marked);
     const rows = (await needs('sara@example.com')).filter((n) => n.title === ROW);
     expect(rows.map((n) => [n.to, n.count])).toEqual([['/notifications', 1]]);
     expect((await needs('admin@example.com')).map((n) => n.title)).not.toContain(ROW);
-    t.hub.phones.update('sara@example.com', { reregister: null });
+    t.hub.push.update('sara@example.com', { reregister: null });
     expect((await needs('sara@example.com')).map((n) => n.title)).not.toContain(ROW);
   });
 
   test('a test push from the settings still tries, and clears the mark once it goes', async () => {
-    t.hub.phones.update('sara@example.com', { device_key: 'NoTokenKey', reregister: marked });
+    t.hub.push.update('sara@example.com', { device_key: 'NoTokenKey', reregister: marked });
     expect(String(said(await post(t, '/api/notify/test', {}, SARA)))).toContain('device token invalid');
     expect(t.up.barkPushes).toHaveLength(1);
     t.up.barkTokenless.delete('NoTokenKey');
     expect(said(await post(t, '/api/notify/test', {}, SARA))).toBe('Test sent.');
-    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
+    expect(t.hub.push.settings('sara@example.com').reregister).toBeNull();
   });
 
   test('saving the key again clears the mark, or links and marks a key Bark has no token for', async () => {
     const linked = await post(t, '/api/notify/key', { deviceKey: 'NoTokenKey' }, SARA);
     expect(String(said(linked))).toContain('no push token');
     expect(t.up.barkPushes).toEqual([]); // no test push to a phone that can't get one
-    const s = t.hub.phones.load('sara@example.com');
+    const s = t.hub.push.settings('sara@example.com');
     expect([s.device_key, s.reregister?.reason]).toEqual(['NoTokenKey', 'device token invalid']);
     t.up.barkTokenless.delete('NoTokenKey');
     t.up.barkKeys.add('NoTokenKey');
     expect(said(await post(t, '/api/notify/key', { deviceKey: 'NoTokenKey' }, SARA))).toBe(
       'iPhone linked. A test push is on its way.',
     );
-    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
-    t.hub.phones.update('sara@example.com', { reregister: marked });
+    expect(t.hub.push.settings('sara@example.com').reregister).toBeNull();
+    t.hub.push.update('sara@example.com', { reregister: marked });
     await post(t, '/api/notify/unlink', {}, SARA);
-    expect(t.hub.phones.load('sara@example.com').reregister).toBeNull();
+    expect(t.hub.push.settings('sara@example.com').reregister).toBeNull();
   });
 });

@@ -48,18 +48,30 @@ device on the Notifications page. On an iPhone that works only from the Home Scr
 | `COMPANIONS_DIR`                     | `/companions`                                                     | `<data>/companions`: what each companion publishes, and the `config.db` the hub writes for it (its home and paused channels, each channel's features, its instructions, where each kind of notice goes and the routing rules, whose Try it runs the companion's own policy from `@agentlab/companion-store`) |
 | `SECRETS_DIR`                        | `/secrets`                                                        | `<data>/secrets`; a companion's own in `companions/<name>/` (`@agentlab/platform/cluster`'s secrets map says what each is)                                                                                                                                                                                   |
 | `AGENTS_DIR`                         | empty                                                             | `<data>/agents`: companion logs and status in each workspace, T3 databases for pushes                                                                                                                                                                                                                        |
-| `NOTIFY_DATA`                        | `/data`                                                           | the hub's own state (display settings, push settings, web push keys and subscriptions, snoozed inbox rows)                                                                                                                                                                                                   |
+| `NOTIFY_DATA`                        | `/data`                                                           | the hub's own state: `hub.db` (display settings, push settings and subscriptions, what was sent, snoozed rows) and the web push key                                                                                                                                                                                                   |
 | `AGENTLAB_QUEUE`                     | required                                                          | the hub's queue (a unix socket)                                                                                                                                                                                                                                                                              |
 | `BARK_URL`, `BARK_PUBLIC`            | empty                                                             | optional phone pushes through a Bark server; off when empty                                                                                                                                                                                                                                                  |
 | `HUB_AGENT_URL`, `HUB_COMPANION_URL` | each agent's `upstream` + `:8790`; `http://companion-{name}:8792` | tests: other URL templates                                                                                                                                                                                                                                                                                   |
 
-## Data it carried over from the Python hub
+## Its state: hub.db
 
-Nothing was rewritten: VAPID keys and push subscriptions (`push/`), Bark settings and history (`notify/`), snoozes
-(`inbox/`), `display.json`, the secrets and each companion's `settings.json` are read and written in the Python hub's
-bytes, names and modes. Each companion's `config.db` gains Drizzle's journal on the first start (`src/migrate.ts`,
-recorded in `<data>/.migrations.json`), its tables unchanged and the Python file copied first to
-`<companions>/<name>/.pre-ts-hub/<step>/config.db` (the companion's own `.pre-ts` is its to write).
+`<data>/hub.db` (`NOTIFY_DATA`) holds what the hub keeps, keyed by the person's real email: web push subscriptions, Bark
+devices and their alert switches, the log of what went to a phone, what each sender already sent (so a restart repeats
+nothing), the rows a person snoozed, and the display settings (keyed by id: `agent:<id>`, `companion:<id>`, or the name
+of a part of the page). Migrations are drizzle's (`drizzle/`), recorded, and a `VACUUM INTO` copy of the file is kept in
+`<data>/backups/` before one changes it.
+
+The first start of hub v2 moves the old per-person files in (`src/import.ts`): `push/<person>.json`,
+`notify/<person>.json` and `.log.json`, `notify/alerts-seen.json`, `inbox/<person>.json` and `display.json`. A file is
+matched to a person of the cluster by the safe form of its name; each import reads its rows back before it commits and is
+recorded, then the file moves to `<data>/.pre-redesign/` with its path kept. A file nobody matches stays where it is and
+is logged. The VAPID key (`push/vapid.pem`) stays as it is, so browsers' subscriptions stay bound to it. Each companion's
+`config.db` gains Drizzle's journal on the first start (`src/migrate.ts`, recorded in `<data>/.migrations.json`), its
+tables unchanged and the Python file copied first to `<companions>/<name>/.pre-ts-hub/<step>/config.db` (the companion's
+own `.pre-ts` is its to write). The secrets and each companion's `settings.json` keep the Python hub's bytes.
+
+Web push to a person is looked at when Docket tells a change, and by a 30 s sweep for the sources that tell nothing yet;
+the phone-ping loop keeps its 4 s poll until the Accounts apps serve a `chat` changes topic.
 
 ## Tests
 

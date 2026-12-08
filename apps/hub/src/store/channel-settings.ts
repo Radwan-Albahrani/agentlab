@@ -6,7 +6,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
 import { companions } from '../cluster.ts';
-import type { CompanionConfig, LegacySetting } from '../db/config.ts';
+import type { CompanionConfig, LegacySetting } from '../features/routing-rules/index.ts';
 import { NO_SERVICE, type ChannelsApi } from '../upstream/channels.ts';
 import { chosenIn, ownerOfChannels } from './utils/settings.ts';
 

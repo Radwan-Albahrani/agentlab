@@ -12,7 +12,7 @@ import {
   type Viewer,
 } from '@agentlab/platform/auth';
 import { owners } from './cluster.ts';
-import { COMPANION_PART_KEYS, visible, type Display } from './display.ts';
+import { companionKey, visible, type Display } from './utils/display.ts';
 
 export interface Ctx {
   readonly cluster: ClusterJson;
@@ -21,9 +21,9 @@ export interface Ctx {
   readonly display: Display;
 }
 
-// In the viewer's scope (a companion named like a part of the page shares its key: see shownCompanion).
+// In the viewer's scope.
 export function inScope(ctx: Ctx, key: string): boolean {
-  return sees(ctx.cluster, ctx.viewer, key, COMPANION_PART_KEYS);
+  return sees(ctx.cluster, ctx.viewer, key);
 }
 
 // On the page (display settings) and in the viewer's scope: what a screen sends.
@@ -33,7 +33,7 @@ export function shown(ctx: Ctx, key: string): boolean {
 
 // A companion on the page and in the viewer's scope, by its name.
 export function shownCompanion(ctx: Ctx, name: string): boolean {
-  return visible(ctx.cluster, `companion.${name}`, ctx.display) && seesCompanion(ctx.cluster, ctx.viewer, name);
+  return visible(ctx.cluster, companionKey(name), ctx.display) && seesCompanion(ctx.cluster, ctx.viewer, name);
 }
 
 export function mine(ctx: Ctx, agentId: string): boolean {

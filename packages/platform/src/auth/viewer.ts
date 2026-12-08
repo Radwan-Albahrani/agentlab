@@ -52,25 +52,21 @@ export function seesPerson(viewer: Viewer, email: string | undefined): boolean {
   return viewer.admin || (email ?? '').toLowerCase() === viewer.email;
 }
 
-// Whether a display key ('page.services', 'profile.<id>', 'own.<id>', 'owncompanion.<name>', 'companion.<name>',
-// 'person.<email>') is in scope. `companionParts`: the companion.* keys that are parts of every companion's page.
-export function sees(
-  cluster: ClusterJson,
-  viewer: Viewer,
-  key: string,
-  companionParts: ReadonlySet<string> = new Set(),
-): boolean {
+// Whether a display key ('page.services', 'agent:<id>', 'own.<id>', 'owncompanion.<id>', 'companion:<id>',
+// 'person.<email>') is in scope. A thing is named by its id after a colon; what follows a dot is a part of a page.
+export function sees(cluster: ClusterJson, viewer: Viewer, key: string): boolean {
   if (ADMIN_ONLY.has(key)) return viewer.admin;
+  if (key.startsWith('agent:')) return seesAgent(viewer, key.slice('agent:'.length));
+  if (key.startsWith('companion:')) {
+    const id = key.slice('companion:'.length);
+    return companionAgent(cluster, id) === undefined || seesCompanion(cluster, viewer, id);
+  }
   const dot = key.indexOf('.');
   const kind = dot < 0 ? key : key.slice(0, dot);
   const name = dot < 0 ? '' : key.slice(dot + 1);
-  if (kind === 'profile' && name) return seesAgent(viewer, name);
   // an agent's or companion's insides (sign-ins, devices, cases, secrets, settings): its owner's alone
   if (kind === 'own' && name) return owns(viewer, name);
   if (kind === 'owncompanion' && name) return ownsCompanion(cluster, viewer, name);
-  if (kind === 'companion' && !companionParts.has(name) && companionAgent(cluster, name) !== undefined) {
-    return seesCompanion(cluster, viewer, name);
-  }
   if (kind === 'person') return seesPerson(viewer, name);
   return true;
 }

@@ -21,12 +21,20 @@ import * as actions from '#hub/src/actions.ts';
 import { apps } from '#hub/src/cluster.ts';
 import { addBusyTasks, olderCompanionDb, rowsOf } from '#hub/src/db/testing.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#hub/src/db/companion.ts';
-import { agent, agents, overview } from '#hub/src/screens/home.ts';
+import { agent, agents } from '#hub/src/features/agents/index.ts';
+import {
+  companionRouting,
+  companionRoutingTry,
+  deleteRule,
+  moveRule,
+  saveRule,
+  setInstructions,
+  setNotice,
+} from '#hub/src/features/routing-rules/index.ts';
+import { overview } from '#hub/src/features/overview/index.ts';
 import {
   companionCases,
   companionPage,
-  companionRouting,
-  companionRoutingTry,
   companionSecrets,
   companionTask,
   faces,
@@ -180,8 +188,24 @@ beforeEach(() => {
 
 const local = (): ReturnType<typeof viewAs> => viewAs(t);
 const page = (name: string, email = ''): Json => companionPage(viewAs(t, email), name);
-const act = (name: string, what: string, b: Json): Promise<string> =>
-  actions.companion(t.hub, local().ctx, name, what, b);
+// A companion's action as its route runs it: the routing rules' own, or the generic ones.
+const act = (name: string, what: string, b: Json): Promise<string> => {
+  const { ctx } = local();
+  switch (what) {
+    case 'notice':
+      return Promise.resolve().then(() => setNotice(t.hub, ctx, name, b));
+    case 'rule':
+      return Promise.resolve().then(() => saveRule(t.hub, ctx, name, b));
+    case 'rule-delete':
+      return Promise.resolve().then(() => deleteRule(t.hub, name, b));
+    case 'rule-move':
+      return Promise.resolve().then(() => moveRule(t.hub, name, b));
+    case 'instructions':
+      return Promise.resolve().then(() => setInstructions(t.hub, ctx, name, b));
+    default:
+      return actions.companion(t.hub, ctx, name, what, b);
+  }
+};
 const folder = (name: string): string => t.hub.companions.folder(name);
 
 // cluster.json with the Slack companion scout and the Telegram companion helper on one agent, admin; `more` puts

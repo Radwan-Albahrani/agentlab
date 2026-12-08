@@ -1,9 +1,8 @@
 // A companion's page and its tabs: its work (tasks, cases, ledgers), pull requests, polls, settings, secrets, routing.
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
-import * as policy from '@agentlab/core/policy';
 import type { Heartbeat } from '@agentlab/platform/companion';
-import { apps, companions } from '../cluster.ts';
+import { companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
 import {
   TASK_KINDS,
@@ -14,9 +13,8 @@ import {
   type TaskOutcome,
 } from '../db/companion.ts';
 import type { Hub } from '../hub.ts';
-import { waiting } from '../needs.ts';
+import { waiting } from '../features/inbox/index.ts';
 import { epoch, now, text } from '../shapes.ts';
-import { Refusal } from '../store/files.ts';
 import type { AppLink, Companion } from '../store/companions.ts';
 import { listensOn } from './channels.ts';
 import type { View } from './common.ts';
@@ -348,68 +346,6 @@ export function companionSecrets(h: Hub, name: string): Json {
     };
   };
   return { items: [...items.map((s) => row(s, true)), ...missing.map((m) => row(m, false))] };
-}
-
-// Where its notices to the owner go: each kind's destination, the rules in order (and any the companion leaves out),
-// and the apps and home they can name.
-export function companionRouting(v: View, name: string): Json {
-  const list = apps(v.ctx.cluster, name);
-  const config = v.hub.companions.config(name);
-  const r = config.routing(list);
-  return {
-    notices: r.notices,
-    rules: r.rules,
-    broken: r.broken,
-    apps: list,
-    home: v.hub.companions.settingsOf(name).home,
-  };
-}
-
-// A dry run: where a notice of `kind` about the example work in `b` would go now, decided as the companion decides
-// (policy.decide over the saved config; reachable: the channels live now). Also every kind's place and the rule that
-// decides each kind of action (`first`: its id, or null). `b.rule`: an unsaved rule, tried in place of the saved one
-// with its id, else after the others; its id reads '' when it has none yet.
-export function companionRoutingTry(v: View, name: string, b: Json): Json {
-  const list = apps(v.ctx.cluster, name);
-  const kind = b['kind'];
-  if (!(policy.KINDS as readonly unknown[]).includes(kind)) throw new Refusal('Pick a kind of notice.');
-  const by = b['by'] === 'owner' ? 'owner' : 'person';
-  const event: policy.WorkEvent = {
-    origin: list.includes(b['origin'] as never) ? String(b['origin']) : '',
-    work: (policy.WORKS as readonly unknown[]).includes(b['work']) ? (b['work'] as policy.Work) : 'task',
-    by,
-    access: by === 'owner' || b['access'] === true,
-    project: typeof b['project'] === 'string' ? b['project'] : '',
-    text: typeof b['text'] === 'string' ? b['text'] : '',
-  };
-  const config = v.hub.companions.config(name);
-  const r = config.routing(list);
-  let rules = r.rules;
-  const draftRaw = b['rule'];
-  if (typeof draftRaw === 'object' && draftRaw !== null && !Array.isArray(draftRaw)) {
-    const raw = draftRaw as Json;
-    const old = rules.find((x) => x.id === raw['id']);
-    const at = old ? old.position : Math.max(-1, ...rules.map((x) => x.position)) + 1;
-    const [draft, why] = policy.rule({ ...raw, id: old ? old.id : '0', position: at }, list);
-    if (!draft) throw new Refusal(`Not a rule yet: ${why.join('; ')}.`);
-    if (!old) draft.id = '';
-    rules = [...rules.map((x) => (x === old ? draft : x)), ...(old ? [] : [draft])];
-  }
-  const live = v.hub.companions
-    .companion(name)
-    .apps.filter((a) => a.state === 'live')
-    .map((a) => a.id);
-  const home = v.hub.companions.settingsOf(name).home;
-  const where = (k: policy.NoticeKind): Json => {
-    const d = policy.decide(k, event, rules, r.notices, home, live);
-    const to = d.to === policy.ORIGIN ? event.origin || home : d.to;
-    return { to, origin: d.to === policy.ORIGIN, why: d.why };
-  };
-  const first: Record<string, string | null> = {};
-  for (const doing of policy.DOS) first[doing] = policy.first(event, rules, doing)?.id ?? null;
-  const notices: Record<string, Json> = {};
-  for (const k of policy.KINDS) notices[k] = where(k);
-  return { ...where(kind as policy.NoticeKind), notices, first };
 }
 
 export function companionLogs(h: Hub, name: string): Json {

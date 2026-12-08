@@ -15,17 +15,16 @@ import type { ChannelState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentDir, app, apps, companions, displayName } from '../cluster.ts';
-import { CompanionConfig } from '../db/config.ts';
+import { agentDir, APPS, app, apps, companions, displayName } from '../cluster.ts';
+import { CompanionConfig } from '../features/routing-rules/index.ts';
 import type { ChannelSettings, Settings } from './channel-settings.ts';
 import { CompanionDb, type Board, type EventRow, type Json, type Task } from '../db/companion.ts';
 import { now, text } from '../shapes.ts';
 import { asObject, readJson, readObject, Refusal } from './files.ts';
-import type { Secrets } from './secrets.ts';
+import type { Secrets } from '../features/secrets/index.ts';
 
 export const LOG_TAIL = 200_000; // bytes
 export const LIVE_WITHIN = 45; // s
-export const APPS: Readonly<Record<string, string>> = Object.fromEntries(ADAPTERS.map((a) => [a.id, a.name]));
 // where its owner talks to it one to one, in each app
 export const DMS: Readonly<Record<string, string>> = Object.fromEntries(ADAPTERS.map((a) => [a.id, a.words.dmShort]));
 // Choices that act as the owner (their Slack user token) or need a workspace: errands and team mode, dry run, and

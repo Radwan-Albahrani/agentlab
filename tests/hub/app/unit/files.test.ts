@@ -1,14 +1,15 @@
-// What the hub keeps on disk (hub/tests/test_hub.py Files) and its first start over the Python hub's data: secrets stay
-// private and keep their file, every data file keeps the Python hub's bytes, and config.db is brought to the drizzle
-// schema once, with a copy of the Python file kept. Fixtures: test/fixtures/python (made by the Python hub's code).
-import { beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+// What the hub keeps on disk and its first start over the Python hub's data: secrets stay private and keep their file,
+// the data files move into hub.db once (every push subscription, Bark setting, snooze and push log kept, the old files
+// set aside), and config.db is brought to the drizzle schema once, with a copy of the Python file kept. Fixtures:
+// test/fixtures/python (made by the Python hub's code).
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createPublicKey } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { saveDisplay } from '#hub/src/display.ts';
 import { rowsOf } from '#hub/src/db/testing.ts';
-import { ping } from '#hub/src/notify/bark.ts';
-import { b64 } from '#hub/src/notify/webpush.ts';
+import { b64 } from '#hub/src/features/push/index.ts';
+import { makeHub, type Hub } from '#hub/src/hub.ts';
+import { KEPT_FOLDER } from '#hub/src/import.ts';
 import { CONFIG_STEP, migrate, migrationsFile } from '#hub/src/migrate.ts';
 import { testHub, type TestHub } from '../../support/harness.ts';
 
@@ -16,8 +17,15 @@ const PYTHON = join(import.meta.dir, '..', '..', 'support', 'fixtures', 'python'
 const PERSON = 'admin@example.com';
 
 let t: TestHub;
+let started: Hub[];
+let warned: string[];
 beforeEach(() => {
   t = testHub();
+  started = [];
+  warned = [];
+});
+afterEach(() => {
+  for (const h of started) h.close();
 });
 
 // A data file as the Python hub wrote it (kept as <name>.txt, so the formatter leaves its bytes alone).
@@ -37,9 +45,27 @@ const DATA = [
   'display.json',
 ];
 
-// The Python hub's data and its companion's config.db, as they are on disk before the first TypeScript start.
-function pythonData(): string {
+// The Python hub's data files, as they are on disk before the first start of hub v2.
+function pythonFiles(): void {
   for (const rel of DATA) copyFixture(`data/${rel}`, join(t.env.data, rel));
+}
+
+// The hub's start: it opens hub.db and imports what the old files hold.
+function start(): Hub {
+  const said = (...parts: unknown[]): void => {
+    warned.push(parts.map(String).join(' '));
+  };
+  const hub = makeHub(t.env, {
+    background: t.background,
+    fetch: t.up.fetch,
+    log: { info: () => {}, warn: said, error: said },
+  });
+  started.push(hub);
+  return hub;
+}
+
+// config.db as the Python hub's companion left it.
+function pythonConfig(): string {
   const db = join(t.env.companions, 'scout', 'config.db');
   mkdirSync(join(t.env.companions, 'scout'), { recursive: true });
   cpSync(join(PYTHON, 'companions', 'scout', 'config.db'), db);
@@ -61,33 +87,11 @@ describe('files', () => {
     expect(t.hub.secrets.value(name)).toBe('xoxp-2');
     expect(statSync(join(t.env.secrets, '.versions')).mode & 0o077).toBe(0);
   });
-
-  test("settings, display and the push log are written in the Python hub's bytes", async () => {
-    const settings = JSON.parse(fixture(`data/notify/${PERSON}.json`)) as Parameters<typeof t.hub.phones.save>[1];
-    t.hub.phones.save(PERSON, settings);
-    expect(stored(`notify/${PERSON}.json`)).toBe(fixture(`data/notify/${PERSON}.json`));
-    saveDisplay(t.hub.displayFile, { presenting: true, items: { 'page.secrets': 'hide' } });
-    expect(stored('display.json')).toBe(fixture('data/display.json'));
-
-    const log = `data/notify/${PERSON}.log.json`;
-    copyFixture(log, join(t.env.data, 'notify', `${PERSON}.log.json`));
-    await t.hub.bark.send(ping({ person: PERSON, title: 'Agents · lab', body: 'Done.' }));
-    const written = stored(`notify/${PERSON}.log.json`);
-    expect(written).toStartWith('[{"at": ');
-    expect(written).toContain('"title": "Agents \\u00b7 lab"');
-    expect(written).toEndWith(`, ${fixture(log).slice(1)}`); // the Python entry, byte for byte
-    expect(readdirSync(join(t.env.data, 'notify')).filter((n) => n.endsWith('.tmp'))).toEqual([]);
-
-    const subs = `data/push/${PERSON}.json`;
-    copyFixture(subs, join(t.env.data, 'push', `${PERSON}.json`));
-    t.hub.webpush.subscribe(PERSON, { endpoint: 'https://push.example.com/b', keys: { p256dh: 'p', auth: 'a' } });
-    expect(stored(`push/${PERSON}.json`)).toStartWith(`${fixture(subs).slice(0, -2)},\n {\n  "endpoint": `);
-  });
 });
 
 describe('first start over the Python hub', () => {
-  test("the Python hub's files read as they are, and stay as they are", () => {
-    pythonData();
+  test("the Python hub's files move into hub.db and are set aside as they were", () => {
+    pythonFiles();
     const pem = join(t.env.data, 'push', 'vapid.pem');
     // the Python hub's key: PKCS8 PEM, as cryptography writes it
     const made = Bun.spawnSync(['openssl', 'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256']);
@@ -99,20 +103,45 @@ describe('first start over the Python hub', () => {
       Buffer.from(point.x ?? '', 'base64url'),
       Buffer.from(point.y ?? '', 'base64url'),
     ]);
-    expect(t.hub.webpush.publicKey()).toBe(b64(raw)); // browsers' subscriptions stay bound to it
+    const hub = start();
+    expect(hub.webpush.publicKey()).toBe(b64(raw)); // browsers' subscriptions stay bound to it
 
-    expect(t.hub.webpush.subscriptions(PERSON).map((s) => s.endpoint)).toEqual(['https://web.push.apple.com/QExample']);
-    expect(t.hub.phones.load(PERSON)).toMatchObject({ device_key: 'ExampleDeviceKey', encrypt: true, min_minutes: 5 });
-    expect(t.hub.bark.history(PERSON).map((s) => s.title)).toEqual(['Agents · admin']);
-    expect(t.hub.inbox.snoozed(PERSON)).toEqual({ 'scout/t2': 4102444800 });
+    expect(hub.push.subscriptions(PERSON).map((s) => s.endpoint)).toEqual(['https://web.push.apple.com/QExample']);
+    expect(hub.push.settings(PERSON)).toMatchObject({ device_key: 'ExampleDeviceKey', encrypt: true, min_minutes: 5 });
+    expect(hub.push.history(PERSON).map((s) => s.title)).toEqual(['Agents · admin']);
+    expect(hub.inbox.snoozed(PERSON)).toEqual({ 'scout/t2': 4102444800000 });
+    expect(hub.display.load()).toEqual({ presenting: true, items: { 'page.secrets': 'hide' } });
 
-    expect(migrate(t.env)).toEqual([CONFIG_STEP]);
-    for (const rel of DATA) expect([rel, stored(rel)]).toEqual([rel, fixture(`data/${rel}`)]);
+    for (const rel of DATA) {
+      expect(existsSync(join(t.env.data, rel))).toBe(false);
+      expect([rel, stored(join(KEPT_FOLDER, rel))]).toEqual([rel, fixture(`data/${rel}`)]);
+    }
     expect([readFileSync(pem, 'utf8'), statSync(pem).mode & 0o777]).toEqual([before, 0o600]);
+    expect(warned).toEqual([]);
+  });
+
+  test('a second start over the same files imports nothing twice', () => {
+    pythonFiles();
+    start();
+    pythonFiles(); // the old files are back (a restore): they are recorded, so they are only set aside again
+    const hub = start();
+    expect(hub.push.subscriptions(PERSON)).toHaveLength(1);
+    expect(hub.push.history(PERSON)).toHaveLength(1);
+    expect(hub.inbox.snoozed(PERSON)).toEqual({ 'scout/t2': 4102444800000 });
+    for (const rel of DATA) expect(existsSync(join(t.env.data, rel))).toBe(false);
+  });
+
+  test('a file nobody of the cluster owns stays where it is, and is said', () => {
+    pythonFiles();
+    copyFixture(`data/inbox/${PERSON}.json`, join(t.env.data, 'inbox', 'stranger_example.org.json'));
+    const hub = start();
+    expect(existsSync(join(t.env.data, 'inbox', 'stranger_example.org.json'))).toBe(true);
+    expect(warned.some((w) => w.includes('stranger_example.org.json'))).toBe(true);
+    expect(hub.inbox.snoozed(PERSON)).toEqual({ 'scout/t2': 4102444800000 });
   });
 
   test("config.db gets drizzle's journal once, its settings kept and the Python file copied first", () => {
-    const db = pythonData();
+    const db = pythonConfig();
     chmodSync(db, 0o640);
     const inode = statSync(db).ino;
     expect(migrate(t.env)).toEqual([CONFIG_STEP]);

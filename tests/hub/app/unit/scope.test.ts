@@ -69,7 +69,7 @@ describe('approvals', () => {
 
 describe('phones', () => {
   test('everyone links their own iPhone and sees only their own pushes', async () => {
-    t.hub.phones.update('admin@example.com', { device_key: 'adminkey' });
+    t.hub.push.update('admin@example.com', { device_key: 'adminkey' });
     const page = (await get(t, '/api/notifications', SARA)).json as {
       person: string;
       settings: { deviceKey: string };
@@ -82,13 +82,13 @@ describe('phones', () => {
     const linked = await post(t, '/api/notify/key', { deviceKey: 'https://bark.example.com/SaraKey/' }, SARA);
     expect(said(linked)).toBe('iPhone linked. A test push is on its way.'); // a pasted Bark URL works
     expect(t.up.barkPushes.at(-1)?.['device_key']).toBe('SaraKey'); // the test went to her phone
-    expect(t.hub.phones.load('sara@example.com').device_key).toBe('SaraKey');
-    expect(t.hub.phones.load('admin@example.com').device_key).toBe('adminkey'); // others' untouched
+    expect(t.hub.push.settings('sara@example.com').device_key).toBe('SaraKey');
+    expect(t.hub.push.settings('admin@example.com').device_key).toBe('adminkey'); // others' untouched
     const recent = ((await get(t, '/api/notifications', SARA)).json as { recent: { title: string }[] }).recent;
     expect(recent.map((r) => r.title)).toEqual(['Agents · Test · Sent from the hub']);
     expect(((await get(t, '/api/notifications', ADMIN)).json as { recent: unknown[] }).recent).toEqual([]);
     await post(t, '/api/notify/unlink', {}, SARA);
-    expect(t.hub.phones.load('sara@example.com').device_key).toBe('');
+    expect(t.hub.push.settings('sara@example.com').device_key).toBe('');
   });
 });
 

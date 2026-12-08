@@ -9,41 +9,33 @@ import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { apps, chatApps, companions, displayName } from './cluster.ts';
-import { watchAsks } from './needs.ts';
-import { cancelledRuns } from './notify/t3.ts';
-import { mineSecret } from './ctx.ts';
+import { AGENTS_ROUTES, accountsPage } from './features/agents/index.ts';
+import { cancelledRuns } from './features/chats/index.ts';
+import { DISPLAY_ROUTES } from './features/display/index.ts';
+import { INBOX_ROUTES, watchAsks } from './features/inbox/index.ts';
+import { JOBS_ROUTES } from './features/jobs/index.ts';
+import { OVERVIEW_ROUTES } from './features/overview/index.ts';
+import { PAIRING_ROUTES } from './features/pairing/index.ts';
+import { PUSH_ROUTES } from './features/push/index.ts';
+import { ROUTING_ROUTES } from './features/routing-rules/index.ts';
+import { SECRETS_ROUTES } from './features/secrets/index.ts';
 import { Refusal } from './store/files.ts';
-import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
-import { t3Apps } from './t3open.ts';
-import { accountsPage, activity, agent, agents, nav, now, overview, search } from './screens/home.ts';
+import { COMPANION_OWN, OWN, route, NotFound, type Json, type Route } from './routes.ts';
 import {
   companionCases,
   companionLogs,
   companionPage,
-  companionRouting,
-  companionRoutingTry,
   companionSecrets,
   companionTask,
   companionTasks,
 } from './screens/companion.ts';
-import {
-  cleanup,
-  config,
-  configs,
-  displaySettings,
-  manage,
-  notifications,
-  secrets,
-  services,
-  storage,
-} from './screens/system.ts';
+import { cleanup, config, configs, manage, services, storage } from './screens/system.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from './screens/channels.ts';
 import type { View } from './screens/common.ts';
-import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './screens/jobs.ts';
+import { int } from './utils/query.ts';
 
 const AGENT = '([\\w-]+)';
-const OWN = (extra: string[] = []): string[] => ['profile.{0}', 'own.{0}', ...extra];
 const HUB_OWNER = 'the owner on the hub';
 
 export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update';
@@ -60,24 +52,11 @@ function hubApproval(v: View, act: { id: string; action: string; hit?: string; s
   }
   return signApproval(pem, 'hub', buttonOf(act));
 }
-const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'owncompanion.{0}', ...extra];
-
-// The name of a secret this admin may open: another person's companion's secrets are refused.
-function ownSecret(v: View, name: string): string {
-  if (!mineSecret(v.ctx, name)) throw new Forbidden();
-  return name;
-}
-
 // The relay's public address on the hub's hooks host; '' when the cluster has none.
 const relayOf = (v: View): string => (v.ctx.cluster.hooks_domain ? `https://${v.ctx.cluster.hooks_domain}` : '');
 
 function computerPage(v: View, agent: string): ComputerPage {
   return v.hub.computers.page(agent, relayOf(v));
-}
-
-function int(v: unknown, fallback: number): number {
-  const n = Number.parseInt(str(v), 10);
-  return Number.isNaN(n) ? fallback : n;
 }
 
 async function nudges(v: View, agentId: string): Promise<Json> {
@@ -118,22 +97,8 @@ async function paused(v: View, agentId: string): Promise<Json> {
   };
 }
 
-export const GET: readonly Route[] = [
-  route('GET', '/api/nav', null, (v) => nav(v)),
+const GETS: readonly Route[] = [
   route('GET', '/api/chat-apps', null, () => chatApps()),
-  route('GET', '/api/overview', null, (v) => overview(v)),
-  route('GET', '/api/now', null, (v) => now(v)),
-  route('GET', '/api/activity', 'overview.activity', (v, _m, q) =>
-    activity(v, str(q['show']) || 'all', int(q['page'], 0)),
-  ),
-  route('GET', '/api/push', 'overview.needs', (v) => ({
-    key: v.hub.webpush.publicKey(),
-    devices: v.hub.webpush.subscriptions(v.ctx.viewer.email).length,
-  })),
-  route('GET', '/api/search', null, (v, _m, q) => search(v, str(q['q']))),
-  route('GET', '/api/t3-apps', null, (v) => t3Apps(v)),
-  route('GET', '/api/agents', 'page.agents', (v) => agents(v)),
-  route('GET', `/api/agents/${AGENT}`, 'profile.{0}', (v, m) => agent(v, m[0] ?? '')),
   route('GET', `/api/agents/${AGENT}/accounts`, OWN(), async (v, m) =>
     accountsPage(v.ctx, m[0] ?? '', await v.hub.agents.get(m[0] ?? '', 'page', {})),
   ),
@@ -188,7 +153,7 @@ export const GET: readonly Route[] = [
       })),
     };
   }),
-  route('GET', '/api/companions/([\\w-]+)', 'companion.{0}', (v, m) => companionPage(v, m[0] ?? '')),
+  route('GET', '/api/companions/([\\w-]+)', 'companion:{0}', (v, m) => companionPage(v, m[0] ?? '')),
   route('GET', '/api/companions/([\\w-]+)/secrets', COMPANION_OWN(), (v, m) => companionSecrets(v.hub, m[0] ?? '')),
   // ?show=you|open|all&limit=25: a page of the cases and every filter's count
   route('GET', '/api/companions/([\\w-]+)/cases', COMPANION_OWN(), (v, m, q) =>
@@ -220,13 +185,6 @@ export const GET: readonly Route[] = [
     }
   }),
   route('GET', '/api/companions/([\\w-]+)/logs', COMPANION_OWN(), (v, m) => companionLogs(v.hub, m[0] ?? '')),
-  route('GET', '/api/companions/([\\w-]+)/routing', COMPANION_OWN(['companion.settings']), (v, m) =>
-    companionRouting(v, m[0] ?? ''),
-  ),
-  route('GET', '/api/companions/([\\w-]+)/instructions', COMPANION_OWN(['companion.settings']), (v, m) => {
-    const name = m[0] ?? '';
-    return { instructions: v.hub.companions.config(name).instructions(v.hub.companions.apps(name)) };
-  }),
   // what the hub asked this companion that didn't go through, with why
   route('GET', '/api/companions/([\\w-]+)/asks', COMPANION_OWN(), async (v, m) => ({
     jobs: await v.hub.background.failedAsks(m[0] ?? ''),
@@ -237,11 +195,6 @@ export const GET: readonly Route[] = [
   })),
   // the viewer's chat-app channels (others' app and state for an admin); channels.ts scopes each
   route('GET', '/api/channels', 'page.channels', (v) => channelsPage(v)),
-  // every background job the viewer may see (theirs to control, others' status for an admin); jobs.ts scopes each
-  route('GET', '/api/jobs', 'page.jobs', (v) => jobsPage(v)),
-  route('GET', '/api/jobs/one', 'page.jobs', (v, _m, q) =>
-    jobDetail(v, str(q['source']), str(q['queue']), str(q['id'])),
-  ),
   route('GET', '/api/manage', 'page.manage', (v) => manage(v)),
   route('GET', '/api/manage/jobs/([A-Za-z0-9-]+)/log', 'page.manage', async (v, m) =>
     v.hub.host.call(() => v.hub.host.api.jobLog({ id: m[0] ?? '' })),
@@ -262,20 +215,6 @@ export const GET: readonly Route[] = [
   }),
   route('GET', '/api/storage', 'page.storage', (v) => storage(v)),
   route('GET', '/api/cleanup', 'page.cleanup', (v) => cleanup(v)),
-  route('GET', '/api/secrets', 'page.secrets', (v) => secrets(v)),
-  route('GET', '/api/secrets/value', 'page.secrets', (v, _m, q) => {
-    const name = ownSecret(v, str(q['name']));
-    try {
-      return { value: v.hub.secrets.value(name) };
-    } catch (error) {
-      throw new NotFound(undefined, { cause: error });
-    }
-  }),
-  route('GET', '/api/secrets/versions', 'page.secrets', (v, _m, q) => ({
-    versions: v.hub.secrets.versions(ownSecret(v, str(q['name']))),
-  })),
-  route('GET', '/api/notifications', 'page.notifications', (v) => notifications(v)),
-  route('GET', '/api/display', 'display', (v) => displaySettings(v.ctx)),
 ];
 
 // A change on the agent's, answered with `said` once it went through.
@@ -284,11 +223,7 @@ async function agentPost(make: () => Promise<unknown>, said: string): Promise<st
   return said;
 }
 
-export const POST: readonly Route[] = [
-  route('POST', '/api/jobs/act', 'page.jobs', (v, _m, b) => jobAct(v, b)),
-  route('POST', '/api/jobs/bulk', 'page.jobs', (v, _m, b) => jobBulk(v, b)),
-  route('POST', '/api/jobs/queue', 'page.jobs', (v, _m, b) => queueAct(v, b)),
-  route('POST', '/api/jobs/schedule', 'page.jobs', (v, _m, b) => scheduleAct(v, b)),
+const POSTS: readonly Route[] = [
   route('POST', `/api/agents/${AGENT}/computer/pair`, OWN(), (v, m) => {
     if (!relayOf(v)) throw new Refusal('This hub has no public address for computers yet.');
     v.hub.computers.startPairing(m[0] ?? '');
@@ -393,7 +328,7 @@ export const POST: readonly Route[] = [
     return m[1] === 'retry' ? 'Trying it again.' : 'Dismissed.';
   }),
   // restarting keeps the lab running, so an admin may; everything else on a companion is its owner's
-  route('POST', '/api/companions/([\\w-]+)/(restart)', 'companion.{0}', (v, m, b) =>
+  route('POST', '/api/companions/([\\w-]+)/(restart)', 'companion:{0}', (v, m, b) =>
     actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
   ),
   route(
@@ -423,14 +358,8 @@ export const POST: readonly Route[] = [
     COMPANION_OWN(['companion.settings']),
     (v, m, b) => actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
   ),
-  route(
-    'POST',
-    '/api/companions/([\\w-]+)/(notice|rule|rule-delete|rule-move|instructions|feature)',
-    COMPANION_OWN(['companion.settings']),
-    (v, m, b) => actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
-  ),
-  route('POST', '/api/companions/([\\w-]+)/routing/try', COMPANION_OWN(['companion.settings']), (v, m, b) =>
-    companionRoutingTry(v, m[0] ?? '', b),
+  route('POST', '/api/companions/([\\w-]+)/(feature)', COMPANION_OWN(['companion.settings']), (v, m, b) =>
+    actions.companion(v.hub, v.ctx, m[0] ?? '', m[1] ?? '', b),
   ),
   route('POST', '/api/companions/([\\w-]+)/asks/(retry|dismiss)', COMPANION_OWN(), async (v, m, b) => {
     const act = m[1] === 'retry' ? 'retry' : 'dismiss';
@@ -481,22 +410,22 @@ export const POST: readonly Route[] = [
   route('POST', '/api/storage/disk/([a-z0-9-]+)/(peek|delete|archive)', ['page.storage', 'storage.manage'], (v, m) =>
     actions.diskImage(v.hub, v.ctx, m[0] ?? '', (m[1] ?? 'peek') as 'peek'),
   ),
-  route('POST', '/api/secrets/(save|create|delete|restore)', 'page.secrets', (v, m, b) =>
-    actions.secret(v.hub, m[0] ?? '', { ...b, name: ownSecret(v, str(b['name'])) }),
-  ),
-  route('POST', '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink|alert)', 'page.notifications', (v, m, b) =>
-    actions.notification(v.hub, v.ctx, m[0] ?? '', b),
-  ),
-  route('POST', '/api/display/mode', 'display', (v, _m, b) => actions.displayMode(v.hub, v.ctx, b)),
-  route('POST', '/api/display/presenting', 'display', (v, _m, b) => actions.presenting(v.hub, b)),
-  // this browser's push subscription, the signed-in person's own
-  route('POST', '/api/push/(subscribe|unsubscribe)', 'overview.needs', (v, m, b) =>
-    m[0] === 'subscribe'
-      ? v.hub.webpush.subscribe(v.ctx.viewer.email, b['subscription'])
-      : v.hub.webpush.unsubscribe(v.ctx.viewer.email, str(b['endpoint'])),
-  ),
-  // a row of your own inbox, put off (or brought back): never an answer to it
-  route('POST', '/api/inbox/snooze', 'overview.needs', (v, _m, b) =>
-    v.hub.inbox.snooze(v.ctx.viewer.email, str(b['key']), Number(b['until']) || 0),
-  ),
 ];
+
+// Every route, each feature's own beside the ones not moved into a feature yet.
+const ROUTES: readonly Route[] = [
+  ...OVERVIEW_ROUTES,
+  ...AGENTS_ROUTES,
+  ...INBOX_ROUTES,
+  ...JOBS_ROUTES,
+  ...SECRETS_ROUTES,
+  ...PUSH_ROUTES,
+  ...DISPLAY_ROUTES,
+  ...ROUTING_ROUTES,
+  ...PAIRING_ROUTES,
+  ...GETS,
+  ...POSTS,
+];
+
+export const GET: readonly Route[] = ROUTES.filter((r) => r.method === 'GET');
+export const POST: readonly Route[] = ROUTES.filter((r) => r.method === 'POST');

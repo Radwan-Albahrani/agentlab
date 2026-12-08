@@ -65,15 +65,14 @@ describe('viewer', () => {
 
   test('display keys', () => {
     const sara = viewerOf(cluster, 'sara@example.com');
-    const parts = new Set(['ask']);
     expect(sees(cluster, sara, 'page.services')).toBe(false);
-    expect(sees(cluster, sara, 'profile.sara')).toBe(true);
-    expect(sees(cluster, sara, 'profile.adam')).toBe(false);
+    expect(sees(cluster, sara, 'agent:sara')).toBe(true);
+    expect(sees(cluster, sara, 'agent:adam')).toBe(false);
     expect(sees(cluster, sara, 'own.sara-side')).toBe(true);
     expect(sees(cluster, sara, 'owncompanion.leafy')).toBe(false);
-    expect(sees(cluster, sara, 'companion.helper', parts)).toBe(true);
-    expect(sees(cluster, sara, 'companion.leafy', parts)).toBe(false);
-    expect(sees(cluster, sara, 'companion.ask', parts)).toBe(true);
+    expect(sees(cluster, sara, 'companion:helper')).toBe(true);
+    expect(sees(cluster, sara, 'companion:leafy')).toBe(false);
+    expect(sees(cluster, sara, 'companion.ask')).toBe(true);
     expect(sees(cluster, sara, 'person.sara@example.com')).toBe(true);
     expect(sees(cluster, sara, 'person.adam@example.com')).toBe(false);
   });

@@ -1,6 +1,7 @@
 // The hub's screens (hub/tests/test_hub.py Screens, and the screen tests in Access): the activity feed, agent states,
 // live updates, the build, snoozes, Now, disk images and conversions, storage, secrets, needs and search.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,22 +9,14 @@ import { links, requestHost } from '#hub/src/cluster.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import { addT3 } from '../../support/t3db.ts';
 import { agentState, containerNames, domainOf } from '#hub/src/domains.ts';
-import { secretNeeds } from '#hub/src/needs.ts';
+import { displaySettings } from '#hub/src/features/display/index.ts';
+import { agent, agents } from '#hub/src/features/agents/index.ts';
+import { secretNeeds } from '#hub/src/features/inbox/index.ts';
+import { notifications } from '#hub/src/features/push/index.ts';
+import { secrets } from '#hub/src/features/secrets/index.ts';
+import { activity, changes, nav, now, overview, search } from '#hub/src/features/overview/index.ts';
 import { askedIn, companionPage, health, outcome } from '#hub/src/screens/companion.ts';
-import { activity, agent, agents, changes, nav, now, overview, search } from '#hub/src/screens/home.ts';
-import {
-  biggest,
-  cleanup,
-  config,
-  configs,
-  displaySettings,
-  manage,
-  notifications,
-  reconcile,
-  secrets,
-  services,
-  storage,
-} from '#hub/src/screens/system.ts';
+import { biggest, cleanup, config, configs, manage, reconcile, services, storage } from '#hub/src/screens/system.ts';
 import { buildServer } from '#hub/src/server.ts';
 import type { AppLink } from '#hub/src/store/companions.ts';
 import { buildId } from '#hub/src/hub.ts';
@@ -101,7 +94,7 @@ describe('home', () => {
     const before = await changes(local());
     expect(Object.keys(before)).toContain('companion:scout');
     expect(await changes(local())).toEqual(before); // nothing moved: nothing to refetch
-    t.hub.inbox.snooze('local', 'x', Date.now() / 1000 + 60); // Home changes, nothing else
+    Effect.runSync(t.hub.inbox.snooze('local', 'x', Date.now() + 60_000)); // Home changes, nothing else
     const after = await changes(local());
     expect(Object.keys(after).filter((k) => before[k] !== after[k])).toEqual(['overview']);
     // the stream: a retry hint, then a notice or a quiet line every few seconds, ending so the sign-in is re-checked
