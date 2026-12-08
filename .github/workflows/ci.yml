@@ -1,6 +1,6 @@
 # Every check, side by side. A pull request runs what its diff can reach (scripts/ci/affected.ts); the merge queue and
 # main run everything. Each check has a time
-# budget (scripts/ci/budget.sh) and fails past it. `ci-ok` is the one verdict: green only when every other job passed
+# budget (scripts/ci/budget.sh) and warns past it (never fails). `ci-ok` is the one verdict: green only when every other job passed
 # or was not reached by the diff.
 # Runners: vars.RUNNER (small jobs) and vars.RUNNER_BIG (tests, browser, images) name them; GitHub's own until set.
 name: CI
