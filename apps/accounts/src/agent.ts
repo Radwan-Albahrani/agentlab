@@ -1,8 +1,6 @@
 // The Accounts app's parts wired together: its database, its queues and workers, the Docket link and what the
 // service may ask of this agent.
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import { Effect } from 'effect';
-import { toMs } from '@agentlab/platform/utils/time';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
@@ -15,6 +13,7 @@ import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { runs, type RunsDb } from './db/index.ts';
 import { realChats, type Chats } from './docket/chats.ts';
+import { Grants } from './docket/grants.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import * as mentions from './docket/mentions.ts';
 import { drain, pendingRuns } from './docket/core/effects.ts';
@@ -39,10 +38,10 @@ import {
   pipelineStall,
   pipelineStep,
   release,
+  resume,
 } from './queue.ts';
-import { postpone, resume, SCAN_MS } from './features/waits/index.ts';
-import { featuresOf, type Features } from './layers.ts';
 import * as pool from './pool.ts';
+import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
 import { realWatchChats } from './watch/chats.ts';
 import type * as watchEngine from './watch/engine.ts';
@@ -53,7 +52,7 @@ export interface Agent {
   ctx: Ctx;
   db: RunsDb;
   signIns: SignIns;
-  features: Features; // the features shaped as Effect services (src/features)
+  grants: Grants;
   link: DocketLink;
   agentQueue: Queue;
   docketQueue: Queue;
@@ -94,7 +93,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const indexQueue = queueOf(CODE_INDEX, connection);
   const watchQueue = queueOf(WATCH, connection);
   const lookQueue = queueOf(LOOK, connection);
-  const features = featuresOf(db, agentQueue, t3Of(ctx));
+  const grants = new Grants(db);
   const workspace = workspaceOf(ctx);
   const link = new DocketLink(ctx, async (client) => {
     await tellCompanions(ctx, client, workspace);
@@ -111,8 +110,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   };
   // a chat a usage limit stopped (its resume waits), or every pooled Claude account at its limit
   const pausedUntil = async () => {
-    const waited = await Effect.runPromise(features.waits.pausedUntil(toMs(ctx.now())));
-    const held = [waited === undefined ? undefined : waited / 1000, await poolFreeAt()].filter((t) => t !== undefined);
+    const held = [await resumer.pausedUntil(agentQueue, ctx.now()), await poolFreeAt()].filter((t) => t !== undefined);
     return held.length ? Math.min(...held) : undefined;
   };
   let reports = 0; // a mention's reports, for their job ids
@@ -154,7 +152,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     ctx,
     db,
     chats,
-    owners: features.chats,
+    grants,
     pausedUntil,
     report: async (mentionId, state, extra) => {
       reports += 1;
@@ -192,7 +190,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     ctx,
     db,
     signIns: new SignIns(ctx),
-    features,
+    grants,
     link,
     agentQueue,
     docketQueue,
@@ -298,9 +296,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const agentWorker = workerOf(
     AGENT,
     [
-      handle(resume, (data, job) =>
-        Effect.runPromise(a.features.waits.run(data, () => postpone(job), toMs(ctx.now()))),
-      ),
+      handle(resume, (data, job) => resumer.runResume(ctx, data, { later: () => resumer.postpone(job) })),
       handle(release, (data) => releaseWorktrees(ctx, data.thread)),
     ],
     connection,
@@ -418,17 +414,17 @@ export function reposLoop(a: Agent): () => void {
   };
 }
 
-// The waits' scan, each minute: a wait and its delayed resume job per chat a usage limit stopped.
+// The resumer's scan, each minute: a delayed resume job per chat a usage limit stopped.
 export function scanLoop(a: Agent): () => void {
   const tick = async () => {
     try {
-      await Effect.runPromise(a.features.waits.scan(toMs(a.ctx.now())));
+      await resumer.scan(a.ctx, a.agentQueue, await resumer.limited(a.ctx));
     } catch (error) {
-      a.ctx.log.warn('the waits scan failed:', error);
+      a.ctx.log.warn('resumer scan failed:', error);
     }
   };
   void tick();
-  const timer = setInterval(() => void tick(), SCAN_MS);
+  const timer = setInterval(() => void tick(), resumer.SCAN_MS);
   return () => {
     clearInterval(timer);
   };

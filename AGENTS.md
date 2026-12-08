@@ -13,11 +13,6 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
   Don't widen the budget or a timeout, add a retry, or skip a test.
 - Never run a whole test suite on the homelab: run one app, package or test file at a time (`CONTRIBUTING.md`).
 
-## Models for helpers
-
-Run every delegate, subagent, child thread and workflow step on Sonnet, and triage (sorting, classifying, short checks,
-log and diff skims) on Haiku. Use another model for a helper only when the person you work for asks for it.
-
 ## Tests clean up after themselves
 
 Test files share one process and run in random order:

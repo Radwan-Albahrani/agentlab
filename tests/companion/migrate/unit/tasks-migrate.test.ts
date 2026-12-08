@@ -1,14 +1,13 @@
 // The first start after the Python companion: what its outbox and turns left pending goes on as jobs, once.
-import { bot, fresh, OWNER, t3Quiet, taskAt } from '../../support/harness.ts';
+import { bot, fresh, OWNER, storedTasks, t3Quiet, taskAt } from '../../support/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as cases from '#companion/src/cases.ts';
-import { COMP } from '#companion/src/config.ts';
+import * as cases from '#companion/src/features/cases/utils/cases.ts';
 import * as jobs from '#companion/src/jobs.ts';
 import * as ledger from '#companion/src/ledger.ts';
 import * as outbox from '#companion/src/outbox.ts';
-import { reload, state } from '#companion/src/state.ts';
+import { reload, save, state } from '#companion/src/state.ts';
 import * as tasks from '#companion/src/tasks.ts';
 
 beforeEach(async () => {
@@ -16,7 +15,8 @@ beforeEach(async () => {
   t3Quiet();
 });
 afterEach(() => {
-  COMP.storeDelete(['task:C_TECH:300.1', 'task:D_OWNER:50.1']);
+  state.tasks = {};
+  save();
   reload();
   mock.restore();
 });
@@ -82,8 +82,7 @@ test('unsent outbox items of the Python companion are delivered once', async () 
     pyItem('2', 'message', 'awaiting_owner', { to: 'channel', label: '#random', text: 'Waits for you', files: [] }),
     pyItem('3', 'message', 'received', { to: 'requester', label: 'Alex', text: 'After the turn', after: 'turn' }),
   ];
-  COMP.storePut({ 'task:C_TECH:300.1': pythonTask({ items, items_rev: 3 }) });
-  reload();
+  storedTasks({ 'C_TECH:300.1': pythonTask({ items, items_rev: 3 }) });
   const queued = await outbox.migrateUnsent();
   expect(queued).toEqual(['deliver-C_TECH-300.1-1']);
   const t = taskAt('C_TECH', '300.1');
@@ -103,10 +102,9 @@ test('unsent outbox items of the Python companion are delivered once', async () 
 test('a review.json the Python companion had moved aside is not handed over again', async () => {
   const b = box();
   writeFileSync(join(b, 'review-1796200000123456789.json'), JSON.stringify({ findings: [] }));
-  COMP.storePut({
-    'task:C_TECH:300.1': pythonTask({ review: { id: 'org/p#1', url: 'https://github.com/org/p/pull/1' } }),
+  storedTasks({
+    'C_TECH:300.1': pythonTask({ review: { id: 'org/p#1', url: 'https://github.com/org/p/pull/1' } }),
   });
-  reload();
   expect(await outbox.migrateUnsent()).toEqual([]);
   expect(jobs.inlineRuns()).toEqual([]);
 });
@@ -131,14 +129,14 @@ test('a message that waited for a turn that had ended goes on as a turn job, onc
     at: 1796200000,
     ended: 1796200100,
   };
-  COMP.storePut({
-    'task:C_TECH:300.1': pythonTask({
+  storedTasks({
+    'C_TECH:300.1': pythonTask({
       party: { kind: 'colleague', user: 'U_ALEX' },
       turn: ended,
       phase: 'answered',
       queue: [{ by: 'U_ALEX', text: 'and the logo?', files: null, ts: '300.9' }],
     }),
-    'task:D_OWNER:50.1': pythonTask({
+    'D_OWNER:50.1': pythonTask({
       channel: 'D_OWNER',
       thread_ts: '50.1',
       outbox: 'req-1',
@@ -147,7 +145,6 @@ test('a message that waited for a turn that had ended goes on as a turn job, onc
       queue: [{ by: OWNER, text: 'send it now', files: null, ts: '50.9' }],
     }),
   });
-  reload();
   expect((await tasks.migrateTurns()).sort()).toEqual(['C_TECH:300.1', 'D_OWNER:50.1']);
   const { settled } = await import('#companion/src/later.ts');
   await settled();
@@ -157,10 +154,7 @@ test('a message that waited for a turn that had ended goes on as a turn job, onc
 });
 
 test('a running turn of the Python companion is left to the sensing pass', async () => {
-  COMP.storePut({
-    'task:C_TECH:300.1': pythonTask({ queue: [{ by: 'U_ALEX', text: 'later', files: null, ts: '9' }] }),
-  });
-  reload();
+  storedTasks({ 'C_TECH:300.1': pythonTask({ queue: [{ by: 'U_ALEX', text: 'later', files: null, ts: '9' }] }) });
   expect(await tasks.migrateTurns()).toEqual([]); // its turn's end sends what waited
   expect(state.tasks['C_TECH:300.1']?.queue).toHaveLength(1);
 });

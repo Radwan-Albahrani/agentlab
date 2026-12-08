@@ -13,7 +13,7 @@ import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import * as jobs from '#companion/src/jobs.ts';
 import * as machine from '#companion/src/machine.ts';
 import { settled } from '#companion/src/later.ts';
-import { key, state } from '#companion/src/state.ts';
+import { key, reload, save, state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '#companion/src/shapes.ts';
 import { FakeSlack, FakeUserClient } from '@agentlab/platform/chat/slack/fake';
@@ -165,6 +165,14 @@ export function taskAt(ch: string, ts: string): Task {
 // End the turn under way, as a finished chat would.
 export function ended(task: Task, outcome: Outcome = 'answered'): void {
   machine.endTurn(task, outcome);
+}
+
+// Task records as an older companion kept them (its store's task:<key> rows), stored as companion.db's open folds them
+// into tasks rows, then read back as at a start.
+export function storedTasks(records: Record<string, Json>): void {
+  Object.assign(state.tasks, records);
+  save();
+  reload();
 }
 
 // Write settings.json with a moved mtime so it is read again at once.

@@ -37,7 +37,7 @@ function companionDb(name: string, threads: string[], first = 0): void {
     threads.forEach((thread, i) =>
       db
         .insert(tasks)
-        .values({ id: `task-${first + i}`, thread })
+        .values({ id: `task-${first + i}`, threadId: thread, createdMs: 0, updatedMs: 0 })
         .run(),
     );
   } finally {

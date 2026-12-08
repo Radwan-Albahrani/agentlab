@@ -6,9 +6,6 @@ export function fromIso(text: string): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-// Epoch seconds as whole epoch ms, the unit every table keeps.
-export const toMs = (seconds: number): number => Math.round(seconds * 1000);
-
 export function stamp(at?: number): string {
   return new Date(at === undefined ? Date.now() : at * 1000).toISOString();
 }

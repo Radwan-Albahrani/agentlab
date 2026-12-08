@@ -1,13 +1,13 @@
 // companion.db, settings.json and config.db as the companion writes and reads them.
 import { Database } from 'bun:sqlite';
-import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONFIG_SQL } from '../../../../packages/platform/src/companion/migrations.ts';
 import { dumps, normalise } from '../../../../packages/platform/src/companion/settings-rule.ts';
 import { CompanionStore, noConfig } from '../../../../packages/platform/src/companion/store.ts';
-import type { DecisionRow, Field, ItemRow, PullRow } from '../../../../packages/platform/src/companion/tables.ts';
+import type { Field, PullRow } from '../../../../packages/platform/src/companion/tables.ts';
 
 interface Table {
   fields: Field[];
@@ -17,8 +17,15 @@ interface Table {
 
 const TABLE = JSON.parse(readFileSync(join(import.meta.dir, '../fixtures/settings_table.json'), 'utf8')) as Table;
 
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
 function folder(): string {
-  return mkdtempSync(join(tmpdir(), 'companion-store-'));
+  const dir = mkdtempSync(join(tmpdir(), 'companion-store-'));
+  dirs.push(dir);
+  return dir;
 }
 
 function open(dir = folder(), schema: Field[] = TABLE.fields): CompanionStore {
@@ -34,43 +41,12 @@ function one(dir: string, sql: string): Record<string, unknown> {
   }
 }
 
-function item(text: string, id = 'store-1'): ItemRow {
-  return { id, task: 'C1:9.1', seq: 1, kind: 'message', state: 'sent', at: 1, data: { text } };
-}
-
-describe('settings', () => {
-  test.each(TABLE.rows.map((r) => [`${r.key}=${JSON.stringify(r.value)}`, r] as const))(
-    'a setting reads with its refused entries left out: %s',
-    (_name, row) => {
-      const dir = folder();
-      const comp = open(dir);
-      writeFileSync(join(dir, 'settings.json'), JSON.stringify({ [row.key]: row.value }));
-      expect(comp.setting(row.key)).toEqual(row.bot);
-      comp.close();
-    },
-  );
-
-  test('a setting it writes has the bytes the hub and the host write', () => {
-    const dir = folder();
-    const comp = open(dir);
-    comp.setSettings(TABLE.file.values);
-    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe(TABLE.file.text);
-    comp.setSettings({ org: 'Café Ölmüller' });
-    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toContain('"org": "Caf\\u00e9 \\u00d6lm\\u00fcller"');
-    comp.close();
-  });
-
-  test('a change on the page is picked up without a restart, and refusals say why', () => {
-    const dir = folder();
-    const comp = open(dir);
-    expect(comp.setting('mode')).toBe('tag');
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ mode: 'team' }));
-    expect(comp.setting('mode')).toBe('team');
+describe('the settings rule', () => {
+  test('refusals say why, and the copy is written as the hub writes it', () => {
     const people = TABLE.fields.find((f) => f.key === 'access');
     if (!people) throw new Error('no people field');
     expect(normalise(people, ['U1', 'bad id'], 'Telegram')[1]).toEqual(["Not a Telegram person: 'bad id'"]);
     expect(dumps({ a: [] })).toBe('{\n "a": []\n}\n');
-    comp.close();
   });
 });
 
@@ -88,40 +64,15 @@ describe('companion.db', () => {
     comp.close();
   });
 
-  test('unchanged rows are not rewritten, a changed one is', async () => {
-    const dir = folder();
-    const comp = open(dir);
-    comp.items([item('hi')]);
-    const before = Number(one(dir, "select updated u from items where id = 'store-1'").u);
-    await Bun.sleep(10);
-    comp.items([item('hi')]);
-    expect(one(dir, "select updated u from items where id = 'store-1'").u).toBe(before);
-    comp.items([item('hello')]);
-    expect(one(dir, "select updated u from items where id = 'store-1'").u).toBeGreaterThan(before);
-    comp.close();
-  });
-
   test('a nested change in place is published', () => {
     const dir = folder();
     const comp = open(dir);
-    const it = item('hi');
-    comp.items([it]);
-    it.data['text'] = 'edited';
-    comp.items([it]);
-    expect(JSON.parse(String(one(dir, "select data d from items where id = 'store-1'").d))).toEqual({
-      text: 'edited',
-    });
     const pull = { id: 'o/r#1', repo: 'o/r', number: 1, updated: 'u', review: { counts: { findings: 1 } } };
     comp.pulls([pull as unknown as PullRow]);
     pull.review.counts.findings = 3;
     comp.pulls([pull as unknown as PullRow]);
     const data = JSON.parse(String(one(dir, "select data d from pulls where id = 'o/r#1'").d)) as typeof pull;
     expect(data.review.counts.findings).toBe(3);
-    const decision = { id: 'x|1', kind: 'approval', state: 'waiting', at: 1, title: 'Merge?' };
-    comp.decisions([decision as DecisionRow]);
-    decision.state = 'deciding';
-    comp.decisions([decision as DecisionRow]);
-    expect(one(dir, "select state s from decisions where id = 'x|1'").s).toBe('deciding');
     comp.close();
   });
 
@@ -173,7 +124,8 @@ describe('companion.db', () => {
     old.run("insert into channels values ('slack', 'live', '', '', 1.0, 1.0)");
     old.close();
     const comp = open(dir);
-    expect(one(dir, "select title from tasks where id = 't1'").title).toBe('Old');
+    // a card with no record left is a task that is gone: kept, never running again
+    expect(one(dir, "select title, status from tasks where id = 't1'")).toEqual({ title: 'Old', status: 'failed' });
     expect(one(dir, "select features from channels where app = 'slack'").features).toBeNull();
     comp.channels([{ app: 'slack', state: 'live', detail: '', since: 1, link: 'https://example', features: [] }]);
     expect(one(dir, 'select link from channels').link).toBe('https://example');

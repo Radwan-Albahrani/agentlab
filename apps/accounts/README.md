@@ -1,13 +1,13 @@
 # Accounts
 
 The agent's Accounts app: sign-ins, connectors, pairing, devices, onboarding, the hub card, the account pool, code
-mode, the waits of chats a usage limit stopped and the companion bridge's server. Fastify inside the agent container on :8790, run from
+mode, the resumer and the companion bridge's server. Fastify inside the agent container on :8790, run from
 `/opt/agentlab/app` by the image's Bun (or on the host for the host agent, from the release, with its own workspace and
 supervisord). [`image/README.md`](../../image/README.md) describes what each part does for the agent.
 
 Docket itself is a cluster service now (`apps/docket`). The agent's side of it lives in `src/docket/`: the Docket
 link's agent end (served at `/api/docket/link`, the service dials in), the local MCP relay endpoint the chats'
-`docket-mcp` talks to (it adds the companion record the chat speaks for and passes each message over the link),
+`docket-mcp` talks to (it adds the chat's companion from the thread grants and passes each message over the link),
 mention runs (a T3 chat in the companion's role), and the card pipeline (the XState machine in `src/docket/pipeline-machine.ts`:
 plan, worktree, draft PR, review by the companion through the bridge or by the agent, fixes, and the merge once the
 owner said yes, always as the owner through the agent's own sign-in, never a companion's GitHub App) reporting each
@@ -19,14 +19,8 @@ Its queue is the agent's own (Valkey inside the container, `/run/agent/queue.soc
 `docket-report` (retried until the service has it), `resume`, `release`. Code mode's connector retries stay a loop in
 the `code-mode` service, a process of its own.
 
-The app is moving into features (`src/features/<feature>`, each with its schema, repository, service and controller as
-Effect services, composed once in `src/layers.ts`): `chats` (whose each T3 chat is: the companion that started it over
-the bridge, the record it speaks for, its mention), `waits` (a stopped chat's wait; its `resume` job is only the
-timer) and the runs.db side of `runs`. runs.db (Drizzle migrations in `drizzle/`) keeps a copy of itself in
-`backups/` before any pending migration runs.
-
 First start after the Python Accounts app (`src/migrate.ts`, once each, backups in `~/.local/state/agent/accounts/.pre-ts/`): the Python resumer's
-chats still to be nudged become waits with delayed `resume` jobs; from the Python Docket's files only the companion parts are
+chats still to be nudged become delayed `resume` jobs; from the Python Docket's files only the companion parts are
 read (old personas into companions.json when it was never made, the agent's own chats' tools, the thread grants). Its
 boards are not carried over and none of its files is changed or deleted. Keys, settings and companions.json are kept
 as they are.

@@ -1363,8 +1363,8 @@ test('a group that becomes a supergroup keeps its trust and the channel settings
 
 test('replaceChannel rewrites only the settings that hold the old id', () => {
   const values: Json = { requests_channel: '-4242', publish_channel: '-1' };
-  const setting = spyOn(config.COMP, 'setting').mockImplementation((k: string) => values[k] ?? '');
-  const set = spyOn(config.COMP, 'setSettings').mockImplementation((v: Json) => {
+  const setting = spyOn(config, 'setting').mockImplementation((k: string) => values[k] ?? '');
+  const set = spyOn(config, 'setSettings').mockImplementation((v: Json) => {
     Object.assign(values, v);
   });
   expect(config.replaceChannel('-4242', '-1004242')).toEqual(['requests_channel']);

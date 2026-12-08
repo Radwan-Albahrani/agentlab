@@ -4,7 +4,7 @@ import { NAME } from '#companion/src/config.ts';
 import * as inbox from '#companion/src/inbox.ts';
 import { settled } from '#companion/src/later.ts';
 import * as machine from '#companion/src/machine.ts';
-import * as mirror from '#companion/src/mirror.ts';
+import * as mirror from '#companion/src/features/cases/utils/mirror.ts';
 import * as reviews from '#companion/src/reviews.ts';
 import * as routing from '#companion/src/routing.ts';
 import type { Json, Task } from '#companion/src/shapes.ts';

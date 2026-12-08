@@ -2,7 +2,6 @@
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { toMs } from '@agentlab/platform/utils/time';
 import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '../pipeline-machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { effects, runs } from '../../db/index.ts';
@@ -71,14 +70,7 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
       } else {
         d.db
           .insert(runs)
-          .values({
-            runId,
-            dispatch,
-            saved: save(begin(settings)),
-            facts: freshFacts(),
-            stage: 'queued',
-            updatedMs: toMs(now),
-          })
+          .values({ runId, dispatch, saved: save(begin(settings)), facts: freshFacts(), stage: 'queued', updated: now })
           .run();
       }
       const attempt = loadWith(d, runId)?.snapshot.context.attempt ?? 1;
@@ -199,7 +191,7 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
     const rows = d.db
       .select({ runId: runs.runId, dispatch: runs.dispatch, stage: runs.stage })
       .from(runs)
-      .orderBy(desc(runs.updatedMs))
+      .orderBy(desc(runs.updated))
       .all();
     const seen = new Set<string>();
     for (const r of rows) {

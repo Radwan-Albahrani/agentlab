@@ -5,8 +5,7 @@
 // the owner wrote for it.
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, eq, gte, inArray, isNull, or } from 'drizzle-orm';
-import { Effect } from 'effect';
+import { and, eq, gt, gte, inArray, isNull, lt, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
@@ -16,27 +15,28 @@ import { add } from '@agentlab/platform/queue';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import type { Stage } from '@agentlab/core/docket-model';
-import { handovers, runs, type RunsDb } from './db/index.ts';
+import { bridgedThreads, grants, handovers, runs, starts, type RunsDb } from './db/index.ts';
+import type { Grants } from './docket/grants.ts';
 import { handoverOver, moveHandover } from './docket/handover-machine.ts';
-import type { Features } from './layers.ts';
 import { isOver } from './docket/pipeline.ts';
 import { keyMatches } from './docket/link.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { toMs } from '@agentlab/platform/utils/time';
 import { release } from './queue.ts';
+import { cancelledIn } from './resumer.ts';
 import { loginChangedAt } from './signin.ts';
 import { T3Refused, T3Unreachable } from '@agentlab/t3';
 import { t3, t3Of } from './t3.ts';
 import type { WatchDeps } from './watch/engine.ts';
 import { serveWatchBridge } from './watch/routes.ts';
 
+const START_KEPT_S = 86_400; // a retried start gets its chat back for a day
 const WITHDRAWN_SHOWN_S = 3600; // a withdrawn hand-over is listed this long, for its companion to stop the review
 
 export interface BridgeDeps {
   ctx: Ctx;
   db: RunsDb;
-  features: Pick<Features, 'chats' | 'waits'>;
+  grants: Grants;
   agentQueue: Queue;
   watch?: WatchDeps | undefined; // PR watches (watch/routes.ts)
 }
@@ -57,9 +57,11 @@ export function companionOf(ctx: Ctx, key: string): string {
 }
 
 // Whether `companion` started chat `thread` through the bridge, or Docket granted it to that companion's record.
-export function owns(b: Pick<BridgeDeps, 'ctx' | 'features'>, companion: string, thread: string): boolean {
-  const record = companions.ofContainer(b.ctx, companion)?.id;
-  return Effect.runSync(b.features.chats.owns(companion, record, thread));
+export function owns(b: Pick<BridgeDeps, 'ctx' | 'db'>, companion: string, thread: string): boolean {
+  const started = b.db.select().from(bridgedThreads).where(eq(bridgedThreads.thread, thread)).get();
+  if (started) return started.companion === companion;
+  const granted = b.db.select().from(grants).where(eq(grants.thread, thread)).get()?.companion;
+  return Boolean(granted) && granted === companions.ofContainer(b.ctx, companion)?.id;
 }
 
 type StartInput = z.output<typeof bridge.start.input>;
@@ -67,10 +69,14 @@ type StartInput = z.output<typeof bridge.start.input>;
 const inFlight = new Map<string, Promise<string>>();
 
 // The chat for a start: the one this companion's request id already opened, or a new one.
-export async function start(b: BridgeDeps, companion: string, input: StartInput): Promise<string> {
+export function start(b: BridgeDeps, companion: string, input: StartInput): Promise<string> {
   const request = `${companion}/${input.requestId}`;
-  const kept = await Effect.runPromise(b.features.chats.keptStart(request, toMs(b.ctx.now())));
-  if (kept) return kept;
+  const kept = b.db
+    .select()
+    .from(starts)
+    .where(and(eq(starts.requestId, request), gt(starts.at, b.ctx.now() - START_KEPT_S)))
+    .get();
+  if (kept) return Promise.resolve(kept.thread);
   const running = inFlight.get(request);
   if (running) return running;
   const work = startNew(b, companion, request, input).finally(() => inFlight.delete(request));
@@ -78,31 +84,28 @@ export async function start(b: BridgeDeps, companion: string, input: StartInput)
   return work;
 }
 
-function startNew(b: BridgeDeps, companion: string, request: string, input: StartInput): Promise<string> {
-  const { chats } = b.features;
+async function startNew(b: BridgeDeps, companion: string, request: string, input: StartInput): Promise<string> {
   const p = companions.ofContainer(b.ctx, companion);
   const role = p?.prompt ? `You work as ${p.name}. The owner describes your role:\n${p.prompt}\n\n` : '';
-  const open = Effect.promise(() =>
-    t3(
+  const thread = await b.grants.granting(async () => {
+    const got = await t3(
       t3Of(b.ctx).start({
         project: input.project,
         title: input.title ?? '',
         prompt: role + input.message,
         model: { kind: input.tier === 'standard' ? 'standard' : 'default', effort: input.effort },
       }),
-    ).catch((error: unknown) => t3Failed(error, 'T3 did not start the chat')),
-  ).pipe(
-    Effect.tap((threadId) =>
-      chats.startedOverBridge({
-        threadId,
-        companionId: companion,
-        personaId: p?.id,
-        requestId: request,
-        atMs: toMs(b.ctx.now()),
-      }),
-    ),
-  );
-  return Effect.runPromise(chats.granting(open));
+    ).catch((error: unknown) => t3Failed(error, 'T3 did not start the chat'));
+    b.db.insert(bridgedThreads).values({ thread: got, companion, at: b.ctx.now() }).onConflictDoNothing().run();
+    if (p) b.grants.grant(got, p.id, b.ctx.now());
+    return got;
+  });
+  b.db.insert(starts).values({ requestId: request, thread, at: b.ctx.now() }).onConflictDoNothing().run();
+  b.db
+    .delete(starts)
+    .where(lt(starts.at, b.ctx.now() - START_KEPT_S))
+    .run(); // older ones are no use any more
+  return thread;
 }
 
 function claudeEnv(ctx: Ctx): Record<string, string | undefined> {
@@ -212,7 +215,6 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     serve(scope, bridge.archive, async (input, req) => {
       mine(req, input.thread);
       await t3(t3Of(ctx).archive(input.thread)).catch((e: unknown) => t3Failed(e));
-      await Effect.runPromise(b.features.chats.archived(input.thread, toMs(ctx.now())));
       return { ok: true as const };
     });
     serve(scope, bridge.release, async (input, req) => {
@@ -241,7 +243,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
     serve(scope, bridge.login, () => Promise.resolve({ changedAt: loginChangedAt(ctx) }));
     serve(scope, bridge.restarts, async (input, req) => {
       mine(req, input.thread);
-      return { cancelled: await Effect.runPromise(b.features.waits.cancelledIn(input.thread, toMs(ctx.now()))) };
+      return { cancelled: await cancelledIn(b.agentQueue, input.thread) };
     });
     // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
     // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops

@@ -10,10 +10,7 @@ import { freshMention, mentionState } from '#accounts/src/docket/mention-machine
 import { ReleasedError } from '@agentlab/platform/queue';
 import { stopAll, testCtx, until, within, type TestCtx } from '#accounts/src/testing.ts';
 import type { Chats, Turn } from '#accounts/src/docket/chats.ts';
-import { ChatsService } from '#accounts/src/features/chats/index.ts';
-import type { ChatsShape } from '#accounts/src/layers.ts';
-import { RunsDatabase } from '#accounts/src/utils/db.ts';
-import { Effect, Layer } from 'effect';
+import { Grants } from '#accounts/src/docket/grants.ts';
 import * as mentions from '#accounts/src/docket/mentions.ts';
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -36,7 +33,7 @@ class World implements Chats {
   stopJobs: string[] = []; // the jobs that drive a cancelled run's stop
   paused: number | undefined;
   readonly ctx: TestCtx;
-  readonly owners: ChatsShape;
+  readonly grants: Grants;
   readonly deps: mentions.MentionDeps;
   readonly stopping = new AbortController();
   jobs: Promise<void>[] = []; // every mention run started, ended before the database closes
@@ -45,14 +42,12 @@ class World implements Chats {
     this.ctx = testCtx();
     const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
     closers.push(() => stopAll(this.stopping, this.jobs, close));
-    this.owners = Effect.runSync(
-      ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Layer.succeed(RunsDatabase, db))),
-    );
+    this.grants = new Grants(db);
     this.deps = {
       ctx: this.ctx,
       db,
       chats: this,
-      owners: this.owners,
+      grants: this.grants,
       pausedUntil: () => Promise.resolve(this.paused),
       report: (id, state, extra) => {
         this.reports.push({ id, state, extra });
@@ -262,7 +257,7 @@ describe('mention runs', () => {
       'Your Docket tools (the `docket` MCP server, the only ones it offers you): get_issue, update_issue.',
     );
     expect(chat?.message).toContain("Do not use the agent's connectors");
-    expect(await Effect.runPromise(w.owners.speaksFor('t1'))).toBe(p.id);
+    expect(await w.grants.grantOf('t1')).toBe(p.id);
     await until(
       () => w.reports.length,
       (n) => n === 1,
@@ -362,7 +357,7 @@ describe('mention runs', () => {
     );
     expect(w.started[0]?.message).toContain(`You are ${w.ctx.env.agentId}, the owner's agent`);
     expect(w.started[0]?.message).toContain('create_issue'); // every tool until the owner narrows them
-    expect(await Effect.runPromise(w.owners.speaksFor('t1'))).toBe(''); // the agent's own chat
+    expect(await w.grants.grantOf('t1')).toBe(''); // the agent's own chat
     w.end('t1', 'm1');
     await until(
       () => w.sent.length,

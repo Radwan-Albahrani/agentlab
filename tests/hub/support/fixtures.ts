@@ -8,7 +8,7 @@ import {
   channels,
   decisions as decisionsTable,
   events,
-  items,
+  ledgerItems as ledgerItemsTable,
   polls,
   pulls,
   tasks,
@@ -130,11 +130,11 @@ function secrets(root: string): void {
   for (const [name, text] of Object.entries(files)) write(join(root, 'secrets', name), text);
 }
 
-type Item = typeof items.$inferInsert;
+type Item = typeof ledgerItemsTable.$inferInsert;
 type LedgerRow = [kind: Item['kind'], state: Item['state'], ago: number, data: Json];
 
 // The companion's ledger: every message in and out of a task, with its state.
-export function ledgerItems(): (typeof items.$inferInsert)[] {
+export function ledgerItems(): Item[] {
   const walk = (states: readonly string[], start: number): [string, number, string][] =>
     states.map((s, i) => [s, start + 5 * i, '']);
   // Sara's case: what she wrote, what went to her, the owner's private word, and what waits on them
@@ -201,7 +201,7 @@ export function ledgerItems(): (typeof items.$inferInsert)[] {
     replaced: ['received', 'awaiting_owner', 'replaced'],
     awaiting_owner: ['received', 'awaiting_owner'],
   };
-  const rows: (typeof items.$inferInsert)[] = [];
+  const rows: Item[] = [];
   for (const [task, list] of [
     ['t1', t1],
     ['t2', t2],
@@ -212,13 +212,13 @@ export function ledgerItems(): (typeof items.$inferInsert)[] {
       const history = walk(kind === 'final' ? ['sent'] : (paths[state] ?? []), at);
       rows.push({
         id: `${task}#${i + 1}`,
-        task,
+        taskId: task,
         seq: i + 1,
         kind,
         state,
-        at,
+        atMs: at * 1000,
         data: { ...data, history },
-        updated: NOW,
+        updatedMs: NOW * 1000,
       });
     });
   }
@@ -261,8 +261,9 @@ export function threadLines(): (typeof thread.$inferInsert)[] {
 export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
   const caseLink = 'https://example.slack.com/archives/D0OWNER/p2';
   // where each chat started and why; t3 is from a companion too old to say
-  const route = { project: '/workspace/app/apps/api', routeBy: 'named', routeWhy: 'the ask names "api"' };
-  const common = { requester: 'Sara', slack, source: 'slack', updated: NOW };
+  const route = { project: '/workspace/app/apps/api', routeBy: 'named', routeWhy: 'the ask names "api"' } as const;
+  const common = { requester: 'Sara', chatLink: slack, source: 'slack', updatedMs: NOW * 1000 };
+  const ms = (at: number) => Date.parse(iso(at));
   return [
     {
       ...common,
@@ -270,12 +271,13 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       id: 't1',
       title: 'Draft the release notes',
       summary: '- Sara asked for a postmortem summary of the incident thread\n- Nothing waits on you',
-      copied: '3/5',
+      copiedN: 3,
+      copiedTotal: 5,
       kind: 'task',
       status: 'waiting',
       waiting: 'approval',
-      started: iso(NOW - 900),
-      thread: 'th1',
+      createdMs: ms(NOW - 900),
+      threadId: 'th1',
       party: 'colleague',
       phase: 'waiting_owner',
       caseLink,
@@ -287,8 +289,8 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       title: 'Summarise the incident thread',
       kind: 'task',
       status: 'working',
-      started: iso(NOW - 300),
-      thread: 'th2',
+      createdMs: ms(NOW - 300),
+      threadId: 'th2',
       startedBy: 'Sara',
       via: 'in the requests channel #asks',
       approvedBy: 'Admin',
@@ -304,8 +306,8 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       kind: 'errand',
       status: 'done',
       outcome: 'Booked.',
-      started: iso(NOW - 7200),
-      ended: iso(NOW - 7000),
+      createdMs: ms(NOW - 7200),
+      endedMs: ms(NOW - 7000),
       party: 'errand',
       phase: 'answered',
       caseLink,
@@ -314,15 +316,15 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       ...common,
       ...route,
       requester: '',
-      slack: '',
+      chatLink: '',
       id: 't4',
       title: 'Review example/app#12',
       kind: 'review',
       status: 'done',
       outcome: 'Review posted on <https://github.com/example/app/pull/12#issuecomment-1|example/app#12> · 2 findings',
-      started: iso(NOW - 5000),
-      ended: iso(NOW - 4000),
-      thread: 'th4',
+      createdMs: ms(NOW - 5000),
+      endedMs: ms(NOW - 4000),
+      threadId: 'th4',
       via: 'from the hub',
       party: 'owner',
       phase: 'answered',
@@ -333,19 +335,21 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
 // What waits on the owner: a post for Sara's case, a request, and one the hub answered.
 export function decisions(): (typeof decisionsTable.$inferInsert)[] {
   type Row = typeof decisionsTable.$inferInsert;
-  const one = (id: string, kind: Row['kind'], state: Row['state'], at: number, data: Json): Row => ({
+  const one = (id: string, kind: Row['kind'], state: Row['state'], at: number, fields: Partial<Row>): Row => ({
     id,
     kind,
     state,
-    at,
-    data: { title: '', body: '', who: '', task: '', yes: 'Approve', no: 'Decline', result: '', ...data },
+    atMs: at * 1000,
+    yes: 'Approve',
+    no: 'Decline',
+    ...fields,
   });
   return [
     one('item|t2|4', 'post', 'waiting', NOW - 100, {
       title: 'Post this?',
       body: '**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.',
       who: 'Sara',
-      task: 't2',
+      taskId: 't2',
       yes: 'Post it',
       no: "Don't post",
       change: true,
@@ -358,7 +362,7 @@ export function decisions(): (typeof decisionsTable.$inferInsert)[] {
     one('item|t3|2', 'reply', 'approved', NOW - 900, {
       title: 'Send to Omar?',
       who: 'Omar',
-      task: 't3',
+      taskId: 't3',
       result: 'Send: done.',
     }),
   ];
@@ -540,7 +544,7 @@ function companionDb(path: string): void {
   }
   const { db, close } = emptyCompanionDb(path);
   db.insert(tasks).values(taskCards(slack)).run();
-  db.insert(items).values(ledgerItems()).run();
+  db.insert(ledgerItemsTable).values(ledgerItems()).run();
   db.insert(thread).values(threadLines()).run();
   db.insert(events)
     .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at, kind, title, task, to, detail, ok })))

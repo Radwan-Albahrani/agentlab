@@ -1,8 +1,8 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import * as cases from './cases.ts';
+import { cases } from './features/cases/index.ts';
 import * as chat from './chat/index.ts';
-import { COMP, dryRun, feature, isOwner, requestsChannel } from './config.ts';
+import { dryRun, feature, isOwner, requestsChannel, setting } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as inbox from './inbox.ts';
 import * as jobCommands from './jobcommands.ts';
@@ -46,7 +46,7 @@ async function refuseNotAdmin(channel: string, threadTs: string, user: string): 
 
 // Can this colleague ask for pull request reviews here (the hub's setting; never in dry run)?
 async function reviewsFrom(user: string | null, channel: string): Promise<boolean> {
-  const who = COMP.setting('review_requests');
+  const who = setting('review_requests');
   if (isOwner(user) || dryRun() || who === 'off') return false;
   if (chat.hasAccessIn(channel, user)) return true;
   // who is a member: Slack's workspace says

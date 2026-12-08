@@ -1,6 +1,6 @@
 // The owner's buttons: wrapped for chat.onAction (ownerOnly is the one gate every owner button passes), and a task
 // card's taken off once decided.
-import * as cases from './cases.ts';
+import { cases } from './features/cases/index.ts';
 import * as chat from './chat/index.ts';
 import type { OnAction } from '@agentlab/platform/chat';
 import { isOwner, log } from './config.ts';

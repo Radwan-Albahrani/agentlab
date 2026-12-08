@@ -152,7 +152,7 @@ describe('keys: what Leafy stored keeps its key', () => {
 
 describe('policy: each channel is told who may give work there', () => {
   test("its access list, cut to each channel's own people, as the app knows them", async () => {
-    config.COMP.setSettings({ access: ['U_ANA', 'work-slack/U_BEN', '966511111111@s.whatsapp.net'] });
+    config.setSettings({ access: ['U_ANA', 'work-slack/U_BEN', '966511111111@s.whatsapp.net'] });
     await channels.tellPolicies();
     expect(links['leafy-slack'].policies.at(-1)?.access).toEqual(['U_ANA']);
     expect(links['work-slack'].policies.at(-1)?.access).toEqual(['U_BEN']);

@@ -7,13 +7,13 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { thread as threadTable } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
-import * as cases from '#companion/src/cases.ts';
+import * as cases from '#companion/src/features/cases/utils/cases.ts';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
 import * as slackMirror from '#companion/src/chat/slack-mirror.ts';
 import { COMP } from '#companion/src/config.ts';
 import { settled } from '#companion/src/later.ts';
 import * as machine from '#companion/src/machine.ts';
-import * as mirror from '#companion/src/mirror.ts';
+import * as mirror from '#companion/src/features/cases/utils/mirror.ts';
 import * as publish from '#companion/src/publish.ts';
 import * as routing from '#companion/src/routing.ts';
 import type { Json, Task } from '#companion/src/shapes.ts';
@@ -448,10 +448,9 @@ test('copying again deletes the old copy thread and reports progress', async () 
   expect(bot.deleted).toEqual(expect.arrayContaining(mine) as string[]);
   expect(c.mirror && 'clearing' in c.mirror).toBe(false);
   const card = publish.card(keyOf(c), c);
-  const [done, total] = card.copied.split('/');
-  expect(done).toBe(total);
-  expect(Number(total)).toBeGreaterThanOrEqual(2);
-  expect(card.clearing).toBe('');
+  expect(card.copiedN).toBe(card.copiedTotal);
+  expect(card.copiedTotal).toBeGreaterThanOrEqual(2);
+  expect(card.clearingN).toBeNull();
 });
 
 test('deleting an old copy resumes after a restart and counts as it goes', async () => {

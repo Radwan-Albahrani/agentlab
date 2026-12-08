@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
-import * as cases from '#companion/src/cases.ts';
+import * as cases from '#companion/src/features/cases/utils/cases.ts';
 import * as jobs from '#companion/src/jobs.ts';
 import * as ledger from '#companion/src/ledger.ts';
 import * as machine from '#companion/src/machine.ts';

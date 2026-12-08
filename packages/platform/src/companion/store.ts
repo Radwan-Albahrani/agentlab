@@ -1,24 +1,24 @@
-// The companion's side of the companion <-> hub contract: writes companion.db and heartbeat.json, reads settings.json
-// and config.db (the hub's), keeps whatsapp-link.json while the owner links their phone.
+// The companion's side of the companion <-> hub contract: opens companion.db (migrated, v1 folded into v2), writes its
+// events, conversations, polls, channels and pull requests and heartbeat.json, reads config.db (the hub's), keeps
+// whatsapp-link.json while the owner links their phone. Tasks and settings have repositories of their own in the
+// companion.
 import { Database } from 'bun:sqlite';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../files/index.ts';
 import { asc, eq, getTableColumns, getTableName, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { fold } from './fold.ts';
 import { COMPANION_MIGRATIONS } from './migrations.ts';
-import { dumps, normalise } from './settings-rule.ts';
 import {
   WHATSAPP_LINK,
   channelFeatures,
   channelSettings,
   channels,
-  decisions,
   events,
   instructions,
-  items,
   meta,
   noticePrefs,
   polls,
@@ -27,13 +27,10 @@ import {
   store,
   tasks,
   thread,
-  type CardRow,
   type ChannelData,
   type ConfigSnapshot,
-  type DecisionRow,
   type Field,
   type Heartbeat,
-  type ItemRow,
   type Json,
   type LineRow,
   type PollRow,
@@ -68,22 +65,30 @@ function now(): number {
   return Date.now() / 1000;
 }
 
-// companion.db opened read-write in WAL mode, its schema migrated (a backup taken first when anything is to change).
+// companion.db opened read-write in WAL mode with its foreign keys on, its schema migrated and its v1 rows folded into
+// v2 (a backup taken first when anything is to change).
 export function openCompanionDb(path: string): { db: SQLiteBunDatabase; client: Database } {
   const fresh = !existsSync(path);
   const client = new Database(path, { create: true });
-  client.run('pragma journal_mode = wal');
-  client.run('pragma busy_timeout = 5000');
-  const tracked = client
-    .query("select name from sqlite_master where type = 'table' and name = '__drizzle_migrations'")
-    .all().length;
-  const ran = tracked ? (client.query('select count(*) as n from __drizzle_migrations').get() as { n: number }).n : 0;
-  const next = COMPANION_MIGRATIONS[ran];
-  if (!fresh && next) backup(client, path, next.name);
-  addLateColumns(client);
-  const db = drizzle({ client });
-  migrate(db, COMPANION_MIGRATIONS);
-  return { db, client };
+  try {
+    client.run('pragma journal_mode = wal');
+    client.run('pragma busy_timeout = 5000');
+    client.run('pragma foreign_keys = on');
+    const tracked = client
+      .query("select name from sqlite_master where type = 'table' and name = '__drizzle_migrations'")
+      .all().length;
+    const ran = tracked ? (client.query('select count(*) as n from __drizzle_migrations').get() as { n: number }).n : 0;
+    const next = COMPANION_MIGRATIONS[ran];
+    if (!fresh && next) backup(client, path, next.name);
+    addLateColumns(client);
+    const db = drizzle({ client });
+    migrate(db, COMPANION_MIGRATIONS);
+    fold(client, dirname(path));
+    return { db, client };
+  } catch (error) {
+    client.close();
+    throw error;
+  }
 }
 
 // A copy of the database as it was before a migration: <dir>/.pre-ts/<step>/companion.db, the same mode.
@@ -95,7 +100,8 @@ function backup(client: Database, path: string, step: string): void {
   client.run(`vacuum into '${target.replaceAll("'", "''")}'`);
 }
 
-// A table an older companion made before a column existed gains it (with its default), as the Python one did.
+// A table an older companion made before a column existed gains it (with its default), as the Python one did. The
+// tables v2 made anew are left out: the fold reads their v1 forms with every column they have.
 function addLateColumns(client: Database): void {
   for (const table of COMPANION_TABLES) {
     const name = getTableName(table);
@@ -111,11 +117,15 @@ function addLateColumns(client: Database): void {
       client.run(`alter table "${name}" add column "${col.name}" ${col.getSQLType()}${kept}`);
     }
   }
+  // the one v1 column the baseline indexes, on a tasks table from before it (the fold reads the rest as they are)
+  const v1 = new Set((client.query('pragma table_info(tasks)').all() as { name: string }[]).map((c) => c.name));
+  if (v1.size && !v1.has('started') && !v1.has('created_ms'))
+    client.run("alter table tasks add column started text not null default ''");
 }
 
 type Writer = SQLiteBunDatabase | Parameters<Parameters<SQLiteBunDatabase['transaction']>[0]>[0];
 
-const COMPANION_TABLES: SQLiteTable[] = [events, tasks, thread, items, decisions, channels, polls, pulls, store, meta];
+const COMPANION_TABLES: SQLiteTable[] = [events, thread, channels, polls, pulls, store, meta];
 
 function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): void {
   if (!rows.length) return;
@@ -143,8 +153,6 @@ export class CompanionStore {
   readonly schema: readonly Field[];
   readonly db: SQLiteBunDatabase;
   private readonly client: Database;
-  private settings: Record<string, unknown> = {};
-  private settingsMtime: number | null = null;
   private readonly written = new Map<string, string>(); // row key -> JSON last written
   private configRead: [number, ConfigSnapshot] = [0, noConfig()];
 
@@ -162,36 +170,6 @@ export class CompanionStore {
 
   close(): void {
     this.client.close();
-  }
-
-  // settings.json's value, its refused entries left out, else the schema default.
-  setting(key: string): unknown {
-    const path = join(this.dir, 'settings.json');
-    try {
-      const m = statSync(path).mtimeMs;
-      if (m !== this.settingsMtime) {
-        const read = JSON.parse(readFileSync(path, 'utf8')) as unknown;
-        this.settings = typeof read === 'object' && read !== null && !Array.isArray(read) ? (read as Json) : {};
-        this.settingsMtime = m;
-      }
-    } catch {
-      this.settings = {};
-      this.settingsMtime = null;
-    }
-    const field = this.schema.find((f) => f.key === key);
-    if (!field) throw new Error(`no setting ${key}`);
-    const [value] = normalise(field, key in this.settings ? this.settings[key] : field.default);
-    return value;
-  }
-
-  // Write values into settings.json (the hub's file: read, merge, replace whole), keeping the others.
-  setSettings(values: Json): void {
-    if (!Object.keys(values).length) return;
-    const path = join(this.dir, 'settings.json');
-    const old = readJsonOr(path, {});
-    const base = typeof old === 'object' && old !== null && !Array.isArray(old) ? (old as Json) : {};
-    writeFileAtomic(path, dumps({ ...base, ...values }));
-    this.settingsMtime = null;
   }
 
   // What the owner set on the hub (config.db, read-only, re-read at most every CONFIG_EVERY). A missing file or table
@@ -250,33 +228,6 @@ export class CompanionStore {
     return true;
   }
 
-  // Upsert changed task cards (every value stored as text).
-  tasks(cards: readonly CardRow[]): void {
-    const changed = this.changed('', cards);
-    if (!changed.length) return;
-    const at = now();
-    const rows = changed.map(([c]) => {
-      const row: Json = { updated: at };
-      for (const [k, v] of Object.entries(c)) row[camel(k)] = v ? String(v) : '';
-      return row;
-    });
-    upsert(this.db, tasks, ['id'], rows);
-    this.remember('', changed);
-  }
-
-  items(rows: readonly ItemRow[]): void {
-    const changed = this.changed('item:', rows);
-    if (!changed.length) return;
-    const at = now();
-    upsert(
-      this.db,
-      items,
-      ['id'],
-      changed.map(([r]) => ({ ...r, updated: at })),
-    );
-    this.remember('item:', changed);
-  }
-
   // Upsert changed thread messages of the cases. `whole`: these rows are that case's whole conversation, so its other
   // stored rows are gone and removed.
   lines(rows: readonly LineRow[], whole?: string): void {
@@ -332,21 +283,6 @@ export class CompanionStore {
       })),
     );
     this.remember('poll:', changed);
-  }
-
-  // Replace what waits for the owner (and how the hub's answers turned out) if anything changed.
-  decisions(rows: readonly DecisionRow[]): void {
-    if (!this.replaced('decisions', rows)) return;
-    this.db.transaction((tx) => {
-      tx.delete(decisions).run();
-      if (rows.length) {
-        tx.insert(decisions)
-          .values(
-            rows.map(({ id, kind, state, at, ...data }) => ({ id, kind, state, at, data: data as unknown as Json })),
-          )
-          .run();
-      }
-    });
   }
 
   // Replace each chat app's connection if anything changed.
@@ -450,10 +386,6 @@ function detailText(detail: unknown): string {
   return JSON.stringify(detail);
 }
 
-function camel(key: string): string {
-  return key.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
-}
-
 // config.db read-only: the tables an older hub had not made yet read as the defaults.
 export function readConfig(path: string): ConfigSnapshot {
   const client = new Database(path, { readonly: true });
@@ -509,11 +441,19 @@ export function companionThreads(path: string): string[] {
   try {
     client.run('pragma busy_timeout = 10000');
     if (!client.query("select 1 from sqlite_master where type = 'table' and name = 'tasks'").get()) return [];
+    const v1 = (client.query('pragma table_info(tasks)').all() as { name: string }[]).some((c) => c.name === 'thread');
+    if (v1) {
+      // a companion.db its companion has not opened since v2
+      const rows = client.query("select distinct thread from tasks where thread != '' order by thread").all() as {
+        thread: string;
+      }[];
+      return rows.map((r) => r.thread);
+    }
     return drizzle({ client })
-      .selectDistinct({ thread: tasks.thread })
+      .selectDistinct({ thread: tasks.threadId })
       .from(tasks)
-      .where(ne(tasks.thread, ''))
-      .orderBy(asc(tasks.thread))
+      .where(ne(tasks.threadId, ''))
+      .orderBy(asc(tasks.threadId))
       .all()
       .map((r) => r.thread);
   } finally {

@@ -47,12 +47,6 @@ Your owner's companions ({{COMPANIONS}}) are bots that run next to you; their co
 and yours to change. Use the `companion` skill for how (test, commit, restart, logs, what lives in the hub).
 <!-- /companions -->
 
-### Models for helpers (your owner's usage limit is shared by everything you start)
-- Run every delegate, subagent, child thread and workflow step on Sonnet, unless your owner asks for another model
-  for that work.
-- Run triage on Haiku: sorting, classifying, picking what matters, short yes/no checks and log or diff skims.
-- Your own main conversation keeps the model your owner picked.
-
 ### Installing tools
 - No sudo. Use `brew install <tool>` (Homebrew; packages persist), `bun add -g` (or `npm i -g`), `pip install --user`,
   or a tool's own user-level installer (e.g. `curl -fsSL https://bun.sh/install | bash`).

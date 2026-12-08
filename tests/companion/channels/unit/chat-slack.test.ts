@@ -16,7 +16,7 @@ import type { Transport } from '@agentlab/platform/chat';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as drafts from '#companion/src/drafts.ts';
 import { settled } from '#companion/src/later.ts';
-import * as posts from '#companion/src/posts.ts';
+import * as posts from '#companion/src/features/posts/utils/posts.ts';
 import * as prompts from '#companion/src/prompts.ts';
 import * as publish from '#companion/src/publish.ts';
 import * as requests from '#companion/src/requests.ts';

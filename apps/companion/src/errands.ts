@@ -5,7 +5,7 @@
 // serve every task with a colleague, on any chat app, through chat.
 import * as attachments from './attachments.ts';
 import * as buttons from './buttons.ts';
-import * as cases from './cases.ts';
+import { cases } from './features/cases/index.ts';
 import * as chat from './chat/index.ts';
 import { slack } from './chat/slack-ref.ts';
 import { COMP, NAME, dryRun, log, ownerIn } from './config.ts';

@@ -22,7 +22,7 @@ import { LIMITS } from '@agentlab/platform/chat/telegram/transport';
 import { NAME } from '#companion/src/config.ts';
 import * as ledger from '#companion/src/ledger.ts';
 import * as machine from '#companion/src/machine.ts';
-import * as mirror from '#companion/src/mirror.ts';
+import * as mirror from '#companion/src/features/cases/utils/mirror.ts';
 import type { Task } from '#companion/src/shapes.ts';
 import { state } from '#companion/src/state.ts';
 import * as t3 from '#companion/src/t3.ts';
