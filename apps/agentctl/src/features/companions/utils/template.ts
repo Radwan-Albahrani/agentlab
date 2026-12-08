@@ -12,6 +12,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { withAgentFolder } from '../../agents/index.ts';
 import type { Cluster, CompanionCfg } from '../../../utils/config.ts';
 import { deploy, memberDirs, render } from '../../stacks/index.ts';
+import { hashTree } from '../../../utils/treehash.ts';
 import {
   clock,
   exists,
@@ -20,6 +21,7 @@ import {
   isObject,
   isRoot,
   loadObject,
+  readText,
   REPO,
   run,
   say,
@@ -73,15 +75,36 @@ export function writeTemplate(dst: string): void {
   assemble(dst);
 }
 
+// A hash of everything the prebuilt template is made of: the repo's lock, apps/companion, its tests and the packages it
+// imports, this file (how it is assembled) and the Bun that cuts the lock.
+export function templateKey(repo: string = REPO): string {
+  const packages = memberDirs(repo, [relative(REPO, APP)]).filter((dir) => dir.startsWith('packages/'));
+  const here = relative(REPO, import.meta.path);
+  return hashTree(
+    repo,
+    [relative(REPO, APP), 'bunfig.toml', 'bun.lock', ...TEST_GUARD, TESTS, ...packages, here],
+    ['template', Bun.version],
+  );
+}
+
 // The release's prebuilt template (the launcher builds it with the release): the assembled tree plus its bun.lock, cut
 // from the repo's own lock so it holds the same versions. The companion image installs from this same lock, so a
-// checkout that keeps it runs on the image's node_modules.
-export function prebuild(dst: string): void {
+// checkout that keeps it runs on the image's node_modules. The previous release's when none of that changed
+// (`previous` is its template folder), kept beside it with the key it was made under.
+export function prebuild(dst: string, previous: string | null = null): 'built' | 'reused' {
+  const key = templateKey();
   rmSync(dst, { recursive: true, force: true });
+  if (previous && readText(`${previous}.key`)?.trim() === key && isDir(previous)) {
+    cpSync(previous, dst, { recursive: true, verbatimSymlinks: true });
+    writeFileSync(`${dst}.key`, `${key}\n`);
+    return 'reused';
+  }
   assemble(dst);
   cpSync(join(REPO, 'bun.lock'), join(dst, 'bun.lock'));
   const [rc, out] = run([process.execPath, 'install', '--lockfile-only', '--silent'], { check: false, cwd: dst });
   if (rc) throw new Error(`the companion template's bun.lock: ${out.trim().slice(-300)}`);
+  writeFileSync(`${dst}.key`, `${key}\n`);
+  return 'built';
 }
 
 // The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.

@@ -31,16 +31,16 @@ This page is the contract every part of the repo follows. Change it first, then 
 Every service is TypeScript on Bun, in one workspace: `apps/` are the programs, `packages/` the code more than one of
 them runs (see [packages/README.md](../packages/README.md)); each app is its own deploy target.
 
-| Part        | Folder                                          | What it is                                                                                                                                                                                                                                                                    |
-| ----------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agentctl`  | `apps/agentctl/`, `cli/agentctl`                | The CLI. Reads `cluster.toml`, installs host prerequisites, renders everything into `<data>/rendered/`, deploys (Coolify or plain Compose), manages agents, Cloudflare and backups. `cli/agentctl` is its launcher: it installs Bun and runs agentctl from a release (below). |
-| agent image | `image/`, `apps/accounts/`, `apps/agent-tools/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts app (`apps/accounts`), the agent's commands and its worker (`apps/agent-tools`), its own queue, throttle shims.      |
-| gate        | `apps/gate/`                                    | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker.                                                                                                                  |
-| hub         | `apps/hub/`, `apps/web/`                        | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens.                                                                                                                                                                              |
-| Docket      | `apps/docket/`                                  | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync.                                                                                                                                                                                        |
-| companion   | `apps/companion/`                               | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout.                                                                                                                 |
-| host        | `apps/host/`, `host/`                           | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                        |
-| skill       | `skills/agentlab/`                              | Instructions for an AI agent that installs and operates a cluster over SSH.                                                                                                                                                                                                   |
+| Part        | Folder                                          | What it is                                                                                                                                                                                                                                                                              |
+| ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentctl`  | `apps/agentctl/`, `cli/agentctl`                | The CLI. Reads `cluster.toml`, installs host prerequisites, renders everything into `<data>/rendered/`, deploys (Coolify or plain Compose), manages agents, Cloudflare and backups. `cli/agentctl` is its launcher: it installs Bun and runs agentctl from a release (below).           |
+| agent image | `image/`, `apps/accounts/`, `apps/agent-tools/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts app (`apps/accounts`), the agent's commands and its worker (`apps/agent-tools`), its own queue, throttle shims.                |
+| gate        | `apps/gate/`                                    | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker.                                                                                                                            |
+| hub         | `apps/hub/`, `apps/web/`                        | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens.                                                                                                                                                                                        |
+| Docket      | `apps/docket/`                                  | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync.                                                                                                                                                                                                  |
+| companion   | `apps/companion/`                               | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout.                                                                                                                           |
+| host        | `apps/host/`, `host/`                           | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                                  |
+| skill       | `skills/agentlab/`                              | Instructions for an AI agent that installs and operates a cluster over SSH.                                                                                                                                                                                                             |
 | local       | `apps/local/`                                   | `agentlab-local`, run on a person's own computer, not the cluster: an MCP server for their files (or terminal) behind a token, reached through a Cloudflare quick tunnel and the hub's relay, running in the background. The hub's "Connect your computer" sheet gives its one command. |
 
 **Queues.** Background work is a BullMQ job in its stack's own Valkey (`@agentlab/platform/queue`): the host's
@@ -297,14 +297,14 @@ naming an agent you may not open is ignored.
 
 First-level hostnames, so Cloudflare's free Universal SSL covers them and no wildcard DNS is needed:
 
-| Host                                                                 | What                                                   | Who                          |
-| -------------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------- |
-| `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as     | anyone with an agent; admins |
-| `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")                | anyone with an agent; admins |
-| `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                               | admins                       |
-| `cluster.hooks_domain` (optional, off by default)                    | webhooks, and the hub's relay for `agentlab-local`     | the integration's signature; a code or token |
-| `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app              | T3's own pairing only        |
-| `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                                  | anyone                       |
+| Host                                                                 | What                                               | Who                                          |
+| -------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------- |
+| `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as | anyone with an agent; admins                 |
+| `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")            | anyone with an agent; admins                 |
+| `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                           | admins                                       |
+| `cluster.hooks_domain` (optional, off by default)                    | webhooks, and the hub's relay for `agentlab-local` | the integration's signature; a code or token |
+| `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app          | T3's own pairing only                        |
+| `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                              | anyone                                       |
 
 In `tailscale` mode there is one MagicDNS name: `domain` is served on 443 and the hub on `auth.hub_port` (default
 8443), each by its own `tailscale serve` mapping onto its own ingress entrypoint; `pair_domain` isn't needed (apps on
@@ -923,6 +923,10 @@ minutes on a first start.
   caller's home, so a deploy run by the watcher's systemd unit installs warm (about 3 s instead of 28 s); it is
   dropped above 2 GB, and the launcher prints where its time went. One update runs at a time, from the launcher through
   its end: the hand-over to the pulled code and a rollback's re-run take the lock their parent holds, never a second.
+  A release takes what the previous one built when its inputs (a hash) did not change: the companion template, the web
+  app and the agent commands each copy the last release's, so a code-only release spends its seconds on the install
+  alone, from the warm cache; a lock change downloads only the packages it changed. The summary of an update counts from
+  when the launcher began (`AGENTLAB_LAUNCHED`), so the build of the release is in the time it says.
 - A build that died on its way (a cancelled export, a builder that went away) is the machine's: it runs once more, from
   its cache, and holds no build pin; only a failed Dockerfile step (or a missing base image) blames the pins. An image
   build's limit is an hour, and its progress line says the Dockerfile step it is at.

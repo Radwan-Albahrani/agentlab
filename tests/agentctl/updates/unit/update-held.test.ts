@@ -23,7 +23,13 @@ beforeEach(() => {
 
 afterEach(() => {
   mock.restore();
-  for (const k of ['AGENTLAB_HELD', 'AGENTLAB_UPDATE_FROM', 'AGENTLAB_RELEASE_FROM', 'AGENTLAB_UPDATE_STARTED'])
+  for (const k of [
+    'AGENTLAB_HELD',
+    'AGENTLAB_UPDATE_FROM',
+    'AGENTLAB_RELEASE_FROM',
+    'AGENTLAB_UPDATE_STARTED',
+    'AGENTLAB_LAUNCHED',
+  ])
     delete process.env[k];
   done();
 });
@@ -57,4 +63,22 @@ test('the code that takes over times the run from when it began, not from the ha
   spyOn(util.clock, 'now').mockReturnValueOnce(1000).mockReturnValue(9000);
   await update.runUpdate(cfg, '/dev/null').catch(() => undefined);
   expect(process.env['AGENTLAB_UPDATE_STARTED']).toBe('1000');
+});
+
+test('the run is timed from when the launcher began it, the build of a release included, and a hand-over keeps that', async () => {
+  process.env['AGENTLAB_LAUNCHED'] = '500.25';
+  expect(update.startedAt()).toBe(500.25);
+  process.env['AGENTLAB_UPDATE_STARTED'] = '400'; // a run before the pull began earlier
+  expect(update.startedAt()).toBe(400);
+  delete process.env['AGENTLAB_UPDATE_STARTED'];
+  spyOn(update, 'pull').mockReturnValue(['aaa', 'bbb']);
+  spyOn(update, 'rerun').mockImplementation(() => {
+    throw new Rerun();
+  });
+  spyOn(util.clock, 'now').mockReturnValue(9000);
+  await update.runUpdate(cfg, '/dev/null').catch(() => undefined);
+  expect(process.env['AGENTLAB_UPDATE_STARTED']).toBe('500.25');
+  delete process.env['AGENTLAB_LAUNCHED'];
+  delete process.env['AGENTLAB_UPDATE_STARTED'];
+  expect(update.startedAt()).toBe(9000); // started by hand through no launcher: now
 });

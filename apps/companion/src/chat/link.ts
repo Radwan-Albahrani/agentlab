@@ -21,6 +21,7 @@ import type { Logger } from '@agentlab/platform/log';
 import { add, defineJob, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Queue, QueueEvents } from 'bullmq';
 import type { ChannelLink } from '@agentlab/platform/chat/remote';
+import { Connecting } from './away.ts';
 
 export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's
 const LOOKUP_WAIT_MS = 2_500;
@@ -161,8 +162,22 @@ export class ServiceLink implements ChannelLink {
     log: Logger;
   };
 
+  private readonly connecting: Connecting;
+
   constructor(o: ServiceLink['o']) {
     this.o = o;
+    this.connecting = new Connecting(o.channel, o.log);
+  }
+
+  // A call to the channels service: its failure while the channel connects is ChannelAway, one state for all callers.
+  private async call<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      const out = await fn();
+      this.connecting.worked();
+      return out;
+    } catch (error) {
+      throw this.connecting.failed(error);
+    }
   }
 
   private opts(): { base: string; headers: Record<string, string>; timeoutMs: number } {
@@ -170,7 +185,7 @@ export class ServiceLink implements ChannelLink {
   }
 
   async query(q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
-    return invoke(api.query, { channel: this.o.channel, query: q }, this.opts());
+    return this.call(() => invoke(api.query, { channel: this.o.channel, query: q }, this.opts()));
   }
 
   async send(send: Send): Promise<Sent> {
@@ -190,6 +205,6 @@ export class ServiceLink implements ChannelLink {
   }
 
   async policy(policy: Policy): Promise<void> {
-    await invoke(api.policy, { channel: this.o.channel, policy }, this.opts());
+    await this.call(() => invoke(api.policy, { channel: this.o.channel, policy }, this.opts()));
   }
 }

@@ -65,6 +65,8 @@ describe('Launcher', () => {
         const first = run([LAUNCHER, '--help'], env);
         expect(first.code).toBe(0);
         expect(first.out).toMatch(/agentctl: built release [0-9a-f]{8} in \d+s \(unpack \d+s, install \d+s, /);
+        expect(first.out).toContain('built, web and commands');
+        expect(first.out).toContain('web app built, ');
         // the packages are cached in the install's own folder, not HOME's: every build then finds them
         expect(readdirSync(`${d}/bun/cache`).length).toBeGreaterThan(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
@@ -79,7 +81,13 @@ describe('Launcher', () => {
         const lock = run(['sh', '-c', `git -C ${REPO} show HEAD:bun.lock | sha256sum | cut -c1-64`]).out.trim();
         mkdirSync(`${d}/data/state/deps/overlay`, { recursive: true });
         writeFileSync(`${d}/data/state/deps/overlay/overlay.json`, `{"baseLock": "${lock}", "npm": {}}\n`);
-        expect(run([LAUNCHER, '--help'], env).code).toBe(0);
+        const second = run([LAUNCHER, '--help'], env);
+        expect(second.code).toBe(0);
+        // the next release of the same code takes the last one's template, web app and agent commands
+        expect(second.out).toContain('reused, web and commands');
+        expect(second.out).toContain('web app reused, ');
+        expect(second.out).toContain('agent commands reused');
+        expect(existsSync(`${d}/rel/${readlinkSync(`${d}/rel/current`)}/bin/agent-worker`)).toBe(true);
         const full = readlinkSync(`${d}/rel/current`);
         expect(full).toMatch(new RegExp(`^${head}-[0-9a-f]{12}$`));
         // made against another lock: a release of its own that takes the pins, not the packages, and says which
@@ -111,6 +119,35 @@ describe('Launcher', () => {
     },
     180_000,
   );
+
+  test('the run is stamped when the launcher begins, before any release is built', () => {
+    const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
+    try {
+      mkdirSync(`${d}/bun/1.4.5`, { recursive: true });
+      symlinkSync(process.execPath, `${d}/bun/1.4.5/bun`);
+      symlinkSync('1.4.5', `${d}/bun/current`);
+      mkdirSync(`${d}/rel/current/apps/agentctl/src`, { recursive: true });
+      writeFileSync(`${d}/rel/current/.built`, '');
+      writeFileSync(
+        `${d}/rel/current/apps/agentctl/src/main.ts`,
+        'process.stdout.write(process.env["AGENTLAB_LAUNCHED"] ?? "none");\n',
+      );
+      writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
+      const before = Date.now() / 1000;
+      // a dry run takes the built release as it is; the stamp is the launcher's, whatever the caller had set
+      const out = run([LAUNCHER, 'update', '--dry-run'], {
+        AGENTLAB_RELEASES: `${d}/rel`,
+        AGENTLAB_BUN_ROOT: `${d}/bun`,
+        AGENTLAB_CONFIG: `${d}/cluster.toml`,
+        AGENTLAB_LAUNCHED: '1',
+      }).out;
+      const stamp = Number(out);
+      expect(stamp).toBeGreaterThanOrEqual(before - 1);
+      expect(stamp).toBeLessThanOrEqual(Date.now() / 1000 + 1);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
 
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
     'switching releases keeps the new one and one other (the last good one, else the one used last), and one other Bun',

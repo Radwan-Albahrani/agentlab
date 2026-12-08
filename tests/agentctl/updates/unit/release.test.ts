@@ -17,6 +17,8 @@ function tree(name: string, edits: Record<string, string> = {}): string {
     'bun.lock': 'lock',
     'bunfig.toml': '',
     'apps/web/package.json': '{"name":"@agentlab/web"}',
+    'apps/agent-tools/package.json': '{"name":"@agentlab/agent-tools","dependencies":{"@agentlab/core":"workspace:*"}}',
+    'apps/agent-tools/src/bin/agent-worker.ts': 'worker',
     'apps/web/src/main.tsx': 'web',
     'apps/hub/package.json': '{"name":"@agentlab/hub"}',
     'apps/hub/src/main.ts': 'hub',
@@ -35,12 +37,14 @@ function tree(name: string, edits: Record<string, string> = {}): string {
 }
 
 // A stand-in for bun: `install` does nothing, `--bun vite build` writes a bundle with one script over 1 KB.
-function fakeBun(fails = false): string {
-  const path = join(dir, fails ? 'bun-fails' : 'bun-fake');
+function fakeBun(fails = false, commandsFail = false): string {
+  const path = join(dir, `bun-${fails ? 'fails' : 'fake'}${commandsFail ? '-commands' : ''}`);
   const build = fails
     ? 'echo "vite: boom" >&2; exit 1'
     : 'mkdir -p dist && echo page > dist/index.html && head -c 3000 /dev/zero | tr "\\0" a > dist/app.js && echo x > dist/small.js';
-  const commands = 'mkdir -p "$2" && echo command > "$2/agent-worker" && echo map > "$2/agent-worker.map"';
+  const commands = commandsFail
+    ? 'echo "bundle: boom" >&2; exit 1'
+    : 'mkdir -p "$2" && echo command > "$2/agent-worker" && echo map > "$2/agent-worker.map"';
   writeFileSync(
     path,
     `#!/bin/sh\ncase "$1" in\n  --bun) ${build} ;;\n  apps/agent-tools/src/build.ts) ${commands} ;;\nesac\nexit 0\n`,
@@ -88,7 +92,7 @@ describe('precompress', () => {
 describe('the web app of a release', () => {
   test('it is built once, and the marker says containers may mount the release', () => {
     const root = tree('r1');
-    expect(release.finish(root, null, fakeBun())).toBe('web app built, 1 agent commands');
+    expect(release.finish(root, null, fakeBun())).toBe('web app built, 1 agent commands built');
     expect(readFileSync(join(root, release.STATIC, 'index.html'), 'utf8')).toBe('page\n');
     expect(existsSync(join(root, release.STATIC, 'app.js.gz'))).toBe(true);
     expect(existsSync(join(root, release.STATIC, 'small.js.gz'))).toBe(false);
@@ -102,16 +106,42 @@ describe('the web app of a release', () => {
     const first = tree('r1');
     release.finish(first, null, fakeBun());
     const second = tree('r2', { 'apps/hub/src/main.ts': 'hub 2' });
-    expect(release.finish(second, first, fakeBun(true))).toBe('web app reused, 1 agent commands'); // a bun that fails never builds the web app
+    expect(release.finish(second, first, fakeBun(true))).toBe('web app reused, 1 agent commands reused'); // a bun that fails never builds the web app
     expect(readFileSync(join(second, release.STATIC, 'index.html'), 'utf8')).toBe('page\n');
     expect(release.webKey(second)).toBe(readFileSync(join(second, release.WEB_KEY), 'utf8').trim());
+  });
+
+  test("the agent commands are the last release's when nothing they are bundled from changed", () => {
+    const first = tree('r1');
+    release.finish(first, null, fakeBun());
+    // the hub changes, which the commands do not import: a bun that fails never bundles anything
+    const second = tree('r2', { 'apps/hub/src/main.ts': 'hub 2' });
+    release.finish(second, first, fakeBun(true, true));
+    expect(readFileSync(join(second, release.BIN, 'agent-worker'), 'utf8')).toBe('command\n');
+    expect(readFileSync(join(second, release.COMMANDS_KEY), 'utf8').trim()).toBe(release.commandsKey(second));
+  });
+
+  test('the agent commands are bundled again when their code, a package they import, the lock or Bun moved', () => {
+    const first = tree('r1');
+    release.finish(first, null, fakeBun());
+    const key = release.commandsKey(first);
+    expect(release.commandsKey(tree('code', { 'apps/agent-tools/src/bin/agent-worker.ts': 'worker 2' }))).not.toBe(key);
+    expect(release.commandsKey(tree('core', { 'packages/core/src/index.ts': 'core 2' }))).not.toBe(key);
+    expect(release.commandsKey(tree('lock', { 'bun.lock': 'lock 2' }))).not.toBe(key);
+    expect(release.commandsKey(tree('bun', { '.bun-version': '1.9.9\n' }))).not.toBe(key);
+    expect(release.commandsKey(tree('hub', { 'apps/hub/src/main.ts': 'hub 2' }))).toBe(key);
+    const second = tree('r2', { 'packages/core/src/index.ts': 'core 2' });
+    expect(release.finish(second, first, fakeBun())).toBe('web app built, 1 agent commands built');
+    // a previous release with no commands (or none that were kept) builds them
+    const third = tree('r3');
+    expect(release.finish(third, tree('none'), fakeBun())).toBe('web app built, 1 agent commands built');
   });
 
   test('a release whose web inputs changed builds again', () => {
     const first = tree('r1');
     release.finish(first, null, fakeBun());
     const second = tree('r2', { 'apps/web/src/main.tsx': 'web 2' });
-    expect(release.finish(second, first, fakeBun())).toBe('web app built, 1 agent commands');
+    expect(release.finish(second, first, fakeBun())).toBe('web app built, 1 agent commands reused'); // the web app is no part of them
   });
 
   test('a build that fails leaves no marker, no bundle and no scratch folder', () => {

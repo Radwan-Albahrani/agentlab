@@ -2,14 +2,17 @@
 // work (guarded, later) and lookups that failed (asked again, never cached).
 import { bot, fresh, slack } from '../../support/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { call, CallError } from '@agentlab/core';
 import { z } from 'zod';
+import { ChannelAway, CHANNEL_CONNECT_S, Connecting } from '#companion/src/chat/away.ts';
 import * as chat from '#companion/src/chat/index.ts';
+import { Service, ServiceLink } from '#companion/src/chat/link.ts';
 import { useSlack } from '#companion/src/chat/slack-ref.ts';
 import { AGENT_RESTART_S, log } from '#companion/src/config.ts';
-import { guarded, later, settled, whenReachable } from '#companion/src/later.ts';
+import { away, guarded, later, settled, whenReachable } from '#companion/src/later.ts';
 import { Pass } from '#companion/src/main.ts';
 import * as requests from '#companion/src/requests.ts';
 import type { Json } from '#companion/src/shapes.ts';
@@ -235,4 +238,105 @@ test('every call the companion makes to the agent goes through t3.agentClient, t
     if (/\bclient\(/.test(text)) bypasses.push(`${file} builds a client of its own`);
   }
   expect(bypasses).toEqual([]);
+});
+
+// A channel that is not live yet: the channels service answers 503 while it connects (after its own restart too).
+describe('a channel that is connecting', () => {
+  const NOT_LIVE = 'the channel is connecting; try again once it is live';
+  const notLive = (): CallError => new CallError(503, NOT_LIVE, '/api/channels/query');
+  const lines = (): string[] => {
+    const out: string[] = [];
+    for (const level of ['info', 'warn', 'error'] as const) {
+      spyOn(log, level).mockImplementation((...parts: unknown[]) => {
+        out.push(`${level}: ${parts.map(String).join(' ')}`);
+      });
+    }
+    return out;
+  };
+
+  test('its going away and coming back are each one info line, and its failures meanwhile are ChannelAway', () => {
+    const out = lines();
+    const channel = new Connecting('slack-1', log);
+    expect(channel.failed(notLive())).toBeInstanceOf(ChannelAway);
+    expect(channel.failed(notLive())).toBeInstanceOf(ChannelAway);
+    expect(channel.failed(new CallError(0, 'unreachable: ECONNREFUSED', '/x'))).toBeInstanceOf(ChannelAway);
+    expect(out).toEqual(['info: slack-1 is not live yet: what needs it waits']);
+    channel.worked();
+    channel.worked();
+    expect(out.filter((l) => l.includes('is live again after'))).toHaveLength(1);
+    expect(out.filter((l) => l.startsWith('warn:') || l.startsWith('error:'))).toEqual([]);
+  });
+
+  test('any other error is as it was, and a channel connecting past the window is an outage again', () => {
+    lines();
+    const channel = new Connecting('slack-1', log);
+    const other = new CallError(404, 'no such channel', '/x');
+    expect(channel.failed(other)).toBe(other);
+    expect(channel.failed(new CallError(503, 'the hub is overloaded', '/x'))).toBeInstanceOf(CallError);
+    const now = Date.now();
+    expect(channel.failed(notLive())).toBeInstanceOf(ChannelAway);
+    spyOn(Date, 'now').mockReturnValue(now + (CHANNEL_CONNECT_S + 1) * 1000);
+    const late = notLive();
+    expect(channel.failed(late)).toBe(late);
+  });
+
+  test('a call to the channels service that fails while the channel connects says nothing in any log', async () => {
+    const out = lines();
+    const dir = mkdtempSync(join(tmpdir(), 'companion-link-'));
+    writeFileSync(join(dir, 'key.txt'), 'k\n');
+    let live = false;
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        live ? Response.json({ result: null, lookups: [] }) : Response.json({ error: NOT_LIVE }, { status: 503 }),
+    });
+    try {
+      const link = new ServiceLink({
+        channel: 'slack-1',
+        service: new Service(`http://127.0.0.1:${server.port}`, join(dir, 'key.txt')),
+        outbox: {} as never,
+        lookups: {} as never,
+        log,
+      });
+      const failed = await link
+        .query({ op: 'replies', conversation: 'C1', thread: '1' } as never)
+        .catch((e: unknown) => e);
+      expect(failed).toBeInstanceOf(ChannelAway);
+      expect(await away(failed)).toBe(true);
+      await guarded('case conversations', () =>
+        link.query({ op: 'replies', conversation: 'C1', thread: '1' } as never),
+      );
+      await guarded('policy', () => link.policy({ access: [], dryRun: false, features: {} }));
+      expect(out.filter((l) => l.startsWith('warn:') || l.startsWith('error:'))).toEqual([]);
+      expect(out.filter((l) => l.includes('is not live yet'))).toHaveLength(1);
+      live = true;
+      await link.query({ op: 'replies', conversation: 'C1', thread: '1' } as never);
+      expect(out.filter((l) => l.includes('is live again after'))).toHaveLength(1);
+    } finally {
+      await server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('work that waits for the channel tries again for a connect, and gives up past it', async () => {
+    const waits: number[] = [];
+    const sleep = (ms: number): Promise<void> => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+    let calls = 0;
+    const flaky = (): Promise<string> => {
+      calls++;
+      return calls < 4 ? Promise.reject(new ChannelAway('slack-1')) : Promise.resolve('live');
+    };
+    expect(await whenReachable(flaky, 10, 3000, sleep)).toBe('live');
+    expect(waits).toEqual([3000, 3000, 3000]);
+    waits.length = 0;
+    const gone = (): Promise<never> => {
+      throw new ChannelAway('slack-1');
+    };
+    const never = await whenReachable(gone, 10, 100_000, sleep).catch((e: unknown) => e);
+    expect(never).toBeInstanceOf(ChannelAway);
+    expect(waits).toHaveLength(Math.ceil((CHANNEL_CONNECT_S * 1000) / 100_000));
+  });
 });

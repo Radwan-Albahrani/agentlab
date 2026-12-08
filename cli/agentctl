@@ -6,6 +6,10 @@
 # `agentctl update`, which runs this file with python3, carries on in sh.
 set -eu
 
+# When this run began, in seconds: `agentctl update` counts its time from here, so the build of a release is in it.
+AGENTLAB_LAUNCHED=$(date +%s.%N)
+export AGENTLAB_LAUNCHED
+
 BUN_ROOT=${AGENTLAB_BUN_ROOT:-/opt/agentlab/bun}
 RELEASES=${AGENTLAB_RELEASES:-/opt/agentlab/releases}
 CONFIG=${AGENTLAB_CONFIG:-/etc/agentlab/cluster.toml}
@@ -181,7 +185,11 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" install --frozen-lockfile --production --silent) ||
       die "bun install failed in $RELEASES/$name.tmp"
     t_installed=$(date +%s)
-    (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/utils/prebuild.ts) ||
+    # the companion template (the previous release's when nothing it is made of changed)
+    prebuild_args=
+    [ -f "$RELEASES/current/.built" ] && prebuild_args="--previous $(readlink -f "$RELEASES/current")"
+    # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
+    template=$(cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/utils/prebuild.ts $prebuild_args) ||
       die "the companion template could not be built in $RELEASES/$name.tmp"
     t_prebuilt=$(date +%s)
     # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says
@@ -189,13 +197,13 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     finish_args="apps/agentctl/src/features/stacks/utils/release.ts finish $RELEASES/$name.tmp"
     [ -f "$RELEASES/current/.built" ] && finish_args="$finish_args --previous $(readlink -f "$RELEASES/current")"
     # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
-    (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" $finish_args >/dev/null) ||
+    finished=$(cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" $finish_args) ||
       die "the web app could not be built in $RELEASES/$name.tmp"
     touch "$RELEASES/$name.tmp/.built"
     rm -rf "${RELEASES:?}/${name:?}"
     mv "$RELEASES/$name.tmp" "$RELEASES/$name"
     t_end=$(date +%s)
-    say "built release ${name%"${name#????????}"} in $((t_end - t_start))s (unpack $((t_unpacked - t_start))s, install $((t_installed - t_unpacked))s, template $((t_prebuilt - t_installed))s, web and commands $((t_end - t_prebuilt))s)"
+    say "built release ${name%"${name#????????}"} in $((t_end - t_start))s (unpack $((t_unpacked - t_start))s, install $((t_installed - t_unpacked))s, template $((t_prebuilt - t_installed))s ${template#companion template }, web and commands $((t_end - t_prebuilt))s: ${finished})"
   fi
   use_bun "$(version_of "$RELEASES/$name")"
   ln -sfn "$name" "$RELEASES/current.new"
