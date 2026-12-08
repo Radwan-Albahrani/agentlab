@@ -128,6 +128,8 @@ export const ClusterJson = z.object({
     wait_hours: z.number(),
     on_busy: z.enum(['defer', 'resume']),
   }),
+  // the host agent, when it is on (HostAgentJson); its folder holds its home
+  host_agent: z.looseObject({ id: z.string(), folder: z.string().optional() }).optional(),
 });
 export type ClusterJson = z.infer<typeof ClusterJson>;
 

@@ -1,12 +1,15 @@
-// Disk usage, fill alerts and the per-folder breakdown for the hub's Storage screen (usage.json).
+// Disk usage, fill alerts, the disk budget and the per-folder breakdown for the hub's Storage screen (usage.json).
 import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import type { ClusterJson } from '@agentlab/cluster';
 import type { Usage, Use } from '@agentlab/contracts/host';
+import { BLOCK_AT, Budget, gb, levelOf, refusal, STALE_S } from '@agentlab/storage';
+import { measure, placesOf } from '@agentlab/storage/measure';
 import { agentsOf, type Host } from '../context.ts';
 import { unitActive } from '../run.ts';
 import {
   ALERT_LEVELS,
+  BUDGET_EVERY_S,
   CLUSTER_PATH,
   JANITOR_AT,
   REARM_BELOW,
@@ -14,10 +17,11 @@ import {
   SCAN_EVERY_S,
   SCAN_MIN_BYTES,
 } from '../settings.ts';
-import { now } from '../store.ts';
+import { now, type Store } from '../store.ts';
 import { isBtrfs, walk } from './stored.ts';
 
 export const SCAN_UNIT = 'agentlab-watch-scan';
+export const BUDGET_UNIT = 'agentlab-watch-budget';
 export const MOUNTS = '/proc/self/mounts';
 type Agent = ClusterJson['agents'][number];
 type Convert = Usage['converts'][string];
@@ -184,13 +188,22 @@ export function cleanedSince(host: Host, at: number): boolean {
   return false;
 }
 
-export async function startScan(host: Host): Promise<void> {
-  if (await unitActive(host.run, SCAN_UNIT)) return;
-  await host.run(['systemctl', 'reset-failed', SCAN_UNIT]);
+export function startScan(host: Host): Promise<void> {
+  return inUnit(host, SCAN_UNIT, 'scan');
+}
+
+export function startBudget(host: Host): Promise<void> {
+  return inUnit(host, BUDGET_UNIT, 'budget');
+}
+
+// `main.ts <command>` in a transient unit of its own at idle priority, unless one runs already.
+async function inUnit(host: Host, unit: string, command: string): Promise<void> {
+  if (await unitActive(host.run, unit)) return;
+  await host.run(['systemctl', 'reset-failed', unit]);
   await host.run([
     'systemd-run',
     '--unit',
-    SCAN_UNIT,
+    unit,
     '--collect',
     `--setenv=AGENTLAB_CLUSTER=${CLUSTER_PATH}`,
     ...[
@@ -203,8 +216,80 @@ export async function startScan(host: Host): Promise<void> {
     ].flatMap((p) => ['-p', p]),
     process.execPath,
     join(import.meta.dir, '..', 'main.ts'),
-    'scan',
+    command,
   ]);
+}
+
+// The host agent's folder on the host, '' when it is off.
+export function hostAgentFolder(host: Host): string {
+  return host.cluster().host_agent?.folder ?? '';
+}
+
+// The disk budget measured now into usage.json (in its own unit: du and docker take seconds).
+export function measureBudget(host: Host): void {
+  const budget = measure(placesOf(host.cluster()));
+  const snapshot = (host.store.load('usage.json') ?? {}) as Record<string, unknown>;
+  host.store.dump('usage.json', { ...snapshot, budget });
+}
+
+// The disk budget as last measured, while it is fresh; undefined otherwise (a hot path never measures).
+export function lastBudget(store: Store, at = now()): Budget | undefined {
+  const got = Budget.safeParse((store.load('usage.json') as Partial<Usage> | undefined)?.budget);
+  return got.success && at - got.data.at <= STALE_S ? got.data : undefined;
+}
+
+// Why `what` may not start now: the budget, as last measured, is at its block level; null when it may.
+export function budgetRefusal(store: Store, what: string, at = now()): string | null {
+  const b = lastBudget(store, at);
+  return b ? refusal(b, what) : null;
+}
+
+// The part of the disk agents live on: the budget's agents' part on a shared pool, each person's own disk otherwise.
+export interface Share {
+  key: string; // 'pool', or the person's disk (its mount point)
+  label: string;
+  agents: string[];
+  used: number; // bytes
+  size: number;
+}
+
+type Placed = Pick<ClusterJson, 'agents' | 'storage'>;
+
+export function sharesOf(usage: Partial<Usage> | undefined, cluster: Placed, at = now()): Share[] {
+  const agents = cluster.agents.filter((a) => a.id && a.path);
+  if (cluster.storage.mode !== 'per-person') {
+    const b = usage?.budget;
+    const pool = b && at - b.at <= STALE_S ? b.parts.find((p) => p.key === 'pool') : undefined;
+    if (!pool?.cap || !agents.length) return [];
+    return [
+      { key: 'pool', label: "The agents' storage", agents: agents.map((a) => a.id), used: pool.bytes, size: pool.cap },
+    ];
+  }
+  if (!usage?.units || at - (usage.at ?? 0) > STALE_S) return [];
+  const out: Share[] = [];
+  for (const [unit, use] of Object.entries(usage.units)) {
+    const on = agents.filter((a) => a.storage_unit === unit).map((a) => a.id);
+    if (use?.size && on.length) {
+      out.push({ key: unit, label: `The ${basename(unit)} disk`, agents: on, used: use.used, size: use.size });
+    }
+  }
+  return out;
+}
+
+// Why each agent's heavy jobs may not start now, by agent: the budget or its share at the block level.
+export function heavyRefusals(store: Store, cluster: Placed, what: string, at = now()): Map<string, string> {
+  const whole = budgetRefusal(store, what, at);
+  if (whole) return new Map(cluster.agents.map((a) => [a.id, whole]));
+  const out = new Map<string, string>();
+  for (const s of sharesOf(store.load('usage.json') as Partial<Usage> | undefined, cluster, at)) {
+    if (levelOf(s.used, s.size) !== 'block') continue;
+    const why =
+      `${what} refused: ${s.label.toLowerCase()} is ${Math.round((100 * s.used) / s.size)}% full (${gb(s.used)} of ` +
+      `${gb(s.size)}, the limit for new work is ${BLOCK_AT}%). Free space (sudo agentctl storage clean) or raise ` +
+      '[storage] budget.';
+    for (const a of s.agents) out.set(a, why);
+  }
+  return out;
 }
 
 export async function check(host: Host, state: StorageState): Promise<void> {
@@ -224,6 +309,8 @@ export async function check(host: Host, state: StorageState): Promise<void> {
   const people: Record<string, Use | null> = {};
   if (perPerson) for (const a of agents) if (a.owner) people[a.owner.toLowerCase()] = disks[a.id] ?? null;
   const pool = perPerson || !Object.keys(units).length ? hostUsage(host.paths.data) : (Object.values(units)[0] ?? null);
+  const converting = await converts(host, agents);
+  // read last, right before it is written: the scan and budget units write their parts of it meanwhile
   const previous = host.store.load('usage.json') as Partial<Usage> | undefined;
   const snapshot = {
     ...previous,
@@ -232,7 +319,7 @@ export async function check(host: Host, state: StorageState): Promise<void> {
     people,
     units,
     pool,
-    converts: await converts(host, agents),
+    converts: converting,
     images: images(host.paths.disks, agents, perPerson, st.pool_image),
   };
   host.store.dump('usage.json', snapshot);
@@ -250,6 +337,8 @@ export async function check(host: Host, state: StorageState): Promise<void> {
   const scan = snapshot.scan;
   const scanned = scan?.stored ? scan.at : 0; // an older scan measured file sizes
   if (now() - scanned > SCAN_EVERY_S || cleanedSince(host, scanned)) await startScan(host);
+  const measured = snapshot.budget?.at ?? 0;
+  if (now() - measured > BUDGET_EVERY_S || cleanedSince(host, measured)) await startBudget(host);
 }
 
 // Breakdown rows from `du -x -B1 --max-depth=N <base>` (space on disk); the agent's total has path ''.

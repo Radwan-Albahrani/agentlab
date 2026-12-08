@@ -881,3 +881,25 @@ describe('host-agent pair', () => {
     expect(failed).toBe('T3 could not make a pairing link: no such option --base-url');
   });
 });
+
+describe('Moving into the pool', () => {
+  test('while its folder moves into the pool, apply leaves the restart to the move', async () => {
+    const [d, done] = tempDir();
+    try {
+      quiet();
+      hostagent.host.unitPath = `${d}/unit`;
+      spyOn(hostagent.host, 'active').mockReturnValue(true);
+      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
+      spyOn(hostagent.host, 'insideUnit').mockReturnValue(true);
+      spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
+      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
+      codeIndexRuns();
+      await hostagent.ensure(on({ cluster__data: d }), new Plan(true), true, true);
+      const changes = OUT.changes.map((c) => c.change);
+      expect(changes).toContain(`write ${d}/unit`);
+      expect(changes.some((c) => c.includes('start the host agent'))).toBe(false);
+    } finally {
+      done();
+    }
+  });
+});

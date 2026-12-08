@@ -1,6 +1,7 @@
 // The heavy-job throttle's spool: a folder on the agent's own disk where the agent's shim and the host's broker hand a
 // job over in files (<id>.job -> <id>.go -> <id>.run -> <id>.done). Times are seconds since the epoch, as the shim
-// writes them; the shapes stay as they were, so a shim and a broker from either side of an update understand each other.
+// writes them; the shapes stay as they were, so a shim and a broker from either side of an update understand each other
+// (a shim that knows no <id>.refused waits out its max wait and runs).
 import { z } from 'zod';
 
 export const SPOOL_DIR = '.local/state/agent-throttle'; // under the agent's home
@@ -17,6 +18,9 @@ export type SpoolJob = z.infer<typeof SpoolJob>;
 
 // <id>.go (broker): the job may start.
 export const SpoolGo = z.object({ estimate_mb: z.number() });
+
+// <id>.refused (broker): the job may not start (the disk budget is full), and why; the shim says so and fails.
+export const SpoolRefused = z.object({ reason: z.string() });
 
 // <id>.run (shim): rewritten every second while it runs.
 export const SpoolRun = z.object({ rss_mb: z.number() }).partial();
@@ -38,6 +42,7 @@ export type SpoolStatus = z.infer<typeof SpoolStatus>;
 export const spoolFiles = {
   job: (id: string) => `${id}.job`,
   go: (id: string) => `${id}.go`,
+  refused: (id: string) => `${id}.refused`,
   run: (id: string) => `${id}.run`,
   done: (id: string) => `${id}.done`,
   settings: 'settings.json',

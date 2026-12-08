@@ -1,8 +1,8 @@
-// Measuring the budget on the host (as root): disk images by the blocks they hold, folders with du, Docker from its
-// own accounting, journald from journalctl. Every part's bytes are what it takes on the host's disk.
+// Measuring the budget on the host (as root): the pool by what its filesystem holds, folders with du, agentlab's
+// Docker share from Docker's own accounting, journald from journalctl.
 import type { ClusterJson } from '@agentlab/cluster';
-import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { sizeBytes } from '@agentlab/cluster';
 import { buildCacheBytes, imageBytes, SystemDf, volumeBytes } from './docker.ts';
 import { summarize, type Budget, type PartKey } from './index.ts';
@@ -10,51 +10,56 @@ import { summarize, type Budget, type PartKey } from './index.ts';
 export const RELEASES = '/opt/agentlab/releases';
 export const BUN_ROOT = '/opt/agentlab/bun';
 export const CONTAINER_LOGS = '/var/lib/docker/containers';
-export const HOST_AGENT_IMAGE = 'hostagent.img'; // in <data>/disks: the host agent's own capped disk
+export const MOUNTS = '/proc/self/mounts';
 
 export interface Places {
   budget: number; // bytes
-  pool: number; // the agents' pool's own cap: its disk's size, or the budget for a plain folder
-  images: string[]; // the agents' disk images (shared pool or people's disks): their allocated blocks count
-  folders: string[]; // the agents' plain folders, when there is no disk image
+  pools: string[]; // the agents' disks' mount points (the shared pool, or the people's disks)
+  folders: string[]; // the agents' plain folder, when there is no disk
   hostAgent: string; // the host agent's folder ('' when it is off)
-  hostAgentImage: string; // its disk image, counted in place of its folder once it has one
   releases: string[];
   queues: string;
   backups: string;
 }
 
-type Listed = ClusterJson & { host_agent?: { folder?: string } };
-
-export function placesOf(c: Listed, releases = RELEASES, bunRoot = BUN_ROOT): Places {
-  const budget = sizeBytes(c.storage.budget || '100G');
-  const disks = join(c.data, 'disks');
-  const perPerson = c.storage.mode === 'per-person';
-  const images = perPerson
-    ? [...new Set(c.agents.map((a) => a.storage_unit).filter(Boolean))].map((u) => join(disks, `${baseOf(u)}.img`))
-    : c.storage.pool_size
-      ? [c.storage.pool_image]
-      : [];
-  const pool = perPerson
-    ? images.length * sizeBytes(c.storage.person_size === 'auto' ? '0' : c.storage.person_size || '0')
-    : c.storage.pool_size
-      ? sizeBytes(c.storage.pool_size)
-      : budget;
+export function placesOf(c: ClusterJson, releases = RELEASES, bunRoot = BUN_ROOT): Places {
+  const pools =
+    c.storage.mode === 'per-person'
+      ? [...new Set(c.agents.map((a) => a.storage_unit).filter(Boolean))]
+      : c.storage.pool_size
+        ? [join(c.data, 'agents')]
+        : [];
   return {
-    budget,
-    pool: pool || budget,
-    images,
-    folders: images.length ? [] : [join(c.data, 'agents')],
+    budget: sizeBytes(c.storage.budget || '100g'),
+    pools,
+    folders: pools.length ? [] : [join(c.data, 'agents')],
     hostAgent: c.host_agent?.folder ?? '',
-    hostAgentImage: join(disks, HOST_AGENT_IMAGE),
     releases: [releases, bunRoot],
     queues: join(c.data, 'queues'),
     backups: join(c.data, 'backups'),
   };
 }
 
-function baseOf(path: string): string {
-  return path.split('/').filter(Boolean).pop() ?? '';
+// The device a path's filesystem is mounted from (the last, longest mount over it), '' when unknown.
+export function sourceOf(path: string, mounts = MOUNTS): string {
+  const target = resolve(path);
+  let best = '';
+  let source = '';
+  let lines: string[];
+  try {
+    lines = readFileSync(mounts, 'utf8').split('\n');
+  } catch {
+    return '';
+  }
+  for (const line of lines) {
+    const [dev, at] = line.split(/\s+/);
+    if (!dev || !at) continue;
+    if ((target === at || target.startsWith(at === '/' ? '/' : `${at}/`)) && at.length >= best.length) {
+      best = at;
+      source = dev;
+    }
+  }
+  return source;
 }
 
 export type Run = (argv: string[], timeoutMs?: number) => { code: number; out: string };
@@ -62,7 +67,7 @@ export type Run = (argv: string[], timeoutMs?: number) => { code: number; out: s
 export const run: Run = (argv, timeoutMs = 600_000) => {
   try {
     const p = Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'ignore', timeout: timeoutMs });
-    return { code: p.exitCode ?? 1, out: p.stdout.toString() };
+    return { code: p.exitCode, out: p.stdout.toString() };
   } catch {
     return { code: 127, out: '' };
   }
@@ -83,6 +88,12 @@ export function du(path: string, exec: Run = run): number {
   const { out } = exec(['du', '-sxB1', path]);
   const n = Number(out.split('\t')[0]);
   return Number.isFinite(n) ? n : 0;
+}
+
+// Bytes in use on the filesystem holding `path`.
+export function fsUsed(path: string): number {
+  const s = statfsSync(path);
+  return (s.blocks - s.bfree) * s.bsize;
 }
 
 // journalctl --disk-usage: "Archived and active journals take up 485.7M in the file system."
@@ -120,23 +131,29 @@ export function dockerDf(exec: Run = run): SystemDf | null {
   }
 }
 
-export function measureParts(p: Places, exec: Run = run): Partial<Record<PartKey, number>> {
+// The pool holds its agents, and the host agent's home and the backups once they moved in: they are counted as their
+// own parts, so the agents' part is what the pool's filesystem holds less them.
+export function measureParts(p: Places, exec: Run = run, mounts = MOUNTS): Partial<Record<PartKey, number>> {
   const df = dockerDf(exec);
-  const ownImage = existsSync(p.hostAgentImage);
-  const pool = p.images.reduce((n, img) => n + allocated(img), 0) + p.folders.reduce((n, f) => n + du(f, exec), 0);
+  const hostAgent = p.hostAgent ? du(p.hostAgent, exec) : 0;
+  const backups = du(p.backups, exec);
+  const pools = new Set(p.pools.map((m) => sourceOf(m, mounts)).filter(Boolean));
+  const inPool = (path: string): boolean => Boolean(path) && pools.has(sourceOf(path, mounts));
+  const held = p.pools.reduce((n, m) => n + (existsSync(m) ? fsUsed(m) : 0), 0);
+  const moved = (inPool(p.hostAgent) ? hostAgent : 0) + (inPool(p.backups) ? backups : 0);
   return {
-    pool,
-    'host-agent': ownImage ? allocated(p.hostAgentImage) : p.hostAgent ? du(p.hostAgent, exec) : 0,
+    pool: Math.max(0, held - moved) + p.folders.reduce((n, f) => n + du(f, exec), 0),
+    'host-agent': hostAgent,
+    backups,
     images: df ? imageBytes(df) : 0,
     'build-cache': df ? buildCacheBytes(df) : 0,
     volumes: df ? volumeBytes(df) : 0,
     releases: p.releases.reduce((n, r) => n + du(r, exec), 0),
     queues: du(p.queues, exec),
     logs: journalBytes(exec) + containerLogBytes(),
-    backups: du(p.backups, exec),
   };
 }
 
 export function measure(p: Places, exec: Run = run, at = Date.now() / 1000): Budget {
-  return summarize(p.budget, p.pool, measureParts(p, exec), at);
+  return summarize(p.budget, measureParts(p, exec), at);
 }

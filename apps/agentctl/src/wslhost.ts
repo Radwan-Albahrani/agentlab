@@ -13,10 +13,13 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { replaceFile } from '@agentlab/files/safe';
+import { COMPACT_AFTER, writeCompactRequest } from '@agentlab/storage/wsl';
 import type { Cluster } from './config.ts';
+import { gib } from './diskimages.ts';
+import { usage } from './disks.ts';
 import { diff } from './hostagent.ts';
 import { machine, stateOf } from './machine.ts';
-import { readText, REPO, run, say, warn, writeIfChanged, type Plan } from './util.ts';
+import { readText, REPO, run, say, sizeBytes, warn, writeIfChanged, type Plan } from './util.ts';
 
 export const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
 // agentlab's folder on Windows: on the system drive, so it is there the moment Windows boots
@@ -27,6 +30,11 @@ export const WATCHDOG_EVENTS = `${DATA}/watchdog.jsonl`;
 export const WATCHDOG_STATE = `${DATA}/watchdog.state`; // "<state> <misses>"
 export const WATCHDOG_LAST = `${DATA}/watchdog.last`; // "<UTC time> <what its last run saw>"
 export const BOOT_UP = `${DATA}/boot.up`; // when the boot task's keepalive last started; gone while WSL is down
+// Windows paths (linuxPath from WSL). compact.request: "<UTC time> <why>", the boot task compacts at compact_time;
+// compact.last: its last compaction, one JSON line (Compaction).
+export const COMPACT_REQUEST = `${WINDOWS_DATA}\\compact.request`;
+export const COMPACT_LAST = `${WINDOWS_DATA}\\compact.last`;
+export const DISK_ROOM = 10 * 2 ** 30; // a smaller cap must leave this much free beside what the disk holds
 export const TASK_PATH = '\\agentlab\\';
 export const BOOT_TASK = 'agentlab-boot';
 export const WATCHDOG_TASK = 'agentlab-watchdog';
@@ -69,6 +77,16 @@ export interface Task {
   last_result: number;
 }
 
+// What boot.ps1 writes to compact.last.
+export interface Compaction {
+  at: string; // ISO time, UTC
+  ok: boolean;
+  why: string; // 'weekly' or 'asked: <the request>'
+  before: number; // the disk file's bytes on Windows
+  after: number;
+  detail: string;
+}
+
 export interface Script {
   name: string;
   path: string; // from WSL
@@ -106,6 +124,20 @@ export const host = {
       }
     }
     return '';
+  },
+  // the distro's own disk as Linux sees it: the block device mounted at / (its size is the vhdx's virtual size)
+  rootDisk: (): { size: number; used: number } | null => {
+    const source = (readText('/proc/mounts') ?? '')
+      .split('\n')
+      .map((l) => l.split(' '))
+      .findLast((f) => f[1] === '/')?.[0];
+    const sectors = Number(readText(`/sys/class/block/${(source ?? '').replace(/^\/dev\//, '')}/size`) ?? 0);
+    const fs = usage('/');
+    return source && sectors && fs ? { size: sectors * 512, used: fs.used } : null;
+  },
+  // hand freed blocks back to the disks below (the pool's loop image, then the vhdx), so compacting reclaims them
+  trim: (): void => {
+    run(['fstrim', '-a'], { check: false, timeout: 600 });
   },
 };
 
@@ -150,12 +182,33 @@ export function linuxPath(windows: string): string {
   return `${host.mnt}/${(m[1] ?? '').toLowerCase()}/${(m[2] ?? '').replaceAll('\\', '/')}`;
 }
 
+// The cap the boot task sets on the distro's whole disk: the [storage] budget plus [wsl] disk_headroom (the OS, the
+// host's own Docker), in whole MiB (what wsl --resize takes). 0 leaves it as it is, with why: a cap below what the
+// disk holds plus DISK_ROOM is never asked for.
+export function diskCap(cfg: Cluster): { bytes: number; held: string } {
+  const bytes = sizeBytes(cfg.storage.budget) + sizeBytes(cfg.wsl.disk_headroom);
+  const want = Math.floor(bytes / 2 ** 20) * 2 ** 20;
+  const disk = host.rootDisk();
+  if (disk && want < disk.size && want < disk.used + DISK_ROOM) {
+    return {
+      bytes: 0,
+      held:
+        `not shrinking the WSL disk to ${gib(want)} ([storage] budget + [wsl] disk_headroom): it holds ` +
+        `${gib(disk.used)} and needs ${gib(DISK_ROOM)} free beside it. Free space (sudo agentctl storage clean) or ` +
+        'raise [wsl] disk_headroom',
+    };
+  }
+  return { bytes: want, held: '' };
+}
+
 // The two scripts, as agentctl writes them: the settings from cluster.toml, then the template.
 export function scripts(cfg: Cluster, name: string): Script[] {
   const head = (template: string): string =>
     `# Written by agentctl apply from cluster.toml and agentlab's host/wsl/${template}: changes here are replaced.\n` +
     `$Distro = ${quote(name)}\n$Dir = ${quote(WINDOWS_DATA)}\n`;
-  const boot = `$Vhds = ${list(cfg.wsl.vhds)}\n$Mounts = ${list(cfg.wsl.mounts)}\n`;
+  const boot =
+    `$Vhds = ${list(cfg.wsl.vhds)}\n$Mounts = ${list(cfg.wsl.mounts)}\n` +
+    `$DiskSize = ${String(diskCap(cfg).bytes)}\n$CompactAt = ${quote(cfg.wsl.compact_time)}\n`;
   const watchdog = `$TaskPath = ${quote(TASK_PATH)}\n$BootTask = ${quote(BOOT_TASK)}\n$Limit = ${String(WATCHDOG_LIMIT)}\n`;
   const make = (file: string, settings: string): Script => ({
     name: file,
@@ -292,6 +345,8 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
     return;
   }
   const want = scripts(cfg, name);
+  const held = diskCap(cfg).held;
+  if (held) warn(held);
   const [boot, watchdog] = want;
   if (!boot) return;
   const ours = [full(BOOT_TASK), full(WATCHDOG_TASK)];
@@ -418,7 +473,7 @@ export async function remove(plan: Plan, why: string): Promise<void> {
       if (rc) warn(`could not remove ${n}: ${out.trim().slice(0, 300)}`);
     });
   }
-  for (const file of ['boot.ps1', 'watchdog.ps1', 'watchdog.state', 'boot.up']) {
+  for (const file of ['boot.ps1', 'watchdog.ps1', 'watchdog.state', 'boot.up', 'compact.request']) {
     const path = linuxPath(`${WINDOWS_DATA}\\${file}`);
     if (!existsSync(path)) continue;
     await plan.do(`delete ${WINDOWS_DATA}\\${file}`, null, () => {
@@ -448,4 +503,30 @@ export function watchdogEvents(text: string | undefined): WatchdogEvent[] {
     }
   }
   return out;
+}
+
+// After a cleanup that freed at least COMPACT_AFTER: trim, then ask the boot task to compact the distro's disk at
+// [wsl] compact_time, so Windows gets the space back. -> whether it asked.
+export function requestCompaction(cfg: Cluster, freed: number, what: string): boolean {
+  if (freed < COMPACT_AFTER || !cfg.wsl_autostart || !isWsl()) return false;
+  host.trim();
+  return writeCompactRequest(freed, what, linuxPath(COMPACT_REQUEST), true);
+}
+
+// The boot task's last compaction, or null when it has none (or the line isn't one).
+export function lastCompaction(text: string | undefined): Compaction | null {
+  try {
+    const c = JSON.parse(text ?? '') as Partial<Compaction>;
+    if (typeof c.at !== 'string' || typeof c.ok !== 'boolean') return null;
+    return {
+      at: c.at,
+      ok: c.ok,
+      why: String(c.why ?? ''),
+      before: Number(c.before) || 0,
+      after: Number(c.after) || 0,
+      detail: String(c.detail ?? ''),
+    };
+  } catch {
+    return null;
+  }
 }

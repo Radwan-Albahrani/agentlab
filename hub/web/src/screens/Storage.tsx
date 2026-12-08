@@ -20,6 +20,7 @@ import {
   SkeletonRows,
   Status,
   TextField,
+  UsageBars,
 } from '../ds';
 import { useAct } from './act';
 import { EventGroup } from './events';
@@ -88,6 +89,7 @@ export default function Storage() {
         </EmptyState>
       ) : (
         <>
+          {d.manage && <DiskBudget budget={d.budget} />}
           {total && (
             <Group
               header={d.pool ? 'Agents pool' : disks.length === 1 ? 'Disk' : `${disks.length} disks together`}
@@ -146,6 +148,72 @@ export default function Storage() {
       {d.manage && <Reclaim d={d} />}
       {d.manage && <EventGroup header="Cleanups and alerts" footer="Twice a day, plus any started here." events={d.events} />}
     </Screen>
+  );
+}
+
+type Budget = NonNullable<Data['budget']>;
+const BUDGET_TONE = { ok: 'ok', warn: 'warn', block: 'bad' } as const;
+const BUDGET_LINE = {
+  ok: (b: Budget) => `${gb(b.budget - b.used, 0)} left`,
+  warn: () => 'Nearly full',
+  block: () => 'Full: new work paused',
+};
+const BUDGET_FOOT = {
+  ok: 'Warns at 80%; at 95% new builds and heavy jobs pause.',
+  warn: 'At 95% new builds and heavy jobs pause until space is freed.',
+  block: 'New builds and heavy jobs are paused until space is freed.',
+};
+
+/** agentlab's one disk budget: how much of it is used, and each part against its own cap. */
+function DiskBudget({ budget: b }: { budget: Budget | undefined }) {
+  if (!b)
+    return (
+      <Group header="Disk budget">
+        <Row icon={<GlyphTile icon="clock" />} title="Measuring…" detail="Every few minutes" />
+      </Group>
+    );
+  const tone = BUDGET_TONE[b.level];
+  return (
+    <>
+      <Group header="Disk budget" footer={`${BUDGET_FOOT[b.level]} Measured ${ago(b.at)}.`}>
+        <Row
+          icon={<GlyphTile icon={b.level === 'ok' ? 'disk' : 'alert'} tone={tone === 'ok' ? undefined : tone} />}
+          title={`${gb(b.used, 0)} of ${gb(b.budget, 0)}`}
+          detail={BUDGET_LINE[b.level](b)}
+          last
+        />
+        <UsageBars windows={[{ label: 'Budget', used: b.pct, resets: '', tone }]} />
+      </Group>
+      <BudgetParts header="In the pool" parts={b.parts.filter((p) => p.inPool)} />
+      <BudgetParts
+        header="Outside the pool, counted against it"
+        footer="Each part has a cap; together they make up the budget."
+        parts={b.parts.filter((p) => !p.inPool)}
+      />
+    </>
+  );
+}
+
+function BudgetParts({ header, footer, parts }: { header: string; footer?: string; parts: Budget['parts'] }) {
+  if (!parts.length) return null;
+  return (
+    <Group header={header} footer={footer}>
+      {parts
+        .toSorted((x, y) => y.bytes - x.bytes)
+        .map((p) => {
+          const over = p.cap > 0 && p.bytes > p.cap;
+          return (
+            <Row
+              key={p.key}
+              title={p.label}
+              wrap
+              detail={`${over ? 'Over cap of' : 'Cap'} ${gb(p.cap, 0)}`}
+              value={over ? undefined : gb(p.bytes)}
+              trailing={over ? <Status tone="warn">{gb(p.bytes)}</Status> : undefined}
+            />
+          );
+        })}
+    </Group>
   );
 }
 

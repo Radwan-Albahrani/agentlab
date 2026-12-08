@@ -2,6 +2,7 @@
 import { hubUrls, type ClusterJson } from '@agentlab/cluster';
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
+import { IN_POOL } from '@agentlab/storage';
 import { anyPublished, companions, fixedOwner, isHostAgent, owner, owners } from '../cluster.ts';
 import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
 import { items as displayItems, modeOf } from '../display.ts';
@@ -108,6 +109,8 @@ export async function storage(v: View): Promise<Json> {
     images: manage ? await diskImages(v, u) : [],
     events: manage ? snapshot.events.filter((e) => kinds.has(e.kind)).slice(0, 30) : [],
   };
+  const b = u?.budget;
+  if (manage && b) out['budget'] = { ...b, parts: b.parts.map((p) => ({ ...p, inPool: IN_POOL.has(p.key) })) };
   const scan = u?.scan;
   if (scan?.stored) {
     // an older scan measured file sizes, not what they take on disk

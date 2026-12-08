@@ -11,6 +11,7 @@
     "@agentlab/log": "workspace:*",
     "@agentlab/queue": "workspace:*",
     "@agentlab/scope": "workspace:*",
+    "@agentlab/storage": "workspace:*",
     "@agentlab/t3": "workspace:*",
     "@agentlab/t3db": "workspace:*",
     "bullmq": "6.7.10",

@@ -59,6 +59,7 @@ export function clusterOf(
     defaults: { memory: '8g', cpus: 2 },
     storage: {
       mode: 'shared',
+      budget: '100g',
       pool_size: '',
       pool_image: '',
       person_size: '',

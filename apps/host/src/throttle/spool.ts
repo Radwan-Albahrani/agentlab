@@ -86,9 +86,15 @@ export function admit(home: string, job: ThrottleJob): void {
   f.writeJson(spoolFiles.go(job.id), { estimate_mb: job.estimateMb });
 }
 
+// The job may not start, and why: its shim says so and fails.
+export function refuse(home: string, job: ThrottleJob, reason: string): void {
+  using f = folder(home);
+  writeIfChanged(f, spoolFiles.refused(job.id), { reason });
+}
+
 export function forget(home: string, job: ThrottleJob): void {
   using f = folder(home);
-  for (const name of [spoolFiles.job(job.id), spoolFiles.go(job.id), spoolFiles.run(job.id)]) f.remove(name);
+  for (const name of [spoolFiles.job, spoolFiles.go, spoolFiles.run, spoolFiles.refused]) f.remove(name(job.id));
 }
 
 export function publishStatus(home: string, agentJobs: readonly ThrottleJob[]): void {

@@ -23,6 +23,7 @@ import * as privileges from './privileges.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safe from './safeupdate.ts';
+import * as storagegc from './storagegc.ts';
 import { hubUrls } from '@agentlab/cluster';
 import { elapsed, type NextStep, type Tone } from './look.ts';
 import { progress, Steps } from './steps.ts';
@@ -530,8 +531,10 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
         async () => {
           await install.basePackages(plan); // first: a failing image build leaves apply out
           pins.pruneRolledBack(cfg);
+          const stale = images.stale(cfg);
+          await storagegc.guard(cfg, plan, 'The update', storagegc.growth(cfg, stale));
           // the agent image a rollback goes back to, kept only when a new one is about to replace it
-          if (images.stale(cfg).includes('agent')) previous = images.keepPrevious(cfg);
+          if (stale.includes('agent')) previous = images.keepPrevious(cfg);
           return await rollout.build(cfg, plan, previous);
         },
         (b) => (b.length ? `${b.length}/${needed} built` : `${needed}/${needed} current`),
@@ -543,6 +546,7 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
         async () => {
           await install.basePackages(plan);
           pins.pruneRolledBack(cfg);
+          await storagegc.guard(cfg, plan, 'The update');
           await images.pull(cfg, plan);
         },
         () => `${names.length}/${names.length}`,

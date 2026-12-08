@@ -38,6 +38,7 @@ const ALERTS: readonly [AlertKind, string][] = [
   ['autoheal', 'Auto-restarts'],
   ['services', 'Services down'],
   ['watchdog', 'This machine restarted'],
+  ['storage', 'Disk filling up'],
 ];
 
 /** Pings on the phone: web push on this device, and the iPhone linked through Bark. */

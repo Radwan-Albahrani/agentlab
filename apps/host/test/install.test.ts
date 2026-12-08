@@ -1,11 +1,11 @@
 // Ported from host/tests/test_host.py: PickPackage, HostTunnel, SysboxInstall (host/install's shell steps, which stay
 // shell), ExampleCluster, and agentlab-mount-storage.
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ClusterJson } from '@agentlab/cluster';
-import { mountStorage, units } from '../src/mount-storage.ts';
+import { binds, mountStorage, units } from '../src/mount-storage.ts';
 import { pathsOf } from '../src/settings.ts';
 import type { Run } from '../src/run.ts';
 
@@ -210,5 +210,43 @@ describe('boot-time mounts (agentlab-mount-storage)', () => {
       ),
     ).toBe(0);
     expect(said[0]).toStartWith('no cluster.json');
+  });
+});
+
+describe("boot-time binds of the folders kept in the agents' pool", () => {
+  test('after the pool: each folder agentctl moved into it, bound where it belongs', async () => {
+    const data = mkdtempSync(join(tmpdir(), 'bind-'));
+    try {
+      mkdirSync(join(data, 'agents', '.agentlab', 'host-agent'), { recursive: true });
+      const pool = { mode: 'shared', pool_size: '100G', pool_image: join(data, 'pool.img') };
+      const cfg = { data, storage: pool, host_agent: { folder: join(data, 'hostagent') } };
+      // the backups are not in the pool yet; nothing at all without a pool image
+      expect(binds(cfg)).toEqual([[join(data, 'agents', '.agentlab', 'host-agent'), join(data, 'hostagent')]]);
+      expect(binds({ ...cfg, storage: { mode: 'shared', pool_size: '' } })).toEqual([]);
+      const cluster = join(data, 'cluster.json');
+      writeFileSync(cluster, JSON.stringify(cfg));
+      const calls: string[][] = [];
+      const run: Run = (cmd) => {
+        calls.push([...cmd]);
+        return Promise.resolve({ code: 0, out: '' });
+      };
+      const said: string[] = [];
+      const pooled = (p: string): boolean => p === join(data, 'agents');
+      expect(
+        await mountStorage(
+          cluster,
+          run,
+          (l) => said.push(l),
+          () => undefined,
+          pooled,
+        ),
+      ).toBe(0);
+      expect(calls).toEqual([
+        ['mount', '--bind', join(data, 'agents', '.agentlab', 'host-agent'), join(data, 'hostagent')],
+      ]);
+      expect(said).toEqual([`bound ${join(data, 'agents', '.agentlab', 'host-agent')} at ${join(data, 'hostagent')}`]);
+    } finally {
+      rmSync(data, { recursive: true, force: true });
+    }
   });
 });

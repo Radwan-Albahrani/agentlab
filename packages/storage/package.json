@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./docker": "./src/docker.ts",
-    "./measure": "./src/measure.ts"
+    "./measure": "./src/measure.ts",
+    "./wsl": "./src/wsl.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",

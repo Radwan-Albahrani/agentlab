@@ -404,6 +404,21 @@ describe('storage', () => {
     expect((await post(t, '/api/storage/convert/sara-example-com/retry', {}, ADMIN)).status).toBe(200);
   });
 
+  test("the disk budget is an admin's to see", async () => {
+    const parts = [
+      { key: 'pool' as const, label: 'Agents', bytes: 60 * GB, cap: 62 * GB },
+      { key: 'logs' as const, label: 'Logs', bytes: 11 * GB, cap: GB },
+    ];
+    t.up.usage.budget = { at: 1, budget: 100 * GB, used: 71 * GB, pct: 71, level: 'ok', parts };
+    const shown = ((await storage(as('admin@example.com'))) as { budget: { used: number; parts: Json[] } }).budget;
+    expect(shown.used).toBe(71 * GB);
+    expect(shown.parts.map((p) => [p['key'], p['inPool']])).toEqual([
+      ['pool', true],
+      ['logs', false],
+    ]);
+    expect('budget' in (await storage(as('sara@example.com')))).toBe(false);
+  });
+
   test("storage shows each person's disk, and a full one needs them", async () => {
     const people = new Map(((await storage(local())) as { people: Json[] }).people.map((p) => [p['email'], p]));
     expect(people.get('sara@example.com')?.['used']).toBe(50 * GB);

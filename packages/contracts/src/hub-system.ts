@@ -1,6 +1,7 @@
 // Hub -> web app: the system's pages: services and configs, storage, cleanup, secrets, notifications, display, manage,
 // jobs and channels. What the host, the job queues and the channels service answer is passed on in their own shapes
 // (host.ts, jobs.ts, channels.ts), with what the hub adds.
+import { Budget, Part } from '@agentlab/storage';
 import { z } from 'zod';
 import { ChannelState, FailReason, WhatsappLink } from './channels.ts';
 import { AlertKind, CleanupItem, CleanupRun, HeldUpdate, Image } from './host.ts';
@@ -89,6 +90,10 @@ export type DiskImage = z.infer<typeof DiskImage>;
 
 export const StorageMode = z.enum(['shared', 'per-person']);
 
+// The disk budget with each part marked as inside the agents' pool or outside it (counted against the same budget).
+export const StorageBudget = Budget.extend({ parts: z.array(Part.extend({ inPool: z.boolean() })) });
+export type StorageBudget = z.infer<typeof StorageBudget>;
+
 export const Storage = z.object({
   reported: z.boolean(),
   mode: StorageMode,
@@ -99,6 +104,7 @@ export const Storage = z.object({
   images: z.array(DiskImage).optional(), // an admin's: every disk image
   events: z.array(Event),
   scan: DiskScan.optional(),
+  budget: StorageBudget.optional(), // an admin's: the disk budget, as the watcher last measured it
 });
 export type Storage = z.infer<typeof Storage>;
 

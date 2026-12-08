@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '../src/config.ts';
+import * as doctor from '../src/doctor.ts';
+import { type Check, Checks } from '../src/health.ts';
 import { IllegalStateError } from '../src/machine.ts';
-import { OUT, Plan, REPO } from '../src/util.ts';
+import { clock, OUT, Plan, REPO } from '../src/util.ts';
 import * as wslhost from '../src/wslhost.ts';
 import { problems, quiet, resolve, tempDir } from './helpers.ts';
 
@@ -43,6 +45,8 @@ beforeEach(() => {
   spyOn(wslhost.host, 'isWsl').mockReturnValue(true);
   spyOn(wslhost.host, 'canRun').mockReturnValue(true);
   spyOn(wslhost.host, 'initDistro').mockReturnValue('');
+  spyOn(wslhost.host, 'rootDisk').mockReturnValue(null);
+  spyOn(wslhost.host, 'trim').mockImplementation(() => undefined);
   wslhost.host.mnt = join(tmp, 'mnt');
   spyOn(wslhost, 'ps').mockImplementation((command) => {
     calls.push(command);
@@ -60,6 +64,7 @@ afterEach(() => {
   quiet();
 });
 
+const GIB = 2 ** 30;
 const data = (file: string): string => join(tmp, 'mnt', 'c', 'ProgramData', 'agentlab', file);
 const changes = (): string[] => OUT.changes.map((c) => c.change);
 const registers = (): string[] => calls.filter((c) => !c.includes('ConvertTo-Json'));
@@ -85,6 +90,7 @@ describe('scripts', () => {
     expect(boot?.text).toContain("$Distro = 'Ubuntu-24.04'\n");
     expect(boot?.text).toContain("$Vhds = @('E:\\WSL\\it''s.vhd')\n$Mounts = @('/srv/media')\n");
     expect(boot?.text).toEndWith(readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8'));
+    expect(boot?.text).toContain(`$DiskSize = ${String(140 * GIB)}\n$CompactAt = '02:30'\n`);
     expect(boot?.windows).toBe('C:\\ProgramData\\agentlab\\boot.ps1');
     expect(watchdog?.text).toContain("$BootTask = 'agentlab-boot'\n$Limit = 3\n");
   });
@@ -252,5 +258,135 @@ describe('the watchdog as the host reads it', () => {
 
   test('the events file is on the Windows side, where it outlives a WSL restart', () => {
     expect(wslhost.WATCHDOG_EVENTS).toBe('/mnt/c/ProgramData/agentlab/watchdog.jsonl');
+  });
+});
+
+describe("the distro's disk: capped at the budget, compacted by the boot task", () => {
+  const boot = (): string => readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8');
+
+  test('the cap is the [storage] budget plus [wsl] disk_headroom (40G), whole MiB', () => {
+    expect(wslhost.diskCap(cfg)).toEqual({ bytes: 140 * GIB, held: '' });
+    expect(wslhost.diskCap(resolve(undefined, { storage__budget: '250G', wsl__disk_headroom: '60G' })).bytes).toBe(
+      310 * GIB,
+    );
+    expect(wslhost.diskCap(resolve(undefined, { wsl__disk_headroom: '1.5m' })).bytes).toBe(100 * GIB + 2 ** 20);
+    expect(problems(undefined, { wsl__disk_headroom: 'lots' })).toContain('[wsl] disk_headroom');
+  });
+
+  test('it never asks to shrink below what the disk holds plus room, and apply says why', async () => {
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 135 * GIB });
+    const held = wslhost.diskCap(cfg);
+    expect(held.bytes).toBe(0);
+    expect(held.held).toContain('not shrinking the WSL disk to 140.0 GiB ([storage] budget + [wsl] disk_headroom)');
+    expect(wslhost.scripts(cfg, 'Ubuntu')[0]?.text).toContain('$DiskSize = 0\n');
+    await wslhost.ensure(cfg, new Plan(false));
+    expect(OUT.warnings.join(' ')).toContain('not shrinking the WSL disk');
+
+    // this host: a 1 TiB disk holding 97 GiB
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 97 * GIB });
+    expect(wslhost.diskCap(cfg).bytes).toBe(140 * GIB);
+    // growing, or a disk already at its cap, is always fine however full it is
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 140 * GIB, used: 139 * GIB });
+    expect(wslhost.diskCap(cfg).bytes).toBe(140 * GIB);
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 60 * GIB, used: 59 * GIB });
+    expect(wslhost.diskCap(cfg).bytes).toBe(140 * GIB);
+  });
+
+  test('the boot task resizes before it starts the distro, only when the size differs, and never below its file', () => {
+    const text = boot();
+    const loop = text.slice(text.indexOf('while ($true)'));
+    expect(loop.indexOf('Set-DiskSize')).toBeLessThan(loop.indexOf('Start-Distro'));
+    // a cap below the file waits for a compaction, which loops straight back to the resize
+    expect(text).toContain('it waits for the next compaction');
+    expect(text).toContain('if (-not $size -or $size -eq $DiskSize) { return }');
+    expect(text).toContain('if ($DiskSize -lt $size -and $DiskSize -lt $file)');
+    expect(text).toContain('& $wsl --manage $Distro --resize "$([Math]::Floor($DiskSize / 1MB))MB"');
+    expect(text).toContain('Log "FAIL: resizing failed (code $LASTEXITCODE), starting it as it is:');
+  });
+
+  test('a compaction trims, shuts WSL down, compacts, records the result and starts it all again', () => {
+    const text = boot();
+    const compact = text.slice(text.indexOf('function Compress-DistroDisk'));
+    const order = [
+      'fstrim -a',
+      '& $wsl --shutdown',
+      '$keepalive.WaitForExit()',
+      '--manage $Distro --compact',
+      'Save-Compaction $ok',
+    ];
+    const at = order.map((x) => compact.indexOf(x));
+    expect(at.every((x) => x >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(text).toContain("if ($compacted) { Log 'starting it again after the compaction'; $wait = 15; continue }");
+    // the boot task stays running, so the watchdog sees a stopped distro and does nothing
+    const watchdog = readFileSync(join(REPO, 'host', 'wsl', 'watchdog.ps1'), 'utf8');
+    expect(watchdog).toContain("if ($answer -eq 'stopped') { exit 0 }");
+  });
+
+  test('compact_time: an hour before the first quiet time, or HH:MM', () => {
+    expect(resolve().wsl.compact_time).toBe('02:30');
+    expect(resolve(undefined, { updates__time: '00:30' }).wsl.compact_time).toBe('23:30');
+    expect(resolve(undefined, { wsl__compact_time: '01:15' }).wsl.compact_time).toBe('01:15');
+    expect(problems(undefined, { wsl__compact_time: '25:00' })).toContain('[wsl] compact_time must be HH:MM');
+  });
+
+  test('a big cleanup trims and asks for a compaction; a small one does not', () => {
+    const trim = spyOn(wslhost.host, 'trim');
+    expect(wslhost.requestCompaction(cfg, 2 * GIB, 'storage clean')).toBe(false);
+    expect(existsSync(data('compact.request'))).toBe(false);
+    expect(wslhost.requestCompaction(cfg, 12 * GIB, 'storage clean')).toBe(true);
+    expect(trim).toHaveBeenCalledTimes(1);
+    expect(readFileSync(data('compact.request'), 'utf8')).toMatch(/^\S+Z storage clean freed 12\.0 GiB\n$/);
+    spyOn(wslhost.host, 'isWsl').mockReturnValue(false);
+    expect(wslhost.requestCompaction(cfg, 12 * GIB, 'storage clean')).toBe(false);
+  });
+
+  test('the last compaction as the boot task wrote it', () => {
+    const line = { at: '2026-12-08T02:31:00Z', ok: true, why: 'weekly', before: 170, after: 100, detail: '158 -> 93' };
+    expect(wslhost.lastCompaction(`${JSON.stringify(line)}\n`)).toEqual(line);
+    expect(wslhost.lastCompaction('{"at":')).toBeNull();
+    expect(wslhost.lastCompaction(undefined)).toBeNull();
+  });
+});
+
+describe('doctor on the WSL disk', () => {
+  const check = (): Record<string, Check> => {
+    const c = new Checks();
+    doctor.wslDisk(cfg, c);
+    return Object.fromEntries(c.items.map((i) => [i.id, i]));
+  };
+  const compacted = (line: Partial<wslhost.Compaction>): void => {
+    mkdirSync(data(''), { recursive: true });
+    writeFileSync(data('compact.last'), JSON.stringify({ why: 'weekly', before: 0, after: 0, detail: '', ...line }));
+  };
+
+  test('a disk at the budget passes; a bigger one says the boot task resizes it at the next start', () => {
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 140 * GIB, used: 60 * GIB });
+    expect(check()['wsl-disk']?.ok).toBe(true);
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 60 * GIB });
+    const got = check()['wsl-disk'];
+    expect([got?.ok, got?.message]).toEqual([
+      false,
+      'WSL disk: 1024.0 GiB, 60.0 GiB used; [storage] budget + [wsl] disk_headroom caps it at 140.0 GiB',
+    ]);
+    expect(got?.fix).toContain('resizes it the next time WSL starts');
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 135 * GIB });
+    expect(check()['wsl-disk']?.fix).toContain('not shrinking the WSL disk');
+  });
+
+  test('the last compaction: none yet, done this week, failed, or too long ago', () => {
+    spyOn(clock, 'now').mockReturnValue(Date.parse('2026-12-08T12:00:00Z') / 1000);
+    expect(check()['wsl-compact']?.message).toBe(
+      'WSL disk not compacted yet: the boot task compacts it weekly at 02:30',
+    );
+    compacted({ at: '2026-12-08T02:31:00Z', ok: true, detail: '158.0 GiB -> 93.0 GiB' });
+    expect(check()['wsl-compact']?.ok).toBe(true);
+    compacted({ at: '2026-12-08T02:31:00Z', ok: false, detail: 'code 1: in use' });
+    expect([check()['wsl-compact']?.ok, check()['wsl-compact']?.message]).toEqual([
+      false,
+      'WSL disk last compacted 2026-12-08T02:31:00Z (weekly): failed: code 1: in use',
+    ]);
+    compacted({ at: '2026-11-20T02:31:00Z', ok: true });
+    expect(check()['wsl-compact']?.ok).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';
 import { applyFix } from '../watch/inventory.ts';
+import { budgetRefusal } from '../watch/storage.ts';
 import {
   backupJob,
   convertJob,
@@ -100,6 +101,13 @@ export function failure(lines: readonly string[]): string | undefined {
   return (said.findLast((l) => /^(\w*Error|error)\b.*:/.test(l)) ?? said.at(-1))?.trim();
 }
 
+// A heavy job (one that writes gigabytes) starts only while the disk budget is under its block level: else it fails
+// with why, and runs again on its next schedule or a person's retry.
+function unlessBudgetFull(host: Host, what: string): void {
+  const why = budgetRefusal(host.store, what);
+  if (why) throw new UnrecoverableError(why);
+}
+
 // A conversion's state, from agentctl's file: done, still going, or stopped with why.
 function conversion(host: Host, disk: string): { state: string; why: string; progress: Record<string, unknown> } {
   try {
@@ -133,6 +141,7 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     handle(convertJob, async (data, job) => {
       const before = conversion(host, data.disk);
       if (before.state !== 'copying' && before.state !== 'waiting' && before.state !== 'switching') {
+        unlessBudgetFull(host, `Converting the ${data.disk} disk`);
         await agentctlJob(host, job, ['storage', 'convert', data.disk, '--start'], env.pollMs);
       }
       const followed = Date.now();
@@ -155,10 +164,10 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
       ok: true,
       message: await agentctlJob(host, job, ['update', '--scheduled'], env.pollMs, IDLE),
     })),
-    handle(backupJob, async (_data, job) => ({
-      ok: true,
-      message: await agentctlJob(host, job, ['backup', 'run'], env.pollMs, [...IDLE, BACKUP_MAX]),
-    })),
+    handle(backupJob, async (_data, job) => {
+      unlessBudgetFull(host, 'The backup');
+      return { ok: true, message: await agentctlJob(host, job, ['backup', 'run'], env.pollMs, [...IDLE, BACKUP_MAX]) };
+    }),
     handle(requestJob, async (data, job) => {
       const [ok, message] = await requestJobRun(host, job, data.agent, data.request, data.legacy);
       return { ok, message };
@@ -169,6 +178,7 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     ),
     // a job started while another one's run is in flight (a deploy, the schedule, the hub) joins that run and ends
     handle(depsJob, async (_data, job) => {
+      unlessBudgetFull(host, 'The dependency upgrade');
       const result = await inChild(host, env, ['deps-upgrade'], DEPS_MS, job);
       const got = result as { joined?: unknown } | null;
       if (typeof got?.joined === 'string') {

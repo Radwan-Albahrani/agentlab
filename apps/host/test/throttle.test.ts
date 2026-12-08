@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -220,6 +221,7 @@ describe('the spool', () => {
       },
       memoryPressure: () => 0,
       ioPressure: () => 0,
+      refused: () => new Map(),
     };
     const broker = new Broker(
       () => c,
@@ -238,5 +240,41 @@ describe('the spool', () => {
     });
     const alive = JSON.parse(readFileSync(join(sara, 'broker.alive'), 'utf8')) as { at: number };
     expect(alive.at).toBeGreaterThan(now - 5);
+  });
+});
+
+describe('the disk budget', () => {
+  test("a full disk refuses an agent's waiting jobs with why, and lets the others' run", async () => {
+    const d = mkdtempSync(join(tmpdir(), 'broker-'));
+    try {
+      const c = clusterIn(d);
+      const [sara, omar] = c.agents.map((a) => join(a.path, 'home', SPOOL_DIR));
+      for (const dir of [sara, omar]) mkdirSync(dir ?? '', { recursive: true });
+      const now = Date.now() / 1000;
+      const job = (label: string): string => JSON.stringify({ signature: label, tool: 'npm', label, created: now });
+      writeFileSync(join(sara ?? '', 'aaaaaaaaaaaa.job'), job('npm run build · shop'));
+      writeFileSync(join(omar ?? '', 'bbbbbbbbbbbb.job'), job('npm test · site'));
+      const facts: Facts = {
+        pool: () => [1000, 64_000],
+        agent: () => Promise.resolve([500, 12_000]),
+        memoryPressure: () => 0,
+        ioPressure: () => 0,
+        refused: () => new Map([['sara', 'This build or test run refused: the agents disk is 96% full.']]),
+      };
+      const broker = new Broker(
+        () => c,
+        join(d, 'peaks'),
+        facts,
+        logger('t', () => undefined),
+      );
+      await broker.tick();
+      expect(JSON.parse(readFileSync(join(sara ?? '', 'aaaaaaaaaaaa.refused'), 'utf8'))).toEqual({
+        reason: 'This build or test run refused: the agents disk is 96% full.',
+      });
+      expect(existsSync(join(sara ?? '', 'aaaaaaaaaaaa.go'))).toBe(false);
+      expect(existsSync(join(omar ?? '', 'bbbbbbbbbbbb.go'))).toBe(true);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

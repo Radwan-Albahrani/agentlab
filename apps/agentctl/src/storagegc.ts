@@ -1,0 +1,126 @@
+// Docker's share of the disk budget never grows past its caps: after every build and deploy (and on `agentctl storage
+// clean`) agentlab's images and volumes nothing uses go and BuildKit's cache is pruned to its cap, and before a build or
+// an update the budget is measured (after that clean) and the work refused when it would not fit. What goes is decided
+// in @agentlab/storage/docker, which the host's janitor runs too.
+import { publicCluster } from '@agentlab/cluster';
+import { type Budget, caps, gb, refusal } from '@agentlab/storage';
+import {
+  BUILT_DANGLING,
+  dockerBytes,
+  gcPlan,
+  pruneCache,
+  prunedBytes,
+  type GcPlan,
+  type Removal,
+  type SystemDf,
+} from '@agentlab/storage/docker';
+import { dockerDf, measure, placesOf } from '@agentlab/storage/measure';
+import type { Cluster } from './config.ts';
+import * as images from './images.ts';
+import { Failed, type Plan, run, say, sizeBytes, warn } from './util.ts';
+import * as wslhost from './wslhost.ts';
+
+// What the GC reads from the host; tests replace these.
+export const host = {
+  df: (): SystemDf | null => dockerDf(),
+  budget: (cfg: Cluster): Budget => measure(placesOf(publicCluster(cfg))),
+};
+
+export interface Cleaned {
+  images: Removal[];
+  volumes: Removal[];
+  build_cache: number; // bytes the prune freed
+  freed: number; // bytes in all, about (on a dry run: what it would free)
+}
+
+export function cacheCap(cfg: Cluster): number {
+  return caps(sizeBytes(cfg.storage.budget || '100G'))['build-cache'];
+}
+
+// The IDs of the untagged images agentlab built.
+function builtDangling(): Set<string> {
+  const ids = new Set<string>();
+  for (const cmd of BUILT_DANGLING) {
+    const [rc, out] = run(cmd, { check: false });
+    if (rc === 0) for (const id of out.split('\n')) if (id.trim()) ids.add(id.trim());
+  }
+  return ids;
+}
+
+async function removeEach(
+  plan: Plan,
+  kind: string,
+  items: Removal[],
+  cmd: (name: string) => string[],
+): Promise<Removal[]> {
+  const done: Removal[] = [];
+  for (const r of items) {
+    const argv = cmd(r.name);
+    const what = `remove the unused ${kind} ${r.name} (${gb(r.bytes)})`;
+    if (plan.dry) {
+      await plan.do(what, argv);
+      done.push(r);
+      continue;
+    }
+    const [rc, out] = (await plan.do(what, null, () => run(argv, { check: false }))) as [number, string];
+    if (rc === 0) done.push(r);
+    else say(`  ${kind} ${r.name} stays: ${out.trim().split('\n').at(-1) ?? ''}`); // taken into use meanwhile
+  }
+  return done;
+}
+
+async function pruneCacheToCap(plan: Plan, p: GcPlan): Promise<number> {
+  const what = `prune the build cache to its cap of ${gb(p.cacheCap)} (${gb(p.cacheOver)} past it)`;
+  if (plan.dry) {
+    await plan.do(what, pruneCache(p.cacheCap));
+    return p.cacheOver;
+  }
+  const freed = await plan.do(what, null, () => {
+    let [rc, out] = run(pruneCache(p.cacheCap), { check: false });
+    if (rc && out.includes('unknown flag')) [rc, out] = run(pruneCache(p.cacheCap, true), { check: false });
+    if (rc) {
+      warn(`the build cache was not pruned: ${out.trim().split('\n').at(-1) ?? `exit ${rc}`}`);
+      return 0;
+    }
+    return prunedBytes(out) || p.cacheOver;
+  });
+  return typeof freed === 'number' ? freed : 0;
+}
+
+// agentlab's unused images and volumes removed, the build cache pruned to its cap; never anything else on the host.
+export async function clean(cfg: Cluster, plan: Plan): Promise<Cleaned> {
+  const df = host.df();
+  if (!df) {
+    warn('docker system df did not answer: Docker was not cleaned');
+    return { images: [], volumes: [], build_cache: 0, freed: 0 };
+  }
+  const p = gcPlan(df, cacheCap(cfg), builtDangling());
+  const gone = await removeEach(plan, 'image', p.images, (name) => ['docker', 'rmi', name]);
+  const volumes = await removeEach(plan, 'volume', p.volumes, (name) => ['docker', 'volume', 'rm', name]);
+  const cache = p.cacheOver ? await pruneCacheToCap(plan, p) : 0;
+  const freed = [...gone, ...volumes].reduce((n, r) => n + r.bytes, cache);
+  if (gone.length || volumes.length || cache) say(`  Docker: ${plan.dry ? 'would free' : 'freed'} about ${gb(freed)}`);
+  else say(`  Docker: nothing of agentlab's to clean (build cache within its ${gb(p.cacheCap)})`);
+  if (!plan.dry && wslhost.requestCompaction(cfg, freed, 'Docker clean')) {
+    say(`  the WSL disk is compacted at ${cfg.wsl.compact_time}, so Windows gets the space back`);
+  }
+  return { images: gone, volumes, build_cache: cache, freed };
+}
+
+// What building `names` adds, about: the images they replace (a new one is about as big), else the build cache's cap.
+export function growth(cfg: Cluster, names: readonly images.ImageName[]): number {
+  if (!names.length) return 0;
+  const refs = new Set(names.map((n) => images.ref(cfg, n)));
+  const rows = (host.df()?.Images ?? []).filter((i) => refs.has(`${i.Repository}:${i.Tag}`));
+  return rows.reduce((n, i) => n + dockerBytes(i.UniqueSize), 0) || cacheCap(cfg);
+}
+
+// Clean first, then refuse `what` (a Failed, exit 1) when the budget is at its block level or `adding` bytes would not
+// fit; a dry run only warns.
+export async function guard(cfg: Cluster, plan: Plan, what: string, adding = 0): Promise<void> {
+  await clean(cfg, plan);
+  const why = refusal(host.budget(cfg), what, adding);
+  if (!why) return;
+  if (plan.dry) warn(why);
+  else throw new Failed(why);
+}

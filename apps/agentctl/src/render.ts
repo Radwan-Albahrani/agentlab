@@ -1,6 +1,7 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
 import { hubAddress } from '@agentlab/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/contracts/accounts';
+import { POOL_DIR } from '@agentlab/storage';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -371,6 +372,8 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     init: true,
     environment: hubEnv,
     volumes: hubVolumes,
+    // the pool's own folders (the host agent's home, backups) are hidden behind an empty, read-only tmpfs
+    tmpfs: [`${storageRoot(cfg)}/${POOL_DIR}:ro,size=4k,mode=0700`],
     extra_hosts: ['host.docker.internal:host-gateway'],
     networks: { [EDGE_NETWORK]: { aliases: ['hub'] }, [DOCKET_NETWORK]: { aliases: ['hub'] } },
     mem_limit: '512m',
@@ -911,7 +914,7 @@ export function allFiles(cfg: Cluster): Map<string, string> {
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(
       `compose/${stack}/docker-compose.yml`,
-      dump(stamped(body(cfg, stack, kind, key)), `${stack}. ${GENERATED}`),
+      dump(stamped(rotated(body(cfg, stack, kind, key))), `${stack}. ${GENERATED}`),
     );
   }
   for (const who of channels.people(cfg)) out.set(`channels/${who}/channels.json`, channels.channelsFile(cfg, who));
@@ -968,6 +971,17 @@ function body(cfg: Cluster, stack: string, kind: StackKind, key: string | null):
       return companion(cfg, c);
     }
   }
+}
+
+// Every container's log is rotated, whatever the host's Docker defaults: at most 3 files of 10 MB each.
+export const LOGGING = { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } };
+
+export function rotated(doc: Doc): Doc {
+  const services = doc['services'];
+  if (typeof services === 'object' && services !== null) {
+    for (const svc of Object.values(services as Record<string, Doc>)) svc['logging'] = LOGGING;
+  }
+  return doc;
 }
 
 export const RENDERED_LABEL = 'agentlab.rendered';

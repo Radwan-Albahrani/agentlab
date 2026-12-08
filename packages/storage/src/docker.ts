@@ -65,3 +65,86 @@ export function volumeBytes(df: SystemDf): number {
 export function buildCacheBytes(df: SystemDf): number {
   return (df.BuildCache ?? []).reduce((n, c) => n + dockerBytes(c.Size), 0);
 }
+
+// --- What the GC removes (agentctl after every build and deploy, `agentctl storage clean`, the host's janitor) -------
+
+// Every image agentctl builds carries this label (the hash of what it was built from), dangling ones too.
+export const SOURCE_LABEL = 'agentlab.source';
+// The local tags kept: agentlab/<name>:latest is what the stacks run, agentlab/agent:previous what a rollback goes back to.
+export const KEPT_TAGS: ReadonlySet<string> = new Set(['latest', 'previous']);
+// The agent image and the host's Valkey are built from it: its newest version stays.
+export const VALKEY_IMAGE = 'agentlab/valkey';
+
+export interface Removal {
+  name: string; // repository:tag, an untagged image's ID, or a volume's name
+  bytes: number; // about what removing it frees
+}
+
+export interface GcPlan {
+  images: Removal[];
+  volumes: Removal[];
+  cacheCap: number; // the build cache's cap in bytes
+  cacheOver: number; // its bytes past the cap
+}
+
+function newestValkey(images: readonly DfImage[]): string {
+  const tags = images.filter((i) => i.Repository === VALKEY_IMAGE).map((i) => i.Tag);
+  return tags.toSorted((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0] ?? '';
+}
+
+// agentlab's images no container uses, but the kept tags and the newest Valkey; untagged ones only when agentlab built
+// them (`built`: the IDs of those with SOURCE_LABEL or CHECK_LABEL). Never any other image on the host.
+export function unusedImages(df: SystemDf, built: ReadonlySet<string> = new Set()): Removal[] {
+  const all = df.Images ?? [];
+  const valkey = newestValkey(all);
+  const kept = (i: DfImage): boolean =>
+    (i.Repository.startsWith('agentlab/') && KEPT_TAGS.has(i.Tag)) ||
+    (i.Repository === VALKEY_IMAGE && i.Tag === valkey);
+  const goes = (i: DfImage): boolean =>
+    i.Containers === '0' && !kept(i) && (i.Repository === '<none>' ? built.has(i.ID) : isAgentlabImage(i.Repository));
+  // an image's bytes count once, and not at all while another of its tags stays
+  const counted = new Set(all.filter((i) => !goes(i)).map((i) => i.ID));
+  return all.filter(goes).map((i) => {
+    const bytes = counted.has(i.ID) ? 0 : dockerBytes(i.UniqueSize);
+    counted.add(i.ID);
+    return { name: i.Repository === '<none>' || i.Tag === '<none>' ? i.ID : `${i.Repository}:${i.Tag}`, bytes };
+  });
+}
+
+// agentlab's volumes (named agentlab-*, or labelled CHECK_LABEL) no container uses.
+export function unusedVolumes(df: SystemDf): Removal[] {
+  return (df.Volumes ?? [])
+    .filter((v) => isAgentlabVolume(v) && v.Links === '0')
+    .map((v) => ({ name: v.Name, bytes: dockerBytes(v.Size) }));
+}
+
+export function gcPlan(df: SystemDf, cacheCap: number, built: ReadonlySet<string> = new Set()): GcPlan {
+  return {
+    images: unusedImages(df, built),
+    volumes: unusedVolumes(df),
+    cacheCap,
+    cacheOver: Math.max(0, buildCacheBytes(df) - cacheCap),
+  };
+}
+
+// The untagged images agentlab built, one listing per label (Docker ANDs its filters).
+export const BUILT_DANGLING: readonly string[][] = [SOURCE_LABEL, CHECK_LABEL].map((label) => [
+  'docker',
+  'images',
+  '-q',
+  '--no-trunc',
+  '--filter',
+  'dangling=true',
+  '--filter',
+  `label=${label}`,
+]);
+
+// BuildKit's cache pruned down to its cap (Docker 28 and later; --keep-storage before).
+export function pruneCache(cap: number, old = false): string[] {
+  return ['docker', 'builder', 'prune', '-f', old ? '--keep-storage' : '--max-used-space', String(cap)];
+}
+
+// What a prune printed it freed ("Total:	1.2GB"), 0 when it does not say.
+export function prunedBytes(out: string): number {
+  return dockerBytes(/Total(?: reclaimed space)?:\s*(\S+)/.exec(out)?.[1] ?? '');
+}

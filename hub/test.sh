@@ -5,7 +5,7 @@
 #   check            web app: types, lint, format, unit tests, production build (FIX=1: autofix first)
 #   build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test-<this checkout>, so checkouts
 #                    side by side never run on each other's builds); check it first with `check`
-#   clean [tag]      remove the images `build` made (default: this checkout's)
+#   clean [tag]      remove the images `build` made (default: this checkout's; `instance stop` does it too)
 #   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (apps/hub/test/instance.ts), with
 #                    fake agents and host, a real seeded Docket of its own (apps/docket/test/instance.ts, on
 #                    7239), sign-in off and no phone pushes
@@ -35,8 +35,14 @@ POOL=()  # on an agentlab host the containers share the agents' memory pool (bui
 
 die() { echo "error: $*" >&2; exit 1; }
 
+# A cache volume kept between runs, labelled so agentlab's GC can remove it while no check uses it (a bare `-v name:`
+# would make it unlabelled).
+cache_volume() { docker volume create --label agentlab.check=1 "$1" >/dev/null 2>&1 || true; }
+
 cmd_check() {
   # Bun installs (always from the frozen bun.lock: FIX fixes code, never moves dependencies) and runs every tool.
+  cache_volume agentlab-hub-web-modules
+  cache_volume agentlab-hub-e2e-check-modules
   docker run "${POOL[@]}" --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${HUB}/web:/web" -v agentlab-hub-web-modules:/web/node_modules \
     -v agentlab-hub-e2e-check-modules:/web/e2e/node_modules -w /web "${BUN}" sh -c '
     set -eo pipefail
@@ -57,8 +63,8 @@ cmd_check() {
 # shellcheck disable=SC2120  # the tag is optional: `all` builds the default one
 cmd_build() {
   local tag=${1:-${TEST_TAG}}
-  docker build -q -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${tag}" "${REPO}" >/dev/null || return 1
-  docker build -q -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  docker build -q --label agentlab.check=1 -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  docker build -q --label agentlab.check=1 -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${tag}" "${REPO}" >/dev/null || return 1
   docker images "${TAG}:${tag}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 }
 
@@ -82,11 +88,14 @@ wait_up() {
   return 1
 }
 
+# Every hub of this slot, however many the last start made.
+instance_rm() { docker ps -aq --filter "name=^${NAME}-" | xargs -r docker rm -f >/dev/null 2>&1; }
+
 cmd_instance() {
   local image=${IMAGE:-${TAG}:${TEST_TAG}} docket_image=${DOCKET_IMAGE:-${DOCKET_TAG}:${TEST_TAG}} i
   case "${1:-}" in
     start)
-      cmd_instance stop >/dev/null
+      instance_rm
       # the images' own hub, web app and Docket with the test helpers beside their code; each keeps its data inside.
       # No health check: the images' probes ask port 8080, these answer on their own ports (wait_up checks them)
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
@@ -104,8 +113,9 @@ cmd_instance() {
       done
       echo "throwaway hubs on http://127.0.0.1:${TEST_PORT} to $((TEST_PORT + ${HUBS:-1} - 1))" ;;
     stop)
-      # every hub of this slot, however many the last start made
-      docker ps -aq --filter "name=^${NAME}-" | xargs -r docker rm -f >/dev/null 2>&1
+      instance_rm
+      # the end of a run on `build`'s images: they go too (an image another slot still runs stays)
+      [ -n "${IMAGE:-}${DOCKET_IMAGE:-}" ] || cmd_clean "${TEST_TAG}" >/dev/null
       echo stopped ;;
     *) die "usage: test.sh instance start|stop" ;;
   esac
@@ -119,11 +129,13 @@ cmd_e2e() {
   # Playwright needs its own image (browsers and their libraries) and runs on Node; Bun installs its packages
   # once per Bun version, and never over a copy another run is executing
   local bin=agentlab-hub-bun-${BUN##*:}
+  cache_volume "${bin}"
   docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN}" \
     sh -c '[ -x /out/bun ] || { cp /usr/local/bin/bun /out/bun.$$ && mv /out/bun.$$ /out/bun; }'
   # E2E_MODULES=host: the e2e folder's node_modules are installed already (CI restores them), else a volume of their own
   local modules=(-v agentlab-hub-e2e-modules:/e2e/node_modules) install='/opt/bun/bun install --frozen-lockfile --silent &&'
   [ "${E2E_MODULES:-}" = host ] && modules=() install=''
+  [ "${#modules[@]}" -eq 0 ] || cache_volume agentlab-hub-e2e-modules
   # SHARD=i/n: Playwright's own shard; TEST_LIST=<file in e2e/>: only the tests it lists (CI deals them by time);
   # REPORT=<file in e2e/>: also a JSON report there (CI keeps main's times from it)
   local only="${SHARD:+--shard=${SHARD}} ${TEST_LIST:+--test-list=/e2e/${TEST_LIST}} ${REPORT:+--reporter=list,json}"
@@ -148,11 +160,11 @@ cmd_browser() {
   local run_tag=run-$$-${RANDOM}
   if [ -z "${IMAGE:-}" ]; then
     IMAGE=${TAG}:${run_tag} OWN+=("${IMAGE}")
-    docker build -q -f "${REPO}/apps/hub/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
+    docker build -q --label agentlab.check=1 -f "${REPO}/apps/hub/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
   fi
   if [ -z "${DOCKET_IMAGE:-}" ]; then
     DOCKET_IMAGE=${DOCKET_TAG}:${run_tag} OWN+=("${DOCKET_IMAGE}")
-    docker build -q -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
+    docker build -q --label agentlab.check=1 -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
   fi
   local claimed='' listening
   HUBS=${HUBS:-6}

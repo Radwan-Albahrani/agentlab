@@ -355,6 +355,26 @@ describe('chores', () => {
     expect((await rejection(deps?.run({}, fakeJob('d-2'), live))).message).toBe('no result line');
   });
 
+  test('heavy jobs never start while the disk budget is at its block level: they fail at once with why', async () => {
+    const fake = fakeHost();
+    const at = Date.now() / 1000;
+    const part = { key: 'pool', label: 'Agents', bytes: 90e9, cap: 62e9 };
+    fake.host.store.dump('usage.json', {
+      budget: { at, budget: 100e9, used: 96e9, pct: 96, level: 'block', parts: [part] },
+    });
+    const all = handlers(fake.host, {});
+    for (const [name, data, what] of [
+      ['deps-upgrade', {}, 'The dependency upgrade'],
+      ['backup', {}, 'The backup'],
+      ['convert', { disk: 'pool', by: 'admin' }, 'Converting the pool disk'],
+    ] as const) {
+      const error = await rejection(all.find((h) => h.def.name === name)?.run(data, fakeJob(`${name}-1`), live));
+      expect(error).toBeInstanceOf(UnrecoverableError);
+      expect(error.message).toStartWith(`${what} refused: agentlab uses 96 GB of its 100 GB disk budget (96%`);
+    }
+    expect(fake.calls).toEqual([]); // nothing ran
+  });
+
   test("a chore that threw fails with its own reason, never Bun's crash report around it", async () => {
     const fake = fakeHost();
     const why = 'could not start from the release: ENOENT: no such file or directory';

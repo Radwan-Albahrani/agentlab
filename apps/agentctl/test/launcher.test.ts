@@ -103,7 +103,7 @@ describe('Launcher', () => {
   );
 
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
-    'switching back to an old release keeps it, the two used before it and the last good one, and nothing through the current link',
+    'switching releases keeps the new one and one other (the last good one, else the one used last), and one other Bun',
     () => {
       const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
       try {
@@ -131,9 +131,24 @@ describe('Launcher', () => {
         expect(again.out).toStartWith('usage: agentctl');
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/apps/agentctl/src/main.ts`)).toBe(true);
-        expect(readdirSync(`${d}/rel`).sort()).toEqual(
-          ['.lock', `${head}-none`, 'a-none', 'b-none', 'c-none', 'current', 'good'].sort(),
-        );
+        expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'a-none', 'current', 'good'].sort());
+        // the good one is current: the newest other stays; of the Bun versions, current and the newest other
+        rmSync(`${d}/rel/good`);
+        symlinkSync(`${head}-none`, `${d}/rel/good`);
+        for (const [i, other] of ['x-none', 'y-none'].entries()) {
+          mkdirSync(`${d}/rel/${other}`);
+          writeFileSync(`${d}/rel/${other}/.built`, '');
+          utimesSync(`${d}/rel/${other}`, 3000 + i, 3000 + i);
+        }
+        for (const [i, v] of ['1.0.0', '1.1.0'].entries()) {
+          mkdirSync(`${d}/bun/${v}`);
+          utimesSync(`${d}/bun/${v}`, 3000 + i, 3000 + i);
+        }
+        rmSync(`${d}/rel/current`);
+        symlinkSync('a-none', `${d}/rel/current`);
+        expect(run([LAUNCHER, '--help'], env).out).toStartWith('usage: agentctl');
+        expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'y-none', 'current', 'good'].sort());
+        expect(readdirSync(`${d}/bun`).sort()).toEqual(['1.1.0', '1.4.5', 'current']);
       } finally {
         rmSync(d, { recursive: true, force: true });
       }

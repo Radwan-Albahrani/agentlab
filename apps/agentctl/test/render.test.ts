@@ -258,8 +258,8 @@ google_client_secret_file = "/s/secret"
     expect(rules.indexOf('delete table inet agentlab')).toBeLessThan(rules.indexOf('table inet agentlab {'));
   });
 
-  // a clean stop (Docker or WSL restarting) must not leave a service down
-  test('every service of every stack comes back after Docker restarts', () => {
+  // a clean stop (Docker or WSL restarting) must not leave a service down, nor a chatty one fill the disk
+  test('every service of every stack comes back after Docker restarts, its log rotated', () => {
     const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\n`);
     const docs: [string, Rec][] = [
       ['core', render.core(c)],
@@ -273,6 +273,17 @@ google_client_secret_file = "/s/secret"
     );
     expect(policies.map(([name]) => name)).toContain('companion/queue');
     expect(policies.filter(([, restart]) => restart !== 'unless-stopped')).toEqual([]);
+    // and keeps at most 30 MB of log, in every compose file written
+    const composed = [...render.allFiles(c)].filter(([rel]) => rel.endsWith('docker-compose.yml'));
+    const logging = composed.flatMap(([rel, text]) =>
+      Object.entries(rec(rec(Bun.YAML.parse(text))['services'])).map(([name, svc]) => [
+        `${rel}/${name}`,
+        rec(svc)['logging'],
+      ]),
+    );
+    expect(logging.map(([name]) => name)).toContain('compose/agentlab-core/docker-compose.yml/hub');
+    expect(logging.length).toBeGreaterThanOrEqual(policies.length);
+    expect(logging.filter(([, l]) => JSON.stringify(l) !== JSON.stringify(render.LOGGING))).toEqual([]);
   });
 
   test("a companion runs the agent's checkout read-only", () => {
@@ -522,6 +533,8 @@ describe('Migration (rendering)', () => {
   test('the hub mounts the storage root, not each agent', () => {
     const hub = render.core(resolve(ONE)).services['hub'];
     expect(strings(at(hub, 'volumes'))).toContain('/srv/agentlab/agents:/srv/agentlab/agents');
+    // but never the host agent's home or the backups the pool also holds
+    expect(strings(at(hub, 'tmpfs'))).toEqual(['/srv/agentlab/agents/.agentlab:ro,size=4k,mode=0700']);
     const more = resolve(ONE.replace('id = "sara"', 'id = "sara2"'));
     expect(at(render.core(more).services, 'hub', 'volumes')).toEqual(at(hub, 'volumes'));
     const pp = render.core(resolve(ONE, { storage__mode: 'per-person' })).services['hub'];

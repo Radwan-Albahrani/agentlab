@@ -19,6 +19,7 @@ export const JANITOR_AT = 90; // % full: the cleanup runs now rather than at its
 export const SCAN_EVERY_S = 3 * 3600; // per-folder breakdown of what each agent stores
 export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
 export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)
+export const BUDGET_EVERY_S = 600; // the disk budget ([storage] budget) is measured again this often, and after a cleanup
 
 // Alerts to admins' phones (watch/alerts.ts): how often it looks, and when memory counts as under pressure.
 export const ALERTS_EVERY_MS = 15_000;

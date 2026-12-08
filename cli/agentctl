@@ -105,6 +105,7 @@ install_bun() {
 use_bun() {
   [ -x "$BUN_ROOT/$1/bun" ] || install_bun "$1"
   [ "$(readlink "$BUN_ROOT/current" 2>/dev/null || true)" = "$1" ] && return 0
+  touch "$BUN_ROOT/$1" # when it was last switched to: the launcher keeps the newest other Bun
   ln -sfn "$1" "$BUN_ROOT/current.new"
   mv -T "$BUN_ROOT/current.new" "$BUN_ROOT/current"
 }
@@ -181,13 +182,19 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
   use_bun "$(version_of "$RELEASES/$name")"
   ln -sfn "$name" "$RELEASES/current.new"
   mv -T "$RELEASES/current.new" "$RELEASES/current"
-  # current, the two releases used before it and the last good one (the `good` link agentctl update keeps) stay, so a
-  # rollback is only a re-link; never through the current link
+  # current and one other release stay, so a rollback is only a re-link: the last good one (the `good` link agentctl
+  # update keeps) when it is another, else the one used last; never through the current link
   touch "$RELEASES/$name"
-  good=$(readlink "$RELEASES/good" 2>/dev/null || true)
+  keep=$(readlink "$RELEASES/good" 2>/dev/null || true)
+  if [ "$keep" = "$name" ] || [ ! -d "$RELEASES/${keep:-none}" ]; then
+    keep=$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name '*.tmp' -printf '%T@ %f\n' |
+      sort -rn | head -n1 | cut -d' ' -f2-)
+  fi
   find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -name '*.tmp' -exec rm -rf {} +
-  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name "${good:-$name}" -printf '%T@ %p\n' |
-    sort -rn | tail -n +3 |
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name "${keep:-$name}" -exec rm -rf {} +
+  # the same for Bun: the one current runs on and the one used before it
+  bun_now=$(readlink "$BUN_ROOT/current")
+  find "$BUN_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name "$bun_now" -printf '%T@ %p\n' | sort -rn | tail -n +2 |
     cut -d' ' -f2- | while read -r old; do rm -rf "$old"; done
   flock -u 9
 fi

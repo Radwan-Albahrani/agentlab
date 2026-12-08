@@ -1,10 +1,14 @@
 // What agentlab itself left on the host, found only by agentlab's own labels and names (nothing else on the machine is
 // ever looked at): finished containers of checks (agentlab.check) and stopped containers of rendered stacks
 // (agentlab.rendered) that a newer one replaced or whose stack is gone, agent networks (io.agentlab.cluster) of agents
-// no longer in the cluster, check volumes nothing uses, and agentctl's temporary folders.
+// no longer in the cluster, agentlab's volumes and images nothing uses, the build cache past its cap, and agentctl's
+// temporary folders.
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { sizeBytes } from '@agentlab/cluster';
 import type { CleanupItem } from '@agentlab/contracts/host';
+import { caps, gb } from '@agentlab/storage';
+import { BUILT_DANGLING, gcPlan, isAgentlabVolume, pruneCache, prunedBytes, SystemDf } from '@agentlab/storage/docker';
 import type { Host } from '../context.ts';
 import { labels, stacks } from '../watch/inventory.ts';
 import { MOUNTS } from '../watch/storage.ts';
@@ -18,7 +22,6 @@ const RENDERED = 'agentlab.rendered';
 const NETWORK = 'io.agentlab.cluster'; // agentctl's label on the networks it makes, valued with the cluster's name
 const PROJECT = 'com.docker.compose.project';
 const SERVICE = 'com.docker.compose.service';
-const CHECK_VOLUME = 'agentlab-check-tests-'; // scripts/check.sh's queue volume
 const TEMP = /^agentlab-(template|objects|merge|peek)-/; // agentctl's mkdtemp prefixes
 const FINISHED = new Set(['exited', 'dead', 'created']);
 
@@ -141,10 +144,11 @@ export async function networks(host: Host, dry: boolean, now = Date.now() / 1000
   return out;
 }
 
+// agentlab's volumes (isAgentlabVolume) nothing uses, once CHECK_HOURS old: a check's may be about to be mounted.
 export async function volumes(host: Host, dry: boolean, now = Date.now() / 1000): Promise<CleanupItem[]> {
   const ls = ['docker', 'volume', 'ls', '--filter', 'dangling=true', '--format', '{{json .}}'];
   const names = rows((await host.run(ls)).out)
-    .filter((r) => (r['Name'] ?? '').startsWith(CHECK_VOLUME) || CHECK in labels(r['Labels']))
+    .filter((r) => isAgentlabVolume({ Name: r['Name'] ?? '', Labels: r['Labels'] ?? '' }))
     .map((r) => r['Name'] ?? '');
   if (!names.length) return [];
   const created = new Map<string, number>();
@@ -159,16 +163,56 @@ export async function volumes(host: Host, dry: boolean, now = Date.now() / 1000)
     const age = now - (created.get(name) ?? now);
     out.push(
       age < CHECK_HOURS * 3600
-        ? item('volume', name, 'skipped', `a check's, unused; made ${hours(age)} ago`)
+        ? item('volume', name, 'skipped', `agentlab's, unused; made ${hours(age)} ago`)
         : await remove(
             host,
             dry,
             ['docker', 'volume', 'rm', name],
-            item('volume', name, 'cleaned', "a check's, nothing uses it"),
+            item('volume', name, 'cleaned', "agentlab's, nothing uses it"),
           ),
     );
   }
   return out;
+}
+
+// agentlab's images nothing uses (the tags the stacks run and a rollback needs stay) and the build cache past its cap
+// ([storage] budget's share), by the same rules agentctl applies after each build and deploy.
+export async function images(host: Host, dry: boolean): Promise<CleanupItem[]> {
+  const { code, out } = await host.run(['docker', 'system', 'df', '-v', '--format', 'json'], { timeoutMs: 120_000 });
+  let df: SystemDf;
+  try {
+    df = SystemDf.parse(JSON.parse(out.split('\n').find((l) => l.startsWith('{')) ?? ''));
+  } catch {
+    return code === 0 ? [item('docker', "agentlab's images", 'failed', "docker system df's answer did not parse")] : [];
+  }
+  const built = new Set<string>();
+  for (const cmd of BUILT_DANGLING) {
+    const got = await host.run(cmd);
+    if (got.code === 0) for (const id of got.out.split('\n')) if (id.trim()) built.add(id.trim());
+  }
+  const cap = caps(sizeBytes(host.cluster().storage.budget || '100G'))['build-cache'];
+  const p = gcPlan(df, cap, built);
+  const items: CleanupItem[] = [];
+  for (const r of p.images) {
+    const done = { ...item('docker', r.name, 'cleaned', "agentlab's image, no container uses it"), bytes: r.bytes };
+    items.push(await remove(host, dry, ['docker', 'rmi', r.name], done));
+  }
+  if (p.cacheOver) {
+    const why = `the build cache, ${gb(p.cacheOver)} past its ${gb(cap)} cap`;
+    const done = { ...item('docker', 'build cache', 'cleaned', why), bytes: p.cacheOver };
+    if (dry) items.push(done);
+    else {
+      let got = await host.run(pruneCache(cap), { timeoutMs: 600_000 });
+      if (got.code && got.out.includes('unknown flag'))
+        got = await host.run(pruneCache(cap, true), { timeoutMs: 600_000 });
+      items.push(
+        got.code
+          ? { ...done, outcome: 'failed', why: got.out.trim().split('\n').at(-1)?.slice(0, 200) ?? '' }
+          : { ...done, bytes: prunedBytes(got.out) || p.cacheOver },
+      );
+    }
+  }
+  return items;
 }
 
 function mountPoints(mounts: string): string[] {
@@ -208,6 +252,7 @@ export async function leftovers(host: Host, dry: boolean): Promise<CleanupItem[]
     ...(await containers(host, dry)),
     ...(await networks(host, dry)),
     ...(await volumes(host, dry)),
+    ...(await images(host, dry)),
     ...temps(dry),
   ];
 }

@@ -13,7 +13,11 @@
     "@agentlab/queue": "workspace:*",
     "@agentlab/releases": "workspace:*",
     "@agentlab/requests": "workspace:*",
+    "@agentlab/storage": "workspace:*",
+    "@agentlab/t3": "workspace:*",
+    "@agentlab/t3db": "workspace:*",
     "bullmq": "6.7.10",
+    "effect": "4.1.7",
     "fastify": "5.12.8",
     "xstate": "5.33.4",
     "zod": "4.6.7"

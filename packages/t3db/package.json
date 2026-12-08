@@ -10,7 +10,8 @@
     "./snapshot": "./src/snapshot.ts",
     "./stopped": "./src/stopped.ts",
     "./turns": "./src/turns.ts",
-    "./watch": "./src/watch.ts"
+    "./watch": "./src/watch.ts",
+    "./worktrees": "./src/worktrees.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.6"

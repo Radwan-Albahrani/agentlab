@@ -1,5 +1,6 @@
-// Boot-time mount of cluster.json's storage images, before Docker starts (agentlab-disks.service); creating and growing
-// them is `agentctl apply`'s job.
+// Boot-time mount of cluster.json's storage images, before Docker starts (agentlab-disks.service), then the folders kept
+// in the pool bound where they belong; creating and growing them is `agentctl apply`'s job.
+import { poolFolders } from '@agentlab/storage';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Run } from './run.ts';
@@ -9,6 +10,7 @@ interface Loose {
   data?: string;
   storage?: { mode?: string; pool_size?: string; pool_image?: string };
   agents?: { storage_unit?: string }[];
+  host_agent?: { folder?: string };
 }
 
 // [image, mount point] pairs: the shared pool image, or one image per person's disk.
@@ -18,6 +20,15 @@ export function units(cfg: Loose): [string, string][] {
   if ((st.mode ?? 'shared') === 'shared') return st.pool_size ? [[st.pool_image ?? '', `${data}/agents`]] : [];
   const mounts = [...new Set((cfg.agents ?? []).map((a) => a.storage_unit ?? '').filter(Boolean))].sort();
   return mounts.map((m) => [`${data}/disks/${basename(m)}.img`, m]);
+}
+
+// [subvolume, where it belongs] of each folder agentctl has moved into the shared pool (until then a plain folder).
+export function binds(cfg: Loose, exists: (path: string) => boolean = existsSync): [string, string][] {
+  const st = cfg.storage ?? {};
+  if ((st.mode ?? 'shared') !== 'shared' || !st.pool_size) return [];
+  return poolFolders(cfg.data ?? '/srv/agentlab', cfg.host_agent?.folder ?? '')
+    .filter(([, , sub]) => exists(sub))
+    .map(([, path, sub]) => [sub, path]);
 }
 
 // Mount options as agentctl's disks: btrfs compressed (its module loaded first: WSL's kernel has it as a module).
@@ -61,6 +72,13 @@ export async function mountStorage(
     mkdirSync(mount, { recursive: true });
     const { code, out } = await run(['mount', '-o', await options(run, image), image, mount]);
     say(code === 0 ? `mounted ${image} at ${mount}` : `${image}: ${out.trim()}`);
+    if (code !== 0) failed += 1;
+  }
+  for (const [sub, path] of binds(cfg)) {
+    if (mounted(path)) continue;
+    mkdirSync(path, { recursive: true });
+    const { code, out } = await run(['mount', '--bind', sub, path]);
+    say(code === 0 ? `bound ${sub} at ${path}` : `${sub}: ${out.trim()}`);
     if (code !== 0) failed += 1;
   }
   return failed ? 1 : 0;

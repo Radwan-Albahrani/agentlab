@@ -16,6 +16,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { SafeFolder } from '@agentlab/files/safe';
+import { Budget, poolDisk } from '@agentlab/storage';
 import { basename, dirname, join } from 'node:path';
 import { agentDir, notAFolder, refused } from './agentfolder.ts';
 import { person, type AgentCfg, type Cluster } from './config.ts';
@@ -99,6 +100,13 @@ export function autoSize(cfg: Cluster, owners: Set<string>): string {
   return `${share}g`;
 }
 
+// The shared pool's size: the storage budget less the caps of what lives outside it, or a smaller pool_size.
+export function poolSize(cfg: Cluster): string {
+  const share = poolDisk(sizeBytes(cfg.storage.budget));
+  const set = cfg.storage.pool_size ? sizeBytes(cfg.storage.pool_size) : share;
+  return `${Math.floor(Math.min(set, share) / GIB)}g`;
+}
+
 // The images to keep mounted; [] for a plain shared folder.
 export function units(cfg: Cluster): Unit[] {
   const { storage: st, data } = cfg;
@@ -109,7 +117,7 @@ export function units(cfg: Cluster): Unit[] {
         name: 'pool',
         image: st.pool_image,
         mount: `${data}/agents`,
-        size: st.pool_size,
+        size: poolSize(cfg),
         stacks: stacksOf(cfg, cfg.agents),
       },
     ];
@@ -682,6 +690,12 @@ export function stored(cfg: Cluster): [Map<string, number>, number] {
   const out = new Map<string, number>();
   for (const i of items) if (i['path'] === '') out.set(String(i['agent']), Number(i['bytes']));
   return [out, Number(scan['at'] ?? 0)];
+}
+
+// The disk budget as the watcher last measured it, null before its first measurement.
+export function budget(cfg: Cluster): Budget | null {
+  const got = Budget.safeParse(loadObject(`${cfg.data}/hub/watch/usage.json`)['budget']);
+  return got.success ? got.data : null;
 }
 
 export function du(path: string): number {

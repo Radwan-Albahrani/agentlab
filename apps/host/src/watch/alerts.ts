@@ -1,5 +1,6 @@
 // Alerts to the admins' phones, before things die: memory pressure, a container autoheal restarted, a service down, the
-// out-of-band watchdog having restarted the host. Each incident (a key: 'memory', 'autoheal:<container>', ...) runs
+// out-of-band watchdog having restarted the host, the disk budget or an agent's disk filling up (whose agents are also
+// told in their T3). Each incident (a key: 'memory', 'autoheal:<container>', ...) runs
 // its own machine, ok → pressure → alerted → clearing → recovered → ok, persisted in alerts.json; entering alerted or
 // recovered writes one notice there (the hub pushes it) and a line in the activity log. One alert per incident, one
 // recovery note when it clears.
@@ -7,9 +8,15 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/cluster';
-import type { AlertKind, AlertNotice, Container } from '@agentlab/contracts/host';
+import type { AlertKind, AlertNotice, Container, Usage } from '@agentlab/contracts/host';
+import * as disk from '@agentlab/storage';
+import { asHostAgent, inContainer, type Cli, type Exec, type ExecOptions } from '@agentlab/t3';
+import { notice } from '@agentlab/t3/host';
+import { Effect } from 'effect';
 import { assign, setup, transition } from 'xstate';
 import type { Host } from '../context.ts';
+import { container } from '../janitor/janitor.ts';
+import type { Run } from '../run.ts';
 import {
   ALERT_BACKLOG_S,
   MEMORY_AVAILABLE_MIN,
@@ -19,8 +26,10 @@ import {
   MEMORY_SOME_AVG10,
   MEMORY_STALL_MIN,
   NOTICES_KEPT,
+  REARM_BELOW,
 } from '../settings.ts';
 import { now } from '../store.ts';
+import { hostAgentFolder, sharesOf, type Share } from './storage.ts';
 
 export type AlertState = 'ok' | 'pressure' | 'alerted' | 'clearing' | 'recovered';
 export type AlertEvent = { type: 'bad'; at: number } | { type: 'good'; at: number } | { type: 'fire'; at: number };
@@ -118,6 +127,7 @@ export const KINDS: Readonly<Record<AlertKind, { holdS: number; clearS: number; 
   autoheal: { holdS: 0, clearS: 120, recoveryNote: true },
   services: { holdS: 300, clearS: 120, recoveryNote: true },
   watchdog: { holdS: 0, clearS: 0, recoveryNote: false }, // reported once the host is back: nothing left to clear
+  storage: { holdS: 0, clearS: 0, recoveryNote: true }, // a level crossed is one already: it clears REARM_BELOW under
 };
 
 export function fresh(kind: AlertKind): Persisted {
@@ -138,6 +148,13 @@ export interface Reading {
   alert: Text;
   recovered: Text;
   quiet?: boolean; // its alert is not urgent, and its recovery is not worth a push
+  tell?: Tell; // agents told in their T3 when it alerts
+}
+
+// A short notice for agents' T3 chats: agent ids, HOST_AGENT for the host agent.
+export interface Tell {
+  agents: string[];
+  text: string;
 }
 
 export interface AlertsFile {
@@ -700,6 +717,203 @@ export function watchdogReadings(path: string, file: AlertsFile, at = now()): Re
   return file.machines['watchdog'] ? [{ key: 'watchdog', kind: 'watchdog', event: 'good', ...texts }] : [];
 }
 
+export const HOST_AGENT = 'host agent'; // the host agent among the agents told (an agent's id has no space)
+const FREE = 'Free space (sudo agentctl storage clean) or raise [storage] budget.';
+const KEEP_SMALL = 'Keep new files small, and remove build outputs and downloads you made that are no longer needed.';
+
+type Said = Pick<Reading, 'alert' | 'recovered' | 'tell'>;
+
+// 'bad' from `level` %, and while its incident is open, until REARM_BELOW points under it.
+function past(file: AlertsFile, key: string, pct: number, level: number): AlertEvent['type'] {
+  if (pct >= level) return 'bad';
+  return file.machines[key] && pct >= level - REARM_BELOW ? 'bad' : 'good';
+}
+
+// A subject's two incidents: one from WARN_AT %, one from BLOCK_AT % whose clearing is quiet (the first says it).
+function levels(file: AlertsFile, key: string, pct: number, warn: Said, block: Omit<Said, 'recovered'>): Reading[] {
+  const blockKey = `${key}:block`;
+  const blocked = past(file, blockKey, pct, disk.BLOCK_AT);
+  return [
+    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), ...warn },
+    {
+      key: blockKey,
+      kind: 'storage',
+      event: blocked,
+      ...block,
+      recovered: warn.recovered,
+      ...(blocked === 'good' ? { quiet: true } : {}),
+    },
+  ];
+}
+
+// A subject that crosses both levels in one look gets the BLOCK_AT alert alone.
+function oneCrossing(file: AlertsFile, notices: AlertNotice[]): AlertNotice[] {
+  const alerted = new Set(notices.filter((n) => n.phase === 'alert').map((n) => n.key));
+  const drop = new Set(notices.filter((n) => n.phase === 'alert' && alerted.has(`${n.key}:block`)).map((n) => n.id));
+  file.notices = file.notices.filter((n) => !drop.has(n.id));
+  return notices.filter((n) => !drop.has(n.id));
+}
+
+export function budgetReadings(b: disk.Budget, file: AlertsFile, agents: string[]): Reading[] {
+  const pct = Math.round(b.pct);
+  const used = `agentlab uses ${disk.gb(b.used)} of its ${disk.gb(b.budget)} disk budget (${b.pct}%).`;
+  const largest = `Largest: ${disk.largest(b)}.`;
+  return levels(
+    file,
+    'storage:budget',
+    b.pct,
+    {
+      alert: {
+        title: `Disk budget ${pct}% used`,
+        body: `${used} ${largest} At ${disk.BLOCK_AT}% new builds and heavy jobs are blocked. ${FREE}`,
+      },
+      recovered: { title: `Disk budget back to ${pct}%`, body: used },
+      tell: {
+        agents,
+        text:
+          `Notice from agentlab: the machine's disk budget is ${b.pct}% used. ${KEEP_SMALL} At ${disk.BLOCK_AT}% ` +
+          'new builds, installs and test runs are refused until space is freed.',
+      },
+    },
+    {
+      alert: {
+        title: `Disk budget ${pct}% used: new builds blocked`,
+        body: `${used} New builds and heavy jobs are blocked until space is freed. ${largest} ${FREE}`,
+      },
+      tell: {
+        agents,
+        text:
+          `Notice from agentlab: the machine's disk budget is ${b.pct}% used, so new builds, installs and test runs ` +
+          `are refused until space is freed. ${KEEP_SMALL}`,
+      },
+    },
+  );
+}
+
+// The deepest big folders of these agents in the last breakdown, largest first: "sara home/.cache 12 GB".
+export function fills(scan: Usage['scan'], agents: readonly string[], n = 3): string {
+  const rows = (scan?.items ?? []).filter((r) => agents.includes(r.agent));
+  const inside = (r: (typeof rows)[number]): boolean =>
+    rows.some((o) => o !== r && o.agent === r.agent && (r.path === '' || o.path.startsWith(`${r.path}/`)));
+  return rows
+    .filter((r) => !inside(r))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, n)
+    .map((r) => `${r.agent} ${r.path || 'folder'} ${disk.gb(r.bytes)}`)
+    .join(', ');
+}
+
+// An agent's share (the agents' part of the budget on a shared pool, its owner's own disk otherwise).
+export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): Reading[] {
+  const pct = Math.round((100 * s.used) / s.size);
+  const left = disk.gb(Math.max(0, s.size - s.used));
+  const most = fills(scan, s.agents);
+  const what = `${most ? ` Most of it: ${most}.` : ''} Agents on it: ${s.agents.join(', ')}.`;
+  return levels(
+    file,
+    `storage:${s.key}`,
+    (100 * s.used) / s.size,
+    {
+      alert: { title: `${s.label} is ${pct}% full`, body: `${left} left.${what}` },
+      recovered: { title: `${s.label} back to ${pct}%`, body: `${left} free.` },
+      tell: {
+        agents: s.agents,
+        text: `Notice from agentlab: this agent's storage is ${pct}% full (${left} left). ${KEEP_SMALL}`,
+      },
+    },
+    {
+      alert: {
+        title: `${s.label} is ${pct}% full: new builds blocked`,
+        body: `Only ${left} left. New builds and heavy jobs of its agents are blocked until space is freed.${what}`,
+      },
+      tell: {
+        agents: s.agents,
+        text:
+          `Notice from agentlab: this agent's storage is ${pct}% full (${left} left), so new builds, installs and ` +
+          `test runs are refused until space is freed. ${KEEP_SMALL}`,
+      },
+    },
+  );
+}
+
+// The disk budget (every agent's, the host agent's too) and each agent's share, from usage.json while it is fresh.
+export function storageReadings(
+  usage: Partial<Usage> | undefined,
+  file: AlertsFile,
+  cluster: ClusterJson,
+  hostAgent: boolean,
+  at = now(),
+): Reading[] {
+  const out: Reading[] = [];
+  const b = usage?.budget;
+  if (b && at - b.at <= disk.STALE_S) {
+    const everyone = cluster.agents.filter((a) => a.id && a.path).map((a) => a.id);
+    out.push(...budgetReadings(b, file, hostAgent ? [...everyone, HOST_AGENT] : everyone));
+  }
+  const shares = sharesOf(usage, cluster, at);
+  if (!shares.length) return out; // nothing fresh to say about them: open incidents wait
+  const seen = new Set<string>();
+  for (const s of shares) {
+    seen.add(`storage:${s.key}`).add(`storage:${s.key}:block`);
+    out.push(...shareReadings(s, usage?.scan, file));
+  }
+  const gone = { title: '', body: '' };
+  for (const key of open(file, 'storage')) {
+    if (seen.has(key) || key.startsWith('storage:budget')) continue;
+    out.push({ key, kind: 'storage', event: 'good', alert: gone, recovered: gone, quiet: true }); // its disk is gone
+  }
+  return out;
+}
+
+// T3's CLI on the host's runner: stdout and stderr together, a timeout as exit 124.
+export function t3Exec(run: Run): (argv: string[], opts?: ExecOptions) => Promise<Exec> {
+  return async (argv, opts = {}) => {
+    const env = opts.env
+      ? Object.fromEntries(Object.entries(opts.env).filter((e): e is [string, string] => e[1] !== undefined))
+      : undefined;
+    const r = await run(argv, {
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+      ...(opts.input === undefined ? {} : { stdin: opts.input }),
+      ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      ...(env ? { env } : {}),
+    });
+    return { code: r.out.startsWith('TimeoutExpired') ? 124 : r.code, stdout: r.out, stderr: '' };
+  };
+}
+
+// How to reach an agent's T3 from here and where its T3 home is on the host; undefined while it isn't running.
+async function reachOf(host: Host, id: string, exec: Cli['exec']): Promise<{ cli: Cli; home: string } | undefined> {
+  if (id === HOST_AGENT) {
+    const folder = hostAgentFolder(host);
+    if (!folder) return undefined;
+    const home = join(folder, 'home');
+    // its HOME and PATH, as agentctl runs its T3
+    const path = `${home}/.local/bin:${home}/.bun/bin:${folder}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+    return { cli: asHostAgent(home, home, path, exec), home: join(home, '.t3') };
+  }
+  const agent = host.cluster().agents.find((a) => a.id === id);
+  const cid = agent ? await container(host, id) : undefined;
+  return agent && cid
+    ? { cli: inContainer(cid, '/workspace', exec), home: join(agent.path, 'home', '.t3') }
+    : undefined;
+}
+
+// The notice in each agent's most recently active T3 chat; one T3 refused is a line in the activity log.
+export async function tellAgents(host: Host, tell: Tell): Promise<void> {
+  const exec = t3Exec(host.run);
+  for (const id of tell.agents) {
+    const reach = await reachOf(host, id, exec);
+    if (!reach) continue;
+    const why = await Effect.runPromise(
+      notice(reach.cli, reach.home, tell.text).pipe(
+        Effect.as(''),
+        Effect.catch((e) => Effect.succeed(e.why)),
+      ),
+    );
+    if (why) host.store.event('alert', `Could not tell ${id} in T3`, why, false);
+  }
+}
+
 // One look: every sensor's readings through their machines, the file saved. A sensor that throws is skipped (the
 // loop's guard logs it) only after the others ran.
 export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at = now()): Promise<AlertNotice[]> {
@@ -719,9 +933,22 @@ export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at =
     servicesReadings(host.store.load('containers.json') as Snapshot | undefined, file, host.cluster(), at),
   );
   await sense('watchdog', () => watchdogReadings(host.cluster().alerts.watchdog_log, file, at));
-  const notices = apply(host, file, readings, at);
+  await sense('storage', () =>
+    storageReadings(
+      host.store.load('usage.json') as Partial<Usage> | undefined,
+      file,
+      host.cluster(),
+      hostAgentFolder(host) !== '',
+      at,
+    ),
+  );
+  const notices = oneCrossing(file, apply(host, file, readings, at));
   forget(file);
   host.store.dump('alerts.json', file);
+  for (const n of notices) {
+    const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
+    if (tell) await tellAgents(host, tell);
+  }
   if (failed.length) throw new Error(failed.join('; '));
   return notices;
 }
