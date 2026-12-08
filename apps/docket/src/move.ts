@@ -2,7 +2,7 @@
 // labels (made there when missing), its people where they can be, a new key (the old one still finds it) and keeps its
 // comments, relations, links and history. Its Linear link stays when the target syncs Linear (moving it to the
 // target's team there); otherwise the Linear issue stays a link on it and the sync of it stops.
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import {
   agentLevel,
   boardFor,
@@ -16,7 +16,7 @@ import {
 } from './access.ts';
 import { projectsOf, statusById, statusesOf, takeNumber } from './features/boards/index.ts';
 import { DocketError, type Ctx } from './ctx.ts';
-import { issueById, NEW_LABEL_COLOR, newId, saveIssue } from './db/rows.ts';
+import { issueById, issueOfLinear, NEW_LABEL_COLOR, newId, saveIssue } from './db/rows.ts';
 import { issues, labels, links, redirects } from './db/schema.ts';
 import { log } from './history.ts';
 import { identifier } from './inbox.ts';
@@ -69,15 +69,7 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
     out.push(outcome);
     if (from.id === target.id) outcome.why = `It is on ${target.key} already.`;
     else if (isRunning(runOf(ctx, issue))) outcome.why = 'Its agent is working on it: stop the run first.';
-    else if (
-      issue.linearId &&
-      target.linear.on &&
-      ctx.db
-        .select({ id: issues.id })
-        .from(issues)
-        .where(and(eq(issues.board, target.id), eq(issues.linearId, issue.linearId)))
-        .get()
-    ) {
+    else if (issue.linearId && target.linear.on && issueOfLinear(ctx.db, target.id, issue.linearId)) {
       outcome.why = `${target.key} has it already, from Linear.`;
     } else going.push({ issue, from, outcome });
   }
@@ -161,7 +153,7 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
               linearId: '',
               linearKey: '',
               linearUrl: '',
-              linearSeen: '',
+              linearSeen: 0,
               // a synced board makes every issue in Linear, so one moved in without a Linear issue is made there
               linearSync: {
                 state: target.linear.on && target.linear.team ? ('pending' as const) : ('' as const),

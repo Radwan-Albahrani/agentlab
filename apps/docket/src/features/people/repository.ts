@@ -1,7 +1,7 @@
 // The people table, and the names in Linear of those who connected a board with their own key.
 import { eq, sql } from 'drizzle-orm';
 import { Effect, Context, Layer } from 'effect';
-import { boards, people } from '../../db/schema.ts';
+import { boardLinear, people } from '../../db/schema.ts';
 import { Docket } from '../../docket.ts';
 
 export type PersonRow = typeof people.$inferSelect;
@@ -42,11 +42,11 @@ export class PeopleRepository extends Context.Service<PeopleRepository, PeopleSt
       },
       linearNames: (email) =>
         db
-          .select({ linear: boards.linear })
-          .from(boards)
-          .where(sql`lower(json_extract(${boards.linear}, '$.by')) = ${email}`)
+          .select({ name: boardLinear.meName })
+          .from(boardLinear)
+          .where(sql`lower(${boardLinear.keyBy}) = ${email}`)
           .all()
-          .map((r) => r.linear.me?.name.trim() ?? ''),
+          .map((r) => r.name.trim()),
     })),
   );
 }

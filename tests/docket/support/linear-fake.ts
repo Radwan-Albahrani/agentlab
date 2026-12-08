@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findBoard } from '#docket/src/access.ts';
-import { issues, type LinearPerson, type LinearRef } from '#docket/src/db/schema.ts';
+import { issueLinear, type LinearPerson, type LinearRef } from '#docket/src/db/schema.ts';
 import type {
   IssueInput,
   LinearApi,
@@ -15,8 +15,9 @@ import type {
   LinearStateRow,
   LinearTeam,
   LinearUploadTarget,
-} from '#docket/src/linear/api.ts';
-import { importStates, setKey, setSettings, type LinearDeps } from '#docket/src/linear/sync.ts';
+} from '#docket/src/features/linear-sync/linear.client.ts';
+import type { LinearDeps } from '#docket/src/features/linear-sync/utils/deps.ts';
+import { importStates, setKey, setSettings } from '#docket/src/features/linear-sync/utils/settings.ts';
 import { SARA, person, teamBoard, world, type World } from './helpers.ts';
 
 export const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
@@ -287,7 +288,7 @@ export function boardOf(w: World, id: string) {
 }
 
 export function findLinear(w: World, linearId: string): string {
-  return w.ctx.db.select().from(issues).where(eq(issues.linearId, linearId)).get()?.id ?? '';
+  return w.ctx.db.select().from(issueLinear).where(eq(issueLinear.linearId, linearId)).get()?.issue ?? '';
 }
 
 // Someone changes an issue in Linear.

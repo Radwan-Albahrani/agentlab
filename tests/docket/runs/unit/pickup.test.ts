@@ -1,9 +1,8 @@
 // Agents never start a closed issue or one an open issue blocks (it waits, "Waiting on ENG-2", and goes on when the
 // blocker closes); and a board's auto pickup hands its Ready issues that nobody else has to its default agent.
 import { describe, expect, test } from 'bun:test';
-import { eq } from 'drizzle-orm';
 import { setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
-import { issues } from '#docket/src/db/schema.ts';
+import { saveLink } from '#docket/src/db/linear.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { createIssue, editIssue, get, moveIssue, relate } from '#docket/src/features/issues/index.ts';
 import { pickUp, report, runOf, start, stop } from '#docket/src/runs.ts';
@@ -91,11 +90,7 @@ describe('auto pickup', () => {
     const { w, board, role } = await setup({ wip: 5 });
     const omars = await ready(w, board, role, 'Omar’s', { assignee: { kind: 'person', email: OMAR } });
     const linears = await ready(w, board, role, 'Jordan’s in Linear', { assignee: null });
-    w.ctx.db
-      .update(issues)
-      .set({ linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } })
-      .where(eq(issues.id, linears.id))
-      .run();
+    saveLink(w.ctx.db, linears.id, { linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } });
     const blocker = await createIssue(w.ctx, person(SARA), board, { title: 'Blocker' });
     const blocked = await ready(w, board, role, 'Blocked', { assignee: null });
     await relate(w.ctx, person(SARA), blocker.id, 'blocks', blocked.id);

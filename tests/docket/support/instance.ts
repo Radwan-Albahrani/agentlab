@@ -17,8 +17,8 @@ import { openDb } from '#docket/src/db/index.ts';
 import { issues, runs } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
 import { findIssue } from '#docket/src/features/issues/index.ts';
-import type { LinearApi, LinearTeam } from '#docket/src/linear/api.ts';
-import { runImport } from '#docket/src/linear/sync.ts';
+import type { LinearApi, LinearTeam } from '#docket/src/features/linear-sync/linear.client.ts';
+import { runImport } from '#docket/src/features/linear-sync/utils/settings.ts';
 import { report } from '#docket/src/runs.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 

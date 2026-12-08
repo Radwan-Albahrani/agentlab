@@ -6,10 +6,14 @@ import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { statusById, statusesOf } from '#docket/src/features/boards/index.ts';
 import { commentsOf, reactionsOf } from '#docket/src/comments.ts';
-import { boards, history, issues, relations } from '#docket/src/db/schema.ts';
+import { history, issueLinear, issues, relations } from '#docket/src/db/schema.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { addLink, editIssue, findIssue, get, relate, unrelate } from '#docket/src/features/issues/index.ts';
-import { REPAIR_VERSION, pull, push, repair, setKey, setSettings } from '#docket/src/linear/sync.ts';
+import { pull, repair } from '#docket/src/features/linear-sync/utils/pull.ts';
+import { push } from '#docket/src/features/linear-sync/utils/push.ts';
+import { setKey, setSettings } from '#docket/src/features/linear-sync/utils/settings.ts';
+import { REPAIR_VERSION } from '#docket/src/features/linear-sync/utils/store.ts';
+import { saveLink, saveSettings } from '#docket/src/db/linear.ts';
 import { issueView } from '#docket/src/shown.ts';
 import { OMAR, SARA, person } from '../../support/helpers.ts';
 import {
@@ -296,17 +300,11 @@ describe('importing once', () => {
     for (let n = 0; n < 5; n++) s.linear.add();
     await Promise.all([pull(s.w.ctx, s.deps, s.board), pull(s.w.ctx, s.deps, s.board)]);
     const board = boardOf(s.w, s.board);
-    s.w.ctx.db
-      .update(boards)
-      .set({ linear: { ...board.linear, cursor: '' } })
-      .where(eq(boards.id, s.board))
-      .run();
+    saveSettings(s.w.ctx.db, s.board, { ...board.linear, cursor: 0 });
     await pull(s.w.ctx, s.deps, s.board); // everything again, from the start
-    const rows = s.w.ctx.db.select().from(issues).all();
-    expect(rows).toHaveLength(5);
-    expect(new Set(rows.map((r) => r.linearId)).size).toBe(5);
-    const copy = { ...rows[0], id: 'dup', number: 999 } as typeof issues.$inferInsert;
-    expect(() => s.w.ctx.db.insert(issues).values(copy).run()).toThrow();
+    expect(s.w.ctx.db.select().from(issues).all()).toHaveLength(5);
+    const links = s.w.ctx.db.select().from(issueLinear).all();
+    expect(new Set(links.map((r) => r.linearId)).size).toBe(5);
   });
 });
 
@@ -325,7 +323,8 @@ describe('the re-sync of every linked issue', () => {
     // as the old sync left it: in Backlog, nobody on it, no relation, no links
     const id = findLinear(s.w, dup.id);
     const backlog = statusesOf(s.w.ctx, s.board).find((x) => x.role === 'backlog')?.id ?? '';
-    s.w.ctx.db.update(issues).set({ status: backlog, linearAssignee: null }).where(eq(issues.id, id)).run();
+    s.w.ctx.db.update(issues).set({ status: backlog }).where(eq(issues.id, id)).run();
+    saveLink(s.w.ctx.db, id, { linearAssignee: null });
     s.w.ctx.db.delete(relations).run();
     const before = s.w.ctx.db.select().from(issues).all().length;
     const first = await repair(s.w.ctx, s.deps, s.board);

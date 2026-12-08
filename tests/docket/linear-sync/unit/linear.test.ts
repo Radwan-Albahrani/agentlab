@@ -12,19 +12,19 @@ import { comment, commentsOf, deleteComment, editComment, resolveThread, shareCo
 import { issues } from '#docket/src/db/schema.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { createIssue, editIssue, get } from '#docket/src/features/issues/index.ts';
-import type { LinearCommentRow } from '#docket/src/linear/api.ts';
+import type { LinearCommentRow } from '#docket/src/features/linear-sync/linear.client.ts';
+import { pull, repair } from '#docket/src/features/linear-sync/utils/pull.ts';
+import { push } from '#docket/src/features/linear-sync/utils/push.ts';
 import {
   importBoard,
-  linearBoards,
-  linearStateOf,
-  pull,
-  push,
-  repair,
   runImport,
   setKey,
   setSettings,
   teamsFor,
-} from '#docket/src/linear/sync.ts';
+} from '#docket/src/features/linear-sync/utils/settings.ts';
+import { linearStateOf } from '#docket/src/features/linear-sync/utils/states.ts';
+import { saveLink } from '#docket/src/db/linear.ts';
+import { linearBoards } from '#docket/src/features/linear-sync/utils/store.ts';
 import { OMAR, SARA, agentWho, person, refused } from '../../support/helpers.ts';
 import { ME, STATES, TEAM, boardOf, changeInLinear, connected, findLinear, setup } from '../../support/linear-fake.ts';
 
@@ -43,10 +43,10 @@ describe('connecting', () => {
       await setSettings(w.ctx, deps, person(SARA), board, { on: true, team: 'LIN', label: '', comments: true }),
     ).toBe('Syncing with Linear team.');
     expect(w.jobs.scheduled.get(board)).toBe(true);
-    expect(linearBoards(w.ctx)).toEqual([board]);
+    expect(linearBoards(w.ctx.db)).toEqual([board]);
     expect(await setKey(w.ctx, deps, person(SARA), board, '')).toBe('Linear key removed; the board stays as it is.');
     expect(w.jobs.scheduled.get(board)).toBe(false);
-    expect(linearBoards(w.ctx)).toEqual([]);
+    expect(linearBoards(w.ctx.db)).toEqual([]);
     expect(linear.keys.every((k) => k.startsWith('lin_api_'))).toBe(true);
   });
 
@@ -246,11 +246,7 @@ describe('pushing', () => {
     const { w, deps, board } = await connected();
     const left = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Left behind' });
     const old = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Archived' });
-    w.ctx.db
-      .update(issues)
-      .set({ linearSync: { state: '', note: '' } })
-      .where(eq(issues.id, left.id))
-      .run();
+    saveLink(w.ctx.db, left.id, { linearSync: { state: '', note: '' } });
     w.ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, old.id)).run();
     w.jobs.pushed.length = 0;
     await repair(w.ctx, deps, board);

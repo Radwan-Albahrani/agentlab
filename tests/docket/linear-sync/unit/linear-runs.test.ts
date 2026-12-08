@@ -1,12 +1,15 @@
 // A synced board's runs against Linear's moves: a pull or re-sync that read Linear before Docket's own move reached it
-// must not undo the move (nor stop the run), an integration's move never stops a run, and a person's later move does.
+// must not undo the move (nor stop the run), and no move made in Linear stops a run: its owner is asked Stop or Keep.
 import { describe, expect, test } from 'bun:test';
 import type { Stage } from '@agentlab/core/docket-model';
 import { setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
+import { eq } from 'drizzle-orm';
+import { history } from '#docket/src/db/schema.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { createIssue, get, moveIssue } from '#docket/src/features/issues/index.ts';
-import { pull, push, repair } from '#docket/src/linear/sync.ts';
-import { report, runOf } from '#docket/src/runs.ts';
+import { pull, repair } from '#docket/src/features/linear-sync/utils/pull.ts';
+import { push } from '#docket/src/features/linear-sync/utils/push.ts';
+import { decide, report, runOf } from '#docket/src/runs.ts';
 import { OMAR, SARA, person } from '../../support/helpers.ts';
 import { OMAR_L, boardOf, changeInLinear, connected } from '../../support/linear-fake.ts';
 
@@ -94,7 +97,7 @@ describe('Linear moves and a running run', () => {
     expect(s.w.jobs.pushed.length).toBe(pushes + 1);
   });
 
-  test('a person’s later move in Linear stops the run, said to be theirs', async () => {
+  test('a person’s later move in Linear moves the card but never stops the run: its owner is asked, Stop or Keep', async () => {
     const s = await running();
     await push(s.w.ctx, s.deps, s.board, s.issue); // Docket's move reached Linear
     s.linear.clock = s.w.clock.now + 5_000;
@@ -106,9 +109,50 @@ describe('Linear moves and a running run', () => {
     });
     await pull(s.w.ctx, s.deps, s.board);
     expect(get(s.w.ctx, s.issue).status).toBe(s.role('working'));
+    expect(stage(s)).toBe('pr_open');
+    const issue = get(s.w.ctx, s.issue);
+    const ask = runOf(s.w.ctx, issue)?.ask;
+    expect(ask?.kind).toBe('stop');
+    expect(ask?.text).toContain('in Linear');
+    const rows = s.w.ctx.db.select().from(history).where(eq(history.issue, s.issue)).all();
+    const moved = rows.findLast((h) => h.kind === 'moved' && h.to === 'In Progress');
+    expect(moved?.cause).toBe('linear');
+    // Keep: the question goes and the run goes on
+    await decide(s.w.ctx, person(OMAR), issue, boardOf(s.w, s.board), false, '');
+    expect(runOf(s.w.ctx, get(s.w.ctx, s.issue))?.ask).toBeNull();
+    expect(stage(s)).toBe('pr_open');
+  });
+
+  test('Stop on the question stops the run', async () => {
+    const s = await running();
+    await push(s.w.ctx, s.deps, s.board, s.issue);
+    s.linear.clock = s.w.clock.now + 5_000;
+    changeInLinear(s.linear, s.lin, {
+      stateId: 's-doing',
+      stateType: 'started',
+      stateName: 'In Progress',
+      stateChange: { at: new Date(s.w.clock.now + 5_000).toISOString(), person: { id: OMAR_L.id, email: OMAR } },
+    });
+    await pull(s.w.ctx, s.deps, s.board);
+    const issue = get(s.w.ctx, s.issue);
+    await decide(s.w.ctx, person(OMAR), issue, boardOf(s.w, s.board), true, '');
     expect(stage(s)).toBe('stopping');
-    const stop = historyOf(s.w.ctx, s.issue).find((h) => h.kind === 'stage' && h.to === 'stopping');
-    expect(stop?.detail).toBe('moved to In Progress');
-    expect(stop?.by).toBe('Omar'); // the person who moved it in Linear, not the key's owner
+  });
+
+  test('Docket’s own last push is the echo: the state it sent, read back later, is no move', async () => {
+    const s = await running();
+    await push(s.w.ctx, s.deps, s.board, s.issue); // Review sent, ledgered with Linear's time
+    const sent = s.linear.issues.get(s.lin);
+    // read back by a later pull, with a state change no newer than the push, by the key's user
+    changeInLinear(s.linear, s.lin, {
+      stateChange: { at: sent?.updatedAt ?? '', person: { id: 'u-me', email: 'sara@work.example' } },
+    });
+    s.linear.issues.set(s.lin, {
+      ...(s.linear.issues.get(s.lin) as NonNullable<typeof sent>),
+      updatedAt: sent?.updatedAt ?? '',
+    });
+    await pull(s.w.ctx, s.deps, s.board);
+    expect(get(s.w.ctx, s.issue).status).toBe(s.role('review'));
+    expect(stage(s)).toBe('pr_open');
   });
 });

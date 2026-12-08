@@ -7,7 +7,7 @@ import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import type { Trust } from '@agentlab/platform/auth';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { agentsOf, boardFor, canRead, need, type IssueRow, type PersonWho } from './access.ts';
+import { agentsOf, canRead, need, type IssueRow, type PersonWho } from './access.ts';
 import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { deleteBoard } from './delete.ts';
@@ -20,8 +20,7 @@ import { acted } from './acted.ts';
 import { guarded, unchanged } from './utils/http.ts';
 import { viewerOf } from './utils/viewer.ts';
 import { dropAgentsOf, findIssue, get, IssuesController, issueFor } from './features/issues/index.ts';
-import type { LinearDeps } from './linear/sync.ts';
-import { importBoard, importStates, setKey, setSettings, teamsFor } from './linear/sync.ts';
+import { LinearSyncController, LinearSyncService, type LinearDeps } from './features/linear-sync/index.ts';
 import { catalogue } from './mcp/tools.ts';
 import { moveIssues } from './move.ts';
 import { PeopleController } from './features/people/index.ts';
@@ -67,6 +66,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     dropAgents: (who, board, email) => dropAgentsOf(ctx, who, board, email),
   }).register(app);
   new PeopleController(ctx.people, (req) => viewerOf(ctx, deps, req)).register(app);
+  new LinearSyncController(new LinearSyncService(ctx, deps.linear), viewer).register(app);
 
   // files: raw routes, bytes in and out (contracts' `docketFiles`)
   const queryOf = <S extends z.ZodType>(schema: S, req: FastifyRequest): z.output<S> => {
@@ -98,56 +98,6 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       await guarded(() => upload(ctx, deps.files, deps.linear, who, i, new Uint8Array(body))),
     );
   });
-
-  // Linear
-  serve(app, docket.linearKey, async (i, req) =>
-    guarded(async () => ({
-      message: await setKey(ctx, deps.linear, viewerOf(ctx, deps, req), i.board, i.key),
-      issue: null,
-    })),
-  );
-  serve(app, docket.linearSettings, async (i, req) =>
-    guarded(async () => ({
-      message: await setSettings(ctx, deps.linear, viewerOf(ctx, deps, req), i.board, i),
-      issue: null,
-    })),
-  );
-  serve(app, docket.linearStates, async (i, req) =>
-    guarded(async () => {
-      const message = await importStates(ctx, deps.linear, viewerOf(ctx, deps, req), i.board);
-      await ctx.jobs.linearRepair(boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'owner').id); // each in its state
-      return { message, issue: null };
-    }),
-  );
-  serve(app, docket.linearResync, async (i, req) =>
-    guarded(async () => {
-      const board = boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'owner');
-      if (!board.linear.on) throw new DocketError('Turn the Linear sync on first.');
-      await ctx.jobs.linearRepair(board.id);
-      return { message: 'Re-syncing every issue with Linear.', issue: null };
-    }),
-  );
-  serve(app, docket.linearTeams, async (i, req) =>
-    guarded(async () => {
-      viewerOf(ctx, deps, req);
-      const teams = await teamsFor(deps.linear, i.key);
-      return { teams: teams.map((t) => ({ id: t.id, key: t.key, name: t.name, issues: t.issues ?? 0 })) };
-    }),
-  );
-  serve(app, docket.linearImport, async (i, req) =>
-    guarded(async () => {
-      const { board, job } = await importBoard(ctx, deps.linear, viewerOf(ctx, deps, req), i);
-      return { message: `Made ${board.key}; its issues are on their way from Linear.`, board: board.key, job };
-    }),
-  );
-  serve(app, docket.linearImportJob, async (i, req) =>
-    guarded(async () => {
-      const who = viewerOf(ctx, deps, req);
-      const job = await ctx.jobs.find(i.job);
-      if (job?.view.name !== 'linear-import' || job.person !== who.email) throw new DocketError('No such import.', 404);
-      return { job: job.view };
-    }),
-  );
 
   // issues
   new IssuesController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue)).register(app);

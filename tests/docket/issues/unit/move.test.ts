@@ -2,7 +2,6 @@
 // old one still finding it, the history saying so, and the Linear link kept, moved to the target's team, or kept as a
 // link when the target does not sync Linear. An issue its agent is working on stays.
 import { describe, expect, test } from 'bun:test';
-import { eq } from 'drizzle-orm';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,20 +9,20 @@ import {
   createBoard,
   labelsOf,
   setLabels,
-  setLinear,
   setPipeline,
   setProjects,
   statusById,
   statusesOf,
 } from '#docket/src/features/boards/index.ts';
 import { comment } from '#docket/src/comments.ts';
-import { issues } from '#docket/src/db/schema.ts';
 import { deleteBoard } from '#docket/src/delete.ts';
 import { FileStore } from '#docket/src/files.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { inbox } from '#docket/src/inbox.ts';
 import { createIssue, findIssue, get, linksOf, moveIssue } from '#docket/src/features/issues/index.ts';
-import { push, setKey } from '#docket/src/linear/sync.ts';
+import { push } from '#docket/src/features/linear-sync/utils/push.ts';
+import { setKey } from '#docket/src/features/linear-sync/utils/settings.ts';
+import { saveLink, saveSettings } from '#docket/src/db/linear.ts';
 import { moveIssues } from '#docket/src/move.ts';
 import { OMAR, SARA, person, refused, teamBoard } from '../../support/helpers.ts';
 import { boardOf, setup } from '../../support/linear-fake.ts';
@@ -36,12 +35,12 @@ async function boards() {
 
 // The issue as if it came from Linear's team `team`, on a board that syncs it.
 function linked(s: Awaited<ReturnType<typeof boards>>, id: string, board: string, team: string) {
-  setLinear(s.w.ctx, boardOf(s.w, board), { ...boardOf(s.w, board).linear, on: true, team, state: 'ok' });
-  s.w.ctx.db
-    .update(issues)
-    .set({ linearId: 'lin-1', linearKey: 'LIN-1', linearUrl: 'https://linear.app/x/issue/LIN-1' })
-    .where(eq(issues.id, id))
-    .run();
+  saveSettings(s.w.ctx.db, board, { ...boardOf(s.w, board).linear, on: true, team, state: 'ok' });
+  saveLink(s.w.ctx.db, id, {
+    linearId: 'lin-1',
+    linearKey: 'LIN-1',
+    linearUrl: 'https://linear.app/x/issue/LIN-1',
+  });
 }
 
 describe('moving issues to another board', () => {
@@ -137,12 +136,12 @@ describe('moving issues to another board', () => {
     linked(s, a.id, other.id, 'team-1');
     const [same] = await moveIssues(s.w.ctx, person(SARA), [a.id], 'OPS');
     expect(same).toMatchObject({ moved: true, to: 'LIN-1' });
-    expect(get(s.w.ctx, a.id)).toMatchObject({ linearId: 'lin-1', linearSync: { state: '' } });
+    expect(get(s.w.ctx, a.id)).toMatchObject({ linearId: 'lin-1', linearSync: { state: 'ok' } });
 
     // another team: Linear moves it on the next push
     await setKey(s.w.ctx, s.deps, person(SARA), s.board, 'lin_api_good');
     s.linear.add(); // lin-1 in Linear
-    setLinear(s.w.ctx, boardOf(s.w, s.board), {
+    saveSettings(s.w.ctx.db, s.board, {
       ...boardOf(s.w, s.board).linear,
       on: true,
       team: 'team-2',

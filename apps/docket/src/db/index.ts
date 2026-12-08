@@ -10,6 +10,9 @@ import { indexSearch, unindexSearch } from './search.ts';
 
 export type Db = SQLiteBunDatabase & { $client: Database };
 
+// A database or a transaction of it.
+export type Writer = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
+
 export const MIGRATIONS = join(import.meta.dir, '..', '..', 'drizzle');
 
 // The database at `path` ('' : in memory, for tests), migrated. Before a pending migration of an existing database,

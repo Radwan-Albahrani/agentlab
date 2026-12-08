@@ -5,7 +5,7 @@ import { findBoard, type BoardRow, type IssueRow } from '../../../access.ts';
 import { DocketError, type Ctx } from '../../../ctx.ts';
 import { issueById, issuesWhere } from '../../../db/rows.ts';
 import { searchMatch } from '../../../db/search.ts';
-import { issues, links, redirects, subscribers } from '../../../db/schema.ts';
+import { issueLinear, issues, links, redirects, subscribers } from '../../../db/schema.ts';
 
 export type LinkRow = typeof links.$inferSelect;
 
@@ -16,7 +16,7 @@ export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
   if (byId) return byId;
   const ident = identifierOf(text);
   if (!ident) return undefined;
-  const synced = issuesWhere(ctx.db, eq(issues.linearKey, text.toUpperCase())).sort(
+  const synced = issuesWhere(ctx.db, eq(issueLinear.linearKey, text.toUpperCase())).sort(
     (a, b) => Number(a.archived) - Number(b.archived),
   )[0];
   if (synced) return synced;
