@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -306,65 +307,178 @@ test('the Codex requirements pin its multi-agent features off and hook its subag
   expect(toml.hooks.PreToolUse[0]?.hooks[0]?.command).toBe('/usr/local/bin/use-t3-threads');
 });
 
-test('the policy hooks every Bash command to rtk, switchable, beside the subagent hook', () => {
+test('the policy and Codex config put the RTK wrappers on the tool shells only, and no hook rewrites a command', () => {
   const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
-    hooks: { PreToolUse: { matcher: string; hooks: { type: string; command: string; timeout: number }[] }[] };
+    hooks: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]>;
   };
-  const bash = settings.hooks.PreToolUse.find((h) => h.matcher === 'Bash');
-  expect(bash?.hooks).toEqual([{ type: 'command', command: '/usr/local/bin/rtk-hook claude', timeout: 5 }]);
-  expect(settings.hooks.PreToolUse).toHaveLength(2);
+  expect(settings.hooks['PreToolUse']?.map((h) => h.matcher)).toEqual(['^(Agent|Task|TeamCreate)$']); // blocks only
+  expect(JSON.stringify(settings)).not.toContain('rtk');
+  const start = settings.hooks['SessionStart']?.[0]?.hooks[0]?.command ?? '';
+  expect(start).toContain('CLAUDE_ENV_FILE'); // Claude's Bash tool shells alone, not its MCP servers or hooks
+  expect(start).toContain('AGENT_TOOL_SHELL=1');
+  const codex = Bun.TOML.parse(readFileSync(join(IMAGE, 'codex-config.toml'), 'utf8')) as {
+    shell_environment_policy: { set: Record<string, string> };
+  };
+  expect(codex.shell_environment_policy.set).toEqual({ AGENT_TOOL_SHELL: '1' });
+  expect(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8')).not.toContain('rtk');
+  expect(existsSync(join(IMAGE, 'rtk-hook'))).toBe(false);
   const dockerfile = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
-  expect(dockerfile).toContain('COPY --chmod=755 image/rtk-hook /usr/local/bin/');
+  expect(dockerfile).toContain('image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/');
+  expect(dockerfile).toContain('image/codex-config.toml /etc/codex/config.toml');
   expect(dockerfile).toContain('rtk-oss-x86_64-unknown-linux-musl.tar.gz'); // the Apache-2.0 edition only
   expect(dockerfile).toContain('RTK_TELEMETRY_DISABLED=1');
 });
 
-// rtk-hook with a stand-in `rtk` that records what it was asked and answers like `rtk hook`.
-function rtkHook(settings: string | null, rtk: string | null = '#!/bin/sh\necho "rtk $*" >> "$HOME/ran"; cat\n'): Ran {
+const SHIM = join(IMAGE, 'rtk-shims', 'rtk-shim');
+const SHIMMED = readFileSync(join(IMAGE, 'rtk-shims', 'commands'), 'utf8')
+  .split('\n')
+  .filter(Boolean);
+
+// The wrappers in a folder first on PATH, a stand-in `rtk` that records what it was asked, and stand-in tools that
+// print what they were run as. Returns the shim folder and an env.
+function rtkShims(opts: { settings?: string; rtk?: boolean } = {}): { shims: string; env: Record<string, string> } {
   const home = join(dir, 'home');
-  mkdirSync(home, { recursive: true });
-  if (settings !== null) {
-    mkdirSync(join(home, '.config', 'agent'), { recursive: true });
-    writeFileSync(join(home, '.config', 'agent', 'settings.json'), settings);
+  mkdirSync(join(home, '.config', 'agent'), { recursive: true });
+  if (opts.settings !== undefined) writeFileSync(join(home, '.config', 'agent', 'settings.json'), opts.settings);
+  const shims = join(dir, 'shims');
+  const real = join(dir, 'real');
+  mkdirSync(shims, { recursive: true });
+  for (const name of SHIMMED) {
+    copyFileSync(SHIM, join(shims, 'rtk-shim'));
+    chmodSync(join(shims, 'rtk-shim'), 0o755);
+    if (!existsSync(join(shims, name))) symlinkSync('rtk-shim', join(shims, name));
+    executable(
+      join(real, name),
+      `#!/bin/sh\necho "real ${name} $*"; echo "tool-shell=\${AGENT_TOOL_SHELL:-unset}"; exit "\${EXIT:-0}"\n`,
+    );
   }
   const bin = join(dir, 'bin');
-  mkdirSync(bin, { recursive: true });
-  if (rtk !== null) executable(join(bin, 'rtk'), rtk);
-  const path = `${bin}:${PATH.split(':')
-    .filter((p) => !existsSync(join(p, 'rtk')))
-    .join(':')}`;
-  return run(['sh', join(IMAGE, 'rtk-hook'), 'claude'], { PATH: path, HOME: home }, '{"tool_name":"Bash"}');
+  if (opts.rtk !== false) {
+    executable(
+      join(bin, 'rtk'),
+      '#!/bin/sh\necho "rtk $*"; case $PATH in *shims*) echo path-has-shims=1;; *) echo path-has-shims=0;; esac; exit "${EXIT:-0}"\n',
+    );
+  }
+  const path = [shims, real, bin, '/usr/bin', '/bin'].join(':');
+  return { shims, env: { PATH: path, HOME: home, AGENT_TOOL_SHELL: '1' } };
 }
 
-test('rtk-hook hands the hook call to rtk, by default and when the setting is on', () => {
-  for (const settings of [null, '{}', '{"token_efficiency": true}']) {
-    rmSync(join(dir, 'home'), { recursive: true, force: true });
-    const out = rtkHook(settings);
-    expect(out.code).toBe(0);
-    expect(out.stdout).toBe('{"tool_name":"Bash"}'); // rtk's answer, stdin passed through
-    expect(readFileSync(join(dir, 'home', 'ran'), 'utf8')).toBe('rtk hook claude\n');
+function shimmed(args: string[], opts: Parameters<typeof rtkShims>[0] = {}, extra: Record<string, string> = {}): Ran {
+  const { env } = rtkShims(opts);
+  return run(args, { ...env, ...extra });
+}
+
+test('a wrapper hands the command to rtk, by default and while the setting is on, with the folder off PATH', () => {
+  for (const settings of ['', '{}', '{"token_efficiency": true}']) {
+    const out = shimmed(['git', 'status'], settings ? { settings } : {});
+    expect(out.stdout).toBe('rtk git status\npath-has-shims=0\n'); // no loop back, nothing it starts sees the wrappers
   }
 });
 
-test('rtk-hook does nothing while token efficiency is off, with the key spaced either way', () => {
+test('every command rtk filters has a wrapper, and the rtk subcommands match', () => {
+  for (const name of ['git', 'ls', 'grep', 'rg', 'find', 'docker', 'vitest', 'eslint']) expect(SHIMMED).toContain(name);
+  for (const name of ['ls', 'grep', 'rg', 'find', 'vitest', 'jest', 'pytest', 'tsc', 'prettier', 'ruff', 'mypy']) {
+    expect(shimmed([name, 'x']).stdout).toStartWith(`rtk ${name} x\n`);
+  }
+  expect(shimmed(['eslint', 'src']).stdout).toStartWith('rtk lint src\n');
+});
+
+test('a wrapper runs the real command while token efficiency is off, with the key spaced either way', () => {
   for (const settings of ['{"token_efficiency": false}', '{"token_efficiency":false,"code_mode":true}']) {
-    rmSync(join(dir, 'home'), { recursive: true, force: true });
-    const out = rtkHook(settings);
-    expect({ code: out.code, stdout: out.stdout }).toEqual({ code: 0, stdout: '' });
-    expect(existsSync(join(dir, 'home', 'ran'))).toBe(false);
+    const out = shimmed(['git', 'status'], { settings });
+    expect(out.stdout).toBe('real git status\ntool-shell=unset\n');
   }
 });
 
-test('rtk-hook lets the command run as asked when rtk is missing or fails', () => {
-  const missing = rtkHook(null, null);
-  expect({ code: missing.code, stdout: missing.stdout }).toEqual({ code: 0, stdout: '' });
-  rmSync(join(dir, 'bin'), { recursive: true, force: true });
-  const failing = rtkHook(null, '#!/bin/sh\necho partial; echo boom >&2; exit 2\n'); // exit 2 would block the command
-  expect({ code: failing.code, stdout: failing.stdout, stderr: failing.stderr }).toEqual({
-    code: 0,
-    stdout: '',
-    stderr: '',
-  });
+test('a wrapper runs the real command when rtk is missing', () => {
+  expect(shimmed(['git', 'status'], { rtk: false }).stdout).toBe('real git status\ntool-shell=unset\n');
+});
+
+test("exit codes pass through, rtk's and the real command's", () => {
+  expect(shimmed(['git', 'status'], {}, { EXIT: '3' }).code).toBe(3);
+  expect(shimmed(['git', 'status'], { settings: '{"token_efficiency":false}' }, { EXIT: '4' }).code).toBe(4);
+});
+
+test('machine output and unfiltered subcommands run the real command', () => {
+  for (const args of [
+    ['git', 'status', '--porcelain'],
+    ['git', 'status', '--porcelain=v2', '-z'],
+    ['git', '-C', 'x', 'status', '-s'],
+    ['git', 'log', '--format=%H'],
+    ['git', 'log', '--pretty=format:%H'],
+    ['git', 'diff', '--name-only'],
+    ['git', 'branch', '--show-current'],
+    ['git', 'rev-parse', 'HEAD'],
+    ['git', '-c', 'x=y', 'config', 'user.name'],
+    ['git', 'ls-files'],
+    ['git', 'worktree', 'list'],
+    ['docker', 'ps', '--format', '{{.ID}}'],
+    ['docker', 'ps', '-q'],
+    ['docker', 'inspect', 'x'],
+    ['find', '.', '-name', 'x', '-print0'],
+    ['find', '.', '-exec', 'rm', '{}', ';'],
+    ['grep', '-c', 'x', 'f'],
+    ['grep', '-l', 'x', 'f'],
+    ['rg', '--files'],
+    ['rg', '--json', 'x'],
+    ['bun', 'run', 'build'],
+    ['bun', 'install'],
+    ['go', 'list', './...'],
+    ['cargo', 'metadata'],
+  ]) {
+    expect(shimmed(args).stdout).toStartWith(`real ${args[0]} `);
+  }
+  expect(shimmed(['bun', 'test']).stdout).toStartWith('rtk bun test\n');
+  expect(shimmed(['git', '-C', 'x', 'status']).stdout).toStartWith('rtk git -C x status\n');
+  expect(shimmed(['ls', '-l']).stdout).toStartWith('rtk ls -l\n');
+});
+
+test('a wrapper leaves piped input alone', () => {
+  const { env } = rtkShims();
+  expect(run(['sh', '-c', 'echo x | grep x'], env).stdout).toStartWith('real grep x\n');
+});
+
+test('git status --porcelain through the wrappers is raw, and the hook of a compressed commit sees the real git', () => {
+  const { shims } = rtkShims();
+  const repo = join(dir, 'repo');
+  const hook = join(repo, '.git', 'hooks', 'pre-commit');
+  const git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
+  const quiet = { PATH: '/usr/bin:/bin', HOME: dir };
+  expect(run(['git', 'init', '-q', repo], quiet).code).toBe(0);
+  writeFileSync(join(repo, 'f'), 'x');
+  // an rtk that runs the tool it is given, like the real one does, on the PATH it was handed
+  executable(join(dir, 'bin', 'rtk'), '#!/bin/sh\nexec "$@"\n');
+  executable(
+    hook,
+    `#!/bin/bash\n{ git status --porcelain; case ":$PATH:" in *:${shims}:*) echo -n shims=1;; *) echo -n shims=0;; esac; echo " shell=\${AGENT_TOOL_SHELL:-unset}"; } > "$HOME/hook.out"\n`,
+  );
+  const env = {
+    PATH: [shims, join(dir, 'bin'), '/usr/bin', '/bin'].join(':'),
+    HOME: dir,
+    AGENT_TOOL_SHELL: '1',
+    BASH_ENV: join(IMAGE, 'load-env.sh'),
+    AGENT_RTK_SHIMS: shims,
+  };
+  const porcelain = run(['sh', '-c', 'cd "$0" && git status --porcelain', repo], env);
+  expect(porcelain.stdout).toBe('?? f\n');
+  expect(
+    run(['sh', '-c', 'cd "$0" && git add f && git "$@"', repo, ...git.slice(1), 'commit', '-qm', 'x'], env).code,
+  ).toBe(0);
+  expect(readFileSync(join(dir, 'hook.out'), 'utf8')).toBe('A  f\nshims=0 shell=unset\n');
+});
+
+test('load-env.sh puts the wrappers first in a tool shell only, once', () => {
+  const load = join(IMAGE, 'load-env.sh');
+  const shell = (flag: string): string[] =>
+    run(['bash', '-c', `${flag}; . "${load}"; . "${load}"; echo "$PATH" | tr : '\\n'`], {
+      PATH: '/usr/bin:/bin',
+      HOME: dir,
+      AGENT_RTK_SHIMS: '/rtk',
+    }).stdout.split('\n');
+  expect(shell('export AGENT_TOOL_SHELL=1').slice(0, 2)).toEqual(['/rtk', '/usr/local/lib/agent-shims']);
+  expect(shell('export AGENT_TOOL_SHELL=1').filter((p) => p === '/rtk')).toHaveLength(1);
+  expect(shell('true')).not.toContain('/rtk'); // T3, Accounts, agent-tools, MCP servers, git hooks
+  expect(shell('true')[0]).toBe('/usr/local/lib/agent-shims');
 });
 
 test("the policy lets a worktree's chat reach the workspace its links point into, without asking", () => {

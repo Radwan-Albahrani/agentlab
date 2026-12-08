@@ -49,7 +49,7 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 
 <!-- token-efficiency -->
 ### Shell output is compressed
-- A hook condenses your shell commands' output (tests, git, ls, grep, lint, docker) to save tokens; exit codes are
+- Your shell commands' output (tests, git, ls, grep, lint, docker) is condensed to save tokens; exit codes are
   unchanged. Run `rtk bypass <cmd>` when you need the raw output.
 <!-- /token-efficiency -->
 

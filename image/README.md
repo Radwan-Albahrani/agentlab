@@ -143,16 +143,29 @@ through the agent's own GitHub sign-in, never a companion's App. Its jobs run in
 Every agent's shell command output reaches the model compressed by [rtk](https://github.com/rtk-ai/rtk) (tests, git,
 ls, grep, lint, docker): `/usr/local/bin/rtk`, the `rtk-oss` edition (Apache-2.0 only, with every command filter; the
 full `rtk` carries BUSL-1.1 code that restricts offering it in a service). It is pinned in `versions.json` by version and
-archive checksum and moved on by the dependency upgrade under the 7-day rule, like pctx. A PreToolUse hook on `Bash`
-(`image/rtk-hook`, what `rtk init -g` registers) rewrites the command to `rtk <cmd>`: Claude Code's is in
-`claude-managed-settings.json`, Codex's in `~/.codex/hooks.json` (`agent-config rtk` writes it on every start, next to
-rtk's own config with the Pro hint and telemetry off; `RTK_TELEMETRY_DISABLED=1` is in the image's environment).
-Exit codes pass through, rtk falls back to the raw output when a filter fails, `rtk-hook` runs the command as asked
-when rtk is missing or fails, and `rtk bypass <cmd>` gives the raw output (the notes in `agent-instructions.md` say so).
-The hook rewrites only what the model's own Bash tool runs, not T3's commands, and no prompt or tool definition
-changes, so the prompt cache is untouched.
+archive checksum and moved on by the dependency upgrade under the 7-day rule, like pctx.
 
-The on/off state is `token_efficiency` in `~/.config/agent/settings.json` (on unless `false`): `rtk-hook` reads it on
+No hook rewrites the model's command (Claude Code in auto mode refuses an action a hook changed and makes the model
+send it again). Instead `/usr/local/lib/agent-rtk` holds one wrapper per command rtk filters (`image/rtk-shims`:
+`git ls tree find grep rg docker vitest jest pytest playwright tsc eslint prettier ruff mypy cargo go bun npm pnpm
+golangci-lint`, from `rtk --help`) and `/etc/agent/load-env.sh` puts that folder first on PATH when
+`AGENT_TOOL_SHELL=1`. Only the agents' own tool shells have that variable: Claude Code's Bash tool (a SessionStart hook
+in `claude-managed-settings.json` writes it into `CLAUDE_ENV_FILE`, which only Bash commands source, not MCP servers
+or hooks) and Codex's shell tool (`shell_environment_policy.set` in `/etc/codex/config.toml`, `image/codex-config.toml`).
+T3, the Accounts app, the agent-tools, the companion, supervisord and MCP servers never get it.
+
+A wrapper takes its own folder and `AGENT_TOOL_SHELL` off the environment, then `exec`s `rtk <cmd> "$@"`, so rtk's real tool
+never loops back and nothing the command starts (a git hook of `git commit`, a test runner's scripts) sees a wrapper.
+It runs the real command instead when the setting is off, rtk is missing, input is piped in (`x | grep y`), the
+subcommand has no rtk filter (`git rev-parse`, `bun run`, `docker inspect`) or the output is meant for a program:
+`--porcelain`, `-z`, `-print0`, `--format`, `--pretty`, `--json`, `--name-only`, `--show-current`, `-q`, `-exec`, `grep -c/-l`. Exit codes
+pass through, rtk falls back to the raw output when a filter fails, and `rtk bypass <cmd>` gives the raw output (the
+notes in `agent-instructions.md` say so). `agent-config rtk` writes rtk's own config (Pro hint and telemetry off;
+`RTK_TELEMETRY_DISABLED=1` is in the image's environment) and removes the hook older images put in `~/.codex/hooks.json`.
+What a model's own script or `$(...)` runs on the tool shell's PATH still passes the wrappers, so only the filters of
+human listings are on; machine formats stay raw. No prompt or tool definition changes, so the prompt cache is untouched.
+
+The on/off state is `token_efficiency` in `~/.config/agent/settings.json` (on unless `false`): each wrapper reads it on
 every call, `agent-config notes` drops the compression note when it is off. The hub's Token efficiency mode toggle
 writes that key through the Accounts app (the same way as `code_index`); nothing else is needed to turn it off.
 

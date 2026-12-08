@@ -2,14 +2,21 @@
   "env": { "DISABLE_AUTOUPDATER": "1" },
   "permissions": { "additionalDirectories": ["/workspace", "/tmp"], "deny": ["Agent", "Task", "TeamCreate"] },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_ENV_FILE\" ] && echo 'export AGENT_TOOL_SHELL=1; . /etc/agent/load-env.sh' >> \"$CLAUDE_ENV_FILE\"; true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "^(Agent|Task|TeamCreate)$",
         "hooks": [{ "type": "command", "command": "/usr/local/bin/use-t3-threads", "timeout": 5 }]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "/usr/local/bin/rtk-hook claude", "timeout": 5 }]
       }
     ]
   }
