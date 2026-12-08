@@ -173,7 +173,7 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     use_bun "$wanted"
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" install --frozen-lockfile --production --silent) ||
       die "bun install failed in $RELEASES/$name.tmp"
-    (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/prebuild.ts) ||
+    (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/utils/prebuild.ts) ||
       die "the companion template could not be built in $RELEASES/$name.tmp"
     # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says
     # containers may mount this release (release.ts)

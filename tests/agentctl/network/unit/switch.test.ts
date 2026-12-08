@@ -2,7 +2,7 @@
 // gets in). The WSL host's Windows tasks are in wslhost.test.ts.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import * as cloudflare from '#agentctl/src/cloudflare.ts';
+import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import { Needs, Plan } from '#agentctl/src/utils/util.ts';
 import { FakeCloudflare } from '../../support/fake-cloudflare.ts';

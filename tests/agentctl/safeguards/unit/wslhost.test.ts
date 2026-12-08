@@ -8,7 +8,7 @@ import * as doctor from '#agentctl/src/commands/doctor.ts';
 import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
 import { clock, OUT, Plan, REPO } from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

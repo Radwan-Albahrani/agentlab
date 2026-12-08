@@ -1,5 +1,5 @@
 // agentlab's marked block in /etc/hosts; apply only removes it now, nothing outside it is touched.
-import { readText, writeIfChanged, type Plan } from './utils/util.ts';
+import { readText, writeIfChanged, type Plan } from '../../../utils/util.ts';
 
 export const PATH = '/etc/hosts';
 export const BEGIN = '# BEGIN agentlab (private names: cloudflared resolves them to the edge)';

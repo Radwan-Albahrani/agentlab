@@ -362,7 +362,7 @@ jobs:
               docker buildx build "${own[@]}" --build-context "agentlab/valkey:$valkey=oci-layout:///tmp/valkey" \
                 "${args[@]}" -f image/Dockerfile . ;;
             apps/companion)  # from the companion template as a release builds it (dist/companion-template)
-              bun apps/agentctl/src/prebuild.ts
+              bun apps/agentctl/src/features/companions/utils/prebuild.ts
               docker buildx build "${own[@]}" -f apps/companion/Dockerfile . ;;
             *)
               docker buildx build "${own[@]}" -f "$IMAGE/Dockerfile" . ;;

@@ -1,31 +1,30 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
-import * as address from './address.ts';
-import * as agents from './agents.ts';
+import * as address from './commands/address.ts';
+import * as agents from './commands/agents.ts';
 import * as apply from './commands/apply.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from './utils/args.ts';
 import { backup } from './features/backups/index.ts';
-import * as cloudflare from './cloudflare.ts';
-import * as channelops from './channelops.ts';
-import * as companions from './companions.ts';
+import { cloudflare } from './features/network/index.ts';
+import * as channelops from './commands/channelops.ts';
+import * as companions from './commands/companions.ts';
 import * as config from './utils/config.ts';
 import { convert, diskimages, poolfolders } from './features/storage/index.ts';
 import * as doctor from './commands/doctor.ts';
 import type { Check } from './features/stacks/index.ts';
-import * as hostagent from './hostagent.ts';
+import { hostagent } from './features/host-agent/index.ts';
 import { images } from './features/stacks/index.ts';
-import * as init from './init.ts';
-import * as install from './install.ts';
+import { init, install } from './features/setup/index.ts';
 import * as lock from './utils/lock.ts';
 import * as privileges from './commands/privileges.ts';
 import { reload } from './features/updates/index.ts';
 import { secret } from './features/secrets/index.ts';
-import * as setup from './setup.ts';
+import * as setup from './commands/setup.ts';
 import * as sizing from './commands/sizing.ts';
 import * as status from './commands/status.ts';
 import * as steps from './utils/steps.ts';
-import { storagegc } from './features/safeguards/index.ts';
+import { storagegc, wslhost } from './features/safeguards/index.ts';
 import * as update from './commands/update.ts';
 import {
   clock,
@@ -42,7 +41,6 @@ import {
   type Json,
   type Sleep,
 } from './utils/util.ts';
-import * as wslhost from './wslhost.ts';
 
 export type Result = Json; // a command's --json result
 

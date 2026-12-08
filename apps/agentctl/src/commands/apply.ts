@@ -18,7 +18,7 @@ import {
 import { basename, dirname, join, relative } from 'node:path';
 import { agentDir, NotAFolder, refused, withAgentFolder } from '../features/agents/index.ts';
 import { builder, channels, deploy, health, images, queueFolders, render } from '../features/stacks/index.ts';
-import * as cloudflare from '../cloudflare.ts';
+import { cloudflare, hostsfile } from '../features/network/index.ts';
 import {
   HOST_AGENT_ID,
   person,
@@ -30,15 +30,12 @@ import {
   type CompanionCfg,
 } from '../utils/config.ts';
 import { convert, disks, poolfolders } from '../features/storage/index.ts';
-import * as earlyoom from '../earlyoom.ts';
-import * as hostagent from '../hostagent.ts';
-import * as hostsfile from '../hostsfile.ts';
-import * as install from '../install.ts';
+import { earlyoom, safeguards, storagegc, wslhost } from '../features/safeguards/index.ts';
+import { hostagent } from '../features/host-agent/index.ts';
+import { install } from '../features/setup/index.ts';
 import { reload, rollout } from '../features/updates/index.ts';
-import * as safeguards from '../safeguards.ts';
 import { progress } from '../utils/steps.ts';
-import { storagegc } from '../features/safeguards/index.ts';
-import * as template from '../template.ts';
+import { template } from '../features/companions/index.ts';
 import {
   AGENT_UID,
   chown,
@@ -56,7 +53,6 @@ import {
   writeAtomic,
   writeIfChanged,
 } from '../utils/util.ts';
-import * as wslhost from '../wslhost.ts';
 
 export const FIREWALL_UNIT = 'agentlab-firewall.service';
 

@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/commands/apply.ts';
-import * as channelops from '#agentctl/src/channelops.ts';
+import * as channelops from '#agentctl/src/commands/channelops.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as util from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, tempDir } from '../../support/helpers.ts';
 
 const SARA = config.person('sara@example.com');

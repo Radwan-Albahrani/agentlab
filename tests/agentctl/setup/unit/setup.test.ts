@@ -4,14 +4,14 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
-import * as cloudflare from '#agentctl/src/cloudflare.ts';
+import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';
-import * as install from '#agentctl/src/install.ts';
+import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as lock from '#agentctl/src/utils/lock.ts';
 import { main } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/commands/privileges.ts';
 import * as secret from '#agentctl/src/features/secrets/utils/secret.ts';
-import * as setup from '#agentctl/src/setup.ts';
+import * as setup from '#agentctl/src/commands/setup.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/utils/util.ts';

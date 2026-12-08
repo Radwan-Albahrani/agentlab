@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { OUT } from '#agentctl/src/utils/util.ts';
 import { at, BASE, quiet, raw } from '../../support/helpers.ts';
 

@@ -7,12 +7,12 @@
 import { hubUrls } from '@agentlab/platform/cluster';
 import { plural } from '@agentlab/platform/utils/text';
 import { CodeIndexHealth, KEY_HEADER } from '@agentlab/core/accounts';
-import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type AgentCfg, type Cluster } from './utils/config.ts';
-import { deploy, images, pins, render } from './features/stacks/index.ts';
-import type { Checks } from './features/stacks/index.ts';
-import * as hostagent from './hostagent.ts';
-import type { NextStep, Tone } from './utils/look.ts';
-import { clock, isObject, isRoot, readText, run, type Sleep, TimeoutExpired } from './utils/util.ts';
+import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type AgentCfg, type Cluster } from '../../../utils/config.ts';
+import { deploy, images, pins, render } from '../../stacks/index.ts';
+import type { Checks } from '../../stacks/index.ts';
+import { hostagent } from '../../host-agent/index.ts';
+import type { NextStep, Tone } from '../../../utils/look.ts';
+import { clock, isObject, isRoot, readText, run, type Sleep, TimeoutExpired } from '../../../utils/util.ts';
 
 export type Verdict = 'ok' | 'off' | 'warn' | 'bad';
 

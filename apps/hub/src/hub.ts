@@ -106,7 +106,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     changes: new Changes(),
     secrets,
-    companions: new Companions(env.companions, cluster, env.agents, secrets, settings),
+    companions: new Companions(env.companions, cluster, env.agents, secrets, settings, env.rendered),
     stacks: new Stacks(env.rendered),
     inbox: new Inbox(env.data),
     phones,

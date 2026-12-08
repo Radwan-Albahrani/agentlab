@@ -583,12 +583,14 @@ function companion(root: string): void {
   );
   const folder = join(root, 'companions', COMPANION);
   companionDb(join(folder, 'companion.db'));
-  dump(join(folder, 'template.json'), {
-    template_from: 'a1b2c3d',
-    template_to: 'e4f5a6b',
-    result: 'conflict',
-    detail: 'template update needs merging (conflicts in: bot/prompts.py)',
-    at: '2026-11-02T04:31:00+03:00',
+  dump(join(root, 'rendered', 'companions-template.json'), {
+    [COMPANION]: {
+      template_from: 'a1b2c3d',
+      template_to: 'e4f5a6b',
+      result: 'conflict',
+      detail: 'template update needs merging (conflicts in: bot/prompts.py)',
+      at: '2026-11-02T04:31:00+03:00',
+    },
   });
   dump(join(folder, 'heartbeat.json'), {
     name: COMPANION,

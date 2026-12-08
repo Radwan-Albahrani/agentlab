@@ -20,7 +20,7 @@ import type { Cluster } from '../../../utils/config.ts';
 import { disks } from '../../storage/index.ts';
 import { images } from '../../stacks/index.ts';
 import { clock, Failed, type Plan, run, say, sizeBytes, warn } from '../../../utils/util.ts';
-import * as wslhost from '../../../wslhost.ts';
+import * as wslhost from './wslhost.ts';
 
 // What the GC reads from the host; tests replace these.
 export const host = {

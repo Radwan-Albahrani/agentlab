@@ -11,7 +11,7 @@ import {
   readFileSync,
   writeSync,
 } from 'node:fs';
-import * as agents from '#agentctl/src/agents.ts';
+import * as agents from '#agentctl/src/commands/agents.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as diskimages from '#agentctl/src/features/storage/utils/diskimages.ts';

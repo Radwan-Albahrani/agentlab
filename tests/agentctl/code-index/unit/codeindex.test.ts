@@ -2,11 +2,11 @@
 // the host agent, as agentctl update's line, its next steps and doctor's checks show them.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
-import * as codeindex from '#agentctl/src/codeindex.ts';
+import * as codeindex from '#agentctl/src/features/code-index/utils/codeindex.ts';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as hostagent from '#agentctl/src/hostagent.ts';
+import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import { Steps } from '#agentctl/src/utils/steps.ts';

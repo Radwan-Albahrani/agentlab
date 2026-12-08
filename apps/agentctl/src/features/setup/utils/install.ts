@@ -1,11 +1,24 @@
 // `agentctl install`: one-time host setup via the host/install/ steps, then the images.
 import { readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import * as cloudflare from './cloudflare.ts';
-import { portsOnly, privateNetwork, type Cluster } from './utils/config.ts';
-import { images } from './features/stacks/index.ts';
+import { cloudflare } from '../../network/index.ts';
+import { portsOnly, privateNetwork, type Cluster } from '../../../utils/config.ts';
+import { images } from '../../stacks/index.ts';
 import * as preflight from './preflight.ts';
-import { CHECKOUT, exists, Failed, Needs, needRoot, OUT, Plan, REPO, run, say, sizeBytes, warn } from './utils/util.ts';
+import {
+  CHECKOUT,
+  exists,
+  Failed,
+  Needs,
+  needRoot,
+  OUT,
+  Plan,
+  REPO,
+  run,
+  say,
+  sizeBytes,
+  warn,
+} from '../../../utils/util.ts';
 
 // Where the host runs agentctl and the host programs from (cli/agentctl, the launcher, keeps these current).
 export const BUN = '/opt/agentlab/bun/current/bun';

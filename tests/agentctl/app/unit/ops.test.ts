@@ -21,10 +21,10 @@ import * as doctor from '#agentctl/src/commands/doctor.ts';
 import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as lock from '#agentctl/src/utils/lock.ts';
 import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
-import * as preflight from '#agentctl/src/preflight.ts';
+import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, byId, ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 beforeAll(() => {

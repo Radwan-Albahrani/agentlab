@@ -2,7 +2,7 @@
 // people policy.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import * as cloudflare from '#agentctl/src/cloudflare.ts';
+import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as doctor from '#agentctl/src/commands/doctor.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
