@@ -1,4 +1,5 @@
 // review.json -> a GitHub review; findings outside the PR side of a diff hunk go in the body (GitHub refuses them inline).
+import { escapeRegExp } from '@agentlab/platform/utils/text';
 
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm;
 const HUNK_LINE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
@@ -155,13 +156,9 @@ export function build(
   return [[body, extra].filter(Boolean).join('\n\n'), inline];
 }
 
-function escape(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
-}
-
 // A local screenshot reference: ![alt](/tmp/name.png), `/tmp/name.png`, or <img src="name.png" ...>.
 function mention(name: string, flags = ''): RegExp {
-  const n = escape(name);
+  const n = escapeRegExp(name);
   return new RegExp(
     `!\\[(?<alt>[^\\]]*)\\]\\((?:[^)\\s:]*/)?${n}\\)` +
       `|\`(?:[^\`\\s]*/)?${n}\`` +

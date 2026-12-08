@@ -1,4 +1,4 @@
-import type { ChannelState as ChannelLife } from '@agentlab/core/channels';
+import { canPause as pausable, canResume as resumable, type ChannelState as ChannelLife } from '@agentlab/core/channel-rules';
 import type { Companion } from '@agentlab/core/hub-companions';
 import type { Tone } from '@agentlab/core/hub-parts';
 import type { ChannelApp, ChannelAttach, ChannelsPage, MyChannel } from '@agentlab/core/hub-system';
@@ -24,8 +24,8 @@ export const lifePill = (state: ChannelLife | null): [string, Exclude<Tone, ''>]
 export const lifeLine = (c: Pick<MyChannel, 'detail' | 'reason'>) => c.detail || c.reason || '';
 
 /** Pause stops a running channel; Resume starts a paused one; neither while it goes away or nobody answers. */
-export const canPause = (s: ChannelLife | null) => s !== null && !['paused', 'removing', 'removed'].includes(s);
-export const canResume = (s: ChannelLife | null) => s === 'paused';
+export const canPause = (s: ChannelLife | null) => s !== null && pausable(s);
+export const canResume = (s: ChannelLife | null) => s !== null && resumable(s);
 
 /** A device-paired app's channel (WhatsApp) shows its linking while it isn't linked, or once a code is on its way. */
 export const showsLinking = (c: Pick<MyChannel, 'state' | 'link'>, app: Pick<ChannelApp, 'pairing'> | undefined) =>
@@ -38,10 +38,6 @@ export const changing = (page: Pick<ChannelsPage, 'mine'> | undefined) =>
 /** The required secrets a channel still needs. */
 export const missingSecrets = (c: Pick<MyChannel, 'secrets'>) => c.secrets.filter((s) => s.required && !s.set).length;
 
-// The contract's Trigger and MAX_TRIGGERS (@agentlab/contracts/channels): the web takes types only until packages/core.
-const TRIGGER = /^\/[\p{L}\p{N}_-]{1,30}$/u;
-export const MAX_TRIGGERS = 5;
-
 /** Trigger words as typed ("helper, /h"): each with its /, once each, in the order written. */
 export function triggersOf(text: string): string[] {
   const words = text
@@ -49,13 +45,6 @@ export function triggersOf(text: string): string[] {
     .filter(Boolean)
     .map((w) => (w.startsWith('/') ? w : `/${w}`));
   return words.filter((w, i) => words.findIndex((x) => x.toLowerCase() === w.toLowerCase()) === i);
-}
-
-/** Why these triggers can't be saved, as the hub would refuse them; '' when they can. */
-export function triggerProblem(triggers: string[]): string {
-  if (triggers.length > MAX_TRIGGERS) return 'Five trigger words at most.';
-  const bad = triggers.find((t) => !TRIGGER.test(t));
-  return bad ? `${bad}: a trigger is a / and up to 30 letters, digits, _ or -.` : '';
 }
 
 /** People's ids as typed or pasted (commas, spaces or lines between them), once each. */

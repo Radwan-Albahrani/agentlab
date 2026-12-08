@@ -3,7 +3,7 @@
 // labelled with what it was built from (a hash of its input files and build arguments), so an update builds only the
 // images its change reaches, and deploys only those.
 import { SOURCE_LABEL } from '@agentlab/platform/storage/docker';
-import { workspaceMembers, type Member } from './workspace.ts';
+import { workspaceMembers, type Member } from '@agentlab/platform/workspace';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';

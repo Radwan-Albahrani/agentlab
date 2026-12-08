@@ -7,22 +7,9 @@
 // (apps/accounts/src/watch/*-machine.ts): the hub and the notices read them, never infer them.
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
+import { WATCH_STATES } from './watch-rules.ts';
 
-export const WATCH_STATES = [
-  'mapping',
-  'validating',
-  'armed',
-  'waiting_release',
-  'watching',
-  'hit',
-  'fixing',
-  'paused_rollback',
-  'needs_you',
-  'done',
-  'stopped',
-  'expired',
-] as const;
-export type WatchState = (typeof WATCH_STATES)[number];
+export { WATCH_OVER, WATCH_STATES, watchOver, type WatchState } from './watch-rules.ts';
 
 // confirm: the watch asks the owner before its checks read a connector they didn't allow for this repository before,
 // or before code calls a release tool not marked read-only (it could change data)

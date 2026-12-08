@@ -9,7 +9,7 @@ import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
-import { RUNNING, isClosedType, stuckQueued, type Actor } from '@agentlab/core/docket-model';
+import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
 type Needs = Output<typeof docket.needs>;
 const DAY_MS = 86_400_000;

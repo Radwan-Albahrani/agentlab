@@ -4,11 +4,12 @@
 // and none does more than its grant did. Merging, archiving, deleting, stopping a run and the owner's decisions are
 // never tools.
 import {
-  READ_TOOLS,
-  REACTIONS,
   ESTIMATES,
-  TOOLS,
   isClosedType,
+  priorityRank,
+  REACTIONS,
+  READ_TOOLS,
+  TOOLS,
   type Assignee,
   type Tool,
 } from '@agentlab/core/docket-model';
@@ -343,10 +344,7 @@ function listIssues(ctx: Ctx, who: AgentWho, args: Args) {
   });
   const order = str(args, 'order_by') || 'updated';
   found.sort((a, b) => {
-    if (order === 'priority') {
-      const rank = (p: number) => (p === 0 ? 5 : p);
-      return rank(a.priority) - rank(b.priority) || b.updated - a.updated;
-    }
+    if (order === 'priority') return priorityRank(a.priority) - priorityRank(b.priority) || b.updated - a.updated;
     return order === 'created' ? b.created - a.created : b.updated - a.updated;
   });
   const from = cursorOf(args);

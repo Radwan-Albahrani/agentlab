@@ -20,6 +20,7 @@ import { writingAs } from '@agentlab/chat-adapters/writer';
 import { adapter as registered } from '@agentlab/core/chat-apps';
 import { signApproval } from '@agentlab/platform/auth/approval';
 import {
+  isHeld,
   jobKey,
   WhatsappLink,
   type Attachment,
@@ -258,7 +259,7 @@ export class ChannelActor {
   async start(): Promise<void> {
     this.stopping = false;
     const state = this.life.state;
-    if (state === 'paused' || state === 'failed' || state === 'removing' || state === 'removed') return;
+    if (isHeld(state)) return;
     if (!this.configured()) {
       this.moveIfCan({ type: 'SECRETS_CLEARED' });
       return;
@@ -630,7 +631,7 @@ export class ChannelActor {
     const a = this.attachment(companion);
     if (!a) return refused(`not sent: ${companion} is not attached to ${this.channel.id}`);
     const state = this.life.state;
-    if (state === 'paused' || state === 'removing' || state === 'removed' || state === 'failed') {
+    if (isHeld(state)) {
       return refused(`not sent: this channel is ${state}`);
     }
     if (state !== 'live' || !this.transport) throw new NotLive(state);

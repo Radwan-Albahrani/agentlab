@@ -22,7 +22,9 @@
     "./rpc/link": "./src/rpc/link.ts",
     "./storage/docker": "./src/storage/docker.ts",
     "./storage/measure": "./src/storage/measure.ts",
-    "./storage/wsl": "./src/storage/wsl.ts"
+    "./storage/wsl": "./src/storage/wsl.ts",
+    "./utils/*": "./src/utils/*.ts",
+    "./workspace": "./src/workspace.ts"
   },
   "dependencies": {
     "@agentlab/core": "workspace:*",

@@ -9,6 +9,7 @@ import {
   NetworkLinearError,
   RatelimitedLinearError,
 } from '@linear/sdk';
+import { prRef } from '@agentlab/platform/utils/github-ref';
 import type { Cycle, LinearPerson, LinearRef, LinkPr } from '../db/schema.ts';
 
 export interface LinearTeam {
@@ -257,15 +258,16 @@ function refOf(raw: RawRef): LinearRef {
   };
 }
 
-const GITHUB_PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
+// A GitHub pull request's link: its repository and number.
+const githubPr = (url: string) => (url.startsWith('https://github.com/') ? prRef(url) : undefined);
 
 // A GitHub pull request among the attachments: by its URL, its state from Linear's GitHub metadata when it has it.
 export function prOf(url: string, metadata: unknown = null): LinkPr | null {
-  const m = GITHUB_PR.exec(url);
-  if (!m) return null;
+  const pr = githubPr(url);
+  if (!pr) return null;
   const meta = (metadata ?? {}) as { status?: unknown; draft?: unknown };
   const state = meta.draft === true ? 'draft' : typeof meta.status === 'string' ? meta.status : '';
-  return { repo: m[1] ?? '', number: Number(m[2]), state };
+  return { ...pr, state };
 }
 
 const RELATION_WORDS: Record<string, string> = { b: 'blocks', d: 'duplicate', r: 'related', s: 'related', x: 'blocks' };
@@ -358,7 +360,7 @@ function issueOf(raw: RawIssue): LinearIssue {
       id: a.id,
       url: a.url,
       title: a.title,
-      pr: a.sourceType === 'github' || GITHUB_PR.test(a.url) ? prOf(a.url, a.metadata) : null,
+      pr: a.sourceType === 'github' || githubPr(a.url) ? prOf(a.url, a.metadata) : null,
     })),
     relations: [
       ...raw.relations.nodes.map((r) => ({ id: r.id, type: r.type, from: self, to: refOf(r.relatedIssue) })),

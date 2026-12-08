@@ -52,14 +52,6 @@ function epoch(v: unknown): number {
   return Number.isFinite(t) ? t / 1000 : 0;
 }
 
-// `owner/repo#123` or a PR link -> its repository and number.
-export function prRef(text: string): { repo: string; number: number } | undefined {
-  const link = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text);
-  const short = /^\s*([\w.-]+\/[\w.-]+)#(\d+)\s*$/.exec(text);
-  const m = link ?? short;
-  return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
-}
-
 const FIELDS = [
   'title',
   'url',

@@ -53,12 +53,6 @@ export const ACTION_LOOK: Record<JobAction, { label: string; icon: string }> = {
   dismiss: { label: 'Dismiss', icon: 'trash' },
 };
 
-/** A job's name in words ("pipeline-step" → "Pipeline step"). */
-export function kindLabel(name: string): string {
-  const words = name.replaceAll('-', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 const firstLine = (s: string) => (s.split('\n')[0] ?? '').trim();
 
 /** Where the job is and why, in a line: "Waiting for the usage limit · until 2:30 PM". Times in ms. */

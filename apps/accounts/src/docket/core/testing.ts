@@ -346,6 +346,8 @@ export class FakeGitHub {
     if (args[0] === 'pr' && args[1] === 'merge') {
       this.merges.push(args);
       if (!this.mergeOk) return { code: 1, out: 'Resource not accessible by integration' };
+      const head = args[args.indexOf('--match-head-commit') + 1];
+      if (head !== this.pr.headRefOid) return { code: 1, out: 'Head branch was modified' };
       this.pr.state = 'MERGED';
     }
     return { code: 0, out: '' };

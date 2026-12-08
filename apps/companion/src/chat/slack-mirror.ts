@@ -281,7 +281,8 @@ function mrkdwnComment(blocks: Json[], plainBlocks: Json[]): string {
   return [first, ...plainBlocks.map((b) => str(rec(b['text'])['text']))].join('\n').slice(0, 4000);
 }
 
-function errorText(e: unknown): string {
+// A Slack Web API failure in words: its message and Slack's own error code.
+function slackErrorText(e: unknown): string {
   const data = rec(rec(e)['data']);
   return str(data['error']) ? `${e instanceof Error ? e.message : ''} ${str(data['error'])}`.trim() : String(e);
 }
@@ -314,11 +315,11 @@ export async function post(
       );
     } catch (error) {
       // blocks refused: the words as a comment; refused again: the files are named failed
-      log.warn('mirror upload failed:', errorText(error));
+      log.warn('mirror upload failed:', slackErrorText(error));
       if (!asBlocks) {
         for (const a of ready) {
           a.state = ATTACHMENT.to(a.state, 'failed');
-          a.note = `Slack didn't take it: ${errorText(error).slice(0, 120)}`;
+          a.note = `Slack didn't take it: ${slackErrorText(error).slice(0, 120)}`;
         }
       }
       continue;
@@ -339,11 +340,11 @@ export async function post(
       });
       return r.ts ?? '';
     } catch (error) {
-      log.warn('mirror copy refused:', errorText(error));
+      log.warn('mirror copy refused:', slackErrorText(error));
       last = error;
     }
   }
-  throw new Error(errorText(last).slice(0, 200));
+  throw new Error(slackErrorText(last).slice(0, 200));
 }
 
 // Change a copy in place: its blocks, else (Slack refuses them, e.g. too long) its head and plain words, as post falls
@@ -362,11 +363,11 @@ export async function update(
       return;
     } catch (error) {
       last = error;
-      const why = errorText(error);
+      const why = slackErrorText(error);
       if (why.includes('ratelimited') || chat.gone(here[0], why)) break; // the plain words won't fare better
     }
   }
-  throw new Error(errorText(last).slice(0, 200));
+  throw new Error(slackErrorText(last).slice(0, 200));
 }
 
 // Say a copied message was deleted: on its copy, or below (throws when Slack refuses).

@@ -215,6 +215,7 @@
       "name": "@agentlab/t3",
       "dependencies": {
         "@agentlab/core": "workspace:*",
+        "@agentlab/platform": "workspace:*",
         "@agentlab/review": "workspace:*",
         "@modelcontextprotocol/sdk": "1.32.2",
         "drizzle-orm": "1.0.0-rc.6",

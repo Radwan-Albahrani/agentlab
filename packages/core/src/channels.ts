@@ -2,10 +2,13 @@
 // companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel and
 // companion, reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served
 // by the channels service, except `hooks`, which a companion serves.
+import { badTrigger, CHANNEL_STATES, MAX_TRIGGERS, TOO_MANY_TRIGGERS, TRIGGER } from './channel-rules.ts';
 import { accountProblem, CHAT_APPS, type ChatApp } from './chat-apps.ts';
 import { CHANNEL_ID, COMPANION_NAME } from './names.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
+
+export { canPause, canResume, CHANNEL_STATES, isHeld, MAX_TRIGGERS, TRIGGER, triggerProblem } from './channel-rules.ts';
 
 export const CHANNELS_PORT = 8794; // queries and control, on the person's channels network
 export const WEBHOOK_PORT = 8791; // GOWA's webhook, on each WhatsApp channel's own network
@@ -21,31 +24,11 @@ export function gowaHost(channel: string): string {
 // A channel's id: cluster-unique, a companion name's rules (leafy-slack, work-whatsapp).
 export const ChannelId = z.string().regex(CHANNEL_ID);
 export const CompanionName = z.string().regex(COMPANION_NAME);
-export const MAX_TRIGGERS = 5;
-export const Trigger = z.string().regex(/^\/[\p{L}\p{N}_-]{1,30}$/u, {
-  error: (issue) => `${String(issue.input)}: a trigger is a / and up to 30 letters, digits, _ or -.`,
-});
-export const Triggers = z.array(Trigger).max(MAX_TRIGGERS, 'Five trigger words at most.');
-
-// Why these triggers can't be saved ('' when they can), in the words every caller refuses with.
-export function triggerProblem(triggers: readonly string[]): string {
-  const parsed = Triggers.safeParse(triggers);
-  return parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Not valid trigger words.');
-}
+export const Trigger = z.string().regex(TRIGGER, { error: (issue) => badTrigger(String(issue.input)) });
+export const Triggers = z.array(Trigger).max(MAX_TRIGGERS, TOO_MANY_TRIGGERS);
 
 // --- the lifecycle (apps/channels/src/machine.ts) -----------------------------------------------------------------
 
-export const CHANNEL_STATES = [
-  'unconfigured',
-  'connecting',
-  'pairing',
-  'live',
-  'offline',
-  'failed',
-  'paused',
-  'removing',
-  'removed',
-] as const;
 export const ChannelState = z.enum(CHANNEL_STATES);
 export type ChannelState = z.infer<typeof ChannelState>;
 
@@ -61,7 +44,7 @@ export const Attachment = z.strictObject({
   companion: CompanionName,
   name: z.string().min(1).max(60), // how its messages are signed where the app shows no sender (WhatsApp)
   default: z.boolean(),
-  triggers: z.array(Trigger).max(5), // [] : `/<companion>`
+  triggers: z.array(Trigger).max(MAX_TRIGGERS), // [] : `/<companion>`
   access: z.array(z.string().min(1)).max(500), // besides the owner, who may give it work here
   hooks: z.url().nullable(), // its hooks' base URL, null for none (the defaults alone)
 });

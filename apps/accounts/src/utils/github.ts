@@ -1,34 +1,18 @@
 // Pull requests through the agent's own gh sign-in: every `gh pr` call and how its answer reads, for Docket's runs and
 // the watches alike. A merge always pins the reviewed head, so a push that lands after the review is never merged.
-export interface PullRef {
-  repo: string;
-  number: number;
-}
+import type { PrRef } from '@agentlab/platform/utils/github-ref';
 
 export type Checks = '' | 'running' | 'passing' | 'failing';
 
+const pr = (p: PrRef): string[] => [String(p.number), '-R', p.repo];
+
 export const pulls = {
-  view: (pr: PullRef, fields: readonly string[]): string[] => [
-    'pr',
-    'view',
-    String(pr.number),
-    '-R',
-    pr.repo,
-    '--json',
-    fields.join(','),
-  ],
-  ready: (pr: PullRef): string[] => ['pr', 'ready', String(pr.number), '-R', pr.repo],
-  merge: (pr: PullRef, head: string): string[] => [
-    'pr',
-    'merge',
-    String(pr.number),
-    '-R',
-    pr.repo,
-    '--squash',
-    '--match-head-commit',
-    head,
-  ],
-  diff: (pr: PullRef): string[] => ['pr', 'diff', String(pr.number), '-R', pr.repo],
+  view: (p: PrRef, fields: readonly string[]): string[] => ['pr', 'view', ...pr(p), '--json', fields.join(',')],
+  // out of draft: its review starts
+  ready: (p: PrRef): string[] => ['pr', 'ready', ...pr(p)],
+  // squashed, and only while `head` is its head commit: never a commit nobody checked
+  merge: (p: PrRef, head: string): string[] => ['pr', 'merge', ...pr(p), '--squash', '--match-head-commit', head],
+  diff: (p: PrRef): string[] => ['pr', 'diff', ...pr(p)],
 };
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');

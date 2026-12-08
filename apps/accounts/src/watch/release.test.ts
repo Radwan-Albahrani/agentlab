@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { trustOf, type Mcp, type Tool } from './mcp.ts';
-import { contains, deploys, prInfo, prRef, releaseSeen, SignalRefused, type Approved, type Gh } from './release.ts';
+import { prLinks, prRef } from '@agentlab/platform/utils/github-ref';
+import { contains, deploys, prInfo, releaseSeen, SignalRefused, type Approved, type Gh } from './release.ts';
 import type { ReleaseSignal } from './spec.ts';
 
 const none: Approved = () => false;
@@ -30,6 +31,10 @@ describe('release detection', () => {
     expect(prRef('look at https://github.com/acme/api/pull/123 please')).toEqual({ repo: 'acme/api', number: 123 });
     expect(prRef('acme/api#7')).toEqual({ repo: 'acme/api', number: 7 });
     expect(prRef('the payments PR')).toBeUndefined();
+    expect(prLinks('github.com/a/b/pull/1 then https://github.com/c/d/pull/22')).toEqual([
+      { repo: 'a/b', number: 1 },
+      { repo: 'c/d', number: 22 },
+    ]);
   });
 
   test('each GitHub signal lists its production deploys, newest first', async () => {

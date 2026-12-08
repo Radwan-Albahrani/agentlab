@@ -2,6 +2,7 @@
 // move is an event; an event the state has no way out for throws (IllegalMove), never silently does nothing. The
 // snapshot is persisted after each move (channels.db), so a restart carries on in the same state, except that an
 // offline channel connects at once with its retries reset.
+import { backoffMs as backoff } from '@agentlab/platform/utils/backoff';
 import { assign, createActor, setup, type SnapshotFrom } from 'xstate';
 import type { ChannelState, FailReason } from '@agentlab/core/channels';
 
@@ -9,9 +10,7 @@ export const RETRY_CAP = 8;
 export const MAX_BACKOFF_MS = 5 * 60_000;
 
 // Wait before retry n (1-based): 5 s doubling, at most 5 minutes.
-export function backoffMs(retry: number): number {
-  return Math.min(MAX_BACKOFF_MS, 5_000 * 2 ** Math.max(retry - 1, 0));
-}
+export const backoffMs = (retry: number): number => backoff(retry, { baseMs: 5_000, capMs: MAX_BACKOFF_MS });
 
 export type ChannelEvent =
   | { type: 'SECRETS_SET' }

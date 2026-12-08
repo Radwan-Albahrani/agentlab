@@ -1,5 +1,5 @@
 // The safety floor: what no companion, hook or setting can loosen, checked on every send after the hooks had their say.
-// - a paused (or removed) channel sends nothing;
+// - a paused, failed or removed channel sends nothing;
 // - WhatsApp writes only in the owner's self chat or a chat someone wrote to it in during the last CONTACT_WINDOW
 //   (the adapter's own maySend still holds on top of this);
 // - every app: at most PER_MINUTE new messages a minute per channel, and at most NEW_PER_HOUR conversations an hour
@@ -7,7 +7,7 @@
 //   don't count towards those (a turn's thinking line is edited every few seconds); what writes nothing at all (keep,
 //   guestClosed, lines) passes once the channel isn't paused.
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import type { ChannelState, Send } from '@agentlab/core/channels';
+import { isHeld, type ChannelState, type Send } from '@agentlab/core/channels';
 
 export const CONTACT_WINDOW = 24 * 3600;
 export const PER_MINUTE = 30;
@@ -33,7 +33,7 @@ export class Floor {
   // '' when the send may go out, else why not (said back to the companion as the send's refusal).
   check(input: FloorInput, at = Date.now() / 1000): string {
     const { send } = input;
-    if (input.state === 'paused' || input.state === 'removing' || input.state === 'removed') {
+    if (isHeld(input.state)) {
       return `not sent: this channel is ${input.state}`;
     }
     if (SILENT.has(send.op)) return '';

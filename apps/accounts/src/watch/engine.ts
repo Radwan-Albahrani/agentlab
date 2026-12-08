@@ -16,6 +16,7 @@ import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/wa
 import { repoFolder } from '@agentlab/docket';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
+import { prRef } from '@agentlab/platform/utils/github-ref';
 import * as connectors from '../connectors.ts';
 import type { Ctx } from '../ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../db/index.ts';
@@ -31,7 +32,7 @@ import { claimChecked, freshClaim } from './claim-machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { McpError, specOf, trustOf, type Mcp, type Tool } from './mcp.ts';
 import * as prompts from './prompts.ts';
-import { prDiff, prInfo, prRef, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
+import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import { signinUsable, type SigninState } from './signin-machine.ts';
 import {
   checkSchema,

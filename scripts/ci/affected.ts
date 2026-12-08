@@ -10,13 +10,13 @@
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
 // change in a member reaches every member that depends on it. A test that reads a file outside its own folder
-// (cluster.example.json, host/, cli/, the web app's chat-apps.json...) is why any change outside apps/<x>/ and
+// (cluster.example.json, host/, cli/...) is why any change outside apps/<x>/ and
 // packages/<x>/ selects every test: those reads are invisible to the graph.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // by path: this runs before anything is installed
-import { workspaceMembers, type Member } from '../../apps/agentctl/src/workspace.ts';
+import { workspaceMembers, type Member } from '../../packages/platform/src/workspace.ts';
 
 export type { Member };
 

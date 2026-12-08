@@ -11,7 +11,10 @@ export interface GithubPair {
   slack: string; // any app's person id (the key's first name)
 }
 
-// An id as text: a number reads as its digits (Telegram ids saved as JSON numbers), anything else but text as ''.
+// What normalise reads of a field: a settings-schema.json entry as written, so any part may be missing (no type: text).
+export type FieldRule = Partial<Pick<Field, 'default' | 'options'>> & { type?: string };
+
+// An id as text: a whole number reads as its digits (Telegram ids saved as JSON numbers), anything else but text as ''.
 function idOf(value: unknown): string {
   if (typeof value === 'number' && Number.isInteger(value)) return String(value);
   return typeof value === 'string' ? value : '';
@@ -27,19 +30,15 @@ function textOf(pair: unknown, key: string): string {
 
 // Python's repr of a refused entry, cut to 60 characters, as the reasons always read.
 function shown(value: unknown): string {
-  const text =
-    typeof value === 'string' ? `'${value}'` : ((JSON.stringify(value) as string | undefined) ?? String(value));
+  const unwritable = value === undefined || typeof value === 'function' || typeof value === 'symbol'; // no JSON for these
+  const text = typeof value === 'string' ? `'${value}'` : unwritable ? 'None' : JSON.stringify(value);
   return text.slice(0, 60);
 }
 
 // [the value as its field's type keeps it, why each part of it was refused]. A choice that is not an option reads as the
 // field's default; people and links keep their good entries (a value that is no list: none); bool is any value as a
-// bool; text is taken as it is. `app` names the chat app in the reasons.
-export function normalise(
-  field: Partial<Pick<Field, 'type' | 'default' | 'options'>>,
-  value: unknown,
-  app = 'Slack',
-): [unknown, string[]] {
+// bool; text (or no type) is taken as it is. `app` names the chat app in the reasons.
+export function normalise(field: FieldRule, value: unknown, app = 'Slack'): [unknown, string[]] {
   switch (field.type) {
     case 'choice':
       if ((field.options ?? []).some((o) => o.value === value)) return [value, []];
@@ -64,11 +63,10 @@ export function normalise(
       }
       return [pairs, refused];
     }
-    case 'text':
     case undefined:
+    default: // text, or a type this rule does not know (a schema written by hand): taken as it is
       return [value, []];
   }
-  return [value, []]; // a type this rule does not know (a schema written by hand): taken as it is
 }
 
 // Python's bool(): empty text, 0, empty lists and objects, null are false.
@@ -79,10 +77,10 @@ function truthy(value: unknown): boolean {
 }
 
 // settings.json's text: whoever writes it, the same bytes for the same values (one-space indent, a trailing newline,
-// non-ASCII escaped as Python's json.dumps did).
+// everything past ASCII's printable characters escaped, as Python's json.dumps did).
 export function dumps(settings: Record<string, unknown>): string {
   const text = JSON.stringify(settings, null, 1).replace(
-    /[\u0080-￿]/g,
+    /[\u007F-￿]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
   return `${text}\n`;
