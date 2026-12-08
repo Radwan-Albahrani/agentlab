@@ -2,7 +2,7 @@
 // schedules that follow the cluster, a manage job from the hub's call to agentctl's answer, and its state on the API.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { connection, queueOf, workerOf } from '@agentlab/queue';
+import { connection, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
 import { app } from '../src/api/server.ts';
 import { CHORES, HOST, NETWORK, REQUESTS } from '../src/jobs/defs.ts';

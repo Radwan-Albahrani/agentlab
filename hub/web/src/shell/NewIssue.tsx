@@ -6,7 +6,7 @@ import type {
   Board as DocketBoard,
   IssueCard as DocketCard,
   Priority as DocketPriority,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import {
   actorKey,
   bulkShown,

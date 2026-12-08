@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ClusterJson } from '@agentlab/cluster';
+import { ClusterJson } from '@agentlab/platform/cluster';
 import { binds, mountStorage, units } from '../src/mount-storage.ts';
 import { pathsOf } from '../src/settings.ts';
 import type { Run } from '../src/run.ts';

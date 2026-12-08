@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { Connector, Flow, Pool as AccountPool, PoolAccount } from '@agentlab/contracts/accounts';
-import type { AccountsPage } from '@agentlab/contracts/hub-agents';
+import type { Connector, Flow, Pool as AccountPool, PoolAccount } from '@agentlab/core/accounts';
+import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { span } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import {

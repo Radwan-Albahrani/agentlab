@@ -1,9 +1,9 @@
 // Every list screen and the companion pages, for each kind of viewer, against what the Python hub answered over the
 // same example data (fixtures/python/golden_screens.json, taken from hub/tests): the web app reads these shapes.
-import { Nav, Overview } from '@agentlab/contracts/hub';
-import { AgentPage, Agents } from '@agentlab/contracts/hub-agents';
-import { CasePage, Companion } from '@agentlab/contracts/hub-companions';
-import { seesCompanion } from '@agentlab/scope';
+import { Nav, Overview } from '@agentlab/core/hub';
+import { AgentPage, Agents } from '@agentlab/core/hub-agents';
+import { CasePage, Companion } from '@agentlab/core/hub-companions';
+import { seesCompanion } from '@agentlab/platform/auth';
 import { beforeAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

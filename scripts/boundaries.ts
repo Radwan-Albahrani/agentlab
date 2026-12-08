@@ -3,11 +3,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 // by path: the members are read the way CI's selection reads them, before anything is installed
-import { workspaceMembers } from '../apps/agentctl/src/workspace.ts';
+import { workspaceMembers } from '../packages/platform/src/workspace.ts';
 
 interface Member {
   name: string; // @agentlab/<x>
-  dir: string; // repo-relative, e.g. packages/queue
+  dir: string; // repo-relative, e.g. packages/platform
   kind: 'package' | 'app';
   deps: Set<string>; // the @agentlab/* it lists
 }
@@ -23,26 +23,26 @@ const ONLY_IN: OnlyIn[] = [
     pattern: /\bcreateHmac\(/,
     // GOWA's webhook signature, checked where the webhook arrives (and made by the tests' fake GOWA)
     allowed: [
-      'packages/scope/**',
+      'packages/platform/src/auth/**',
       'packages/chat-adapters/src/whatsapp/link.ts',
       'packages/chat-adapters/src/whatsapp/fake.ts',
     ],
-    why: 'keys and MACs are derived in @agentlab/scope alone',
+    why: 'keys and MACs are derived in @agentlab/platform/auth alone',
   },
   {
     pattern: /\brenameSync\(/,
-    allowed: ['packages/files/**', 'apps/companion/launcher/**'], // the launcher imports only node:*
-    why: 'files are replaced through @agentlab/files (atomic, secrets 0600 from creation)',
+    allowed: ['packages/platform/src/files/**', 'apps/companion/launcher/**'], // the launcher imports only node:*
+    why: 'files are replaced through @agentlab/platform/files (atomic, secrets 0600 from creation)',
   },
   {
     pattern: /\bnew (Queue|Worker|FlowProducer|QueueEvents)\((?!new URL\()/, // a thread Worker takes its module's URL
-    allowed: ['packages/queue/**'],
-    why: 'queues and workers come from @agentlab/queue, so every job gets the same retries and stalled-job recovery',
+    allowed: ['packages/platform/src/queue/**'],
+    why: 'queues and workers come from @agentlab/platform/queue, so every job gets the same retries and stalled-job recovery',
   },
   {
     pattern: /creationSource|relationshipToParent/,
-    allowed: ['packages/t3db/**', 'packages/t3/src/cli.ts'], // and the source a message @agentlab/t3 sends names
-    why: "which chat is a worker or a subagent: @agentlab/t3db's isWorker, isSubagent",
+    allowed: ['packages/t3/src/db/**', 'packages/t3/src/cli.ts'], // and the source a message @agentlab/t3 sends names
+    why: "which chat is a worker or a subagent: @agentlab/t3/db's isWorker, isSubagent",
   },
   {
     pattern:
@@ -63,11 +63,10 @@ const ONLY_IN: OnlyIn[] = [
   },
   {
     pattern:
-      /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3db['"]/,
+      /import\s*\{[^}]*\b(readT3|openT3|Run|Thread|Message|Request|TurnItem|Project)\b[^}]*\}\s*from\s*['"]@agentlab\/t3\/db['"]/,
     // beside them: the hub's pings (many agents' databases, no T3 client), the agent-t3 helper @agentlab/t3 calls,
     // the host agent's setup, and tests
     allowed: [
-      'packages/t3db/**',
       'packages/t3/**',
       'apps/hub/src/notify/**',
       'apps/hub/src/db/testing.ts',
@@ -75,12 +74,17 @@ const ONLY_IN: OnlyIn[] = [
       'apps/agent-tools/src/**',
       'apps/agentctl/src/hostagent.ts',
     ],
-    why: "T3's database is queried by @agentlab/t3db's reads, run through @agentlab/t3",
+    why: "T3's database is queried by @agentlab/t3/db's reads, run through @agentlab/t3",
   },
   {
     pattern: /from ['"]bun:sqlite['"]/,
-    // beside them: @agentlab/changes, which writes a service's changes table through the connection it is given
-    allowed: ['packages/t3db/**', 'packages/companion-store/**', 'packages/kernel/changes/**', 'apps/*/src/db/**'],
+    // beside them: @agentlab/platform/changes, which writes a service's changes table through the connection it is given
+    allowed: [
+      'packages/t3/src/db/**',
+      'packages/companion-store/**',
+      'packages/platform/src/changes/**',
+      'apps/*/src/db/**',
+    ],
     why: 'a database is opened by the package or db module that owns its schema',
   },
 ];
@@ -128,10 +132,13 @@ function cycles(list: Member[]): string[] {
   return problems;
 }
 
-// The hub's web app reads the hub's answers as the contracts' types: it imports them as types only (nothing of the
-// workspace is bundled into it) and never declares one of their names again by hand.
+// The hub's web app reads the hub's answers as the contracts' types: it imports them as types only and never declares
+// one of their names again by hand. Values it takes only from core's rule modules, which import no other value (no
+// Zod), so the rules the backends check are the ones the web shows and nothing else of the workspace is bundled.
 const WEB = 'hub/web/src';
-const HUB_CONTRACTS = /^packages\/contracts\/src\/hub(?:-[a-z]+)?\.ts$/;
+const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
+const WEB_VALUES = /^@agentlab\/core\/(?:[a-z]+-rules|chat-apps)$/;
+const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps)\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
   if (!existsSync(join(root, WEB))) return [];
@@ -142,11 +149,20 @@ function webProblems(root: string, contracts: string[]): string[] {
     for (const m of readFileSync(file, 'utf8').matchAll(/^export (?:const|type) (\w+)/gm)) names.add(m[1] ?? '');
   }
   const problems: string[] = [];
+  for (const file of contracts) {
+    const rel = relative(root, file).split(sep).join('/');
+    if (!RULES.test(rel)) continue;
+    for (const m of readFileSync(file, 'utf8').matchAll(/^import\s+(?!type\b)[^;]*?from\s+'([^']+)'/gm)) {
+      if (!/^\.\/[a-z]+-rules\.ts$/.test(m[1] ?? ''))
+        problems.push(`${rel}: imports ${m[1]} as a value; a rule module the web app bundles imports only types`);
+    }
+  }
   for (const file of sources(root, WEB)) {
     const rel = relative(root, file).split(sep).join('/');
     const code = readFileSync(file, 'utf8');
-    for (const m of code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
-      problems.push(`${rel}: imports ${m[1]} as a value; the web app takes its types only`);
+    for (const m of code.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
+      if (!WEB_VALUES.test(m[1] ?? ''))
+        problems.push(`${rel}: imports ${m[1]} as a value; the web app takes types, and values only from core's rules`);
     }
     for (const m of code.matchAll(/^(?:export\s+)?(?:interface|type)\s+(\w+)\b/gm)) {
       if (names.has(m[1] ?? '')) problems.push(`${rel}: declares ${m[1]}, which the hub's contracts own`);
@@ -193,7 +209,7 @@ export function check(root: string): string[] {
       }
     }
   }
-  const contracts = byName.get('@agentlab/contracts');
+  const contracts = byName.get('@agentlab/core');
   problems.push(...webProblems(root, contracts ? sources(root, contracts.dir) : []));
   return problems;
 }

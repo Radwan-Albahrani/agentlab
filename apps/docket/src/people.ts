@@ -1,6 +1,6 @@
 // The cluster's people as Docket knows them: agent owners and admins, each with an @handle (the address's name unless
 // taken; their own choice once they set one) and a display name. Docket has no accounts of its own.
-import { HANDLE } from '@agentlab/docket';
+import { HANDLE } from '@agentlab/core/docket-model';
 import { eq, sql } from 'drizzle-orm';
 import { DocketError, type Ctx } from './ctx.ts';
 import { boards, people } from './db/schema.ts';

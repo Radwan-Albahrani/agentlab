@@ -1,8 +1,8 @@
 // The card pipeline as the service runs it: when a run starts (or waits for its owner's Start or a free slot), how the
 // agent's reports move the issue, what the owner answers (a merge's yes after its Undo window), and when a run stops.
 import { describe, expect, test } from 'bun:test';
-import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/docket';
-import { toDocket } from '@agentlab/contracts/docket-link';
+import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/core/docket-model';
+import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
 import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
 import { comment } from '../src/comments.ts';

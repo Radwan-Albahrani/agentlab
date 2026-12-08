@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, linkSync, readSync, type Stats } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { replaceFile, SafeFolder } from '@agentlab/files/safe';
+import { replaceFile, SafeFolder } from '@agentlab/platform/files/safe';
 
 // bun's and pnpm's caches: where the agent image points them (under the workspace), and bun's own default (home)
 const CACHES = ['.cache/bun-install', '.cache/pnpm-store', '.bun/install/cache'];

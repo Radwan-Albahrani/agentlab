@@ -2,7 +2,7 @@
 // their own agent, in that role, with the issue as context. Its chat gets the companion's tools through the MCP server
 // and answers in the thread with the comment tool; the agent reports the run (started, answered, failed). The asker
 // hears of the answer in their inbox, never in a chat app.
-import type { toDocket } from '@agentlab/contracts/docket-link';
+import type { toDocket } from '@agentlab/core/docket-link';
 import { and, desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { BoardRow, IssueRow } from './access.ts';

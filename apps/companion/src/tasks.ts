@@ -2,10 +2,10 @@
 // open question) is a `turn` job on the turns queue, so one sent while T3 or the agent is down retries instead of being
 // lost; following the turn's progress (tick) is the 1.5 s sensing pass in main.ts.
 import { basename } from 'node:path';
-import { policy } from '@agentlab/companion-store';
-import { handle, defineJob } from '@agentlab/queue';
-import { epoch, stamp } from '@agentlab/t3db';
-import * as limits from '@agentlab/t3db/limits';
+import * as policy from '@agentlab/core/policy';
+import { handle, defineJob } from '@agentlab/platform/queue';
+import { epoch, stamp } from '@agentlab/t3/db';
+import * as limits from '@agentlab/t3/db/limits';
 import { stopCause } from '@agentlab/t3/ended';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
@@ -262,7 +262,7 @@ async function runSend(d: SendData, job: Job): Promise<void> {
         }
       }
       if (!res.ok) res = await t3.send(task.thread, d.text);
-      if (!res.ok) throw new Error(t3.errorText(res) || 'T3 did not take it');
+      if (!res.ok) throw new Error(t3.replyText(res) || 'T3 did not take it');
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       const refused = !res.ok && res.refused === true;
@@ -447,12 +447,12 @@ export async function escalate(task: Task, why: string): Promise<void> {
   }
   task.model = 'default';
   const switched = await t3.escalate(task.thread);
-  if (!switched.ok) log.info('model switch failed:', t3.errorText(switched)); // an older agent: the next turn still comes
+  if (!switched.ok) log.info('model switch failed:', t3.replyText(switched)); // an older agent: the next turn still comes
   task.escalated = stamp();
   const res = await t3.send(task.thread, prompts.escalated(why));
   if (!res.ok) {
     delete task.escalated;
-    log.info('escalation not sent:', t3.errorText(res));
+    log.info('escalation not sent:', t3.replyText(res));
     return;
   }
   log.info('escalated', task.thread, why);
@@ -1052,10 +1052,10 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
     p.told = at;
     const res = await t3.send(task.thread, SIGNIN_NUDGE);
     if (res.ok) log.info('signed in again, said continue', task.thread);
-    else log.warn('signed in again, but T3 refused the continue:', task.thread, t3.errorText(res));
+    else log.warn('signed in again, but T3 refused the continue:', task.thread, t3.replyText(res));
     COMP.event('retry', `Signed in again, said "continue": ${(task.title || '').slice(0, 80)}`, {
       task: keyOf(task),
-      detail: res.ok ? 'the chat carries on' : `T3 refused it (${t3.errorText(res).slice(0, 200)}); I try again`,
+      detail: res.ok ? 'the chat carries on' : `T3 refused it (${t3.replyText(res).slice(0, 200)}); I try again`,
       ok: res.ok,
     });
     return true;
@@ -1447,7 +1447,7 @@ export async function stopByOwner(task: Task): Promise<string> {
   if (!res.ok) {
     delete task.owner_stop; // nothing was interrupted
     save();
-    return `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+    return `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
   }
   for (const id of helpers) await t3.stop(id);
   if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;

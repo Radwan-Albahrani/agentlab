@@ -14,13 +14,10 @@ import { save, state } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, quote } from '@agentlab/chat-adapters/text';
+import { errorText } from '@agentlab/platform/utils/text';
 
 // cached lookups: channel kinds, members (answers only, never a failed lookup). Exported for tests.
 export const known = new Map<string, boolean>();
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';

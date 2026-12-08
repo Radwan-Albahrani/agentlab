@@ -1,0 +1,39 @@
+{
+  "name": "@agentlab/platform",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./auth": "./src/auth/index.ts",
+    "./auth/approval": "./src/auth/approval.ts",
+    "./changes": "./src/changes/index.ts",
+    "./cluster": "./src/cluster/index.ts",
+    "./cluster/testing": "./src/cluster/testing.ts",
+    "./files": "./src/files/index.ts",
+    "./files/safe": "./src/files/safe.ts",
+    "./log": "./src/log/index.ts",
+    "./queue": "./src/queue/index.ts",
+    "./queue/fastify": "./src/queue/fastify.ts",
+    "./queue/flow": "./src/queue/flow.ts",
+    "./releases": "./src/releases/index.ts",
+    "./releases/held": "./src/releases/held.ts",
+    "./requests": "./src/requests/index.ts",
+    "./requests/spool": "./src/requests/spool.ts",
+    "./rpc/fastify": "./src/rpc/fastify.ts",
+    "./rpc/link": "./src/rpc/link.ts",
+    "./storage/docker": "./src/storage/docker.ts",
+    "./storage/measure": "./src/storage/measure.ts",
+    "./storage/wsl": "./src/storage/wsl.ts",
+    "./utils/*": "./src/utils/*.ts",
+    "./workspace": "./src/workspace.ts"
+  },
+  "dependencies": {
+    "@agentlab/core": "workspace:*",
+    "bullmq": "6.7.10",
+    "effect": "4.1.7",
+    "evlog": "2.38.0",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
+    "ioredis": "6.1.0",
+    "zod": "4.6.7"
+  }
+}

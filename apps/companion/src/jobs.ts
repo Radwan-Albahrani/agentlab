@@ -1,7 +1,7 @@
 // The companion's background work on its own queue (Valkey beside it, no network, a socket in /queue): each module
 // defines its jobs with defineJob and registers what runs them; main.ts starts one worker per queue. Tests run jobs
 // inline (useInline) unless they test the queue itself on a real Valkey (useQueues with AGENTLAB_TEST_QUEUE).
-import { add, queueOf, workerOf, type Handler, type JobDef } from '@agentlab/queue';
+import { add, queueOf, workerOf, type Handler, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions } from 'bullmq';
 import type { z } from 'zod';
 import { log } from './config.ts';

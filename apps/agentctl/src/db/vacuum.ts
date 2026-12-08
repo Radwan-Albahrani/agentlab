@@ -1,7 +1,7 @@
 // One database in an agent's folder copied for a backup, run as a child of `agentctl backup run` (backup.ts copyDb), so
 // a file that hangs SQLite's open (a FIFO swapped in) costs only this process, which the parent kills on a timeout.
 // Usage: bun vacuum.ts <base> <rel> <dst> <busy seconds>
-import { SafeFolder } from '@agentlab/files/safe';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import { readdirSync, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { vacuumInto } from './sqlite.ts';

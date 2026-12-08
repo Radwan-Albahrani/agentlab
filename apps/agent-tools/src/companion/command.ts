@@ -2,13 +2,14 @@
 // Accounts app, edited the same from the hub); one with a bot also runs in its own container, whose code is
 // /workspace/companions/<name>, and is reached in chat apps through the owner's channels (`channel`). The agent has
 // no network path to the host, so every change to a bot is a request file the host's watcher acts on
-// (@agentlab/requests).
+// (@agentlab/platform/requests).
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { COMPANION_NAME, companionKeys, SECRETS, type SecretsMap } from '@agentlab/cluster';
-import type { Companion, Companions, CompanionInput } from '@agentlab/contracts/accounts';
-import { READ_TOOLS, TOOLS } from '@agentlab/docket';
+import { COMPANION_NAME } from '@agentlab/core/names';
+import { companionKeys, SECRETS, type SecretsMap } from '@agentlab/platform/cluster';
+import type { Companion, Companions, CompanionInput } from '@agentlab/core/accounts';
+import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
 import {
   isChannelRequest,
   newRequestId,
@@ -17,7 +18,7 @@ import {
   subjectOf,
   writeRequest,
   type Request,
-} from '@agentlab/requests';
+} from '@agentlab/platform/requests';
 import type { z } from 'zod';
 import SLACK_TEMPLATE from '@agentlab/chat-adapters/slack/manifest.yml' with { type: 'text' };
 import { LIVE, names } from './live.ts';
@@ -83,7 +84,7 @@ function fail(message: string): never {
 type Listed = z.infer<typeof Companions>;
 type Rec = Listed['companions'][number];
 
-// The Accounts app's companion records (@agentlab/contracts/accounts); every failure is an Exit with its reason.
+// The Accounts app's companion records (@agentlab/core/accounts); every failure is an Exit with its reason.
 export interface Records {
   list(): Promise<Listed>;
   save(values: z.input<typeof CompanionInput>): Promise<Companion>;

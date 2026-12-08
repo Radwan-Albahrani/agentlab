@@ -25,8 +25,8 @@
 // it got (copied, rate, eta, pass), every PROGRESS_S; while waiting, which agents are mid-turn (busy).
 import { mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { appendLine } from '@agentlab/files';
-import { replaceFile } from '@agentlab/files/safe';
+import { appendLine } from '@agentlab/platform/files';
+import { replaceFile } from '@agentlab/platform/files/safe';
 import { refused } from './agentfolder.ts';
 import { DEFAULT_PATH, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';

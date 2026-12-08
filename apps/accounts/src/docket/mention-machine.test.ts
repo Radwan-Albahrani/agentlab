@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HALT_CHECKS, HALT_TRIES } from '@agentlab/docket';
+import { HALT_CHECKS, HALT_TRIES } from '@agentlab/core/docket-model';
 import {
   freshMention,
   MENTION_STATES,

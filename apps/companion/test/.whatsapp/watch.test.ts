@@ -1,8 +1,8 @@
 // `watch <PR>` on WhatsApp: the owner's or someone with access's, only with the trigger word, answered where asked.
 import { agent, freshWa, hear, say, setSettings } from './harness.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { Client } from '@agentlab/contracts';
-import type { watchBridge } from '@agentlab/contracts/watch';
+import type { Client } from '@agentlab/core';
+import type { watchBridge } from '@agentlab/core/watch';
 import { FRIEND, GROUP, payload } from '@agentlab/chat-adapters/whatsapp/fake';
 import { ID } from '../../src/config.ts';
 import * as watches from '../../src/watches.ts';

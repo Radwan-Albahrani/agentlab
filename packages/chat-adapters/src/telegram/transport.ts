@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
-import { cap, emoji, freeName, onlyText as str, split } from '../text.ts';
+import { cap, emoji, freeName, head, onlyText as str, split } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
@@ -37,8 +37,9 @@ import {
   type Problem,
   type Transport,
 } from '../contract.ts';
-import type { Logger } from '@agentlab/log';
-import { adapter } from '@agentlab/cluster';
+import type { Logger } from '@agentlab/platform/log';
+import { escapeRegExp } from '@agentlab/platform/utils/text';
+import { adapter } from '@agentlab/core/chat-apps';
 
 export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich message
 export const RICH_MAX = 32000; // ...counted after escaping
@@ -262,11 +263,6 @@ function idOf(v: unknown): string {
     : '';
 }
 
-// The first `n` characters (code points, as the Bot API counts them).
-function head(s: string, n: number): string {
-  return Array.from(s).slice(0, n).join('');
-}
-
 function now(): number {
   return Date.now() / 1000;
 }
@@ -279,10 +275,6 @@ function pair(a: string, b: string): string {
 function unpair(key: string): [string, string] {
   const at = key.indexOf(' ');
   return [key.slice(0, at), key.slice(at + 1)];
-}
-
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // A sent message's file as rich media can reuse it: {kind, id} (the largest photo size), or null.
@@ -995,7 +987,7 @@ export class TelegramTransport implements Transport {
   }
 
   private isStart(msg: Message): boolean {
-    const user = escapeRe(this.me?.username || '-');
+    const user = escapeRegExp(this.me?.username || '-');
     return msg.dm && new RegExp(`^/start(@${user})?$`, 'i').test(msg.raw_text.trim());
   }
 
@@ -1200,7 +1192,7 @@ export class TelegramTransport implements Transport {
 
   private mentionRe(flags: string): RegExp | null {
     const user = this.me?.username;
-    return user ? new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRe(user)}(?![\\p{L}\\p{N}_])`, `iu${flags}`) : null;
+    return user ? new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRegExp(user)}(?![\\p{L}\\p{N}_])`, `iu${flags}`) : null;
   }
 
   private tagsMe(text: string | null | undefined): boolean {
@@ -1212,7 +1204,7 @@ export class TelegramTransport implements Transport {
   private clean(text: string): string {
     const user = this.me?.username;
     const t = user
-      ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRe(user)}(?![\\p{L}\\p{N}_])[ \\t]*`, 'giu'), '')
+      ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRegExp(user)}(?![\\p{L}\\p{N}_])[ \\t]*`, 'giu'), '')
       : text;
     return this.readable(t).trim();
   }
@@ -2261,7 +2253,7 @@ export class TelegramTransport implements Transport {
     const names = [...people.keys()].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
     if (!names.length) return md;
     const said = new Set<string>();
-    const alts = names.map(escapeRe).join('|');
+    const alts = names.map(escapeRegExp).join('|');
     const re = new RegExp(
       `\`\`\`[\\s\\S]*?\`\`\`|\`[^\`\\n]*\`|\\[[^\\]\\n]*\\]\\([^)\\n]*\\)|(?<!\\w)(${alts})(?!\\w)`,
       'g',

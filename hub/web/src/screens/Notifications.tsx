@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { canPush, installed, onIos, pushing, startPush, stopPush } from '../api/push';
 import { useNotifications } from '../api/queries';
-import type { AlertKind } from '@agentlab/contracts/host';
-import type { Notifications as Data } from '@agentlab/contracts/hub-system';
+import type { AlertKind } from '@agentlab/core/host';
+import type { Notifications as Data } from '@agentlab/core/hub-system';
 import { exact, plural } from '../lib/format';
 import { useWide } from '../lib/useMedia';
 import {

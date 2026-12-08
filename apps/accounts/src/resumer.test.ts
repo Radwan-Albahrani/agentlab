@@ -1,7 +1,7 @@
 // The resumer on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one delayed resume job per stopped run.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Queue, Worker } from 'bullmq';
-import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/queue';
+import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { AGENT, resume } from './queue.ts';
 import * as resumer from './resumer.ts';
 import { dig, testCtx, until } from './testing.ts';

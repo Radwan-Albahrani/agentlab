@@ -1,7 +1,7 @@
 // The third-party versions agentlab runs: versions.json at the release's root (the stacks' images, and what the agent
 // image is built from), which the host's dependency upgrade moves. An update that broke something is rolled back and
 // held (<data>/state/deps/rolled-back.json): while the pin still names the held version, its previous one runs.
-import { Holds, parseImage, tail, type Hold } from '@agentlab/releases';
+import { Holds, parseImage, tail, type Hold } from '@agentlab/platform/releases';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Cluster } from './config.ts';

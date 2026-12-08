@@ -28,7 +28,8 @@ import {
   type Problem,
   type ApiTransport,
 } from '../contract.ts';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
+import { escapeRegExp } from '@agentlab/platform/utils/text';
 
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
@@ -297,7 +298,7 @@ export class SlackTransport implements ApiTransport {
       for (const word of BROADCASTS) ids.delete(word);
       const alts = [...ids.keys()]
         .sort((a, b) => b.length - a.length)
-        .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .map(escapeRegExp)
         .join('|');
       this.tags = {
         from: everyone,

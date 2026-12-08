@@ -6,7 +6,7 @@
 // written in the copy is moved to the private thread and taken as written there; what the owner writes in the
 // colleague's thread is public and answered there. An errand has no copy: its thread is the owner's.
 import { basename } from 'node:path';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/platform/utils/time';
 import * as attachments from './attachments.ts';
 import * as chat from './chat/index.ts';
 import { COMP, NAME, log } from './config.ts';
@@ -352,7 +352,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   if (paths.length) msg += `\n\nFiles (saved for you):\n${paths.map((p) => `- ${p}`).join('\n')}`;
   const res = await t3.send(task.thread, msg);
   if (!res.ok) {
-    await chat.post(c[0], c[1], 'Could not ask', { md: `:warning: I couldn't pass that on: ${t3.errorText(res)}` });
+    await chat.post(c[0], c[1], 'Could not ask', { md: `:warning: I couldn't pass that on: ${t3.replyText(res)}` });
     return;
   }
   await chat.react(c[0], ts, 'eyes');

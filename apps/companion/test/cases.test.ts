@@ -4,13 +4,13 @@ import { OWNER, ROUTE, bot, click, fresh, got, receive, setSettings, slack, t3Qu
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import { settled } from '../src/later.ts';
 import * as ledger from '../src/ledger.ts';
 import * as machine from '../src/machine.ts';
 import * as routing from '../src/routing.ts';
-import type { ItemKind, ItemState } from '@agentlab/companion-store';
+import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import type { Json, Message, Place, Task, TurnBy } from '../src/shapes.ts';
 import { newTask } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';

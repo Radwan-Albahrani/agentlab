@@ -6,8 +6,8 @@
 // chat, a bare mention), else nobody; and the routed companion's sender must have access there. One message reaches at
 // most one companion. Hooks may decide whether a message triggers a companion (isTriggered), who takes it (route) and
 // whether its sender may give that companion work (canGiveWork); the defaults hold when they don't answer.
-import { sharable } from '@agentlab/cluster';
-import { triggersOf, type Attachment, type Channel, type InMessage } from '@agentlab/contracts/channels';
+import { sharable } from '@agentlab/core/chat-apps';
+import { triggersOf, type Attachment, type Channel, type InMessage } from '@agentlab/core/channels';
 import type { z } from 'zod';
 import type { Hooks } from './hooks.ts';
 

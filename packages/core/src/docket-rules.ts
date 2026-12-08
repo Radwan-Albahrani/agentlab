@@ -1,0 +1,62 @@
+// Docket's rules without Zod, so the web app can use them too: board roles, status types, priorities, identifiers,
+// actor keys and uploads. docket-model.ts and docket.ts build their schemas on these.
+import type { Actor } from './docket-model.ts';
+
+// owner: members, settings, Linear, deleting; member: edits issues; viewer: reads and comments
+export const BOARD_ROLES = ['owner', 'member', 'viewer'] as const;
+export type BoardRole = (typeof BOARD_ROLES)[number];
+
+// Whether `role` is at least `needed` (no role is none).
+export function roleAtLeast(role: BoardRole | undefined, needed: BoardRole): boolean {
+  return role !== undefined && BOARD_ROLES.indexOf(role) <= BOARD_ROLES.indexOf(needed);
+}
+
+// A status's type, as Linear's workflow states have them; a role sits on a status of its type.
+export const STATUS_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const;
+export type StatusType = (typeof STATUS_TYPES)[number];
+
+// A closed issue's status: done or canceled. Agents never start it.
+export const isClosedType = (type: string | undefined): boolean => type === 'completed' || type === 'canceled';
+
+// Linear's order of priorities: urgent (1) first, no priority (0) last.
+export const priorityRank = (priority: number): number => (priority === 0 ? 5 : priority);
+
+// ENG-12: a board's key and the issue's number, as Docket writes it.
+export const IDENTIFIER = /^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/;
+// An identifier as people type it, in any case: its key and its number.
+export const TYPED_IDENTIFIER = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
+
+// An identifier as typed (eng-12 or ENG-12) -> its board key and number; undefined when it is not one.
+export function identifierOf(text: string): { key: string; number: number } | undefined {
+  const m = TYPED_IDENTIFIER.exec(text.trim());
+  return m ? { key: (m[1] ?? '').toUpperCase(), number: Number(m[2]) } : undefined;
+}
+
+// One string per actor, for keys and comparisons: person:<email>, agent:<id>, agent:<id>/<companion>.
+export function actorKey(actor: Actor): string {
+  if (actor.kind === 'person') return `person:${actor.email}`;
+  return actor.companion ? `agent:${actor.agent}/${actor.companion}` : `agent:${actor.agent}`;
+}
+
+export const UPLOAD_MAX = 10 * 1024 * 1024; // bytes per uploaded file
+export const LINEAR_UPLOADS = 'uploads.linear.app'; // the only host the Linear file route fetches from
+export const LINEAR_FILE_PATH = '/api/docket/file'; // the Linear file route
+
+// A Linear upload's address, strictly: https, Linear's upload host exactly, no user, no port; undefined otherwise.
+export function linearUpload(raw: string): URL | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== LINEAR_UPLOADS || url.port || url.username || url.password)
+    return undefined;
+  return url;
+}
+
+// How a page shows an address in Markdown on a board: a Linear upload through the Linear file route, else as it is.
+export function shownFileUrl(board: string, raw: string): string {
+  if (!linearUpload(raw)) return raw;
+  return `${LINEAR_FILE_PATH}?${new URLSearchParams({ board, url: raw }).toString()}`;
+}

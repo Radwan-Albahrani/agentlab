@@ -3,7 +3,7 @@ import type {
   BoardSummary as DocketBoardSummary,
   IssueCard as DocketCard,
   Status as DocketStatus,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import {
   isDocketFile,
   shownFileUrl,

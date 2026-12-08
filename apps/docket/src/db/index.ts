@@ -1,6 +1,6 @@
 // Opening docket.db: Drizzle on bun:sqlite, its migrations applied at start (a copy taken first when any is pending),
 // and its changes feed's triggers made.
-import { unwatch, watch } from '@agentlab/changes';
+import { unwatch, watch } from '@agentlab/platform/changes';
 import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';

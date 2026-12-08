@@ -1,4 +1,4 @@
-// Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/releases):
+// Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/platform/releases):
 // npm packages (Drizzle on its rc/beta line), Bun from its GitHub releases, and the third-party pins in versions.json:
 // images by their project's GitHub releases (Node's from nodejs.org), each new tag checked to exist in its registry,
 // and what the agent image builds from (git by its tags, ttyd, pctx and codebase-memory-mcp by their releases).
@@ -18,7 +18,8 @@ import {
   withTag,
   type Feeds,
   type Published,
-} from '@agentlab/releases';
+} from '@agentlab/platform/releases';
+import { escapeRegExp } from '@agentlab/platform/utils/text';
 
 export { GRACE_MS };
 export type Sources = Feeds;
@@ -59,7 +60,6 @@ export async function bunCandidate(src: Sources, current: string, now = Date.now
 }
 
 const STABLE = /^\d+\.\d+\.\d+$/;
-const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // The newest image of `name` past the pinned `ref` and the grace period, in the pin's tag shape (2.0.2-stable moves
 // to 2.1.0-stable, never to a beta), that its registry has; pinned by digest when `ref` is.
@@ -77,7 +77,7 @@ export async function imageCandidate(
   const published: Published[] =
     feed === 'node'
       ? await nodeVersions(src)
-      : await githubReleases(src, feed, { prefix: `v?`, suffix: shape.suffix ? escape(shape.suffix) : '' });
+      : await githubReleases(src, feed, { prefix: `v?`, suffix: shape.suffix ? escapeRegExp(shape.suffix) : '' });
   // stable releases only: Node's index lists its alphas and release candidates too
   const aged = published
     .filter((p) => STABLE.test(p.version) && newer(p.version, current) && now - p.at >= GRACE_MS)

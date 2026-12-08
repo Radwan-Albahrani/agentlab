@@ -3,10 +3,10 @@
 // ended first) / not_observable (nothing connected can show it, or three checks in a row couldn't tell). A confirmed
 // claim can still fail on a later check. A claim not confirmed or failing wakes the model: its report is kept here.
 // Pure; the claim's row keeps the snapshot.
-import type { CheckVerdict, ClaimState, Evidence } from '@agentlab/contracts/watch';
+import type { CheckVerdict, ClaimState, Evidence } from '@agentlab/core/watch';
 import { and, assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
-export { CLAIM_STATES, type ClaimState } from '@agentlab/contracts/watch';
+export { CLAIM_STATES, type ClaimState } from '@agentlab/core/watch';
 
 export const CONFIRM_AFTER = 2; // checks in a row that saw it working
 export const UNCLEAR_AFTER = 3; // checks in a row that couldn't tell

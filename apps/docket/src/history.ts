@@ -1,6 +1,6 @@
 // An issue's history, append-only: every change with who made it (an actor key: person:<email>, agent:<id>[/<companion>],
 // or a word such as linear or pipeline).
-import { actorKey, type Actor } from '@agentlab/docket';
+import { actorKey, type Actor } from '@agentlab/core/docket-model';
 import { and, desc, eq } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import type { Db } from './db/index.ts';

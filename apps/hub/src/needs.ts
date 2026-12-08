@@ -1,10 +1,11 @@
 // What needs the owner's decision or a fix, most urgent first.
-import { adapter, type ClusterJson } from '@agentlab/cluster';
-import { RESUME_WORDS, type NoticeActor } from '@agentlab/contracts/docket';
-import type { Usage } from '@agentlab/contracts/host';
-import type { JobView } from '@agentlab/contracts/jobs';
-import type { NeedActor, NeedBadge } from '@agentlab/contracts/inbox';
-import type { NeedKind, WatchView } from '@agentlab/contracts/watch';
+import { adapter } from '@agentlab/core/chat-apps';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
+import type { Usage } from '@agentlab/core/host';
+import type { JobView } from '@agentlab/core/jobs';
+import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
+import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/companion-store';
 import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';

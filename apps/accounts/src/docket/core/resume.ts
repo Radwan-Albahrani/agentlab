@@ -2,7 +2,7 @@
 // plan in, while T3 still has it. A run goes back to it, never to a new chat that must plan again.
 import { desc } from 'drizzle-orm';
 import { Effect } from 'effect';
-import type { Resumable } from '@agentlab/docket';
+import type { Resumable } from '@agentlab/core/docket-model';
 import { runs } from '../../db/index.ts';
 import {
   approvedIn,

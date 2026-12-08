@@ -2,7 +2,7 @@
 // board's key from Linear's host alone (never followed elsewhere) and cached, uploads on a synced board sent to Linear
 // as the issue's attachment, and the names people go by.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { proof } from '@agentlab/scope';
+import { proof } from '@agentlab/platform/auth';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';

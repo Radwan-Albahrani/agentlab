@@ -1,8 +1,8 @@
 // The phone pings and what the hub reads of T3 (hub/tests/test_hub.py Pings and T3Reads), on agent lab's own T3
 // database, which it has none of otherwise.
-import { accounts } from '@agentlab/contracts/accounts';
-import { epoch, readT3, type Payload } from '@agentlab/t3db';
-import { requestItems, runningChats, watch, workerRuns } from '@agentlab/t3db/watch';
+import { accounts } from '@agentlab/core/accounts';
+import { epoch, readT3, type Payload } from '@agentlab/t3/db';
+import { requestItems, runningChats, watch, workerRuns } from '@agentlab/t3/db/watch';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

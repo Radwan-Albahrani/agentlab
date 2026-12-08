@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { z } from 'zod';
-import type { Flow, Pool, PoolAccount } from '@agentlab/contracts/accounts';
+import type { Flow, Pool, PoolAccount } from '@agentlab/core/accounts';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str, writeText } from './files.ts';
 import { sessionName } from './logins.ts';

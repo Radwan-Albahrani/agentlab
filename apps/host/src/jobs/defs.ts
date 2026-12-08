@@ -2,9 +2,9 @@
 // time, oldest first (agentctl also takes one change at a time); `host-requests` answers agents' companion requests;
 // `host-chores` tidies and upgrades beside them; `host-network` fixes networks at once, never behind a long chore (an
 // agent left on a network Coolify added could reach past its firewall).
-import { DISK, Manage } from '@agentlab/contracts/host';
-import { isChannelRequest, Request } from '@agentlab/requests';
-import { defineJob } from '@agentlab/queue';
+import { DISK, Manage } from '@agentlab/core/host';
+import { isChannelRequest, Request } from '@agentlab/platform/requests';
+import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
 import { command } from './manage.ts';
 import { UnitRun } from './units.ts';

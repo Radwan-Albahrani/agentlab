@@ -1,11 +1,11 @@
 // The service's links to the agents: one WebSocket per agent in cluster.json, dialled from here (an agent may not open
 // connections to shared services), driven by the link machine. Calls to an agent go through the live link's client;
 // with none, they fail as unreachable and their job tries again.
-import { CallError, type Client } from '@agentlab/contracts';
-import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/contracts/docket-link';
-import { toAgentSteer } from '@agentlab/contracts/docket-steer';
-import { peer, type Channel } from '@agentlab/contracts/link';
-import type { ClusterJson } from '@agentlab/cluster';
+import { CallError, type Client } from '@agentlab/core';
+import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/core/docket-link';
+import { toAgentSteer } from '@agentlab/core/docket-steer';
+import { peer, type Channel } from '@agentlab/platform/rpc/link';
+import type { ClusterJson } from '@agentlab/platform/cluster';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createActor, type Actor as XActor } from 'xstate';

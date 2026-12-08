@@ -2,7 +2,8 @@
 // the companions attached to it with their own triggers, access and name there. A channel is its owner's alone; an
 // admin sees everyone else's app and state only. Adding, removing, attaching and detaching are host jobs (agentctl
 // changes the cluster's channels and applies them); pausing, resuming, restarting and linking WhatsApp ask the service.
-import { adapter, ADAPTERS, isChatApp, person as personOf, sharable, type ClusterChannel } from '@agentlab/cluster';
+import { adapter, ADAPTERS, isChatApp, sharable } from '@agentlab/core/chat-apps';
+import { person as personOf, type ClusterChannel } from '@agentlab/platform/cluster';
 import {
   ChannelId,
   collision,
@@ -10,9 +11,9 @@ import {
   triggersOf,
   type Attachment,
   type ChannelStatus,
-} from '@agentlab/contracts/channels';
-import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
-import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/contracts/host';
+} from '@agentlab/core/channels';
+import { COMPANION_PORT } from '@agentlab/core/hub-companion';
+import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/core/host';
 import { companions, displayName } from '../cluster.ts';
 import { mineChannel, mineCompanion, person } from '../ctx.ts';
 import type { Json } from '../routes.ts';

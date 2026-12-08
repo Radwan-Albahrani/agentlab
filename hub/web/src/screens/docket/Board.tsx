@@ -16,7 +16,7 @@ import type {
   Boards as DocketBoards,
   BoardSummary as DocketBoardSummary,
   IssueCard as DocketCard,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import {
   ALL_ISSUES,
   actorKey,

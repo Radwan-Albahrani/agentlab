@@ -8,9 +8,9 @@ import {
   CONFIG_MIGRATIONS,
   instructions as instructionsTable,
   noticePrefs,
-  policy,
   routingRules,
 } from '@agentlab/companion-store';
+import * as policy from '@agentlab/core/policy';
 import { asc, eq } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';

@@ -3,7 +3,7 @@ import type {
   BoardSummary as DocketBoardSummary,
   LinearState as DocketLinear,
   Status as DocketStatus,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import { moveQuestion, moveTargets } from './picks';
 import { scopeOf } from './sheets';
 

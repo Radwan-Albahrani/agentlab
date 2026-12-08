@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { events, polls as pollsTable } from '@agentlab/companion-store';
-import type { HubAsk } from '@agentlab/contracts/hub-companion';
+import type { HubAsk } from '@agentlab/core/hub-companion';
 import { eq } from 'drizzle-orm';
 import * as asks from '../src/asks.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';

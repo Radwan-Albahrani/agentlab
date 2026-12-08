@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
 import { changing } from '../lib/channels';
 import { every } from './live';
-import type { TaskQuery } from '@agentlab/contracts/hub-companions';
-import type { ActivityFilter } from '@agentlab/contracts/hub-parts';
-import type { JobsPage, Manage } from '@agentlab/contracts/hub-system';
-import type { JobState } from '@agentlab/contracts/jobs';
-import type { AccountsPage } from '@agentlab/contracts/hub-agents';
+import type { TaskQuery } from '@agentlab/core/hub-companions';
+import type { ActivityFilter } from '@agentlab/core/hub-parts';
+import type { JobsPage, Manage } from '@agentlab/core/hub-system';
+import type { JobState } from '@agentlab/core/jobs';
+import type { AccountsPage } from '@agentlab/core/hub-agents';
 
 /** Refetches the companion's page every second while `on`; `giveUp` runs after 30 s. */
 export function useCompanionPoll(name: string, on: boolean, giveUp: () => void) {

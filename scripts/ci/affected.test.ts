@@ -11,18 +11,18 @@ afterAll(() => {
 
 const ws = [
   { name: '@agentlab/files', dir: 'packages/files', deps: [] },
-  { name: '@agentlab/contracts', dir: 'packages/contracts', deps: [] },
-  { name: '@agentlab/queue', dir: 'packages/queue', deps: ['@agentlab/contracts'] },
+  { name: '@agentlab/core', dir: 'packages/core', deps: [] },
+  { name: '@agentlab/queue', dir: 'packages/queue', deps: ['@agentlab/core'] },
   { name: '@agentlab/hub', dir: 'apps/hub', deps: ['@agentlab/queue', '@agentlab/files'] },
-  { name: '@agentlab/gate', dir: 'apps/gate', deps: ['@agentlab/contracts'] },
+  { name: '@agentlab/gate', dir: 'apps/gate', deps: ['@agentlab/core'] },
   { name: '@agentlab/host', dir: 'apps/host', deps: ['@agentlab/files'] },
 ];
 
 test('a change reaches its member and every member that depends on it, transitively', () => {
-  expect([...reached(ws, new Set(['packages/contracts']))].sort()).toEqual([
+  expect([...reached(ws, new Set(['packages/core']))].sort()).toEqual([
     'apps/gate',
     'apps/hub',
-    'packages/contracts',
+    'packages/core',
     'packages/queue',
   ]);
   expect([...reached(ws, new Set(['apps/gate']))]).toEqual(['apps/gate']);
@@ -38,7 +38,7 @@ test('a member change runs the tests it reaches, without the web app or the imag
 });
 
 test('a member in a nested folder (the kernel) is a member like the rest', () => {
-  const kernel = [...ws, { name: '@agentlab/changes', dir: 'packages/kernel/changes', deps: ['@agentlab/contracts'] }];
+  const kernel = [...ws, { name: '@agentlab/changes', dir: 'packages/kernel/changes', deps: ['@agentlab/core'] }];
   const hub = kernel.map((m) => (m.dir === 'apps/hub' ? { ...m, deps: [...m.deps, '@agentlab/changes'] } : m));
   expect(select(['packages/kernel/changes/src/table.ts'], hub).tests).toBe('apps/hub packages/kernel/changes');
 });
@@ -91,7 +91,7 @@ test("the web app runs its own checks, the hub's tests (they read its fixtures) 
 });
 
 test("the web app's checks also run for a change that reaches the contracts it reads", () => {
-  const s = select(['packages/contracts/src/hub.ts'], ws);
+  const s = select(['packages/core/src/hub.ts'], ws);
   expect([s.web, s.e2e]).toEqual([true, true]);
   expect(select(['packages/files/src/index.ts'], ws).web).toBe(false);
 });
@@ -122,7 +122,7 @@ const ROOT_MANIFEST = {
 const BEFORE: Record<string, string> = {
   'versions.json': JSON.stringify(VERSIONS),
   'package.json': JSON.stringify(ROOT_MANIFEST),
-  'packages/contracts/package.json': JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.6.7' } }),
+  'packages/core/package.json': JSON.stringify({ name: '@agentlab/core', dependencies: { zod: '4.6.7' } }),
   'bun.lock': '{}',
   '.bun-version': '1.4.5',
 };
@@ -160,11 +160,11 @@ test('Valkey’s pin also runs the agent image and the tests on a real Valkey; a
 
 test('a member’s package runs what select() gives its manifest: the members it reaches, the lint, every image', () => {
   const zod = commit({
-    'packages/contracts/package.json': JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.7.0' } }),
+    'packages/core/package.json': JSON.stringify({ name: '@agentlab/core', dependencies: { zod: '4.7.0' } }),
     'bun.lock': '{"zod": "4.7.0"}',
   });
-  expect(zod).toEqual(select(['packages/contracts/package.json'], ws));
-  expect(zod.tests).toBe('apps/gate apps/hub packages/contracts packages/queue');
+  expect(zod).toEqual(select(['packages/core/package.json'], ws));
+  expect(zod.tests).toBe('apps/gate apps/hub packages/core packages/queue');
 });
 
 test('a root tool only the linter runs runs the workspace lint alone; another root tool every test too', () => {
@@ -203,9 +203,9 @@ test('a change between two trees (the host’s base and a candidate) is read the
   };
   const before = tree(files);
   expect(dependencyDirs(before, tree(files))).toEqual(none);
-  const contracts = JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.7.0' } });
-  expect(dependencyDirs(before, tree({ ...files, 'packages/contracts/package.json': contracts })).tests).toBe(
-    'packages/contracts',
+  const contracts = JSON.stringify({ name: '@agentlab/core', dependencies: { zod: '4.7.0' } });
+  expect(dependencyDirs(before, tree({ ...files, 'packages/core/package.json': contracts })).tests).toBe(
+    'packages/core',
   );
   const valkey = dependencyDirs(before, tree({ ...files, ...pin('images', 'valkey', 'valkey/valkey:9.2.1-alpine') }));
   expect(valkey.tests).toBe('apps/agentctl packages/queue');

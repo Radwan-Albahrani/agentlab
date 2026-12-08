@@ -1,8 +1,8 @@
 // A hub over a fresh copy of the example data (fixtures.ts) with fake upstreams (fake.ts) and an in-memory queue: what
 // the tests drive, through its HTTP server (Fastify's inject) or its parts directly.
-import type { JobView } from '@agentlab/contracts/jobs';
-import type { Logger } from '@agentlab/log';
-import { keyBytes, LOCAL, proof, viewerOf, type Viewer } from '@agentlab/scope';
+import type { JobView } from '@agentlab/core/jobs';
+import type { Logger } from '@agentlab/platform/log';
+import { keyBytes, LOCAL, proof, viewerOf, type Viewer } from '@agentlab/platform/auth';
 import { setDefaultTimeout } from 'bun:test';
 import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';

@@ -187,7 +187,7 @@ The channels service owns each connection, its lifecycle and a safety floor; the
 
 - **Defaults with hooks.** Each message goes to one companion (the thread's owner, then a trigger word or name, then
   the channel's default) with complete defaults. To take a concern over, serve `GET /channel-hooks` (`{version: 1,
-hooks: [...]}`) and `POST /channel-hooks/ask` at your attachment's hooks URL, typed by `@agentlab/contracts/channels`
+hooks: [...]}`) and `POST /channel-hooks/ask` at your attachment's hooks URL, typed by `@agentlab/core/channels`
   (`HookAsk`, `HookAnswer`): `canGiveWork`, `isTriggered`, `route`, `onInbound`, `render`, `beforeSend`. Each has 2 s;
   a hook that is slow, throws or breaks the schema counts as not there.
 - **One outbox for every app.** Sends are jobs on `channel-out.<channel>`: `{companion, send}`, job id `<your

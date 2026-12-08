@@ -14,7 +14,7 @@ import {
   type NoticeButton,
   type WatchLog,
   type WatchView,
-} from '@agentlab/contracts/watch';
+} from '@agentlab/core/watch';
 import type { ClaimContext } from '../watch/claim-machine.ts';
 import type { FixContext } from '../watch/fix-machine.ts';
 import type { SigninContext } from '../watch/signin-machine.ts';

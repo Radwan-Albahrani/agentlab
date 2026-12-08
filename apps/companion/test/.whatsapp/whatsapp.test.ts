@@ -19,7 +19,7 @@ import {
 } from './harness.ts';
 import { readFileSync } from 'node:fs';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import * as chat from '../../src/chat/index.ts';
 import { ENDPOINTS, WhatsAppError } from '@agentlab/chat-adapters/whatsapp/link';
 import * as fmt from '@agentlab/chat-adapters/whatsapp/format';

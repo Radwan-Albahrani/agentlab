@@ -1,4 +1,4 @@
-import type { HubEvent } from '@agentlab/contracts/hub';
+import type { HubEvent } from '@agentlab/core/hub';
 import type { QueryClient } from '@tanstack/react-query';
 import { seenBuild } from '../lib/newVersion';
 

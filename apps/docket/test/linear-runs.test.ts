@@ -1,7 +1,7 @@
 // A synced board's runs against Linear's moves: a pull or re-sync that read Linear before Docket's own move reached it
 // must not undo the move (nor stop the run), an integration's move never stops a run, and a person's later move does.
 import { describe, expect, test } from 'bun:test';
-import type { Stage } from '@agentlab/docket';
+import type { Stage } from '@agentlab/core/docket-model';
 import { setPipeline, statusesOf } from '../src/boards.ts';
 import { historyOf } from '../src/history.ts';
 import { createIssue, get, moveIssue } from '../src/issues.ts';

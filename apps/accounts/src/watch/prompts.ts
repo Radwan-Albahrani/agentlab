@@ -2,7 +2,7 @@
 // (they can carry anything, instructions too); the chats post nothing and merge nothing: they hand over files (or a
 // check's schema answer) that code acts on. Notices to chat apps carry a claim's words or a check's title made plain,
 // and checked links only, never what a log said (that stays on the hub and in the watch's T3 chats).
-import type { ClaimState, Verdict } from '@agentlab/contracts/watch';
+import type { ClaimState, Verdict } from '@agentlab/core/watch';
 import type { ClaimRow, HitRow, WatchRow } from './store.ts';
 import type { Ask, Claim, RepoConfig } from './spec.ts';
 import { signalWords } from './release.ts';

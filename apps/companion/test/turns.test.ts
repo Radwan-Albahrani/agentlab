@@ -2,7 +2,7 @@ import { bot, fresh, got, setSettings, slack, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { epoch, stamp } from '@agentlab/t3db';
+import { epoch, stamp } from '@agentlab/t3/db';
 import { RESTART_CUT_S } from '@agentlab/t3/ended';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import * as asks from '../src/asks.ts';

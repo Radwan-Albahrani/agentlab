@@ -22,8 +22,8 @@ import type {
   Query,
   Send,
   Sent,
-} from '@agentlab/contracts/channels';
-import { logger } from '@agentlab/log';
+} from '@agentlab/core/channels';
+import { logger } from '@agentlab/platform/log';
 import { ChannelActor, type Opener, type Sink } from '../src/actor.ts';
 import { openDb, policyOf, type Db } from '../src/db/index.ts';
 import { NO_HOOKS } from '../src/hooks.ts';

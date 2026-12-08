@@ -2,8 +2,8 @@
 // applied at start and again whenever the file changes, so an add, remove, attach or detach made with agentctl, the hub
 // or an agent's request applies live. A file the service refuses (a collision) leaves the channels as they were.
 import { readFileSync, statSync } from 'node:fs';
-import { Channel } from '@agentlab/contracts/channels';
-import type { Logger } from '@agentlab/log';
+import { Channel } from '@agentlab/core/channels';
+import type { Logger } from '@agentlab/platform/log';
 import { z } from 'zod';
 import type { ChannelsService } from './service.ts';
 

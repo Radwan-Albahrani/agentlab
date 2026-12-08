@@ -11,7 +11,7 @@ tools). [`image/`](../../image/README.md) puts them in the image beside the supe
 `src/image-scripts.test.ts` tests the image's scripts that stay shell (`tools.sh`, the Docker engine wrappers,
 `use-t3-threads`, the emulator's non-dumpable preload) and what the Dockerfile and supervisord.conf promise.
 
-Uses: `@agentlab/t3db` (owns `limits.ts` there), `@agentlab/requests`, `@agentlab/contracts`, `@agentlab/queue`,
-`@agentlab/releases`, `@agentlab/cluster`, `@agentlab/files`, `@agentlab/log`.
+Uses: `@agentlab/t3/db` (owns `limits.ts` there), `@agentlab/core`, `@agentlab/platform` (`requests`, `queue`,
+`releases`, `cluster`, `files`, `log`).
 
 Tests: `bun test apps/agent-tools`.

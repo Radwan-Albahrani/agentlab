@@ -4,7 +4,7 @@ import { bot, fresh, got, ROUTE, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { connection } from '@agentlab/queue';
+import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import * as cases from '../src/cases.ts';
 import * as jobs from '../src/jobs.ts';

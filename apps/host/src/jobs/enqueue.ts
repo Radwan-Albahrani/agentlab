@@ -1,12 +1,12 @@
 // Adding host jobs. Ids name what a job is about where adding it twice must be a no-op; work that may come again later
 // (a cleanup, a network fix) is deduplicated only while one is waiting or running.
 import { randomBytes } from 'node:crypto';
-import type { Manage } from '@agentlab/contracts/host';
-import { add } from '@agentlab/queue';
+import type { Manage } from '@agentlab/core/host';
+import { add } from '@agentlab/platform/queue';
 import type { Job, Queue } from 'bullmq';
 import type { Enqueue, JobRef, NetworkFixData } from '../context.ts';
 import { CHORES, convertJob, HOST, janitorJob, joinJob, manageJob, NETWORK, REQUESTS, requestJob } from './defs.ts';
-import type { Request } from '@agentlab/requests';
+import type { Request } from '@agentlab/platform/requests';
 
 export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES | typeof NETWORK, Queue>;
 

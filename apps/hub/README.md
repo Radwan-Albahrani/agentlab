@@ -10,15 +10,15 @@ Docket is its own service: the hub forwards `/api/docket/*` to it (network `agen
 the service scopes them itself; it takes Docket's `notify` calls on `:8081` (a teammate's @mention: a push and a
 Needs-you row, counts only) and asks it for each viewer's Docket needs.
 
-Uses: `@agentlab/cluster`, `@agentlab/scope` (checks proofs, scopes every route), `@agentlab/contracts` (calls agents,
-companions, the host and Docket; owns `hub.ts`, what it serves the web app and Docket's `notify`), `@agentlab/t3db`,
-`@agentlab/companion-store`, `@agentlab/queue`, `@agentlab/files`, `@agentlab/log`.
+Uses: `@agentlab/core` (calls agents, companions, the host and Docket; owns `hub.ts`, what it serves the web app and
+Docket's `notify`), `@agentlab/platform` (`auth`: checks proofs, scopes every route; `cluster`, `queue`, `files`,
+`log`, `changes`), `@agentlab/t3/db`, `@agentlab/companion-store`.
 
 ## How it decides who you are
 
 The edge's second pass sets `X-Agentlab-User` after the gate checked the sign-in (and strips any client copy first).
 In every signed-in mode the hub trusts that header only together with a valid `X-Agentlab-Proof`: the gate's HMAC over
-User/Admin/Agent, good for two minutes (`@agentlab/scope`), checked with the gate's `session.key` at `HUB_GATE_KEY`
+User/Admin/Agent, good for two minutes (`@agentlab/platform/auth`), checked with the gate's `session.key` at `HUB_GATE_KEY`
 (default `/secrets/gate/session.key`). Without that key nobody gets in. The email becomes a viewer (admin from
 `auth.admins`, owned agents by `owner`); every route and screen asks it, so someone else's agent or companion is never
 sent and its routes answer 403. With `auth.mode = "none"` the hub only answers when started with `HUB_ALLOW_NONE=1`
@@ -46,7 +46,7 @@ device on the Notifications page. On an iPhone that works only from the Home Scr
 | `HUB_DOCKET_URL`                     | `http://docket:8080`                                              | the Docket service                                                                                                                                                                                                                                                                                           |
 | `RENDERED_DIR`                       | `/rendered`                                                       | `<data>/rendered` (read-only): the compose files the Configs screen shows                                                                                                                                                                                                                                    |
 | `COMPANIONS_DIR`                     | `/companions`                                                     | `<data>/companions`: what each companion publishes, and the `config.db` the hub writes for it (its home and paused channels, each channel's features, its instructions, where each kind of notice goes and the routing rules, whose Try it runs the companion's own policy from `@agentlab/companion-store`) |
-| `SECRETS_DIR`                        | `/secrets`                                                        | `<data>/secrets`; a companion's own in `companions/<name>/` (`@agentlab/cluster`'s secrets map says what each is)                                                                                                                                                                                            |
+| `SECRETS_DIR`                        | `/secrets`                                                        | `<data>/secrets`; a companion's own in `companions/<name>/` (`@agentlab/platform/cluster`'s secrets map says what each is)                                                                                                                                                                                   |
 | `AGENTS_DIR`                         | empty                                                             | `<data>/agents`: companion logs and status in each workspace, T3 databases for pushes                                                                                                                                                                                                                        |
 | `NOTIFY_DATA`                        | `/data`                                                           | the hub's own state (display settings, push settings, web push keys and subscriptions, snoozed inbox rows)                                                                                                                                                                                                   |
 | `AGENTLAB_QUEUE`                     | required                                                          | the hub's queue (a unix socket)                                                                                                                                                                                                                                                                              |

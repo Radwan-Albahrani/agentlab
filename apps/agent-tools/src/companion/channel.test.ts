@@ -13,8 +13,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SECRETS } from '@agentlab/cluster';
-import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/requests';
+import { SECRETS } from '@agentlab/platform/cluster';
+import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/platform/requests';
 import { ChannelCommand, run, USAGE } from './channel.ts';
 import type { Deps } from './command.ts';
 import type { Apis } from './tokens.ts';

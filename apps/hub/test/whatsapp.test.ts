@@ -1,6 +1,6 @@
 // The people who may call a WhatsApp companion in their chat with its owner (hub/tests/test_whatsapp_people.py): added
 // by number and removed on the hub, by its owner alone, in the one `access` setting the bot's "/allow" and "/deny" write.
-import { person } from '@agentlab/cluster';
+import { person } from '@agentlab/platform/cluster';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

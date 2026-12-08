@@ -5,7 +5,7 @@ import type {
   Board as DocketBoard,
   BoardSummary as DocketBoardSummary,
   IssueCard as DocketCard,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import {
   actorKey,
   addDays,

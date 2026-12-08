@@ -6,7 +6,7 @@
 // settings and history), inbox/<person>.json (snoozes), display.json, the secrets, and each companion's settings.json.
 // Changed: each companion's config.db gains drizzle's journal (its tables are the Python hub's, unchanged), a copy of
 // the Python file kept first in <companions>/<name>/.pre-ts-hub/<step>/config.db.
-import { writeFileAtomic } from '@agentlab/files';
+import { writeFileAtomic } from '@agentlab/platform/files';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { CompanionConfig } from './db/config.ts';

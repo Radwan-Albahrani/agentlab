@@ -48,7 +48,7 @@ queue; runs as uid and gid 10001 (the group that reads the agents' Accounts keys
 Allowed requests get `X-Agentlab-User`, `X-Agentlab-Admin` (`0`/`1`) and `X-Agentlab-Agent` (an agent id, `gate`, or
 `none` on hub/Coolify without a chosen agent). The edge copies them onto the request (`authResponseHeaders`) and pass 2
 routes on `X-Agentlab-Agent`. In every signed-in mode they also get `X-Agentlab-Proof`, an HMAC over the three (two
-minutes) with `session.key` in `GATE_SECRETS` (`@agentlab/scope`). The gate is the only place a sign-in is checked; the
+minutes) with `session.key` in `GATE_SECRETS` (`@agentlab/platform/auth`). The gate is the only place a sign-in is checked; the
 hub and Docket trust nothing but that proof, and without the key nobody gets in.
 
 ## Pass 2: pages (main domain only)
@@ -77,8 +77,8 @@ Reached only through the edge, with pass 1's headers; a request without `X-Agent
 
 ## Files
 
-Uses: `@agentlab/cluster` (cluster.json, last good copy kept), `@agentlab/scope` (signs `X-Agentlab-Proof`; Fernet for
-the cookies), `@agentlab/contracts` (`accounts.onboarding`), `@agentlab/log`. JWTs are checked with `jose` (RS256
+Uses: `@agentlab/platform`: `cluster` (cluster.json, last good copy kept), `auth` (signs `X-Agentlab-Proof`; Fernet
+for the cookies), `log`; `@agentlab/core` (`accounts.onboarding`). JWTs are checked with `jose` (RS256
 only), the HTTPS sign-in is an XState machine (`src/flow.ts`).
 
 | File                                           | What                                                                                           |
@@ -97,6 +97,6 @@ Nothing on disk changed: `GATE_SECRETS` keeps its files as agentctl writes them,
 `__Host-agentlab_oidc` stay Fernet tokens under the same derived keys (`agentlab session v1`, `agentlab pending v1`)
 with the same JSON. A browser signed in by the Python gate stays signed in, and a sign-in it started finishes here.
 `src/python.test.ts` checks this against cookies the Python gate minted (`test/fixtures/python/`);
-`packages/scope/src/fernet.test.ts` checks the Fernet bytes.
+`packages/platform/src/auth/fernet.test.ts` checks the Fernet bytes.
 
 Tests: `bun test apps/gate`.

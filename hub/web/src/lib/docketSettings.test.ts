@@ -1,4 +1,4 @@
-import type { Status as DocketStatus, Tools as DocketTools } from '@agentlab/contracts/docket';
+import type { Status as DocketStatus, Tools as DocketTools } from '@agentlab/core/docket';
 import {
   addStatus,
   deriveHandle,

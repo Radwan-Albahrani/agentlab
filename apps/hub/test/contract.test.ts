@@ -1,6 +1,6 @@
-// The web app's calls as packages/contracts/src/hub.ts has them reach the hub's routes and answer in its shapes.
-import { AgentCompanions } from '@agentlab/contracts/accounts';
-import { ActivityPage, hub, NowBoard, Toast } from '@agentlab/contracts/hub';
+// The web app's calls as packages/core/src/hub.ts has them reach the hub's routes and answer in its shapes.
+import { AgentCompanions } from '@agentlab/core/accounts';
+import { ActivityPage, hub, NowBoard, Toast } from '@agentlab/core/hub';
 import {
   AccountsPage,
   AgentNudge,
@@ -9,15 +9,8 @@ import {
   FailedChat,
   PausedChat,
   WatchesPage,
-} from '@agentlab/contracts/hub-agents';
-import {
-  CasePage,
-  Companion,
-  CompanionSecrets,
-  Instructions,
-  Routing,
-  TaskPage,
-} from '@agentlab/contracts/hub-companions';
+} from '@agentlab/core/hub-agents';
+import { CasePage, Companion, CompanionSecrets, Instructions, Routing, TaskPage } from '@agentlab/core/hub-companions';
 import {
   ChannelsPage,
   Cleanup,
@@ -29,12 +22,11 @@ import {
   Secrets,
   Services,
   Storage,
-} from '@agentlab/contracts/hub-system';
+} from '@agentlab/core/hub-system';
 import { z } from 'zod';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { b64 } from '../src/notify/webpush.ts';
 import { get, post, proved, testHub, type TestHub } from './harness.ts';
 
@@ -111,10 +103,8 @@ describe("the hub's contract", () => {
     }
   });
 
-  test('the web app builds in the chat apps as /api/chat-apps answers them', async () => {
-    // a changed registry: write the route's answer to hub/web/src/api/chat-apps.json
-    const fixture = join(import.meta.dir, '..', '..', '..', 'hub', 'web', 'src', 'api', 'chat-apps.json');
+  test('/api/chat-apps answers the registry, in its order', async () => {
     const a = await get(t, hub.chatApps.path, ADMIN);
-    expect(a.json).toEqual(JSON.parse(readFileSync(fixture, 'utf8')));
+    expect((a.json as { apps: { id: string }[] }).apps.map((x) => x.id)).toEqual(ADAPTERS.map((x) => x.id));
   });
 });

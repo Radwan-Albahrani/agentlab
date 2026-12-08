@@ -3,13 +3,13 @@
 // supervisord of its own, so the hub shows it like an agent: its Sign-ins page, pool, connectors and pairing work the
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay.
-import { hubAddress } from '@agentlab/cluster';
-import { replaceLink } from '@agentlab/files';
-import { serverArgs } from '@agentlab/queue';
+import { hubAddress } from '@agentlab/platform/cluster';
+import { replaceLink } from '@agentlab/platform/files';
+import { serverArgs } from '@agentlab/platform/queue';
 import { asHostAgent, type Cli } from '@agentlab/t3';
 import * as auth from '@agentlab/t3/auth';
 import { addProject } from '@agentlab/t3/host';
-import { Project, readT3 } from '@agentlab/t3db';
+import { Project, readT3 } from '@agentlab/t3/db';
 import { Effect } from 'effect';
 import {
   chmodSync,

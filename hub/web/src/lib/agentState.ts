@@ -1,6 +1,6 @@
-import type { NowAgent, RunningChat } from '@agentlab/contracts/hub';
-import type { CaseItem, Task } from '@agentlab/contracts/hub-companions';
-import type { AgentOnline, Tone } from '@agentlab/contracts/hub-parts';
+import type { NowAgent, RunningChat } from '@agentlab/core/hub';
+import type { CaseItem, Task } from '@agentlab/core/hub-companions';
+import type { AgentOnline, Tone } from '@agentlab/core/hub-parts';
 import { ITEM_PILL, resumesLabel, SIGNIN_LABEL, WAITING } from './companion';
 import { capitalize, named, plural, span } from './format';
 

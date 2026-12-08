@@ -1,7 +1,7 @@
 import { fresh } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { T3Database as Database } from '../src/db/fixtures.ts';
-import { epoch, stamp } from '@agentlab/t3db';
+import { epoch, stamp } from '@agentlab/t3/db';
 import * as t3 from '../src/t3.ts';
 import { noT3Rows, t3Rows } from './helpers-tasks.ts';
 

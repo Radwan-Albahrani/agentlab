@@ -3,9 +3,11 @@
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { adapter, COMPANION_NAME, isChatApp, person, type ClusterJson } from '@agentlab/cluster';
-import { CHANNELS_UID } from '@agentlab/contracts/channels';
-import { SafeFolder } from '@agentlab/files/safe';
+import { adapter, isChatApp } from '@agentlab/core/chat-apps';
+import { COMPANION_NAME } from '@agentlab/core/names';
+import { person, type ClusterJson } from '@agentlab/platform/cluster';
+import { CHANNELS_UID } from '@agentlab/core/channels';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import {
   MAX_PER_TICK,
   MAX_REQUEST_BYTES,
@@ -18,13 +20,12 @@ import {
   resultFile,
   subjectOf,
   type ChannelRequest,
-} from '@agentlab/requests';
+} from '@agentlab/platform/requests';
 import type { Host } from '../context.ts';
 import * as reads from './channel-reads.ts';
 import { dockerReach, type Reach } from './channel-reads.ts';
 import { companionKeys, readMap } from './secrets.ts';
-import { dumps, normalise } from '@agentlab/companion-store/settings-rule';
-import type { Field } from '@agentlab/companion-store/tables';
+import { dumps, normalise, type FieldRule } from '@agentlab/companion-store/settings-rule';
 
 export type Answer = [ok: boolean, message: string, data?: unknown];
 
@@ -164,7 +165,7 @@ export function saveSettings(
   const fields = Array.isArray(schema)
     ? new Map(
         (schema as unknown[])
-          .filter((d): d is Field => typeof d === 'object' && d !== null)
+          .filter((d): d is FieldRule & { key?: unknown } => typeof d === 'object' && d !== null)
           .map((d) => [String(d.key), d] as const),
       )
     : undefined;

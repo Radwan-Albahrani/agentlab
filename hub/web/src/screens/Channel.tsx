@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useChannelFeature, useCompanionAction } from '../api/actions';
 import { useCompanion } from '../api/queries';
-import type { ChannelFeature } from '@agentlab/contracts/hub-companions';
+import type { ChannelFeature } from '@agentlab/core/hub-companions';
 import { CHANNEL_STATE, chatApp } from '../lib/companion';
 import { useRestart } from '../lib/restarting';
 import { ago } from '../lib/format';

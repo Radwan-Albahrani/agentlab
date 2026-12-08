@@ -4,8 +4,8 @@
 // none, is a failure to fix, never a silent warning. Each place's Accounts app reports its projects' indexes (counts
 // only, `Summary.codeIndex`): `agentctl update` shows them as one line and `agentctl doctor` as a check per place.
 // Companions run no coding agent (their work runs in their agent's chats), so they have no code index.
-import { hubUrls } from '@agentlab/cluster';
-import { CodeIndexHealth, KEY_HEADER } from '@agentlab/contracts/accounts';
+import { hubUrls } from '@agentlab/platform/cluster';
+import { CodeIndexHealth, KEY_HEADER } from '@agentlab/core/accounts';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type AgentCfg, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
 import type { Checks } from './health.ts';

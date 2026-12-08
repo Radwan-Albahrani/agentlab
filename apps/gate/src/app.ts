@@ -1,7 +1,7 @@
 // Pass 1: forwardAuth `/verify`; pass 2: the gate's pages, trusting the X-Agentlab-* headers the edge strips and sets.
 // The one place that says yes or no, so anything it doesn't recognise is a 403.
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 import type { GateConfig } from './cluster.ts';
 import { hostOf, NONE, portOf, type Config } from './config.ts';
 import { step, type FlowState } from './flow.ts';

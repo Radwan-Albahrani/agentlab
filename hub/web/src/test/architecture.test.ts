@@ -43,10 +43,11 @@ describe('architecture', () => {
     expect(offenders(/stylex\.keyframes|repeating-linear-gradient|color-mix\(/, inDs)).toEqual([]);
   });
 
-  it("takes the hub's shapes from its contracts, as types only", () => {
+  it("takes the hub's shapes from its contracts as types, and values only from core's rules", () => {
     // scripts/boundaries.ts also holds every name the hub's contracts export to this
     expect(offenders(/\btype\s+Tone\s*=/)).toEqual([]);
-    expect(offenders(/^import\s+(?!type\b)[^;]*from\s+'@agentlab\/[^']+';$/m)).toEqual([]);
+    const value = /^(?:import|export)\s+(?!type\b)[^;]*from\s+'@agentlab\/(?!core\/(?:[a-z]+-rules|chat-apps)')[^']+';$/m;
+    expect(offenders(value)).toEqual([]);
   });
 
   it('lets ds/ read api/ only for its types', () => {

@@ -1,8 +1,8 @@
 // The safety floor: paused channels send nothing, WhatsApp writes only where it was contacted (or the self chat), and
 // every app is capped per minute and on conversations it opens.
 import { expect, test } from 'bun:test';
-import type { ChatApp } from '@agentlab/cluster';
-import type { ChannelState, Send } from '@agentlab/contracts/channels';
+import type { ChatApp } from '@agentlab/core/chat-apps';
+import type { ChannelState, Send } from '@agentlab/core/channels';
 import { CONTACT_WINDOW, Floor, NEW_PER_HOUR, PER_MINUTE, type FloorInput } from '../src/floor.ts';
 
 const NOW = 1_800_000_000;

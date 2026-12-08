@@ -6,7 +6,7 @@
 import { plugin } from 'bun';
 import { afterAll, mock, setSystemTime } from 'bun:test';
 import { Worker } from 'node:worker_threads';
-import { openQueues } from '@agentlab/queue';
+import { openQueues } from '@agentlab/platform/queue';
 
 const limitMb = Number(process.env['AGENTLAB_TEST_RSS_MB'] ?? 1536);
 if (limitMb > 0) {

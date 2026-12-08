@@ -4,9 +4,10 @@
 // Every route says by what it was chosen (strongest first): repo (a review: its repository's project), named (the ask
 // names it), channel (named after it), thread (the thread mentions it), topic (shared words with its past chats),
 // default, checkout (a review of a repository with no project), earlier (a task from before routes were recorded).
-import type { RouteBy } from '@agentlab/companion-store';
-import { ROUTE_BY } from '@agentlab/companion-store';
-import { projectRows } from '@agentlab/t3db/snapshot';
+import type { RouteBy } from '@agentlab/core/companion-model';
+import { ROUTE_BY } from '@agentlab/core/companion-model';
+import { namesWord } from '@agentlab/platform/utils/text';
+import { projectRows } from '@agentlab/t3/db/snapshot';
 import { basename, relative } from 'node:path';
 import { NAME, defaultProject } from './config.ts';
 import type { Route } from './shapes.ts';
@@ -184,14 +185,6 @@ function forRepo(profiles: Map<string, Profile>, repo: string): string | null {
   return found[0]?.root ?? null;
 }
 
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-export function hit(name: string, text: string): boolean {
-  return new RegExp(`(?<![\\w-])${escape(name)}(?![\\w-])`).test(text);
-}
-
 // The best-evidenced work project as a route, or null when nothing points anywhere.
 // A channel's name never counts: one channel (#engineering-core) carries work for many projects.
 function scored(profiles: Map<string, Profile>, ask: string, context: string): Route | null {
@@ -201,8 +194,8 @@ function scored(profiles: Map<string, Profile>, ask: string, context: string): R
   const scores: [number, number, string, RouteBy, string][] = [];
   for (const p of profiles.values()) {
     const names = [...p.names];
-    const named = names.filter((n) => hit(n, askL));
-    const inThread = names.filter((n) => hit(n, ctxL));
+    const named = names.filter((n) => namesWord(n, askL));
+    const inThread = names.filter((n) => namesWord(n, ctxL));
     const topical = [...p.vocab].filter((w) => topicWords.has(w)).sort();
     const score =
       100 * Number(named.length > 0) + 5 * inThread.length + (topical.length >= 2 ? Math.min(topical.length, 6) : 0);

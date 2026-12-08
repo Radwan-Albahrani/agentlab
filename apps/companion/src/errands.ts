@@ -22,10 +22,7 @@ import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, quote, str } from '@agentlab/chat-adapters/text';
 import { say } from '@agentlab/chat-adapters/when';
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+import { errorText } from '@agentlab/platform/utils/text';
 
 // Post a card for the owner; its ts. Throws when the app refuses it.
 async function card(
@@ -333,7 +330,7 @@ export async function stop(task: Task, k: string): Promise<void> {
     });
   } else {
     await chat.post(task.channel, task.thread_ts, 'Not stopped', {
-      md: `:warning: Couldn't stop it: ${t3.errorText(res).slice(0, 200)}`,
+      md: `:warning: Couldn't stop it: ${t3.replyText(res).slice(0, 200)}`,
     });
   }
 }

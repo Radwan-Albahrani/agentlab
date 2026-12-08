@@ -10,10 +10,10 @@
 //   error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
-import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/contracts/watch';
+import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/core/watch';
 import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
 
-export { MAX_HOURS, NEEDS, WATCH_STATES, type NeedKind, type WatchState } from '@agentlab/contracts/watch';
+export { MAX_HOURS, NEEDS, WATCH_STATES, watchOver, type NeedKind, type WatchState } from '@agentlab/core/watch';
 
 export interface Need {
   kind: NeedKind;
@@ -367,8 +367,4 @@ export function canMove(snapshot: WatchSnapshot, event: WatchEvent): boolean {
 export function moveWatch(snapshot: WatchSnapshot, event: WatchEvent): WatchSnapshot {
   if (!snapshot.can(event)) throw new Error(`a watch ${watchState(snapshot)} cannot take ${event.type}`);
   return transition(watchMachine, snapshot, event)[0];
-}
-
-export function watchOver(state: WatchState): boolean {
-  return state === 'done' || state === 'stopped' || state === 'expired';
 }

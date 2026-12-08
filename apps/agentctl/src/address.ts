@@ -1,5 +1,6 @@
 // `agentctl address`: the machine's short tailnet name, which links use in place of its full MagicDNS name.
-import { hubUrls, LABEL } from '@agentlab/cluster';
+import { hubUrls } from '@agentlab/platform/cluster';
+import { LABEL } from '@agentlab/core/names';
 import { readFileSync } from 'node:fs';
 import * as apply from './apply.ts';
 import * as config from './config.ts';

@@ -8,7 +8,7 @@ import type {
   ArchivedBoard as DocketArchivedBoard,
   Board as DocketBoard,
   BoardKind as DocketBoardKind,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import { deleteLines, namesBoard } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
 import { plural } from '../../lib/format';

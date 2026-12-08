@@ -1,7 +1,7 @@
 // A chat that goes quiet: the reconciler's stall watch holds its run after STALL_S with no activity, asking its owner;
 // a Nudge says continue, a Stop halts the chat.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { STALL_S } from '@agentlab/docket';
+import { STALL_S } from '@agentlab/core/docket-model';
 import { folder } from '../pipeline.ts';
 import type { NotWaiting } from './errors.ts';
 import { companion, toReview } from './flows.ts';

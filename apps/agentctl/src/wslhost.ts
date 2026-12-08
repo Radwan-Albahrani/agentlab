@@ -12,8 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { replaceFile } from '@agentlab/files/safe';
-import { COMPACT_AFTER, writeCompactRequest } from '@agentlab/storage/wsl';
+import { replaceFile } from '@agentlab/platform/files/safe';
+import { COMPACT_AFTER, writeCompactRequest } from '@agentlab/platform/storage/wsl';
 import type { Cluster } from './config.ts';
 import { gib } from './diskimages.ts';
 import { usage } from './disks.ts';

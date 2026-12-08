@@ -1,8 +1,8 @@
 // The Docket service (contracts' `docket`, http://docket:8080 on network agentlab-docket). People reach it only
 // through the hub, which forwards /api/docket/* as it came with the edge's identity headers and the gate's proof: the
 // service finds the viewer itself, so a hub bug can't widen anyone's view.
-import { client, type Client, type Output } from '@agentlab/contracts';
-import { docket } from '@agentlab/contracts/docket';
+import { client, type Client, type Output } from '@agentlab/core';
+import { docket } from '@agentlab/core/docket';
 import type { Kept } from './changes.ts';
 
 export const IDENTITY = ['x-agentlab-user', 'x-agentlab-admin', 'x-agentlab-agent', 'x-agentlab-proof'] as const;

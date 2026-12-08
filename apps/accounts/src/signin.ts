@@ -2,7 +2,7 @@
 // pasted code). Whether each is signed in is cached and checked again in the background: `codex login status` can
 // take minutes under load.
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import type { Flow } from '@agentlab/contracts/accounts';
+import type { Flow } from '@agentlab/core/accounts';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
 import { flash } from './flash.ts';

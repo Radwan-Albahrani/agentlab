@@ -1,5 +1,5 @@
 // File helpers the stores share: lenient reads (a missing or broken file is its default), whole-file writes.
-import { writeFileAtomic } from '@agentlab/files';
+import { writeFileAtomic } from '@agentlab/platform/files';
 import {
   copyFileSync,
   mkdirSync,

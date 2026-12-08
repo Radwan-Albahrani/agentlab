@@ -17,7 +17,7 @@ import type {
   Issue as DocketIssue,
   IssueCard as DocketCard,
   MentionRun as DocketMentionRun,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import {
   bulkShown,
   findCard,

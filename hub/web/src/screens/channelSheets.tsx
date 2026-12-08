@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useCompanion } from '../api/queries';
-import type { ChannelApp, ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '@agentlab/contracts/hub-system';
-import { accessOf, accountOf, MAX_TRIGGERS, peopleOn, personId, triggerProblem, triggersOf } from '../lib/channels';
+import type { ChannelApp, ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '@agentlab/core/hub-system';
+import { MAX_TRIGGERS, triggerProblem } from '@agentlab/core/channel-rules';
+import { accessOf, accountOf, peopleOn, personId, triggersOf } from '../lib/channels';
 import { AppTile, FormSheet, GlyphTile, Group, Icon, PeopleField, PickerSheet, press, Row, SwitchRow, TextField } from '../ds';
 import { useAct } from './act';
 

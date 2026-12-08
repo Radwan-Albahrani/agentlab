@@ -7,9 +7,9 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/cluster';
-import type { AlertKind, AlertNotice, Container, Usage } from '@agentlab/contracts/host';
-import * as disk from '@agentlab/storage';
+import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/platform/cluster';
+import type { AlertKind, AlertNotice, Container, Usage } from '@agentlab/core/host';
+import * as disk from '@agentlab/core/storage';
 import { asHostAgent, inContainer, type Cli, type Exec, type ExecOptions } from '@agentlab/t3';
 import { notice } from '@agentlab/t3/host';
 import { Effect } from 'effect';

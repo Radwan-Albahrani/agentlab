@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Icon, Row, type IconName, type SwipeAction } from 'liquid-glass-ui-sdk';
 import { colors, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
-import type { NeedActor, NeedBadge } from '@agentlab/contracts/inbox';
+import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import { Hidden, Wraps } from './layout';
 import { AgentMark, AppTile, GlyphTile, PersonMark } from './marks';
 

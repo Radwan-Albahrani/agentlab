@@ -18,7 +18,7 @@ import {
   wa,
 } from './harness.ts';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import * as fmt from '@agentlab/chat-adapters/whatsapp/format';
 import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';

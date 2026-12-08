@@ -1,5 +1,5 @@
 // The verdict at the end of a watch, from its claims' states (claim-machine.ts) and what broke.
-import type { ClaimState, Verdict } from '@agentlab/contracts/watch';
+import type { ClaimState, Verdict } from '@agentlab/core/watch';
 
 // Whether something new broke: a hit that is no claim's, unless triage found it wasn't this PR or was noise.
 export function brokeBy(hits: { claim: string; fixContext: { verdict: string } | null }[]): boolean {

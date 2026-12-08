@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { JobView } from '@agentlab/core/jobs';
 import { get, post, proved, testHub, type Answer, type TestHub } from './harness.ts';
 
 const ADMIN = proved('admin@example.com');

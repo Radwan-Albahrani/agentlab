@@ -1,7 +1,7 @@
 // The host API (contracts' `host`, a unix socket only the hub's group opens): what the watcher sees (containers, usage,
 // events), and the host's work the admin starts (restarts, logs, Manage jobs, conversions, cleanups). Screens read a
 // snapshot kept for a moment, so one page (or one look for changes) asks the host once.
-import { client, CallError, type Client, type ClientOptions } from '@agentlab/contracts';
+import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
 import {
   host,
   type Containers,
@@ -10,8 +10,8 @@ import {
   type HeldUpdate,
   type Manage,
   type Usage,
-} from '@agentlab/contracts/host';
-import { jobs, type JobView } from '@agentlab/contracts/jobs';
+} from '@agentlab/core/host';
+import { jobs, type JobView } from '@agentlab/core/jobs';
 import { Refusal } from '../store/files.ts';
 
 export const SNAPSHOT_MS = 1500;

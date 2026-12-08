@@ -3,7 +3,7 @@
 // watch, so a step sent twice is one job.
 import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { DelayedError } from 'bullmq';
-import { add, defineJob, handle, workerOf, type JobDef } from '@agentlab/queue';
+import { add, defineJob, handle, workerOf, type JobDef } from '@agentlab/platform/queue';
 import { z } from 'zod';
 import type { Ctx } from '../ctx.ts';
 import * as engine from './engine.ts';

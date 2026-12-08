@@ -3,8 +3,8 @@
 // retrying with that reason and goes the moment its link is live, an agent's refusal fails it at once, a merge's yes
 // waits its Undo window, Linear pushes collapse, and failed jobs are counted, retried and dismissed.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { CallError } from '@agentlab/contracts';
-import { cancelledJob, connection, obliterateAll } from '@agentlab/queue';
+import { CallError } from '@agentlab/core';
+import { cancelledJob, connection, obliterateAll } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Jobs } from '../src/ctx.ts';
 import type { DispatchData } from '../src/jobs/defs.ts';

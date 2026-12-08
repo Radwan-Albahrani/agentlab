@@ -1,13 +1,13 @@
 // What the host, the updater, the companion's bridge and the limit resumer ask about this agent's T3 chats, read from
-// its database through @agentlab/t3db. `agent-t3 <question>` prints the answer as JSON (the host asks through docker
+// its database through @agentlab/t3/db. `agent-t3 <question>` prints the answer as JSON (the host asks through docker
 // exec): busy -> boolean; inflight -> [[run id, thread id]]; worktrees, worktrees-of -> {path: finished at | null};
 // limited -> [Limited]; settled <run id>... -> {run id: why its chat is settled}.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inArray, notInArray, sql } from 'drizzle-orm';
-import { epoch, inProgress, isOpen, parentOf, readT3, Run, SETTLED, Thread, type T3 } from '@agentlab/t3db';
-import { limited, settled, SETTLED_BY, type Limited } from '@agentlab/t3db/stopped';
+import { epoch, inProgress, isOpen, parentOf, readT3, Run, SETTLED, Thread, type T3 } from '@agentlab/t3/db';
+import { limited, settled, SETTLED_BY, type Limited } from '@agentlab/t3/db/stopped';
 
 export { limited, settled, type Limited };
 

@@ -4,9 +4,9 @@
 // as agentctl renders them (config.ts) at start and whenever that file changes.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Channel, SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/contracts/channels';
-import { logger } from '@agentlab/log';
-import { connection, stopWorkers } from '@agentlab/queue';
+import { Channel, SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/core/channels';
+import { logger } from '@agentlab/platform/log';
+import { connection, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { keyApprover } from './actor.ts';
 import { buildApp } from './api.ts';

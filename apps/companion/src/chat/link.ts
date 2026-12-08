@@ -15,10 +15,10 @@ import {
   type Policy,
   type Query,
   type Send,
-} from '@agentlab/contracts/channels';
-import { invoke } from '@agentlab/contracts';
-import type { Logger } from '@agentlab/log';
-import { add, defineJob, eventsOf, queueOf, type JobDef } from '@agentlab/queue';
+} from '@agentlab/core/channels';
+import { invoke } from '@agentlab/core';
+import type { Logger } from '@agentlab/platform/log';
+import { add, defineJob, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Queue, QueueEvents } from 'bullmq';
 import type { ChannelLink } from '@agentlab/chat-adapters/remote';
 

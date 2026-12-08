@@ -1,7 +1,7 @@
 // What a Docket outside its deployment runs on, for the tests and the browser suite's throwaway service: a cluster of
 // people and their agents, and a queue that records what would be queued.
-import type { ClusterJson } from '@agentlab/cluster';
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { JobView } from '@agentlab/core/jobs';
 import type { JobInfo, Jobs } from '../src/ctx.ts';
 import type { DispatchData, NotifyData } from '../src/jobs/defs.ts';
 

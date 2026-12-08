@@ -1,9 +1,9 @@
 // The gate's half of "Open T3" (the hub's t3open.ts): on the cluster domain the gate serves pages on T3's own host, so
 // /_agentlab/t3/<id> can check the owner's T3 session cookie and, when T3 doesn't know this browser, pair it here with
 // a one-time credential from the agent's Accounts app before sending it on to the chat.
-import { invoke } from '@agentlab/contracts';
-import { accounts } from '@agentlab/contracts/accounts';
-import type { Logger } from '@agentlab/log';
+import { invoke } from '@agentlab/core';
+import { accounts } from '@agentlab/core/accounts';
+import type { Logger } from '@agentlab/platform/log';
 import { signIn, T3_PORT, type Browser, type Io } from '@agentlab/t3/auth';
 import { Effect } from 'effect';
 import { accountsAt } from './onboarding.ts';

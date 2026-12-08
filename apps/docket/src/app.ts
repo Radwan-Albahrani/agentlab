@@ -1,8 +1,8 @@
 // The service put together: the HTTP app people reach through the hub, its changes feed, and what each job does.
-import { serveFeed, type Allowed, type FeedApi } from '@agentlab/changes';
-import { invoke } from '@agentlab/contracts';
-import { useContracts } from '@agentlab/contracts/fastify';
-import { notify } from '@agentlab/contracts/docket-notify';
+import { serveFeed, type Allowed, type FeedApi } from '@agentlab/platform/changes';
+import { invoke } from '@agentlab/core';
+import { useContracts } from '@agentlab/platform/rpc/fastify';
+import { notify } from '@agentlab/core/docket-notify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Ctx } from './ctx.ts';
 import { unreadOf } from './inbox.ts';

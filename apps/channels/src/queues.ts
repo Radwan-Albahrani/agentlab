@@ -13,8 +13,8 @@ import {
   outboundQueue,
   type Inbound as InboundData,
   type Sent,
-} from '@agentlab/contracts/channels';
-import { add, defineJob, handle, queueOf, stopWorkers, workerOf, type JobDef } from '@agentlab/queue';
+} from '@agentlab/core/channels';
+import { add, defineJob, handle, queueOf, stopWorkers, workerOf, type JobDef } from '@agentlab/platform/queue';
 import { UnrecoverableError, type ConnectionOptions, type Queue, type Worker } from 'bullmq';
 import type { Sink } from './actor.ts';
 import { NotLive } from './errors.ts';

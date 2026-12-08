@@ -9,7 +9,7 @@ import type {
   ClosedPage as DocketClosedPage,
   Issue as DocketIssue,
   IssueCard as DocketCard,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 
 /** The boards the viewer is on, with their counts (and, for an admin, the counts of the others). */
 export const useDocketBoards = () =>

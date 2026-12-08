@@ -1,7 +1,7 @@
 // A watch as the hub shows it: its machines' states (the watch's, each claim's, each connector sign-in's, each fix's),
 // the PR's way to production, its checks and the model each step ran on, and its jobs' next runs, read as they are,
 // never inferred from other fields.
-import type { WatchView } from '@agentlab/contracts/watch';
+import type { WatchView } from '@agentlab/core/watch';
 import { verdictFor, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
 import { planSeen } from './spec.ts';

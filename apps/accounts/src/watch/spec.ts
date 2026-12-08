@@ -2,7 +2,7 @@
 // shows it and the connectors a check reads for it, what else could break, and how the repository's production deploys
 // show; a check's structured answer; and the agent's memory of what the owner approved before (the connectors a
 // repository's checks read, a release tool's exact call), so a later watch asks only about something new.
-import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS } from '@agentlab/contracts/watch';
+import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS } from '@agentlab/core/watch';
 import { z } from 'zod';
 
 export const MAX_CLAIMS = 6;

@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Manage } from '@agentlab/contracts/host';
+import { Manage } from '@agentlab/core/host';
 import { UnrecoverableError } from 'bullmq';
 import { manageJob, requestJob } from '../src/jobs/defs.ts';
 import { command } from '../src/jobs/manage.ts';

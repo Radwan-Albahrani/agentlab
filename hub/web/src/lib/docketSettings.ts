@@ -5,7 +5,7 @@ import type {
   StatusRole as DocketRole,
   StatusType as DocketStatusType,
   Tools as DocketTools,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 
 // The rules behind a board's settings and its companions: presets, the workflow's statuses, Linear's colours, handles
 // and Docket's MCP tools. Docket refuses the same things; these say why before a save.

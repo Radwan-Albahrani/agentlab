@@ -16,10 +16,21 @@ import type {
   PullRow,
   RunPos,
 } from '@agentlab/companion-store';
-import { writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { defineJob, delayUntil, handle, idle, nextTry, reasonText, stateOf, waitOutUsageLimit } from '@agentlab/queue';
-import { addFlow } from '@agentlab/queue/flow';
-import { stamp } from '@agentlab/t3db';
+import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
+import {
+  defineJob,
+  delayUntil,
+  handle,
+  idle,
+  nextTry,
+  reasonText,
+  stateOf,
+  waitOutUsageLimit,
+} from '@agentlab/platform/queue';
+import { addFlow } from '@agentlab/platform/queue/flow';
+import { prLinks } from '@agentlab/platform/utils/github-ref';
+import { errorText } from '@agentlab/platform/utils/text';
+import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
 import * as chat from './chat/index.ts';
@@ -59,7 +70,6 @@ import { say } from '@agentlab/chat-adapters/when';
 export const APP_ID = 'github-app-id.txt';
 export const APP_KEY = 'github-app-key.pem';
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
-const PR_LINK = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 const STACK_LINK = /github\.com\/([\w.-]+\/[\w.-]+)\/stacks?\/(\d+)/g;
 const ASKED = /^\W*(review|qa|test|check)\b/i;
 const PR_REF = /github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)|#(\d+)\b/g;
@@ -96,10 +106,6 @@ let cached: { with: string; app: GitHub | null } = { with: '', app: null };
 
 function now(): number {
   return Date.now() / 1000;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // The GitHub App from Secrets (rebuilt when they change), or null.
@@ -740,7 +746,7 @@ async function keepPosted(): Promise<void> {
 
 // Every pull request the text links, once each, in the order written.
 function links(text: string | null | undefined): Pr[] {
-  return unique([...(text ?? '').matchAll(PR_LINK)].map((m) => [m[1] ?? '', Number(m[2])]));
+  return unique(prLinks(text ?? '').map((p) => [p.repo, p.number]));
 }
 
 // Every GitHub stack the text links (github.com/<owner>/<repo>/stack/<number>), once each.
@@ -1005,7 +1011,7 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
     if (task?.thread) {
       task.owner_stop = Date.now() / 1000; // the interrupt this causes is no restart's cut
       const res = await t3.stop(task.thread);
-      if (!res.ok) why = `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+      if (!res.ok) why = `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
       else if (!(await t3.settles(task.thread))) why = `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
     }
     const e = entryOf(id);
@@ -1307,7 +1313,7 @@ async function finish(
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)
     const res = await t3.release(t.thread);
-    if (!res.ok) log.warn('worktree release failed:', e.id, t3.errorText(res));
+    if (!res.ok) log.warn('worktree release failed:', e.id, t3.replyText(res));
   }
   const asked = e.asked;
   delete e.asked;
@@ -1389,7 +1395,7 @@ async function nudge(t: Task): Promise<boolean> {
   const r = reviewOf(t);
   const res = await t3.send(t.thread, NUDGE.replaceAll('{box}', prompts.outbox(t.outbox)));
   if (!res.ok) {
-    log.warn('review nudge failed:', r.id, t3.errorText(res));
+    log.warn('review nudge failed:', r.id, t3.replyText(res));
     return false;
   }
   const at = stamp();

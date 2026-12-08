@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '../lib/decision';
 import { api, post } from './client';
-import type { Companion, Decision } from '@agentlab/contracts/hub-companions';
-import type { Overview } from '@agentlab/contracts/hub';
+import type { Companion, Decision } from '@agentlab/core/hub-companions';
+import type { Overview } from '@agentlab/core/hub';
 
 // What the hub's pages change, optimistically: the page shows the change at once and the hub is told after.
 

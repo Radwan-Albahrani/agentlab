@@ -1,7 +1,7 @@
 // Boards: who is on them and in what role, private boards, invitations, agent grants capped by their owner's role,
 // statuses with each role once, labels, projects, saved views, pipeline settings and people's handles.
 import { describe, expect, test } from 'bun:test';
-import { actorKey } from '@agentlab/docket';
+import { actorKey } from '@agentlab/core/docket-model';
 import { agentLevel, boardFor, issueLevel } from '../src/access.ts';
 import {
   answerInvite,

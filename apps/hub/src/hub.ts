@@ -1,7 +1,7 @@
 // Everything a request of the hub reads and writes, made once at start (tests make their own over example data).
-import { ClusterFile, SECRETS, type ClusterJson } from '@agentlab/cluster';
-import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
-import { logger, type Logger } from '@agentlab/log';
+import { ClusterFile, SECRETS, type ClusterJson } from '@agentlab/platform/cluster';
+import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
+import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,7 +52,7 @@ export interface Hub {
 }
 
 export interface Parts {
-  secretsMap?: Record<string, MapEntry>; // tests; otherwise @agentlab/cluster's one map
+  secretsMap?: Record<string, MapEntry>; // tests; otherwise @agentlab/platform/cluster's one map
   background: Background;
   fetch?: typeof fetch; // tests: the fake agents, companions, host and Docket
   log?: Logger;

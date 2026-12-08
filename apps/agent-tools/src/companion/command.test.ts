@@ -11,10 +11,10 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { SECRETS } from '@agentlab/cluster';
-import type { Companion } from '@agentlab/contracts/accounts';
-import { READ_TOOLS, TOOLS } from '@agentlab/docket';
-import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/requests';
+import { SECRETS } from '@agentlab/platform/cluster';
+import type { Companion } from '@agentlab/core/accounts';
+import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
+import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/platform/requests';
 import { Command, Exit, options, run, SLACK_MANIFEST, SLACK_NEW_APP, type Deps, type Records } from './command.ts';
 import { ChannelCommand, run as runChannel } from './channel.ts';
 import { accountsRecords } from './records.ts';

@@ -2,11 +2,11 @@
 // keyed as config.keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
 // policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
 import { readFileSync } from 'node:fs';
-import { companionQueueUser, inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/contracts/channels';
-import { connection, defineJob, handle, stopWorkers, workerOf } from '@agentlab/queue';
+import { companionQueueUser, inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/core/channels';
+import { connection, defineJob, handle, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Worker } from 'bullmq';
 import { normalise, type Field } from '@agentlab/companion-store';
-import type { ChatApp } from '@agentlab/cluster';
+import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 import * as config from '../config.ts';
 import { channelContext } from './context.ts';

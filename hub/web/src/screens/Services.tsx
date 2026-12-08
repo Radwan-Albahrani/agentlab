@@ -1,5 +1,5 @@
 import { useServices } from '../api/queries';
-import type { Container, Stack } from '@agentlab/contracts/hub-parts';
+import type { Container, Stack } from '@agentlab/core/hub-parts';
 import { capitalize, plural } from '../lib/format';
 import { isCompanionStack } from '../lib/stacks';
 import { AgentMark, EmptyState, GlyphTile, Group, Icon, Screen, SkeletonRows, Status } from '../ds';

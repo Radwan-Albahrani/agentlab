@@ -1,10 +1,11 @@
 // The hub's HTTP server (Fastify, port 8080 behind the edge): the web app and its JSON API, scoped to the signed-in
 // person; /api/events, the live change notices; /api/docket/*, forwarded to the Docket service.
-import { UPLOAD_MAX } from '@agentlab/contracts/docket';
-import { notify as docketNotify } from '@agentlab/contracts/docket-notify';
-import { serve, useContracts } from '@agentlab/contracts/fastify';
-import type { HubEvent } from '@agentlab/contracts/hub';
-import { fromHost, identify, keyBytes, type Viewer } from '@agentlab/scope';
+import { UPLOAD_MAX } from '@agentlab/core/docket';
+import { notify as docketNotify } from '@agentlab/core/docket-notify';
+import { serve, useContracts } from '@agentlab/platform/rpc/fastify';
+import type { HubEvent } from '@agentlab/core/hub';
+import { fromHost, identify, keyBytes, type Viewer } from '@agentlab/platform/auth';
+import { errorText } from '@agentlab/platform/utils/text';
 import { Effect, Fiber, PubSub } from 'effect';
 import { set, withLogger } from 'evlog/effect';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -156,10 +157,6 @@ function ctxOf(h: Hub, req: FastifyRequest, viewer: Viewer): Ctx {
     host: requestHost(header(req)('host')),
     display: loadDisplay(h.displayFile),
   };
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {

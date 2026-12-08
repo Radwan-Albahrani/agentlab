@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useCleanup } from '../api/queries';
-import type { CleanupKind } from '@agentlab/contracts/host';
-import type { CleanupItem, CleanupShown as CleanupRun } from '@agentlab/contracts/hub-system';
+import type { CleanupKind } from '@agentlab/core/host';
+import type { CleanupItem, CleanupShown as CleanupRun } from '@agentlab/core/hub-system';
 import { ago, clock, duration, gb, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { EmptyState, GlyphTile, Group, Icon, page, PageSheet, press, Row, Screen, SkeletonRows, Spinner, Status } from '../ds';

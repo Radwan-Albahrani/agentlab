@@ -1,7 +1,7 @@
 // A throwaway hub for the browser suite (hub/test.sh instance): the example data (fixtures.ts) in <folder>, the fake
 // upstreams (fake.ts) and an in-memory queue, serving the built web app (HUB_STATIC) on HUB_PORT, sign-in off.
 // Usage: bun apps/hub/test/instance.ts <folder>
-import { logger } from '@agentlab/log';
+import { logger } from '@agentlab/platform/log';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeHub } from '../src/hub.ts';

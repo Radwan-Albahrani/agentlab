@@ -3,7 +3,7 @@
 //
 // The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
 // makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
-import { SafeFolder } from '@agentlab/files/safe';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import { inContainer } from '@agentlab/t3';
 import { addProject, startChat } from '@agentlab/t3/host';
 import { Effect } from 'effect';

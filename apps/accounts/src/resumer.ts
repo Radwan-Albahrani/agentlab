@@ -10,9 +10,17 @@
 import { DelayedError, type Job, type Queue } from 'bullmq';
 import { Effect } from 'effect';
 import { z } from 'zod';
-import type { Nudge } from '@agentlab/contracts/accounts';
-import type { JobView } from '@agentlab/contracts/jobs';
-import { add, cancelJob, cancelledJobs, forgetCancelled, PREFIX, recordCancelled, viewOf } from '@agentlab/queue';
+import type { Nudge } from '@agentlab/core/accounts';
+import type { JobView } from '@agentlab/core/jobs';
+import {
+  add,
+  cancelJob,
+  cancelledJobs,
+  forgetCancelled,
+  PREFIX,
+  recordCancelled,
+  viewOf,
+} from '@agentlab/platform/queue';
 import type { Ctx } from './ctx.ts';
 import { isRecord, str } from './files.ts';
 import { MAX_TRIES, resume } from './queue.ts';

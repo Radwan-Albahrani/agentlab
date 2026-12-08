@@ -10,7 +10,7 @@ each board's Linear key). Boards of the agent-level Docket that came before it a
 
 - People reach it only through the hub (network `agentlab-docket`, the hub and this service alone), which forwards the
   gate's proof; the service checks the proof itself and scopes every route from it.
-- Agents are reached through the Docket link (`@agentlab/contracts/docket-link`): the service dials into each agent's
+- Agents are reached through the Docket link (`@agentlab/core/docket-link`): the service dials into each agent's
   Accounts app over the agent's own network, because an agent may not open connections to shared services. An agent
   sees and works only issues assigned to it and boards its owner gave it, with the tools its owner turned on (a
   companion's own set in that companion's chats), all checked here. The MCP server lives here; agents relay to it.
@@ -31,8 +31,9 @@ agent's owner sends it again from the hub, which puts the issue back to waiting 
 An agent runs an issue without asking only on its owner's words: one a colleague, an agent or Linear wrote (or changed
 since the owner last did or OK'd it) waits for the owner's Start.
 
-Uses: `@agentlab/docket` (owns it), `@agentlab/contracts` (owns `docket.ts`, what the hub calls, and the service side
-of `docket-link.ts`), `@agentlab/scope`, `@agentlab/cluster`, `@agentlab/queue`, `@agentlab/files`, `@agentlab/log`.
+Uses: `@agentlab/docket` (owns it), `@agentlab/core` (owns `docket.ts` and `docket-model.ts`, what the hub calls,
+and the service side of `docket-link.ts`), `@agentlab/platform` (`auth`, `cluster`, `queue`, `files`, `log`,
+`changes`).
 
 ## Tests
 

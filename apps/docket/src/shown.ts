@@ -1,7 +1,8 @@
 // What people see: a board, an issue whole, their boards with counts, and for admins the counts of boards they are not
 // on (never a title, a name of a private board, or a comment).
-import { REACTIONS, ESTIMATES, RUNNING, actorKey, isClosedType, repoFolder, type Tool } from '@agentlab/docket';
-import type { Board, Counts, Issue, IssueCard } from '@agentlab/contracts/docket';
+import { REACTIONS, ESTIMATES, RUNNING, actorKey, isClosedType, type Tool } from '@agentlab/core/docket-model';
+import { repoFolder } from '@agentlab/docket';
+import type { Board, Counts, Issue, IssueCard } from '@agentlab/core/docket';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
   agentsOf,

@@ -5,11 +5,11 @@
 // removes an input only once its job is in the queue.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { COMPANION_NAME } from '@agentlab/cluster';
-import { DISK, Manage } from '@agentlab/contracts/host';
-import { writeJsonAtomic } from '@agentlab/files';
-import { SafeFolder } from '@agentlab/files/safe';
-import { MAX_REQUEST_BYTES, REQUESTS_DIR, type Request } from '@agentlab/requests';
+import { COMPANION_NAME } from '@agentlab/core/names';
+import { DISK, Manage } from '@agentlab/core/host';
+import { writeJsonAtomic } from '@agentlab/platform/files';
+import { SafeFolder } from '@agentlab/platform/files/safe';
+import { MAX_REQUEST_BYTES, REQUESTS_DIR, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import type { Host, JobRef } from './context.ts';
 import { manageJob } from './jobs/defs.ts';

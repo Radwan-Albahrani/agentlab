@@ -1,4 +1,4 @@
-import type { Event } from '@agentlab/contracts/hub-parts';
+import type { Event } from '@agentlab/core/hub-parts';
 
 /** Worth seeing on System: what failed that no later run of the same kind put right, and storage work (a disk filling,
  * a conversion copying). `all` is newest first. */

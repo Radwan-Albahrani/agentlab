@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connection } from '@agentlab/queue';
+import { connection } from '@agentlab/platform/queue';
 import { migrate, migrationsFile, STEPS } from './migrate.ts';
 import { janitorLook, start, toolsUpdate } from './worker.ts';
 

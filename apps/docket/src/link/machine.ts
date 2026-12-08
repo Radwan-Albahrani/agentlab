@@ -1,6 +1,7 @@
 // One agent's Docket link as a machine: the service dials, checks with hello that it reached the agent it dialled, and
 // keeps the link live; a lost link backs off and dials again; a wrong key or a wrong agent is refused and not dialled
 // again until its key changes (the next render).
+import { backoffMs as backoff } from '@agentlab/platform/utils/backoff';
 import { assign, setup } from 'xstate';
 
 export type LinkEvent =
@@ -21,9 +22,8 @@ export interface LinkContext {
 
 export const MAX_BACKOFF_MS = 60_000;
 
-export function backoffMs(attempts: number): number {
-  return Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.min(Math.max(attempts - 1, 0), 6));
-}
+// Wait before dial n: 1 s doubling, at most a minute.
+export const backoffMs = (attempts: number): number => backoff(attempts, { baseMs: 1000, capMs: MAX_BACKOFF_MS });
 
 export const linkMachine = setup({
   types: { context: {} as LinkContext, events: {} as LinkEvent, input: {} as { agent: string } },

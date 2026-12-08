@@ -7,8 +7,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import { buttonOf, signApproval } from '@agentlab/contracts/approval';
-import { ReleasedError } from '@agentlab/queue';
+import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
+import { ReleasedError } from '@agentlab/platform/queue';
 import { handovers, openRuns, watchHits, watchReads, watchRepos, watchTools } from '../db/index.ts';
 import type { Chats } from '../docket/chats.ts';
 import { testCtx, within, type TestCtx } from '../testing.ts';

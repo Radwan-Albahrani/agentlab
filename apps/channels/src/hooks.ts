@@ -9,9 +9,9 @@ import {
   type HookAnswer,
   type HookAsk,
   type HookName,
-} from '@agentlab/contracts/channels';
-import { invoke } from '@agentlab/contracts';
-import type { Logger } from '@agentlab/log';
+} from '@agentlab/core/channels';
+import { invoke } from '@agentlab/core';
+import type { Logger } from '@agentlab/platform/log';
 
 export const WHICH_FOR_MS = 60_000; // how long a companion's list of hooks is trusted before it is asked again
 

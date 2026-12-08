@@ -1,5 +1,5 @@
 // A chat app's adapter: one folder per app (slack/, telegram/, whatsapp/, discord/) behind this contract, listed once
-// in @agentlab/cluster's chat-apps registry. Each folder holds its raw link (link.ts: the session, raw receive and raw
+// in @agentlab/core's chat-apps registry. Each folder holds its raw link (link.ts: the session, raw receive and raw
 // calls), its transport (transport.ts: today's handling, with its defaults), its markup (format.ts) and its fake
 // (fake.ts, which the contract suite and the companion's tests drive). A transport never reads a process's config: it
 // gets a ChannelContext (who it is, its secrets, files and store) and a ChannelPolicy (the decisions a companion may
@@ -14,9 +14,9 @@
 //   user     a person (Discord "discord:<snowflake>")
 // Sends never throw (post, update, noteOnly, react): they log, return null/false and keep the app's reason for
 // lastError(); upload and updateCaption throw instead.
-import type { ChatApp } from '@agentlab/cluster';
+import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field, WhatsappLink } from '@agentlab/companion-store';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 import type { Secret } from './secret.ts';
 
 export type Json = Record<string, unknown>;
@@ -278,7 +278,7 @@ export interface ChannelContext {
   connection?: Connection; // none: the app's defaults (the companion's own stack)
 }
 
-// One chat app: what @agentlab/cluster's registry names, made runnable.
+// One chat app: what @agentlab/core's registry names, made runnable.
 export interface ChannelAdapter {
   readonly app: ChatApp;
   readonly storeKeys: string; // the prefix of every row its transport keeps ('tg:'); '' when it keeps none

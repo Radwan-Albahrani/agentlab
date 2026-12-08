@@ -2,7 +2,7 @@
 // Docket service. Its lane says who does it, each lane in order: T3 (chats), GitHub and the service (the link).
 import type { z } from 'zod';
 import type { Effect } from '@agentlab/docket';
-import type { toDocket } from '@agentlab/contracts/docket-link';
+import type { toDocket } from '@agentlab/core/docket-link';
 
 export const EFFECT_LANES = ['t3', 'gh', 'link'] as const;
 export type Lane = (typeof EFFECT_LANES)[number];

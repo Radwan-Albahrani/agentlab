@@ -5,18 +5,18 @@
 // means everything). Prints one line per output and appends them to $GITHUB_OUTPUT:
 //   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
 //   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
-//   web     the web app's checks (hub/web; it reads @agentlab/contracts' types)
+//   web     the web app's checks (hub/web; it reads @agentlab/core's types)
 //   e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
 // change in a member reaches every member that depends on it. A test that reads a file outside its own folder
-// (cluster.example.json, host/, cli/, the web app's chat-apps.json...) is why any change outside apps/<x>/ and
+// (cluster.example.json, host/, cli/...) is why any change outside apps/<x>/ and
 // packages/<x>/ selects every test: those reads are invisible to the graph.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // by path: this runs before anything is installed
-import { workspaceMembers, type Member } from '../../apps/agentctl/src/workspace.ts';
+import { workspaceMembers, type Member } from '../../packages/platform/src/workspace.ts';
 
 export type { Member };
 
@@ -64,7 +64,7 @@ const GLOBAL = [
 export function select(files: string[], all: Member[]): Selection {
   if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
   const dirs = new Set(all.map((m) => m.dir));
-  // the member folder holding `f` (packages/kernel/changes holds packages/kernel/changes/src/table.ts), else ''
+  // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
   const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
   const webApp = (f: string) => f.startsWith('hub/web/') && !f.startsWith('hub/web/e2e/');
   // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
@@ -79,7 +79,7 @@ export function select(files: string[], all: Member[]): Selection {
   const linted = [...reached(all, changed)];
   if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
   const lint = linted.sort().join(' ');
-  const web = files.some(webApp) || hit.has('packages/contracts');
+  const web = files.some(webApp) || hit.has('packages/core');
   const e2e = files.some((f) => f.startsWith('hub/')) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
   const shell = files.some(
     (f) => !f.endsWith('.ts') && !f.endsWith('.tsx') && !f.endsWith('.md') && !f.endsWith('.json'),

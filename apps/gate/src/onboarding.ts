@@ -2,9 +2,9 @@
 // doesn't answer counts as done, so a sick Accounts app never locks anyone out of T3.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { invoke } from '@agentlab/contracts';
-import { accounts, KEY_HEADER, PORT } from '@agentlab/contracts/accounts';
-import type { Logger } from '@agentlab/log';
+import { invoke } from '@agentlab/core';
+import { accounts, KEY_HEADER, PORT } from '@agentlab/core/accounts';
+import type { Logger } from '@agentlab/platform/log';
 
 export const TIMEOUT_MS = 2_000;
 

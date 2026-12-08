@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
-import { connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/queue';
+import { connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import * as codeindex from './codeindex.ts';
 import * as job from './codeindex-job.ts';
 import type { Ctx } from './ctx.ts';

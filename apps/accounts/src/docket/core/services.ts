@@ -2,7 +2,7 @@
 // run's jobs, plus the agent's own wiring (Deps). The live Layer is built from the agent's PipelineDeps; tests give
 // fakes as Layers of their own (PipelineDeps.layer). Every call has a timeout and a few quick tries for a blip
 // (a socket that dropped, T3 restarting); what is left is a typed failure the caller decides on.
-import { CallError } from '@agentlab/contracts';
+import { CallError } from '@agentlab/core';
 import { Clock, Context, Duration, Effect, Layer, Schedule, Semaphore } from 'effect';
 import { withLogger } from 'evlog/effect';
 import { T3, type T3Client } from '@agentlab/t3';

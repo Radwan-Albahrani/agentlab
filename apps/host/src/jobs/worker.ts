@@ -2,7 +2,7 @@
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
+import { handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';

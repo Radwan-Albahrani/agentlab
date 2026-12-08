@@ -2,10 +2,10 @@
 // lists their running, waiting, delayed, paused and failed jobs (the agent's and the companion's), numbered; cancel,
 // pause, resume, retry and run (now) take those numbers or job ids; `cancel all [kind]` asks for a `yes` first. They
 // use the same job controls as the hub's Jobs page. The host's jobs are the hub's to control, not a companion's.
-import { client, type Client } from '@agentlab/contracts';
-import { KEY_HEADER } from '@agentlab/contracts/bridge';
-import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/contracts/jobs';
-import { jobsApi } from '@agentlab/queue';
+import { client, type Client } from '@agentlab/core';
+import { KEY_HEADER } from '@agentlab/core/bridge';
+import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/jobs';
+import { jobsApi } from '@agentlab/platform/queue';
 import * as chat from './chat/index.ts';
 import { BRIDGE, secret } from './config.ts';
 import * as jobs from './jobs.ts';

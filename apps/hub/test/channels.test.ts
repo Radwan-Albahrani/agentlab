@@ -1,8 +1,8 @@
 // The Channels page and its actions: a person's channels are theirs alone (an admin sees others' app and state only),
 // changes go out as host jobs, the service is asked with the person's control key, and an attachment whose trigger
 // collides with another's is refused before any job.
-import { person } from '@agentlab/cluster';
-import type { ChannelStatus } from '@agentlab/contracts/channels';
+import { person } from '@agentlab/platform/cluster';
+import type { ChannelStatus } from '@agentlab/core/channels';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -1,6 +1,6 @@
 // conftest.py's helpers the task and outbox suites use: the decisions and routing helpers wrote them already, so the
 // lead merges one copy into the harness; this file only names them and adds the turn suites' own.
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import * as machine from '../src/machine.ts';
 import type { Outcome, Task } from '../src/shapes.ts';
 import { key, state } from '../src/state.ts';

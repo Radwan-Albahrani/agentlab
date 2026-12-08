@@ -2,9 +2,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ClusterJson } from '@agentlab/cluster';
-import { exampleCluster } from '@agentlab/cluster/testing';
-import { logger } from '@agentlab/log';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { exampleCluster } from '@agentlab/platform/cluster/testing';
+import { logger } from '@agentlab/platform/log';
 import type { Job } from 'bullmq';
 import type { Enqueue, Host, JobRef } from '../src/context.ts';
 import type { Ran, Run, RunOptions } from '../src/run.ts';

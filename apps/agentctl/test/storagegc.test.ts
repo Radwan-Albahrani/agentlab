@@ -2,8 +2,8 @@
 // go, the build cache is pruned to its cap, a dry run removes nothing; a build or an update past the budget is refused
 // after cleaning, never before.
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { summarize } from '@agentlab/storage';
-import { SystemDf } from '@agentlab/storage/docker';
+import { summarize } from '@agentlab/core/storage';
+import { SystemDf } from '@agentlab/platform/storage/docker';
 import * as gc from '../src/storagegc.ts';
 import * as util from '../src/util.ts';
 import { OUT, Plan } from '../src/util.ts';

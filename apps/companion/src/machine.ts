@@ -12,8 +12,8 @@
 // question  the agent waits on an answer to its question
 // paused    {at, resumes_at, run, why} while a running turn waits out a usage limit or an expired sign-in
 // phase     derived from the above plus the ledger, stored for the hub
-import type { Phase } from '@agentlab/companion-store';
-import { PHASES } from '@agentlab/companion-store';
+import type { Phase } from '@agentlab/core/companion-model';
+import { PHASES } from '@agentlab/core/companion-model';
 import * as chat from './chat/index.ts';
 import { isOwner, log, owner as firstOwner } from './config.ts';
 import { IllegalStateError } from './fsm.ts';

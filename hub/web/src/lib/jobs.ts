@@ -1,5 +1,5 @@
-import type { HubJob } from '@agentlab/contracts/hub-system';
-import type { JobAction, JobView } from '@agentlab/contracts/jobs';
+import type { HubJob } from '@agentlab/core/hub-system';
+import type { JobAction, JobView } from '@agentlab/core/jobs';
 import { ago, clock, plural, timeOfDay } from './format';
 
 /** A time to come (ms): the clock within the next 20 hours, else with its weekday. */
@@ -52,12 +52,6 @@ export const ACTION_LOOK: Record<JobAction, { label: string; icon: string }> = {
   retry: { label: 'Retry', icon: 'refresh' },
   dismiss: { label: 'Dismiss', icon: 'trash' },
 };
-
-/** A job's name in words ("pipeline-step" → "Pipeline step"). */
-export function kindLabel(name: string): string {
-  const words = name.replaceAll('-', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
 
 const firstLine = (s: string) => (s.split('\n')[0] ?? '').trim();
 

@@ -3,14 +3,13 @@
 import type {
   CardRow,
   ChannelData,
-  ChannelState,
   DecisionRow,
   ItemRow,
-  Phase,
   PollRow,
   PullRow,
   TaskStatus,
 } from '@agentlab/companion-store';
+import type { ChannelState, Phase } from '@agentlab/core/companion-model';
 import * as chat from './chat/index.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
 import * as decisions from './decisions.ts';

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ApiProvider } from '../api/provider';
 import type { Decisions } from '../api/actions';
-import type { Storage as Data } from '@agentlab/contracts/hub-system';
+import type { Storage as Data } from '@agentlab/core/hub-system';
 import { AskProvider } from '../ds';
 import { ShellContext } from '../shell/context';
 import Storage from './Storage';

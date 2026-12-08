@@ -1,7 +1,7 @@
 // The channel lifecycle: every way out of every state the design's table lists, nothing else (an illegal move throws),
 // retries capped at RETRY_CAP with their backoff, and a persisted snapshot that carries on where it left off.
 import { describe, expect, test } from 'bun:test';
-import type { ChannelState } from '@agentlab/contracts/channels';
+import type { ChannelState } from '@agentlab/core/channels';
 import { backoffMs, IllegalMove, Lifecycle, MAX_BACKOFF_MS, RETRY_CAP, type ChannelEvent } from '../src/machine.ts';
 
 // How to reach each state from a new channel.

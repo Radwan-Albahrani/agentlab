@@ -1,8 +1,8 @@
 // Root's file access inside agent-controlled folders, never following the agent's symlinks or opening FIFOs: each
 // folder is opened O_NOFOLLOW and everything below it is reached through /proc/self/fd/<fd>/<name> (openat's
-// equivalent). @agentlab/files' safe module (the host's) takes this over once it lands.
-import { writeFileAtomic } from '@agentlab/files';
-import { SafeFolder } from '@agentlab/files/safe';
+// equivalent). @agentlab/platform/files' safe module (the host's) takes this over once it lands.
+import { writeFileAtomic } from '@agentlab/platform/files';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import {
   closeSync,
   constants,

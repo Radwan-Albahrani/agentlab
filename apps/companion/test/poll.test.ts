@@ -1,8 +1,8 @@
 // The sensing pass (src/main.ts pollOnce): which tasks it looks at, and how a slow pass says where its time went.
 import { fresh, ROUTE } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { stamp } from '@agentlab/t3db';
-import * as t3reads from '@agentlab/t3db/snapshot';
+import { stamp } from '@agentlab/t3/db';
+import * as t3reads from '@agentlab/t3/db/snapshot';
 import * as machine from '../src/machine.ts';
 import * as main from '../src/main.ts';
 import * as reviews from '../src/reviews.ts';

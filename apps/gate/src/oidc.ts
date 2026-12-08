@@ -1,8 +1,8 @@
 // Private HTTPS sign-in: the gate as an OIDC client (code flow + PKCE) of an Access for SaaS application. Its cookies
 // are Fernet tokens under keys derived from session.key, exactly as the Python gate minted them.
 import { createHash, randomBytes, timingSafeEqual, type KeyObject } from 'node:crypto';
-import { cookieFernet, keyBytes, proof } from '@agentlab/scope';
-import type { Logger } from '@agentlab/log';
+import { cookieFernet, keyBytes, proof } from '@agentlab/platform/auth';
+import type { Logger } from '@agentlab/platform/log';
 import { z } from 'zod';
 import { claims, emailClaim, rs256Kid, rsaKeys, TokenError } from './jwt.ts';
 import { Secrets } from './secrets.ts';

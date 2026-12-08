@@ -1,8 +1,18 @@
 // The service's jobs on BullMQ (its own Valkey): what the rest of the service calls Jobs, and the worker that runs them.
-import { record } from '@agentlab/changes';
-import { add, cancelJob, handle, queueOf, Refused, retryFailed, titleOf, viewOf, workerOf } from '@agentlab/queue';
-import { CallError } from '@agentlab/contracts';
-import type { JobState, JobView } from '@agentlab/contracts/jobs';
+import { record } from '@agentlab/platform/changes';
+import {
+  add,
+  cancelJob,
+  handle,
+  queueOf,
+  Refused,
+  retryFailed,
+  titleOf,
+  viewOf,
+  workerOf,
+} from '@agentlab/platform/queue';
+import { CallError } from '@agentlab/core';
+import type { JobState, JobView } from '@agentlab/core/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
 import type { Ctx, JobInfo, Jobs } from '../ctx.ts';
 import {

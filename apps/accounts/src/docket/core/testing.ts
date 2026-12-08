@@ -8,7 +8,8 @@ import { Clock, Duration, Effect, Exit, Layer, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
-import { STALL_S, stageOf, type Stage, type WorkspaceRepo } from '@agentlab/docket';
+import { STALL_S, type Stage } from '@agentlab/core/docket-model';
+import { stageOf, type WorkspaceRepo } from '@agentlab/docket';
 import { endedHow, type ChatRuns, type Start, type T3Client, type Tree, type Turn } from '@agentlab/t3';
 import { stubClient } from '@agentlab/t3/testing';
 import type { Pick } from '@agentlab/review/triage';
@@ -345,6 +346,8 @@ export class FakeGitHub {
     if (args[0] === 'pr' && args[1] === 'merge') {
       this.merges.push(args);
       if (!this.mergeOk) return { code: 1, out: 'Resource not accessible by integration' };
+      const head = args[args.indexOf('--match-head-commit') + 1];
+      if (head !== this.pr.headRefOid) return { code: 1, out: 'Head branch was modified' };
       this.pr.state = 'MERGED';
     }
     return { code: 0, out: '' };

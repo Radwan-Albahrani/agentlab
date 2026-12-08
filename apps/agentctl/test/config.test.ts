@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_cli.py: Config, and Migration's cases about what cluster.toml resolves to.
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/cluster';
+import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/platform/cluster';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as agents from '../src/agents.ts';

@@ -11,8 +11,9 @@ The contract between a companion and the hub, owned by `apps/companion`:
   column an older companion lacked is added with its default.
 - `settings-rule.ts`: what each `settings.json` value may hold, and the file's one format (`dumps`: the same bytes
   whoever writes it). The host uses it for an agent's settings request.
-- `policy.ts`: pure, imports nothing: where a notice to the owner goes and which routing rules apply; the hub's dry
-  run runs the same code.
+- The words its rows hold (phases, item and decision kinds and states, connection states) are
+  `@agentlab/core/companion-model`'s; the notice policy (where a notice to the owner goes and which routing rules
+  apply, the same code the hub's dry run runs) is `@agentlab/core/policy`.
 - `store.ts`: `CompanionStore`, the companion's side: writes `companion.db` (unchanged rows skipped), the heartbeat
   and the WhatsApp link file (0600), reads settings (live) and `config.db` (read-only, every 2 s at most).
 

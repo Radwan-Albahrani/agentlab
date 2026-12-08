@@ -1,8 +1,8 @@
 // The phone-ping loop: reads each agent's T3 database (the host agent's through its Accounts app) and pings its owner
 // once per finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job in the hub's
 // queue, which delivers it.
-import { epoch } from '@agentlab/t3db';
-import type { Watched, WorkerRun } from '@agentlab/t3db/watch';
+import { epoch } from '@agentlab/t3/db';
+import type { Watched, WorkerRun } from '@agentlab/t3/db/watch';
 import { ping, type Ping } from './bark.ts';
 import { limitedRun } from './limited.ts';
 import type { BarkSettings, PhoneSettings } from './settings.ts';
@@ -48,7 +48,7 @@ interface Found {
   detail: string;
 }
 
-// What one poll needs to judge its jobs (watch in @agentlab/t3db/watch).
+// What one poll needs to judge its jobs (watch in @agentlab/t3/db/watch).
 class Reads {
   readonly texts: Map<string, string>;
   readonly running: Set<string>;

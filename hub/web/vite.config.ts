@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { genie } from 'genie-react/vite';
 import stylex from '@stylexjs/unplugin';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { transform as transformCss } from 'lightningcss';
 import type { Plugin, PluginOption } from 'vite';
 
@@ -49,6 +50,15 @@ const glisseCss: Plugin = {
 export default defineConfig({
   // genie: the dev server's React inspector for agents (genie-react.com); it never reaches a build
   plugins: [genie(), stylexPlugin, react(), buildId, glisseCss],
+  // @agentlab/core's rule modules, bundled from source (scripts/boundaries.ts lets the app import values from no other)
+  resolve: {
+    alias: [
+      {
+        find: /^@agentlab\/core\/(.*)$/,
+        replacement: `${fileURLToPath(new URL('../../packages/core/src', import.meta.url))}/$1.ts`,
+      },
+    ],
+  },
   // Vite's default target rewrites light-dark() into a fallback that ignores the theme toggle.
   build: {
     outDir: 'dist',

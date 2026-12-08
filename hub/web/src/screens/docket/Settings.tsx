@@ -7,7 +7,7 @@ import type {
   Label as DocketLabel,
   Pipeline as DocketPipeline,
   Project as DocketProject,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import { BOARD_KEY, resyncLine, ROLE_HELP, ROLE_LABEL } from '../../lib/docket';
 import {
   addStatus,

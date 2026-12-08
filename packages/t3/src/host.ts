@@ -2,7 +2,7 @@
 // started in an agent's T3 through docker exec, a notice into its chat. Each is an Effect with one evlog wide event,
 // like the client's.
 import { join } from 'node:path';
-import { newestOwnerChat, readT3 } from '@agentlab/t3db';
+import { newestOwnerChat, readT3 } from './db/index.ts';
 import { Effect } from 'effect';
 import * as cli from './cli.ts';
 import { failure, type T3Refused, type T3Unreachable } from './errors.ts';

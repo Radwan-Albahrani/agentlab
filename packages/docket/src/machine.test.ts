@@ -14,7 +14,7 @@ import {
   type PipelineEvent,
   type PipelineSettings,
 } from './machine.ts';
-import { CHAT_STAGES, HALT_CHECKS, HALT_TRIES, STAGES } from './model.ts';
+import { CHAT_STAGES, HALT_CHECKS, HALT_TRIES, STAGES } from '@agentlab/core/docket-model';
 
 const SETTINGS: PipelineSettings = { plans: 'risky', merge: 'ask', rounds: 3 };
 

@@ -1,17 +1,11 @@
 // `agentctl channel add|remove|list|attach|detach|move|rename`: each one change to <data>/state/channels.json (the
 // source of truth), then an apply of the stacks it touches. The service picks a changed attachment up from its rendered file.
-import {
-  adapter as registered,
-  isChatApp,
-  sharable,
-  type ChannelAttach,
-  type ChannelsState,
-  type ClusterChannel,
-} from '@agentlab/cluster';
-import { invoke } from '@agentlab/contracts';
-import { channels as api, CHANNELS_PORT, ChannelId, collision, triggerProblem } from '@agentlab/contracts/channels';
-import { ChannelLabel } from '@agentlab/contracts/host';
-import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
+import { adapter as registered, isChatApp, sharable } from '@agentlab/core/chat-apps';
+import type { ChannelAttach, ChannelsState, ClusterChannel } from '@agentlab/platform/cluster';
+import { invoke } from '@agentlab/core';
+import { channels as api, CHANNELS_PORT, ChannelId, collision, triggerProblem } from '@agentlab/core/channels';
+import { ChannelLabel } from '@agentlab/core/host';
+import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { dirname, join } from 'node:path';
 import * as apply from './apply.ts';
 import * as channels from './channels.ts';

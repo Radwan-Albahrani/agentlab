@@ -3,10 +3,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Container } from '@agentlab/contracts/host';
-import type { Budget } from '@agentlab/storage';
-import { stamp } from '@agentlab/t3db';
-import { FakeT3Db } from '@agentlab/t3db/fake';
+import type { Container } from '@agentlab/core/host';
+import type { Budget } from '@agentlab/core/storage';
+import { stamp } from '@agentlab/t3/db';
+import { FakeT3Db } from '@agentlab/t3/db/fake';
 import * as alerts from '../src/watch/alerts.ts';
 import { fakeHost, type Fake } from './helpers.ts';
 

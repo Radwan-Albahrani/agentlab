@@ -46,7 +46,7 @@ test_targets() {
   for t in ${TESTS:-packages apps scripts}; do
     case "${t%/}" in
       apps | packages)
-        for d in "$REPO/${t%/}"/*/ "$REPO/${t%/}"/kernel/*/; do
+        for d in "$REPO/${t%/}"/*/; do
           [ -f "$d/package.json" ] || continue
           d=${d#"$REPO/"}
           find "$REPO/$d" -name node_modules -prune -o -name '*.test.ts' -print | grep -q . && echo "${d%/}"
@@ -137,7 +137,7 @@ part_types() {
 }
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" targets
-  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages|packages/kernel)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
+  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
     [ ! -e "$REPO/$TESTS" ]; }; then
     on_ci "the full test suite" "TESTS=<one app, package or test file> scripts/check.sh tests"
     return

@@ -3,8 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { accounts, KEY_HEADER, PORT } from '@agentlab/contracts/accounts';
-import { CallError, client } from '@agentlab/contracts';
+import { accounts, KEY_HEADER, PORT } from '@agentlab/core/accounts';
+import { CallError, client } from '@agentlab/core';
 import { Exit, type Records } from './command.ts';
 
 export const ACCOUNTS = `http://127.0.0.1:${PORT}`;

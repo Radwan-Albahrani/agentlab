@@ -1,7 +1,7 @@
 import { bot, fresh, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { epoch, stamp } from '@agentlab/t3db';
-import * as limits from '@agentlab/t3db/limits';
+import { epoch, stamp } from '@agentlab/t3/db';
+import * as limits from '@agentlab/t3/db/limits';
 import * as machine from '../src/machine.ts';
 import * as publish from '../src/publish.ts';
 import * as t3 from '../src/t3.ts';

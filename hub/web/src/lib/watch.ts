@@ -1,5 +1,5 @@
-import type { AgentWatch as Watch } from '@agentlab/contracts/hub-agents';
-import type { Tone } from '@agentlab/contracts/hub-parts';
+import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
+import type { Tone } from '@agentlab/core/hub-parts';
 import type {
   CheckVerdict,
   ClaimState,
@@ -8,8 +8,8 @@ import type {
   NeedKind as WatchNeed,
   SigninState,
   Verdict,
-  WatchState,
-} from '@agentlab/contracts/watch';
+} from '@agentlab/core/watch';
+import { watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
 import { ago, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
@@ -187,8 +187,6 @@ const CHECKS: Record<Watch['pr']['checks'], string> = {
   failing: 'checks failing',
 };
 
-const OVER = new Set<WatchState>(['done', 'stopped', 'expired']);
-
 export const NBSP = String.fromCodePoint(160); // "4 h" kept on one line
 
 /** The PR's way to production, each stage with the time it was reached: Open → Merged → In production → Checking →
@@ -198,7 +196,7 @@ export function stagesOf(w: Watch, now = Date.now() / 1000): Stage[] {
   const { openedAt, mergedAt, review, checks } = w.pr;
   const merged = mergedAt > 0;
   const live = w.releasedAt > 0;
-  const over = OVER.has(w.state) || (live && w.endsAt > 0 && now >= w.endsAt);
+  const over = stateOver(w.state) || (live && w.endsAt > 0 && now >= w.endsAt);
   const broke = w.hits.some((h) => !h.claim && h.fix?.state !== 'dismissed');
   const ending = w.state === 'done' && w.verdict ? VERDICT[w.verdict] : null;
   return [
@@ -267,7 +265,7 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
 }
 
 /** Over: done, stopped or ended (the list's second group). */
-export const watchOver = (w: Pick<Watch, 'state'>) => OVER.has(w.state);
+export const watchOver = (w: Pick<Watch, 'state'>) => stateOver(w.state);
 
 /** The agent page's row detail: how many are live, which PRs, and how many asks wait on the owner (the hub's count). */
 export function watchesLine(watches: Watch[], you: number): string {

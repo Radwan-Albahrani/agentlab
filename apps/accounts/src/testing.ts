@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 import type { Ctx } from './ctx.ts';
 import { agentEnv, pathsOf, type AgentEnv } from './env.ts';
 import { Logins, type Sessions } from './logins.ts';

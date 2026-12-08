@@ -7,7 +7,7 @@ import type {
   Boards as DocketBoards,
   IssueCard as DocketCard,
   Notice as DocketNotice,
-} from '@agentlab/contracts/docket';
+} from '@agentlab/core/docket';
 import {
   actorKey,
   assigneeName,

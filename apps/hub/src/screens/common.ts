@@ -1,6 +1,6 @@
 // What several screens read the same way: the viewer's agents and companions, their states, chat links, disks.
-import type { Usage } from '@agentlab/contracts/host';
-import type { WatchView } from '@agentlab/contracts/watch';
+import type { Usage } from '@agentlab/core/host';
+import type { WatchView } from '@agentlab/core/watch';
 import { companions, ids, isHostAgent, links } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import { agentState, type AgentState } from '../domains.ts';

@@ -2,8 +2,8 @@
 // the host, as root, through open folders: the agent can write there) and in the host agent's. Claude's and Codex's
 // transcripts (.claude/projects, .codex/sessions) are not caches: janitor.ts handles them on their own terms.
 import { join } from 'node:path';
-import { MAX_DEPTH, type SafeFolder } from '@agentlab/files/safe';
-import type { CleanupItem } from '@agentlab/contracts/host';
+import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
+import type { CleanupItem } from '@agentlab/core/host';
 import { open } from './walk.ts';
 
 export const CACHE_DAYS = 14; // an entry untouched this long goes; while the home is past its cap, at once

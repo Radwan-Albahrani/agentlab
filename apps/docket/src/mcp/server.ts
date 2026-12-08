@@ -1,7 +1,7 @@
 // Docket's MCP server, one session per agent chat (agent, thread and the companion it speaks for), fed one message at a
 // time over the agent's link. A chat lists and calls only the tools of whom it speaks for, decided here on every
 // message, and every tool runs with the agent's own scope.
-import type { Tool } from '@agentlab/docket';
+import type { Tool } from '@agentlab/core/docket-model';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';

@@ -1,8 +1,8 @@
 // The Docket service's notices for a person (contracts' docket-notify): one web push to each of their devices, naming
 // the issue but never its text; Home's Needs-you row comes from Docket itself (counts only). An ask (a run waiting on
 // them) is also a Bark push to their iPhone, as every other thing waiting on them is.
-import type { Input } from '@agentlab/contracts';
-import type { notify } from '@agentlab/contracts/docket-notify';
+import type { Input } from '@agentlab/core';
+import type { notify } from '@agentlab/core/docket-notify';
 import type { Hub } from '../hub.ts';
 import { ping } from './bark.ts';
 

@@ -4,7 +4,7 @@
 // folder and database (the companion's read-only view has them); actions need its CLI and RPC, which only the agent has.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { newestOwnerChat, readT3, type T3 as Db } from '@agentlab/t3db';
+import { newestOwnerChat, readT3, type T3 as Db } from './db/index.ts';
 import {
   childrenOf,
   hasRunGoing,
@@ -18,9 +18,9 @@ import {
   wasCompacted,
   type Pending,
   type RunsRead,
-} from '@agentlab/t3db/chats';
-import { landed, readTurn, startedWith } from '@agentlab/t3db/turns';
-import { watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
+} from './db/chats.ts';
+import { landed, readTurn, startedWith } from './db/turns.ts';
+import { watch, type WatchAsk, type Watched } from './db/watch.ts';
 import type { Pick } from '@agentlab/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
@@ -82,7 +82,7 @@ export interface T3Reads {
   landed(keys: readonly string[]): Effect.Effect<ReadonlySet<string>, T3Unreachable>; // keyed messages T3 has
   // the chat and the chats it started show no run going within waitS (read each second): NotSettled when they still do
   settled(thread: string, waitS?: number): Effect.Effect<void, T3Unreachable | NotSettled>;
-  // any other read of T3's database, by one of @agentlab/t3db's queries
+  // any other read of T3's database, by one of db/'s queries
   read<A>(what: string, query: (db: Db) => A): Effect.Effect<A, T3Unreachable>;
 }
 
@@ -141,7 +141,7 @@ function reading<A>(where: Where, what: string, query: (db: Db) => A): Effect.Ef
   });
 }
 
-// A read for code that can't wait (a companion's pass, a sync scan), by one of @agentlab/t3db's queries: its value
+// A read for code that can't wait (a companion's pass, a sync scan), by one of db/'s queries: its value
 // now, or T3Unreachable thrown for the caller to log. Wide events are async, so these have none.
 export function readNow<A>(where: Where, what: string, query: (db: Db) => A): A {
   try {

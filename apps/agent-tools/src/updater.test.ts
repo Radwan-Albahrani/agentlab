@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FEEDS } from '@agentlab/releases';
+import { FEEDS } from '@agentlab/platform/releases';
 import { setRuns, t3Db } from './db/t3-fixture.ts';
 import {
   alignPool,
