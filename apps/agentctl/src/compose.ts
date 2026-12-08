@@ -3,6 +3,7 @@
 import { serverArgs } from '@agentlab/platform/queue';
 import type { AgentCfg, Cluster, CompanionCfg } from './config.ts';
 import * as pins from './pins.ts';
+import * as release from './release.ts';
 import type { Doc } from './yaml.ts';
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
@@ -12,6 +13,15 @@ export const GOWA_EVENTS =
 // Every stack's queue: Valkey on a unix socket in a folder of the stack's own, mounted at /queue, no network at all.
 export const QUEUE_MOUNT = '/queue';
 export const QUEUE_SOCKET = `${QUEUE_MOUNT}/valkey.sock`;
+
+// A service of ours runs its program from the releases folder, mounted read-only at its own path: `current` is looked
+// at each time the container starts, so a restart is all a code change needs (reload.ts).
+export const RELEASES_MOUNT = `${release.DIR}:${release.DIR}:ro`;
+
+// The program a service starts, in the current release's folder.
+export function fromRelease(entry: string): { working_dir: string; command: string[] } {
+  return { working_dir: release.CURRENT, command: ['bun', `${release.CURRENT}/${entry}`] };
+}
 
 export function external(...names: string[]): Doc {
   return Object.fromEntries(names.map((n) => [n, { external: true, name: n }]));

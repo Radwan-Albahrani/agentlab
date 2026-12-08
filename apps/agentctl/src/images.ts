@@ -1,16 +1,16 @@
-// The agentlab images: built locally (agentlab/<name>:latest, never pulled) or pulled from the [images] registry. Every
-// image builds with the repo root as its context, on the Bun the release names (.bun-version). Each built image is
-// labelled with what it was built from (a hash of its input files and build arguments), so an update builds only the
-// images its change reaches, and deploys only those.
+// The agentlab images: built locally (agentlab/<name>:latest, or :runtime for those that hold no app code; never pulled)
+// or pulled from the [images] registry. Every image builds with the repo root as its context, on the Bun the release
+// names (.bun-version). Each built image is labelled with what it was built from (a hash of its input files and build
+// arguments), so an update builds only the images its change reaches, and deploys only those.
 import { SOURCE_LABEL } from '@agentlab/platform/storage/docker';
 import { workspaceMembers, type Member } from '@agentlab/platform/workspace';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import * as builder from './builder.ts';
 import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { progress } from './steps.ts';
+import { hashTree } from './treehash.ts';
 import { Failed, isDir, isFile, readText, REPO, run, runAsync, say, TimeoutExpired, type Plan } from './util.ts';
 
 export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket', 'channels'] as const;
@@ -24,9 +24,14 @@ export const DOCKERFILES: Record<ImageName, string> = {
   channels: 'apps/channels/Dockerfile',
 };
 
+// The images that hold only their runtime: their code is the current release, mounted into the container (release.ts).
+// Their own tag, so the images from before that (agentlab/<name>:latest, code inside) stay on the host for a rollback
+// to a release from before.
+export const RUNTIME_ONLY: ReadonlySet<ImageName> = new Set(['gate', 'hub', 'docket', 'channels']);
+
 export function ref(cfg: Cluster, name: ImageName): string {
   if (cfg.images.registry) return `${cfg.images.registry}/agentlab-${name}:${cfg.images.tag || 'latest'}`;
-  return `agentlab/${name}:latest`;
+  return `agentlab/${name}:${RUNTIME_ONLY.has(name) ? 'runtime' : 'latest'}`;
 }
 
 export function local(cfg: Cluster): boolean {
@@ -101,13 +106,13 @@ export function keepPrevious(cfg: Cluster): Record<string, string> | null {
 export { SOURCE_LABEL };
 
 // The workspace members an image runs (with every member they depend on); the companion image installs from the
-// template instead.
+// template instead, and the runtime-only images run none: their members are the release's.
 const RUNS: Record<ImageName, string[]> = {
   agent: ['apps/accounts', 'apps/agent-tools'],
-  gate: ['apps/gate'],
-  hub: ['apps/hub', 'apps/web'], // the web app is built in the hub's image and served by it
-  docket: ['apps/docket'],
-  channels: ['apps/channels'],
+  gate: [],
+  hub: [],
+  docket: [],
+  channels: [],
   companion: [],
 };
 // What else of the repo its Dockerfile copies.
@@ -154,41 +159,10 @@ export function inputs(name: ImageName, repo: string = REPO): string[] {
   return [...new Set(out)].sort();
 }
 
-// What .dockerignore keeps out of the build context: `**/name` anywhere, else that path and what is under it.
-function ignoredBy(repo: string): (rel: string) => boolean {
-  const rules = (readText(join(repo, '.dockerignore')) ?? '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'));
-  return (rel) =>
-    rules.some((r) =>
-      r.startsWith('**/') ? rel.split('/').includes(r.slice(3)) : rel === r || rel.startsWith(`${r}/`),
-    );
-}
-
 // The label value for an image: a hash of its build arguments and the content of every file it is built from, so a
 // release that changes none of them builds (and so deploys) nothing new.
 export function sourceKey(name: ImageName, args: readonly string[], repo: string = REPO): string {
-  const hash = createHash('sha256').update(JSON.stringify([DOCKERFILES[name], args]));
-  const ignored = ignoredBy(repo);
-  const add = (rel: string): void => {
-    if (ignored(rel)) return;
-    const path = join(repo, rel);
-    let st: ReturnType<typeof lstatSync>;
-    try {
-      st = lstatSync(path);
-    } catch {
-      return; // not there: its absence is in the hash by its missing name
-    }
-    if (st.isDirectory()) {
-      for (const entry of readdirSync(path).sort()) add(`${rel}/${entry}`);
-      return;
-    }
-    hash.update(`\0${rel}\0${st.isSymbolicLink() ? 'l' : st.mode & 0o111 ? 'x' : 'f'}\0`);
-    hash.update(st.isSymbolicLink() ? readlinkSync(path) : readFileSync(path));
-  };
-  for (const rel of inputs(name, repo)) add(rel);
-  return hash.digest('hex').slice(0, 32);
+  return hashTree(repo, inputs(name, repo), [DOCKERFILES[name], args]);
 }
 
 function labelOf(image: string, label: string): string {

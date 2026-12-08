@@ -359,8 +359,11 @@ jobs:
         name: live
         run: |
           docker buildx build --load -t agentlab/channels:ci -f apps/channels/Dockerfile .
+          # the image holds only the runtime: the code is a release folder of this checkout, mounted into it
+          scripts/ci/release.sh "$RUNNER_TEMP/release"
           # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
-          AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci scripts/ci/budget.sh 60 'channels live' -- \
+          AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci AGENTLAB_CHANNELS_RELEASE="$RUNNER_TEMP/release" \
+            scripts/ci/budget.sh 60 'channels live' -- \
             bun test --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/channels/channels/e2e
 
   # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
@@ -392,6 +395,8 @@ jobs:
           for app in hub docket; do
             docker build -q -t "agentlab/$app:ci" -f "apps/$app/Dockerfile" . >/dev/null & pids+=($!)
           done
+          # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
+          scripts/ci/release.sh "$RUNNER_TEMP/release" & pids+=($!)
           for p in "${pids[@]}"; do wait "$p"; done
       - if: steps.setup.outputs.needed == 'true'
         uses: actions/cache/restore@v6.1.0
@@ -414,6 +419,7 @@ jobs:
         env:
           IMAGE: agentlab/hub:ci
           DOCKET_IMAGE: agentlab/docket:ci
+          RELEASE: ${{ runner.temp }}/release
           E2E_MODULES: host
           TEST_LIST: .shard.txt
           REPORT: ${{ env.MEASURE == 'true' && '.report.json' || '' }}

@@ -175,6 +175,13 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
       die "bun install failed in $RELEASES/$name.tmp"
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/prebuild.ts) ||
       die "the companion template could not be built in $RELEASES/$name.tmp"
+    # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says
+    # containers may mount this release (release.ts)
+    finish_args="apps/agentctl/src/release.ts finish $RELEASES/$name.tmp"
+    [ -f "$RELEASES/current/.built" ] && finish_args="$finish_args --previous $(readlink -f "$RELEASES/current")"
+    # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
+    (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" $finish_args >/dev/null) ||
+      die "the web app could not be built in $RELEASES/$name.tmp"
     touch "$RELEASES/$name.tmp/.built"
     rm -rf "${RELEASES:?}/${name:?}"
     mv "$RELEASES/$name.tmp" "$RELEASES/$name"
@@ -190,8 +197,12 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     keep=$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name '*.tmp' -printf '%T@ %f\n' |
       sort -rn | head -n1 | cut -d' ' -f2-)
   fi
-  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -name '*.tmp' -exec rm -rf {} +
-  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name "${keep:-$name}" -exec rm -rf {} +
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d \( -name '*.tmp' -o -name '*.web' \) -exec rm -rf {} +
+  # and every release a running container still loaded its code from (.inuse, one name a line, kept by reload.ts)
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name "${keep:-$name}" -printf '%f\n' |
+    while read -r old; do
+      grep -qxF "$old" "$RELEASES/.inuse" 2>/dev/null || rm -rf "${RELEASES:?}/$old"
+    done
   # the same for Bun: the one current runs on and the one used before it
   bun_now=$(readlink "$BUN_ROOT/current")
   find "$BUN_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name "$bun_now" -printf '%T@ %p\n' | sort -rn | tail -n +2 |

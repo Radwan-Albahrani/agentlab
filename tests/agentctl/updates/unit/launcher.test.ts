@@ -63,6 +63,9 @@ describe('Launcher', () => {
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/.built`)).toBe(true);
+        // built for containers that mount it: the web app is in it and the marker says so
+        expect(existsSync(`${d}/rel/${head}-none/apps/hub/static/index.html`)).toBe(true);
+        expect(readFileSync(`${d}/rel/${head}-none/.layout`, 'utf8').trim()).toBe('2');
         // the first release seeds this install's own pins: later pulls keep them
         const images = (path: string): object => (JSON.parse(readFileSync(path, 'utf8')) as { images: object }).images;
         expect(images(`${d}/data/state/deps/pins.json`)).toEqual(images(`${REPO}/versions.json`));

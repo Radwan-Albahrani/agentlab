@@ -5,8 +5,10 @@
 # Usage: apps/web/test.sh <command>
 #   check            web app: types, lint, format, unit tests, production build (FIX=1: autofix first)
 #   build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test-<this checkout>, so checkouts
-#                    side by side never run on each other's builds); check it first with `check`
-#   clean [tag]      remove the images `build` made (default: this checkout's; `instance stop` does it too)
+#                    side by side never run on each other's builds) and the release folder they run from
+#                    (scripts/ci/release.sh; RELEASE=<folder> to use another); check it first with `check`
+#   clean [tag]      remove the images and release folder `build` made (default: this checkout's; `instance stop`
+#                    does it too)
 #   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (tests/hub/support/instance.ts),
 #                    with fake agents and host, a real seeded Docket of its own (tests/docket/support/instance.ts, on
 #                    7239), sign-in off and no phone pushes
@@ -77,18 +79,24 @@ cmd_check() {
   return "${rc}"
 }
 
+# The release folder of a tag's build: the images hold only the runtime, the code is mounted from here.
+release_dir() { echo "${RELEASE:-${TMPDIR:-/tmp}/agentlab-release-${1}}"; }
+
 # shellcheck disable=SC2120  # the tag is optional: `all` builds the default one
 cmd_build() {
   local tag=${1:-${TEST_TAG}}
   docker build -q --label agentlab.check=1 -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${tag}" "${REPO}" >/dev/null || return 1
   docker build -q --label agentlab.check=1 -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${tag}" "${REPO}" >/dev/null || return 1
+  rm -rf "$(release_dir "${tag}")"
+  "${REPO}/scripts/ci/release.sh" "$(release_dir "${tag}")" || return 1
   docker images "${TAG}:${tag}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 }
 
-# Removes the images `build` tagged; an image a running container still uses stays until it stops.
+# Removes the images and release folder `build` made; an image a running container still uses stays until it stops.
 cmd_clean() {
   local tag=${1:-${TEST_TAG}}
   docker rmi "${TAG}:${tag}" "${DOCKET_TAG}:${tag}" >/dev/null 2>&1 || true
+  [ -n "${RELEASE:-}" ] || rm -rf "$(release_dir "${tag}")"
   echo "removed ${TAG}:${tag} and ${DOCKET_TAG}:${tag}"
 }
 
@@ -139,18 +147,22 @@ instance_rm() { docker ps -aq --filter "name=^${NAME}-" | xargs -r docker rm -f 
 
 cmd_instance() {
   local image=${IMAGE:-${TAG}:${TEST_TAG}} docket_image=${DOCKET_IMAGE:-${DOCKET_TAG}:${TEST_TAG}} i
+  local release
+  release=$(release_dir "${TEST_TAG}")
   case "${1:-}" in
     start)
+      [ -f "${release}/.layout" ] || die "no release folder at ${release}: run \`test.sh build\` first, or set RELEASE"
       instance_rm
-      # the images' own hub, web app and Docket with the test helpers beside their code; each keeps its data inside.
-      # No health check: the images' probes ask port 8080, these answer on their own ports (wait_up checks them)
+      # the release's own hub, web app and Docket with the test helpers beside their code (mounted read-only into the
+      # runtime images); each keeps its data inside. No health check: the images' probes ask port 8080, these answer
+      # on their own ports (wait_up checks them)
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
         docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
-          -v "${REPO}/tests/docket:/app/tests/docket:ro" "${docket_image}" bun tests/docket/support/instance.ts >/dev/null &
+          -v "${release}:/app:ro" -w /app "${docket_image}" bun tests/docket/support/instance.ts >/dev/null &
         docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
-          -v "${REPO}/tests/hub:/app/tests/hub:ro" "${image}" bun tests/hub/support/instance.ts /tmp/hub >/dev/null &
+          -v "${release}:/app:ro" -w /app "${image}" bun tests/hub/support/instance.ts /tmp/hub >/dev/null &
       done
       wait
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
@@ -202,7 +214,7 @@ cmd_browser() {
   # so runs side by side never share a tag, a port or data; however the run ends (a failed build, an interrupt), its
   # containers and then its image tags go
   # IMAGE and DOCKET_IMAGE given: built already (CI builds them from its layer cache), left as they are
-  OWN=() CLAIMED=''
+  OWN=() CLAIMED='' OWN_RELEASE=''
   trap browser_done EXIT
   trap 'exit 130' INT TERM HUP
   OWNER_LABEL=(--label "${OWNER_KEY}=$(run_owner $$)")
@@ -215,6 +227,11 @@ cmd_browser() {
   if [ -z "${DOCKET_IMAGE:-}" ]; then
     DOCKET_IMAGE=${DOCKET_TAG}:${run_tag} OWN+=("${DOCKET_IMAGE}")
     docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
+  fi
+  # RELEASE given: the release folder is built already (CI builds it beside the images), left as it is
+  if [ -z "${RELEASE:-}" ]; then
+    RELEASE=$(release_dir "${run_tag}") OWN_RELEASE=${RELEASE}
+    "${REPO}/scripts/ci/release.sh" "${RELEASE}" || die "the release folder's build failed"
   fi
   local claimed='' listening
   HUBS=${HUBS:-6}
@@ -238,6 +255,7 @@ browser_done() {
     docker rm -f "${NAME}" >/dev/null 2>&1
   fi
   [ "${#OWN[@]}" -eq 0 ] || docker rmi "${OWN[@]}" >/dev/null 2>&1 || true
+  [ -z "${OWN_RELEASE:-}" ] || rm -rf "${OWN_RELEASE}"
 }
 
 cmd_all() {

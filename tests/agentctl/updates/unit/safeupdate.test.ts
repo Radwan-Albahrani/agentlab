@@ -1,6 +1,6 @@
 // Safe updates: the update machine, the heavy-work guard, and the last good release a failed deploy goes back to.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as safe from '#agentctl/src/safeupdate.ts';
 import * as deploy from '#agentctl/src/deploy.ts';
@@ -225,6 +225,30 @@ describe('Releases', () => {
     expect(readlinkSync(join(dir, 'current'))).toBe('only-none');
   });
 
+  test('a release built for mounts is restarted onto first, before its apply; one from before is applied alone', () => {
+    release('good-none');
+    release('bad-none');
+    symlinkSync('bad-none', join(dir, 'current'));
+    symlinkSync('good-none', join(dir, 'good'));
+    const ran: string[] = [];
+    spyOn(safe.rollbackRun, 'apply').mockImplementation((name) => {
+      ran.push(`apply ${name}`);
+      return [0, ''];
+    });
+    spyOn(safe.rollbackRun, 'reload').mockImplementation((name) => {
+      ran.push(`reload ${name}`);
+      return [0, ''];
+    });
+    expect(safe.rollBack('/c.toml').to).toBe('good-none');
+    expect(ran).toEqual(['apply good-none']); // built before mounts: no .layout
+    rmSync(join(dir, 'current'));
+    symlinkSync('bad-none', join(dir, 'current'));
+    writeFileSync(join(dir, 'good-none', '.layout'), '2\n');
+    ran.length = 0;
+    expect(safe.rollBack('/c.toml')).toEqual({ to: 'good-none', error: '' });
+    expect(ran).toEqual(['reload good-none', 'apply good-none']);
+  });
+
   test('a failed apply of the good release is reported', () => {
     release('good-none');
     release('bad-none');
@@ -264,18 +288,26 @@ describe('Services', () => {
       return Promise.resolve();
     };
 
-  test('a service restarted 10 s ago is waited for until it has been up 30 s; long-running ones are not', async () => {
+  test('a service restarted 4 s ago is waited for until it has been up 10 s; long-running ones are not', async () => {
     const cfg = resolve();
     let waits = up(1000);
-    expect(await safe.servicesDown(cfg, sleeper(waits), () => 1010)).toBe('');
-    expect(waits).toEqual([20]);
+    expect(await safe.servicesDown(cfg, sleeper(waits), () => 1004)).toBe('');
+    expect(waits).toEqual([safe.SETTLE_S - 4]);
     mock.restore();
     waits = up(1000);
     expect(await safe.servicesDown(cfg, sleeper(waits), () => 5000)).toBe('');
     expect(waits).toEqual([]);
   });
 
-  test('when no start time can be read, the whole 30 s, as before', async () => {
+  test('a container an in-place restart already saw stay up is not waited for', async () => {
+    const waits = up(1000);
+    expect(
+      await safe.servicesDown(resolve(), sleeper(waits), () => 1004, ['c-agentlab-core', 'c-agentlab-docket']),
+    ).toBe('');
+    expect(waits).toEqual([safe.SETTLE_S - 4]); // the host units started at the same moment: they are still waited for
+  });
+
+  test('when no start time can be read, the whole wait, as before', async () => {
     const waits = up(null);
     expect(await safe.servicesDown(resolve(), sleeper(waits), () => 5000)).toBe('');
     expect(waits).toEqual([safe.SETTLE_S]);

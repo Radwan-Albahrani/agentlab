@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/apply.ts';
+import * as channels from '#agentctl/src/channels.ts';
 import * as cloudflare from '#agentctl/src/cloudflare.ts';
 import * as config from '#agentctl/src/config.ts';
 import * as coolify from '#agentctl/src/coolify.ts';
@@ -478,6 +479,35 @@ describe('Rendering: queues and Docket', () => {
     expect(OUT.changes.map((c) => c.command)).toEqual([
       ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-omar', 'd1'],
     ]);
+  });
+});
+
+describe('Rendering: code from the release', () => {
+  const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
+  const mount = '/opt/agentlab/releases:/opt/agentlab/releases:ro';
+
+  test('the gate, hub and Docket start their program from the release mounted into them, not from the image', () => {
+    const gate = rec(render.core(cfg).services['gate']);
+    const hub = rec(render.core(cfg).services['hub']);
+    const docket = rec(at(render.docket(cfg), 'services', 'docket'));
+    for (const [service, entry] of [
+      [gate, 'gate'],
+      [hub, 'hub'],
+      [docket, 'docket'],
+    ] as const) {
+      expect(strings(service['volumes'])).toContain(mount);
+      expect(service['working_dir']).toBe('/opt/agentlab/releases/current');
+      expect(service['command']).toEqual(['bun', `/opt/agentlab/releases/current/apps/${entry}/src/main.ts`]);
+    }
+  });
+
+  test("a person's channels service starts from the release too, and keeps its umask", () => {
+    const service = rec(at(channels.stack(cfg, 'sara-example-com'), 'services', 'channels'));
+    expect(strings(service['volumes'])).toContain(mount);
+    expect(service['working_dir']).toBe('/opt/agentlab/releases/current');
+    expect(strings(service['entrypoint']).at(-1)).toBe(
+      'umask 007 && exec bun /opt/agentlab/releases/current/apps/channels/src/main.ts',
+    );
   });
 });
 
