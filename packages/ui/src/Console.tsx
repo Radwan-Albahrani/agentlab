@@ -30,6 +30,8 @@ const styles = stylex.create({
   command: { maxHeight: 'none', overflowX: 'auto', overflowY: 'hidden', whiteSpace: 'pre', overflowWrap: 'normal' },
   // one command to read whole before running it: wrapped at spaces first, then anywhere in a long address
   wrapped: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', overflowX: 'hidden' },
+  // the gray pill sits too close to a dark sheet's own colour to show: a line-coloured one shows in both themes
+  copy: { backgroundColor: colors.line },
   copyHead: {
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1fr) auto',
@@ -62,6 +64,7 @@ export function CopyBlock({
         <Button
           variant="gray"
           size="sm"
+          {...stylex.props(styles.copy)}
           aria-label={`Copy: ${header}`}
           onClick={() => {
             onCopy(text);

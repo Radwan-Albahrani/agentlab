@@ -2,16 +2,16 @@
 // what it did in one line.
 import { existsSync, rmSync } from 'node:fs';
 import { basename } from 'node:path';
-import { log } from '@clack/prompts';
 import { Effect } from 'effect';
-import { forgetConfig, loadConfig, newToken, saveConfig } from '../../utils/config.ts';
+import { forgetConfig, loadConfig, newToken, paired, saveConfig } from '../../utils/config.ts';
 import { configDir, logFile, system } from '../../utils/paths.ts';
-import { connectorBox, done, failed } from '../../utils/say.ts';
+import { failed, say } from '../../utils/say.ts';
+import { connectorAddress, forget, report } from '../hub/index.ts';
 import { selfCommand, Service } from '../service/index.ts';
 import { startBackground } from '../setup/index.ts';
 import { current, lastLines } from '../../utils/running.ts';
 
-const NOT_SET_UP = 'Not set up yet: run agentlab-local to set it up.';
+const NOT_SET_UP = 'Not set up yet: run the command from the hub’s “Connect your computer” sheet.';
 
 export function since(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
@@ -25,12 +25,13 @@ export function since(ms: number, now = Date.now()): string {
 export const status = Effect.sync(() => {
   const c = loadConfig();
   if (!c) {
-    log.info(NOT_SET_UP);
+    say(NOT_SET_UP);
     return;
   }
   const r = current();
-  if (!r) {
-    log.info('Stopped. agentlab-local starts it.');
+  if (!paired(c)) say('Not paired with a hub yet: run the command from the hub’s sheet.');
+  else if (!r) {
+    say('Stopped. agentlab-local starts it.');
   } else {
     const check = r.check
       ? r.check.ok
@@ -38,49 +39,52 @@ export const status = Effect.sync(() => {
         : `last check ${since(r.check.at)} ago failed: ${r.check.why}`
       : 'not checked yet';
     const line = `Running for ${since(r.startedAt)} · process ${r.pid} · ${r.address || 'no address yet'} · ${check}`;
-    if (r.phase === 'failed') log.warn(`${line}${r.error && r.error !== r.check?.why ? ` · ${r.error}` : ''}`);
-    else log.success(line);
+    say(r.phase === 'failed' ? `${line}${r.error && r.error !== r.check?.why ? ` · ${r.error}` : ''}` : line);
   }
   const lines = lastLines(8);
-  if (lines.length) log.message(`Log: ${logFile()}\n${lines.join('\n')}`);
+  if (lines.length) say(`Log: ${logFile()}\n${lines.join('\n')}`);
 });
 
 export const show = Effect.sync(() => {
   const c = loadConfig();
   if (!c) {
-    log.info(NOT_SET_UP);
+    say(NOT_SET_UP);
     return;
   }
-  const address = current()?.address || c.address;
-  if (!address) {
-    log.info('It hasn’t been reachable yet: agentlab-local starts it and checks the address.');
+  if (!paired(c)) {
+    say('Not paired with a hub yet: run the command from the hub’s sheet.');
     return;
   }
-  connectorBox(c, address);
-  if (!current()) log.warn('It isn’t running now: agentlab-local starts it.');
+  for (const line of ['Connector address', connectorAddress(c), '', 'Token', c.token]) say(line);
+  if (!current()) say('\nIt isn’t running now: agentlab-local starts it.');
 });
 
 export const stop = Effect.gen(function* stopIt() {
   const was = yield* (yield* Service).stop();
-  done(was ? 'Stopped, and it won’t start on its own again. agentlab-local starts it.' : 'Nothing was running.');
+  say(was ? 'Stopped, and it won’t start on its own again. agentlab-local starts it.' : 'Nothing was running.');
 });
 
+// A new token, told to the hub with the old one first so the relay never refuses the connector's computer.
 export const rotate = Effect.gen(function* rotateToken() {
   const c = loadConfig();
-  if (!c) {
-    log.info(NOT_SET_UP);
+  if (!c || !paired(c)) {
+    say(NOT_SET_UP);
     return;
   }
-  const running = Boolean(current());
+  const tunnel = current()?.tunnel;
+  if (!tunnel) {
+    failed('It has to be running to change its token: agentlab-local starts it, then run this again.');
+    return;
+  }
   const next = { ...c, token: newToken() };
+  yield* Effect.tryPromise({
+    try: () => report(c, { url: tunnel, why: '', token: next.token }),
+    catch: (e) => new Error(`the hub did not take the new token: ${e instanceof Error ? e.message : String(e)}`),
+  });
   saveConfig(next);
-  if (!running) {
-    done('New token saved; the old one no longer works. agentlab-local starts it with the new one.');
-    return;
-  }
   yield* (yield* Service).stop();
   if (yield* startBackground(next))
-    done('New token in use; the old one no longer works. Paste the new one in the hub.');
+    say('New token in use; the old one no longer works. Paste the new one into the agent’s connector.');
 });
 
 // The binary itself, when it is one (not Bun running the source).
@@ -91,6 +95,9 @@ function binary(): string | undefined {
 
 export const uninstall = Effect.gen(function* removeAll() {
   yield* (yield* Service).stop();
+  const c = loadConfig();
+  // the hub forgets it too; when it can't be told (offline), the sheet's Forget does it
+  if (c && paired(c)) yield* Effect.promise(() => forget(c).catch(() => undefined));
   const dir = configDir();
   forgetConfig(dir);
   const bin = binary();
@@ -105,7 +112,7 @@ export const uninstall = Effect.gen(function* removeAll() {
       rmSync(bin, { force: true });
     }
   }
-  done(`Removed the background service, your setup in ${dir}${bin ? ` and ${bin}` : ''}.`);
+  say(`Removed the background service, your setup in ${dir}${bin ? ` and ${bin}` : ''}.`);
 });
 
 export const notSetUp = () => {

@@ -5,10 +5,8 @@
     "apps/local/src/features/server/run.ts",
     "apps/local/src/features/server/token.ts",
     "apps/local/src/features/service/units.ts",
-    "apps/local/src/features/setup/flow.ts",
     "apps/local/src/features/tunnel/check.ts",
-    "apps/local/src/features/tunnel/child.ts",
-    "apps/local/src/features/tunnel/ways.ts"
+    "apps/local/src/features/tunnel/child.ts"
   ],
   "agentlab/no-loose-helpers": ["apps/local/src/features/server/mcp.ts"],
   "agentlab/no-raw-style": ["apps/web/src/app/boot.tsx"]

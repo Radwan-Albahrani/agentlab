@@ -93,6 +93,32 @@ describe('Rendering', () => {
     expect(at(render.edgeService(on), 'networks')).toHaveProperty('agentlab-docket');
   });
 
+  test('agentlab-local’s relay shares the webhook host and reaches only the hub’s /local paths', () => {
+    const on = resolve(PUBLIC, { cluster__hooks_domain: 'agents-hooks.example.com' });
+    const dynamic = at(render.edge(on), 'http');
+    expect(at(dynamic, 'routers', 'hook-local', 'service')).toBe('hub');
+    expect(at(dynamic, 'routers', 'hook-local', 'entryPoints')).toEqual(['routed']);
+    const rule = String(at(dynamic, 'routers', 'hook-local', 'rule'));
+    expect(rule).toBe(
+      'Header(`X-Agentlab-Site`, `hook`) && Header(`X-Agentlab-Hook`, `local`) && PathRegexp(`^/local/(pair|[0-9a-f]{16}/(mcp|report|forget))$`)',
+    );
+    // the pattern is the one the hub's relay serves
+    const path = new RegExp(/PathRegexp\(`([^`]+)`\)/.exec(rule)?.[1] ?? '$^');
+    for (const ok of ['/local/pair', '/local/0123456789abcdef/mcp', '/local/0123456789abcdef/report']) {
+      expect(path.test(ok)).toBe(true);
+    }
+    for (const no of [
+      '/api/agents',
+      '/local/pair/x',
+      '/local/../api',
+      '/local/0123456789abcdef',
+      '/local/0123456789abcdef/mcp/x',
+    ]) {
+      expect(path.test(no)).toBe(false);
+    }
+    expect(routers).not.toHaveProperty('hook-local'); // off with the webhooks, until hooks_domain is set
+  });
+
   test('the pair host tells T3 a request came over https, so the desktop app’s DPoP proof matches (#162)', () => {
     expect(at(middlewares, 'pair-https', 'headers', 'customRequestHeaders')).toEqual({ 'X-Forwarded-Proto': 'https' });
     const tls = rec(at(render.edge(resolve(HTTPS, { cluster__pair_domain: '{id}-t3.example.com' })), 'http'));

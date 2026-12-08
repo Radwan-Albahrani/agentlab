@@ -1,5 +1,5 @@
 export interface Opened {
-  address: string; // the connector address, ending in /mcp
+  address: string; // the tunnel's address, without a path
   stop(): Promise<void>;
   exited: Promise<void>; // the tunnel went away by itself
 }

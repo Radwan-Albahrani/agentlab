@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { forgetConfig, loadConfig, newToken, saveConfig, type Config } from '#local/src/utils/config.ts';
+import { forgetConfig, loadConfig, newToken, paired, saveConfig, type Config } from '#local/src/utils/config.ts';
 import { configDir } from '#local/src/utils/paths.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'local-config-'));
@@ -11,16 +11,14 @@ afterAll(() => {
 });
 
 const config = (over: Partial<Config> = {}): Config => ({
-  version: 1,
+  version: 2,
   name: 'laptop',
   level: 'files',
   folders: ['/home/sara/projects'],
-  way: 'ngrok',
   port: 8000,
   token: newToken(),
-  hub: 'https://hub.example.com/agents/sara/accounts',
-  address: '',
-  ngrok: { authtoken: 'ngrok-secret' },
+  hub: 'https://relay.example.com',
+  id: '0123456789abcdef',
   ...over,
 });
 
@@ -60,6 +58,43 @@ describe('the saved setup', () => {
     expect(() => {
       saveConfig(config({ name: 'Not A Name' }), join(root, 'bad'));
     }).toThrow();
+  });
+
+  test('an install from before the relay moves to version 2 with its token, folders and name, and no hub yet', () => {
+    const dir = join(root, 'moved');
+    mkdirSync(dir, { recursive: true });
+    const token = newToken();
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        name: 'desk',
+        level: 'files',
+        folders: ['/home/sara/code'],
+        way: 'ngrok',
+        port: 8003,
+        token,
+        hub: 'https://hub.example.com/agents/sara/accounts',
+        address: 'https://sara.ngrok-free.dev/mcp',
+        ngrok: { authtoken: 'ngrok-secret' },
+      }),
+    );
+    const moved = loadConfig(dir);
+    expect(moved).toEqual({
+      version: 2,
+      name: 'desk',
+      level: 'files',
+      folders: ['/home/sara/code'],
+      port: 8003,
+      token,
+      hub: '',
+      id: '',
+    });
+    expect(paired(moved as Config)).toBe(false);
+    // saved as version 2: the old tunnel's secrets are gone from the file
+    expect(readFileSync(join(dir, 'config.json'), 'utf8')).not.toContain('ngrok');
+    expect(loadConfig(dir)).toEqual(moved);
+    expect(paired(config())).toBe(true);
   });
 
   test('forgetting removes the folder and everything in it', () => {

@@ -14,7 +14,7 @@ const SITES: Readonly<Record<string, Place>> = {
   published: 'published',
 };
 
-export const HOOKS = ['github', 'linear'] as const; // the integrations a webhook can name
+export const HOOKS = ['github', 'linear', 'local'] as const; // what the hook site can name: webhooks, and the hub's relay for agentlab-local
 export type Hook = (typeof HOOKS)[number];
 export type Place = 'domain' | 'hub' | 'coolify' | 'hook' | 'published' | '';
 export type Mode = ClusterJson['auth']['mode'];

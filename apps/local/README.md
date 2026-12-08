@@ -1,67 +1,62 @@
 # agentlab-local
 
-Lets an agentlab agent use a person's own computer: one command installs it, asks what to share and how the agent
-reaches the computer, runs an MCP server behind a token, checks the public address end to end and prints what to paste
-into the hub (or a link that fills the hub's form in). It then keeps running in the background. It runs on the
-person's computer, never on the cluster.
+Lets an agentlab agent use a person's own computer. The hub's "Connect your computer" sheet shows one command with
+everything in it; running it on that computer does the rest and asks nothing: it installs, pairs with the hub, fetches
+cloudflared, starts a background service, opens a Cloudflare quick tunnel, tells the hub where it is, checks the
+connector address end to end and prints `Done.` It runs on the person's computer, never on the cluster.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.sh | sh -s -- --hub https://relay.example.com --agent sara --code ABCD-2345
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1 | iex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.ps1))) `
+  -Hub https://relay.example.com `
+  -Agent sara `
+  -Code ABCD-2345
 ```
 
-The scripts download the binary for the system from the newest `local-v*` release, install it only when its SHA-256
-matches the release's `SHA256SUMS`, put it on the PATH and start the setup. The hub's "Connect your computer" sheet
-shows the command with one more argument, the agent's page in the hub, which the setup gets as `--hub`, so its end
-links back to that agent's form:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.sh | sh -s hub.example.com/agents/sara
-```
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) hub.example.com/agents/sara
-```
+The scripts come from a release tag (never `main`) and download that same release's binary for the system, install it only when its SHA-256
+matches the release's `SHA256SUMS`, put it on the PATH and run it with the arguments the hub gave. The code is good
+once, for 15 minutes.
 
 ## Commands
 
-| Command                       | What it does                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------- |
-| `agentlab-local`              | Sets up the first time; afterwards starts it in the background (or says it already runs). |
-| `agentlab-local setup`        | Asks everything again.                                                                    |
-| `agentlab-local status`       | Whether it runs: process, uptime, address, last check, and the end of its log.            |
-| `agentlab-local show`         | The address, token and hub link again.                                                    |
-| `agentlab-local stop`         | Ends it and keeps it from starting again at sign-in.                                      |
-| `agentlab-local rotate`       | A new token (the old one stops working at once); restarts it if it runs.                  |
-| `agentlab-local uninstall`    | Stops it, removes its background registration, its setup folder and the binary.           |
-| `agentlab-local --foreground` | Runs attached to the terminal, for debugging; what the background registration runs, too. |
-| `--hub <page>`                | With the first two: the agent's page in the hub, which the link at the end opens.         |
+| Command                                                   | What it does                                                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `agentlab-local --hub … --agent … --code …`               | Pairs, then runs in the background (what the hub's command does).                      |
+| `agentlab-local`                                          | Starts what is saved in the background (or says it already runs).                      |
+| `agentlab-local status`                                   | Whether it runs: process, uptime, address, last check, and the end of its log.         |
+| `agentlab-local show`                                     | The connector address and token again.                                                 |
+| `agentlab-local stop`                                     | Ends it and keeps it from starting again at sign-in.                                   |
+| `agentlab-local rotate`                                   | A new token (told to the hub first; the old one stops working); restarts it.           |
+| `agentlab-local uninstall`                                | Stops it, tells the hub, removes its background registration, setup folder and binary. |
+| `agentlab-local --foreground`                             | Runs attached to the terminal, for debugging; what the background registration runs.   |
+| `--folder <path>` (repeat), `--terminal`, `--name <name>` | With the first two: what to share and what to call this computer.                      |
 
 ## What it shares
 
-- **Files only** (the default): `@modelcontextprotocol/server-filesystem`, confined to the folders the person names.
-- **Files and terminal**: `@wonderwhy-er/desktop-commander`, which runs commands as the person. The setup says so
-  before it's picked, and turns its telemetry off.
+- **Files only** (the default): `@modelcontextprotocol/server-filesystem`, confined to `agentlab` in the home folder
+  (made when it is missing) or the `--folder`s given.
+- **Files and terminal** (`--terminal`): `@wonderwhy-er/desktop-commander`, which runs commands as the person; its
+  telemetry is turned off.
 
 Both run through the binary's own Bun (`BUN_BE_BUN=1 agentlab-local x --bun <package>@<version>`), pinned, one stdio
-process per MCP session. agentlab-local bridges them to streamable HTTP on `/mcp` and checks the token (a bearer
-header, compared in constant time) on every request before anything else.
+process per MCP session. agentlab-local bridges them to Streamable HTTP on `/mcp` on `127.0.0.1` and checks the token (a
+bearer header, compared in constant time) on every request before anything else. A quick tunnel can't carry an event
+stream, so every answer is plain JSON and the GET stream is refused (405), which the specification allows.
 
 ## How the agent reaches it
 
-| Way                  | What runs                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------- |
-| Tailscale Funnel     | `tailscale funnel <port>`; the setup signs in and opens the one-time Funnel approval. |
-| ngrok                | `ngrok http <port>` with the person's authtoken, on their free dev domain.            |
-| Cloudflare Tunnel    | `cloudflared tunnel run` with the tunnel's token, on the person's own hostname.       |
-| Same private network | Nothing: the server listens on the computer's private address (a LAN or VPN).         |
+The connector address is the hub's relay, `https://<relay>/local/<id>/mcp`, and stays the same: a quick tunnel
+(`cloudflared tunnel --url`, no account, no login) gets a new address on every start, so the computer reports its
+current one to the hub (`POST /local/<id>/report`, bearer: its token) whenever the tunnel opens and then every minute,
+and the hub passes the connector's requests on to it (`apps/hub/src/relay.ts`). A tunnel that drops is opened again
+and its new address reported; nothing to do on either end. After each report it checks the connector address through the
+hub: an MCP `initialize` with the token must answer, and one without it must get 401; again every 10 minutes.
 
-The tunnel runs in the same process as the server and is restarted when it exits. Before it says it's ready, and again
-every 10 minutes, it checks the public address: an MCP `initialize` with the token must answer, and one without it must
-get 401.
+cloudflared is fetched into the program's own folder (`bin/` in the setup folder): a pinned release, each download
+checked against the SHA-256 pinned in `src/features/tunnel/cloudflared.ts`.
 
 ## Running in the background
 
@@ -70,7 +65,7 @@ after a restart or sign-in:
 
 - **Linux:** a `systemd --user` unit (`agentlab-local.service`, `Restart=on-failure`) with lingering turned on. Where
   there is no user systemd, a detached process in its own session (`setsid`); that one doesn't come back after a
-  restart, and the setup says so.
+  restart, and the command says so.
 - **macOS:** a launchd agent (`dev.agentlab.local`, `RunAtLoad`, `KeepAlive` on failure).
 - **Windows:** a scheduled task (`agentlab-local`) for the person, started at once and at every sign-in. It runs
   `conhost.exe --headless agentlab-local.exe --foreground`, so there is no window or console, and its parent is the
@@ -83,9 +78,17 @@ One folder, readable only by the person (0700; the files in it 0600): `$XDG_CONF
 `~/Library/Application Support/agentlab-local` on macOS, `%APPDATA%\agentlab-local` on Windows (`AGENTLAB_LOCAL_HOME`
 changes it).
 
-- `config.json`: the setup and the token.
-- `running.json`: the running instance (pid, start, address, last check), for `status`.
+- `config.json`: the setup, the token, the hub's relay address and this computer's id.
+- `running.json`: the running instance (pid, start, tunnel, connector address, last check), for `status`.
 - `agentlab-local.log`: its log, trimmed to the last 2000 lines.
+- `bin/`: cloudflared.
+
+## From the tunnels before 0.2
+
+An install that was reached through Tailscale Funnel, ngrok or a Cloudflare Tunnel is read as the new setup on its
+next start, with its token, folders, name and port kept; those tunnels are gone. It has no hub yet, so the service says
+so and stops: running the hub's command pairs it (the token it sends is the one the hub keeps), and the sheet shows the
+new connector address to paste once. The token doesn't change, so nothing else does either.
 
 ## Building and releasing
 

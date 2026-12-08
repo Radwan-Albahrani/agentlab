@@ -37,7 +37,7 @@ describe('webhooks', () => {
 
   test('name their integration, with no person', async () => {
     g.write({ ...cluster(), hooks_domain: HOOKS });
-    for (const name of ['github', 'linear']) {
+    for (const name of ['github', 'linear', 'local']) {
       const r = await g.verify({ host: HOOKS, site: 'hook', uri: `/${name}` });
       expect(r.status).toBe(200);
       expect(r.header('x-agentlab-hook')).toBe(name);

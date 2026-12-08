@@ -7,6 +7,7 @@ import { ActInput } from '@agentlab/core/watch';
 import { ModelSettings } from '@agentlab/core/models';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
+import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { apps, chatApps, companions, displayName } from './cluster.ts';
 import { watchAsks } from './needs.ts';
 import { cancelledRuns } from './notify/t3.ts';
@@ -65,6 +66,13 @@ const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'own
 function ownSecret(v: View, name: string): string {
   if (!mineSecret(v.ctx, name)) throw new Forbidden();
   return name;
+}
+
+// The relay's public address on the hub's hooks host; '' when the cluster has none.
+const relayOf = (v: View): string => (v.ctx.cluster.hooks_domain ? `https://${v.ctx.cluster.hooks_domain}` : '');
+
+function computerPage(v: View, agent: string): ComputerPage {
+  return v.hub.computers.page(agent, relayOf(v));
 }
 
 function int(v: unknown, fallback: number): number {
@@ -136,6 +144,8 @@ export const GET: readonly Route[] = [
       throw new Refusal('Not available.', { cause: error });
     }
   }),
+  // the computer the agent uses through agentlab-local: its pairing code or its connector, for the sheet
+  route('GET', `/api/agents/${AGENT}/computer`, OWN(), (v, m) => computerPage(v, m[0] ?? '')),
   route('GET', `/api/agents/${AGENT}/onboarding`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'onboarding', {})),
   // the model tiers as T3 reports them and the owner's model settings (Token efficiency mode)
   route('GET', `/api/agents/${AGENT}/models`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'models', {})),
@@ -279,6 +289,15 @@ export const POST: readonly Route[] = [
   route('POST', '/api/jobs/bulk', 'page.jobs', (v, _m, b) => jobBulk(v, b)),
   route('POST', '/api/jobs/queue', 'page.jobs', (v, _m, b) => queueAct(v, b)),
   route('POST', '/api/jobs/schedule', 'page.jobs', (v, _m, b) => scheduleAct(v, b)),
+  route('POST', `/api/agents/${AGENT}/computer/pair`, OWN(), (v, m) => {
+    if (!relayOf(v)) throw new Refusal('This hub has no public address for computers yet.');
+    v.hub.computers.startPairing(m[0] ?? '');
+    return computerPage(v, m[0] ?? '');
+  }),
+  route('POST', `/api/agents/${AGENT}/computer/forget`, OWN(), (v, m) => {
+    v.hub.computers.forget(m[0] ?? '');
+    return 'Computer forgotten';
+  }),
   route('POST', `/api/agents/${AGENT}/accounts/act`, OWN(), async (v, m, b) => {
     const out = await v.hub.agents.post(m[0] ?? '', 'act', { ...b, action: str(b['action']), p: str(b['p']) });
     return out.message || 'Done.';

@@ -41,7 +41,7 @@ them runs (see [packages/README.md](../packages/README.md)); each app is its own
 | companion   | `apps/companion/`                               | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout.                                                                                                                 |
 | host        | `apps/host/`, `host/`                           | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps.                                                                                                                                        |
 | skill       | `skills/agentlab/`                              | Instructions for an AI agent that installs and operates a cluster over SSH.                                                                                                                                                                                                   |
-| local       | `apps/local/`                                   | `agentlab-local`, run on a person's own computer, not the cluster: an MCP server for their files (or terminal) behind a token, reached through Tailscale Funnel, ngrok, a Cloudflare Tunnel or their network, running in the background. The hub's connector form adds it.    |
+| local       | `apps/local/`                                   | `agentlab-local`, run on a person's own computer, not the cluster: an MCP server for their files (or terminal) behind a token, reached through a Cloudflare quick tunnel and the hub's relay, running in the background. The hub's "Connect your computer" sheet gives its one command. |
 
 **Queues.** Background work is a BullMQ job in its stack's own Valkey (`@agentlab/platform/queue`): the host's
 (`agentlab-queue.service`), the hub's, Docket's, each agent's (supervisord's `queue`) and each companion's. A queue
@@ -218,6 +218,20 @@ proof that names the hook; pass 2 sends it to Docket's `/hooks/<integration>`, w
 An integration that is off, or a path that names none, is a 404. **Published port** (`publish_via_gate`): site
 `published` is served as the person the port is published to (the first agent's owner), with the same proof.
 
+**agentlab-local's relay** (`hooks_domain`, the same host, so it is off with the webhooks). The person's computer runs a
+Cloudflare quick tunnel (no account; its address changes on every start), so the agent's connector never points at the
+tunnel: it points at `https://<hooks_domain>/local/<id>/mcp`, the hub's relay (`apps/hub/src/relay.ts`). The sheet makes
+a one-time pairing code (15 minutes, wrong tries throttled); the command it shows redeems it (`POST /local/pair`) for the
+computer's id and token, and the computer then reports its tunnel address on every (re)start and every minute
+(`POST /local/<id>/report`, bearer: the token; only a `https://*.trycloudflare.com` address is taken), and may forget
+itself (`/local/<id>/forget`). The relay passes `POST` and `DELETE` on `/local/<id>/mcp` to `<tunnel>/mcp` after checking
+the bearer token, and the computer's own bridge checks it again. A quick tunnel can't stream, so the MCP endpoint is
+plain JSON per request (Streamable HTTP with JSON responses, no GET stream: refused with 405). The edge route `hook-local`
+(`Header(X-Agentlab-Hook, local)` plus a `PathRegexp` of exactly `pair`, `<id>/mcp`, `<id>/report` and `<id>/forget`)
+reaches nothing else of the hub; the gate names the hook `local` like the webhooks, with no sign-in. The hub keeps one
+record per agent (`<data>/computers/<agent>.json`, 0600): its id and token stay when it pairs again, so the connector
+never changes.
+
 The gate decides everything in pass 1: who you are (per mode), which agent you get (an admin's `agentlab_view` cookie
 naming an agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
 with an agent; coolify: admins only), and onboarding (below). Routers in pass 2 only follow its answer.
@@ -288,7 +302,7 @@ First-level hostnames, so Cloudflare's free Universal SSL covers them and no wil
 | `cluster.domain` (e.g. `agents.example.com`)                         | **your own agent**, chosen by who you signed in as     | anyone with an agent; admins |
 | `cluster.hub_domain` (e.g. `agents-hub.example.com`)                 | the hub, scoped to you (see "Your hub")                | anyone with an agent; admins |
 | `cluster.coolify_domain` (optional)                                  | Coolify UI (`host:8000`)                               | admins                       |
-| `cluster.hooks_domain` (optional, off by default)                    | webhooks: the gate's `hook` mode names the integration | the integration's signature  |
+| `cluster.hooks_domain` (optional, off by default)                    | webhooks, and the hub's relay for `agentlab-local`     | the integration's signature; a code or token |
 | `cluster.pair_domain` (optional pattern, e.g. `{id}-t3.example.com`) | one agent's T3 for the desktop/mobile app              | T3's own pairing only        |
 | `auth.tinyauth.domain` (tinyauth mode)                               | tinyauth's login page                                  | anyone                       |
 

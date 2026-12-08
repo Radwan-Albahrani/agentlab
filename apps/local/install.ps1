@@ -1,26 +1,20 @@
-# Installs agentlab-local on Windows, then starts its setup:
-#   irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/main/apps/local/install.ps1))) <hub page>
-# It downloads the binary from the newest local-v* release, checks it against the release's SHA256SUMS, and puts it
+# Installs agentlab-local on Windows, then hands it the hub's command to do the rest, with no questions:
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Radwan-Albahrani/agentlab/local-v0.2.0/apps/local/install.ps1))) -Hub <address> -Agent <name> -Code <code>
+# It downloads the binary from the release of its own tag ($tag), checks it against the release's SHA256SUMS, and puts it
 # in %LOCALAPPDATA%\Programs\agentlab-local, on your PATH. AGENTLAB_LOCAL_BASE (a release's download folder) and
-# AGENTLAB_LOCAL_DIR (where it goes) change those. The hub page (hub.example.com/agents/you) goes to the setup as
-# --hub. Errors are thrown, never `exit`: under iex that would close the window.
-param([string]$Hub = '')
+# AGENTLAB_LOCAL_DIR (where it goes) change those. Errors are thrown, never `exit`: under iex that would close the
+# window.
+param([string]$Hub = '', [string]$Agent = '', [string]$Code = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = 'Radwan-Albahrani/agentlab'
+$tag = 'local-v0.2.0'
 $asset = 'agentlab-local-windows-x64.exe'
 $base = $env:AGENTLAB_LOCAL_BASE
 $dir = $env:AGENTLAB_LOCAL_DIR
 if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\agentlab-local' }
-
-if (-not $base) {
-  $releases = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=50"
-  $tag = ($releases | Where-Object { $_.tag_name -like 'local-v*' } | Select-Object -First 1).tag_name
-  if (-not $tag) { throw 'agentlab-local: found no release' }
-  $base = "https://github.com/$repo/releases/download/$tag"
-}
+if (-not $base) { $base = "https://github.com/$repo/releases/download/$tag" }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -43,6 +37,8 @@ try {
   # an older one that is running holds its file: stopped first, so the new one starts in its place
   if (Test-Path $bin) { try { & $bin stop | Out-Null } catch { } }
   Move-Item -Force -Path $download -Destination $bin
+  # PowerShell on Linux or macOS (the tests) runs a file only when it is executable
+  if ([Environment]::OSVersion.Platform -ne 'Win32NT') { & chmod +x $bin }
 } finally {
   Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
 }
@@ -57,12 +53,10 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
   if (-not (($env:Path -split ';') -contains $dir)) { $env:Path = "$env:Path;$dir" }
 }
 
-# the setup asks questions: only when someone is at this window
-$setup = if ($Hub) { @('--hub', $Hub) } else { @() }
-if (-not [Console]::IsOutputRedirected -and -not [Console]::IsInputRedirected) {
-  & $bin @setup
-} elseif ($Hub) {
-  Write-Host "Run $bin --hub $Hub to set it up."
-} else {
-  Write-Host "Run $bin to set it up."
-}
+# it pairs, fetches its tunnel and starts in the background
+$setup = @()
+if ($Hub) { $setup += @('--hub', $Hub) }
+if ($Agent) { $setup += @('--agent', $Agent) }
+if ($Code) { $setup += @('--code', $Code) }
+& $bin @setup
+if ($LASTEXITCODE -ne 0) { throw "agentlab-local stopped with exit code $LASTEXITCODE" }

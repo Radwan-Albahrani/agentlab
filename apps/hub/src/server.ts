@@ -15,6 +15,7 @@ import { requestHost } from './cluster.ts';
 import type { Ctx } from './ctx.ts';
 import { loadDisplay } from './display.ts';
 import type { Hub } from './hub.ts';
+import { relayRoutes } from './relay.ts';
 import { Forbidden, NotFound, resolve, type Json } from './routes.ts';
 import type { View } from './screens/common.ts';
 import { changes } from './screens/home.ts';
@@ -71,6 +72,8 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   });
 
   app.get('/health', (req, reply) => send(h, req, reply, 200, 'ok', 'text/plain'));
+  // agentlab-local's relay: no sign-in, its own credentials (relay.ts)
+  relayRoutes(app, h);
   // the published listener's requests reach Docket's own published listener: no other one takes them as its person
   const docket = opts.published ? (h.publishedDocket ?? h.docket) : h.docket;
 

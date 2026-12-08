@@ -1,33 +1,55 @@
-// The saved setup: what to share, how it is reached, its port and its token. It holds secrets (the token, a tunnel's
-// token), so the folder is 0700 and the file 0600 from its creation; the address and token stay across restarts.
+// The saved setup: what to share, its port, its token and which hub's relay it reports to. It holds the token, so the
+// folder is 0700 and the file 0600 from its creation. An install from before the relay (version 1: it was reached by
+// Tailscale, ngrok or a Cloudflare Tunnel) is read as version 2 with its token, folders and name kept and no hub yet:
+// the hub's command pairs it, and the connector keeps working with the same token.
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { CONNECTOR_NAME, LocalLevelSchema, LocalWaySchema } from '@agentlab/core/local';
+import { COMPUTER_ID, CONNECTOR_NAME } from '@agentlab/core/local-rules';
+import { ComputerToken, LocalLevelSchema } from '@agentlab/core/local';
 import { readJson, writeSecret } from '@agentlab/platform/files';
 import { configDir, configFile } from './paths.ts';
 
 export const DEFAULT_PORT = 8000;
 
-export const ConfigSchema = z.object({
-  version: z.literal(1),
-  name: z.string().regex(CONNECTOR_NAME), // the connector's name in the hub
+const Shared = {
+  name: z.string().regex(CONNECTOR_NAME), // what the hub calls this computer
   level: LocalLevelSchema,
   folders: z.array(z.string().min(1)), // files only: what it may read and change
-  way: LocalWaySchema,
   port: z.int().min(1).max(65535),
-  token: z.string().regex(/^[0-9a-f]{64}$/),
-  hub: z.string().default(''), // this agent's sign-ins page, where the link opens the add-connector form
-  address: z.string().default(''), // the connector address its last start was checked at
-  ngrok: z.object({ authtoken: z.string().min(1) }).optional(),
-  cloudflare: z.object({ token: z.string().min(1), hostname: z.string().min(1) }).optional(),
+  token: ComputerToken,
+};
+
+export const ConfigSchema = z.object({
+  version: z.literal(2),
+  ...Shared,
+  hub: z.string().default(''), // the hub's public relay address; '' until paired
+  id: z.union([z.literal(''), z.string().regex(COMPUTER_ID)]).default(''), // this computer's id on the relay
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
+const ConfigV1 = z.object({ version: z.literal(1), ...Shared });
+
 export const newToken = (): string => randomBytes(32).toString('hex');
 
+export const paired = (c: Config): boolean => c.hub !== '' && c.id !== '';
+
 export function loadConfig(dir = configDir()): Config | undefined {
-  return readJson(configFile(dir), ConfigSchema);
+  const read = readJson(configFile(dir), z.union([ConfigSchema, ConfigV1]));
+  if (!read) return undefined;
+  if (read.version === 2) return read;
+  const moved: Config = {
+    version: 2,
+    name: read.name,
+    level: read.level,
+    folders: read.folders,
+    port: read.port,
+    token: read.token,
+    hub: '',
+    id: '',
+  };
+  saveConfig(moved, dir);
+  return moved;
 }
 
 export function saveConfig(config: Config, dir = configDir()): void {

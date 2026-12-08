@@ -19,8 +19,6 @@ import {
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 
 const bottom = (box: { y: number; height: number } | null) => (box ? box.y + box.height : Infinity);
-// what the install command carries: admin's page in this hub, https:// left off (the test hubs are plain http)
-const hubArg = (page: Page) => `${new URL(page.url()).origin.replace(/^https:\/\//, '')}/agents/admin`;
 
 // Agents: the list, an agent's page and its parts (devices, sign-ins), setting one up, and who sees what.
 
@@ -130,10 +128,38 @@ test('sign-ins: AI accounts, the account pool, tools, connectors and the environ
   await expect(group(page, /^Environment/)).not.toContainText('example-secret');
 });
 
-test('connect your computer: the guide, a token connector added, and one offline (intercepted) @one-theme', async ({
+// the sheet's pages, as the hub answers them (the throwaway hub has no relay address of its own)
+const RELAY = 'https://relay.example.com';
+// the PowerShell command's arguments, a line each (a backtick continues the command), as the sheet's text reads
+const POWERSHELL_ARGS = `-Hub ${RELAY} \` -Agent admin \` -Code ABCD-2345`;
+const NO_RELAY = { relay: '', pairing: null, computer: null };
+const WAITING = { relay: RELAY, pairing: { code: 'ABCD-2345', expires: Date.now() / 1000 + 900 }, computer: null };
+const EXPIRED = { ...WAITING, pairing: { code: 'ABCD-2345', expires: Date.now() / 1000 - 30 } };
+const COMPUTER = {
+  name: 'laptop',
+  address: `${RELAY}/local/0123456789abcdef/mcp`,
+  token: 'ab'.repeat(32),
+  online: true,
+  seen: Date.now() / 1000 - 4,
+  why: '',
+};
+const CONNECTED = { relay: RELAY, pairing: null, computer: COMPUTER };
+const OFFLINE = { ...CONNECTED, computer: { ...COMPUTER, online: false, seen: Date.now() / 1000 - 7200 } };
+const UNREACHABLE = {
+  ...CONNECTED,
+  computer: { ...COMPUTER, why: 'nothing answers at the tunnel: connection refused' },
+};
+
+async function sheetAnswers(page: Page, answer: () => unknown) {
+  await page.route(/\/api\/agents\/admin\/computer$/, (route) => route.fulfill({ json: answer() }));
+}
+
+test('connect your computer: the command, then connected with the connector, offline, unreachable and not set up (intercepted) @one-theme', async ({
   page,
 }, info) => {
   await guard(page);
+  let answer: unknown = WAITING;
+  await sheetAnswers(page, () => answer);
   const token = { added: true, custom: true, token: true };
   await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
     const res = await route.fetch();
@@ -155,101 +181,118 @@ test('connect your computer: the guide, a token connector added, and one offline
   await expect(connectors.getByRole('listitem').filter({ hasText: 'laptop' })).toContainText('Ready');
   await expect(connectors.getByRole('listitem').filter({ hasText: 'desk' })).toContainText('Offline');
   await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
-  const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
-  await guide.getByRole('radio', { name: 'Linux' }).click();
-  if (shots) {
+  const sheet = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+  const shoot = async (state: string) => {
+    if (!shots) return;
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await still(guide);
-    await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-computer-1440') });
-  }
-  await expect(guide).toContainText(`install.sh | sh -s ${hubArg(page)}`);
-  await guide.getByRole('radio', { name: 'Windows' }).click();
-  await expect(guide).toContainText(`install.ps1))) ${hubArg(page)}`);
-  await guide.getByRole('button', { name: /Set it up by hand/ }).click();
-  await guide.getByRole('radio', { name: 'Linux' }).click();
-  if (shots) {
-    await still(guide);
-    await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-computer-by-hand-1440') });
-  }
-  await expect(guide).toContainText('openssl rand -hex 32');
-  await guide.getByRole('radio', { name: /ngrok/ }).click();
-  await expect(guide).toContainText('ngrok http 8000');
-  await guide
-    .getByRole('button', { name: /^Add your computer/ })
-    .first()
-    .click();
-  const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
-  await expect(form.getByRole('textbox', { name: 'Name' })).toHaveAttribute('placeholder', 'my-laptop');
-  await form.getByRole('textbox', { name: 'Name' }).fill('laptop2');
-  await form.getByRole('textbox', { name: 'Address' }).fill('http://192.168.1.21:8000/mcp');
-  await expect(form).toContainText('isn’t encrypted');
-  await form.getByLabel('Token').fill('example-token');
-  await form.getByRole('button', { name: 'Add' }).click();
+    await still(sheet);
+    await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-${state}-1440`) });
+  };
+  // waiting: one command with everything in it, for each system
+  await sheet.getByRole('radio', { name: 'Linux' }).click();
+  await expect(sheet).toContainText(`install.sh | sh -s -- --hub ${RELAY} --agent admin --code ABCD-2345`);
+  await expect(sheet).toContainText('Waiting for your computer…');
+  await shoot('waiting');
+  await sheet.getByRole('radio', { name: 'Windows' }).click();
+  await expect(sheet).toContainText(POWERSHELL_ARGS);
+  await shoot('waiting-windows');
+  // the computer runs it: the sheet flips on its own
+  answer = CONNECTED;
+  await expect(sheet).toContainText('Connected', { timeout: 15_000 });
+  await expect(sheet).toContainText(COMPUTER.address);
+  await expect(sheet).toContainText(COMPUTER.token);
+  await shoot('connected');
+  await sheet.getByRole('button', { name: /^Add to admin/ }).click();
   await expect
     .poll(() => posted)
-    .toContainEqual({
-      action: 'mcp-custom',
-      name: 'laptop2',
-      url: 'http://192.168.1.21:8000/mcp',
-      token: 'example-token',
-    });
+    .toContainEqual({ action: 'mcp-custom', name: 'laptop', url: COMPUTER.address, token: COMPUTER.token });
+  // a connected sheet looks again every 10 s or more: each of the next states loads the page afresh
+  const show = async (next: unknown, text: string, state: string) => {
+    answer = next;
+    await page.reload();
+    await settled(page);
+    await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
+    await expect(await opened(page.getByRole('dialog', { name: 'Connect your computer' }))).toContainText(text);
+    await shoot(state);
+  };
+  await show(OFFLINE, 'It reconnects by itself', 'offline');
+  await show(UNREACHABLE, 'nothing answers at the tunnel', 'unreachable');
+  await show(EXPIRED, 'That code expired', 'expired');
+  await show(NO_RELAY, 'Not set up on this hub yet', 'empty');
 });
 
 // one page at both phone widths: resized, not loaded again
-test('connect your computer on a phone at 390 and 320: the whole command shows, nothing sideways @phone', async ({
+test('connect your computer on a phone at 390 and 320: every state fits, nothing sideways @phone', async ({
   page,
 }, info) => {
   test.skip(!isPhone(info));
   const errors = await guard(page);
+  let answer: unknown = WAITING;
+  await sheetAnswers(page, () => answer);
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto('/agents/admin/accounts');
   await settled(page);
   await group(page, /^Connectors/)
     .getByRole('button', { name: /^Connect your computer/ })
     .tap();
-  const guide = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
-  await guide.getByRole('radio', { name: 'macOS' }).tap();
+  let sheet = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+  await sheet.getByRole('radio', { name: 'macOS' }).tap();
   // the whole command shows, wrapped: nothing of it is out of sight sideways
-  const command = guide.locator('pre[aria-label="Run this in a terminal"]');
-  await expect(command).toContainText(`install.sh | sh -s ${hubArg(page)}`);
-  for (const width of [390, 320]) {
+  const command = sheet.locator('pre[aria-label="Run this in a terminal"]');
+  await expect(command).toContainText(`install.sh | sh -s -- --hub ${RELAY} --agent admin --code ABCD-2345`);
+  const fits = async (width: number, state: string) => {
     await page.setViewportSize({ width, height: 700 });
-    expect(await command.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    for (const pre of await sheet.locator('pre').all()) {
+      expect(await pre.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (shots) {
-      await still(guide);
-      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-${width}`) });
+      await still(sheet);
+      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-${state}-${width}`) });
     }
+  };
+  for (const width of [390, 320]) await fits(width, 'waiting');
+  // the PowerShell command wraps too, whole
+  await sheet.getByRole('radio', { name: 'Windows' }).tap();
+  await expect(sheet.locator('pre[aria-label="Run this in PowerShell"]')).toContainText(POWERSHELL_ARGS);
+  for (const width of [390, 320]) await fits(width, 'waiting-windows');
+  for (const [state, next, text] of [
+    ['connected', CONNECTED, COMPUTER.token],
+    ['offline', OFFLINE, 'It reconnects by itself'],
+    ['unreachable', UNREACHABLE, 'nothing answers at the tunnel'],
+    ['expired', EXPIRED, 'That code expired'],
+    ['empty', NO_RELAY, 'Not set up on this hub yet'],
+  ] as const) {
+    // a connected sheet looks again every 10 s or more: each state loads the page afresh
+    answer = next;
+    await page.reload();
+    await settled(page);
+    await group(page, /^Connectors/)
+      .getByRole('button', { name: /^Connect your computer/ })
+      .tap();
+    sheet = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+    await expect(sheet).toContainText(text);
+    for (const width of [390, 320]) await fits(width, state);
   }
-  await guide.getByRole('button', { name: /Set it up by hand/ }).tap();
-  await expect(guide).toContainText('1 · Run the server on your computer');
-  if (shots)
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 700 });
-      await still(guide);
-      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connect-computer-by-hand-${width}`) });
-    }
-  await guide
-    .getByRole('button', { name: /^Add your computer/ })
-    .first()
-    .tap();
-  await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
   expect(errors).toEqual([]);
 });
 
-// the form straight from agentlab-local's link: one sheet to open, which keeps the keyboard check cheap in WebKit too
-test('the computer form on a phone at 320 and 390 rides the keyboard: its fields and Add stay in sight @phone @keyboard', async ({
+// the add form's fields ride the keyboard (the computer sheet has no field to type in)
+test('the MCP server form on a phone at 320 and 390 rides the keyboard: its fields and Add stay in sight @phone @keyboard', async ({
   page,
 }, info) => {
   test.skip(!isPhone(info));
   const errors = await guard(page);
   await fakeKeyboard(page);
   await page.setViewportSize({ width: 320, height: 700 });
-  const link = { connect: '1', name: 'laptop', url: 'https://laptop.example.com/mcp', token: 'ab'.repeat(32) };
-  await page.goto(`/agents/admin/accounts#${new URLSearchParams(link).toString()}`);
+  await page.goto('/agents/admin/accounts');
+  await settled(page);
+  await group(page, /^Connectors/)
+    .getByRole('button', { name: /^Add any MCP server/ })
+    .tap();
   // visible, not opened(): WebKit keeps a sheet open from the first render in its starting style for seconds after it
   // is in place, and the sheet's own position is what the checks below wait on
-  const form = page.getByRole('dialog', { name: 'Your computer', exact: true });
+  const form = page.getByRole('dialog', { name: 'MCP server', exact: true });
   await expect(form).toBeVisible();
   await form.getByRole('textbox', { name: 'Address' }).focus();
   for (const width of [320, 390]) {
@@ -273,35 +316,6 @@ test('the computer form on a phone at 320 and 390 rides the keyboard: its fields
     }
   }
   expect(errors).toEqual([]);
-});
-
-test('agentlab-local’s link opens the add form filled in, and its token leaves the address bar (intercepted) @one-theme', async ({
-  page,
-}, info) => {
-  await guard(page);
-  const posted: unknown[] = [];
-  await page.route(/\/api\/agents\/admin\/accounts\/act$/, (route) => {
-    posted.push(route.request().postDataJSON());
-    return route.fulfill({ json: { ok: true, message: '' } });
-  });
-  const token = 'ab'.repeat(32);
-  const fragment = new URLSearchParams({ connect: '1', name: 'laptop', url: 'https://laptop.example.com/mcp', token });
-  await page.goto(`/agents/admin/accounts#${fragment.toString()}`);
-  const form = await opened(page.getByRole('dialog', { name: 'Your computer', exact: true }));
-  await expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('laptop');
-  await expect(form.getByRole('textbox', { name: 'Address' })).toHaveValue('https://laptop.example.com/mcp');
-  await expect(form.getByLabel('Token')).toHaveValue(token);
-  await expect(form).toContainText('Filled in by agentlab-local');
-  if (shots) {
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await still(form);
-    await page.screenshot({ path: shotName(info, '/agents/admin/accounts#connect-link-form-1440') });
-  }
-  expect(new URL(page.url()).hash).toBe('');
-  await form.getByRole('button', { name: 'Add' }).click();
-  await expect
-    .poll(() => posted)
-    .toContainEqual({ action: 'mcp-custom', name: 'laptop', url: 'https://laptop.example.com/mcp', token });
 });
 
 test('pair the T3 app: a name, then a QR code and link that expires; or why it cannot (intercepted) @one-theme', async ({

@@ -1,5 +1,6 @@
 // The MCP server talks over stdio; the agent reaches it over streamable HTTP. Each session the agent opens gets its own
-// server process, and every request is checked against the token before anything else reads it.
+// server process, and every request is checked against the token before anything else reads it. Every answer is plain
+// JSON (a quick tunnel can't carry an event stream), so there is no GET stream: it is refused.
 import { randomUUID } from 'node:crypto';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -14,7 +15,7 @@ export interface Command {
 }
 
 export interface BridgeOptions {
-  host: string; // 127.0.0.1 behind a tunnel, 0.0.0.0 on a private network
+  host: string; // 127.0.0.1: only the tunnel on this computer reaches it
   port: number;
   token: string;
   server: Command;
@@ -66,6 +67,7 @@ export function startBridge(o: BridgeOptions): Promise<Bridge> {
       seen: Date.now(),
       http: new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
+        enableJsonResponse: true,
         onsessioninitialized: (id) => {
           sessions.set(id, session);
           said(`session opened, ${sessions.size} open`);
@@ -73,7 +75,7 @@ export function startBridge(o: BridgeOptions): Promise<Bridge> {
         onsessionclosed: (id) => void close(id, 'the agent ended it'),
       }),
     };
-    // a response goes back on the request's own stream (the transport routes it by id); anything else on the GET stream
+    // a response goes back as the JSON answer of its own request (the transport routes it by id)
     session.http.onmessage = (message: JSONRPCMessage) => void stdio.send(message).catch(() => undefined);
     stdio.onmessage = (message: JSONRPCMessage) => void session.http.send(message).catch(() => undefined);
     stdio.onclose = () => {
@@ -91,6 +93,7 @@ export function startBridge(o: BridgeOptions): Promise<Bridge> {
   const handle = async (req: Request): Promise<Response> => {
     if (new URL(req.url).pathname !== PATH) return refuse(404, 'Not found: the address ends in /mcp');
     if (!tokenMatches(req.headers.get('authorization'), o.token)) return refuse(401, 'Unauthorized');
+    if (req.method === 'GET') return refuse(405, 'No event stream here: POST instead', { allow: 'POST, DELETE' });
     const id = req.headers.get('mcp-session-id');
     if (id) {
       const s = sessions.get(id);
@@ -114,7 +117,7 @@ export function startBridge(o: BridgeOptions): Promise<Bridge> {
     return answer;
   };
 
-  // idleTimeout 0: a GET stream stays open as long as the agent keeps it
+  // idleTimeout 0: a tool call can take as long as it takes
   const server = Bun.serve({ hostname: o.host, port: o.port, idleTimeout: 0, fetch: handle });
   const sweep = setInterval(
     () => {

@@ -25,3 +25,4 @@ export function configDir(env: NodeJS.ProcessEnv = process.env, platform = proce
 export const configFile = (dir = configDir()) => join(dir, 'config.json');
 export const stateFile = (dir = configDir()) => join(dir, 'running.json');
 export const logFile = (dir = configDir()) => join(dir, 'agentlab-local.log');
+export const binDir = (dir = configDir()) => join(dir, 'bin');
