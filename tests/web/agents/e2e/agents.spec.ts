@@ -203,30 +203,19 @@ test('connect your computer: the command, then connected with the connector, off
   await expect
     .poll(() => posted)
     .toContainEqual({ action: 'mcp-custom', name: 'laptop', url: COMPUTER.address, token: COMPUTER.token });
-  for (const [state, text] of [
-    ['offline', 'It reconnects by itself'],
-    ['unreachable', 'nothing answers at the tunnel'],
-  ] as const) {
-    answer = state === 'offline' ? OFFLINE : UNREACHABLE;
-    await expect(sheet).toContainText(text, { timeout: 15_000 });
+  // a connected sheet looks again every 10 s or more: each of the next states loads the page afresh
+  const show = async (next: unknown, text: string, state: string) => {
+    answer = next;
+    await page.reload();
+    await settled(page);
+    await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
+    await expect(await opened(page.getByRole('dialog', { name: 'Connect your computer' }))).toContainText(text);
     await shoot(state);
-  }
-  answer = EXPIRED;
-  await page.reload();
-  await settled(page);
-  await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
-  await expect(await opened(page.getByRole('dialog', { name: 'Connect your computer' }))).toContainText(
-    'That code expired',
-  );
-  await shoot('expired');
-  answer = NO_RELAY;
-  await page.reload();
-  await settled(page);
-  await connectors.getByRole('button', { name: /^Connect your computer/ }).click();
-  await expect(await opened(page.getByRole('dialog', { name: 'Connect your computer' }))).toContainText(
-    'Not set up on this hub yet',
-  );
-  await shoot('empty');
+  };
+  await show(OFFLINE, 'It reconnects by itself', 'offline');
+  await show(UNREACHABLE, 'nothing answers at the tunnel', 'unreachable');
+  await show(EXPIRED, 'That code expired', 'expired');
+  await show(NO_RELAY, 'Not set up on this hub yet', 'empty');
 });
 
 // one page at both phone widths: resized, not loaded again
@@ -243,7 +232,7 @@ test('connect your computer on a phone at 390 and 320: every state fits, nothing
   await group(page, /^Connectors/)
     .getByRole('button', { name: /^Connect your computer/ })
     .tap();
-  const sheet = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+  let sheet = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
   await sheet.getByRole('radio', { name: 'macOS' }).tap();
   // the whole command shows, wrapped: nothing of it is out of sight sideways
   const command = sheet.locator('pre[aria-label="Run this in a terminal"]');
@@ -267,8 +256,15 @@ test('connect your computer on a phone at 390 and 320: every state fits, nothing
     ['expired', EXPIRED, 'That code expired'],
     ['empty', NO_RELAY, 'Not set up on this hub yet'],
   ] as const) {
+    // a connected sheet looks again every 10 s or more: each state loads the page afresh
     answer = next;
-    await expect(sheet).toContainText(text, { timeout: 15_000 });
+    await page.reload();
+    await settled(page);
+    await group(page, /^Connectors/)
+      .getByRole('button', { name: /^Connect your computer/ })
+      .tap();
+    sheet = await opened(page.getByRole('dialog', { name: 'Connect your computer' }));
+    await expect(sheet).toContainText(text);
     for (const width of [390, 320]) await fits(width, state);
   }
   expect(errors).toEqual([]);
