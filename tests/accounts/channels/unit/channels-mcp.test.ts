@@ -7,8 +7,9 @@ import { THREAD_HEADER } from '@agentlab/core/mcp';
 import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/platform/requests';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk, newChannelId, type Ask } from '#accounts/src/channels-mcp.ts';
 import * as companions from '#accounts/src/companions.ts';
-import { bridgedThreads, openRuns } from '#accounts/src/db/index.ts';
-import { Grants } from '#accounts/src/docket/grants.ts';
+import { Effect, Layer } from 'effect';
+import { chats, openRuns, RunsDatabase } from '#accounts/src/db/index.ts';
+import { ChatsService } from '#accounts/src/features/chats/index.ts';
 import { DocketLink } from '#accounts/src/docket/link.ts';
 import { ensureKey, relayServer } from '#accounts/src/docket/relay.ts';
 import { testCtx, type TestCtx } from '#accounts/src/testing.ts';
@@ -330,14 +331,21 @@ test("a companion's first channel names its bot in its record; a record with one
 test("only the agent's own chats get the channels tools, with this agent's key", async () => {
   const runs = openRuns(':memory:');
   close = runs.close;
-  const grants = new Grants(runs.db);
-  grants.grant('t-companion', 'companion-id', 1);
-  runs.db.insert(bridgedThreads).values({ thread: 't-recordless', companion: 'stray-bot', at: 1 }).run();
+  runs.db
+    .insert(chats)
+    .values([
+      { threadId: 't-companion', purpose: 'mention', personaId: 'companion-id', createdMs: 1 },
+      { threadId: 't-recordless', purpose: 'bridge', companionId: 'stray-bot', createdMs: 1 },
+    ])
+    .run();
+  const owners = Effect.runSync(
+    ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Layer.succeed(RunsDatabase, runs.db))),
+  );
   const key = ensureKey(ctx);
   const host = new FakeHost();
   const app = relayServer(
     ctx,
-    grants,
+    owners,
     new DocketLink(ctx, () => Promise.resolve()),
     new ChannelsMcp(new ChannelTools(host.ask)),
   );

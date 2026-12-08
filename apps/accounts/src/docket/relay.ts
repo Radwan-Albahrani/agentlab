@@ -14,7 +14,8 @@ import type { Ctx } from '../ctx.ts';
 import * as companions from '../companions.ts';
 import { writeText } from '../files.ts';
 import { shQuote } from '../shell.ts';
-import type { Grants } from './grants.ts';
+import { Effect } from 'effect';
+import type { ChatsShape } from '../layers.ts';
 import { keyMatches } from './link.ts';
 import type { DocketLink } from './link.ts';
 
@@ -43,10 +44,10 @@ function rpcError(msg: Message, message: string): Message | undefined {
 
 // Who chat `thread` speaks for, as its companion's handle (undefined: the agent itself); null when the chat may not be
 // served (its companion was removed, has no record, or its grant is still being made).
-export async function speaker(ctx: Ctx, grants: Grants, thread: string): Promise<string | undefined | null> {
-  const granted = await grants.grantOf(thread);
+export async function speaker(ctx: Ctx, owners: ChatsShape, thread: string): Promise<string | undefined | null> {
+  const granted = await Effect.runPromise(owners.speaksFor(thread));
   if (granted === undefined) return null;
-  if (granted === '') return grants.bridged(thread) ? null : undefined;
+  if (granted === '') return (await Effect.runPromise(owners.bridged(thread))) ? null : undefined;
   return companions.find(ctx, granted)?.handle ?? null;
 }
 
@@ -66,14 +67,14 @@ function authed(ctx: Ctx, req: FastifyRequest, reply: FastifyReply): { msg: Mess
   return { msg, thread: (typeof header === 'string' ? header : '').trim() };
 }
 
-export function relayServer(ctx: Ctx, grants: Grants, link: DocketLink, channels?: ChannelsMcp): FastifyInstance {
+export function relayServer(ctx: Ctx, owners: ChatsShape, link: DocketLink, channels?: ChannelsMcp): FastifyInstance {
   const app = Fastify();
   // the channels tools are the agent's own chats' only: a companion never changes its owner's channels
   app.post('/mcp/channels', async (req, reply) => {
     const got = authed(ctx, req, reply);
     if (!got) return reply;
     const { msg, thread } = got;
-    const who = await speaker(ctx, grants, thread);
+    const who = await speaker(ctx, owners, thread);
     let out: Message | null | undefined;
     if (who !== undefined) out = rpcError(msg, "Channels are set up from your owner's own chats, not a companion's.");
     else if (!channels) out = rpcError(msg, 'The channels tools are not running here.');
@@ -85,7 +86,7 @@ export function relayServer(ctx: Ctx, grants: Grants, link: DocketLink, channels
     const got = authed(ctx, req, reply);
     if (!got) return reply;
     const { msg, thread } = got;
-    const who = await speaker(ctx, grants, thread);
+    const who = await speaker(ctx, owners, thread);
     const client = link.client;
     let out: Message | null | undefined;
     if (who === null) out = rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
