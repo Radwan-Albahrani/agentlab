@@ -27,10 +27,19 @@ export function on(cfg: Cluster): boolean {
   return cfg.storage.mode === 'shared' && Boolean(cfg.storage.pool_size);
 }
 
-// What a build's or a check's environment adds to use them; nothing without a pool.
+// Whether apply has made the builder yet: an update builds before it applies, so the first one after the move can't use it.
+export function made(cfg: Cluster): boolean {
+  return exists(`${configDir(cfg)}/instances/${BUILDER}`);
+}
+
+// What a build's or a check's environment adds to use them: each only once it exists; nothing without a pool.
 export function env(cfg: Cluster): Record<string, string> {
   if (!on(cfg)) return {};
-  return { BUILDX_CONFIG: configDir(cfg), BUILDX_BUILDER: BUILDER, AGENTLAB_CHECK_VOLUMES: inPool(cfg, 'volumes') };
+  const volumes = inPool(cfg, 'volumes');
+  return {
+    ...(made(cfg) ? { BUILDX_CONFIG: configDir(cfg), BUILDX_BUILDER: BUILDER } : {}),
+    ...(exists(volumes) ? { AGENTLAB_CHECK_VOLUMES: volumes } : {}),
+  };
 }
 
 export function buildEnv(cfg: Cluster): Record<string, string | undefined> {
