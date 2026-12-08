@@ -5,6 +5,7 @@ import { SafeFolder } from '@agentlab/platform/files/safe';
 import { readdirSync, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { vacuumInto } from './sqlite.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 // Throws unless every file this process opened since `before` (fd numbers) is the database `name` in `folder` or one
 // of its own sidecars there: SQLite opens them by path, so a part swapped for a link would show here as another file.
@@ -44,7 +45,7 @@ if (import.meta.main) {
   try {
     copyAgentDb(base, rel, dst, Number(busy));
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(errorText(error));
     process.exit(1);
   }
 }

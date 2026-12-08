@@ -17,6 +17,7 @@ import {
 } from './control.ts';
 import { describeJob, type JobDef } from './jobs.ts';
 import { listJobs, oneJob, viewOf, type Named } from './view.ts';
+import { errorText } from '../utils/text.ts';
 
 export type JobsApi = Client<typeof jobs>;
 
@@ -79,7 +80,7 @@ export function jobsApi(queues: readonly Queue[], defs: readonly JobDef[]): Jobs
           await act(queue, ref.id, input.action, input.by, view(queue));
           results.push({ ...ref, ok: true });
         } catch (error) {
-          results.push({ ...ref, ok: false, error: error instanceof Error ? error.message : String(error) });
+          results.push({ ...ref, ok: false, error: errorText(error) });
         }
       }
       return { results };

@@ -3,6 +3,7 @@
 import { forgetPath, mcpPath, PAIR_PATH, reportPath } from '@agentlab/core/local-rules';
 import { Paired, type PairRequest, type ReportRequest } from '@agentlab/core/local';
 import type { Config } from '../../utils/config.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export class HubRefused extends Error {
   readonly status: number; // 0 when the hub did not answer at all
@@ -35,7 +36,7 @@ async function send(hub: string, path: string, body: unknown, token = ''): Promi
       signal: AbortSignal.timeout(20_000),
     });
   } catch (e) {
-    throw new HubRefused(`the hub at ${hub} did not answer: ${e instanceof Error ? e.message : String(e)}`, 0);
+    throw new HubRefused(`the hub at ${hub} did not answer: ${errorText(e)}`, 0);
   }
   const text = await res.text();
   let json: unknown;

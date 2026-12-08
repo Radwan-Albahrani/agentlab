@@ -1,5 +1,6 @@
 // What a board holds that others read: its statuses, labels, projects and saved views.
-import { STATUS_TYPES, type StatusRole } from '@agentlab/core/docket-model';
+import type { StatusRole } from '@agentlab/core/docket-model';
+import { compareStatuses } from '@agentlab/core/docket-rules';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Ctx } from '../../../ctx.ts';
 import { labels, projects, statuses, views } from '../../../db/schema.ts';
@@ -7,17 +8,7 @@ import { labels, projects, statuses, views } from '../../../db/schema.ts';
 export type StatusRow = typeof statuses.$inferSelect;
 
 export function statusesOf(ctx: Ctx, board: string): StatusRow[] {
-  return ctx.db
-    .select()
-    .from(statuses)
-    .where(eq(statuses.board, board))
-    .all()
-    .sort(
-      (a, b) =>
-        STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) ||
-        a.position - b.position ||
-        a.name.localeCompare(b.name),
-    );
+  return ctx.db.select().from(statuses).where(eq(statuses.board, board)).all().sort(compareStatuses);
 }
 
 export function statusById(ctx: Ctx, board: string, id: string): StatusRow | undefined {

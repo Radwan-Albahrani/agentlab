@@ -9,6 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { connectors } from '../../connectors/index.ts';
 import type { Ctx } from '../../../utils/ctx.ts';
 import type { Answer } from './read.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export interface Spec {
   command: string[];
@@ -184,7 +185,7 @@ function said(stderr: string[]): string {
 
 function classify(server: string, error: unknown, stderr: string[]): McpError {
   if (error instanceof McpError) return error;
-  const why = error instanceof Error ? error.message : String(error);
+  const why = errorText(error);
   const log = said(stderr);
   if (AUTH_WORDS.test(log) || AUTH_WORDS.test(why)) {
     return new McpError('auth', `${server} needs a new sign-in${log ? `: ${log.split('\n').at(-1) ?? ''}` : ''}`);

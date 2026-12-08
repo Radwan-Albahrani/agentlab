@@ -1,9 +1,9 @@
 // Parsed JSON of no fixed shape, read field by field; and JSON as Python's json.dumps writes it, so files and
 // signatures the Python services wrote keep their bytes.
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from '@agentlab/core/json';
+
+export { isRecord };
 
 // an object as it is, anything else an empty one
 export function asRecord(value: unknown): Record<string, unknown> {

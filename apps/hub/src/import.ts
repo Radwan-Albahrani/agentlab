@@ -26,6 +26,7 @@ import type { HubDb } from './utils/db.ts';
 import { COMPANION_PARTS, MODES } from './utils/display.ts';
 import { ensurePerson } from './utils/people.ts';
 import { imports } from './utils/schema.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const KEPT_FOLDER = '.pre-redesign';
 
@@ -291,7 +292,7 @@ export function importHubFiles(opts: ImportOptions): string[] {
         });
         ran.push(name);
       } catch (error) {
-        const why = error instanceof Error ? error.message : String(error);
+        const why = errorText(error);
         log.error(`${step.file}: not imported (${why}); left where it is`);
         continue;
       }

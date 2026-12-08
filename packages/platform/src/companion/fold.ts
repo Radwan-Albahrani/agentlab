@@ -7,6 +7,7 @@ import type { Database } from 'bun:sqlite';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DECISION_KINDS, DECISION_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
+import { isRecord } from '@agentlab/core/json';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { ledgerRow, reviewRow } from './rows.ts';
 import { ledgerItems, reviews as reviewsTable } from './tables.ts';
@@ -29,7 +30,6 @@ export interface Folded {
   dropped: number; // store rows that held task records
 }
 
-const isRecord = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const oneOf = (v: unknown, allowed: readonly string[], fallback: string): string =>
   allowed.includes(text(v)) ? text(v) : fallback;

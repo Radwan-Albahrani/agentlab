@@ -3,6 +3,7 @@
 // App, then hands the verdict back (t3.handBack: done with approve | changes, its summary and link). Without a GitHub
 // App, or when the review ends without publishing, it answers refused and the agent reviews in its own chat. Only
 // reviews are handed over: a companion never merges as its App; merges run as the owner, in their own agent.
+import { prUrl } from '@agentlab/core/pull-rules';
 import { defineJob, handle } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, type Job } from 'bullmq';
@@ -31,7 +32,7 @@ export const handoverJob = defineJob({
   name: 'handover',
   schema: Handover,
   title: (d) => `Review ${d.repo}#${d.number} for Docket`,
-  link: (d) => ({ label: `${d.repo}#${d.number}`, href: `https://github.com/${d.repo}/pull/${d.number}` }),
+  link: (d) => ({ label: `${d.repo}#${d.number}`, href: prUrl(d) }),
 });
 
 // The job id of a hand-over: its own id, without ':'.

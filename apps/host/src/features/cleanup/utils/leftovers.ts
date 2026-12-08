@@ -20,7 +20,7 @@ import { buildCache } from '@agentlab/platform/storage/measure';
 import type { Host } from '../../../utils/context.ts';
 import { labels, stacks } from '../../stacks/index.ts';
 import { MOUNTS } from '../../storage/index.ts';
-import { hours } from './age.ts';
+import { DAY, hours } from './age.ts';
 import { entries, newest, size } from './walk.ts';
 
 export const CHECK_HOURS = 6; // a check run lasts minutes; its finished containers and volumes go after this
@@ -243,7 +243,7 @@ export function temps(dry: boolean, now = Date.now() / 1000, dir = tmpdir(), mou
       continue;
     }
     const age = now - newest(e.path);
-    if (age < TEMP_DAYS * 86400) {
+    if (age < TEMP_DAYS * DAY) {
       out.push(item('temp', e.name, 'skipped', `in use ${hours(age)} ago; goes after ${TEMP_DAYS} days`));
       continue;
     }

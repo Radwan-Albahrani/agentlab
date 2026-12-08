@@ -1,6 +1,6 @@
 // Pull requests through the agent's own gh sign-in: every `gh pr` call and how its answer reads, for Docket's runs and
 // the watches alike. A merge always pins the reviewed head, so a push that lands after the review is never merged.
-import type { PrRef } from '@agentlab/platform/utils/github-ref';
+import type { PrRef } from '@agentlab/core/pull-rules';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 
 export type Checks = '' | 'running' | 'passing' | 'failing';

@@ -1,6 +1,7 @@
 // Shared helpers: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
 import { readJsonLoose, writeFileAtomic } from '@agentlab/platform/files';
 import { asRecord, pyDumps } from '@agentlab/platform/utils/json';
+import { runProgram } from '@agentlab/platform/utils/process';
 import { chmodSync, chownSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
@@ -116,23 +117,6 @@ export function run(cmd: string[], opts: RunOptions = {}): [number, string] {
   return [code, out];
 }
 
-// A stream's whole text, each line of it handed to `onLine` as it arrives.
-async function collect(stream: ReadableStream<Uint8Array>, onLine?: (line: string) => void): Promise<string> {
-  const decoder = new TextDecoder();
-  let all = '';
-  let rest = '';
-  for await (const chunk of stream) {
-    const text = decoder.decode(chunk, { stream: true });
-    all += text;
-    if (!onLine) continue;
-    const lines = (rest + text).split('\n');
-    rest = lines.pop() ?? '';
-    for (const line of lines) onLine(line);
-  }
-  if (onLine && rest) onLine(rest);
-  return all;
-}
-
 // run, without blocking the process: for long commands that run side by side (image builds). Output is captured, and
 // each line goes to `onLine` while the command runs.
 export async function runAsync(
@@ -140,32 +124,19 @@ export async function runAsync(
   opts: Pick<RunOptions, 'check' | 'timeout' | 'env' | 'input'> & { onLine?: (line: string) => void } = {},
 ): Promise<[number, string]> {
   const check = opts.check ?? true;
-  const timeout = (opts.timeout ?? 600) * 1000;
-  const start = performance.now();
-  let p: ReturnType<typeof Bun.spawn>;
-  try {
-    p = Bun.spawn(cmd, {
-      stdin: opts.input === undefined ? 'ignore' : new Blob([opts.input]),
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout,
-      ...(opts.env ? { env: opts.env } : {}),
-    });
-  } catch {
+  const got = await runProgram(cmd, {
+    timeoutMs: (opts.timeout ?? 600) * 1000,
+    ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.input === undefined ? {} : { stdin: opts.input }),
+    ...(opts.onLine ? { onLine: opts.onLine, onStderrLine: opts.onLine } : {}),
+  });
+  if (got.timedOut) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
+  if (got.missing) {
     if (check) throw new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
     return [127, `${cmd[0]}: not installed`];
   }
-  const [stdout, stderr] = await Promise.all([
-    collect(p.stdout as ReadableStream<Uint8Array>, opts.onLine),
-    collect(p.stderr as ReadableStream<Uint8Array>, opts.onLine),
-  ]);
-  await p.exited;
-  // A child that handles the signal exits with a code of its own (docker build: 130), so the clock decides, not how it ended.
-  if (p.exitCode !== 0 && performance.now() - start >= timeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
-  const out = `${stdout}${stderr}`.trim();
-  const code = p.exitCode ?? 1; // killed by a signal: no exit code of its own
-  if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);
-  return [code, out];
+  if (check && got.code) throw new Failed(`${cmd.join(' ')} failed (${got.code}): ${got.out.slice(-3000)}`);
+  return [got.code, got.out];
 }
 
 // Seconds-based time, injectable in tests through spyOn.

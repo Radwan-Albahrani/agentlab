@@ -1,6 +1,7 @@
 // The server feature: the MCP server for the chosen level, behind the token, over streamable HTTP.
 import { Context, Data, Effect, Layer } from 'effect';
 import { startBridge, type Bridge, type BridgeOptions } from './utils/bridge.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export type { Bridge, BridgeOptions };
 export { startBridge };
@@ -24,7 +25,7 @@ export const ServerLive = Layer.succeed(Server, {
     Effect.tryPromise({
       try: () => startBridge(o),
       catch: (e) => {
-        const why = e instanceof Error ? e.message : String(e);
+        const why = errorText(e);
         return ServerFailed.of(
           /EADDRINUSE|in use/i.test(why) ? `port ${o.port} is in use by another program` : `could not listen: ${why}`,
         );

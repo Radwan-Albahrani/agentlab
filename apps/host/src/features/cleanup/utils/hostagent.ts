@@ -10,12 +10,12 @@ import { overCap } from '@agentlab/core/storage';
 import { askAccounts } from '../../../utils/accounts.ts';
 import type { Host } from '../../../utils/context.ts';
 import { measuredBudget } from '../../storage/index.ts';
+import { DAY } from './age.ts';
 import { trimCaches } from './caches.ts';
 import { entries, size } from './walk.ts';
 
 export const IDLE_DAYS = 7;
 export const T3_TREES = '.t3/worktrees'; // in the home: <project>/<name>
-const DAY = 86400;
 
 type Git = (args: string[]) => Promise<{ code: number; out: string }>;
 

@@ -160,7 +160,7 @@ export function personDisk(cfg: Cluster, a: AgentCfg): string[] {
   const img = `${cfg.data}/disks/${name}.img`;
   const others = cfg.agents.filter((b) => b.id !== a.id && config.person(b.owner) === name).map((b) => b.id);
   if (others.length) return [`keep the ${name} disk ${img}: used by their other agents (${others.join(', ')})`];
-  const real = exists(img) ? ` (${((statSync(img).blocks * 512) / 2 ** 30).toFixed(1)} GiB)` : '';
+  const real = exists(img) ? ` (${diskimages.gib(statSync(img).blocks * 512)})` : '';
   return [
     `keep the ${name} disk ${img}${real}: ${a.owner} has no other agent; remove it with \`${diskimages.removeCommand(name)}\``,
   ];
@@ -182,7 +182,7 @@ export async function remove(
   const next = edited(() => tomledit.removeAgent(text, agentId));
   const nextCfg = config.loads(next);
   const a = config.agent(cfg, agentId);
-  const size = isDir(a.path) ? `${(disks.du(a.path) / 2 ** 30).toFixed(1)} GiB` : 'missing';
+  const size = isDir(a.path) ? diskimages.gib(disks.du(a.path)) : 'missing';
   const planText = [
     `remove the [[agents]] block for ${agentId} from ${configPath}`,
     `stop and delete the stack agentlab-agent-${agentId} (its containers)`,

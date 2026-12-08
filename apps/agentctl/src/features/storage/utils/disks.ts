@@ -16,6 +16,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { SafeFolder } from '@agentlab/platform/files/safe';
+import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import { Budget } from '@agentlab/core/storage';
 import { basename, dirname, join } from 'node:path';
 import { agentDir, notAFolder, refused } from '../../agents/index.ts';
@@ -59,8 +60,6 @@ export interface Usage {
   used: number;
   avail: number;
 }
-
-const GIB = 2 ** 30;
 
 // resize2fs's record of every block a shrink overwrote: while it exists, the shrink may not have finished.
 export function undoFile(img: string): string {
@@ -287,7 +286,7 @@ export function grow(img: string, mnt: string, size: number): void {
 }
 
 function gib0(n: number): string {
-  return (n / GIB).toFixed(0);
+  return gigabytes(n, 0);
 }
 
 // Shrink toward `want`, never below the data plus HEADROOM; skips while one of its agents is mid-turn or the host

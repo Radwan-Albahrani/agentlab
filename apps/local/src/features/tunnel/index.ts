@@ -6,6 +6,7 @@ import { checkAddress, type Checked } from './utils/check.ts';
 import { ensureCloudflared } from './utils/cloudflared.ts';
 import { openQuick } from './utils/quick.ts';
 import type { Opened } from './types.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export type { Checked, Opened };
 export { checkAddress };
@@ -32,7 +33,7 @@ export const TunnelLive = Layer.succeed(Tunnel, {
   open: (c, said) =>
     Effect.tryPromise({
       try: () => open(c, said),
-      catch: (e) => TunnelFailed.of(e instanceof Error ? e.message : String(e)),
+      catch: (e) => TunnelFailed.of(errorText(e)),
     }),
   check: (address, token) => Effect.promise(() => checkAddress(address, token)),
 });

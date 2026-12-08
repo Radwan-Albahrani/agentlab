@@ -53,6 +53,7 @@ import * as t3 from './t3.ts';
 import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const THINKING = ':seedling: thinking…';
 
@@ -261,7 +262,7 @@ async function runSend(d: SendData, job: Job): Promise<void> {
       if (!res.ok) res = await t3.send(task.thread, d.text);
       if (!res.ok) throw new Error(t3.replyText(res) || 'T3 did not take it');
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
+      const why = errorText(error);
       const refused = !res.ok && res.refused === true;
       if (refused || lastTry(job)) {
         await chat.react(task.channel, d.ts, 'eyes', true);
@@ -838,7 +839,7 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
   try {
     dm = await chat.openDm(who);
   } catch (error) {
-    ledger.move(task, it, 'refused', (error instanceof Error ? error.message : String(error)).slice(0, 300));
+    ledger.move(task, it, 'refused', errorText(error).slice(0, 300));
     return;
   }
   const [thread, ts] = await chat.startThread(dm, task.title, firstSentence(noEmoji(text), 200) || 'Continued', {

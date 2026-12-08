@@ -1,3 +1,4 @@
+import { errorText } from '@agentlab/platform/utils/text';
 // Before anything is shown, the public address is tried the way the agent will use it: an MCP initialize with the
 // token must open a session, and the same request without it must be refused.
 
@@ -43,7 +44,7 @@ async function initialize(address: string, token: string, timeoutMs: number) {
   return { status: res.status, initialized: res.ok && text.includes('"serverInfo"') };
 }
 
-const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const reason = (e: unknown) => errorText(e);
 
 export async function checkAddress(
   address: string,

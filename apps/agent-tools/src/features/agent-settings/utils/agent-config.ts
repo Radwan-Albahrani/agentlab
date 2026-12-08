@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { ModelsView, TIERS, type Resolved, type Tier } from '@agentlab/core/models';
 import { dirname, join } from 'node:path';
 import { names } from '../../../companion/live.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const INSTRUCTIONS = '/etc/agent/agent-instructions.md';
 export const SETTINGS = join('.config', 'agent', 'settings.json'); // in the home; the Accounts app writes it
@@ -284,7 +285,7 @@ export function main(argv: readonly string[]): number {
     try {
       writeRtk(homedir());
     } catch (error) {
-      process.stderr.write(`rtk setup left as it was: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(`rtk setup left as it was: ${errorText(error)}\n`);
     }
     return 0;
   }

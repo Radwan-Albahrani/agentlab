@@ -2,6 +2,7 @@
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
+import { DAY } from '@agentlab/platform/utils/time';
 import { companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
 import {
@@ -21,7 +22,6 @@ import type { View } from './common.ts';
 
 type Json = Record<string, unknown>;
 
-export const DAY = 86400;
 export const LEDGER_SHOWN = 40; // the newest tasks the companion page carries whole (open ones always)
 const OPEN = new Set(['working', 'waiting', 'paused']);
 const BUSY = new Set(['queued', 'working', 'waiting', 'paused']); // paused: a usage limit T3 resumes from on its own

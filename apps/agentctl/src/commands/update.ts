@@ -45,6 +45,7 @@ import {
   writeAtomic,
   writeJson,
 } from '../utils/util.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const CHECK_EVERY_S = 300;
 
@@ -707,7 +708,7 @@ async function rollBack(
   error: unknown,
   scheduled: boolean,
 ): Promise<Failed> {
-  const why = error instanceof Error ? error.message : String(error);
+  const why = errorText(error);
   progress.send({ type: 'unhealthy' }, why);
   const done: string[] = [];
   if (previous && rollout.agentImageChanged(cfg)) {

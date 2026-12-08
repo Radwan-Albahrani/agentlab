@@ -37,6 +37,7 @@ import {
   which,
   writeAtomic,
 } from '../../../utils/util.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export interface PoolFolder {
   name: PoolFolderName;
@@ -202,7 +203,7 @@ export async function job(cfg: Cluster, name: string): Promise<void> {
       `${gb(bytes)}; ${beforePool(f)} is kept until you remove it`,
     );
   } catch (error) {
-    const said = error instanceof Error ? error.message : String(error);
+    const said = errorText(error);
     await event(
       cfg,
       `${f.path} could not move into the agents' pool`,

@@ -5,6 +5,7 @@ import { signApproval } from '@agentlab/platform/auth/approval';
 import type { FailReason, Send } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
 import type { Runtime } from '../runtime.service.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update';
 
@@ -16,7 +17,7 @@ export function keyApprover(path: string, log: Logger): NonNullable<Runtime['app
     try {
       pem = readFileSync(path, 'utf8');
     } catch (error) {
-      log.error(`${NO_APPROVAL_KEY} (${path}: ${error instanceof Error ? error.message : String(error)})`);
+      log.error(`${NO_APPROVAL_KEY} (${path}: ${errorText(error)})`);
       return { unsigned: NO_APPROVAL_KEY };
     }
     return { approval: signApproval(pem, 'chat', button) };

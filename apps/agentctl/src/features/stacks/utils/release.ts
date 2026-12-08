@@ -9,6 +9,7 @@ import { hashTree } from '../../../utils/treehash.ts';
 import { Failed, isFile, readText, run } from '../../../utils/util.ts';
 import * as commands from './commands.ts';
 import { LAYOUT, LAYOUT_FILE, STATIC, WEB_KEY } from './layout.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 // The folders the web app is built from (what its Dockerfile copied), and what every install reads.
 const WEB_FOLDERS = ['apps/web', 'packages/core', 'packages/ui'];
@@ -89,7 +90,7 @@ if (import.meta.main) {
   try {
     process.stdout.write(`${finish(release, flag === '--previous' && previous ? previous : null)}\n`);
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(`${errorText(error)}\n`);
     process.exit(1);
   }
 }

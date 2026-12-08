@@ -1,6 +1,8 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { agentKey, companionKey } from '../../../utils/display.ts';
 import { budgetDisk, peopleDisks, type Disk } from '../../../utils/disks.ts';
+import { gigabytes } from '@agentlab/core/size-rules';
+import { DAY } from '@agentlab/platform/utils/time';
 import { adapter } from '@agentlab/core/chat-apps';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
@@ -21,7 +23,6 @@ import type { Snapshot } from '../../../upstream/host.ts';
 import { watcherAlive } from '../../../upstream/host.ts';
 import type { Summary } from '../../../upstream/agents.ts';
 
-export const DAY = 86400;
 export const T3_WAIT_WARN_H = 6; // past the updater's own wait, after which it restarts T3 anyway
 export type Tone = 'bad' | 'warn' | 'info';
 const TONE_ORDER: Record<Tone, number> = { bad: 0, warn: 1, info: 2 };
@@ -262,7 +263,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
 function* full(disk: Disk, about: string, title: string, budget = false): Generator<Need> {
   const pct = (100 * disk.used) / disk.size;
   if (pct < 80) return;
-  const gib = (n: number, digits: number) => `${(n / 2 ** 30).toFixed(digits)} GB`;
+  const gib = (n: number, digits: number) => `${gigabytes(n, digits)} GB`;
   const detail = budget
     ? `${gib(disk.used, 0)} of ${gib(disk.size, 0)} used.`
     : `${gib(disk.avail, 1)} left of ${gib(disk.size, 0)}.`;

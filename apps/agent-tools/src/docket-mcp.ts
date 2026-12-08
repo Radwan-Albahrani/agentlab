@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CHANNELS_RELAY_URL, KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/core/mcp';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const KEY = join(homedir(), KEY_FILE);
 const TIMEOUT_MS = 120_000;
@@ -52,7 +53,7 @@ export async function relay(line: string, thread: string, to = DOCKET): Promise<
     if (res.ok) raw = (await res.text()).trim();
     else why = `${name} refused this chat (${res.status})`;
   } catch (error) {
-    why = `${name} is not reachable: ${error instanceof Error ? error.message : String(error)}`;
+    why = `${name} is not reachable: ${errorText(error)}`;
   }
   const id = idOf(message);
   if (raw || id === undefined || id === null) return raw;

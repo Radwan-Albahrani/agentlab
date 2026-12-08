@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { backoffMs } from '../../../../packages/platform/src/utils/backoff.ts';
-import { prLinks, prRef } from '../../../../packages/platform/src/utils/github-ref.ts';
 import { errorText, escapeRegExp, namesWord } from '../../../../packages/platform/src/utils/text.ts';
 import { pyDumps } from '../../../../packages/platform/src/utils/json.ts';
 import { fromIso, stamp } from '../../../../packages/platform/src/utils/time.ts';
@@ -25,13 +24,6 @@ test('namesWord takes a whole word only', () => {
   expect(namesWord('api', 'fix the api please')).toBe(true);
   expect(namesWord('api', 'fix the api-gateway')).toBe(false);
   expect(namesWord('api', 'the API', { ignoreCase: true })).toBe(true);
-});
-
-test('a PR as a link or owner/repo#N', () => {
-  expect(prRef('see https://github.com/acme/api/pull/12')).toEqual({ repo: 'acme/api', number: 12 });
-  expect(prRef(' acme/api#7 ')).toEqual({ repo: 'acme/api', number: 7 });
-  expect(prRef('acme/api#7 and more')).toBeUndefined();
-  expect(prLinks('github.com/a/b/pull/1, github.com/a/b/pull/1')).toHaveLength(2);
 });
 
 test('backoff doubles from its base up to its cap', () => {

@@ -9,6 +9,7 @@ import * as chat from './chat/index.ts';
 import * as jobs from './jobs.ts';
 import * as t3 from './t3.ts';
 import { say } from '@agentlab/platform/chat/when';
+import { errorText } from '@agentlab/platform/utils/text';
 
 type JobsApi = Client<typeof jobsCalls>;
 
@@ -194,7 +195,7 @@ export function listing(listed: Listed[], down: string[]): string {
 }
 
 function why(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 async function actOn(picked: Listed[], verb: Verb, by: string): Promise<string> {

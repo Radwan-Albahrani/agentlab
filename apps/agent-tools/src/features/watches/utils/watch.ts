@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { KEY_HEADER, PORT } from '@agentlab/core/accounts';
 import { CallError, client, type Client } from '@agentlab/core';
 import { watchOver, watchOwner, type ActInput, type Verdict, type WatchView } from '@agentlab/core/watch';
-import { prRef } from '@agentlab/platform/utils/github-ref';
+import { prRef } from '@agentlab/core/pull-rules';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
 

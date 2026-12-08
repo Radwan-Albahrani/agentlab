@@ -23,6 +23,7 @@ import { identifier } from './inbox.ts';
 import { issueFor } from './features/issues/index.ts';
 import { positionBefore } from './positions.ts';
 import { isRunning, moved, pickUp, runOf } from './features/runs/index.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export interface MoveOutcome {
   issue: string; // the identifier it had
@@ -61,7 +62,7 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
     try {
       found = issueFor(ctx, who, ref, 'work');
     } catch (error) {
-      out.push({ issue: ref, moved: false, to: '', why: error instanceof Error ? error.message : String(error) });
+      out.push({ issue: ref, moved: false, to: '', why: errorText(error) });
       continue;
     }
     const { issue, board: from } = found;

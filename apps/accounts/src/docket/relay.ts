@@ -18,6 +18,7 @@ import { Effect } from 'effect';
 import type { ChatsShape } from '../layers.ts';
 import { keyMatches } from './link.ts';
 import type { DocketLink } from './link.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 const NAME = 'docket'; // one of connectors.RESERVED
 const RELAY = '/usr/local/bin/docket-mcp';
@@ -95,7 +96,7 @@ export function relayServer(ctx: Ctx, owners: ChatsShape, link: DocketLink, chan
       try {
         out = (await client.mcp({ thread, ...(who ? { companion: who } : {}), message: msg })).message;
       } catch (error) {
-        out = rpcError(msg, `Docket is unreachable: ${error instanceof Error ? error.message : String(error)}`);
+        out = rpcError(msg, `Docket is unreachable: ${errorText(error)}`);
       }
     }
     if (out === null || out === undefined) return reply.code(202).send();

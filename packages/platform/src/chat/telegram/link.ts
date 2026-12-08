@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger } from '../../log/index.ts';
 import { asRecord as rec, asString as str } from '../../utils/json.ts';
+import { errorText } from '../../utils/text.ts';
 
 export const API = 'https://api.telegram.org';
 export const POLL_SECONDS = 50;
@@ -81,7 +82,7 @@ export class TelegramLink {
 
   // Text for a log line or an error, never holding the bot token.
   scrub(text: unknown): string {
-    let s = text instanceof Error ? text.message : String(text);
+    let s = errorText(text);
     try {
       s = s.replaceAll(this.token(), '<token>');
     } catch {

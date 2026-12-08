@@ -10,6 +10,7 @@ import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { ID, log } from './config.ts';
 import * as t3 from './t3.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices
 
@@ -43,7 +44,7 @@ export function parse(words: string): Command | null {
 }
 
 function why(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 // Start the watch, answered in the thread it was asked in; its first notice follows right away.

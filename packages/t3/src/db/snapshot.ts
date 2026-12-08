@@ -2,6 +2,7 @@
 // bridge (contracts' `bridge.read`, `bridge.record`, `bridge.routing`): a chat's snapshot, the chats with an open run,
 // what a side answer tells of a chat, the projects.
 import { readKey, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
+import { isRecord } from '@agentlab/core/json';
 import { and, asc, desc, eq, gt, inArray, isNull, like, max, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { stopCause } from '../ended.ts';
@@ -21,7 +22,7 @@ type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit'>;
 export type Child = [string, string | null, string | null, boolean];
 
 function isJson(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+  return isRecord(v);
 }
 
 function list(v: unknown): Json[] {

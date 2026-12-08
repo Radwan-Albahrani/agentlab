@@ -1,7 +1,9 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { dirname } from 'node:path';
+import { isRecord } from '@agentlab/core/json';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
+import { person } from '@agentlab/core/person-rules';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
@@ -309,7 +311,7 @@ export function repr(value: unknown): string {
 }
 
 function isTable(v: unknown): v is Table {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+  return isRecord(v);
 }
 
 function isInt(v: unknown): v is number {
@@ -506,13 +508,7 @@ function hostAgentProjects(given: unknown, problems: string[]): HostAgentProject
   return out;
 }
 
-// An owner's storage name: their email as a slug (sara@example.com -> sara-example-com)
-export function person(email: string): string {
-  return email
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
+export { person };
 
 function storage(raw: Table, problems: string[]): Table {
   const s = section(raw['storage'] ?? {}, 'storage', problems);

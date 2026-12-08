@@ -46,6 +46,7 @@ import {
   type Transport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
+import { errorText } from '../../utils/text.ts';
 
 export const MAX_UPLOAD = 10 * 1024 * 1024; // a file in a server without boosts (10 MiB); larger ones are skipped
 export const MAX_DOWNLOAD = 100 * 1024 * 1024;
@@ -250,7 +251,7 @@ export class DiscordTransport implements Transport {
 
   // Text for a log line or an error, never holding the bot token.
   scrub(text: unknown): string {
-    let s = text instanceof Error ? text.message : String(text);
+    let s = errorText(text);
     try {
       s = s.replaceAll(this.token(), '<token>');
     } catch {

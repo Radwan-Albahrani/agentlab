@@ -6,6 +6,7 @@
 import { writeSync } from 'node:fs';
 import * as look from './look.ts';
 import { OUT, writeNow } from './util.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const VERBOSE_ENV = 'AGENTLAB_VERBOSE';
 export const WIDTH = 80; // every plain line fits a terminal this wide
@@ -130,7 +131,7 @@ export class Steps {
     try {
       value = await fn();
     } catch (error) {
-      this.failure = { label, error: error instanceof Error ? error.message : String(error) };
+      this.failure = { label, error: errorText(error) };
       this.finish('bad', label, 'failed');
       throw error;
     }
@@ -202,7 +203,7 @@ export class Steps {
       this.release();
       return false;
     }
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorText(error);
     const { headline, lines } = look.failureOf(message);
     const w = this.width();
     const body: look.PanelLine[] = [{ text: headline, role: 'title' }];

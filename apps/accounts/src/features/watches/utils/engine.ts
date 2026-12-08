@@ -17,7 +17,7 @@ import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
-import { prRef } from '@agentlab/platform/utils/github-ref';
+import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
 import { connectors } from '../../connectors/index.ts';
 import type { Ctx } from '../../../utils/ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../../../db/index.ts';
@@ -48,6 +48,7 @@ import {
 } from './spec.ts';
 import * as store from './store.ts';
 import { freshWatch, LIMITS, watchOver, type WatchState } from '../watch.machine.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';
 export const MAX_ACTIVE = 5;
@@ -124,16 +125,13 @@ export function folder(d: store.Store, id: string): string {
 }
 
 function why(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 500);
+  return errorText(error).slice(0, 500);
 }
 
 // The agent's watch cards on the hub, which chat notices point at for what they never carry; '' with no hub domain.
 export function hubOf(ctx: Ctx): string {
   return ctx.env.hubDomain ? `https://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
 }
-
-// A PR's link built from its repository and number, never taken from a hand-over.
-const prLink = (pr: { repo: string; number: number }) => `https://github.com/${pr.repo}/pull/${pr.number}`;
 
 function must(d: store.Store, id: string): store.WatchRow {
   const row = store.watchRow(d, id);

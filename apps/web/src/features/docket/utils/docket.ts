@@ -14,12 +14,13 @@ import type {
   StatusRole as DocketRole,
   Waits as DocketWaits,
 } from '@agentlab/core/docket';
-import { actorKey as keyOf, isClosedType, priorityRank, STATUS_TYPES } from '@agentlab/core/docket-rules';
+import { actorKey as keyOf, compareStatuses, isClosedType, priorityRank } from '@agentlab/core/docket-rules';
 import { ago, plural, span, thousands, upcoming } from '../../../shared/utils/format';
 
 // Docket's rules, as core has them for the backends too.
 export {
   isClosedType,
+  namesBoard,
   priorityRank,
   roleAtLeast,
   shownFileUrl,
@@ -34,11 +35,10 @@ export {
 /** Docket keeps epoch milliseconds; the hub's clocks and words count seconds. */
 export const sec = (ms: number) => ms / 1000;
 
-type Ordered = Pick<DocketStatus, 'type' | 'position'>;
+type Ordered = Pick<DocketStatus, 'type' | 'position'> & { name?: string };
 
 /** Statuses as Linear shows them: by type, then their position within it. */
-export const orderStatuses = <S extends Ordered>(list: S[]): S[] =>
-  [...list].toSorted((a, b) => STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) || a.position - b.position);
+export const orderStatuses = <S extends Ordered>(list: S[]): S[] => [...list].toSorted(compareStatuses);
 
 export type StatusShape = 'dashed' | 'empty' | 'pie' | 'check' | 'cross';
 
@@ -305,11 +305,6 @@ export function deleteLines(b: { name: string; kind: DocketBoardKind; linear: bo
   ];
 }
 
-/** Whether `typed` names the board, as Docket checks it: its key in any case, or its name. */
-export function namesBoard(b: { key: string; name: string }, typed: string): boolean {
-  const t = typed.trim().replace(/\s+/g, ' ');
-  return t.toUpperCase() === b.key || t.toLowerCase() === b.name.toLowerCase();
-}
 export const ROLE_HELP: Record<DocketBoardRole, string> = {
   owner: 'Changes the board, its members and settings',
   member: 'Creates, edits and moves issues',

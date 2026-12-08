@@ -1,5 +1,6 @@
 // A board deleted for good by one of its owners: its jobs cancelled and its agents' runs stopped first, then the board
 // and everything on it in one transaction, then its uploaded files and its Linear key. Nothing in Linear changes.
+import { namesBoard } from '@agentlab/core/docket-rules';
 import { eq, inArray, or } from 'drizzle-orm';
 import { ownedBoard, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
@@ -7,12 +8,6 @@ import { boards, issues, mentionRuns, relations } from './db/schema.ts';
 import type { FileStore } from './files.ts';
 import { dropKey, type LinearDeps } from './features/linear-sync/index.ts';
 import { isRunning } from './features/runs/index.ts';
-
-// Whether `typed` names the board: its key (any case) or its name.
-export function names(board: BoardRow, typed: string): boolean {
-  const t = typed.trim().replace(/\s+/g, ' ');
-  return t.toUpperCase() === board.key || t.toLowerCase() === board.name.toLowerCase();
-}
 
 export async function deleteBoard(
   ctx: Ctx,
@@ -22,7 +17,7 @@ export async function deleteBoard(
   typed: string,
 ): Promise<BoardRow> {
   const board = ownedBoard(ctx, who, ref);
-  if (!names(board, typed)) throw new DocketError(`Type ${board.key} to delete the board.`);
+  if (!namesBoard(board, typed)) throw new DocketError(`Type ${board.key} to delete the board.`);
   const by = `person:${who.email}`;
   const ids = ctx.db
     .select({ id: issues.id })

@@ -26,6 +26,8 @@
 import { mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { client } from '@agentlab/core';
+import { gigabytes } from '@agentlab/core/size-rules';
+import { convertWords } from '@agentlab/core/convert-rules';
 import { host } from '@agentlab/core/host';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { refused } from '../../agents/index.ts';
@@ -118,42 +120,14 @@ export function progress(cfg: Cluster, disk: string): Progress | null {
   return isObject(got) && typeof got['state'] === 'string' ? (got as unknown as Progress) : null;
 }
 
-function minutes(s: number): string {
-  return s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : `${(s / 3600).toFixed(0)} h`;
-}
-
-// The one line `agentctl status` and doctor print (the hub words it the same way); '' once done.
+// The one line `agentctl status` and doctor print (the hub words it the same way, in core); '' once done.
 export function line(p: Progress, running: boolean): string {
-  const head = 'ext4 → btrfs · ';
-  const { state } = p;
-  if (['starting', 'copying', 'waiting', 'switching'].includes(state) && !running) {
-    return `${head}Stopped (interrupted): the next agentctl apply resumes it`;
-  }
-  switch (state) {
-    case 'starting':
-      return `${head}Starting`;
-    case 'copying': {
-      const copied = p.copied ?? 0;
-      const n = p.passes ?? 1;
-      if (!p.fresh || !p.data) return `${head}Catching up (pass ${n}) · ${(copied / 2 ** 30).toFixed(1)} GB so far`;
-      const eta = p.eta ?? 0;
-      const left = eta ? ` · ~${minutes(eta)} left` : '';
-      const pct = Math.min(99, Math.floor((100 * copied) / p.data));
-      return `${head}Copying ${pct}% · ${(copied / 2 ** 30).toFixed(0)} of ${(p.data / 2 ** 30).toFixed(0)} GB${left}`;
-    }
-    case 'waiting': {
-      const busy = p.busy ?? [];
-      return `${head}Copied · switches when its agents are idle${busy.length ? ` (${busy.join(', ')} mid-turn)` : ''}`;
-    }
-    case 'switching':
-      return `${head}Switching (back in seconds)`;
-    case 'paused':
-      return `${head}Paused: ${p.why || 'stopped'} · sudo agentctl apply retries`;
-    case 'blocked':
-      return `${head}Waiting for ${p.why} · sudo agentctl update installs it`;
-    case 'done':
-      return '';
-  }
+  const words = convertWords(p, running, {
+    interrupted: 'the next agentctl apply resumes it',
+    paused: ' · sudo agentctl apply retries',
+    blocked: ' · sudo agentctl update installs it',
+  });
+  return words.text ? `ext4 → btrfs · ${words.text}` : '';
 }
 
 // Every conversion under way: disk -> [moving along (not stopped, paused or blocked), its line].
@@ -360,7 +334,7 @@ export async function job(cfg: Cluster, disk: string, sleep: Sleep = clock.sleep
       }
       p.passes = 0;
       await s.copy(false, floor, sleep, meter(cfg, disk, p, fresh));
-      await move(cfg, disk, p, 'waiting', `${(p.data / 2 ** 30).toFixed(0)} GiB copied`);
+      await move(cfg, disk, p, 'waiting', `${gigabytes(p.data, 0)} GiB copied`);
     }
     s.ready(); // mounted again if the job came back to a copy made before
     for (;;) {
@@ -410,10 +384,8 @@ function room(cfg: Cluster, u: disks.Unit): number {
   const hostUse = disks.io.usage(dirname(u.image));
   const floor = hostUse ? disks.reserveBytes(cfg, hostUse.size) : 0;
   if (!use || !hostUse || hostUse.avail - use.used * disks.HEADROOM < floor) {
-    const data = use ? `${(use.used / 2 ** 30).toFixed(0)} GiB` : 'its data';
-    throw new Failed(
-      `the host needs room for a copy of ${data} and still its reserve (${(floor / 2 ** 30).toFixed(0)} GiB)`,
-    );
+    const data = use ? `${gigabytes(use.used, 0)} GiB` : 'its data';
+    throw new Failed(`the host needs room for a copy of ${data} and still its reserve (${gigabytes(floor, 0)} GiB)`);
   }
   return floor;
 }
@@ -518,9 +490,7 @@ export class Staged {
         proc.kill();
         await proc.exited;
         this.drop();
-        throw new Failed(
-          `the host came down to its reserve (${(floor / 2 ** 30).toFixed(0)} GiB free): the copy was dropped`,
-        );
+        throw new Failed(`the host came down to its reserve (${gigabytes(floor, 0)} GiB free): the copy was dropped`);
       }
       if (waited > COPY_FOR_S) {
         proc.kill();
@@ -631,7 +601,7 @@ async function swap(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: 
     u.name,
     p,
     'done',
-    `${(p.data / 2 ** 30).toFixed(0)} GiB on ext4, ${(now / 2 ** 30).toFixed(0)} GiB on btrfs (compressed)`,
+    `${gigabytes(p.data, 0)} GiB on ext4, ${gigabytes(now, 0)} GiB on btrfs (compressed)`,
   );
   return true;
 }

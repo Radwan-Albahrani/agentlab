@@ -6,10 +6,11 @@ import { stuckAt, stuckQueued } from '@agentlab/core/docket-model';
 import { Data, Effect, PubSub } from 'effect';
 import { useLogger, withLogger } from 'evlog/effect';
 import type { Ctx } from '../../../ctx.ts';
+import { errorText } from '@agentlab/platform/utils/text';
 
 export class QueueUnreachable extends Data.TaggedError('QueueUnreachable')<{ why: string; message: string }> {
   static of(error: unknown) {
-    const why = `the run-stuck job was not queued: ${error instanceof Error ? error.message : String(error)}`;
+    const why = `the run-stuck job was not queued: ${errorText(error)}`;
     return new QueueUnreachable({ why, message: why });
   }
 }
