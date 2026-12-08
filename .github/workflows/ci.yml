@@ -34,7 +34,7 @@ defaults:
 jobs:
   # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
   # members over twenty (a folder over 20 files in pieces), dealt by main's measured lint times (the timings job), and the web app's folders (each screen
-  # its own) with its tests over six, dealt by their files. A pull request lints only what its diff reaches (the
+  # its own) with its tests over eight (a folder over 12 files in pieces), dealt by their files. A pull request lints only what its diff reaches (the
   # members it changes and their dependents; the web app when it or its tests change). oxlint is started once in setup:
   # its first start reads it from the restored cache, up to 4 s on a cold runner, and that is setup's time, not the
   # lint's. Agentlab's own rules (scripts/lint, a JS plugin: its runtime starts in every oxlint run, 0.5-1 s) are not the
@@ -67,12 +67,14 @@ jobs:
           - { part: workspace, shard: 18, of: 20 }
           - { part: workspace, shard: 19, of: 20 }
           - { part: workspace, shard: 20, of: 20 }
-          - { part: web, shard: 1, of: 6 }
-          - { part: web, shard: 2, of: 6 }
-          - { part: web, shard: 3, of: 6 }
-          - { part: web, shard: 4, of: 6 }
-          - { part: web, shard: 5, of: 6 }
-          - { part: web, shard: 6, of: 6 }
+          - { part: web, shard: 1, of: 8 }
+          - { part: web, shard: 2, of: 8 }
+          - { part: web, shard: 3, of: 8 }
+          - { part: web, shard: 4, of: 8 }
+          - { part: web, shard: 5, of: 8 }
+          - { part: web, shard: 6, of: 8 }
+          - { part: web, shard: 7, of: 8 }
+          - { part: web, shard: 8, of: 8 }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
@@ -113,7 +115,7 @@ jobs:
         run: |
           paths=(apps/web/src/features/*/ apps/web/src/app apps/web/src/shared packages/ui/src apps/web/vite.config.ts
             tests/web/*/ tests/web/playwright.config.ts tests/ui)
-          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 12 "${paths[@]}")
           echo "paths: ${mine[*]}"
           # every rule but the JS plugins' (StyleX's, in the build job; agentlab's, in the types job): they are slow to
           # start; the config stays beside the web one, as its overrides' paths are the repo's
