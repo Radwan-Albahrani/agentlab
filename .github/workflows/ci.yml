@@ -90,7 +90,10 @@ jobs:
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
           jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("agentlab/") | not))' .oxlintrc.json >.oxlintrc.diag.json
-          for v in noplug plug noplug plug; do
+          tg=(node_modules/@oxlint-tsgolint/*/tsgolint)
+          s=$(date +%s%N); "${tg[0]}" --version >/dev/null 2>&1; echo "DIAG tsgolint --version: $((($(date +%s%N) - s) / 1000000)) ms"
+          s=$(date +%s%N); bun ./node_modules/.bin/oxlint --type-aware --format=default scripts/ci/budget.sh scripts/ci/deal.ts >/dev/null 2>&1; echo "DIAG one-file typeaware: $((($(date +%s%N) - s) / 1000000)) ms"
+          for v in noplug plug; do
             c=(); [ $v = noplug ] && c=(-c .oxlintrc.diag.json)
             echo "DIAG $v: $(bun ./node_modules/.bin/oxlint "${c[@]}" --format=default --disable-nested-config --type-aware --deny-warnings "${mine[@]}" 2>&1 | grep -o 'Finished in.*')"
           done
