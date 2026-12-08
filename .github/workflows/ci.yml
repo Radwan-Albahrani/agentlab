@@ -37,7 +37,8 @@ jobs:
   # its own) with its tests over four, dealt by their files. A pull request lints only what its diff reaches (the
   # members it changes and their dependents; the web app when it or its tests change). oxlint is started once in setup:
   # its first start reads it from the restored cache, up to 4 s on a cold runner, and that is setup's time, not the
-  # lint's.
+  # lint's. Agentlab's own rules (scripts/lint, a JS plugin: its runtime starts in every oxlint run, 0.5-1 s) are not the
+  # shards': they run once over the whole repo in the types job (lint (layout)).
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
@@ -91,11 +92,13 @@ jobs:
           echo "members: ${mine[*]}"
           # the type-aware lint's first run in a job reads tsgolint and the TypeScript libraries off a cold disk (3 s and
           # more, the same shard then takes 2-3 s): started once on one small file, outside the budget, as setup does oxlint
+          jq '.jsPlugins |= map(select(.name != "agentlab")) | .rules |= with_entries(select(.key | startswith("agentlab/") | not))' .oxlintrc.json \
+            >.oxlintrc.ci.json
           s=$(date +%s%N)
-          bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware scripts/ci/budget.sh scripts/ci/deal.ts >/dev/null
+          bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --disable-nested-config --type-aware scripts/ci/budget.sh scripts/ci/deal.ts >/dev/null
           echo "started the type-aware lint once: $((($(date +%s%N) - s) / 1000000)) ms"
           scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- \
-            bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
+            bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
       - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
@@ -104,9 +107,9 @@ jobs:
             tests/web/*/ tests/web/playwright.config.ts tests/ui)
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
           echo "paths: ${mine[*]}"
-          # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job; the config stays
-          # beside the web one, as its overrides' paths are the repo's
-          jq '.jsPlugins |= map(select(.name != "stylex")) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.web.json \
+          # every rule but the JS plugins' (StyleX's, in the build job; agentlab's, in the types job): they are slow to
+          # start; the config stays beside the web one, as its overrides' paths are the repo's
+          jq '.jsPlugins |= map(select(.name != "stylex" and .name != "agentlab")) | .rules |= with_entries(select(.key | startswith("stylex/") or startswith("agentlab/") | not))' .oxlintrc.web.json \
             >.oxlintrc.web.ci.json
           scripts/ci/budget.sh 5 "lint (web $SHARD)" -- bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
 
@@ -131,6 +134,16 @@ jobs:
         run: ../../scripts/ci/budget.sh 2 'typecheck (ui tests)' -- bun check --no-script
       - run: scripts/ci/budget.sh 2 format -- bun run format:check
       - run: scripts/ci/budget.sh 2 boundaries -- bun run boundaries
+      # agentlab's own lint rules alone (the plugin's), over the whole repo: the workspace's config and the web app's
+      - run: |
+          for c in .oxlintrc.json .oxlintrc.web.json; do
+            jq '{"$schema", jsPlugins: (.jsPlugins | map(select(.name == "agentlab"))), plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("agentlab/"))))}' \
+              $c >.oxlintrc.layout.${c#.oxlintrc.}
+          done
+          scripts/ci/budget.sh 4 'lint (layout)' -- \
+            bun ./node_modules/.bin/oxlint -c .oxlintrc.layout.json --disable-nested-config --deny-warnings packages apps scripts tests
+          scripts/ci/budget.sh 4 'lint (layout web)' -- \
+            bun ./node_modules/.bin/oxlint -c .oxlintrc.layout.web.json --deny-warnings packages/ui/src apps/web/src apps/web/vite.config.ts tests/web tests/ui
       - if: steps.setup.outputs.shell == 'true'
         run: scripts/ci/budget.sh 15 shellcheck -- scripts/check.sh shell
 

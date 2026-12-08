@@ -19,3 +19,5 @@ playwright-report/
 tests/web/.shard.txt
 tests/web/.report.json
 .oxlintrc.web.ci.json
+.oxlintrc.ci.json
+.oxlintrc.layout*.json
