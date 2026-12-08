@@ -13,7 +13,7 @@
 import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/core/watch';
 import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
 
-export { MAX_HOURS, NEEDS, WATCH_STATES, type NeedKind, type WatchState } from '@agentlab/core/watch';
+export { MAX_HOURS, NEEDS, WATCH_STATES, watchOver, type NeedKind, type WatchState } from '@agentlab/core/watch';
 
 export interface Need {
   kind: NeedKind;
@@ -367,8 +367,4 @@ export function canMove(snapshot: WatchSnapshot, event: WatchEvent): boolean {
 export function moveWatch(snapshot: WatchSnapshot, event: WatchEvent): WatchSnapshot {
   if (!snapshot.can(event)) throw new Error(`a watch ${watchState(snapshot)} cannot take ${event.type}`);
   return transition(watchMachine, snapshot, event)[0];
-}
-
-export function watchOver(state: WatchState): boolean {
-  return state === 'done' || state === 'stopped' || state === 'expired';
 }

@@ -1,6 +1,7 @@
 // The run's pull request as GitHub shows it, through the agent's own gh sign-in.
 import { Effect } from 'effect';
 import { isRecord, str } from '../../files.ts';
+import { ghPr } from '../../utils/github.ts';
 import type { Facts, PrState } from '../pipeline.ts';
 import type { GitHubFailed } from './errors.ts';
 import { GitHub } from './services.ts';
@@ -11,7 +12,7 @@ export function prState(facts: Facts): Effect.Effect<PrState | undefined, GitHub
     if (!facts.pr) return undefined;
     const github = yield* GitHub;
     const fields = 'state,statusCheckRollup,files,isDraft,headRefOid';
-    const r = yield* github.gh(['pr', 'view', String(facts.pr.number), '-R', facts.pr.repo, '--json', fields]);
+    const r = yield* github.gh(ghPr.view(facts.pr, fields));
     if (r.code) return undefined;
     return parsed(r.out);
   });

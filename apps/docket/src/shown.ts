@@ -1,6 +1,6 @@
 // What people see: a board, an issue whole, their boards with counts, and for admins the counts of boards they are not
 // on (never a title, a name of a private board, or a comment).
-import { REACTIONS, ESTIMATES, RUNNING, actorKey, type Tool } from '@agentlab/core/docket-model';
+import { REACTIONS, ESTIMATES, RUNNING, actorKey, isClosedType, type Tool } from '@agentlab/core/docket-model';
 import { repoFolder } from '@agentlab/docket';
 import type { Board, Counts, Issue, IssueCard } from '@agentlab/core/docket';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -55,7 +55,7 @@ export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const out: Counts = { open: 0, ready: 0, working: 0, review: 0, waiting: 0 };
   for (const i of live) {
     const s = roles.get(i.status);
-    if (s && s.type !== 'completed' && s.type !== 'canceled') out.open++;
+    if (s && !isClosedType(s.type)) out.open++;
     if (s?.role === 'ready') out.ready++;
     if (s?.role === 'working') out.working++;
     if (s?.role === 'review') out.review++;
@@ -236,7 +236,7 @@ function closedAt(issue: IssueRow): number {
 }
 
 function closedIds(all: { id: string; type: string }[]): Set<string> {
-  return new Set(all.filter((s) => s.type === 'completed' || s.type === 'canceled').map((s) => s.id));
+  return new Set(all.filter((s) => isClosedType(s.type)).map((s) => s.id));
 }
 
 export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<Board> {

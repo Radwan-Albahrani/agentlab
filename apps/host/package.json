@@ -6,6 +6,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@agentlab/companion-store": "workspace:*",
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
     "bullmq": "6.7.10",

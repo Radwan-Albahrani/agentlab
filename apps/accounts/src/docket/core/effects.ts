@@ -11,6 +11,7 @@ import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
 import { haltOf, restoreTurn, saveTurn, stageOf, stuckOf, turnStep } from '@agentlab/docket';
 import { modelsLine } from '@agentlab/review/triage';
 import { effects, handovers, runs } from '../../db/index.ts';
+import { ghPr } from '../../utils/github.ts';
 import { seen, type ChatRuns } from '../chats.ts';
 import type { Lane, Owed } from '../owed.ts';
 import {
@@ -374,7 +375,7 @@ function prReady(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFaile
     const pr = run.facts.pr;
     if (pr && (yield* prState(run.facts))?.draft !== false) {
       const github = yield* GitHub;
-      const r = yield* github.gh(['pr', 'ready', String(pr.number), '-R', pr.repo]); // out of draft: the review starts
+      const r = yield* github.gh(ghPr.ready(pr));
       if (r.code && (yield* prState(run.facts))?.draft !== false) {
         return yield* Effect.fail(GitHubFailed.of(`gh pr ready: ${r.out.slice(0, 200)}`));
       }
@@ -476,8 +477,9 @@ function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed,
       const why = now.ci === 'failing' ? 'failing' : 'still running after an hour';
       return yield* refused(`Not merged: CI is ${why}. Merge it on GitHub once it is green (${link}).`, now.ci);
     }
+    if (!now?.head) return yield* refused(`Not merged: GitHub did not show the PR. Merge it on GitHub (${link}).`);
     const github = yield* GitHub;
-    const r = yield* github.gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash']);
+    const r = yield* github.gh(ghPr.merge(pr, now.head)); // the head whose CI was just read
     if (r.code) {
       if ((yield* prState(run.facts))?.state === 'MERGED') return yield* merged('merged on GitHub');
       // no right to merge (the GitHub sign-in can't), or GitHub refused: the owner merges, the run follows

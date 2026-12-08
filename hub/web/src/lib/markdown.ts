@@ -7,10 +7,15 @@ export const emojify = (s: string) => s.replace(/:([a-z0-9_+-]+):/g, (code, name
 // <url|label>, and & < > arrive escaped. Code spans and blocks are left exactly as written.
 const CODE = /(```[\s\S]*?```|`[^`\n]+`)/;
 
+/** A Slack link: <url> or <url|label> (http(s) only; an empty label reads as none). */
+export const SLACK_LINK = /<(https?:\/\/[^|>\s]+)(?:\|([^>]*))?>/g;
+
+/** Slack links as Markdown's: [label](url), or the bare url when it has no label. */
+const slackLinks = (s: string) =>
+  s.replace(SLACK_LINK, (_, url: string, label: string | undefined) => (label ? `[${label}](${url})` : url));
+
 function slackSpan(s: string): string {
-  return s
-    .replace(/<(https?:\/\/[^|>\s]+)\|([^>]+)>/g, '[$2]($1)')
-    .replace(/<(https?:\/\/[^|>\s]+)>/g, '$1')
+  return slackLinks(s)
     .replace(/<mailto:([^|>]+)\|([^>]+)>/g, '[$2](mailto:$1)')
     .replace(/<#[A-Z0-9]+\|([^>]+)>/g, '#$1')
     .replace(/<!(here|channel|everyone)>/g, '@$1')
@@ -34,11 +39,7 @@ export function fromSlack(s: string): string {
 export function tidy(s: string): string {
   return s
     .split(CODE)
-    .map((part, i) =>
-      i % 2
-        ? part
-        : emojify(part.replace(/<(https?:\/\/[^|>\s]+)\|([^>]+)>/g, '[$2]($1)').replace(/<(https?:\/\/[^|>\s]+)>/g, '$1')),
-    )
+    .map((part, i) => (i % 2 ? part : emojify(slackLinks(part))))
     .join('');
 }
 

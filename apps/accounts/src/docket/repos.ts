@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubName, type WorkspaceRepo } from '@agentlab/docket';
+import { namesWord } from '@agentlab/platform/utils/text';
 import type { Shell } from '../shell.ts';
 
 export interface Workspace {
@@ -132,8 +133,7 @@ async function fromIssue(ws: Workspace, repos: WorkspaceRepo[], clues: Clues): P
   for (const m of text.matchAll(/(?<![\w./-])([\w.-]+\/[\w.-]+)#\d+/g)) linked.add((m[1] ?? '').toLowerCase());
   for (const r of repos) {
     if (r.github && linked.has(r.github.toLowerCase())) add(r.folder, 5, `the issue links github.com/${r.github}`);
-    const named = new RegExp(`(?<![\\w-])${r.folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i');
-    if (r.folder.length >= 3 && named.test(text)) add(r.folder, 2, 'the issue names it');
+    if (r.folder.length >= 3 && namesWord(r.folder, text, { ignoreCase: true })) add(r.folder, 2, 'the issue names it');
   }
   const lists = await Promise.all(repos.map(async (r) => ({ folder: r.folder, files: await ws.files(r.folder) })));
   for (const path of pathsIn(text)) {

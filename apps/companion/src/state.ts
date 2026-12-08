@@ -4,7 +4,7 @@
 import { COMP } from './config.ts';
 import { State, Task, type Line, type Review, type Route } from './shapes.ts';
 import type { JobLink } from '@agentlab/core/jobs';
-import { stamp } from '@agentlab/t3/db';
+import { stamp } from '@agentlab/platform/utils/time';
 
 // task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
 export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3'];

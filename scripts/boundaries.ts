@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 // by path: the members are read the way CI's selection reads them, before anything is installed
-import { workspaceMembers } from '../apps/agentctl/src/workspace.ts';
+import { workspaceMembers } from '../packages/platform/src/workspace.ts';
 
 interface Member {
   name: string; // @agentlab/<x>
@@ -132,10 +132,13 @@ function cycles(list: Member[]): string[] {
   return problems;
 }
 
-// The hub's web app reads the hub's answers as the contracts' types: it imports them as types only (nothing of the
-// workspace is bundled into it) and never declares one of their names again by hand.
+// The hub's web app reads the hub's answers as the contracts' types: it imports them as types only and never declares
+// one of their names again by hand. Values it takes only from core's rule modules, which import no other value (no
+// Zod), so the rules the backends check are the ones the web shows and nothing else of the workspace is bundled.
 const WEB = 'hub/web/src';
 const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
+const WEB_VALUES = /^@agentlab\/core\/(?:[a-z]+-rules|chat-apps)$/;
+const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps)\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
   if (!existsSync(join(root, WEB))) return [];
@@ -146,11 +149,20 @@ function webProblems(root: string, contracts: string[]): string[] {
     for (const m of readFileSync(file, 'utf8').matchAll(/^export (?:const|type) (\w+)/gm)) names.add(m[1] ?? '');
   }
   const problems: string[] = [];
+  for (const file of contracts) {
+    const rel = relative(root, file).split(sep).join('/');
+    if (!RULES.test(rel)) continue;
+    for (const m of readFileSync(file, 'utf8').matchAll(/^import\s+(?!type\b)[^;]*?from\s+'([^']+)'/gm)) {
+      if (!/^\.\/[a-z]+-rules\.ts$/.test(m[1] ?? ''))
+        problems.push(`${rel}: imports ${m[1]} as a value; a rule module the web app bundles imports only types`);
+    }
+  }
   for (const file of sources(root, WEB)) {
     const rel = relative(root, file).split(sep).join('/');
     const code = readFileSync(file, 'utf8');
-    for (const m of code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
-      problems.push(`${rel}: imports ${m[1]} as a value; the web app takes its types only`);
+    for (const m of code.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
+      if (!WEB_VALUES.test(m[1] ?? ''))
+        problems.push(`${rel}: imports ${m[1]} as a value; the web app takes types, and values only from core's rules`);
     }
     for (const m of code.matchAll(/^(?:export\s+)?(?:interface|type)\s+(\w+)\b/gm)) {
       if (names.has(m[1] ?? '')) problems.push(`${rel}: declares ${m[1]}, which the hub's contracts own`);

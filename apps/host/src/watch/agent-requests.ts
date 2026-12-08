@@ -25,7 +25,7 @@ import type { Host } from '../context.ts';
 import * as reads from './channel-reads.ts';
 import { dockerReach, type Reach } from './channel-reads.ts';
 import { companionKeys, readMap } from './secrets.ts';
-import { dumps, normalise, type Field } from './settings-rule.ts';
+import { dumps, normalise, type FieldRule } from '@agentlab/companion-store/settings-rule';
 
 export type Answer = [ok: boolean, message: string, data?: unknown];
 
@@ -165,7 +165,7 @@ export function saveSettings(
   const fields = Array.isArray(schema)
     ? new Map(
         (schema as unknown[])
-          .filter((d): d is Field => typeof d === 'object' && d !== null)
+          .filter((d): d is FieldRule & { key?: unknown } => typeof d === 'object' && d !== null)
           .map((d) => [String(d.key), d] as const),
       )
     : undefined;

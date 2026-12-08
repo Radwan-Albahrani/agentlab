@@ -3,7 +3,7 @@
 import { adapter as registered, isChatApp, sharable } from '@agentlab/core/chat-apps';
 import type { ChannelAttach, ChannelsState, ClusterChannel } from '@agentlab/platform/cluster';
 import { invoke } from '@agentlab/core';
-import { channels as api, CHANNELS_PORT, ChannelId, collision, Trigger } from '@agentlab/core/channels';
+import { channels as api, CHANNELS_PORT, ChannelId, collision, triggerProblem } from '@agentlab/core/channels';
 import { ChannelLabel } from '@agentlab/core/host';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { dirname, join } from 'node:path';
@@ -150,8 +150,8 @@ export async function attach(
   const comp = cfg.companions.find((x) => x.name === companion);
   if (!comp) throw new Failed(`no companion ${companion}`);
   if (channels.personOf(cfg, comp) !== c.owner) throw new Failed(`${companion} works for someone else than ${c.owner}`);
-  for (const t of o.triggers)
-    if (!Trigger.safeParse(t).success) throw new Failed(`'${t}': a trigger is a / and up to 30 letters or digits`);
+  const badTriggers = triggerProblem(o.triggers);
+  if (badTriggers) throw new Failed(badTriggers);
   const mine: ChannelAttach = {
     companion,
     name: (o.name || comp.display_name).slice(0, 60),

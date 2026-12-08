@@ -2,6 +2,7 @@
 // the owner.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { errorText } from '@agentlab/platform/utils/text';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { AGENT_FILES, COMP, FILES, NAME, log, owner, publishChannel } from './config.ts';
@@ -24,10 +25,6 @@ const IMAGES = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
 export const limits = { maxMb: 200 };
 
 type Posted = NonNullable<Draft['posted']>;
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function endsWith(name: string, exts: readonly string[]): boolean {
   const lower = name.toLowerCase();

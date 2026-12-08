@@ -7,7 +7,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { KEY_HEADER, PORT } from '@agentlab/core/accounts';
 import { CallError, client, type Client } from '@agentlab/core';
-import { watchOwner, type ActInput, type Verdict, type WatchView } from '@agentlab/core/watch';
+import { watchOver, watchOwner, type ActInput, type Verdict, type WatchView } from '@agentlab/core/watch';
+import { prRef } from '@agentlab/platform/utils/github-ref';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
 
@@ -71,9 +72,9 @@ function checksLine(w: WatchView, now: number): string {
 
 // The watch a word names: its id, its PR link or owner/repo#N (a running one first).
 function pick(watches: WatchView[], word: string): WatchView {
-  const ref = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(word) ?? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(word);
-  const found = watches.filter((w) => w.id === word || (ref && w.repo === ref[1] && w.number === Number(ref[2])));
-  const live = found.find((w) => !['done', 'stopped', 'expired'].includes(w.state)) ?? found[0];
+  const ref = prRef(word);
+  const found = watches.filter((w) => w.id === word || (ref && w.repo === ref.repo && w.number === ref.number));
+  const live = found.find((w) => !watchOver(w.state)) ?? found[0];
   if (!live) throw new Error(`no watch ${word} (watch list shows them)`);
   return live;
 }

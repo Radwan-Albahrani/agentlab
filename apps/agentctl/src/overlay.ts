@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { workspaceMembers } from './workspace.ts';
+import { workspaceMembers } from '@agentlab/platform/workspace';
 
 // The commit's own dependency files in a release built with an overlay (apps/host deps' accept() reads them).
 export const BASE = '.deps-base';

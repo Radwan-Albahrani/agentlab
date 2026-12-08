@@ -6,6 +6,7 @@ import { CallError, type Client } from '@agentlab/core';
 import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/core/hub-system';
 import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/core/jobs';
 import { JOB_ACTIONS } from '@agentlab/core/jobs';
+import { kindLabel } from '@agentlab/core/jobs-rules';
 import { companions, displayName, ids, isHostAgent } from '../cluster.ts';
 import { mine, mineCompanion, shown, shownCompanion } from '../ctx.ts';
 import type { Whose } from '../queue.ts';
@@ -72,18 +73,12 @@ function mineHub(v: View, w: Whose): boolean {
   return false;
 }
 
-// What a job is, in words, without anything of what it is about.
-export function kindWords(name: string): string {
-  const words = name.replaceAll('-', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 // Another person's job, as an admin may see it: its kind, state and times only (never a link into their chats).
 export function statusOnly(j: JobView): JobView {
   const { audit: _audit, link: _link, ...rest } = j;
   return {
     ...rest,
-    title: kindWords(j.name),
+    title: kindLabel(j.name), // what a job is, without anything of what it is about
     failedReason: j.state === 'failed' ? 'Failed' : j.state === 'cancelled' ? 'Cancelled' : null,
     progress: null,
     why: j.why === 'the usage limit' ? j.why : j.why ? 'waiting' : null,

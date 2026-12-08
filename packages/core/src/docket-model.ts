@@ -1,28 +1,32 @@
 // What Docket's words mean wherever they are used: the Docket service (which stores them), an agent (which works
 // issues and runs the pipeline) and the hub (which shows them).
 import { z } from 'zod';
+import { BOARD_ROLES, STATUS_TYPES } from './docket-rules.ts';
+
+export {
+  actorKey,
+  BOARD_ROLES,
+  IDENTIFIER,
+  isClosedType,
+  priorityRank,
+  roleAtLeast,
+  STATUS_TYPES,
+  TYPED_IDENTIFIER,
+} from './docket-rules.ts';
 
 // team: shared with the members it lists; private: one person's own (admins see its counts, never its contents)
 export const BOARD_KINDS = ['team', 'private'] as const;
 export const BoardKind = z.enum(BOARD_KINDS);
 export type BoardKind = z.infer<typeof BoardKind>;
 
-// owner: members, settings, Linear, deleting; member: edits issues; viewer: reads and comments
-export const BOARD_ROLES = ['owner', 'member', 'viewer'] as const;
 export const BoardRole = z.enum(BOARD_ROLES);
 export type BoardRole = z.infer<typeof BoardRole>;
-
-export function roleAtLeast(role: BoardRole | undefined, needed: BoardRole): boolean {
-  return role !== undefined && BOARD_ROLES.indexOf(role) <= BOARD_ROLES.indexOf(needed);
-}
 
 // Every status of a board plays one of these roles; the pipeline moves issues by role, never by a status's name.
 export const STATUS_ROLES = ['backlog', 'ready', 'working', 'review', 'done', 'canceled'] as const;
 export const StatusRole = z.enum(STATUS_ROLES);
 export type StatusRole = z.infer<typeof StatusRole>;
 
-// A status's type, as Linear's workflow states have them; a role sits on a status of its type.
-export const STATUS_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const;
 export const StatusType = z.enum(STATUS_TYPES);
 export type StatusType = z.infer<typeof StatusType>;
 export const ROLE_TYPE: Record<StatusRole, StatusType> = {
@@ -208,7 +212,6 @@ export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 
 export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
 export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
-export const IDENTIFIER = /^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/; // ENG-12: a board's key and the issue's number
 
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 const AgentId = z.string().regex(AGENT_ID);
@@ -225,12 +228,6 @@ export type Actor = z.infer<typeof Actor>;
 // Who an issue is for: a person, or a person's agent (optionally working it in a companion's role).
 export const Assignee = Actor;
 export type Assignee = Actor;
-
-// One string per actor, for keys and comparisons: person:<email>, agent:<id>, agent:<id>/<companion>.
-export function actorKey(actor: Actor): string {
-  if (actor.kind === 'person') return `person:${actor.email}`;
-  return actor.companion ? `agent:${actor.agent}/${actor.companion}` : `agent:${actor.agent}`;
-}
 
 // A word character as Python's re has it (any script's letters and digits), so é@x is no mention and @sára is whole.
 const MENTION = /(?<![\p{L}\p{M}\p{N}_@/.])@([A-Za-z][\p{L}\p{M}\p{N}_.-]{0,40})/gu;

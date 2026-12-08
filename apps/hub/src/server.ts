@@ -5,6 +5,7 @@ import { notify as docketNotify } from '@agentlab/core/docket-notify';
 import { serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import type { HubEvent } from '@agentlab/core/hub';
 import { fromHost, identify, keyBytes, type Viewer } from '@agentlab/platform/auth';
+import { errorText } from '@agentlab/platform/utils/text';
 import { Effect, Fiber, PubSub } from 'effect';
 import { set, withLogger } from 'evlog/effect';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -156,10 +157,6 @@ function ctxOf(h: Hub, req: FastifyRequest, viewer: Viewer): Ctx {
     host: requestHost(header(req)('host')),
     display: loadDisplay(h.displayFile),
   };
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {

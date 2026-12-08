@@ -19,7 +19,9 @@
     "./requests": "./src/requests/index.ts",
     "./requests/spool": "./src/requests/spool.ts",
     "./rpc/fastify": "./src/rpc/fastify.ts",
-    "./rpc/link": "./src/rpc/link.ts"
+    "./rpc/link": "./src/rpc/link.ts",
+    "./utils/*": "./src/utils/*.ts",
+    "./workspace": "./src/workspace.ts"
   },
   "dependencies": {
     "@agentlab/core": "workspace:*",

@@ -77,10 +77,8 @@ export function epoch(iso: unknown): number {
   return ms / 1000;
 }
 
-// Epoch seconds (default now) as T3 writes times, e.g. 2026-11-04T11:48:15.816Z; compared as strings with T3's.
-export function stamp(at?: number): string {
-  return new Date(at === undefined ? Date.now() : at * 1000).toISOString();
-}
+// Epoch seconds (default now) as T3 writes times; compared as strings with T3's.
+export { stamp } from '@agentlab/platform/utils/time';
 
 // statev2.sqlite read-only (T3 writes it all the time): open for one use, closed after.
 export function openT3(path: string, timeoutMs = 5000): { db: T3; close: () => void } {

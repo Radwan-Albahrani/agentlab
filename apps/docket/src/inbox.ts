@@ -9,7 +9,7 @@ import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
 import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
-import { RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
+import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
 type Needs = Output<typeof docket.needs>;
 const DAY_MS = 86_400_000;
@@ -87,7 +87,7 @@ export async function tellClosed(
   to: { type: string },
   by: string,
 ): Promise<void> {
-  if ((to.type !== 'completed' && to.type !== 'canceled') || from?.type === to.type) return;
+  if (!isClosedType(to.type) || from?.type === to.type) return;
   for (const email of followers(ctx, issue.id)) {
     if (!canRead(ctx, { kind: 'person', email, admin: false }, issue)) continue;
     await addNotice(ctx, { person: email, board, issue, kind: 'status', by, canceled: to.type === 'canceled' });

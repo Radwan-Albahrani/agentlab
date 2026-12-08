@@ -16,7 +16,9 @@ import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/wa
 import { repoFolder } from '@agentlab/docket';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
+import { prRef } from '@agentlab/platform/utils/github-ref';
 import * as connectors from '../connectors.ts';
+import { ghPr } from '../utils/github.ts';
 import type { Ctx } from '../ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../db/index.ts';
 import type { Chats } from '../docket/chats.ts';
@@ -30,7 +32,7 @@ import { claimChecked, freshClaim } from './claim-machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { McpError, specOf, trustOf, type Mcp, type Tool } from './mcp.ts';
 import * as prompts from './prompts.ts';
-import { prDiff, prInfo, prRef, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
+import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import { signinUsable, type SigninState } from './signin-machine.ts';
 import {
   checkSchema,
@@ -325,7 +327,7 @@ export async function explore(
 
 // The PR's description and its linked issues' text, for the claims (data, quoted to the chat).
 async function prBody(gh: Gh, repo: string, number: number): Promise<string> {
-  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', 'body,closingIssuesReferences']);
+  const r = await gh(ghPr.view({ repo, number }, 'body,closingIssuesReferences'));
   if (r.code) return '';
   const got = JSON.parse(r.out) as { body?: unknown; closingIssuesReferences?: unknown };
   const text = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -1134,7 +1136,7 @@ export async function fix(
   }
   if (hit?.fixState === 'pr_open' && hit.fixContext?.pr) {
     const pr = hit.fixContext.pr;
-    await d.gh(['pr', 'ready', String(pr.number), '-R', pr.repo]);
+    await d.gh(ghPr.ready(pr));
     if (!d.hasBot()) {
       store.moveFixRow(d, hit.id, { type: 'review_skipped', why: 'no companion with a GitHub App' });
       offer(d, w.id, hit.id);
@@ -1252,9 +1254,7 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'run' }); // from here an Undo is refused
-  const r = await d
-    .gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash', '--match-head-commit', sha])
-    .catch((error: unknown) => ({ code: 1, out: why(error) }));
+  const r = await d.gh(ghPr.merge(pr, sha)).catch((error: unknown) => ({ code: 1, out: why(error) }));
   if (r.code) {
     mergeFailed(d, w, hit.id, r.out || 'GitHub refused it', /head|match/i.test(r.out));
     return;

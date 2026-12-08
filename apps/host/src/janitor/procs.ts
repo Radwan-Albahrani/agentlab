@@ -7,6 +7,7 @@ import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import type { Host } from '../context.ts';
+import { hours } from './age.ts';
 
 export const ORPHAN_HOURS = 2;
 const TICKS = 100; // the kernel's USER_HZ: /proc/<pid>/stat counts start times in these
@@ -88,8 +89,6 @@ export function kindOf(argv: readonly string[]): string | undefined {
   return undefined;
 }
 
-const hours = (s: number): string =>
-  s >= 86400 ? `${Math.floor(s / 86400)} d` : `${Math.max(1, Math.round(s / 3600))} h`;
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 'es'}`;
 
 // The worktree (a key of `done`) the folder is in, if any.

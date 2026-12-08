@@ -7,7 +7,7 @@ import { person as personOf, type ClusterChannel } from '@agentlab/platform/clus
 import {
   ChannelId,
   collision,
-  Trigger,
+  triggerProblem,
   triggersOf,
   type Attachment,
   type ChannelStatus,
@@ -272,9 +272,8 @@ async function attach(v: View, c: ClusterChannel, b: Json): Promise<string> {
   const name = str(b['name']).trim() || nice;
   if (!named(name)) throw new Refusal('Its name there: letters, digits and spaces (60 at most).');
   const triggers = strings(b['triggers']);
-  if (triggers.length > 5) throw new Refusal('Five trigger words at most.');
-  for (const t of triggers)
-    if (!Trigger.safeParse(t).success) throw new Refusal(`${t}: a trigger is a / and up to 30 letters or digits.`);
+  const badTriggers = triggerProblem(triggers);
+  if (badTriggers) throw new Refusal(badTriggers);
   const access = strings(b['access']);
   if (access.length > 200) throw new Refusal('200 people at most.');
   for (const p of access)

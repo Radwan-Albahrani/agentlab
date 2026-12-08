@@ -12,9 +12,9 @@ import {
   missingSecrets,
   peopleOn,
   showsLinking,
-  triggerProblem,
   triggersOf,
 } from './channels';
+import { triggerProblem } from '@agentlab/core/channel-rules';
 
 test('a state reads as a pill; no state is the service not answering', () => {
   expect(lifePill('live')).toEqual(['Live', 'ok']);
@@ -56,10 +56,10 @@ test('triggers take their / and come once each', () => {
   expect(triggersOf('  ')).toEqual([]);
 });
 
-test('triggers are refused as the hub would', () => {
-  expect(triggerProblem(['/a', '/b'])).toBe('');
+test('triggers are refused as the channels service would', () => {
+  expect(triggerProblem(['/a', '/b', '/my-bot', '/café'])).toBe('');
   expect(triggerProblem(['/a', '/b', '/c', '/d', '/e', '/f'])).toBe('Five trigger words at most.');
-  expect(triggerProblem(['/no-dash'])).toBe('/no-dash: a trigger is a / and up to 30 letters or digits.');
+  expect(triggerProblem(['/two words'])).toBe('/two words: a trigger is a / and up to 30 letters, digits, - or _.');
 });
 
 test('access ids split on commas, spaces and lines', () => {

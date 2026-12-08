@@ -2,6 +2,7 @@
 // deploys (GitHub Deployments, an Actions workflow, Releases or tags through the agent's own GitHub sign-in, or a
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
+import { ghPr } from '../utils/github.ts';
 import { trustOf, type Mcp } from './mcp.ts';
 import { at, parsed } from './read.ts';
 import type { ReleaseSignal } from './spec.ts';
@@ -53,14 +54,6 @@ function epoch(v: unknown): number {
   return Number.isFinite(t) ? t / 1000 : 0;
 }
 
-// `owner/repo#123` or a PR link -> its repository and number.
-export function prRef(text: string): { repo: string; number: number } | undefined {
-  const link = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text);
-  const short = /^\s*([\w.-]+\/[\w.-]+)#(\d+)\s*$/.exec(text);
-  const m = link ?? short;
-  return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
-}
-
 const FIELDS =
   'title,url,state,mergeCommit,files,createdAt,mergedAt,reviewDecision,statusCheckRollup,author,isDraft,headRefOid';
 
@@ -74,7 +67,7 @@ function checksOf(rollup: unknown): PrInfo['checks'] {
 }
 
 export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrInfo> {
-  const r = await gh(['pr', 'view', String(number), '-R', repo, '--json', FIELDS]);
+  const r = await gh(ghPr.view({ repo, number }, FIELDS));
   if (r.code) throw new Error(`GitHub did not show ${repo}#${number}: ${r.out.slice(0, 200)}`);
   const got = JSON.parse(r.out) as Record<string, unknown>;
   const state = s(got['state']);

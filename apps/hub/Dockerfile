@@ -2,9 +2,11 @@
 # context: docker build -f apps/hub/Dockerfile .
 ARG BUN_VERSION=1.4.5
 FROM oven/bun:${BUN_VERSION}-slim AS web
-WORKDIR /web
+WORKDIR /repo/hub/web
 COPY hub/web/package.json hub/web/bun.lock hub/web/bunfig.toml ./
 RUN bun install --frozen-lockfile --silent
+# the rules the web app shares with the backends (@agentlab/core's *-rules and chat-apps, no other imports)
+COPY packages/core/src/ /repo/packages/core/src/
 COPY hub/web/ ./
 # only the bundle: types, lint, format and tests already passed in the checks
 RUN bun --bun vite build --logLevel warn
@@ -34,7 +36,7 @@ COPY --from=deps /app/node_modules/ node_modules/
 COPY --from=deps /app/packages/ packages/
 COPY --from=deps /app/apps/hub/src/ apps/hub/src/
 COPY --from=deps /app/apps/hub/package.json /app/apps/hub/tsconfig.json apps/hub/
-COPY --from=web /web/dist/ apps/hub/static/
+COPY --from=web /repo/hub/web/dist/ apps/hub/static/
 EXPOSE 8080 8081
 HEALTHCHECK --interval=30s --timeout=5s CMD ["bun", "-e", "const r = await fetch('http://127.0.0.1:8080/health'); process.exit(r.ok ? 0 : 1)"]
 CMD ["bun", "apps/hub/src/main.ts"]

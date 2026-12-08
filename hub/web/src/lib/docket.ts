@@ -12,10 +12,21 @@ import type {
   Stage as DocketStage,
   Status as DocketStatus,
   StatusRole as DocketRole,
-  StatusType as DocketStatusType,
   Waits as DocketWaits,
 } from '@agentlab/core/docket';
+import { actorKey as keyOf, isClosedType, priorityRank, STATUS_TYPES } from '@agentlab/core/docket-rules';
 import { ago, plural, span, thousands, upcoming } from './format';
+
+// Docket's rules, as core has them for the backends too.
+export {
+  isClosedType,
+  priorityRank,
+  roleAtLeast,
+  shownFileUrl,
+  STATUS_TYPES,
+  TYPED_IDENTIFIER as IDENTIFIER,
+  UPLOAD_MAX,
+} from '@agentlab/core/docket-rules';
 
 // Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,
 // the optimistic move the board shows before Docket answers, @mentions, relations, due dates and the history's lines.
@@ -23,15 +34,11 @@ import { ago, plural, span, thousands, upcoming } from './format';
 /** Docket keeps epoch milliseconds; the hub's clocks and words count seconds. */
 export const sec = (ms: number) => ms / 1000;
 
-export const STATUS_TYPES: DocketStatusType[] = ['backlog', 'unstarted', 'started', 'completed', 'canceled'];
-
 type Ordered = Pick<DocketStatus, 'type' | 'position'>;
 
 /** Statuses as Linear shows them: by type, then their position within it. */
 export const orderStatuses = <S extends Ordered>(list: S[]): S[] =>
   [...list].toSorted((a, b) => STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) || a.position - b.position);
-
-export const isClosedType = (t: DocketStatusType) => t === 'completed' || t === 'canceled';
 
 export type StatusShape = 'dashed' | 'empty' | 'pie' | 'check' | 'cross';
 
@@ -66,8 +73,6 @@ export const ROLE_MEANS: Record<DocketRole, string> = {
 export const PRIORITIES: DocketPriority[] = [0, 1, 2, 3, 4];
 export type Priority = DocketPriority;
 export const PRIORITY_LABEL: Record<Priority, string> = { 0: 'No priority', 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };
-/** Urgent first, no priority last. */
-export const priorityRank = (p: number) => (p === 0 ? 5 : p);
 
 const STAGE_LABEL: Record<DocketStage, string> = {
   queued: 'Queued',
@@ -254,9 +259,6 @@ export const ageIn = (c: DocketCard, now: number) =>
 export const findCard = (cards: DocketCard[], ref: string | null) =>
   ref === null ? undefined : cards.find((c) => c.id === ref || c.identifier.toLowerCase() === ref.toLowerCase());
 
-/** An issue's identifier as an address names it: ENG-12. */
-export const IDENTIFIER = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/;
-
 /** The board with the older closed issues paged in after its own (its own copy wins; an archived one stays off). */
 export function withOlder(d: DocketBoard, older: DocketCard[]): DocketBoard {
   if (!older.length) return d;
@@ -265,40 +267,16 @@ export function withOlder(d: DocketBoard, older: DocketCard[]): DocketBoard {
   return more.length ? { ...d, issues: [...d.issues, ...more] } : d;
 }
 
-// --- files (contracts' docket.ts: UPLOAD_MAX, FileType, linearUpload, shownFileUrl) ---------------------------------
+// --- files (core's docket-rules: UPLOAD_MAX, shownFileUrl) -----------------------------------------------------------
 
-export const UPLOAD_MAX = 10 * 1024 * 1024;
 /** What the file picker offers; Docket knows a file by its bytes, and says so when it is none of these. */
 export const UPLOAD_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,application/pdf';
-const LINEAR_UPLOADS = 'uploads.linear.app';
-
-/** A Linear upload's address, strictly: https, Linear's upload host exactly, no user, no port. */
-function linearUpload(raw: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return false;
-  }
-  return url.protocol === 'https:' && url.hostname === LINEAR_UPLOADS && !url.port && !url.username && !url.password;
-}
-
-/** How a board's Markdown links an address: a Linear upload through Docket's Linear file route (which holds the key),
- * anything else as it is. */
-export function shownFileUrl(board: string, raw: string): string {
-  if (!linearUpload(raw)) return raw;
-  return `/api/docket/file?${new URLSearchParams({ board, url: raw }).toString()}`;
-}
 
 /** Whether an address is one of Docket's own files (an upload, or a Linear upload through it): the only images the hub
  * shows inline, the rest stay their alt text. */
 export const isDocketFile = (url: string) => /^\/api\/docket\/(attachment|file)\?/.test(url);
 
 // --- roles -----------------------------------------------------------------------------------------------------------
-
-const ROLE_RANK: Record<DocketBoardRole, number> = { owner: 0, member: 1, viewer: 2 };
-/** Whether `role` is at least `needed`: owners change the board, members its issues, viewers read and comment. */
-export const roleAtLeast = (role: DocketBoardRole, needed: DocketBoardRole) => ROLE_RANK[role] <= ROLE_RANK[needed];
 
 export const ROLE_LABEL: Record<DocketBoardRole, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
 
@@ -334,11 +312,7 @@ export const ROLE_HELP: Record<DocketBoardRole, string> = {
 // --- who an issue is for ---------------------------------------------------------------------------------------------
 
 /** One string per actor, as Docket keys them: person:<email>, agent:<id>, agent:<id>/<companion>. */
-export function actorKey(a: DocketActor | null): string {
-  if (!a) return '';
-  if (a.kind === 'person') return `person:${a.email}`;
-  return a.companion ? `agent:${a.agent}/${a.companion}` : `agent:${a.agent}`;
-}
+export const actorKey = (a: DocketActor | null): string => (a ? keyOf(a) : '');
 
 /** The viewer as the board's words need them: their address and their own agents. */
 export interface Me {

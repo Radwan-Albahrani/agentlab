@@ -96,8 +96,22 @@ test("the web app reads the hub's contracts as types and never declares their na
       "import { Nav } from '@agentlab/core/hub';\nexport interface Nav {\n  x: 1;\n}\ntype JobView = 1;\n",
   });
   expect(check(r)).toEqual([
-    'hub/web/src/api/types.ts: imports @agentlab/core/hub as a value; the web app takes its types only',
+    "hub/web/src/api/types.ts: imports @agentlab/core/hub as a value; the web app takes types, and values only from core's rules",
     "hub/web/src/api/types.ts: declares Nav, which the hub's contracts own",
+  ]);
+});
+
+test("the web app takes values only from core's rule modules, which import no other value", () => {
+  const r = tree({
+    'packages/core/package.json': manifest('@agentlab/core'),
+    'packages/core/src/watch-rules.ts': "import type { X } from './watch.ts';\nexport const OVER = ['done'];\n",
+    'packages/core/src/channel-rules.ts': "import { z } from 'zod';\nimport { OVER } from './watch-rules.ts';\n",
+    'hub/web/src/lib/watch.ts': "import { OVER } from '@agentlab/core/watch-rules';\nexport { OVER };\n",
+    'hub/web/src/lib/docket.ts': "export { Board } from '@agentlab/core/docket';\n",
+  });
+  expect(check(r)).toEqual([
+    'packages/core/src/channel-rules.ts: imports zod as a value; a rule module the web app bundles imports only types',
+    "hub/web/src/lib/docket.ts: imports @agentlab/core/docket as a value; the web app takes types, and values only from core's rules",
   ]);
 });
 

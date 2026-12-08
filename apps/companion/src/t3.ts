@@ -71,7 +71,8 @@ async function done(fn: () => Promise<unknown>): Promise<Reply> {
   }
 }
 
-export function errorText(res: Reply): string {
+// Why T3 refused a call ('' when it took it).
+export function replyText(res: Reply): string {
   return res.ok ? '' : res.error.slice(0, 300);
 }
 

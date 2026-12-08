@@ -52,6 +52,7 @@ import {
   type WebhookTransport,
 } from '../contract.ts';
 import type { Logger } from '@agentlab/platform/log';
+import { escapeRegExp } from '@agentlab/platform/utils/text';
 import { adapter } from '@agentlab/core/chat-apps';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
@@ -198,10 +199,6 @@ function arr(v: unknown): Json[] {
 
 function now(): number {
   return Date.now() / 1000;
-}
-
-function escape(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 }
 
 // An RFC 3339 time from GOWA as epoch seconds (0 when there is none).
@@ -779,7 +776,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   // The trigger the text starts with, or ''.
   private calledBy(text: string): string {
-    return this.triggers().find((w) => new RegExp(`^\\s*${escape(w)}(\\s|$)`, 'iu').test(text)) ?? '';
+    return this.triggers().find((w) => new RegExp(`^\\s*${escapeRegExp(w)}(\\s|$)`, 'iu').test(text)) ?? '';
   }
 
   private triggered(text: string): boolean {
@@ -790,7 +787,7 @@ export class WhatsappTransport implements WebhookTransport {
   ask(text: string | null | undefined): string {
     const word = this.calledBy(text ?? '');
     return word
-      ? (text ?? '').replace(new RegExp(`^\\s*${escape(word)}(\\s+|$)`, 'iu'), '').trim()
+      ? (text ?? '').replace(new RegExp(`^\\s*${escapeRegExp(word)}(\\s+|$)`, 'iu'), '').trim()
       : (text ?? '').trim();
   }
 

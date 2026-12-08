@@ -2,7 +2,7 @@
 // image builds with the repo root as its context, on the Bun the release names (.bun-version). Each built image is
 // labelled with what it was built from (a hash of its input files and build arguments), so an update builds only the
 // images its change reaches, and deploys only those.
-import { workspaceMembers, type Member } from './workspace.ts';
+import { workspaceMembers, type Member } from '@agentlab/platform/workspace';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';

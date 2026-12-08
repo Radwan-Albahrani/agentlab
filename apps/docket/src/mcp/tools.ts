@@ -3,7 +3,16 @@
 // agent. A person turns tools on by grant (the Tool names their hub shows); each MCP tool says which grants list it,
 // and none does more than its grant did. Merging, archiving, deleting, stopping a run and the owner's decisions are
 // never tools.
-import { READ_TOOLS, REACTIONS, ESTIMATES, TOOLS, type Assignee, type Tool } from '@agentlab/core/docket-model';
+import {
+  ESTIMATES,
+  isClosedType,
+  priorityRank,
+  REACTIONS,
+  READ_TOOLS,
+  TOOLS,
+  type Assignee,
+  type Tool,
+} from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -335,10 +344,7 @@ function listIssues(ctx: Ctx, who: AgentWho, args: Args) {
   });
   const order = str(args, 'order_by') || 'updated';
   found.sort((a, b) => {
-    if (order === 'priority') {
-      const rank = (p: number) => (p === 0 ? 5 : p);
-      return rank(a.priority) - rank(b.priority) || b.updated - a.updated;
-    }
+    if (order === 'priority') return priorityRank(a.priority) - priorityRank(b.priority) || b.updated - a.updated;
     return order === 'created' ? b.created - a.created : b.updated - a.updated;
   });
   const from = cursorOf(args);
@@ -476,7 +482,7 @@ export const DEFS: Record<string, Def> = {
     run: (ctx, who, args) =>
       perBoard(ctx, who, args, 'statuses', (b) =>
         statusesOf(ctx, b.id).map((s) =>
-          tidy({ name: s.name, type: s.type, role: s.role, closed: s.type === 'completed' || s.type === 'canceled' }),
+          tidy({ name: s.name, type: s.type, role: s.role, closed: isClosedType(s.type) }),
         ),
       ),
   },

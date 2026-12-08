@@ -1,4 +1,4 @@
-import type { ChatAppInfo } from '@agentlab/core/hub';
+import { ADAPTERS } from '@agentlab/core/chat-apps';
 import type {
   CaseItem,
   ChannelState,
@@ -14,8 +14,8 @@ import type {
   TaskPage,
 } from '@agentlab/core/hub-companions';
 import type { ChatAppId, Event, Tone } from '@agentlab/core/hub-parts';
-import registry from '../api/chat-apps.json';
 import { clock, duration, plural, timeOfDay } from './format';
+import { SLACK_LINK } from './markdown';
 
 /** A label and its tone, as a Pill shows it. */
 type Pill = [string, Exclude<Tone, ''>];
@@ -216,11 +216,13 @@ export function delivery(e: Event): Delivery {
   return { where, to, link, what, note: detail.trim() || summary };
 }
 
+const PARTS = new RegExp(`${SLACK_LINK.source}|\\[([^\\]]*)\\]\\((https?:\\/\\/[^)\\s]+)\\)`, 'g');
+
 /** Companion text in pieces: plain strings and {url, label} for [label](url), <url|label> and <url> links (http(s) only). */
 export function slackParts(s: string): (string | { url: string; label: string })[] {
   const out: (string | { url: string; label: string })[] = [];
   let at = 0;
-  for (const m of s.matchAll(/<(https?:\/\/[^|>\s]+)(?:\|([^>]*))?>|\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) {
+  for (const m of s.matchAll(PARTS)) {
     if (m.index > at) out.push(s.slice(at, m.index));
     const url = m[1] ?? m[4] ?? '';
     out.push({ url, label: m[2] || m[3] || url });
@@ -289,7 +291,7 @@ export function pausedLabel(t: Pick<Task, 'waiting' | 'resumesAt'>, now = Date.n
   return t.waiting === 'signin' ? SIGNIN_LABEL : resumesLabel(t.resumesAt, now);
 }
 
-/** The chat app a companion lives in, as the hub names and draws it (its registry, api/chat-apps.json). */
+/** The chat app a companion lives in, as the hub names and draws it (core's registry, chat-apps.ts). */
 export interface ChatApp {
   id: ChatAppId;
   name: string;
@@ -317,10 +319,12 @@ export interface ChatApp {
   requestsChannel: boolean;
 }
 
-/** Every chat app a companion can live in, in the order the hub lists them (apps/hub's contract test keeps the file
- * the same as GET /api/chat-apps). */
+/** Every chat app a companion can live in, in the registry's order: its public facts, without id rules or secrets. */
 export const CHAT_APPS: Readonly<Record<ChatAppId, ChatApp>> = Object.fromEntries(
-  (registry.apps as ChatAppInfo[]).map(({ words, icon, ...a }) => [a.id, { ...a, ...words, icon: a.id, path: icon }]),
+  ADAPTERS.map(({ id, name, icon, words, markup, pairing, byNumber, workspace, requestsChannel }) => [
+    id,
+    { id, name, ...words, icon: id, path: icon, markup, pairing, byNumber, workspace, requestsChannel },
+  ]),
 );
 
 /** Is a conversation line written in Slack's own markup? Lines saved before they said: their app's. */
@@ -330,7 +334,7 @@ export const inSlackMarkup = (l: ConversationLine) => (l.markup ?? chatApp(l.app
 export const writesSlack = (app?: string) => chatApp(app).markup === 'slack';
 
 const FIRST = Object.values(CHAT_APPS)[0];
-if (!FIRST) throw new Error('api/chat-apps.json lists no chat app');
+if (!FIRST) throw new Error('the chat-app registry lists no chat app');
 
 /** Its app, else the first (older hubs sent none). */
 export const chatApp = (app?: string): ChatApp => (app ? CHAT_APPS[app] : undefined) ?? FIRST;

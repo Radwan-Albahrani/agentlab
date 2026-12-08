@@ -360,9 +360,7 @@ export function lockHolder(path: string = LOCK): string {
   return `pid ${pid} (agentctl ${cmd}), for ${(age / 3600).toFixed(1)} h`;
 }
 
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : str(error);
-}
+export { errorText } from '@agentlab/platform/utils/text';
 
 // A value read from JSON as text: strings as they are, numbers and booleans in words, anything else as JSON.
 export function str(v: unknown): string {

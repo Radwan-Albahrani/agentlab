@@ -8,6 +8,7 @@ import type { CleanupItem } from '@agentlab/core/host';
 import type { Host } from '../context.ts';
 import { labels, stacks } from '../watch/inventory.ts';
 import { MOUNTS } from '../watch/storage.ts';
+import { hours } from './age.ts';
 import { entries, newest, size } from './walk.ts';
 
 export const CHECK_HOURS = 6; // a check run lasts minutes; its finished containers and volumes go after this
@@ -45,9 +46,6 @@ export function epoch(time: string | undefined): number {
   const ms = Date.parse(t);
   return Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
 }
-
-const hours = (s: number): string =>
-  s >= 86400 ? `${Math.floor(s / 86400)} d` : `${Math.max(1, Math.round(s / 3600))} h`;
 
 function item(kind: CleanupItem['kind'], name: string, outcome: CleanupItem['outcome'], why: string): CleanupItem {
   return { kind, agent: '', name, outcome, why, bytes: 0 };

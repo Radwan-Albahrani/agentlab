@@ -1,6 +1,15 @@
 // Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
 // to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
-import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee, type Priority } from '@agentlab/core/docket-model';
+import {
+  ESTIMATES,
+  PRIORITIES,
+  TYPED_IDENTIFIER,
+  actorKey,
+  isClosedType,
+  type Actor,
+  type Assignee,
+  type Priority,
+} from '@agentlab/core/docket-model';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,
@@ -38,13 +47,11 @@ import { syncPeople } from './people.ts';
 import { positionBefore } from './positions.ts';
 import { archived, assigned, closed, isRunning, moved, pushLinear, runOf, stopRun, textOf, unblocked } from './runs.ts';
 
-export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
-
 export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
   const text = ref.trim();
   const byId = ctx.db.select().from(issues).where(eq(issues.id, text)).get();
   if (byId) return byId;
-  if (!IDENT.test(text)) return undefined;
+  if (!TYPED_IDENTIFIER.test(text)) return undefined;
   const synced = ctx.db
     .select()
     .from(issues)
@@ -52,7 +59,7 @@ export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
     .all()
     .sort((a, b) => Number(a.archived) - Number(b.archived))[0];
   if (synced) return synced;
-  const m = IDENT.exec(text);
+  const m = TYPED_IDENTIFIER.exec(text);
   const board = m ? findBoard(ctx, m[1] ?? '') : undefined;
   const numbered =
     m && board
@@ -244,7 +251,7 @@ export async function createIssue(
   if (!opts.creator) canCreate(ctx, who, board);
   const status = input.status ? statusById(ctx, board.id, input.status) : roleStatus(ctx, board.id, 'backlog');
   if (!status) throw new DocketError('Not a status of this board.');
-  if (!opts.linearId && (status.type === 'completed' || status.type === 'canceled')) {
+  if (!opts.linearId && isClosedType(status.type)) {
     throw new DocketError('New issues go in a status that is not done.');
   }
   const values: Record<string, unknown> = { title: checked(ctx, board, null, 'title', input.title) };
