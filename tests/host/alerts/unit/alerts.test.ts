@@ -179,6 +179,14 @@ describe('what an alert calls a container', () => {
     expect(name('radarr-m3', { stack: 'media', service: 'radarr' })).toBe('Radarr');
   });
 
+  test("a check's container and an unlabeled one are not agentlab's", () => {
+    const check = { 'agentlab.check': '1', 'com.docker.compose.service': 'web' };
+    expect(alerts.whoIs(cfg, 'web-check', { labels: check }).foreign).toBe(true);
+    expect(alerts.whoIs(cfg, 'recursing_jones', { labels: {} }).foreign).toBe(true);
+    expect(alerts.whoIs(cfg, 'agent-a1', { stack: 'agentlab-agent-sara', service: 'agent' }).foreign).toBeUndefined();
+    expect(alerts.whoIs(cfg, 'radarr-m3', { stack: 'media', service: 'radarr' }).foreign).toBeUndefined();
+  });
+
   test('anything else keeps its container name', () => {
     expect(name('mystery-1', {})).toBe('mystery-1');
     expect(name('mystery-2', { stack: '', service: 'mystery-2', labels: { 'com.docker.compose.service': 'x' } })).toBe(
@@ -237,6 +245,38 @@ describe('sensors', () => {
     await alerts.check(fake.host, files, t + 515);
     expect(alerts.load(fake.host).machines).toEqual({});
     expect(alerts.load(fake.host).names).toEqual({});
+  });
+
+  test("a check's container, a throwaway docker run and one already gone never get a memory-limit alert", async () => {
+    const fake = fakeHost();
+    const CHECK_ID = 'c0ffee00c0ffee00c0ffee00';
+    const THROWAWAY_ID = 'bada55bada55bada55bada55';
+    const GONE_ID = 'deadbeefdeadbeefdeadbeef';
+    const atLimit = (): Group => ({ some: 3, current: 3 * 1024 * MI, max: 3 * 1024 * MI });
+    const files = memoryOn(
+      fake,
+      { some: 25, full: 6, availablePct: 82 },
+      {
+        ...CAPPED_FILES,
+        [`system.slice/docker-${CHECK_ID}.scope`]: atLimit(),
+        [`system.slice/docker-${THROWAWAY_ID}.scope`]: atLimit(),
+        [`system.slice/docker-${GONE_ID}.scope`]: atLimit(),
+      },
+    );
+    const own = fake.answer;
+    fake.answer = (cmd, opts) => {
+      if (cmd.includes('{{.Name}}') && cmd.includes(CHECK_ID)) return { code: 0, out: '/web-check\n' };
+      if (cmd.includes('{{.Name}}') && cmd.includes(THROWAWAY_ID)) return { code: 0, out: '/recursing_jones\n' };
+      if (cmd.includes('{{json .Config.Labels}}') && cmd.includes('web-check')) {
+        return { code: 0, out: JSON.stringify({ 'agentlab.check': '1', 'com.docker.compose.service': 'web' }) };
+      }
+      if (cmd.includes('{{json .Config.Labels}}') && cmd.includes('recursing_jones')) return { code: 0, out: 'null' };
+      return own(cmd, opts);
+    };
+    const t = 1_000_000;
+    await alerts.check(fake.host, files, t);
+    const notices = await alerts.check(fake.host, files, t + 130);
+    expect(notices.map((n) => n.key)).toEqual(['memory:files-sara']); // agentlab's own container still alerts
   });
 
   test('real pressure with little memory available: the host alert, time-sensitive, naming who stalls', async () => {
