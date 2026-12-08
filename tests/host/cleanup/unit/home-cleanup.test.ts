@@ -247,6 +247,8 @@ describe("an agent's own T3 worktrees", () => {
     write(join(root, 'workspace/worktrees/app/t3-2/.git'), '');
     const done = { '/home/agent/.t3/worktrees/app/t3-1': now - 20 * 3600, '/workspace/worktrees/app/t3-2': null };
     fake.answer = () => worktreesAnswer(done);
-    expect(await janitor.idleWorktrees(fake.host, 'sara', 'c1', root, now)).toEqual(['/home/agent/.t3/worktrees/app/t3-1']);
+    expect(await janitor.idleWorktrees(fake.host, 'sara', 'c1', root, now)).toEqual([
+      '/home/agent/.t3/worktrees/app/t3-1',
+    ]);
   });
 });

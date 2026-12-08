@@ -3,7 +3,7 @@
 // companion's bridge routes its own key, the jobs API either (the owner's job commands in a companion's chats), the
 // Docket link the agent's link key; health and the two redirects (/ and /browser, which the edge sends behind the
 // gate) need none.
-import { ManagedRuntime } from 'effect';
+import { Effect, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accounts, KEY_HEADER } from '@agentlab/core/accounts';
 import { KEY_HEADER as BRIDGE_KEY_HEADER, health } from '@agentlab/core/bridge';
@@ -26,7 +26,6 @@ import { toMs } from '@agentlab/platform/utils/time';
 import * as signin from './signin.ts';
 import { summary } from './summary.ts';
 import { Runtime, RuntimeController, type Run } from './features/runtime/index.ts';
-import { cancelledIn } from './resumer.ts';
 import { WATCH_DEFS } from './watch/jobs.ts';
 import { serveWatchOwner } from './watch/routes.ts';
 
@@ -46,7 +45,9 @@ function bad(error: unknown): never {
 
 export async function server(a: Agent): Promise<FastifyInstance> {
   const { ctx } = a;
-  const runtime = ManagedRuntime.make(Runtime.layer(ctx, (thread) => cancelledIn(a.agentQueue, thread)));
+  const runtime = ManagedRuntime.make(
+    Runtime.layer(ctx, (thread) => Effect.runPromise(a.features.waits.cancelledIn(thread, toMs(ctx.now())))),
+  );
   const run: Run = (work) => runtime.runPromise(work);
   const app = Fastify({ bodyLimit: 1_048_576 });
   app.addHook('onClose', () => runtime.dispose());
