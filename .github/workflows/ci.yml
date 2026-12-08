@@ -149,6 +149,7 @@ jobs:
         run: ../../scripts/ci/budget.sh 2 'typecheck (ui tests)' -- bun check --no-script
       - run: scripts/ci/budget.sh 2 format -- bun run format:check
       - run: scripts/ci/budget.sh 2 boundaries -- bun run boundaries
+      - run: scripts/ci/budget.sh 2 arch-check -- bun run arch-check
       # agentlab's own lint rules alone (the plugin's), over the whole repo: the workspace's config and the web app's
       - run: |
           for c in .oxlintrc.json .oxlintrc.web.json; do

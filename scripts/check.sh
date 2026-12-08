@@ -148,7 +148,8 @@ part_types() {
     bun run lint
     bun run format:check
     echo "format ok"
-    bun run boundaries'
+    bun run boundaries
+    bun run arch-check'
 }
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" targets
