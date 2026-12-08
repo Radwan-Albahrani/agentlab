@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import * as config from '../../src/config.ts';
-import { GUEST } from '@agentlab/chat-adapters/telegram/machines';
+import { GUEST } from '@agentlab/platform/chat/telegram/machines';
 import * as jobs from '../../src/jobs.ts';
 import * as ledger from '../../src/ledger.ts';
 import * as machine from '../../src/machine.ts';
@@ -20,7 +20,7 @@ import type { Json, Task } from '../../src/shapes.ts';
 import { keyOf, state, taskIn } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '@agentlab/chat-adapters/telegram/fake';
+import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '@agentlab/platform/chat/telegram/fake';
 
 beforeEach(async () => {
   await fresh();

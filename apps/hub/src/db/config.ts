@@ -1,4 +1,4 @@
-// The one writer of each companion's config.db (@agentlab/companion-store's config tables): what its owner sets on the
+// The one writer of each companion's config.db (@agentlab/platform/companion's config tables): what its owner sets on the
 // hub. The companion reads it; companion.db stays the companion's alone. Kept in SQLite's rollback journal (not WAL):
 // a WAL file made by the hub (root) can't be opened read-only by the companion.
 import { Database } from 'bun:sqlite';
@@ -9,7 +9,7 @@ import {
   instructions as instructionsTable,
   noticePrefs,
   routingRules,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import * as policy from '@agentlab/core/policy';
 import { asc, eq } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';

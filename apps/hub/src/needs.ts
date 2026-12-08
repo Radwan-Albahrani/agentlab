@@ -7,7 +7,7 @@ import { gb } from '@agentlab/core/storage';
 import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
-import type { DecisionRow } from '@agentlab/companion-store';
+import type { DecisionRow } from '@agentlab/platform/companion';
 import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';
 import { healthy, stackLabel, uptime } from './domains.ts';

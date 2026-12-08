@@ -15,7 +15,7 @@ import * as reviews from './reviews.ts';
 import type { Ask, Button, Message } from './shapes.ts';
 import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote } from '@agentlab/chat-adapters/text';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
 export function asks(): Record<string, Ask> {
   state.inbox ??= {};

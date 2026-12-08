@@ -9,11 +9,11 @@ import { channelContext } from '../src/chat/context.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import { App } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
-import { resendWhenReady, type SocketSender } from '@agentlab/chat-adapters/slack/link';
-import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
-import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
-import type { Transport } from '@agentlab/chat-adapters';
-import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
+import { resendWhenReady, type SocketSender } from '@agentlab/platform/chat/slack/link';
+import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
+import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
+import type { Transport } from '@agentlab/platform/chat';
+import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as drafts from '../src/drafts.ts';
 import { settled } from '../src/later.ts';
 import * as posts from '../src/posts.ts';
@@ -535,7 +535,7 @@ test('people and places helpers', async () => {
 });
 
 test('connect learns the workspace, and checkSetup names missing scopes', async () => {
-  const granted = (await import('@agentlab/chat-adapters/slack/transport'))
+  const granted = (await import('@agentlab/platform/chat/slack/transport'))
     .wantedScopes('bot')
     .filter((x) => x !== 'im:read');
   spyOn(bot.auth, 'test').mockResolvedValue({

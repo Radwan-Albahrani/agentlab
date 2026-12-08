@@ -1,8 +1,8 @@
 // Which model a new chat runs on, as `t3 thread start` flags, from T3's own settings: its default model, its quick
 // text model, Sonnet beside a Claude default, or a review ladder's pick.
 import { EFFORT_OPTION } from '@agentlab/core/bridge';
-import type { Models } from '@agentlab/review/brief';
-import type { Pick } from '@agentlab/review/triage';
+import type { Models } from '@agentlab/platform/review/brief';
+import type { Pick } from '@agentlab/platform/review/triage';
 import { isRecord, manifest, settings, str, type Json } from './runtime.ts';
 
 const SONNET = 'claude-sonnet-5-5'; // a companion's standard model

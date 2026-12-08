@@ -6,7 +6,7 @@
 import './channels.ts';
 import '../env.ts';
 import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import type { ChannelLink, RemoteTransport } from '@agentlab/chat-adapters/remote';
+import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
 import type { Directory, Inbound, Lookup, LookupCall, Policy, Query, Send, Sent } from '@agentlab/core/channels';
 import * as chat from '../../src/chat/index.ts';
 import * as channels from '../../src/chat/service.ts';

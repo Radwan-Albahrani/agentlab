@@ -8,18 +8,16 @@ import {
   askOf,
   haltOf,
   restore,
-  restoreTurn,
   save,
-  saveTurn,
   stageOf,
   step,
   stuckOf,
-  turnStep,
   type Effect as Owes,
   type PipelineEvent,
   type PipelineSnapshot,
   type SavedRun,
-} from '@agentlab/docket';
+} from '../pipeline-machine.ts';
+import { restoreTurn, saveTurn, turnStep } from '../turn-machine.ts';
 import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
 import { effects, handovers, runs } from '../../db/index.ts';
 import { moveHandover } from '../handover-machine.ts';

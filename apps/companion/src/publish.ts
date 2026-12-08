@@ -1,4 +1,4 @@
-// Writes what the hub shows (companion-store's tables): heartbeat, each chat app's connection, task cards, ledger
+// Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, each chat app's connection, task cards, ledger
 // items, polls, decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
 import type {
   CardRow,
@@ -8,7 +8,7 @@ import type {
   PollRow,
   PullRow,
   TaskStatus,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
 import * as chat from './chat/index.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';

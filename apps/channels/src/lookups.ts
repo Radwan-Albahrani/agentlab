@@ -1,6 +1,6 @@
 // A transport's sync answers (contracts/channels LOOKUPS), worked out here so a companion's RemoteTransport can give
 // them at once: for what an inbound event or a read names, for the whole directory, and for a call it asks about.
-import type { ThreadMessage, Transport } from '@agentlab/chat-adapters';
+import type { ThreadMessage, Transport } from '@agentlab/platform/chat';
 import { lookupKey, type Directory, type Flags, type Lookup, type LookupCall } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
 

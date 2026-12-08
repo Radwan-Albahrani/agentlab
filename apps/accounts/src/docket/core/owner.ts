@@ -2,7 +2,7 @@
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@agentlab/docket';
+import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '../pipeline-machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { effects, runs } from '../../db/index.ts';
 import { approvedIn, freshFacts, type Decision, type Dispatch } from '../pipeline.ts';

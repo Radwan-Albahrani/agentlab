@@ -21,7 +21,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import * as inbox from '../../src/inbox.ts';
 import type { Ask, Json, Message } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
-import { callback, priv, user } from '@agentlab/chat-adapters/telegram/fake';
+import { callback, priv, user } from '@agentlab/platform/chat/telegram/fake';
 
 const ALEX = user(3003, 'Alex');
 const BOT = '@companion_bot';

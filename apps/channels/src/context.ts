@@ -3,10 +3,10 @@
 // what their companions pushed (their policies). The transport admits anyone some attachment admits and hears every
 // attachment's trigger words; routing then picks one companion.
 import { join } from 'node:path';
-import type { ChannelContext, ChannelPolicy, ChannelStore, Connection } from '@agentlab/chat-adapters';
-import { secretsIn } from '@agentlab/chat-adapters/secret';
+import type { ChannelContext, ChannelPolicy, ChannelStore, Connection } from '@agentlab/platform/chat';
+import { secretsIn } from '@agentlab/platform/chat/secret';
 import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
-import type { WhatsappLink } from '@agentlab/companion-store';
+import type { WhatsappLink } from '@agentlab/platform/companion';
 import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
 import { and, eq, inArray } from 'drizzle-orm';

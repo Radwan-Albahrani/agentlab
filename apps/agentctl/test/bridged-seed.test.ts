@@ -1,5 +1,5 @@
 // The chats each companion started through the bridge before the agent's Accounts app kept them, handed to it once.
-import { openCompanionDb, tasks } from '@agentlab/companion-store';
+import { openCompanionDb, tasks } from '@agentlab/platform/companion';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';

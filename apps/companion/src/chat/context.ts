@@ -1,8 +1,8 @@
-// What each chat app's transport (@agentlab/chat-adapters) gets from the companion: who it is, its secrets, files and
+// What each chat app's transport (@agentlab/platform/chat) gets from the companion: who it is, its secrets, files and
 // store, and the companion's own decisions about handling (its settings: who may give work, the trigger, features).
 // Each decision reads config when asked, so a setting changed on the hub applies at once. `key` is the channel's key
 // (config.keyFor): the app itself when the companion runs it.
-import type { ChannelContext } from '@agentlab/chat-adapters';
+import type { ChannelContext } from '@agentlab/platform/chat';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import * as config from '../config.ts';
 

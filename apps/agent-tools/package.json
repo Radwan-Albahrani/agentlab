@@ -6,7 +6,6 @@
     "build": "bun src/build.ts"
   },
   "dependencies": {
-    "@agentlab/chat-adapters": "workspace:*",
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
     "@agentlab/t3": "workspace:*",

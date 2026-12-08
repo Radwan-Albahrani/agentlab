@@ -5,7 +5,7 @@
 // pick says why in a line, shown on the issue's Agent card.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { githubName, type WorkspaceRepo } from '@agentlab/docket';
+import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { namesWord } from '@agentlab/platform/utils/text';
 import type { Shell } from '../shell.ts';
 

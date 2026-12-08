@@ -6,7 +6,7 @@ import { client, CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { KEY_HEADER } from '@agentlab/core/bridge';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
-import type { Action as ChatAction, Button } from '@agentlab/chat-adapters';
+import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { BRIDGE, ID, log, secret } from './config.ts';

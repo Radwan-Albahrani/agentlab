@@ -12,7 +12,7 @@ Needs-you row, counts only) and asks it for each viewer's Docket needs.
 
 Uses: `@agentlab/core` (calls agents, companions, the host and Docket; owns `hub.ts`, what it serves the web app and
 Docket's `notify`), `@agentlab/platform` (`auth`: checks proofs, scopes every route; `cluster`, `queue`, `files`,
-`log`, `changes`), `@agentlab/t3/db`, `@agentlab/companion-store`.
+`log`, `changes`, `companion`: companion.db and config.db), `@agentlab/t3/db`.
 
 ## How it decides who you are
 

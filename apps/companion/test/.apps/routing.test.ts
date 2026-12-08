@@ -35,8 +35,8 @@ import * as requests from '../../src/requests.ts';
 import type { Action, Json, Task } from '../../src/shapes.ts';
 import { key, keyOf, state } from '../../src/state.ts';
 import * as tasks from '../../src/tasks.ts';
-import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '@agentlab/chat-adapters/whatsapp/fake';
-import { group, message, user } from '@agentlab/chat-adapters/telegram/fake';
+import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '@agentlab/platform/chat/whatsapp/fake';
+import { group, message, user } from '@agentlab/platform/chat/telegram/fake';
 
 const history = bot.conversations.history;
 

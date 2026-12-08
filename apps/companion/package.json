@@ -3,11 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@agentlab/chat-adapters": "workspace:*",
-    "@agentlab/companion-store": "workspace:*",
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
-    "@agentlab/review": "workspace:*",
     "@agentlab/t3": "workspace:*",
     "@slack/bolt": "5.1.0",
     "@slack/web-api": "8.5.0",

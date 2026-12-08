@@ -20,8 +20,8 @@ import type { Button, Item, Json, Outcome, Request, Route, Task } from './shapes
 import { key, keyOf, newTask, save } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote, str } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { firstSentence, quote, str } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 
 // Post a card for the owner; its ts. Throws when the app refuses it.

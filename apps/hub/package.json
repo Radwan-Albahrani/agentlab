@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@agentlab/companion-store": "workspace:*",
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
     "@agentlab/t3": "workspace:*",

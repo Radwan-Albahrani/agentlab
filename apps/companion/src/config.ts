@@ -1,7 +1,7 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { secretsIn } from '@agentlab/chat-adapters/secret';
+import { secretsIn } from '@agentlab/platform/chat/secret';
 import {
   CompanionStore,
   normalise,
@@ -9,7 +9,7 @@ import {
   type ConfigSnapshot,
   type Field,
   type GithubPair,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
@@ -97,7 +97,7 @@ export const RESUME_GRACE = 5 * 60; // T3 resumes runs a restart interrupted; th
 export const AGENT_DOWN_LIMIT = 30 * 60; // while the agent is unreachable nothing is concluded, for at most this long
 export const STATUS_EVERY = 8; // minimum between live edits of a thinking line
 export const REQ_SETTLE = 20; // wait for a burst of messages to the owner to finish
-export { DM_LINES, RECENT, RECENT_DM } from '@agentlab/chat-adapters'; // a new message's context
+export { DM_LINES, RECENT, RECENT_DM } from '@agentlab/platform/chat'; // a new message's context
 export const HISTORY_DAYS = 3;
 
 // Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can.

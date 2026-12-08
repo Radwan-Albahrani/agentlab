@@ -4,9 +4,7 @@
   "type": "module",
   "dependencies": {
     "@agentlab/core": "workspace:*",
-    "@agentlab/docket": "workspace:*",
     "@agentlab/platform": "workspace:*",
-    "@agentlab/review": "workspace:*",
     "@agentlab/t3": "workspace:*",
     "@fastify/websocket": "11.3.7",
     "@modelcontextprotocol/sdk": "1.32.2",

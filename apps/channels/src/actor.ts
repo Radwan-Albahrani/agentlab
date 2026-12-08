@@ -14,9 +14,9 @@ import {
   type PostOptions,
   type ThreadMessage,
   type Transport,
-} from '@agentlab/chat-adapters';
-import { loadAdapter } from '@agentlab/chat-adapters/registry';
-import { writingAs } from '@agentlab/chat-adapters/writer';
+} from '@agentlab/platform/chat';
+import { loadAdapter } from '@agentlab/platform/chat/registry';
+import { writingAs } from '@agentlab/platform/chat/writer';
 import { adapter as registered } from '@agentlab/core/chat-apps';
 import { signApproval } from '@agentlab/platform/auth/approval';
 import {

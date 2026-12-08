@@ -10,7 +10,7 @@
     "verify": "bun run typecheck && bun run typecheck:web && bun run lint && bun run lint:web && bun run format:check && bun run boundaries",
     "typecheck": "bun check --no-script",
     "typecheck:web": "cd packages/ui && bun check --no-script && cd ../../apps/web && bun check --no-script && cd ../../tests/web && bun check --no-script && cd ../ui && bun check --no-script",
-    "lint": "oxlint --disable-nested-config --type-aware --deny-warnings packages apps scripts",
+    "lint": "oxlint --disable-nested-config --type-aware --deny-warnings packages apps scripts tests",
     "lint:web": "oxlint -c .oxlintrc.web.json --type-aware --deny-warnings packages/ui/src apps/web/src apps/web/vite.config.ts tests/web tests/ui",
     "format": "bun fmt --no-script packages apps tests scripts/*.ts scripts/ci/*.ts",
     "format:check": "bun fmt --no-script --check packages apps tests scripts/*.ts scripts/ci/*.ts",

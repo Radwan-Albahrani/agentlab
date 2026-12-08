@@ -6,7 +6,7 @@ import { refuse } from '@agentlab/platform/rpc/fastify';
 import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
 import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { z } from 'zod';
-import { askRung } from '@agentlab/review/triage';
+import { askRung } from '@agentlab/platform/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
 import { t3Of } from './t3.ts';
 import * as companions from './companions.ts';

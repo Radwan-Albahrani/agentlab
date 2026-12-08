@@ -1,7 +1,7 @@
 // One named regression per Docket bug the state machines were built to rule out (the design doc's §6), on the core's
 // fake services. The companion's and the hub's halves live with their code.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { SEND_BACKS } from '@agentlab/docket';
+import { SEND_BACKS } from '../pipeline-machine.ts';
 import { approved, toReview } from './flows.ts';
 import { decide, startRun, stopRun } from './owner.ts';
 import { dispatch, loudLog, PLAN, PR, quietLog, World } from './testing.ts';

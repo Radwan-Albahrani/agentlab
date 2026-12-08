@@ -18,8 +18,8 @@ import * as prompts from './prompts.ts';
 import type { DmThread, Item, ItemData, Json, Message, Queued, Task, ThreadMessage } from './shapes.ts';
 import { keyOf, save, state } from './state.ts';
 import * as t3 from './t3.ts';
-import { firstSentence, noEmoji, quote, str } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { firstSentence, noEmoji, quote, str } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 
 export const THINKING = ':seedling: thinking…';
 export type Side = 'copy' | 'private';

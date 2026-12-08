@@ -41,7 +41,7 @@ import * as reviews from './reviews.ts';
 import type { Item, ItemData, Json, Task } from './shapes.ts';
 import { keyOf, reviewOf, state, taskChat, taskName } from './state.ts';
 import * as tasks from './tasks.ts';
-import { str } from '@agentlab/chat-adapters/text';
+import { str } from '@agentlab/platform/chat/text';
 
 export const OUTBOX = join(FILES, 'outbox');
 const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;

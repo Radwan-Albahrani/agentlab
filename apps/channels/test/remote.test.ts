@@ -7,11 +7,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Action, Button, Message } from '@agentlab/chat-adapters';
-import { settled } from '@agentlab/chat-adapters/later';
-import { RemoteTransport, type ChannelLink } from '@agentlab/chat-adapters/remote';
-import { fakeChannel as telegramFake, OWNER_ID } from '@agentlab/chat-adapters/telegram/fake';
-import type { FakeChannel } from '@agentlab/chat-adapters/testing';
+import type { Action, Button, Message } from '@agentlab/platform/chat';
+import { settled } from '@agentlab/platform/chat/later';
+import { RemoteTransport, type ChannelLink } from '@agentlab/platform/chat/remote';
+import { fakeChannel as telegramFake, OWNER_ID } from '@agentlab/platform/chat/telegram/fake';
+import type { FakeChannel } from '@agentlab/platform/chat/testing';
 import type {
   Attachment,
   Channel,

@@ -1,5 +1,5 @@
 // Hub -> web app: a companion's pages (GET /api/companions/:name and its cases, tasks, routing, secrets), read from
-// the companion's database and config. The states are the companion's own (companion-store), never inferred.
+// the companion's database and config. The states are the companion's own (@agentlab/platform/companion), never inferred.
 import {
   CHANNEL_STATES,
   DECISION_KINDS,
@@ -215,7 +215,7 @@ export const CompanionApp = z.object({
 });
 export type CompanionApp = z.infer<typeof CompanionApp>;
 
-// --- routing: where notices go, and the rules (companion-store's policy) ---------------------------------------------
+// --- routing: where notices go, and the rules (the notice policy, policy.ts) -----------------------------------------
 
 export const NoticeKind = z.enum(KINDS);
 export type NoticeKind = z.infer<typeof NoticeKind>;

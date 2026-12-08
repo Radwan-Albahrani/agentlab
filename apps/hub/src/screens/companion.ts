@@ -2,7 +2,7 @@
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import * as policy from '@agentlab/core/policy';
-import type { Heartbeat } from '@agentlab/companion-store';
+import type { Heartbeat } from '@agentlab/platform/companion';
 import { apps, companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
 import {

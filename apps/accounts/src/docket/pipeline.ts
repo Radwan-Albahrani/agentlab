@@ -1,6 +1,6 @@
 // Docket's card pipeline in the assignee agent. The Docket service starts a run (toAgent.startRun) when an issue
-// assigned to this agent enters a Ready status on a board with the pipeline on; the run then walks @agentlab/docket's
-// machine through T3 chats here:
+// assigned to this agent enters a Ready status on a board with the pipeline on; the run then walks the pipeline
+// machine (pipeline-machine.ts) through T3 chats here:
 //
 //   queued -> planning (a chat reads the issue and hands over its plan) -> plan_ok (the owner's OK, when the plan
 //   needs it) -> working (the same chat, in the worktree T3 made for it: commits, tests, a draft PR) -> pr_open ->
@@ -27,15 +27,10 @@ import {
   type RunWait,
   type Stage,
 } from '@agentlab/core/docket-model';
-import {
-  stageOf,
-  type Effect as Owes,
-  type Finding,
-  type Part,
-  type PipelineSnapshot,
-  type SavedTurn,
-} from '@agentlab/docket';
-import type { Plan, Ask as Rung } from '@agentlab/review/triage';
+import { stageOf, type Effect as Owes, type PipelineSnapshot } from './pipeline-machine.ts';
+import type { Finding, Part } from './handoff.ts';
+import type { SavedTurn } from './turn-machine.ts';
+import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '../ctx.ts';
 import { REVIEW_MODELS } from '@agentlab/t3';
 import type { RunsDb } from '../db/index.ts';

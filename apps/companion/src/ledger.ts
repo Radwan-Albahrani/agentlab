@@ -12,7 +12,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
-import type { ItemRow } from '@agentlab/companion-store';
+import type { ItemRow } from '@agentlab/platform/companion';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import * as attachments from './attachments.ts';
 import { FILES, log } from './config.ts';

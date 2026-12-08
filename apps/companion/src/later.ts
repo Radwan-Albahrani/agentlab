@@ -1,7 +1,7 @@
-// Work started now and finished in the background, logged as the companion (@agentlab/chat-adapters/later): a
+// Work started now and finished in the background, logged as the companion (@agentlab/platform/chat/later): a
 // listener that posts to a chat app, a slow part of a button's handler. Durable or retried work is a queue job instead
 // (jobs.ts).
-import * as background from '@agentlab/chat-adapters/later';
+import * as background from '@agentlab/platform/chat/later';
 import { log } from './config.ts';
 
 export const settled = background.settled;

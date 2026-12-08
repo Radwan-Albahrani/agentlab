@@ -14,7 +14,7 @@ import * as outbox from '../src/outbox.ts';
 import * as publish from '../src/publish.ts';
 import * as reviews from '../src/reviews.ts';
 import * as routing from '../src/routing.ts';
-import type { DecisionRow } from '@agentlab/companion-store';
+import type { DecisionRow } from '@agentlab/platform/companion';
 import type { Json, Task } from '../src/shapes.ts';
 import { key, keyOf, newTask, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
