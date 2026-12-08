@@ -41,8 +41,8 @@ chat finished (`null` while one is live), for every worktree or only those of on
 
 `agent-t3 limited` lists the chats a usage limit stopped (nothing run in them since), with when the limit resets,
 read from T3's error item or, for an account pool such as TeamClaude ("Quota resets in 2h 37m"), from the chat's own
-words (`@agentlab/t3/db`'s limits, the companion's too). The Accounts app's resumer (`apps/accounts/src/resumer.ts`)
-looks every minute and queues a `resume` job per stopped run that says "continue" to the chat a minute after its reset
+words (`@agentlab/t3/db`'s limits, the companion's too). The Accounts app's waits (`apps/accounts/src/features/waits`)
+look every minute and keep a wait with its `resume` job per stopped run that says "continue" to the chat a minute after its reset
 (an hour after the stop when nothing says), once per stopped run, for every chat on the agent; T3 resumes a paused turn by itself only when the provider names the reset time.
 
 `agent-worktree-remove` removes the worktrees named on stdin, keeping unsaved work as `refs/agentlab/removed/<name>`

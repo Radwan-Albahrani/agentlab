@@ -18,14 +18,17 @@ import {
   type SavedRun,
 } from '../pipeline-machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '../turn-machine.ts';
-import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
+import { CHAT_STAGES, type Hold, type Resumable, type Stage } from '@agentlab/core/docket-model';
+import { toMs } from '@agentlab/platform/utils/time';
 import { effects, handovers, runs } from '../../db/index.ts';
+import { resumeToOf, stopOf } from '../../features/runs/index.ts';
 import { moveHandover } from '../handover-machine.ts';
 import { laneOf, type Lane, type Owed, type ReportInput } from '../owed.ts';
 import {
   chatOf,
   factsFrom,
   HALT_RETRY_S,
+  isOver,
   messageOf,
   type Dispatch,
   type Facts,
@@ -47,7 +50,7 @@ export function loadWith(d: PipelineDeps, runId: string): Loaded | undefined {
   const saved = row.saved as SavedRun;
   // a run held before holds were kept says why in its note
   if (saved.stuck && !saved.context.hold && OWNER_NOTES.has(facts.note)) saved.context.hold = 'owner';
-  if (saved.stuck && !facts.heldAt) facts.heldAt = row.updated; // held before heldAt was kept: no later than its save
+  if (saved.stuck && !facts.heldAt) facts.heldAt = row.updatedMs / 1000; // held before heldAt was kept: no later than its save
 
   return { dispatch: row.dispatch as Dispatch, snapshot: restore(saved), facts };
 }
@@ -68,13 +71,22 @@ export function store(runId: string, run: Loaded): Effect.Effect<void, never, De
   return Effect.gen(function* store() {
     const d = yield* Deps;
     const now = yield* nowS;
-    const saved = save(run.snapshot);
-    d.db
-      .update(runs)
-      .set({ saved, facts: run.facts, stage: saved.stage, updated: now })
-      .where(eq(runs.runId, runId))
-      .run();
+    d.db.update(runs).set(columnsOf(run, now)).where(eq(runs.runId, runId)).run();
   });
+}
+
+// The run's columns as it is now; an over run's resume_to changes only when a report says it (read from T3 as it ends).
+function columnsOf(run: Loaded, now: number, resumable?: Resumable) {
+  const saved = save(run.snapshot);
+  const over = isOver(stageOf(run.snapshot));
+  return {
+    saved,
+    facts: run.facts,
+    stage: saved.stage,
+    ...stopOf(saved.stage, run.facts.ended),
+    ...(!over ? { resumeTo: '' as const } : resumable !== undefined ? { resumeTo: resumeToOf(resumable) } : {}),
+    updatedMs: toMs(now),
+  };
 }
 
 // The facts alone, saved (nothing else runs in between: no await inside).
@@ -203,9 +215,8 @@ function commit(d: PipelineDeps, now: number, runId: string, run: Loaded, rows: 
     at: now,
   };
   d.db.transaction((tx) => {
-    const saved = save(run.snapshot);
     tx.update(runs)
-      .set({ saved, facts: run.facts, stage: saved.stage, updated: now })
+      .set(columnsOf(run, now, report.resumable))
       .where(eq(runs.runId, runId))
       .run();
     for (const r of [...rows, reported]) tx.insert(effects).values(r).onConflictDoNothing().run();
