@@ -902,7 +902,13 @@ minutes on a first start.
   file, the images' ids, and this boot) within a day and every stack runs its images' newest builds
   (`<data>/state/verified/`; `agentctl apply` always runs in full, and so does the update after a day, a reboot or any
   change). Inside `apply`, one look at Docker's containers and image tags answers every stack's question, and the WSL
-  task query (a PowerShell start) waits for a day or a changed script.
+  task query (a PowerShell start) waits for a day or a changed script. The key of the release in it is the code that
+  `apply` reads (the workspace files and `apps/agentctl` with what it imports), so a code-only change that touches
+  none of it is left out too. The code-index survey asks the image, every agent and the host agent at once.
+- A release the launcher builds installs from a Bun cache of its own (`<bun root>/cache`, `AGENTLAB_BUN_CACHE`), not the
+  caller's home, so a deploy run by the watcher's systemd unit installs warm (about 3 s instead of 28 s); it is
+  dropped above 2 GB, and the launcher prints where its time went. One update runs at a time, from the launcher through
+  its end: the hand-over to the pulled code and a rollback's re-run take the lock their parent holds, never a second.
 - A build that died on its way (a cancelled export, a builder that went away) is the machine's: it runs once more, from
   its cache, and holds no build pin; only a failed Dockerfile step (or a missing base image) blames the pins. An image
   build's limit is an hour, and its progress line says the Dockerfile step it is at.
@@ -1100,6 +1106,9 @@ typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure li
     main changes no image or tool version; only `deps-upgrade` does, and its base is the release with these pins, so its
     7-day rule holds for every version an install runs. Packages follow the commit's `bun.lock`, which its code needs.
     The launcher prints a `deps:` line only for what changes against the release the install ran before.
+    Packages the overlay leaves out (main's `bun.lock` moved on) are said once for the same overlay and lock
+    (`<data>/state/deps/stale.json`), and the update asks the deps job to make them again once for that state: the job
+    is stopped by the next deploy, so asking at every deploy would never let it finish.
   - **One calm card.** Each run ends with one event (taken N, held M, flaky K) and `status.json`; the hub's Overview
     shows one card for the dependency job's holds and the last run's flakes ("Dependencies: 1 update held back, 1 flaky
     check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. `agentctl

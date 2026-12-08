@@ -20,6 +20,7 @@ const PINS = {
   images: { traefik: 'traefik:v3.3.4', valkey: 'valkey/valkey:9.2.0-alpine', bark: 'finab/bark-server:v2.3.9' },
   builds: { git: '2.50.1', ttyd: '1.7.7' },
 };
+const UTILS = join('apps', 'agentctl', 'src', 'features', 'updates', 'utils');
 const LOCK = '{"lockfileVersion": 1}\n';
 
 function write(root: string, rel: string, text: string): void {
@@ -303,7 +304,7 @@ test('the deps job’s trial base takes the install’s pins but never records t
 
 // The launcher runs overlay.ts on a release before `bun install`: nothing it imports may need an installed package.
 test('overlay.ts imports only node built-ins and files of its own folder', () => {
-  const src = join(REPO, 'apps', 'agentctl', 'src');
+  const src = join(REPO, 'apps', 'agentctl', 'src', 'features', 'updates', 'utils');
   const seen = new Set<string>();
   const check = (file: string): void => {
     if (seen.has(file)) return;
@@ -323,10 +324,10 @@ test.skipIf(!IN_GIT)('overlay.ts runs on a fresh git archive of the repo, with n
     const archive = Bun.spawnSync(['sh', '-c', `git -C ${REPO} archive HEAD | tar -x -C ${tmp}`]);
     expect(archive.exitCode).toBe(0);
     for (const file of ['overlay.ts', 'manifests.ts']) {
-      cpSync(join(REPO, 'apps', 'agentctl', 'src', file), join(tmp, 'apps', 'agentctl', 'src', file)); // as edited now
+      cpSync(join(REPO, UTILS, file), join(tmp, UTILS, file)); // as edited now
     }
     expect(existsSync(join(tmp, 'node_modules'))).toBe(false);
-    const p = Bun.spawnSync([process.execPath, join(tmp, 'apps/agentctl/src/overlay.ts'), tmp, join(tmp, 'none')], {
+    const p = Bun.spawnSync([process.execPath, join(tmp, UTILS, 'overlay.ts'), tmp, join(tmp, 'none')], {
       cwd: tmp,
       stdout: 'pipe',
       stderr: 'pipe',

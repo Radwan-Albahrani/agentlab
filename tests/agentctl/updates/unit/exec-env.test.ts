@@ -3,7 +3,14 @@
 import { expect, test } from 'bun:test';
 import { join, resolve } from 'node:path';
 
-const PRIVILEGES = join(resolve(import.meta.dir, '..', '..', '..', '..'), 'apps', 'agentctl', 'src', 'privileges.ts');
+const PRIVILEGES = join(
+  resolve(import.meta.dir, '..', '..', '..', '..'),
+  'apps',
+  'agentctl',
+  'src',
+  'commands',
+  'privileges.ts',
+);
 
 test('a variable set (or removed) after start reaches the command it hands over to', () => {
   const script = `
