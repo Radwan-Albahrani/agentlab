@@ -33,7 +33,7 @@ defaults:
 
 jobs:
   # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
-  # members over eight, dealt by main's measured lint times (the timings job), and the web app's folders (each screen
+  # members over ten, dealt by main's measured lint times (the timings job), and the web app's folders (each screen
   # its own) over four, dealt by their files. A pull request lints only what its diff reaches (the members it changes
   # and their dependents; the web app when it changes). oxlint is started once in setup: its first start reads it from
   # the restored cache, up to 4 s on a cold runner, and that is setup's time, not the lint's.
@@ -45,14 +45,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: workspace, shard: 1, of: 8 }
-          - { part: workspace, shard: 2, of: 8 }
-          - { part: workspace, shard: 3, of: 8 }
-          - { part: workspace, shard: 4, of: 8 }
-          - { part: workspace, shard: 5, of: 8 }
-          - { part: workspace, shard: 6, of: 8 }
-          - { part: workspace, shard: 7, of: 8 }
-          - { part: workspace, shard: 8, of: 8 }
+          - { part: workspace, shard: 1, of: 10 }
+          - { part: workspace, shard: 2, of: 10 }
+          - { part: workspace, shard: 3, of: 10 }
+          - { part: workspace, shard: 4, of: 10 }
+          - { part: workspace, shard: 5, of: 10 }
+          - { part: workspace, shard: 6, of: 10 }
+          - { part: workspace, shard: 7, of: 10 }
+          - { part: workspace, shard: 8, of: 10 }
+          - { part: workspace, shard: 9, of: 10 }
+          - { part: workspace, shard: 10, of: 10 }
           - { part: web, shard: 1, of: 4 }
           - { part: web, shard: 2, of: 4 }
           - { part: web, shard: 3, of: 4 }
