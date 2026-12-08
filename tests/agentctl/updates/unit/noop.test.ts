@@ -1,6 +1,6 @@
 // An update that changes nothing: one look at the host answers every stack's question, and an apply that already saw
 // the same inputs (and finds every stack running its images) is left out.
-import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import * as deploy from '#agentctl/src/deploy.ts';
 import * as render from '#agentctl/src/render.ts';
@@ -9,14 +9,17 @@ import * as util from '#agentctl/src/util.ts';
 import * as verified from '#agentctl/src/verified.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
-const [tmp, cleanup] = tempDir('agentctl-noop-');
-afterAll(cleanup);
+// each test has a data folder of its own: what an apply recorded must not reach the next test
+let tmp = '';
+let cleanup: () => void = () => undefined;
 
 beforeEach(() => {
+  [tmp, cleanup] = tempDir('agentctl-noop-');
   quiet();
 });
 afterEach(() => {
   mock.restore();
+  cleanup();
 });
 
 interface Host {
