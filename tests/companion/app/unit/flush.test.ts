@@ -1,8 +1,10 @@
 // What changed is written once the work that changed it ends, not on a timer.
-import { afterEach, expect, test } from 'bun:test';
+import { fresh } from '../../support/harness.ts';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { guarded, later } from '#companion/src/later.ts';
 import { touched, writeWith } from '#companion/src/flush.ts';
 
+beforeEach(fresh);
 afterEach(() => {
   writeWith(undefined);
 });
