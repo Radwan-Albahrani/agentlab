@@ -33,8 +33,8 @@ defaults:
 
 jobs:
   # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
-  # members over fourteen (a folder over 30 files in pieces), dealt by main's measured lint times (the timings job), and the web app's folders (each screen
-  # its own) with its tests over four, dealt by their files. A pull request lints only what its diff reaches (the
+  # members over twenty (a folder over 20 files in pieces), dealt by main's measured lint times (the timings job), and the web app's folders (each screen
+  # its own) with its tests over eight (a folder over 12 files in pieces), dealt by their files. A pull request lints only what its diff reaches (the
   # members it changes and their dependents; the web app when it or its tests change). oxlint is started once in setup:
   # its first start reads it from the restored cache, up to 4 s on a cold runner, and that is setup's time, not the
   # lint's. Agentlab's own rules (scripts/lint, a JS plugin: its runtime starts in every oxlint run, 0.5-1 s) are not the
@@ -47,24 +47,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: workspace, shard: 1, of: 14 }
-          - { part: workspace, shard: 2, of: 14 }
-          - { part: workspace, shard: 3, of: 14 }
-          - { part: workspace, shard: 4, of: 14 }
-          - { part: workspace, shard: 5, of: 14 }
-          - { part: workspace, shard: 6, of: 14 }
-          - { part: workspace, shard: 7, of: 14 }
-          - { part: workspace, shard: 8, of: 14 }
-          - { part: workspace, shard: 9, of: 14 }
-          - { part: workspace, shard: 10, of: 14 }
-          - { part: workspace, shard: 11, of: 14 }
-          - { part: workspace, shard: 12, of: 14 }
-          - { part: workspace, shard: 13, of: 14 }
-          - { part: workspace, shard: 14, of: 14 }
-          - { part: web, shard: 1, of: 4 }
-          - { part: web, shard: 2, of: 4 }
-          - { part: web, shard: 3, of: 4 }
-          - { part: web, shard: 4, of: 4 }
+          - { part: workspace, shard: 1, of: 20 }
+          - { part: workspace, shard: 2, of: 20 }
+          - { part: workspace, shard: 3, of: 20 }
+          - { part: workspace, shard: 4, of: 20 }
+          - { part: workspace, shard: 5, of: 20 }
+          - { part: workspace, shard: 6, of: 20 }
+          - { part: workspace, shard: 7, of: 20 }
+          - { part: workspace, shard: 8, of: 20 }
+          - { part: workspace, shard: 9, of: 20 }
+          - { part: workspace, shard: 10, of: 20 }
+          - { part: workspace, shard: 11, of: 20 }
+          - { part: workspace, shard: 12, of: 20 }
+          - { part: workspace, shard: 13, of: 20 }
+          - { part: workspace, shard: 14, of: 20 }
+          - { part: workspace, shard: 15, of: 20 }
+          - { part: workspace, shard: 16, of: 20 }
+          - { part: workspace, shard: 17, of: 20 }
+          - { part: workspace, shard: 18, of: 20 }
+          - { part: workspace, shard: 19, of: 20 }
+          - { part: workspace, shard: 20, of: 20 }
+          - { part: web, shard: 1, of: 8 }
+          - { part: web, shard: 2, of: 8 }
+          - { part: web, shard: 3, of: 8 }
+          - { part: web, shard: 4, of: 8 }
+          - { part: web, shard: 5, of: 8 }
+          - { part: web, shard: 6, of: 8 }
+          - { part: web, shard: 7, of: 8 }
+          - { part: web, shard: 8, of: 8 }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
@@ -87,7 +97,7 @@ jobs:
           # the web app and its design system are the web part's, with their own config
           [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/')
           # shellcheck disable=SC2086  # a space-separated list of folders
-          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 30 --times .lint-timings.json $LINT)
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 20 --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
           # the type-aware lint's first run in a job reads tsgolint and the TypeScript libraries off a cold disk (3 s and
@@ -105,7 +115,7 @@ jobs:
         run: |
           paths=(apps/web/src/features/*/ apps/web/src/app apps/web/src/shared packages/ui/src apps/web/vite.config.ts
             tests/web/*/ tests/web/playwright.config.ts tests/ui)
-          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 12 "${paths[@]}")
           echo "paths: ${mine[*]}"
           # every rule but the JS plugins' (StyleX's, in the build job; agentlab's, in the types job): they are slow to
           # start; the config stays beside the web one, as its overrides' paths are the repo's
@@ -262,7 +272,7 @@ jobs:
             jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
           fi
           # shellcheck disable=SC2046  # the members' folders are words
-          bun scripts/ci/deal.ts measure --split 30 $(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/') > .lint-timings.json
+          bun scripts/ci/deal.ts measure --split 20 $(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/') > .lint-timings.json
           jq -c . .lint-timings.json
       - if: hashFiles('.test-timings.json') != ''
         uses: actions/cache/save@v6.1.0
