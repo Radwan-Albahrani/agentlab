@@ -148,7 +148,8 @@ describe('the disk budget', () => {
 
   test('measured again only once it is old or a cleanup ran since', async () => {
     const { host, calls } = fakeHost();
-    host.store.dump('usage.json', { budget: budgetAt(50, Date.now() / 1000) });
+    // a minute ago: still fresh, and the cleanup below is after it even when both land in one millisecond
+    host.store.dump('usage.json', { budget: budgetAt(50, Date.now() / 1000 - 60) });
     await storage.check(host, {});
     expect(calls.some((c) => c.cmd.includes('agentlab-watch-budget'))).toBe(false);
     host.store.event('cleanup', 'Cleanup freed 3 GB');
