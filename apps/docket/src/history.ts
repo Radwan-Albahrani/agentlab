@@ -1,18 +1,17 @@
 // An issue's history, append-only: every change with who made it (an actor key: person:<email>, agent:<id>[/<companion>],
 // or a word such as linear or pipeline).
-import { actorKey, type Actor } from '@agentlab/core/docket-model';
+import { actorKey, type Actor, type MoveCause } from '@agentlab/core/docket-model';
 import { and, desc, eq } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
-import type { Db } from './db/index.ts';
+import type { Writer } from './db/rows.ts';
 import { companions, history } from './db/schema.ts';
 import { person } from './people.ts';
-
-export type Writer = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
 export function keyOf(by: Actor | string): string {
   return typeof by === 'string' ? by : actorKey(by);
 }
 
+// `cause`: a move's, who or what moved it; `db`: the transaction it is part of.
 export function log(
   ctx: Ctx,
   issue: string,
@@ -21,7 +20,7 @@ export function log(
   from = '',
   to = '',
   detail = '',
-  db: Writer = ctx.db,
+  { db = ctx.db, cause = '' }: { db?: Writer; cause?: '' | MoveCause } = {},
 ): void {
   db.insert(history)
     .values({
@@ -32,6 +31,7 @@ export function log(
       from: from.slice(0, 200),
       to: to.slice(0, 200),
       detail: detail.slice(0, 2000),
+      cause,
     })
     .run();
 }

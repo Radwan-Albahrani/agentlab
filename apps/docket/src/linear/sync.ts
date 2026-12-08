@@ -12,20 +12,12 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/core/docket-model';
-import { and, desc, eq, notLike, or } from 'drizzle-orm';
+import { and, desc, eq, ne, or } from 'drizzle-orm';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardFor, findBoard, ownerOf, roleOn, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
-import {
-  createBoard,
-  LINEAR_OFF,
-  newId,
-  setLinear,
-  setStatuses,
-  statusById,
-  statusesOf,
-  type StatusRow,
-} from '../boards.ts';
+import { boardById, issueById, issuesWhere, newId, saveIssue } from '../db/rows.ts';
+import { createBoard, LINEAR_OFF, setLinear, setStatuses, statusById, statusesOf, type StatusRow } from '../boards.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import {
   boards,
@@ -91,7 +83,7 @@ function apiFor(deps: LinearDeps, board: BoardRow): LinearApi {
 }
 
 function fresh(ctx: Ctx, id: string): BoardRow {
-  const b = ctx.db.select().from(boards).where(eq(boards.id, id)).get();
+  const b = boardById(ctx.db, id);
   if (!b) throw new DocketError('No such board.', 404);
   return b;
 }
@@ -469,11 +461,7 @@ function projectFor(ctx: Ctx, board: BoardRow, remote: { id: string; name: strin
 }
 
 export function linkedIssue(ctx: Ctx, board: string, linearId: string): IssueRow | undefined {
-  return ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.board, board), eq(issues.linearId, linearId)))
-    .get();
+  return issuesWhere(ctx.db, and(eq(issues.board, board), eq(issues.linearId, linearId)))[0];
 }
 
 // Whether it was taken: false for a version the pull's overlap brought back (a re-sync takes it again on purpose).
@@ -553,26 +541,15 @@ async function take(
     }
   }
   const pending = issue.linearSync.state === 'pending';
-  ctx.db
-    .update(issues)
-    .set({
-      linearKey: remote.identifier,
-      linearUrl: remote.url,
-      linearSeen: remote.updatedAt,
-      cycle: remote.cycle,
-      milestone: remote.milestone,
-      ...(pending ? {} : { linearSync: { state: 'ok' as const, note: '' } }),
-    })
-    .where(eq(issues.id, issue.id))
-    .run();
-  if (!pending)
-    await takeAssignee(
-      ctx,
-      board,
-      ctx.db.select().from(issues).where(eq(issues.id, issue.id)).get() ?? issue,
-      remote,
-      me,
-    );
+  saveIssue(ctx.db, issue.id, {
+    linearKey: remote.identifier,
+    linearUrl: remote.url,
+    linearSeen: remote.updatedAt,
+    cycle: remote.cycle,
+    milestone: remote.milestone,
+    ...(pending ? {} : { linearSync: { state: 'ok' as const, note: '' } }),
+  });
+  if (!pending) await takeAssignee(ctx, board, issueById(ctx.db, issue.id) ?? issue, remote, me);
   takeLinks(ctx, issue, remote);
   takeHistory(ctx, issue, remote);
   for (const email of remote.subscribers) {
@@ -607,15 +584,16 @@ async function takeMove(
     return { ...issue, linearSync: { state: 'pending', note: '' } };
   }
   const who: PersonWho = { kind: 'person', email: email ?? board.owner, admin: false };
-  return applyMove(ctx, who, issue, board, status, undefined, 'linear', true);
+  return applyMove(ctx, who, issue, board, status, undefined, 'linear', 'linear');
 }
 
-// When Docket itself last moved the issue (a person, an agent or its run), not counting moves taken from Linear.
+// When Docket itself last moved the issue (a person, an agent, its run or the board), not counting moves taken from
+// Linear.
 function ourLastMove(ctx: Ctx, issue: string): number {
   const row = ctx.db
     .select({ at: history.at })
     .from(history)
-    .where(and(eq(history.issue, issue), eq(history.kind, 'moved'), notLike(history.by, 'linear%')))
+    .where(and(eq(history.issue, issue), eq(history.kind, 'moved'), ne(history.cause, 'linear')))
     .orderBy(desc(history.at))
     .get();
   return row?.at ?? 0;
@@ -638,7 +616,7 @@ async function takeAssignee(
   const assignee = kept ? issue.assignee : now;
   const was = JSON.stringify(issue.assignee);
   if (JSON.stringify(assignee) !== was || JSON.stringify(external) !== JSON.stringify(issue.linearAssignee)) {
-    ctx.db.update(issues).set({ assignee, linearAssignee: external }).where(eq(issues.id, issue.id)).run();
+    saveIssue(ctx.db, issue.id, { assignee, linearAssignee: external });
   }
   if (JSON.stringify(assignee) === was) return;
   log(
@@ -653,7 +631,7 @@ async function takeAssignee(
   if (email) subscribe(ctx, issue.id, email);
   // a run or a pending start reacts to it; otherwise a mirrored issue's new assignee is no news to send
   if (isRunning(runOf(ctx, issue)) || issue.start) {
-    const after = ctx.db.select().from(issues).where(eq(issues.id, issue.id)).get();
+    const after = issueById(ctx.db, issue.id);
     if (after) await assigned(ctx, issue, after, board, { kind: 'person', email: keyOwner(board), admin: false });
   }
 }
@@ -719,7 +697,7 @@ export async function takeRelations(ctx: Ctx, board: BoardRow, remote: LinearIss
   const parentId = parent?.id ?? '';
   const linearParent = parent ? null : remote.parent;
   if (parentId !== issue.parent || JSON.stringify(linearParent) !== JSON.stringify(issue.linearParent)) {
-    ctx.db.update(issues).set({ parent: parentId, linearParent }).where(eq(issues.id, issue.id)).run();
+    saveIssue(ctx.db, issue.id, { parent: parentId, linearParent });
   }
   const rows = ctx.db
     .select()
@@ -893,7 +871,9 @@ function inputOf(
   const status = statusById(ctx, board.id, issue.status);
   const state = status ? linearStateOf(status, states) : undefined;
   const names = board.linear.label ? [...issue.labels, board.linear.label] : issue.labels;
-  const parent = issue.parent ? ctx.db.select().from(issues).where(eq(issues.id, issue.parent)).get() : undefined;
+  const parent = issue.parent
+    ? ctx.db.select({ linearId: issues.linearId }).from(issues).where(eq(issues.id, issue.parent)).get()
+    : undefined;
   const project = issue.project
     ? ctx.db.select().from(projects).where(eq(projects.id, issue.project)).get()
     : undefined;
@@ -996,7 +976,7 @@ async function pushComments(ctx: Ctx, api: LinearApi, issue: string, remote: str
 // One push: the issue as it is now (made in Linear if it is not there yet), then the comments Linear lacks.
 export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId: string): Promise<void> {
   const board = fresh(ctx, boardId);
-  const issue = ctx.db.select().from(issues).where(eq(issues.id, issueId)).get();
+  const issue = issueById(ctx.db, issueId);
   if (!issue || !board.linear.on || !board.linear.team) return;
   const api = apiFor(deps, board);
   // an edit during the push sets the note back to '', so this push cannot mark that edit as sent

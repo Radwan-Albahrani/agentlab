@@ -7,6 +7,7 @@ import type { Output } from '@agentlab/core';
 import type { BoardRow, IssueRow } from './access.ts';
 import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from './ctx.ts';
+import { boardById, issueById } from './db/rows.ts';
 import { boards, comments, issues, notices, runs, subscribers } from './db/schema.ts';
 import { keyOf, nameOf } from './history.ts';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
@@ -24,8 +25,8 @@ export function identifier(board: BoardRow | { key: string }, issue: { number: n
 
 // Whether the issue still asks its agent's owner: a start waiting for their OK, or its running run's ask.
 function stillAsks(ctx: Ctx, issue: string): boolean {
-  const row = ctx.db.select({ start: issues.start }).from(issues).where(eq(issues.id, issue)).get();
-  if (row?.start?.state === 'ask') return true;
+  const row = ctx.db.select({ start: issues.startState }).from(issues).where(eq(issues.id, issue)).get();
+  if (row?.start === 'ask') return true;
   const asking = and(eq(runs.issue, issue), isNotNull(runs.ask), inArray(runs.stage, [...RUNNING]));
   return ctx.db.select({ id: runs.id }).from(runs).where(asking).get() !== undefined;
 }
@@ -129,9 +130,9 @@ export function excerptOf(body: string): string {
 }
 
 function noticeView(ctx: Ctx, n: typeof notices.$inferSelect): Notice {
-  const issue = n.issue ? ctx.db.select().from(issues).where(eq(issues.id, n.issue)).get() : undefined;
+  const issue = n.issue ? issueById(ctx.db, n.issue) : undefined;
   const boardId = issue?.board ?? n.board;
-  const board = boardId ? ctx.db.select().from(boards).where(eq(boards.id, boardId)).get() : undefined;
+  const board = boardId ? boardById(ctx.db, boardId) : undefined;
   const said = n.comment ? ctx.db.select().from(comments).where(eq(comments.id, n.comment)).get() : undefined;
   return {
     id: n.id,
@@ -198,8 +199,12 @@ function stuckRuns(ctx: Ctx, agents: string[]) {
 
 // An issue as a Needs-you row names it: identifier, board key and title ('' when it is gone).
 function needIssue(ctx: Ctx, id: string): { issue: string; board: string; title: string } | undefined {
-  const issue = ctx.db.select().from(issues).where(eq(issues.id, id)).get();
-  const board = issue && ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
+  const issue = ctx.db
+    .select({ number: issues.number, linearKey: issues.linearKey, title: issues.title, board: issues.board })
+    .from(issues)
+    .where(eq(issues.id, id))
+    .get();
+  const board = issue && ctx.db.select({ key: boards.key }).from(boards).where(eq(boards.id, issue.board)).get();
   return issue && board ? { issue: identifier(board, issue), board: board.key, title: issue.title } : undefined;
 }
 
@@ -220,17 +225,21 @@ function asksOf(ctx: Ctx, mine: string[]): Needs['asks'] {
     out.push({ ...about, kind: r.ask.kind, text: r.ask.text, by, pr: r.pr ?? null, at: r.ask.at });
   }
   const starts = ctx.db
-    .select()
+    .select({
+      id: issues.id,
+      agent: issues.assigneeAgent,
+      companion: issues.assigneeCompanion,
+      why: issues.startWhy,
+      at: issues.startMs,
+    })
     .from(issues)
-    .where(and(eq(issues.archived, false), isNotNull(issues.start)))
+    .where(and(eq(issues.archived, false), eq(issues.startState, 'ask'), inArray(issues.assigneeAgent, mine)))
     .all();
   for (const i of starts) {
-    const a = i.assignee;
-    if (i.start?.state !== 'ask' || a?.kind !== 'agent' || !mine.includes(a.agent)) continue;
     const about = needIssue(ctx, i.id);
     if (!about) continue;
-    const by = actorOf(ctx, `agent:${a.agent}${a.companion ? `/${a.companion}` : ''}`);
-    out.push({ ...about, kind: 'start', text: i.start.why, by, pr: null, at: i.start.at });
+    const by = actorOf(ctx, `agent:${i.agent}${i.companion ? `/${i.companion}` : ''}`);
+    out.push({ ...about, kind: 'start', text: i.why, by, pr: null, at: i.at });
   }
   return out.sort((x, y) => x.at - y.at);
 }

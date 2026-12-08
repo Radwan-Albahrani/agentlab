@@ -4,9 +4,11 @@ import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
 import type { PersonWho, AgentWho } from '#docket/src/access.ts';
-import { createBoard, setMember } from '#docket/src/boards.ts';
+import { createBoard, LINEAR_OFF, setMember } from '#docket/src/boards.ts';
 import type { Ctx } from '#docket/src/ctx.ts';
-import { openDb } from '#docket/src/db/index.ts';
+import { openDb, type Db } from '#docket/src/db/index.ts';
+import { DEFAULT_PIPELINE } from '#docket/src/db/rows.ts';
+import type { PipelineSettings } from '#docket/src/db/schema.ts';
 import { clusterOf, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';
@@ -57,6 +59,26 @@ export function person(email: string, admin = false): PersonWho {
 
 export function agentWho(agent: string, owner: string, companion?: string): AgentWho {
   return companion ? { kind: 'agent', agent, owner, companion } : { kind: 'agent', agent, owner };
+}
+
+// A team board sara owns, in the columns boards had before its pipeline got a table (a test of an older migration).
+export function oldBoard(
+  db: Db,
+  b: { id: string; key: string; created?: number; archived?: boolean; pipeline?: PipelineSettings },
+): void {
+  db.$client.run(
+    `insert into boards (id, kind, key, name, owner, pipeline, linear, archived, created)
+     values (?, 'team', ?, 'B', ?, ?, ?, ?, ?)`,
+    [
+      b.id,
+      b.key,
+      SARA,
+      JSON.stringify(b.pipeline ?? DEFAULT_PIPELINE),
+      JSON.stringify(LINEAR_OFF),
+      b.archived ? 1 : 0,
+      b.created ?? 1,
+    ],
+  );
 }
 
 // A team board ENG that sara owns and omar is a member of.

@@ -14,8 +14,9 @@ import {
   type IssueRow,
   type Who,
 } from './access.ts';
-import { newId, projectsOf, statusById, statusesOf, takeNumber } from './boards.ts';
+import { projectsOf, statusById, statusesOf, takeNumber } from './boards.ts';
 import { DocketError, type Ctx } from './ctx.ts';
+import { issueById, NEW_LABEL_COLOR, newId, saveIssue } from './db/rows.ts';
 import { issues, labels, links, redirects } from './db/schema.ts';
 import { log } from './history.ts';
 import { identifier } from './inbox.ts';
@@ -97,8 +98,8 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
       const names = issue.labels.map((name) => {
         const known = targetLabels.get(name.toLowerCase());
         if (known) return known;
-        const color = fromLabels.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color ?? '#bec2c8';
-        ctx.db.insert(labels).values({ board: target.id, name, color }).run();
+        const color = fromLabels.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color ?? NEW_LABEL_COLOR;
+        ctx.db.insert(labels).values({ id: newId(), board: target.id, name, color }).run();
         targetLabels.set(name.toLowerCase(), name);
         return name;
       });
@@ -136,44 +137,43 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
       }
       const number = takeNumber(ctx, target.id);
       const now = ctx.now();
-      ctx.db
-        .update(issues)
-        .set({
-          board: target.id,
-          number,
-          status,
-          position: positionBefore(ctx, target.id, status, undefined, issue.id),
-          labels: names,
-          project: sameName ? sameName.id : '',
-          assignee,
-          linearAssignee: sameTeam ? issue.linearAssignee : null,
-          parent: parentGoes ? issue.parent : '',
-          start: null,
-          entered: now,
-          updated: now,
-          ...(keepsLinear
-            ? sameTeam
-              ? {}
-              : { linearSync: { state: 'pending' as const, note: '' } }
-            : {
-                linearId: '',
-                linearKey: '',
-                linearUrl: '',
-                linearSeen: '',
-                // a synced board makes every issue in Linear, so one moved in without a Linear issue is made there
-                linearSync: {
-                  state: target.linear.on && target.linear.team ? ('pending' as const) : ('' as const),
-                  note: '',
-                },
-              }),
-        })
-        .where(eq(issues.id, issue.id))
-        .run();
+      saveIssue(ctx.db, issue.id, {
+        board: target.id,
+        number,
+        status,
+        position: positionBefore(ctx, target.id, status, undefined, issue.id),
+        labels: names,
+        project: sameName ? sameName.id : '',
+        assignee,
+        linearAssignee: sameTeam ? issue.linearAssignee : null,
+        parent: parentGoes ? issue.parent : '',
+        start: null,
+        // Linear's cycle and milestone are kept on the target board's own rows
+        cycle: issue.cycle,
+        milestone: issue.milestone,
+        entered: now,
+        updated: now,
+        ...(keepsLinear
+          ? sameTeam
+            ? {}
+            : { linearSync: { state: 'pending' as const, note: '' } }
+          : {
+              linearId: '',
+              linearKey: '',
+              linearUrl: '',
+              linearSeen: '',
+              // a synced board makes every issue in Linear, so one moved in without a Linear issue is made there
+              linearSync: {
+                state: target.linear.on && target.linear.team ? ('pending' as const) : ('' as const),
+                note: '',
+              },
+            }),
+      });
       // its sub-issues that stay behind are no longer under it
-      for (const kid of ctx.db.select().from(issues).where(eq(issues.parent, issue.id)).all()) {
-        if (!moving.has(kid.id)) ctx.db.update(issues).set({ parent: '' }).where(eq(issues.id, kid.id)).run();
+      for (const kid of ctx.db.select({ id: issues.id }).from(issues).where(eq(issues.parent, issue.id)).all()) {
+        if (!moving.has(kid.id)) ctx.db.update(issues).set({ parent: null }).where(eq(issues.id, kid.id)).run();
       }
-      const moved = ctx.db.select().from(issues).where(eq(issues.id, issue.id)).get();
+      const moved = issueById(ctx.db, issue.id);
       outcome.moved = true;
       outcome.to = moved ? identifier(target, moved) : `${target.key}-${number}`;
       const dropped = [
@@ -187,7 +187,7 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
   });
   for (const { issue, outcome } of going) {
     if (!outcome.moved) continue;
-    const now = ctx.db.select().from(issues).where(eq(issues.id, issue.id)).get();
+    const now = issueById(ctx.db, issue.id);
     if (!now) continue;
     if (now.linearSync.state === 'pending') await ctx.jobs.linearPush(target.id, now.id);
     await moved(ctx, now, target, statusById(ctx, target.id, now.status)?.role ?? null, who);

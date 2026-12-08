@@ -3,7 +3,6 @@
 // agent's scope, get_issue gives the whole issue in one call, and merging, archiving and stopping are never tools.
 import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
-import { eq } from 'drizzle-orm';
 import type { BoardRow } from '#docket/src/access.ts';
 import {
   projectsOf,
@@ -16,7 +15,7 @@ import {
 } from '#docket/src/boards.ts';
 import { comment, react } from '#docket/src/comments.ts';
 import { setCompanions } from '#docket/src/companions.ts';
-import { issues } from '#docket/src/db/schema.ts';
+import { saveIssue } from '#docket/src/db/rows.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { addLink, createIssue, editIssue, findIssue, get, moveIssue, relate } from '#docket/src/issues.ts';
 import { INSTRUCTIONS, Mcp } from '#docket/src/mcp/server.ts';
@@ -174,14 +173,10 @@ async function picture(w: World, row: BoardRow) {
   w.tick();
   await comment(w.ctx, agentWho('omar', OMAR), main.id, 'Postmark, as the signup mail does.', first.id);
   react(w.ctx, sara, first.id, '👍');
-  w.ctx.db
-    .update(issues)
-    .set({
-      cycle: { id: 'c12', number: 12, name: '', starts: '2026-05-25', ends: '2026-06-07' },
-      milestone: { id: 'm1', name: 'Beta' },
-    })
-    .where(eq(issues.id, main.id))
-    .run();
+  saveIssue(w.ctx.db, main.id, {
+    cycle: { id: 'c12', number: 12, name: '', starts: '2026-05-25', ends: '2026-06-07' },
+    milestone: { id: 'm1', name: 'Beta' },
+  });
   return { main, api, old, docs, form, errors, first };
 }
 
@@ -421,14 +416,10 @@ describe('get_issue: the whole issue in one call', () => {
   test('a Linear assignee shows, read-only', async () => {
     const { w, board, chat } = await setup();
     const made = await createIssue(w.ctx, person(SARA), board, { title: 'From Linear' });
-    w.ctx.db
-      .update(issues)
-      .set({
-        assignee: null,
-        linearAssignee: { id: 'lin-jordan', name: 'Jordan', email: 'jordan@elsewhere.com', avatar: '' },
-      })
-      .where(eq(issues.id, made.id))
-      .run();
+    saveIssue(w.ctx.db, made.id, {
+      assignee: null,
+      linearAssignee: { id: 'lin-jordan', name: 'Jordan', email: 'jordan@elsewhere.com', avatar: '' },
+    });
     const issue = await chat.ok('get_issue', { issue: 'ENG-1' });
     expect(issue['assignee']).toEqual({ kind: 'linear', name: 'Jordan', note: 'in Linear only, read-only' });
     expect(JSON.stringify(issue)).not.toContain('jordan@');

@@ -9,7 +9,7 @@ import { Effect, Fiber, ManagedRuntime } from 'effect';
 import { readFileSync } from 'node:fs';
 import { buildApp, workers } from './app.ts';
 import type { Ctx } from './ctx.ts';
-import { openDb } from './db/index.ts';
+import { openDb, orphans } from './db/index.ts';
 import { readEnv, trustOf } from './env.ts';
 import { FileStore } from './files.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './jobs/queue.ts';
@@ -38,6 +38,7 @@ async function main(): Promise<void> {
   });
   initWideEvents('docket');
   const db = openDb(env.db);
+  for (const o of orphans(db)) log.warn(`a ${o.table} row (${o.rowid}) points at a missing ${o.parent}`);
   // the changes feed lives as long as the service: closed by `stop`
   const runtime = ManagedRuntime.make(ChangesFeed.layer(db.$client));
   const feed = await runtime.runPromise(Effect.service(ChangesFeed));

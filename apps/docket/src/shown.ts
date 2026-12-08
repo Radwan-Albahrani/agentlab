@@ -27,6 +27,7 @@ import {
 import { commentCounts, commentsOf } from './comments.ts';
 import { agentSets, companionsOf, reposOf } from './companions.ts';
 import type { Ctx } from './ctx.ts';
+import { issuesWhere } from './db/rows.ts';
 import { companions, grants, invites, issues, members } from './db/schema.ts';
 import { actorName, historyOf } from './history.ts';
 import { identifier } from './inbox.ts';
@@ -46,11 +47,7 @@ import { closed, resumeOf, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, 
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
-  const live = ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
-    .all();
+  const live = issuesWhere(ctx.db, and(eq(issues.board, board.id), eq(issues.archived, false)));
   const runs = runsOf(ctx, live);
   const out: Counts = { open: 0, ready: 0, working: 0, review: 0, waiting: 0 };
   for (const i of live) {
@@ -86,6 +83,7 @@ function lookups(ctx: Ctx, list: IssueRow[]): Lookups {
     .where(and(inArray(issues.parent, ids), eq(issues.archived, false)))
     .all();
   for (const k of kidRows) {
+    if (!k.parent) continue;
     const statuses = kids.get(k.parent) ?? [];
     statuses.push(k.status);
     kids.set(k.parent, statuses);
@@ -246,12 +244,9 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
   const all = statusesOf(ctx, board.id);
   const shut = closedIds(all);
   const since = ctx.now() - CLOSED_DAYS * 86_400_000;
-  const every = ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
-    .all()
-    .sort((a, b) => a.position - b.position);
+  const every = issuesWhere(ctx.db, and(eq(issues.board, board.id), eq(issues.archived, false))).sort(
+    (a, b) => a.position - b.position,
+  );
   const list = every.filter((i) => !shut.has(i.status) || closedAt(i) >= since);
   const older = every.length - list.length;
   const got = lookups(ctx, list);
@@ -363,11 +358,10 @@ export function closedPage(ctx: Ctx, who: PersonWho, ref: string, before: string
   const [at, id] = before
     ? [Number(before.slice(0, before.indexOf(':'))), before.slice(before.indexOf(':') + 1)]
     : [ctx.now() - CLOSED_DAYS * 86_400_000, ''];
-  const older = ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false), inArray(issues.status, [...shut])))
-    .all()
+  const older = issuesWhere(
+    ctx.db,
+    and(eq(issues.board, board.id), eq(issues.archived, false), inArray(issues.status, [...shut])),
+  )
     .map((issue) => ({ issue, at: closedAt(issue) }))
     .filter((c) => c.at < at || (c.at === at && c.issue.id < id))
     .sort((a, b) => b.at - a.at || (a.issue.id < b.issue.id ? 1 : a.issue.id > b.issue.id ? -1 : 0));
@@ -386,7 +380,7 @@ export function closedPage(ctx: Ctx, who: PersonWho, ref: string, before: string
 export async function issueView(ctx: Ctx, who: PersonWho, ref: string): Promise<Issue> {
   const { issue, board } = issueFor(ctx, who, ref, 'read');
   const children = ctx.db
-    .select()
+    .select({ id: issues.id, number: issues.number })
     .from(issues)
     .where(and(eq(issues.parent, issue.id), eq(issues.archived, false)))
     .all()

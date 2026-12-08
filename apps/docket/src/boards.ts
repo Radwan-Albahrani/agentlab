@@ -11,9 +11,10 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/core/docket-model';
-import { and, count, eq, inArray } from 'drizzle-orm';
+import { and, count, eq, inArray, notInArray } from 'drizzle-orm';
 import { agentsOf, boardFor, findBoard, ownedBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
+import { boardsWhere, DEFAULT_PIPELINE, insertBoard, labelIds, newId, savePipeline, type Writer } from './db/rows.ts';
 import {
   boards,
   grants,
@@ -28,23 +29,11 @@ import {
   type LinearSettings,
   type PipelineSettings,
 } from './db/schema.ts';
-import { log, type Writer } from './history.ts';
+import { log } from './history.ts';
 import { addNotice } from './inbox.ts';
 import { inCluster, person } from './people.ts';
 
 export type StatusRow = typeof statuses.$inferSelect;
-
-export const DEFAULT_PIPELINE: PipelineSettings = {
-  on: true,
-  start: 'auto',
-  plans: 'risky',
-  merge: 'ask',
-  rounds: 3,
-  wip: 3,
-  repo: '',
-  agent: '',
-  autoPickup: false,
-};
 
 export const LINEAR_OFF: LinearSettings = {
   on: false,
@@ -77,10 +66,6 @@ const ROLE_WORD: Record<StatusRole, string> = {
   canceled: 'canceled work goes',
 };
 
-export function newId(): string {
-  return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-}
-
 // --- boards ---------------------------------------------------------------------------------------------------------
 
 export function createBoard(ctx: Ctx, who: PersonWho, kind: BoardKind, key: string, name: string): BoardRow {
@@ -103,7 +88,7 @@ export function createBoard(ctx: Ctx, who: PersonWho, kind: BoardKind, key: stri
     created: now,
   };
   ctx.db.transaction((tx) => {
-    tx.insert(boards).values(row).run();
+    insertBoard(tx, row);
     if (kind === 'team') tx.insert(members).values({ board: id, email: who.email, role: 'owner' }).run();
     else grantOwnAgents(tx, row, agentsOf(ctx, who.email));
     DEFAULT_STATUSES.forEach((s, n) => {
@@ -171,11 +156,7 @@ export function restoreBoard(ctx: Ctx, who: PersonWho, ref: string): BoardRow {
 
 // The archived boards a person owns, newest first, with how many issues each holds.
 export function archivedBoards(ctx: Ctx, email: string) {
-  return ctx.db
-    .select()
-    .from(boards)
-    .where(eq(boards.archived, true))
-    .all()
+  return boardsWhere(ctx.db, eq(boards.archived, true))
     .filter((b) => roleOn(ctx, b, email) === 'owner')
     .sort((a, b) => b.created - a.created)
     .map((b) => ({
@@ -447,13 +428,16 @@ export function setStatuses(ctx: Ctx, who: PersonWho, ref: string, rows: StatusI
     role: s.role ?? null,
     linear: s.linear ?? old.get(s.id ?? '')?.linear ?? '',
   }));
-  const ids = new Set(kept.map((s) => s.id));
+  const ids = kept.map((s) => s.id);
   const now = ctx.now();
   ctx.db.transaction((tx) => {
-    tx.delete(statuses).where(eq(statuses.board, board.id)).run();
-    for (const s of kept) tx.insert(statuses).values(s).run();
-    for (const issue of tx.select().from(issues).where(eq(issues.board, board.id)).all()) {
-      if (ids.has(issue.status)) continue;
+    for (const s of kept) tx.insert(statuses).values(s).onConflictDoUpdate({ target: statuses.id, set: s }).run();
+    const orphaned = tx
+      .select({ id: issues.id, status: issues.status })
+      .from(issues)
+      .where(and(eq(issues.board, board.id), notInArray(issues.status, ids)))
+      .all();
+    for (const issue of orphaned) {
       const gone = old.get(issue.status);
       const to =
         kept.find((s) => gone?.role && s.role === gone.role) ??
@@ -469,9 +453,15 @@ export function setStatuses(ctx: Ctx, who: PersonWho, ref: string, rows: StatusI
         gone?.name ?? issue.status,
         to.name,
         'its status was removed',
-        tx,
+        {
+          db: tx,
+          cause: 'board',
+        },
       );
     }
+    tx.delete(statuses)
+      .where(and(eq(statuses.board, board.id), notInArray(statuses.id, ids)))
+      .run();
   });
 }
 
@@ -493,12 +483,22 @@ export function setLabels(ctx: Ctx, who: PersonWho, ref: string, rows: { name: s
     const name = r.name.trim().replace(/\s+/g, ' ');
     if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), { name, color: r.color });
   }
+  // a label kept (any case) keeps its issues; one left out goes from them too
   ctx.db.transaction((tx) => {
-    tx.delete(labels).where(eq(labels.board, board.id)).run();
-    for (const l of seen.values())
-      tx.insert(labels)
-        .values({ board: board.id, ...l })
+    const ids = labelIds(
+      tx,
+      board.id,
+      [...seen.values()].map((l) => l.name),
+    );
+    [...seen.values()].forEach((l, n) => {
+      tx.update(labels)
+        .set(l)
+        .where(eq(labels.id, ids[n] ?? ''))
         .run();
+    });
+    tx.delete(labels)
+      .where(and(eq(labels.board, board.id), notInArray(labels.id, ids)))
+      .run();
   });
 }
 
@@ -530,18 +530,20 @@ export function setProjects(
     repo: r.repo.trim(),
     linear: before.get(r.id ?? '')?.linear ?? '',
   }));
-  const ids = new Set(kept.map((p) => p.id));
+  // a project left out leaves its issues without one
   ctx.db.transaction((tx) => {
-    tx.delete(projects).where(eq(projects.board, board.id)).run();
-    for (const p of kept) tx.insert(projects).values(p).run();
-    for (const id of old) {
-      if (!ids.has(id)) {
-        tx.update(issues)
-          .set({ project: '' })
-          .where(and(eq(issues.board, board.id), eq(issues.project, id)))
-          .run();
-      }
-    }
+    for (const p of kept) tx.insert(projects).values(p).onConflictDoUpdate({ target: projects.id, set: p }).run();
+    tx.delete(projects)
+      .where(
+        and(
+          eq(projects.board, board.id),
+          notInArray(
+            projects.id,
+            kept.map((p) => p.id),
+          ),
+        ),
+      )
+      .run();
   });
 }
 
@@ -625,7 +627,7 @@ export function setPipeline(
   if (values.agent && ownerOf(ctx, values.agent) !== who.email) throw new DocketError('Pick one of your own agents.');
   if (pipeline.autoPickup && !pipeline.agent) pipeline.agent = agentsOf(ctx, who.email)[0] ?? '';
   if (pipeline.autoPickup && !pipeline.agent) throw new DocketError('You have no agent to pick issues up.');
-  ctx.db.update(boards).set({ pipeline }).where(eq(boards.id, board.id)).run();
+  savePipeline(ctx.db, board.id, pipeline);
   return pipeline;
 }
 
@@ -654,10 +656,5 @@ export function takeNumber(ctx: Ctx, board: string): number {
 
 // The boards a person is not on (what an admin sees counts of).
 export function otherBoards(ctx: Ctx, email: string): BoardRow[] {
-  return ctx.db
-    .select()
-    .from(boards)
-    .where(eq(boards.archived, false))
-    .all()
-    .filter((b) => !roleOn(ctx, b, email));
+  return boardsWhere(ctx.db, eq(boards.archived, false)).filter((b) => !roleOn(ctx, b, email));
 }

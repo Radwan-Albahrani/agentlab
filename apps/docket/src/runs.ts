@@ -21,8 +21,9 @@ import type { toAgent, toDocket } from '@agentlab/core/docket-link';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';
-import { newId, projectsOf, roleStatus, statusById, statusesOf, statusLookup, type StatusOf } from './boards.ts';
+import { projectsOf, roleStatus, statusById, statusesOf, statusLookup, type StatusOf } from './boards.ts';
 import { DocketError, hubLink, type Ctx } from './ctx.ts';
+import { boardById, issueById, issuesWhere, newId, saveIssue } from './db/rows.ts';
 import {
   boards,
   comments,
@@ -84,7 +85,7 @@ export function brief(ctx: Ctx, issue: IssueRow, board: BoardRow): Brief {
 }
 
 function fresh(ctx: Ctx, id: string): IssueRow {
-  const row = ctx.db.select().from(issues).where(eq(issues.id, id)).get();
+  const row = issueById(ctx.db, id);
   if (!row) throw new DocketError('No such issue.', 404);
   return row;
 }
@@ -107,7 +108,7 @@ async function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, 
     })
     .where(eq(issues.id, issue.id))
     .run();
-  log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
+  log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause: 'run' });
   await tellClosed(ctx, fresh(ctx, issue.id), board, from, to, by);
   await pushLinear(ctx, board, issue); // else Linear keeps the old state, and its next pull moves the card back
 }
@@ -164,7 +165,7 @@ function activeRuns(ctx: Ctx, agent: string, board: string): RunRow[] {
 }
 
 function setStart(ctx: Ctx, issue: IssueRow, start: PendingStart | null): void {
-  ctx.db.update(issues).set({ start }).where(eq(issues.id, issue.id)).run();
+  saveIssue(ctx.db, issue.id, { start });
 }
 
 const LINEAR_CLOSED = new Set(['completed', 'canceled', 'duplicate']);
@@ -194,7 +195,14 @@ export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]
     .all();
   const others = new Map(
     ctx.db
-      .select()
+      .select({
+        id: issues.id,
+        board: issues.board,
+        status: issues.status,
+        number: issues.number,
+        linearKey: issues.linearKey,
+        archived: issues.archived,
+      })
       .from(issues)
       .where(inArray(issues.id, rows.map((r) => r.issue).filter(Boolean)))
       .all()
@@ -203,7 +211,7 @@ export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]
   const boardIds = [...new Set([...others.values()].map((i) => i.board))];
   const boardRows = new Map(
     ctx.db
-      .select()
+      .select({ id: boards.id, key: boards.key })
       .from(boards)
       .where(inArray(boards.id, boardIds))
       .all()
@@ -237,7 +245,7 @@ function whoOf(ctx: Ctx, key: string): Who {
 
 // An issue that waited on blockers: once none is open, it goes on as if just readied.
 export async function unblocked(ctx: Ctx, issueId: string): Promise<void> {
-  const issue = ctx.db.select().from(issues).where(eq(issues.id, issueId)).get();
+  const issue = issueById(ctx.db, issueId);
   if (issue?.start?.state !== 'blocked' || waitingOn(ctx, issue.id).length) return;
   const by = issue.start.by;
   setStart(ctx, issue, null);
@@ -298,7 +306,7 @@ export async function startRun(
     updated: now,
   };
   ctx.db.insert(runs).values(run).run();
-  ctx.db.update(issues).set({ run: run.id, start: null }).where(eq(issues.id, issue.id)).run();
+  saveIssue(ctx.db, issue.id, { run: run.id, start: null });
   log(ctx, issue.id, 'stage', by, '', 'queued', resume ? `attempt ${attempt}, resumed` : `attempt ${attempt}`);
   await follow(ctx, issue, board, 'queued', by);
   await callStart(ctx, issue, board, run, repo, resume);
@@ -466,11 +474,7 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
       .filter((s) => s.role === 'ready')
       .map((s) => s.id),
   );
-  const live = ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
-    .all();
+  const live = issuesWhere(ctx.db, and(eq(issues.board, board.id), eq(issues.archived, false)));
   const mine = (i: IssueRow) => i.assignee?.kind === 'agent' && i.assignee.agent === agent;
   let busy = activeRuns(ctx, agent, board.id).length + live.filter((i) => mine(i) && i.start).length;
   const takenSince = (i: IssueRow) =>
@@ -496,12 +500,7 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
   for (const issue of free) {
     if (busy >= board.pipeline.wip) return;
     busy++;
-    const after: IssueRow = { ...issue, assignee: { kind: 'agent', agent }, updated: ctx.now() };
-    ctx.db
-      .update(issues)
-      .set({ assignee: after.assignee, updated: after.updated })
-      .where(eq(issues.id, issue.id))
-      .run();
+    saveIssue(ctx.db, issue.id, { assignee: { kind: 'agent', agent }, updated: ctx.now() });
     log(ctx, issue.id, 'picked', `agent:${agent}`, '', agent, `Picked up by ${agent} from Ready`);
     if (board.linear.on && issue.linearId) {
       ctx.db
@@ -518,13 +517,15 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
 // A run of `agent` on `board` ended: the next issue waiting for a slot starts (urgent first, then by its place).
 // The agent's issues on the board that wait for a free slot (wip), in the order they start: most urgent first.
 function inLine(ctx: Ctx, agent: string, board: string): IssueRow[] {
-  return ctx.db
-    .select()
-    .from(issues)
-    .where(and(eq(issues.board, board), eq(issues.archived, false)))
-    .all()
-    .filter((i) => i.start?.state === 'wip' && i.assignee?.kind === 'agent' && i.assignee.agent === agent)
-    .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
+  return issuesWhere(
+    ctx.db,
+    and(
+      eq(issues.assigneeAgent, agent),
+      eq(issues.board, board),
+      eq(issues.archived, false),
+      eq(issues.startState, 'wip'),
+    ),
+  ).sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
 }
 
 // How many of its agent's issues start before this one, which waits for a free slot.
@@ -563,7 +564,7 @@ export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Pro
 }
 
 export function boardRow(ctx: Ctx, id: string): BoardRow {
-  const board = ctx.db.select().from(boards).where(eq(boards.id, id)).get();
+  const board = boardById(ctx.db, id);
   if (!board) throw new DocketError('No such board.', 404);
   return board;
 }
@@ -789,7 +790,7 @@ export async function decide(
     setStart(ctx, issue, null);
     const backlog = roleStatus(ctx, board.id, 'backlog');
     ctx.db.update(issues).set({ status: backlog.id, entered: ctx.now() }).where(eq(issues.id, issue.id)).run();
-    log(ctx, issue.id, 'moved', by, '', backlog.name, 'not started');
+    log(ctx, issue.id, 'moved', by, '', backlog.name, 'not started', { cause: 'run' });
     return `Moved to ${backlog.name}.`;
   }
   const run = runOf(ctx, issue);

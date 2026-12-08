@@ -1,22 +1,44 @@
 // Docket's database: the cluster's boards, their issues and everything on them. Times are epoch milliseconds.
-import type {
-  Actor,
-  Ask,
-  BoardKind,
-  BoardRole,
-  EstimateScale,
-  Halt,
-  Priority,
-  Resumable,
-  RunWait,
-  Stage,
-  StatusRole,
-  StatusType,
-  Tool,
+import {
+  MOVE_CAUSES,
+  type Actor,
+  type Ask,
+  type BoardKind,
+  type BoardRole,
+  type EstimateScale,
+  type Halt,
+  type MoveCause,
+  type Priority,
+  type Resumable,
+  type RunWait,
+  type Stage,
+  type StatusRole,
+  type StatusType,
+  type Tool,
 } from '@agentlab/core/docket-model';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  check,
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
+
+// A CHECK that a text column holds one of `values` ('' among them when it may be empty).
+const oneOf = (name: string, column: AnySQLiteColumn, values: readonly string[]) =>
+  check(
+    name,
+    sql`${column} in (${sql.join(
+      values.map((v) => sql.raw(`'${v}'`)),
+      sql`, `,
+    )})`,
+  );
 
 export interface PipelineSettings {
   on: boolean;
@@ -148,17 +170,45 @@ export const boards = sqliteTable('boards', {
   owner: text().notNull(), // a private board's person; a team board's maker
   nextNumber: integer().notNull().default(1),
   estimates: text().$type<EstimateScale>().notNull().default('fibonacci'),
-  pipeline: text({ mode: 'json' }).$type<PipelineSettings>().notNull(),
   linear: text({ mode: 'json' }).$type<LinearSettings>().notNull(),
   archived: integer({ mode: 'boolean' }).notNull().default(false),
   created: integer().notNull(),
 });
 
+const board = () =>
+  text()
+    .notNull()
+    .references(() => boards.id, { onDelete: 'cascade' });
+
+// A board's pipeline settings: how its agents start, plan, merge and how many runs at once.
+export const boardPipeline = sqliteTable(
+  'board_pipeline',
+  {
+    board: text()
+      .primaryKey()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    on: integer({ mode: 'boolean' }).notNull(),
+    start: text().$type<PipelineSettings['start']>().notNull(),
+    plans: text().$type<PipelineSettings['plans']>().notNull(),
+    merge: text().$type<PipelineSettings['merge']>().notNull(),
+    rounds: integer().notNull(),
+    wip: integer().notNull(),
+    repo: text().notNull().default(''),
+    agent: text().notNull().default(''), // the board's default agent ('' : none)
+    autoPickup: integer('auto_pickup', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    oneOf('board_pipeline_start', t.start, ['auto', 'ask']),
+    oneOf('board_pipeline_plans', t.plans, ['always', 'risky', 'never']),
+    oneOf('board_pipeline_merge', t.merge, ['ask', 'low_risk', 'never']),
+  ],
+);
+
 export const statuses = sqliteTable(
   'statuses',
   {
     id: text().primaryKey(),
-    board: text().notNull(),
+    board: board(),
     name: text().notNull(),
     type: text().$type<StatusType>().notNull(),
     color: text().notNull(),
@@ -169,42 +219,72 @@ export const statuses = sqliteTable(
   (t) => [index('statuses_board').on(t.board)],
 );
 
+// A board's labels; an issue's are rows of issue_labels, so a rename or a removal reaches every issue.
 export const labels = sqliteTable(
   'labels',
-  { board: text().notNull(), name: text().notNull(), color: text().notNull() },
-  (t) => [primaryKey({ columns: [t.board, t.name] })],
+  { id: text().primaryKey(), board: board(), name: text().notNull(), color: text().notNull() },
+  (t) => [uniqueIndex('labels_name').on(t.board, sql`lower(${t.name})`)],
 );
 
-export const projects = sqliteTable('projects', {
-  id: text().primaryKey(),
-  board: text().notNull(),
-  name: text().notNull(),
-  repo: text().notNull().default(''),
-  linear: text().notNull().default(''), // the Linear project it follows
-});
+export const projects = sqliteTable(
+  'projects',
+  {
+    id: text().primaryKey(),
+    board: board(),
+    name: text().notNull(),
+    repo: text().notNull().default(''),
+    linear: text().notNull().default(''), // the Linear project it follows
+  },
+  (t) => [index('projects_board').on(t.board)],
+);
 
-export const views = sqliteTable('views', {
-  id: text().primaryKey(),
-  board: text().notNull(),
-  person: text().notNull(), // who made it
-  shared: integer({ mode: 'boolean' }).notNull().default(false),
-  name: text().notNull(),
-  filters: text({ mode: 'json' }).$type<Record<string, unknown>>().notNull(),
-  group: text().notNull().default(''),
-  sort: text().notNull().default(''),
-  layout: text().$type<'board' | 'list'>().notNull().default('board'),
-});
+// Linear's cycles and project milestones the board's issues are in, read-only: kept once, by Linear's id.
+export const cycles = sqliteTable(
+  'cycles',
+  {
+    id: text().primaryKey(),
+    board: board(),
+    linearId: text('linear_id').notNull(),
+    number: integer().notNull(),
+    name: text().notNull(),
+    startsMs: integer('starts_ms').notNull(),
+    endsMs: integer('ends_ms').notNull(),
+  },
+  (t) => [uniqueIndex('cycles_linear').on(t.board, t.linearId)],
+);
+
+export const milestones = sqliteTable(
+  'milestones',
+  { id: text().primaryKey(), board: board(), linearId: text('linear_id').notNull(), name: text().notNull() },
+  (t) => [uniqueIndex('milestones_linear').on(t.board, t.linearId)],
+);
+
+export const views = sqliteTable(
+  'views',
+  {
+    id: text().primaryKey(),
+    board: board(),
+    person: text().notNull(), // who made it
+    shared: integer({ mode: 'boolean' }).notNull().default(false),
+    name: text().notNull(),
+    filters: text({ mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+    group: text().notNull().default(''),
+    sort: text().notNull().default(''),
+    layout: text().$type<'board' | 'list'>().notNull().default('board'),
+  },
+  (t) => [index('views_board').on(t.board)],
+);
 
 export const members = sqliteTable(
   'members',
-  { board: text().notNull(), email: text().notNull(), role: text().$type<BoardRole>().notNull() },
+  { board: board(), email: text().notNull(), role: text().$type<BoardRole>().notNull() },
   (t) => [primaryKey({ columns: [t.board, t.email] }), index('members_email').on(t.email)],
 );
 
 // someone @mentioned a person not on a team board: a board owner lets them in, or not
 export const invites = sqliteTable(
   'invites',
-  { board: text().notNull(), email: text().notNull(), by: text().notNull(), at: integer().notNull() },
+  { board: board(), email: text().notNull(), by: text().notNull(), at: integer().notNull() },
   (t) => [primaryKey({ columns: [t.board, t.email] })],
 );
 
@@ -212,35 +292,49 @@ export const invites = sqliteTable(
 export const grants = sqliteTable(
   'grants',
   {
-    board: text().notNull(),
+    board: board(),
     agent: text().notNull(),
     level: text().$type<'read' | 'work'>().notNull(),
     by: text().notNull(),
   },
-  (t) => [primaryKey({ columns: [t.board, t.agent] })],
+  (t) => [primaryKey({ columns: [t.board, t.agent] }), index('grants_agent').on(t.agent)],
 );
+
+export const START_STATES = ['', 'ask', 'wip', 'blocked'] as const;
+export const START_ABOUTS = ['', 'readied', 'text', 'board'] as const;
 
 export const issues = sqliteTable(
   'issues',
   {
     id: text().primaryKey(),
-    board: text().notNull(),
+    board: board(),
     number: integer().notNull(),
     title: text().notNull(),
     body: text().notNull().default(''),
-    status: text().notNull(),
+    status: text()
+      .notNull()
+      .references(() => statuses.id),
     position: real().notNull(),
     priority: integer().$type<Priority>().notNull().default(0),
-    labels: text({ mode: 'json' }).$type<string[]>().notNull(),
-    project: text().notNull().default(''),
+    project: text().references(() => projects.id, { onDelete: 'set null' }),
     estimate: integer(),
-    due: text().notNull().default(''),
-    parent: text().notNull().default(''),
-    assignee: text({ mode: 'json' }).$type<Actor>(),
+    dueMs: integer('due_ms'), // the due day's UTC midnight
+    parent: text().references((): AnySQLiteColumn => issues.id, { onDelete: 'set null' }),
+    // who it is for: a person (assignee_person), or an agent (assignee_agent), maybe in a companion's role
+    assigneeKind: text('assignee_kind').$type<'' | Actor['kind']>().notNull().default(''),
+    assigneePerson: text('assignee_person').notNull().default(''),
+    assigneeAgent: text('assignee_agent').notNull().default(''),
+    assigneeCompanion: text('assignee_companion').notNull().default(''),
     creator: text({ mode: 'json' }).$type<Actor>().notNull(),
     run: text().notNull().default(''), // its current pipeline run
     part: text().notNull().default(''), // the later part of a run's plan it holds ("<run>-part-<n>", '' : none)
-    start: text({ mode: 'json' }).$type<PendingStart>(), // a run not started yet: why it waits
+    // a run not started yet: why it waits ('' : nothing waits), who readied it and when
+    startState: text('start_state').$type<(typeof START_STATES)[number]>().notNull().default(''),
+    startBy: text('start_by').notNull().default(''),
+    startMs: integer('start_ms').notNull().default(0),
+    startWhy: text('start_why').notNull().default(''),
+    startAbout: text('start_about').$type<(typeof START_ABOUTS)[number]>().notNull().default(''),
+    startAboutWho: text('start_about_who').notNull().default(''),
     approved: text({ mode: 'json' }).$type<Approved>(),
     archived: integer({ mode: 'boolean' }).notNull().default(false),
     created: integer().notNull(),
@@ -253,8 +347,8 @@ export const issues = sqliteTable(
     linearSync: text({ mode: 'json' }).$type<LinearSync>().notNull(),
     linearAssignee: text({ mode: 'json' }).$type<LinearPerson>(), // Linear's assignee when they are not on the board
     linearParent: text({ mode: 'json' }).$type<LinearRef>(), // a parent in Linear that is not on the board
-    cycle: text({ mode: 'json' }).$type<Cycle>(), // Linear's cycle, read-only
-    milestone: text({ mode: 'json' }).$type<{ id: string; name: string }>(), // its project's milestone, read-only
+    cycle: text().references(() => cycles.id, { onDelete: 'set null' }),
+    milestone: text().references(() => milestones.id, { onDelete: 'set null' }),
   },
   (t) => [
     uniqueIndex('issues_number').on(t.board, t.number),
@@ -264,11 +358,42 @@ export const issues = sqliteTable(
     uniqueIndex('issues_linear_once')
       .on(t.board, t.linearId)
       .where(sql`"linearId" <> ''`), // one issue per Linear's
+    index('issues_parent').on(t.parent),
+    index('issues_part')
+      .on(t.part)
+      .where(sql`"part" <> ''`),
+    index('issues_assignee')
+      .on(t.assigneeAgent, t.status)
+      .where(sql`"archived" = 0`),
+    index('issues_start')
+      .on(t.startState)
+      .where(sql`"start_state" <> '' and "archived" = 0`),
+    oneOf('issues_assignee_kind', t.assigneeKind, ['', 'person', 'agent']),
+    oneOf('issues_start_state', t.startState, START_STATES),
+    oneOf('issues_start_about', t.startAbout, START_ABOUTS),
   ],
 );
 
+const ofIssue = () =>
+  text()
+    .notNull()
+    .references(() => issues.id, { onDelete: 'cascade' });
+
+export const issueLabels = sqliteTable(
+  'issue_labels',
+  {
+    issue: ofIssue(),
+    label: text()
+      .notNull()
+      .references(() => labels.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.issue, t.label] }), index('issue_labels_label').on(t.label)],
+);
+
 // The keys an issue had on boards it was moved from (ENG-12): they still find it.
-export const redirects = sqliteTable('redirects', { key: text().primaryKey(), issue: text().notNull() });
+export const redirects = sqliteTable('redirects', { key: text().primaryKey(), issue: ofIssue() }, (t) => [
+  index('redirects_issue').on(t.issue),
+]);
 
 // One end may be an issue of Linear's not on the board: its side is '' and `ref` says which.
 export const relations = sqliteTable(
@@ -290,7 +415,7 @@ export const links = sqliteTable(
   'links',
   {
     id: text().primaryKey(),
-    issue: text().notNull(),
+    issue: ofIssue(),
     url: text().notNull(),
     title: text().notNull().default(''),
     pr: text({ mode: 'json' }).$type<LinkPr>(), // a GitHub pull request
@@ -304,7 +429,7 @@ export const links = sqliteTable(
 
 export const subscribers = sqliteTable(
   'subscribers',
-  { issue: text().notNull(), email: text().notNull(), on: integer({ mode: 'boolean' }).notNull() },
+  { issue: ofIssue(), email: text().notNull(), on: integer({ mode: 'boolean' }).notNull() },
   (t) => [primaryKey({ columns: [t.issue, t.email] })],
 );
 
@@ -312,7 +437,7 @@ export const comments = sqliteTable(
   'comments',
   {
     id: text().primaryKey(),
-    issue: text().notNull(),
+    issue: ofIssue(),
     parent: text().notNull().default(''), // the thread's first comment ('' : it starts one); one level
     body: text().notNull(),
     author: text({ mode: 'json' }).$type<CommentAuthor>().notNull(),
@@ -332,7 +457,14 @@ export const comments = sqliteTable(
 
 export const reactions = sqliteTable(
   'reactions',
-  { comment: text().notNull(), emoji: text().notNull(), who: text().notNull(), name: text().notNull() },
+  {
+    comment: text()
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    emoji: text().notNull(),
+    who: text().notNull(),
+    name: text().notNull(),
+  },
   (t) => [primaryKey({ columns: [t.comment, t.emoji, t.who] })],
 );
 
@@ -340,7 +472,7 @@ export const history = sqliteTable(
   'history',
   {
     id: integer().primaryKey({ autoIncrement: true }),
-    issue: text().notNull(),
+    issue: ofIssue(),
     at: integer().notNull(),
     kind: text().notNull(),
     by: text().notNull(),
@@ -348,8 +480,13 @@ export const history = sqliteTable(
     to: text().notNull().default(''),
     detail: text().notNull().default(''),
     linearId: text().notNull().default(''), // an entry of Linear's history it came from
+    cause: text().$type<'' | MoveCause>().notNull().default(''), // a move's: who or what moved it ('' : not a move)
   },
-  (t) => [index('history_issue').on(t.issue, t.at), index('history_linear').on(t.linearId)],
+  (t) => [
+    index('history_issue').on(t.issue, t.at),
+    index('history_linear').on(t.linearId),
+    oneOf('history_cause', t.cause, ['', ...MOVE_CAUSES]),
+  ],
 );
 
 // a person's Docket inbox
@@ -434,13 +571,15 @@ export const agents = sqliteTable('agents', {
 export const companions = sqliteTable(
   'companions',
   {
-    agent: text().notNull(),
+    agent: text()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
     handle: text().notNull(),
     name: text().notNull(),
     tools: text({ mode: 'json' }).$type<Tool[]>().notNull(),
     bot: text().notNull().default(''),
   },
-  (t) => [primaryKey({ columns: [t.agent, t.handle] })],
+  (t) => [primaryKey({ columns: [t.agent, t.handle] }), index('companions_handle').on(t.handle)],
 );
 
 // What changed, for the hub (@agentlab/platform/changes): written by the triggers db/feed.ts makes, in the same transaction as
