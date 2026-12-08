@@ -6,7 +6,7 @@ import type { z } from 'zod';
 import type { toDocket } from '@agentlab/core/docket-link';
 import { createIssue } from './issues.ts';
 import { ownerOf } from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
 import { boardById, issueById, issuesWhere, newId } from '../../../docket/db/rows.ts';
 import { issues, relations } from '../../../docket/db/schema.ts';
 import { log } from '../../../docket/history.ts';

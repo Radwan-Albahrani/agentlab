@@ -6,8 +6,8 @@ import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from '
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from '../accounts/channels-mcp.ts';
 import { clearIndexQueue, indexLoop, scheduleNightly } from '../features/code-index/index.ts';
 import { codemode } from '../features/connectors/index.ts';
-import { realCtx, type Ctx } from '../accounts/utils/ctx.ts';
-import { openRuns } from '../accounts/db/index.ts';
+import { realCtx, type Ctx } from './accounts/ctx.ts';
+import { MIGRATIONS, openDatabase } from '../utils/database.ts';
 import { ensureKey, listenRelay, register, relayServer } from '../accounts/docket/relay.ts';
 import type { AppFeatures } from '../accounts/layers.ts';
 import { migrate } from '../accounts/migrate.ts';
@@ -27,7 +27,7 @@ async function setupTools(ctx: Ctx, app: AppFeatures): Promise<void> {
 
 async function accounts(ctx: Ctx): Promise<void> {
   initWideEvents('accounts');
-  const { db } = openRuns(ctx.paths.runsDb);
+  const { db } = openDatabase(ctx.paths.runsDb, MIGRATIONS.accounts);
   const queue = connection();
   const agent = agentOf(ctx, db, queue);
   const { waits } = agent.features;

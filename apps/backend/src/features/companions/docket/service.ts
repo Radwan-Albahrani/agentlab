@@ -4,7 +4,7 @@
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { Effect, Context, Layer } from 'effect';
-import { Docket } from '../../../docket/docket.ts';
+import { Docket } from '../../../entry/docket/base.ts';
 import { CompanionsRepository } from './repository.ts';
 
 export interface CompanionInput {

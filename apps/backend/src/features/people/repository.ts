@@ -2,7 +2,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { Effect, Context, Layer } from 'effect';
 import { boardLinear, people } from '../../docket/db/schema.ts';
-import { Docket } from '../../docket/docket.ts';
+import { Docket } from '../../entry/docket/base.ts';
 
 export type PersonRow = typeof people.$inferSelect;
 

@@ -21,7 +21,7 @@ import {
   subjectOf,
   type ChannelRequest,
 } from '@agentlab/platform/requests';
-import type { Host } from '../../../../host/utils/context.ts';
+import type { Host } from '../../../../entry/host/context.ts';
 import * as reads from '../../../channels/host/index.ts';
 import { dockerReach, type Reach } from '../../../channels/host/index.ts';
 import { companionKeys, readMap } from '../../../secrets/host/index.ts';

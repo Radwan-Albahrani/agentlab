@@ -3,7 +3,7 @@
 // it.
 import { APPROVAL_REQUIRED, type Pending } from '@agentlab/t3';
 import { Effect } from 'effect';
-import type { Ctx } from '../../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import { t3, t3Of } from '../../../../accounts/t3.ts';
 
 export type { Pending };

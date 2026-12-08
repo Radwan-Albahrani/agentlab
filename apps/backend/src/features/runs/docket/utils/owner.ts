@@ -13,7 +13,7 @@ import {
 } from '@agentlab/core/docket-model';
 import { eq, inArray } from 'drizzle-orm';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
 import { issuesWhere } from '../../../../docket/db/rows.ts';
 import { boards, issues } from '../../../../docket/db/schema.ts';
 import { log } from '../../../../docket/history.ts';

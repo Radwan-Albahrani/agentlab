@@ -1,7 +1,7 @@
 // channels.db's store: the rows a channel's transport keeps (each under its adapter's storeKeys prefix).
 import { and, eq, inArray } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { ChannelsDatabase } from '../../../channels/utils/db.ts';
+import { Database } from '../../../utils/database.ts';
 import { store } from './schema.ts';
 
 export class StoreRepository extends Context.Service<
@@ -13,7 +13,7 @@ export class StoreRepository extends Context.Service<
   }
 >()('agentlab/channels/StoreRepository', {
   make: Effect.gen(function* make() {
-    const db = yield* ChannelsDatabase;
+    const db = yield* Database;
     return {
       all: (channel) =>
         Object.fromEntries(

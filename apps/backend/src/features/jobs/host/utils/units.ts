@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { CancelledError, idle, ReleasedError } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
-import type { Host } from '../../../../host/utils/context.ts';
-import { unitActive } from '../../../../host/utils/run.ts';
-import { now } from '../../../../host/utils/watch-folder.ts';
+import type { Host } from '../../../../entry/host/context.ts';
+import { unitActive } from '../../../../utils/run.ts';
+import { now } from '../../../../utils/watch-folder.ts';
 
 export const LOST_AFTER_S = 15; // a unit gone this long after its start with no exit code
 const RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'; // sh -c: run agentctl, then write its exit code to the file in $0

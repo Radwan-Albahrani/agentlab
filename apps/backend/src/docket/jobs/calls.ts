@@ -1,6 +1,6 @@
 // What a call to an agent that gave up shows, and what trying it again does: a mention's is the mentions feature's, every
 // other call is a run's.
-import type { Ctx } from '../ctx.ts';
+import type { Ctx } from '../../entry/docket/ctx.ts';
 import { mentionRetrying, mentionUnreached } from '../../features/mentions/docket/index.ts';
 import { retrying as runRetrying, unreached as runUnreached } from '../../features/runs/docket/index.ts';
 import type { DispatchData } from './defs.ts';

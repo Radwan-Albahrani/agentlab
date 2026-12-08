@@ -5,18 +5,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as companions from '#backend/src/accounts/companions.ts';
 import { eq } from 'drizzle-orm';
-import { mentions as rows, openRuns } from '#backend/src/accounts/db/index.ts';
+import { mentions as rows } from '#backend/src/accounts/db/index.ts';
 import { HALT_TRIES } from '@agentlab/core/docket-model';
 import { freshMention, mentionState } from '#backend/src/features/mentions/accounts/machine.ts';
 import { ReleasedError } from '@agentlab/platform/queue';
-import { stopAll, testCtx, until, within, type TestCtx } from '#backend/src/accounts/testing.ts';
 import type { Chats, Turn } from '#backend/src/accounts/utils/chats.ts';
 import { ChatsService } from '#backend/src/features/chats/accounts/index.ts';
 import type { ChatsShape } from '#backend/src/accounts/layers.ts';
 import { MentionsRepository } from '#backend/src/features/mentions/accounts/index.ts';
-import { RunsDatabase, type RunsDb } from '#backend/src/accounts/utils/db.ts';
-import { Effect, Layer } from 'effect';
+import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
+import { Effect } from 'effect';
 import * as mentions from '#backend/src/features/mentions/accounts/utils/run.ts';
+import { stopAll, testCtx, until, within, type TestCtx } from '../../../../support/accounts/agent.ts';
 
 const closers: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -39,26 +39,23 @@ class World implements Chats {
   paused: number | undefined;
   readonly ctx: TestCtx;
   readonly owners: ChatsShape;
-  readonly db: RunsDb;
+  readonly db: Db;
   readonly deps: mentions.MentionDeps;
   readonly stopping = new AbortController();
   jobs: Promise<void>[] = []; // every mention run started, ended before the database closes
 
   constructor() {
     this.ctx = testCtx();
-    const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
+    const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     closers.push(() => stopAll(this.stopping, this.jobs, close));
     this.owners = Effect.runSync(
-      ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Layer.succeed(RunsDatabase, db))),
+      ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(db))),
     );
     this.db = db;
     this.deps = {
       ctx: this.ctx,
       repo: Effect.runSync(
-        MentionsRepository.pipe(
-          Effect.provide(MentionsRepository.layer),
-          Effect.provide(Layer.succeed(RunsDatabase, db)),
-        ),
+        MentionsRepository.pipe(Effect.provide(MentionsRepository.layer), Effect.provide(Database.layer(db))),
       ),
       chats: this,
       owners: this.owners,

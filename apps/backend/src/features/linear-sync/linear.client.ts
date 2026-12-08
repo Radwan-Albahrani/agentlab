@@ -2,7 +2,7 @@
 // put an in-memory Linear behind the same interface.
 import { LinearClient } from '@linear/sdk';
 import type { Cycle, LinearPerson, LinearRef, LinkPr } from '../../docket/db/schema.ts';
-import { fromHost } from '../../docket/jobs/failure.ts';
+import { fromHost } from '../../utils/queue.ts';
 import { ISSUE, issueOf, PERSON, personOf, type RawIssue, type RawPerson } from './utils/linear-parse.ts';
 
 export interface LinearTeam {

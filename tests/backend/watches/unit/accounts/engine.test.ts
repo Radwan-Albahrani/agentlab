@@ -9,9 +9,10 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ReleasedError } from '@agentlab/platform/queue';
-import { handovers, openRuns, watchHits, watchReads, watchRepos, watchTools } from '#backend/src/accounts/db/index.ts';
+import { handovers, watchHits, watchReads, watchRepos, watchTools } from '#backend/src/accounts/db/index.ts';
 import type { Chats } from '#backend/src/accounts/utils/chats.ts';
-import { testCtx, within, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { testCtx, within, type TestCtx } from '../../../../support/accounts/agent.ts';
 import {
   APPROVAL_REQUIRED,
   type Pending,
@@ -231,7 +232,7 @@ function setup(): Rig {
   };
   tools();
   const mcp = new McpPool(() => ({ command: [process.execPath, script], env: { FAKE_STATE: statePath } }));
-  const { db, close } = openRuns(join(dir, 'runs.db'));
+  const { db, close } = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
   const sent: string[] = [];
   const asked: string[] = [];

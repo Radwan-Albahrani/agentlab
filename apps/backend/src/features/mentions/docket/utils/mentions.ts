@@ -5,7 +5,7 @@
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
 import type { BoardRow, IssueRow } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
 import { boardById, issueById, newId } from '../../../../docket/db/rows.ts';
 import { actorName, log } from '../../../../docket/history.ts';
 import { addNotice } from '../../../../docket/inbox.ts';

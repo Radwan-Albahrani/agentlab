@@ -2,7 +2,7 @@
 // re-sync, a push of one issue, the import of a team. Each runs with this service's database and Linear's access.
 import type { JobView } from '@agentlab/core/jobs';
 import { boardFor, type BoardRow, type PersonWho } from '../../docket/access.ts';
-import { DocketError, type Ctx } from '../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
 import type { LinearTeam } from './linear.client.ts';
 import { keyOf } from './utils/deps.ts';
 import { pull, repair } from './utils/pull.ts';

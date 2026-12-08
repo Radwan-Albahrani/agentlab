@@ -1,5 +1,5 @@
 // A chat's pending request as a person reads it: its question and options, or what the approval is for.
-import { text } from '../../../../hub/shapes.ts';
+import { text } from '../../../../utils/shapes.ts';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import { short, lastQuestion, plain } from '../../../../hub/utils/text.ts';
 import type { Json } from '../t3.service.ts';

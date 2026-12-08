@@ -15,7 +15,7 @@ import {
   type Who,
 } from './access.ts';
 import { projectsOf, statusById, statusesOf, takeNumber } from '../features/boards/index.ts';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx } from '../entry/docket/ctx.ts';
 import { issueById, issueOfLinear, NEW_LABEL_COLOR, newId, saveIssue } from './db/rows.ts';
 import { issues, labels, links, redirects } from './db/schema.ts';
 import { log } from './history.ts';

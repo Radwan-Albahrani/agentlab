@@ -7,9 +7,9 @@ import { bridge, health } from '@agentlab/core/bridge';
 import { jobs } from '@agentlab/core/jobs';
 import { connection } from '@agentlab/platform/queue';
 import { agentOf, docketHandlers, type Agent } from '#backend/src/accounts/agent.ts';
-import { openRuns } from '#backend/src/accounts/db/index.ts';
 import { server } from '#backend/src/accounts/server.ts';
-import { testCtx } from '#backend/src/accounts/testing.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { testCtx } from '../../../../support/accounts/agent.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const closers: (() => Promise<void> | void)[] = [];
@@ -20,7 +20,7 @@ afterAll(async () => {
 
 function agent(): Agent {
   const ctx = testCtx(); // owned by sara@example.com
-  const { db, close } = openRuns(join(ctx.paths.state, 'runs.db'));
+  const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
   const a = agentOf(ctx, db, connection(socket));
   closers.push(
     close,

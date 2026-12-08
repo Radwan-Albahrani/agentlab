@@ -5,10 +5,10 @@
 // the model to use it. Indexing is codeindex-job.ts.
 import { existsSync, statSync } from 'node:fs';
 import { settings } from '../../connectors/index.ts';
-import type { Ctx } from '../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
-import { writeText } from '../../../accounts/utils/files.ts';
-import { shQuote } from '../../../accounts/utils/shell.ts';
+import { writeText } from '../../../utils/files.ts';
+import { shQuote } from '../../../utils/shell.ts';
 
 export const NAME = 'codebase-memory';
 export const PROGRAM = 'codebase-memory-mcp';

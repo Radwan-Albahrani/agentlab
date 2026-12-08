@@ -1,7 +1,7 @@
 // runs.db's waits rows: reads and writes only.
 import { and, eq, gt, inArray, min } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { RunsDatabase } from '../../accounts/utils/db.ts';
+import { Database } from '../../utils/database.ts';
 import { waits, type Wait, type WaitState } from './schema.ts';
 
 export type NewWait = typeof waits.$inferInsert;
@@ -21,7 +21,7 @@ export class WaitsRepository extends Context.Service<
   }
 >()('agentlab/waits/WaitsRepository', {
   make: Effect.gen(function* make() {
-    const db = yield* RunsDatabase;
+    const db = yield* Database;
     return {
       get: (t3RunId) => Effect.sync(() => db.select().from(waits).where(eq(waits.t3RunId, t3RunId)).get()),
       some: (t3RunIds) =>

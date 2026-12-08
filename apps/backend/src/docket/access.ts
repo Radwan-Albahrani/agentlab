@@ -3,7 +3,7 @@
 // to it. Admins see how much is on a board they are not on, never what.
 import { actorKey, roleAtLeast, type Actor, type BoardRole } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx } from '../entry/docket/ctx.ts';
 import { boardById, boardsWhere, type BoardRow, type IssueRow } from './db/rows.ts';
 import { boards, grants, issues, members } from './db/schema.ts';
 

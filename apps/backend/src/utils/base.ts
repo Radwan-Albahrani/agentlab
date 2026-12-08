@@ -1,0 +1,15 @@
+// What the features' services are built on: the database, the clock (ms), the cluster and the log. A target adds what
+// only it has (Docket: its queue's jobs).
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Logger } from '@agentlab/platform/log';
+import { Context } from 'effect';
+import type { Db } from './database.ts';
+
+export interface Base {
+  db: Db;
+  now: () => number;
+  cluster: () => ClusterJson;
+  log: Logger;
+}
+
+export class HubBase extends Context.Service<HubBase, Base>()('hub/HubBase') {}

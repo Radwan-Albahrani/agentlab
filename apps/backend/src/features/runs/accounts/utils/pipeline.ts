@@ -33,8 +33,8 @@ import type { SavedTurn } from '../turn.machine.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
-import type { Ctx } from '../../../../accounts/utils/ctx.ts';
-import type { RunsDb } from '../../../../accounts/utils/db.ts';
+import type { Ctx } from '../../../../entry/accounts/ctx.ts';
+import type { Db } from '../../../../utils/database.ts';
 import type { Services } from '../layer.ts';
 import type { ToDocket } from '../../../../accounts/docket/link.ts';
 import type { Lane } from './owed.ts';
@@ -155,7 +155,7 @@ export interface Report {
 // The agent's wiring the Docket core runs on; its I/O reaches the core as services (core/services.ts).
 export interface PipelineDeps {
   ctx: Ctx;
-  db: RunsDb;
+  db: Db;
   chats: Chats;
   gh(args: string[]): Promise<{ code: number; out: string }>;
   kick(runId: string, delayMs?: number): Promise<void>; // the run's next tick, at once or after delayMs

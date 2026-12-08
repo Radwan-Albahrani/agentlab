@@ -21,16 +21,9 @@ import {
   type BoardRow,
   type PersonWho,
 } from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../docket/ctx.ts';
-import {
-  boardsWhere,
-  DEFAULT_PIPELINE,
-  insertBoard,
-  labelIds,
-  newId,
-  savePipeline,
-  type Writer,
-} from '../../../docket/db/rows.ts';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
+import { boardsWhere, DEFAULT_PIPELINE, insertBoard, labelIds, newId, savePipeline } from '../../../docket/db/rows.ts';
+import type { Writer } from '../../../utils/database.ts';
 import {
   boards,
   grants,

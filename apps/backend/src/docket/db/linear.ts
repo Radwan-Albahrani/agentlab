@@ -2,7 +2,7 @@
 // link to its Linear issue (issue_linear) and the values sent to Linear (linear_pushes). The only place that knows how
 // these tables map to the shapes the rest of the service reads.
 import { and, desc, eq, inArray, notInArray } from 'drizzle-orm';
-import type { Writer } from './index.ts';
+import type { Writer } from '../../utils/database.ts';
 import {
   boardLinear,
   boardLinearTeams,

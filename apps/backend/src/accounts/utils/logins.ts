@@ -2,7 +2,7 @@
 // that stays open after it finishes, so the page can read the link, the code and the result from its screen. A
 // session's life (idle, running, finished) and how it was started (Codex's browser sign-in) are one machine per flow.
 import { assign, createActor, setup, type Actor } from 'xstate';
-import type { Shell } from './shell.ts';
+import type { Shell } from '../../utils/shell.ts';
 
 export interface Sessions {
   active(flow: string): Promise<boolean>;

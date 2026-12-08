@@ -3,7 +3,7 @@
 // keep their row, so history reads well and nobody else takes their handle.
 import { HANDLE } from '@agentlab/core/docket-model';
 import { Effect, Context, Layer } from 'effect';
-import { Docket } from '../../docket/docket.ts';
+import { Docket } from '../../entry/docket/base.ts';
 import { BadHandle, HandleTaken, NotInCluster, type HandleRefused } from './errors.ts';
 import { PeopleRepository, type PersonRow } from './repository.ts';
 import { baseHandle, freeHandle, nameOf } from './utils/names.ts';

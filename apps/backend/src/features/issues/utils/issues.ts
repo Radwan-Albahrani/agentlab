@@ -25,8 +25,8 @@ import {
   type PersonWho,
   type Who,
 } from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../docket/ctx.ts';
-import type { Jobs } from '../../../docket/docket.ts';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
+import type { Jobs } from '../../../entry/docket/base.ts';
 import {
   boardById,
   insertIssue,

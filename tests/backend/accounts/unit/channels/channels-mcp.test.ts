@@ -14,12 +14,13 @@ import {
   type Ask,
 } from '#backend/src/accounts/channels-mcp.ts';
 import * as companions from '#backend/src/accounts/companions.ts';
-import { Effect, Layer } from 'effect';
-import { chats, openRuns, RunsDatabase } from '#backend/src/accounts/db/index.ts';
+import { Effect } from 'effect';
+import { chats } from '#backend/src/accounts/db/index.ts';
 import { ChatsService } from '#backend/src/features/chats/accounts/index.ts';
 import { DocketLink } from '#backend/src/accounts/docket/link.ts';
 import { ensureKey, relayServer } from '#backend/src/accounts/docket/relay.ts';
-import { testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { Database, MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
 
 interface Row {
   id: string;
@@ -336,7 +337,7 @@ test("a companion's first channel names its bot in its record; a record with one
 });
 
 test("only the agent's own chats get the channels tools, with this agent's key", async () => {
-  const runs = openRuns(':memory:');
+  const runs = openDatabase(':memory:', MIGRATIONS.accounts);
   close = runs.close;
   runs.db
     .insert(chats)
@@ -346,7 +347,7 @@ test("only the agent's own chats get the channels tools, with this agent's key",
     ])
     .run();
   const owners = Effect.runSync(
-    ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Layer.succeed(RunsDatabase, runs.db))),
+    ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(runs.db))),
   );
   const key = ensureKey(ctx);
   const host = new FakeHost();

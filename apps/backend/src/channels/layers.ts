@@ -7,7 +7,7 @@ import {
   ChannelsService,
   type Runtime,
 } from '../features/channels/channels/index.ts';
-import { ChannelsDatabase, type ChannelsDb } from './utils/db.ts';
+import { Database, type Db } from '../utils/database.ts';
 
 export interface Features {
   service: Context.Service.Shape<typeof ChannelsService>;
@@ -15,12 +15,12 @@ export interface Features {
 }
 
 // The one place the layers are provided.
-export function featuresOf(db: ChannelsDb, runtime: Runtime): Features {
+export function featuresOf(db: Db, runtime: Runtime): Features {
   const services = Effect.gen(function* services() {
     return { service: yield* ChannelsService, controller: yield* ChannelsController };
   });
   const layer = Layer.mergeAll(ChannelsService.layer, ChannelsController.layer).pipe(
-    Layer.provide(Layer.mergeAll(Layer.succeed(ChannelsDatabase, db), Layer.succeed(ChannelsRuntime, runtime))),
+    Layer.provide(Layer.mergeAll(Layer.succeed(Database, db), Layer.succeed(ChannelsRuntime, runtime))),
   );
   return Effect.runSync(services.pipe(Effect.provide(layer)));
 }

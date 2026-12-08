@@ -1,7 +1,7 @@
 // runs.db's mentions rows: reads and writes only.
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { RunsDatabase } from '../../../accounts/utils/db.ts';
+import { Database } from '../../../utils/database.ts';
 import { mentions, type MentionRow } from './schema.ts';
 
 export type NewMention = typeof mentions.$inferInsert;
@@ -20,7 +20,7 @@ export class MentionsRepository extends Context.Service<
   }
 >()('agentlab/mentions/MentionsRepository', {
   make: Effect.gen(function* make() {
-    const db = yield* RunsDatabase;
+    const db = yield* Database;
     return {
       get: (mentionId) => Effect.sync(() => db.select().from(mentions).where(eq(mentions.mentionId, mentionId)).get()),
       add: (row) => Effect.sync(() => void db.insert(mentions).values(row).onConflictDoNothing().run()),

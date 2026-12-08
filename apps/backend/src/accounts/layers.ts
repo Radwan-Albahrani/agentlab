@@ -17,10 +17,10 @@ import { ReviewsService } from '../features/reviews/index.ts';
 import { liveLayer, RunReviews, RunsService, type PipelineDeps } from '../features/runs/accounts/index.ts';
 import { WaitsController, WaitsService } from '../features/waits/index.ts';
 import { WorkspaceHost, WorkspaceService } from '../features/workspace/index.ts';
-import type { Shell } from './utils/shell.ts';
-import { AgentCtx, type Ctx } from './utils/ctx.ts';
-import { RunsDatabase, type RunsDb } from './utils/db.ts';
-import { AgentQueue, IndexQueue } from './utils/queues.ts';
+import type { Shell } from '../utils/shell.ts';
+import { AgentCtx, type Ctx } from '../entry/accounts/ctx.ts';
+import { Database, type Db } from '../utils/database.ts';
+import { AgentQueue, IndexQueue } from '../utils/queue.ts';
 
 export type ChatsShape = Context.Service.Shape<typeof ChatsService>;
 export type WaitsShape = Context.Service.Shape<typeof WaitsService>;
@@ -49,7 +49,7 @@ export interface ModelsEnv {
 
 const NO_MODELS: ModelsEnv = { models: '', agent: '', notes: '', refreshNotes: () => Promise.resolve() };
 
-export function featuresLayer(db: RunsDb, agentQueue: Queue, t3: T3Client, models: ModelsEnv = NO_MODELS) {
+export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: ModelsEnv = NO_MODELS) {
   const modelsLayer = Layer.mergeAll(
     ModelsService.layer,
     ModelsController.layer.pipe(Layer.provide(ModelsService.layer)),
@@ -70,12 +70,12 @@ export function featuresLayer(db: RunsDb, agentQueue: Queue, t3: T3Client, model
     modelsLayer,
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(Layer.succeed(RunsDatabase, db), Layer.succeed(AgentQueue, agentQueue), Layer.succeed(T3, t3)),
+      Layer.mergeAll(Layer.succeed(Database, db), Layer.succeed(AgentQueue, agentQueue), Layer.succeed(T3, t3)),
     ),
   );
 }
 
-export function featuresOf(db: RunsDb, agentQueue: Queue, t3: T3Client, models?: ModelsEnv): Features {
+export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, models?: ModelsEnv): Features {
   const services = Effect.gen(function* services() {
     return {
       chats: yield* ChatsService,
@@ -148,12 +148,12 @@ export function runsOf(d: PipelineDeps): RunsShape {
 }
 
 // A companion's @mention runs, on runs.db and the agent's wiring.
-export function mentionsOf(db: RunsDb, host: Omit<MentionDeps, 'repo'>): MentionsShape {
+export function mentionsOf(db: Db, host: Omit<MentionDeps, 'repo'>): MentionsShape {
   const mentions = Effect.gen(function* mentions() {
     return yield* MentionsService;
   });
   const layer = MentionsService.layer.pipe(
-    Layer.provide(Layer.mergeAll(Layer.succeed(RunsDatabase, db), Layer.succeed(MentionHost, host))),
+    Layer.provide(Layer.mergeAll(Layer.succeed(Database, db), Layer.succeed(MentionHost, host))),
   );
   return Effect.runSync(mentions.pipe(Effect.provide(layer)));
 }

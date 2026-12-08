@@ -2,8 +2,8 @@
 // is taken out first (it may hold a secret), checked, queued as a job or answered at once.
 import type { Request } from '@agentlab/platform/requests';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../../host/utils/context.ts';
-import { failing, type CheckFailed } from '../../../host/utils/errors.ts';
+import { HostContext } from '../../../entry/host/context.ts';
+import { failing, type CheckFailed } from '../../../utils/errors.ts';
 import { intake } from './utils/requests.ts';
 
 export type QueueRequest = (agent: string, request: Request, legacy?: string) => Promise<unknown>;

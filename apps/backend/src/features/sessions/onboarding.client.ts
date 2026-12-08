@@ -4,7 +4,7 @@ import { invoke } from '@agentlab/core';
 import { accounts } from '@agentlab/core/accounts';
 import type { Logger } from '@agentlab/platform/log';
 import { Context, Effect, Layer } from 'effect';
-import { accountsAt } from '../../gate/utils/accounts.ts';
+import { accountsAt } from '../../utils/accounts-client.ts';
 
 export type AskDone = (agentId: string, upstream: string) => Promise<boolean>;
 

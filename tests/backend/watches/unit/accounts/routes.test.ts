@@ -10,8 +10,9 @@ import { eq } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/approval';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
-import { openRuns, watches, watchHits } from '#backend/src/accounts/db/index.ts';
-import { testCtx } from '#backend/src/accounts/testing.ts';
+import { watches, watchHits } from '#backend/src/accounts/db/index.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { testCtx } from '../../../../support/accounts/agent.ts';
 import type { WatchDeps } from '#backend/src/features/watches/accounts/utils/engine.ts';
 import { freshFix, moveFix, type FixEvent } from '#backend/src/features/watches/accounts/fix.machine.ts';
 import { planSeen } from '#backend/src/features/watches/accounts/utils/spec.ts';
@@ -55,7 +56,7 @@ beforeEach(async () => {
   mkdirSync(ctx.env.approvers, { recursive: true });
   writeFileSync(join(ctx.env.approvers, 'hub.pub'), keys.hub.public);
   writeFileSync(join(ctx.env.approvers, 'chat.pub'), keys.chat.public);
-  const opened = openRuns(join(dir, 'runs.db'));
+  const opened = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
   close = opened.close;
   d = {
     ctx,

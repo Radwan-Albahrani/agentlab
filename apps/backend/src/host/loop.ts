@@ -12,9 +12,9 @@ import { SecretsService, type SecretsState } from '../features/secrets/host/inde
 import { StacksService } from '../features/stacks/index.ts';
 import { StorageService, type StorageState } from '../features/storage/index.ts';
 import type { WatchServices } from './layers.ts';
-import type { Host } from './utils/context.ts';
-import { type CheckFailed, failing } from './utils/errors.ts';
-import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from './utils/settings.ts';
+import type { Host } from '../entry/host/context.ts';
+import { type CheckFailed, failing } from '../utils/errors.ts';
+import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '../entry/host/settings.ts';
 
 type State = StorageState & SecretsState;
 type Services = ManagedRuntime.ManagedRuntime<WatchServices, never>;

@@ -31,7 +31,7 @@ import {
 } from '../access.ts';
 import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf } from '../../features/boards/index.ts';
 import { comment, react, resolveThread } from '../comments.ts';
-import { DocketError, type Ctx } from '../ctx.ts';
+import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
 import { issuesWhere } from '../db/rows.ts';
 import { companions, issueLinear, issues, members } from '../db/schema.ts';
 import { actorName } from '../history.ts';

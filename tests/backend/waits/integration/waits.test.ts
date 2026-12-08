@@ -7,8 +7,8 @@ import type { Job, Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
-import { openRuns, waits as waitRows, type RunsDb } from '#backend/src/accounts/db/index.ts';
-import { writeMessages, writeRuns, writeThreads } from '#backend/src/accounts/db/t3-fixture.ts';
+import { waits as waitRows } from '#backend/src/accounts/db/index.ts';
+import { MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 import {
   CANCELLED,
   DROPPED,
@@ -21,9 +21,10 @@ import {
   type Stopped,
 } from '#backend/src/features/waits/index.ts';
 import { featuresOf, type WaitsShape } from '#backend/src/accounts/layers.ts';
-import { AGENT } from '#backend/src/accounts/queue.ts';
+import { AGENT } from '#backend/src/utils/queue.ts';
 import { t3Of } from '#backend/src/accounts/t3.ts';
-import { dig, testCtx, until, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { dig, testCtx, until, type TestCtx } from '../../../support/accounts/agent.ts';
+import { writeMessages, writeRuns, writeThreads } from '../../../support/accounts/t3-fixture.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;
@@ -69,8 +70,8 @@ function t3With(ctx: TestCtx, w: World): T3Client {
   };
 }
 
-function waitsOn(queue: Queue, w: World, ctx = testCtx()): { waits: WaitsShape; db: RunsDb } {
-  const { db, close } = openRuns(':memory:');
+function waitsOn(queue: Queue, w: World, ctx = testCtx()): { waits: WaitsShape; db: Db } {
+  const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
   closers.push(close);
   return { waits: featuresOf(db, queue, t3With(ctx, w)).waits, db };
 }
@@ -87,7 +88,7 @@ describe('the nudge', () => {
 
   test('says the limit stopped the helpers too and how to pick them up, in the agent workspace', async () => {
     const ctx = testCtx({ workspace: '/root/work' });
-    const { db, close } = openRuns(':memory:');
+    const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
     const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
     expect(await run(waits.sayContinue('T1'))).toEqual({ ok: true, detail: '' });
@@ -112,7 +113,7 @@ describe('the nudge', () => {
       { id: 'r2', thread: 'open', status: 'failed', requested: at, completed: at },
     ]);
     writeMessages(ctx.paths.t3Db, []);
-    const { db, close } = openRuns(':memory:');
+    const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
     const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
     expect(await run(waits.settledNow(['r1', 'r2']))).toEqual({ r1: 'deleted' });
@@ -123,7 +124,7 @@ describe('the nudge', () => {
     const ctx = testCtx();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeFileSync(ctx.paths.t3Db, 'not a database');
-    const { db, close } = openRuns(':memory:');
+    const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
     const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
     expect(await run(waits.settledNow(['r1']))).toBeUndefined();

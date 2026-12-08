@@ -5,7 +5,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
-import { now } from '../../hub/shapes.ts';
+import { now } from '../../utils/shapes.ts';
 import { b64 } from './utils/base64.ts';
 import { encrypt, rawPublic } from './utils/encrypt.ts';
 

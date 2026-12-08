@@ -5,7 +5,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { Flow, LoginState, Onboarding, Pool } from '@agentlab/core/accounts';
 import type { z } from 'zod';
 import { connectors } from '../connectors/index.ts';
-import { AgentCtx } from '../../accounts/utils/ctx.ts';
+import { AgentCtx } from '../../entry/accounts/ctx.ts';
 import { NoSuchSignIn } from './errors.ts';
 import * as onboarding from './utils/onboarding.ts';
 import * as pool from './utils/pool.ts';

@@ -19,7 +19,7 @@ import { PAIRING_ROUTES } from '../features/pairing/hub/index.ts';
 import { PUSH_ROUTES } from '../features/push/index.ts';
 import { ROUTING_ROUTES } from '../features/routing-rules/index.ts';
 import { SECRETS_ROUTES } from '../features/secrets/hub/index.ts';
-import { Refusal } from './store/files.ts';
+import { Refusal } from '../utils/answer.ts';
 import { COMPANION_OWN, OWN, route, NotFound, type Json, type Route } from './routes.ts';
 import {
   companionCases,
@@ -33,7 +33,7 @@ import { cleanup, config, configs, manage, services, storage } from './screens/s
 import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from './screens/channels.ts';
 import type { View } from './screens/common.ts';
-import { int } from './utils/query.ts';
+import { int } from '../utils/query.ts';
 
 const AGENT = '([\\w-]+)';
 const HUB_OWNER = 'the owner on the hub';

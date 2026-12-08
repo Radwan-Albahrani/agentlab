@@ -80,6 +80,7 @@ const ONLY_IN: OnlyIn[] = [
       'packages/platform/src/changes/**',
       'packages/platform/src/db/**',
       'apps/agentctl/src/db/**',
+      'apps/backend/src/utils/database.ts', // the one Database service every target opens its database through
       'apps/backend/src/*/db/**', // a deploy target's own database folder, until its features own the queries
       'apps/backend/src/features/*/repository.ts', // a feature's repository owns its database's queries
       'apps/backend/src/features/*/utils/*-db.ts', // and the helpers that open and upgrade a database it does not own
@@ -221,7 +222,7 @@ function t3Problems(root: string, list: Member[]): string[] {
   const graph = importGraph(root);
   const problems: string[] = [];
   for (const f of readdirSync(entries, { recursive: true, encoding: 'utf8' })) {
-    if (!f.endsWith('.ts') || f === 'accounts.ts') continue;
+    if (!f.endsWith('.ts') || f === 'accounts.ts' || f.startsWith('accounts/')) continue; // the accounts entry's own files
     const entry = `apps/backend/src/entry/${f}`;
     const reached = graph.reach([entry]).find((r) => r.startsWith(`${t3.dir}/`));
     if (reached) problems.push(`${entry}: reaches ${reached}; only the accounts entry reaches @agentlab/t3`);

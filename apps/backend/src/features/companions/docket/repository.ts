@@ -3,7 +3,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { Effect, Context, Layer } from 'effect';
 import { agents, companions } from '../../../docket/db/schema.ts';
-import { Docket } from '../../../docket/docket.ts';
+import { Docket } from '../../../entry/docket/base.ts';
 
 export type AgentRow = typeof agents.$inferSelect;
 export type CompanionRow = typeof companions.$inferSelect;

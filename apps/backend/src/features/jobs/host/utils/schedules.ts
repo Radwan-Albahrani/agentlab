@@ -5,7 +5,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { SCHEDULES } from '@agentlab/core/host';
 import { add, schedulePaused, type JobDef } from '@agentlab/platform/queue';
 import type { Queue } from 'bullmq';
-import type { JobRef } from '../../../../host/utils/context.ts';
+import type { JobRef } from '../../../../entry/host/context.ts';
 import { backupJob, CHORES, depsJob, HOST, janitorJob, janitorPreviewJob, updateJob } from './defs.ts';
 import type { Queues } from './enqueue.ts';
 

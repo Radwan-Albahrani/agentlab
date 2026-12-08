@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { client, inAgent, type Cli, type T3Client } from '@agentlab/t3';
 import { readSettings } from '../features/models/index.ts';
 import { Effect } from 'effect';
-import type { Ctx } from './utils/ctx.ts';
+import type { Ctx } from '../entry/accounts/ctx.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 
 export function t3Userdata(ctx: Ctx): string {

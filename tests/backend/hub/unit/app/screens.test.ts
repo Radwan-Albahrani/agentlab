@@ -28,7 +28,7 @@ import {
 } from '#backend/src/hub/screens/system.ts';
 import { buildServer } from '#backend/src/hub/server.ts';
 import type { AppLink } from '#backend/src/hub/store/companions.ts';
-import { buildId } from '#backend/src/hub/hub.ts';
+import { buildId } from '#backend/src/entry/hub/hub.ts';
 import { screensOf } from '#backend/src/hub/upstream/changes.ts';
 import { GB, OMAR } from '../../../support/hub/fixtures.ts';
 import { get, post, proved, t3Db, t3Userdata, testHub, viewAs, type TestHub } from '../../../support/hub/harness.ts';

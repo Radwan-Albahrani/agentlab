@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as codeservice from '#backend/src/features/connectors/utils/codeservice.ts';
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
-import { dig, testCtx } from '#backend/src/accounts/testing.ts';
+import { dig, testCtx } from '../../../support/accounts/agent.ts';
 
 // A connector: reads and changes a script may make (one paged in later), and three that need the owner's OK.
 const FAKE = `

@@ -2,7 +2,7 @@
 import { settings } from '@agentlab/platform/companion';
 import { inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { CompanionDb } from '../../../companion/utils/db.ts';
+import { Database } from '../../../utils/database.ts';
 
 export interface StoredSettings {
   values: Record<string, unknown>;
@@ -24,7 +24,7 @@ export class SettingsRepository extends Context.Service<
   static readonly layer = Layer.effect(
     SettingsRepository,
     Effect.gen(function* make() {
-      const db = yield* CompanionDb;
+      const db = yield* Database;
       const newest = () =>
         db
           .select({ v: sql`coalesce(max(${settings.version}), 0)`.mapWith(Number) })

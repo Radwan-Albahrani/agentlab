@@ -1,11 +1,11 @@
 // Linear sync's jobs (queue 'docket'): the pull, a push, the import of a team and the re-sync of a board's issues.
 import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
-import { QUEUE } from '../../docket/jobs/queue-name.ts';
+import { DOCKET } from '../../utils/queue.ts';
 
 export const LinearSyncData = z.object({ board: z.string() });
 export const linearSync = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'linear-sync',
   schema: LinearSyncData,
   title: () => 'Sync a board with Linear',
@@ -15,7 +15,7 @@ export const linearSync = defineJob({
 
 export const LinearPushData = z.object({ board: z.string(), issue: z.string() });
 export const linearPush = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'linear-push',
   schema: LinearPushData,
   title: () => 'Send a change to Linear',
@@ -24,7 +24,7 @@ export const linearPush = defineJob({
 // A board's first pull from Linear, the whole team, for the person who imported it (its progress: { done, total }).
 export const LinearImportData = z.object({ board: z.string(), person: z.string() });
 export const linearImport = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'linear-import',
   schema: LinearImportData,
   title: () => 'Import a board from Linear',
@@ -34,7 +34,7 @@ export const linearImport = defineJob({
 // Every issue of a board linked to Linear read again and corrected (its progress: { done, total }).
 export const LinearRepairData = z.object({ board: z.string() });
 export const linearRepair = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'linear-repair',
   schema: LinearRepairData,
   title: () => 'Re-sync a board’s issues with Linear',
@@ -46,7 +46,7 @@ export const linearRepair = defineJob({
 export const RESYNC_PATTERN = '0 */6 * * *';
 export const LinearResyncData = z.object({ board: z.string() });
 export const linearResync = defineJob({
-  queue: QUEUE,
+  queue: DOCKET,
   name: 'linear-resync',
   schema: LinearResyncData,
   title: () => 'Queue a board’s 6-hourly re-sync with Linear',

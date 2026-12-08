@@ -1,7 +1,7 @@
 // The waits feature's job: the timer of a wait (runs.db's waits keeps the wait itself).
 import { z } from 'zod';
 import { defineJob } from '@agentlab/platform/queue';
-import { AGENT } from '../../accounts/utils/queues.ts';
+import { AGENT } from '../../utils/queue.ts';
 
 export const MAX_TRIES = 5; // a "continue" T3 refused is tried again each minute, then given up
 

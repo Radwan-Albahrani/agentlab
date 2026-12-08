@@ -6,9 +6,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { CallError } from '@agentlab/core';
 import { cancelledJob, connection, obliterateAll } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import type { Jobs } from '#backend/src/docket/docket.ts';
 import type { DispatchData } from '#backend/src/docket/jobs/defs.ts';
-import { bullJobs, docketQueue, promoteFor, startWorker } from '#backend/src/docket/jobs/queue.ts';
+import type { Jobs } from '#backend/src/entry/docket/base.ts';
+import { bullJobs, docketQueue, promoteFor, startWorker } from '#backend/src/entry/docket/queue.ts';
 import { world } from '../../../support/docket/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

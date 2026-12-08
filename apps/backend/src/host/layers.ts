@@ -12,7 +12,7 @@ import { SecretsService } from '../features/secrets/host/index.ts';
 import { StacksService } from '../features/stacks/index.ts';
 import { StorageService } from '../features/storage/index.ts';
 import { ThrottleService } from '../features/throttle/host/index.ts';
-import { HostContext, type Host } from './utils/context.ts';
+import { HostContext, type Host } from '../entry/host/context.ts';
 
 export type HostServices =
   | AlertsService

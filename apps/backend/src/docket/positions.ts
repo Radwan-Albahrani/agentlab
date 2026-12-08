@@ -1,7 +1,7 @@
 // Where an issue sits in its status: floats like Linear's sortOrder, so a move writes one number; a gap too small to
 // split renumbers the status.
 import { and, eq } from 'drizzle-orm';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from '../entry/docket/ctx.ts';
 import { issues } from './db/schema.ts';
 
 function peers(ctx: Ctx, board: string, status: string, skip: string) {

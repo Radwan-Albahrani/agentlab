@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, or } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { comments, mentionRuns } from '../../../docket/db/schema.ts';
-import { Docket } from '../../../docket/docket.ts';
+import { Docket } from '../../../entry/docket/base.ts';
 
 export type MentionRow = typeof mentionRuns.$inferSelect;
 

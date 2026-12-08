@@ -1,7 +1,7 @@
 // Whose Linear's people are on a board.
 import type { BoardRow } from '../../../docket/access.ts';
 import { roleOn } from '../../../docket/access.ts';
-import type { Ctx } from '../../../docket/ctx.ts';
+import type { Ctx } from '../../../entry/docket/ctx.ts';
 import type { LinearPerson } from '../../../docket/db/schema.ts';
 import type { LinearApi } from '../linear.client.ts';
 import { saveSettings } from '../../../docket/db/linear.ts';

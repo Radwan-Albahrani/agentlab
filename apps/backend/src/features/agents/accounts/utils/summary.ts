@@ -7,7 +7,7 @@ import type { Queue } from 'bullmq';
 import { browserUp } from '../../../../accounts/utils/callback.ts';
 import { health } from '../../../code-index/index.ts';
 import { connectors } from '../../../connectors/index.ts';
-import type { Ctx } from '../../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { onboarding, signin } from '../../../sign-ins/index.ts';

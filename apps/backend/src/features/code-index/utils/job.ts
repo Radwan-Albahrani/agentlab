@@ -30,9 +30,9 @@ import {
   serverEnv,
   version,
 } from './codeindex.ts';
-import type { Ctx } from '../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
-import { writeText } from '../../../accounts/utils/files.ts';
+import { writeText } from '../../../utils/files.ts';
 import { codeIndex, codeIndexNightly } from '../jobs.ts';
 import { t3Userdata } from '../../../accounts/t3.ts';
 import { errorText } from '@agentlab/platform/utils/text';

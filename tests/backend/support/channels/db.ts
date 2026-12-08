@@ -10,10 +10,11 @@ import {
   type ActorDeps,
   type Runtime,
 } from '#backend/src/features/channels/channels/index.ts';
-import { ChannelsDatabase, openChannels, type ChannelsDb } from '#backend/src/channels/utils/db.ts';
+import { openChannels } from '#backend/src/entry/channels/db.ts';
+import { Database, type Db } from '#backend/src/utils/database.ts';
 
 export interface Memory {
-  db: ChannelsDb;
+  db: Db;
   close: () => void;
 }
 
@@ -25,13 +26,13 @@ export function openMemory(): Memory {
 
 type Repos = Pick<ActorDeps, 'channels' | 'conversations' | 'policies' | 'store'>;
 
-export function reposOf(db: ChannelsDb): Repos {
+export function reposOf(db: Db): Repos {
   const layer = Layer.mergeAll(
     ChannelsRepository.layer,
     ConversationsService.layer,
     PoliciesRepository.layer,
     StoreRepository.layer,
-  ).pipe(Layer.provide(Layer.succeed(ChannelsDatabase, db)));
+  ).pipe(Layer.provide(Database.layer(db)));
   return Effect.runSync(
     Effect.gen(function* repos() {
       return {
@@ -44,7 +45,7 @@ export function reposOf(db: ChannelsDb): Repos {
   );
 }
 
-export function depsOf(db: ChannelsDb, runtime: Runtime): ActorDeps {
+export function depsOf(db: Db, runtime: Runtime): ActorDeps {
   return { ...runtime, ...reposOf(db) };
 }
 

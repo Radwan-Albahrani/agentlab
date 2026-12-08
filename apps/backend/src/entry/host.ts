@@ -31,8 +31,8 @@ import { ThrottleService } from '../features/throttle/host/index.ts';
 import { hostRuntime, watchRuntime } from '../host/layers.ts';
 import { watch } from '../host/loop.ts';
 import { migrate } from '../host/migrate.ts';
-import type { Enqueue, Host } from '../host/utils/context.ts';
-import { run } from '../host/utils/run.ts';
+import type { Enqueue, Host } from './host/context.ts';
+import { run } from '../utils/run.ts';
 import {
   AGENTCTL,
   CLUSTER_PATH,
@@ -42,8 +42,8 @@ import {
   pathsOf,
   QUEUE_SOCKET,
   SECRETS_MAP,
-} from '../host/utils/settings.ts';
-import { WatchFolder } from '../host/utils/watch-folder.ts';
+} from './host/settings.ts';
+import { WatchFolder } from '../utils/watch-folder.ts';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 

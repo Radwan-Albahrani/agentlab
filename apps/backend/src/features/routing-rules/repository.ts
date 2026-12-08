@@ -14,7 +14,7 @@ import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { text } from '../../hub/shapes.ts';
+import { text } from '../../utils/shapes.ts';
 import { keepCopy, renumber, tablesOf, upgraded } from './utils/config-db.ts';
 
 type Json = Record<string, unknown>;

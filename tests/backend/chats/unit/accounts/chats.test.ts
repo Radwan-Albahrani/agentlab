@@ -1,20 +1,21 @@
 // Whose a chat is: the companion that started it over the bridge, the record it speaks for, and a start still running.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Effect, Layer } from 'effect';
-import { chats, openRuns, RunsDatabase, type RunsDb } from '#backend/src/accounts/db/index.ts';
+import { Effect } from 'effect';
+import { chats } from '#backend/src/accounts/db/index.ts';
 import { ChatsService, START_KEPT_MS } from '#backend/src/features/chats/accounts/index.ts';
 import type { ChatsShape } from '#backend/src/accounts/layers.ts';
+import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 
 const closers: (() => void)[] = [];
 afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
-function opened(): { owners: ChatsShape; db: RunsDb } {
-  const { db, close } = openRuns(':memory:');
+function opened(): { owners: ChatsShape; db: Db } {
+  const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
   closers.push(close);
   const owners = Effect.runSync(
-    ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Layer.succeed(RunsDatabase, db))),
+    ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(db))),
   );
   return { owners, db };
 }

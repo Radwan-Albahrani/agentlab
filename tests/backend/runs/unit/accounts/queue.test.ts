@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { docketReport } from '#backend/src/accounts/queue.ts';
+import { docketReport } from '#backend/src/entry/accounts/queue.ts';
 
 test("a stage report job keeps every field the link's report carries", () => {
   const data = {

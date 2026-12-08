@@ -22,8 +22,8 @@ import {
   readManifest,
   type DepsHold as Held,
 } from '@agentlab/platform/releases/held';
-import type { Host } from '../../../host/utils/context.ts';
-import type { Ran } from '../../../host/utils/run.ts';
+import type { Host } from '../../../entry/host/context.ts';
+import type { Ran } from '../../../utils/run.ts';
 import { attribute } from './attribute.ts';
 import { problems, whyFailed } from './logs.ts';
 import {

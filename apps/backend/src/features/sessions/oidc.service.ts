@@ -6,10 +6,10 @@ import type { Logger } from '@agentlab/platform/log';
 import { urlQuote } from '@agentlab/platform/utils/quote';
 import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
-import { attempt } from '../../gate/utils/attempt.ts';
+import { attempt } from '../../utils/attempt.ts';
+import { getJson, HttpStatus, postForm, type Fetch, type Post } from '../../utils/http.ts';
 import { SignInError, TokenError } from './errors.ts';
 import { Secrets } from './secrets.service.ts';
-import { getJson, postForm, type Fetch, type Post } from './utils/http.ts';
 import { claims, emailClaim, rs256Kid, rsaKeys } from './utils/jwt.ts';
 
 export const CALLBACK = '/_agentlab/oidc/callback';
@@ -150,6 +150,7 @@ export class Provider {
       reply = await this.post(conf.token_endpoint, form, headers);
     } catch (error) {
       if (error instanceof SignInError) throw error;
+      if (error instanceof HttpStatus) throw new SignInError({ why: `token endpoint answered HTTP ${error.status}` });
       throw new SignInError({ why: `token endpoint unreachable: ${String(error)}` });
     }
     const answer = TokenAnswer.safeParse(reply);

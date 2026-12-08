@@ -1,7 +1,7 @@
 // A Linear state and a board's status told apart: the type one has for the other.
 import type { StatusType } from '@agentlab/core/docket-model';
 import type { BoardRow } from '../../../docket/access.ts';
-import type { Ctx } from '../../../docket/ctx.ts';
+import type { Ctx } from '../../../entry/docket/ctx.ts';
 import { statusesOf, type StatusRow } from '../../boards/index.ts';
 import type { LinearStateRow } from '../linear.client.ts';
 

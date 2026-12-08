@@ -4,7 +4,7 @@ import { canHalt, canMove, RESUME_TO_OF, RUNNING, type Stage } from '@agentlab/c
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
 import { ownerOf } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
 import type { RunHalt } from '../../../../docket/db/schema.ts';
 import { log } from '../../../../docket/history.ts';
 import { addNotice } from '../../../../docket/inbox.ts';

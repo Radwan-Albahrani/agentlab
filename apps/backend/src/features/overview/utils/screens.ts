@@ -13,10 +13,10 @@ import {
   type StackRow,
 } from '../../../hub/domains.ts';
 import { count, needs, snoozedSeconds, waiting } from '../../inbox/index.ts';
-import { now as nowSeconds, text as asText } from '../../../hub/shapes.ts';
+import { now as nowSeconds, text as asText } from '../../../utils/shapes.ts';
 import type { Companion } from '../../../hub/store/companions.ts';
 import type { Summary } from '../../../hub/upstream/agents.ts';
-import type { Snapshot } from '../../../hub/upstream/host.ts';
+import type { Snapshot } from '../../../utils/host-client.ts';
 import {
   agentStates,
   askingChats,

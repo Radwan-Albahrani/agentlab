@@ -18,7 +18,7 @@ import {
   type Who,
 } from './access.ts';
 import { invite } from '../features/boards/index.ts';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx } from '../entry/docket/ctx.ts';
 import { comments, companions, reactions } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice } from './inbox.ts';

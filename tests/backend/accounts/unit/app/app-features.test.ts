@@ -3,8 +3,8 @@ import { existsSync, rmSync } from 'node:fs';
 import { Effect, Layer } from 'effect';
 import { SettingsService } from '#backend/src/features/agent-settings/accounts/index.ts';
 import { appFeaturesOf } from '#backend/src/accounts/layers.ts';
-import { testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
-import { AgentCtx } from '#backend/src/accounts/utils/ctx.ts';
+import { AgentCtx } from '#backend/src/entry/accounts/ctx.ts';
+import { testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
 
 const made: TestCtx[] = [];
 function agent() {

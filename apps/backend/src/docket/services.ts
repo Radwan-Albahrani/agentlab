@@ -1,13 +1,13 @@
 // The features' services over the service's base, and the Ctx the rest of the service works with.
 import { Effect, Layer } from 'effect';
-import type { Ctx } from './ctx.ts';
-import { Docket, type Base } from './docket.ts';
+import type { Ctx } from '../entry/docket/ctx.ts';
+import { Docket, type DocketBase } from '../entry/docket/base.ts';
 import { Companions } from '../features/companions/docket/index.ts';
 import { MentionsRepository } from '../features/mentions/docket/index.ts';
 import { People } from '../features/people/index.ts';
 import { Runs } from '../features/runs/docket/index.ts';
 
-export const featuresOf = (base: Base) =>
+export const featuresOf = (base: DocketBase) =>
   Layer.mergeAll(People.layer, Companions.layer, Runs.layer, MentionsRepository.layer).pipe(
     Layer.provideMerge(Layer.succeed(Docket, base)),
   );

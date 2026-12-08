@@ -5,12 +5,12 @@
 // (codeservice.ts, supervisord's `code-mode`) and the notes that say when to use it.
 import { existsSync } from 'node:fs';
 import * as codeservice from './codeservice.ts';
-import type { Ctx } from '../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '../../../accounts/utils/files.ts';
-import { shQuote } from '../../../accounts/utils/shell.ts';
-import { supervise } from '../../../accounts/utils/supervisor.ts';
+import { writeText } from '../../../utils/files.ts';
+import { shQuote } from '../../../utils/shell.ts';
+import { supervise } from '../../../utils/supervisor.ts';
 
 const NAME = 'code'; // one of connectors.RESERVED
 const SERVICE = 'code-mode';

@@ -2,7 +2,7 @@
 import type { toAgent } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
 import type { BoardRow, IssueRow } from '../access.ts';
-import { hubLink, type Ctx } from '../ctx.ts';
+import { hubLink, type Ctx } from '../../entry/docket/ctx.ts';
 import { identifier } from '../inbox.ts';
 
 type Brief = z.input<(typeof toAgent)['startRun']['input']>['issue'];

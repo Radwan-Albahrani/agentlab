@@ -7,7 +7,7 @@ import { PAIR_PATH, QUICK_TUNNEL } from '@agentlab/core/local-rules';
 import { PairRequest, ReportRequest } from '@agentlab/core/local';
 import { errorText } from '@agentlab/platform/utils/text';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { Hub } from './hub.ts';
+import type { Hub } from '../entry/hub/hub.ts';
 
 const FORWARD_MS = 100_000; // a quick tunnel gives up on a silent request at 100 s
 const PASS = ['content-type', 'accept', 'authorization', 'mcp-session-id', 'mcp-protocol-version'];

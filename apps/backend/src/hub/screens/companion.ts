@@ -13,9 +13,9 @@ import {
   type TaskKind,
   type TaskOutcome,
 } from '../db/companion.ts';
-import type { Hub } from '../hub.ts';
+import type { Hub } from '../../entry/hub/hub.ts';
 import { waiting } from '../../features/inbox/index.ts';
-import { epoch, now, text } from '../shapes.ts';
+import { epoch, now, text } from '../../utils/shapes.ts';
 import type { AppLink, Companion } from '../store/companions.ts';
 import { listensOn } from './channels.ts';
 import type { View } from './common.ts';

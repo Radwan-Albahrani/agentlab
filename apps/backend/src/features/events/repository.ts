@@ -6,8 +6,8 @@ import { appendLine, trimLines } from '@agentlab/platform/files';
 import { Event } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
-import { EVENTS_KEPT } from '../../host/utils/settings.ts';
-import { now } from '../../host/utils/watch-folder.ts';
+import { EVENTS_KEPT } from '../../entry/host/settings.ts';
+import { now } from '../../utils/watch-folder.ts';
 
 export interface NewEvent {
   kind: string;

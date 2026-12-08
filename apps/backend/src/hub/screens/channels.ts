@@ -18,7 +18,8 @@ import { companions, displayName } from '../cluster.ts';
 import { mineChannel, mineCompanion, person } from '../ctx.ts';
 import type { Json } from '../routes.ts';
 import { linkPhone } from '../store/companions.ts';
-import { isFile, Refusal } from '../store/files.ts';
+import { Refusal } from '../../utils/answer.ts';
+import { isFile } from '../../utils/files.ts';
 import type { View } from './common.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 

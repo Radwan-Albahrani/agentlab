@@ -4,10 +4,10 @@
 import * as policy from '@agentlab/core/policy';
 import { APPS, apps, displayName } from '../../../hub/cluster.ts';
 import type { Ctx } from '../../../hub/ctx.ts';
-import type { Hub } from '../../../hub/hub.ts';
+import type { Hub } from '../../../entry/hub/hub.ts';
 import type { View } from '../../../hub/screens/common.ts';
-import { Refusal } from '../../../hub/store/files.ts';
-import { text as str } from '../../../hub/shapes.ts';
+import { Refusal } from '../../../utils/answer.ts';
+import { text as str } from '../../../utils/shapes.ts';
 import type { Json } from '../../../hub/routes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.

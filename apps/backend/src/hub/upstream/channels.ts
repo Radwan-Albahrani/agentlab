@@ -5,7 +5,7 @@ import { channels, CHANNELS_PORT, type ChannelSetting, type ChannelStatus } from
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Refusal } from '../store/files.ts';
+import { Refusal } from '../../utils/answer.ts';
 
 export const NO_SERVICE = 'The channels service is not answering right now.';
 

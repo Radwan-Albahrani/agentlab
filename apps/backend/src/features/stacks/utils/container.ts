@@ -1,7 +1,7 @@
 // A stack's running container, found by Compose's labels.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Host } from '../../../host/utils/context.ts';
+import type { Host } from '../../../entry/host/context.ts';
 
 // The running agent container; under Coolify its project label is the service uuid.
 export async function agentContainer(host: Host, agentId: string): Promise<string | undefined> {

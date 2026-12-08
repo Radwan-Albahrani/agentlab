@@ -11,7 +11,7 @@ import {
   type PushApi,
   type SentApi,
 } from '../features/push/index.ts';
-import { HubBase, type Base } from './utils/base.ts';
+import { HubBase, type Base } from '../utils/base.ts';
 
 export interface Features {
   display: DisplayApi;

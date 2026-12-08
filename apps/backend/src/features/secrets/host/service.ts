@@ -1,8 +1,8 @@
 // Changed secret files applied where they are used, by secrets-map.json's rules (and the extra secrets' narrow ones).
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../../host/utils/context.ts';
-import { failing, type CheckFailed } from '../../../host/utils/errors.ts';
+import { HostContext } from '../../../entry/host/context.ts';
+import { failing, type CheckFailed } from '../../../utils/errors.ts';
 import { check, type SecretsState } from './utils/secrets.ts';
 
 export class SecretsService extends Context.Service<

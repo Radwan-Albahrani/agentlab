@@ -7,7 +7,7 @@ import * as connectors from '#backend/src/features/connectors/utils/connectors.t
 import * as page from '#backend/src/accounts/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
 import { summary as summaryOf } from '#backend/src/features/agents/accounts/utils/summary.ts';
-import { testCtx, type TestCtx } from '#backend/src/accounts/testing.ts';
+import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
 
 function home(): TestCtx {
   const ctx = testCtx();

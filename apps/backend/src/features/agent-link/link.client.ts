@@ -8,7 +8,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createActor, type Actor as XActor } from 'xstate';
-import type { Ctx } from '../../docket/ctx.ts';
+import type { Ctx } from '../../entry/docket/ctx.ts';
 import { linkMachine } from './machine.ts';
 import { stampOf } from './utils/stamp.ts';
 

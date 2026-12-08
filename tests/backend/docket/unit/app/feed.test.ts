@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/docket/app.ts';
 import { comment } from '#backend/src/docket/comments.ts';
-import { MIGRATIONS, openDb } from '#backend/src/docket/db/index.ts';
 import { issueLinear } from '#backend/src/docket/db/schema.ts';
 import { saveLink } from '#backend/src/docket/db/linear.ts';
+import { openDb } from '#backend/src/entry/docket/db.ts';
+import { MIGRATIONS } from '#backend/src/utils/database.ts';
 import { createIssue } from '#backend/src/features/issues/index.ts';
 import { OMAR, oldBoard, person, teamBoard, world } from '../../../support/docket/helpers.ts';
 
@@ -33,9 +34,9 @@ describe("Docket's changes feed", () => {
     const dir = mkdtempSync(join(tmpdir(), 'docket-feed-'));
     dirs.push(dir);
     const before = join(dir, 'before');
-    const all = readdirSync(MIGRATIONS).sort();
+    const all = readdirSync(MIGRATIONS.docket).sort();
     for (const m of all.slice(0, all.indexOf('20261207222803_changes_feed'))) {
-      cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+      cpSync(join(MIGRATIONS.docket, m), join(before, m), { recursive: true });
     }
     const path = join(dir, 'docket.db');
     const old = openDb(path, 1, before);

@@ -2,7 +2,6 @@
 // asks it makes of companions).
 export { JOBS_ROUTES } from './controller.ts';
 export {
-  ASKS,
   askJob,
   DEFS,
   HOLD_MS,

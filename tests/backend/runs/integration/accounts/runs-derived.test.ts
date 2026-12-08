@@ -5,7 +5,7 @@ import { Database } from 'bun:sqlite';
 import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MIGRATIONS, openRuns } from '#backend/src/accounts/db/index.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 
 const FIRST = '20261208200056_runs_derived';
 const tmp = mkdtempSync(join(tmpdir(), 'runs-derived-'));
@@ -14,12 +14,12 @@ afterAll(() => {
 });
 
 const before = join(tmp, 'before');
-for (const name of readdirSync(MIGRATIONS).filter((n) => n < FIRST))
-  cpSync(join(MIGRATIONS, name), join(before, name), { recursive: true });
+for (const name of readdirSync(MIGRATIONS.accounts).filter((n) => n < FIRST))
+  cpSync(join(MIGRATIONS.accounts, name), join(before, name), { recursive: true });
 
 test('every person keeps their runs, effects, hand-overs, mentions and watches', () => {
   const path = join(tmp, 'runs.db');
-  openRuns(path, before).close();
+  openDatabase(path, before).close();
   const old = new Database(path, { strict: true });
   const dispatch = JSON.stringify({ issue: { id: 'i1', identifier: 'ENG-1', board: { id: 'b1' } } });
   const run = old.query(
@@ -52,7 +52,7 @@ test('every person keeps their runs, effects, hand-overs, mentions and watches',
   check.run('gone/1', 'gone'); // its watch is gone
   old.close();
 
-  const { db, close } = openRuns(path, MIGRATIONS, 5_000);
+  const { db, close } = openDatabase(path, MIGRATIONS.accounts, 5_000);
   close();
   const now = new Database(path, { readonly: true, strict: true });
   expect(

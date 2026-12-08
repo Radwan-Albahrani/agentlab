@@ -4,7 +4,7 @@ import { ROLE_TYPE, STATUS_ROLES, type BoardKind, type StatusRole } from '@agent
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardFor, findBoard, type BoardRow, type PersonWho } from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
 import type { LinearPerson } from '../../../docket/db/schema.ts';
 import { createBoard, setStatuses, statusesOf } from '../../boards/index.ts';
 import type { LinearTeam } from '../linear.client.ts';

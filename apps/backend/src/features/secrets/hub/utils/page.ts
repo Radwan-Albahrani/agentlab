@@ -3,8 +3,8 @@ import { asString as str } from '@agentlab/platform/utils/json';
 import { mineSecret } from '../../../../hub/ctx.ts';
 import { Forbidden, type Json } from '../../../../hub/routes.ts';
 import type { View } from '../../../../hub/screens/common.ts';
-import { Refusal } from '../../../../hub/store/files.ts';
-import type { Hub } from '../../../../hub/hub.ts';
+import { Refusal } from '../../../../utils/answer.ts';
+import type { Hub } from '../../../../entry/hub/hub.ts';
 import type { SecretRow } from '../service.ts';
 
 // The name of a secret this admin may open: another person's companion's secrets are refused.

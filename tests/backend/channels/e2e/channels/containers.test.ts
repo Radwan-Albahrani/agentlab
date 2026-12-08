@@ -17,7 +17,7 @@ import {
   type Channel,
   type ChannelStatus,
 } from '@agentlab/core/channels';
-import { openChannels } from '#backend/src/channels/utils/db.ts';
+import { openChannels } from '#backend/src/entry/channels/db.ts';
 import { Lifecycle } from '#backend/src/features/channels/channels/machine.ts';
 import { reposOf } from '../../../support/channels/db.ts';
 import { REPO as ROOT } from '../../../../support/repo.ts';

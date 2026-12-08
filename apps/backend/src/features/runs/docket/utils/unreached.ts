@@ -1,7 +1,7 @@
 // A call to an agent that gave up (every try failed, or the agent refused it for good): what it meant shows on its run,
 // so nothing waits on it unseen; a retry from the hub puts it back as it was before.
 import { ownerOf } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../docket/ctx.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
 import { issueById } from '../../../../docket/db/rows.ts';
 import { log } from '../../../../docket/history.ts';
 import { addNotice } from '../../../../docket/inbox.ts';

@@ -3,7 +3,7 @@ import * as auth from '@agentlab/t3/auth';
 import { Effect } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
-import type { Ctx } from '../../../../accounts/utils/ctx.ts';
+import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import { published } from '../../../agent-settings/accounts/index.ts';
 import { t3, t3Cli } from '../../../../accounts/t3.ts';
 

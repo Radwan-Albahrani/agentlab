@@ -4,7 +4,7 @@ import type { Queue } from 'bullmq';
 import { browserUp, openCallback } from './utils/callback.ts';
 import { codeindex, status as codeIndexStatus } from '../features/code-index/index.ts';
 import { codemode, connectors } from '../features/connectors/index.ts';
-import type { Ctx } from './utils/ctx.ts';
+import type { Ctx } from '../entry/accounts/ctx.ts';
 import { envfile } from '../features/agent-settings/accounts/index.ts';
 import { takeFlash } from './utils/flash.ts';
 import { onboarding, pool, signin } from '../features/sign-ins/index.ts';

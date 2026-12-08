@@ -3,7 +3,7 @@
 import type { FastifyRequest } from 'fastify';
 import { sameKey } from '@agentlab/platform/auth';
 import { refuse } from '@agentlab/platform/rpc/fastify';
-import type { Keys } from '../../../../channels/utils/env.ts';
+import type { Keys } from '../../../../entry/channels/env.ts';
 import { NotLive, Refused } from '../errors.ts';
 
 export type Caller = { control: true } | { control: false; companion: string };

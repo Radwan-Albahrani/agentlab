@@ -1,7 +1,7 @@
 // runs.db's chats rows: reads and writes only.
 import { eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { RunsDatabase } from '../../../accounts/utils/db.ts';
+import { Database } from '../../../utils/database.ts';
 import { chats, type Chat } from './schema.ts';
 
 export type NewChat = typeof chats.$inferInsert;
@@ -21,7 +21,7 @@ export class ChatsRepository extends Context.Service<
   }
 >()('agentlab/chats/ChatsRepository', {
   make: Effect.gen(function* make() {
-    const db = yield* RunsDatabase;
+    const db = yield* Database;
     return {
       get: (threadId) => Effect.sync(() => db.select().from(chats).where(eq(chats.threadId, threadId)).get()),
       byRequest: (requestId) => Effect.sync(() => db.select().from(chats).where(eq(chats.requestId, requestId)).get()),

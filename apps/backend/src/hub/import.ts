@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { display, displayState } from '../features/display/index.ts';
 import { snoozes } from '../features/inbox/index.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, randomText, sent } from '../features/push/index.ts';
-import type { HubDb } from './utils/db.ts';
+import type { Db } from '../utils/database.ts';
 import { COMPANION_PARTS, MODES } from './utils/display.ts';
 import { ensurePerson } from './utils/people.ts';
 import { imports } from './utils/schema.ts';
@@ -86,7 +86,7 @@ export function displayKey(old: string): string | undefined {
 }
 
 export interface ImportOptions {
-  db: HubDb;
+  db: Db;
   data: string;
   people: () => readonly string[]; // the cluster's people, by email
   log: Logger;
@@ -94,7 +94,7 @@ export interface ImportOptions {
 }
 
 // What the import writes through: the database, or the transaction it is in.
-type Tx = Pick<HubDb, 'insert' | 'select'>;
+type Tx = Pick<Db, 'insert' | 'select'>;
 type Kind = 'inbox' | 'notify' | 'log' | 'push';
 
 // What one file becomes: `rows` counts what it holds, and `write` returns how many rows it can read back.
@@ -303,7 +303,7 @@ export function importHubFiles(opts: ImportOptions): string[] {
 }
 
 // A copy of hub.db as it is, kept before an import changes it (when it had a life before this start).
-function keepCopy(db: HubDb, data: string, at: number): void {
+function keepCopy(db: Db, data: string, at: number): void {
   const used = db.select({ n: count() }).from(imports).get()?.n ?? 0;
   if (!used) return; // nothing was ever imported: hub.db is as new as its migrations made it
   const dir = join(data, 'backups');
