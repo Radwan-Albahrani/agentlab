@@ -26,7 +26,7 @@ import {
   type Usage,
 } from '@agentlab/core/host';
 import { channels, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
-import { refusalOf } from '#channels/src/features/channels/utils/setting-rules.ts';
+import { refusalOf } from '@agentlab/core/channel-settings';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import { newestOwnerChat, readT3 } from '@agentlab/t3/db';

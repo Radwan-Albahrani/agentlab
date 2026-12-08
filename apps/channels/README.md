@@ -19,7 +19,7 @@ companion talks to its chat apps only through it.
   and `beforeSend` by serving `@agentlab/core/channels` `hooks` at its attachment's URL; a slow, failing or
   wrong-version hook counts as not there and the default decides.
 - **Settings**: which of a companion's apps is its home and which the owner turned off live on each attachment
-  (`home`, `paused`), and the service's rules decide what is allowed (`utils/setting-rules.ts`). The hub reads them
+  (`home`, `paused`), and the service's rules decide what is allowed (`@agentlab/core/channel-settings`, which the hub's tests' fake service shares). The hub reads them
   (`GET /api/channels/settings`, a companion's key its own) and changes them (`POST /api/channels/setting`); the
   companion asks at start and is told of each change as a `setting` event.
 - **Storage** (`channels.db`, Drizzle, `drizzle/`): channels, attachments (with their trigger words and access), policies,

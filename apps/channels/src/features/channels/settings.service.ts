@@ -6,7 +6,7 @@ import type { ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { Refused } from './errors.ts';
 import { ChannelsRepository } from './repository.ts';
-import { refusalOf, type SettingChange } from './utils/setting-rules.ts';
+import { refusalOf, type SettingChange } from '@agentlab/core/channel-settings';
 
 export class SettingsService extends Context.Service<
   SettingsService,

@@ -17,7 +17,7 @@ import { ChannelsRuntime } from './runtime.service.ts';
 import { SettingsService } from './settings.service.ts';
 import { StoreRepository } from './store.repository.ts';
 import { invalid } from './utils/invalid.ts';
-import type { SettingChange } from './utils/setting-rules.ts';
+import type { SettingChange } from '@agentlab/core/channel-settings';
 
 export class ChannelsService extends Context.Service<
   ChannelsService,

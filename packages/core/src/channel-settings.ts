@@ -1,6 +1,6 @@
 // When a companion's home or paused setting may change (the owner sets them on the hub): its settings as they are, the
 // app and the change asked for; '' when allowed, else why not, in the words the hub shows.
-import type { ChannelSetting } from '@agentlab/core/channels';
+import type { ChannelSetting } from './channels.ts';
 
 export type SettingChange = { set: 'home' } | { set: 'paused'; paused: boolean };
 
