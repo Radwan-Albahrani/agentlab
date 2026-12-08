@@ -1,10 +1,10 @@
 // Disk usage, fill alerts, the disk budget and the per-folder breakdown for the hub's Storage screen (usage.json).
 import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
-import type { ClusterJson } from '@agentlab/cluster';
-import type { Usage, Use } from '@agentlab/contracts/host';
-import { BLOCK_AT, Budget, gb, levelOf, refusal, STALE_S } from '@agentlab/storage';
-import { measure, placesOf } from '@agentlab/storage/measure';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Usage, Use } from '@agentlab/core/host';
+import { BLOCK_AT, Budget, gb, levelOf, refusal, STALE_S } from '@agentlab/core/storage';
+import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import { agentsOf, type Host } from '../context.ts';
 import { unitActive } from '../run.ts';
 import {

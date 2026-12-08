@@ -1,6 +1,6 @@
 import { useOpenT3 } from '../api/t3';
-import type { NowAgent } from '@agentlab/contracts/hub';
-import type { AgentCard } from '@agentlab/contracts/hub-agents';
+import type { NowAgent } from '@agentlab/core/hub';
+import type { AgentCard } from '@agentlab/core/hub-agents';
 import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '../lib/agentState';
 import { HOST_AGENT, HOST_AGENT_LINE } from '../lib/hostAgent';
 import { HostCard, Status } from '../ds';

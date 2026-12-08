@@ -1,9 +1,9 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
 // only), a one-person cluster's published port on :8082, the phone-ping, homelab-alert and web-push loops, and the
 // workers of its own queue.
-import { Failing, initWideEvents, logger } from '@agentlab/log';
-import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
-import { LOCAL } from '@agentlab/scope';
+import { Failing, initWideEvents, logger } from '@agentlab/platform/log';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
+import { LOCAL } from '@agentlab/platform/auth';
 import { Effect } from 'effect';
 import { ids, owner } from './cluster.ts';
 import { as } from './ctx.ts';

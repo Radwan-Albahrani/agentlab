@@ -6,7 +6,7 @@ machine, and serves the companions **attached** to it. agentctl renders and star
 companion talks to its chat apps only through it.
 
 - **Adapters**: each app's transport comes from `@agentlab/chat-adapters` (loaded by id from the registry in
-  `@agentlab/cluster`), built from a context this service makes: the channel's secrets folder, its rows in
+  `@agentlab/core/chat-apps`), built from a context this service makes: the channel's secrets folder, its rows in
   `channels.db`, and default handling made from its attachments.
 - **Lifecycle** (`src/machine.ts`): `unconfigured → connecting → live`, `pairing`, `offline` (retry n of 8, backoff to
   5 min), `failed` (typed reason), `paused`, `removing → removed`. An illegal move throws; the snapshot is persisted.
@@ -16,7 +16,7 @@ companion talks to its chat apps only through it.
 - **Outbound**: a companion's sends on `channel-out.<channel>` (job id `<companion>.<key>`, one at a time); its
   `beforeSend` and `render` hooks run, then the safety floor (`src/floor.ts`), which nothing can loosen.
 - **Hooks** (`src/hooks.ts`): a companion may take over `canGiveWork`, `isTriggered`, `route`, `onInbound`, `render`
-  and `beforeSend` by serving `@agentlab/contracts/channels` `hooks` at its attachment's URL; a slow, failing or
+  and `beforeSend` by serving `@agentlab/core/channels` `hooks` at its attachment's URL; a slow, failing or
   wrong-version hook counts as not there and the default decides.
 - **API** (`src/api.ts`, :8794): `GET /api/channels`, `POST /api/channels/query` (a companion's key, through channels it
   is attached to), `POST /api/channels/apply` and `/control` (the control key). Attachments that collide on one channel
@@ -28,7 +28,7 @@ Env: `CHANNELS_DATA` (/data: channels.db, files/, spool/), `CHANNELS_SECRETS` (/
 ## Secrets (`<data>/secrets/channels/<channel id>/`, mounted read-only at `/secrets/<channel id>/`)
 
 Set with the agent's `channel secret` or on the hub's Channels page; a channel
-reconnects when one changes. The file names are its app's (the registry in `@agentlab/cluster`):
+reconnects when one changes. The file names are its app's (the registry in `@agentlab/core/chat-apps`):
 
 | File                                           |                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

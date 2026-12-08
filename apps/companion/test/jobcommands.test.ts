@@ -2,7 +2,7 @@
 // a cancel of everything only after a yes.
 import { OWNER, bot, fresh, receive, slack } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import type { JobView } from '@agentlab/contracts/jobs';
+import type { JobView } from '@agentlab/core/jobs';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import * as jobCommands from '../src/jobcommands.ts';
 import * as routing from '../src/routing.ts';

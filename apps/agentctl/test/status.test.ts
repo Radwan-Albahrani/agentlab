@@ -2,9 +2,9 @@
 // queue's failed jobs, and the Python Docket's leftovers in agents' homes.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import type { JobView } from '@agentlab/contracts';
-import { CHECKS, pinned } from '@agentlab/releases/held';
-import { type Budget, summarize } from '@agentlab/storage';
+import type { JobView } from '@agentlab/core';
+import { CHECKS, pinned } from '@agentlab/platform/releases/held';
+import { type Budget, summarize } from '@agentlab/core/storage';
 import type { Cluster } from '../src/config.ts';
 import * as convert from '../src/convert.ts';
 import * as deps from '../src/deps.ts';

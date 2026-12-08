@@ -1,8 +1,8 @@
 // The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
 import { and, desc, eq, isNull } from 'drizzle-orm';
-import { partsOf } from '@agentlab/contracts/approval';
-import type { NoticeButton, NoticeKind } from '@agentlab/contracts/watch';
+import { partsOf } from '@agentlab/platform/auth/approval';
+import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
 import type { Ctx } from '../ctx.ts';
 import {
   watchChecks,

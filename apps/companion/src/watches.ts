@@ -2,10 +2,10 @@
 // agent to watch the PR to production and check it there; the agent's notices about it come back here, posted only
 // where it was asked, with the owner's buttons only. The agent owns every watch (apps/accounts/src/watch); the
 // companion only starts them and carries their notices.
-import { client, CallError, type Client } from '@agentlab/contracts';
-import { buttonOf, partsOf } from '@agentlab/contracts/approval';
-import { KEY_HEADER } from '@agentlab/contracts/bridge';
-import { watchBridge, type Notice, type NoticeButton } from '@agentlab/contracts/watch';
+import { client, CallError, type Client } from '@agentlab/core';
+import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
+import { KEY_HEADER } from '@agentlab/core/bridge';
+import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import type { Action as ChatAction, Button } from '@agentlab/chat-adapters';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';

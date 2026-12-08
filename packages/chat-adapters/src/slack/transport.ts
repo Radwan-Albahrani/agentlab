@@ -28,7 +28,7 @@ import {
   type Problem,
   type ApiTransport,
 } from '../contract.ts';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];

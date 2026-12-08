@@ -1,7 +1,7 @@
 // cluster.json as the gate sees it: re-read on change, a broken file keeps the last good one, and before any good one
 // there is no config at all (every request is denied).
-import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
-import { Failing, type Logger } from '@agentlab/log';
+import { ClusterFile, type ClusterJson } from '@agentlab/platform/cluster';
+import { Failing, type Logger } from '@agentlab/platform/log';
 import { Config } from './config.ts';
 
 export class GateConfig {

@@ -1,11 +1,11 @@
-// The T3 client against a fake T3: its database (@agentlab/t3db/fake), its CLI through a fake exec, its RPC through a
+// The T3 client against a fake T3: its database (db/fake.ts), its CLI through a fake exec, its RPC through a
 // fake server. Each operation does what T3's own app does, and says why when T3 can't or won't.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3db';
-import { FakeT3Db } from '@agentlab/t3db/fake';
+import { stamp } from './db/index.ts';
+import { FakeT3Db } from './db/fake.ts';
 import { Effect } from 'effect';
 import type { Exec, ExecOptions } from './cli.ts';
 import { client, type Config, type T3Client } from './client.ts';

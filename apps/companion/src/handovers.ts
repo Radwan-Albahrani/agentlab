@@ -3,8 +3,8 @@
 // App, then hands the verdict back (t3.handBack: done with approve | changes, its summary and link). Without a GitHub
 // App, or when the review ends without publishing, it answers refused and the agent reviews in its own chat. Only
 // reviews are handed over: a companion never merges as its App; merges run as the owner, in their own agent.
-import { defineJob, handle } from '@agentlab/queue';
-import { stamp } from '@agentlab/t3db';
+import { defineJob, handle } from '@agentlab/platform/queue';
+import { stamp } from '@agentlab/t3/db';
 import { DelayedError, type Job } from 'bullmq';
 import { z } from 'zod';
 import { log } from './config.ts';

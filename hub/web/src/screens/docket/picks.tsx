@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDocketAct, useDocketBoard } from '../../api/docket';
-import type {
-  Actor as DocketActor,
-  Board as DocketBoard,
-  BoardSummary as DocketBoardSummary,
-  IssueCard as DocketCard,
-} from '@agentlab/contracts/docket';
+import type { Actor as DocketActor, Board as DocketBoard, BoardSummary as DocketBoardSummary, IssueCard as DocketCard } from '@agentlab/core/docket';
 import {
   actorKey,
   addDays,

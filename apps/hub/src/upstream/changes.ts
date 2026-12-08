@@ -1,7 +1,7 @@
 // What changed upstream, as the hub learns it: one changes-feed subscription per service (Docket now), however many
 // tabs are open, fanned out to each tab's /api/events. A tab is told only the names of what changed (never a row) and
 // refetches what it shows of them.
-import { follow, type FollowOptions } from '@agentlab/changes';
+import { follow, type FollowOptions } from '@agentlab/platform/changes';
 import { Effect, PubSub, type Scope } from 'effect';
 
 // One change: of `topic` and `id` on `upstream`, or (topic '') anything there, after a reset or a drop.

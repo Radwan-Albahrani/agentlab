@@ -1,7 +1,7 @@
 // What the host's dependency upgrades (the deps-upgrade job, apps/host) left in <data>/state/deps, for status and
 // doctor: the last run's outcome and the packages held back at a version that failed a check.
 import { join } from 'node:path';
-import { liveHolds } from '@agentlab/releases/held';
+import { liveHolds } from '@agentlab/platform/releases/held';
 import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { isObject, loadJson, REPO } from './util.ts';

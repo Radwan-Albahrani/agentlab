@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useChannels } from '../api/queries';
-import type { ChannelsPage } from '@agentlab/contracts/hub-system';
+import type { ChannelsPage } from '@agentlab/core/hub-system';
 import { byApp, channelDetail, lifePill } from '../lib/channels';
 import { useFolded } from '../lib/useFolded';
 import {

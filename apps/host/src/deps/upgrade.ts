@@ -11,10 +11,17 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import { writeJsonAtomic } from '@agentlab/files';
-import { replaceFile } from '@agentlab/files/safe';
-import { firstError } from '@agentlab/releases';
-import { CHECKS, liveHolds, manifests, pinned, readManifest, type DepsHold as Held } from '@agentlab/releases/held';
+import { writeJsonAtomic } from '@agentlab/platform/files';
+import { replaceFile } from '@agentlab/platform/files/safe';
+import { firstError } from '@agentlab/platform/releases';
+import {
+  CHECKS,
+  liveHolds,
+  manifests,
+  pinned,
+  readManifest,
+  type DepsHold as Held,
+} from '@agentlab/platform/releases/held';
 import type { Host } from '../context.ts';
 import type { Ran } from '../run.ts';
 import { attribute } from './attribute.ts';

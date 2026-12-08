@@ -1,5 +1,6 @@
 // `agentctl setup`: guided setup; re-runnable, stops only where a person must act.
-import { EMAIL, hubUrls, ID, RESERVED } from '@agentlab/cluster';
+import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
+import { hubUrls } from '@agentlab/platform/cluster';
 import { readSync } from 'node:fs';
 import { hostname } from 'node:os';
 import * as apply from './apply.ts';

@@ -4,8 +4,8 @@
 // owner's signed approval (approval.ts, checked in engine.act) on either route: the agent's own chats share its key,
 // so a key proves nothing.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { BUTTON_ACTIONS, watchBridge, watchOwner } from '@agentlab/contracts/watch';
-import { refuse, serve } from '@agentlab/contracts/fastify';
+import { BUTTON_ACTIONS, watchBridge, watchOwner } from '@agentlab/core/watch';
+import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import * as engine from './engine.ts';
 import * as store from './store.ts';
 import { viewOf } from './view.ts';

@@ -2,7 +2,7 @@
 // whose events are the moves between its states: a record's state changes only as `rec.state = M.to(rec.state, new)`,
 // and to() refuses any move the machine doesn't have with IllegalStateError, a bug, never something to work around.
 // machine.ts (tasks), ledger.ts (items) and the machines below are the whole of the companion's lifecycle state.
-import type { ChannelState, DecisionState, FileState } from '@agentlab/companion-store';
+import type { ChannelState, DecisionState, FileState } from '@agentlab/core/companion-model';
 import { Machine } from '@agentlab/chat-adapters/fsm';
 
 export { IllegalStateError, Machine } from '@agentlab/chat-adapters/fsm';

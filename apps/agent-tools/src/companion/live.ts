@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { COMPANION_NAME } from '@agentlab/cluster';
+import { COMPANION_NAME } from '@agentlab/core/names';
 import { z } from 'zod';
 
 export const LIVE = join(homedir(), '.agentlab', 'companions.json');

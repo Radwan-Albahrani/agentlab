@@ -2,7 +2,7 @@
 // without clients or running containers.
 import { chmodSync, existsSync, unlinkSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
-import { logger } from '@agentlab/log';
+import { logger } from '@agentlab/platform/log';
 import { exec, SUPERVISOR, type Exec } from './updater.ts';
 
 const log = logger('docker-proxy');

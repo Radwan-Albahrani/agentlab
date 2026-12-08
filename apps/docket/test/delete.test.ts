@@ -1,7 +1,7 @@
 // Deleting a board for good and bringing an archived one back: only its owners, only once its key or name is typed;
 // its jobs cancelled and its runs stopped first, then everything on it gone, its files and Linear key with it.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { proof } from '@agentlab/scope';
+import { proof } from '@agentlab/platform/auth';
 import { count, eq, inArray, or, type SQL } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { FastifyInstance } from 'fastify';

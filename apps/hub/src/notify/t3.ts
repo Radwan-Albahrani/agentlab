@@ -1,4 +1,4 @@
-// Reading an agent's T3 database (statev2.sqlite, read-only through @agentlab/t3db) for what a ping says and how busy
+// Reading an agent's T3 database (statev2.sqlite, read-only through @agentlab/t3/db) for what a ping says and how busy
 // the agent is (counts only), and its failed and paused chats for its owner alone.
 import {
   epoch,
@@ -12,10 +12,10 @@ import {
   stamp,
   Thread,
   type T3,
-} from '@agentlab/t3db';
+} from '@agentlab/t3/db';
 import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'drizzle-orm';
-import { limited, limitStops, settled, type Limited } from '@agentlab/t3db/stopped';
-import { lastTexts, runErrors, watch, type WatchAsk, type Watched } from '@agentlab/t3db/watch';
+import { limited, limitStops, settled, type Limited } from '@agentlab/t3/db/stopped';
+import { lastTexts, runErrors, watch, type WatchAsk, type Watched } from '@agentlab/t3/db/watch';
 import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
 import { dumps } from '../store/pyjson.ts';

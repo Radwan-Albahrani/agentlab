@@ -1,19 +1,6 @@
-import type { ChatAppInfo } from '@agentlab/contracts/hub';
-import type {
-  CaseItem,
-  ChannelState,
-  ConversationLine,
-  ItemState,
-  Phase,
-  Poll,
-  Route,
-  RouteBy,
-  Task,
-  TaskKindFilter,
-  TaskOutcome,
-  TaskPage,
-} from '@agentlab/contracts/hub-companions';
-import type { ChatAppId, Event, Tone } from '@agentlab/contracts/hub-parts';
+import type { ChatAppInfo } from '@agentlab/core/hub';
+import type { CaseItem, ChannelState, ConversationLine, ItemState, Phase, Poll, Route, RouteBy, Task, TaskKindFilter, TaskOutcome, TaskPage } from '@agentlab/core/hub-companions';
+import type { ChatAppId, Event, Tone } from '@agentlab/core/hub-parts';
 import registry from '../api/chat-apps.json';
 import { clock, duration, plural, timeOfDay } from './format';
 

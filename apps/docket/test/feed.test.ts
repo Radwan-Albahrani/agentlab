@@ -1,7 +1,8 @@
 // Docket's changes feed: a database from before it starts with one change per open board, what people do is a change
 // of its topic, a Linear stamp alone is none, and only the hub reads the feed.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { CHANGES_PATH, openFeed } from '@agentlab/changes';
+import { CHANGES_PATH } from '@agentlab/core/changes';
+import { openFeed } from '@agentlab/platform/changes';
 import { Effect } from 'effect';
 import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, keyBytes, proof } from '@agentlab/scope';
+import { check, keyBytes, proof } from '@agentlab/platform/auth';
 import { PENDING, Provider, SESSION, SignIn, type Post } from './oidc.ts';
 import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, KEY2, quiet, TEAM, token, type Reply } from './testing.ts';
 

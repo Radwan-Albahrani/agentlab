@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@agentlab/core": "workspace:*",
     "xstate": "5.33.4",
     "zod": "4.6.7"
   }

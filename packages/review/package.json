@@ -7,7 +7,7 @@
     "./brief": "./src/brief.ts"
   },
   "dependencies": {
-    "@agentlab/contracts": "workspace:*",
+    "@agentlab/core": "workspace:*",
     "zod": "4.6.7"
   }
 }

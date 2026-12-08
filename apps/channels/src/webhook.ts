@@ -1,7 +1,7 @@
 // The one webhook server of the service: every WhatsApp channel's GOWA posts to /whatsapp/<channel id> (agentctl renders
 // that URL into it), and the channel's transport checks the signature and handles the event.
 import type { Server } from 'bun';
-import { ChannelId } from '@agentlab/contracts/channels';
+import { ChannelId } from '@agentlab/core/channels';
 import type { ChannelsService } from './service.ts';
 
 export function webhookServer(service: ChannelsService, port: number): Server<undefined> {

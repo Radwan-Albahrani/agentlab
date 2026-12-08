@@ -2,7 +2,7 @@
 // services joined to every agent's network, each agent kept on its own network alone.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Container, Containers } from '@agentlab/contracts/host';
+import type { Container, Containers } from '@agentlab/core/host';
 import type { Host, NetworkFixData } from '../context.ts';
 import { now } from '../store.ts';
 

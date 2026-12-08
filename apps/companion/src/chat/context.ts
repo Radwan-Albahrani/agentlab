@@ -3,7 +3,7 @@
 // Each decision reads config when asked, so a setting changed on the hub applies at once. `key` is the channel's key
 // (config.keyFor): the app itself when the companion runs it.
 import type { ChannelContext } from '@agentlab/chat-adapters';
-import type { ChatApp } from '@agentlab/cluster';
+import type { ChatApp } from '@agentlab/core/chat-apps';
 import * as config from '../config.ts';
 
 export function channelContext(app: ChatApp, key: string = app): ChannelContext {

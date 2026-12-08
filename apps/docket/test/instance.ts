@@ -5,9 +5,9 @@
 // Linear is a fake (lin_api_test… keys), POST /test/import moves an import's job along, and POST /test/report a run
 // as its agent would; POST /test/old-closed adds issues closed a month ago.
 // Usage: DOCKET_PORT=<port> bun apps/docket/test/instance.ts
-import type { JobView } from '@agentlab/contracts/jobs';
-import type { RunWait } from '@agentlab/docket';
-import { logger } from '@agentlab/log';
+import type { JobView } from '@agentlab/core/jobs';
+import type { RunWait } from '@agentlab/core/docket-model';
+import { logger } from '@agentlab/platform/log';
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { buildApp } from '../src/app.ts';

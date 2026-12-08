@@ -1,7 +1,7 @@
-// Reading the tools' own files (which may be missing or broken) and writing ours whole, through @agentlab/files.
+// Reading the tools' own files (which may be missing or broken) and writing ours whole, through @agentlab/platform/files.
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileAtomic } from '@agentlab/files';
+import { writeFileAtomic } from '@agentlab/platform/files';
 
 export function readText(path: string): string | undefined {
   try {

@@ -2,8 +2,8 @@
 // scoped to the boards they are on, admins get counts of the others and never their contents, and the jobs API shows
 // each person only what is theirs to see.
 import { describe, expect, test } from 'bun:test';
-import { Refused } from '@agentlab/contracts/docket';
-import { proof } from '@agentlab/scope';
+import { Refused } from '@agentlab/core/docket';
+import { proof } from '@agentlab/platform/auth';
 import { AuthenticationLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';

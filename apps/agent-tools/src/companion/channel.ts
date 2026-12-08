@@ -1,8 +1,9 @@
 // channel: change the owner's channels (their chat-app connections, run by their channels service) and which of this
 // agent's companions listen on each. Like `companion`, every change is a request file the host's watcher acts on.
-import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp } from '@agentlab/cluster';
-import { ChannelId, triggerProblem } from '@agentlab/contracts/channels';
-import { newRequestId, type ChannelRequest } from '@agentlab/requests';
+import { adapter, CHAT_APPS, isChatApp } from '@agentlab/core/chat-apps';
+import { COMPANION_NAME } from '@agentlab/core/names';
+import { ChannelId, triggerProblem } from '@agentlab/core/channels';
+import { newRequestId, type ChannelRequest } from '@agentlab/platform/requests';
 import { Command, Exit, type Deps } from './command.ts';
 import { APIS, check, type Apis } from './tokens.ts';
 

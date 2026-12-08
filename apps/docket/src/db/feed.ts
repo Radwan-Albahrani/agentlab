@@ -1,7 +1,7 @@
-// Docket's changes feed (@agentlab/changes): which tables people see, and what a change of each is about. The hub
+// Docket's changes feed (@agentlab/platform/changes): which tables people see, and what a change of each is about. The hub
 // follows it and tells the pages showing Docket to refetch. Sync stamps are left out, so a Linear pull that changed
 // nothing changes nothing here.
-import type { Watch } from '@agentlab/changes';
+import type { Watch } from '@agentlab/platform/changes';
 
 // Topics: 'board' (a board and its settings, statuses, labels, projects, views, members), 'issue' (an issue and
 // everything on it), 'run' (a pipeline run), 'inbox' (a person's notices, by their email), 'person', 'agent' (an agent's

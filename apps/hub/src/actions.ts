@@ -1,7 +1,7 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
-import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/cluster';
-import { policy } from '@agentlab/companion-store';
-import { AlertKind } from '@agentlab/contracts/host';
+import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
+import * as policy from '@agentlab/core/policy';
+import { AlertKind } from '@agentlab/core/host';
 import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
 import { mineCompanion, person, type Ctx } from './ctx.ts';
 import { containerNames } from './domains.ts';

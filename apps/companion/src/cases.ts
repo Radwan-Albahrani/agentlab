@@ -6,7 +6,7 @@
 // written in the copy is moved to the private thread and taken as written there; what the owner writes in the
 // colleague's thread is public and answered there. An errand has no copy: its thread is the owner's.
 import { basename } from 'node:path';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import * as attachments from './attachments.ts';
 import * as chat from './chat/index.ts';
 import { COMP, NAME, log } from './config.ts';

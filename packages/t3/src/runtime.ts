@@ -2,7 +2,7 @@
 // environment id and its settings. Read wherever that folder is mounted (the agent, the companion's read-only view).
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { epoch } from '@agentlab/t3db';
+import { epoch } from './db/index.ts';
 
 export type Json = Record<string, unknown>;
 

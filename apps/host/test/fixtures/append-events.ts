@@ -1,5 +1,5 @@
 // A second writer of the events log, as agentctl is: argv is the folder and how many events to write.
-import { appendLine } from '@agentlab/files';
+import { appendLine } from '@agentlab/platform/files';
 import { join } from 'node:path';
 
 const [dir, count] = [process.argv[2] ?? '', Number(process.argv[3])];

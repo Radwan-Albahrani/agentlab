@@ -1,5 +1,5 @@
-import type { NeedItem } from '@agentlab/contracts/hub';
-import type { Decision } from '@agentlab/contracts/hub-companions';
+import type { NeedItem } from '@agentlab/core/hub';
+import type { Decision } from '@agentlab/core/hub-companions';
 import { timeOfDay } from './format';
 
 /** One row of the Needs you inbox: one of your decisions, or a counted item that has none (a chat asking, a

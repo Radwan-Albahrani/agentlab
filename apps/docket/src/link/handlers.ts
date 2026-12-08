@@ -1,8 +1,8 @@
 // What the service serves an agent over its link. The agent is whoever the service dialled: nothing in a payload can
 // make it speak for another agent.
-import { CallError } from '@agentlab/contracts';
-import type { toDocket } from '@agentlab/contracts/docket-link';
-import type { Handlers } from '@agentlab/contracts/link';
+import { CallError } from '@agentlab/core';
+import type { toDocket } from '@agentlab/core/docket-link';
+import type { Handlers } from '@agentlab/platform/rpc/link';
 import { ownerOf } from '../access.ts';
 import { setCompanions } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';

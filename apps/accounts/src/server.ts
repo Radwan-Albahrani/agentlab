@@ -4,10 +4,10 @@
 // Docket link the agent's link key; health and the two redirects (/ and /browser, which the edge sends behind the
 // gate) need none.
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
-import { accounts, KEY_HEADER } from '@agentlab/contracts/accounts';
-import { KEY_HEADER as BRIDGE_KEY_HEADER, health } from '@agentlab/contracts/bridge';
-import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
-import { serveJobs } from '@agentlab/queue/fastify';
+import { accounts, KEY_HEADER } from '@agentlab/core/accounts';
+import { KEY_HEADER as BRIDGE_KEY_HEADER, health } from '@agentlab/core/bridge';
+import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
+import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
 import { companionOf, serveBridge } from './bridge.ts';

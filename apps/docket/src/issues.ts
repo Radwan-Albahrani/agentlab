@@ -9,7 +9,7 @@ import {
   type Actor,
   type Assignee,
   type Priority,
-} from '@agentlab/docket';
+} from '@agentlab/core/docket-model';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,

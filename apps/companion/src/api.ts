@@ -6,10 +6,10 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { HOOKS_VERSION, hooks } from '@agentlab/contracts/channels';
-import { HUB_KEY_FILE, hubCompanion } from '@agentlab/contracts/hub-companion';
-import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
-import { serveJobs } from '@agentlab/queue/fastify';
+import { HOOKS_VERSION, hooks } from '@agentlab/core/channels';
+import { HUB_KEY_FILE, hubCompanion } from '@agentlab/core/hub-companion';
+import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
+import { serveJobs } from '@agentlab/platform/queue/fastify';
 import * as asks from './asks.ts';
 import * as channelHooks from './channel-hooks.ts';
 import { CHANNELS_KEY, log, optionalSecret } from './config.ts';

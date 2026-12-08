@@ -1,4 +1,4 @@
-import type { Convert, Pool } from '@agentlab/contracts/hub-parts';
+import type { Convert, Pool } from '@agentlab/core/hub-parts';
 import { dateLabel } from './format';
 
 /** A conversion in words (as `agentctl status` says it): its line, how far for the bar (null: under way, amount

@@ -1,7 +1,7 @@
 // Work started now and finished in the background: a listener that posts to a chat app, a slow part of a button's
 // handler. Every failure is logged once per change, never dropped; tests and shutdown wait for all of it with
 // settled(), whichever process started it. Durable or retried work is a queue job instead.
-import { Failing, type Logger } from '@agentlab/log';
+import { Failing, type Logger } from '@agentlab/platform/log';
 
 const failing = new Map<Logger, Failing>();
 const running = new Set<Promise<void>>();

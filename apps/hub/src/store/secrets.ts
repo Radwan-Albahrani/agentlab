@@ -1,7 +1,7 @@
 // <data>/secrets (/secrets), each companion's companions/<name>/, each channel's channels/<id>/, the optional extra host
 // folder, and their maps.
-import type { ClusterJson } from '@agentlab/cluster';
-import { CHANNELS_UID } from '@agentlab/contracts/channels';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { CHANNELS_UID } from '@agentlab/core/channels';
 import {
   closeSync,
   fchownSync,

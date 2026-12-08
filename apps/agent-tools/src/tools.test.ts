@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FEEDS, type Published } from '@agentlab/releases';
+import { FEEDS, type Published } from '@agentlab/platform/releases';
 import { readState, TOOLS, updateAll, updateTool, type Exec, type Tool } from './tools.ts';
 
 const NOW = Date.parse('2026-12-03T00:00:00Z');

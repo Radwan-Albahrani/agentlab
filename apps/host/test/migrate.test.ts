@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { subjectOf, type Request } from '@agentlab/requests';
+import { subjectOf, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import { migrate, manageOf } from '../src/migrate.ts';
 import { requestOf } from '../src/watch/agent-requests.ts';

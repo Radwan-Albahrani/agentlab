@@ -1,5 +1,5 @@
-import type { SettingField } from '@agentlab/contracts/hub-companions';
-import type { ChatAppId } from '@agentlab/contracts/hub-parts';
+import type { SettingField } from '@agentlab/core/hub-companions';
+import type { ChatAppId } from '@agentlab/core/hub-parts';
 import { chatApp } from './companion';
 
 export interface WhoGroup {

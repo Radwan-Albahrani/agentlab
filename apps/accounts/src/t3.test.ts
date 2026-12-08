@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { accounts } from '@agentlab/contracts/accounts';
+import { accounts } from '@agentlab/core/accounts';
 import type { Tree } from '@agentlab/t3';
-import type { WatchAsk } from '@agentlab/t3db/watch';
+import type { WatchAsk } from '@agentlab/t3/db/watch';
 import { Effect } from 'effect';
 import { writeMessages, writeModes, writeProjects, writeRuns, writeThreads, writeTurns } from './db/t3-fixture.ts';
 import { t3, t3Of } from './t3.ts';

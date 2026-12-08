@@ -1,4 +1,4 @@
-import type { Channel, Companion, SettingField, SettingGroup } from '@agentlab/contracts/hub-companions';
+import type { Channel, Companion, SettingField, SettingGroup } from '@agentlab/core/hub-companions';
 import { whoByChannel } from './who';
 
 // A companion's published settings: which show for the values set, how each reads in a few words, and who in the

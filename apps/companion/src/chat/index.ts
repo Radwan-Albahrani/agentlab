@@ -3,10 +3,10 @@
 // it is the companion's own channel of that app from before the channels service, else by the channel's id
 // (config.KEYS). Routing is explicit: a call about a conversation, a message or a person goes to that id's channel
 // (keyOf: an id a channel qualified as "<channel>/<app id>" names it; otherwise the app's id rules, Discord's
-// "discord:<snowflake>", WhatsApp's @, Telegram's numbers, Slack's letters and digits from @agentlab/cluster, name the
+// "discord:<snowflake>", WhatsApp's @, Telegram's numbers, Slack's letters and digits from @agentlab/core's chat-apps, name the
 // app, and its channel keyed by the app takes it), so an answer goes back only where its message came in. A call about
 // none takes `key`, else the home channel.
-import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/cluster';
+import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import type { Button, Json, ThreadMessage } from '../shapes.ts';

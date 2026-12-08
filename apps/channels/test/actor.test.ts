@@ -4,7 +4,7 @@
 // detach through the service and its HTTP API.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { readApproval, signApproval } from '@agentlab/contracts/approval';
+import { readApproval, signApproval } from '@agentlab/platform/auth/approval';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -22,9 +22,9 @@ import {
   type LookupCall,
   type Inbound,
   type Send,
-} from '@agentlab/contracts/channels';
+} from '@agentlab/core/channels';
 import type { Worker } from 'bullmq';
-import { logger } from '@agentlab/log';
+import { logger } from '@agentlab/platform/log';
 import { ChannelActor, keyApprover, NO_APPROVAL_KEY, type Opener, type Sink } from '../src/actor.ts';
 import { buildApp } from '../src/api.ts';
 import { openDb, ownThread, threadOwner, type Db } from '../src/db/index.ts';

@@ -1,8 +1,8 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
-import { hubUrls, type ClusterJson } from '@agentlab/cluster';
-import type { CleanupItem, CleanupRun, Usage } from '@agentlab/contracts/host';
-import type { JobView } from '@agentlab/contracts/jobs';
-import { IN_POOL } from '@agentlab/storage';
+import { hubUrls, type ClusterJson } from '@agentlab/platform/cluster';
+import type { CleanupItem, CleanupRun, Usage } from '@agentlab/core/host';
+import type { JobView } from '@agentlab/core/jobs';
+import { IN_POOL } from '@agentlab/core/storage';
 import { anyPublished, companions, fixedOwner, isHostAgent, owner, owners } from '../cluster.ts';
 import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
 import { items as displayItems, modeOf } from '../display.ts';

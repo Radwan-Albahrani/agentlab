@@ -1,9 +1,9 @@
 // Docker's share of the disk budget never grows past its caps: after every build and deploy (and on `agentctl storage
 // clean`) agentlab's images and volumes nothing uses go and BuildKit's cache is pruned to its cap, and before a build or
 // an update the budget is measured (after that clean) and the work refused when it would not fit. What goes is decided
-// in @agentlab/storage/docker, which the host's janitor runs too.
-import { publicCluster } from '@agentlab/cluster';
-import { type Budget, caps, gb, refusal } from '@agentlab/storage';
+// in @agentlab/platform/storage/docker, which the host's janitor runs too.
+import { publicCluster } from '@agentlab/platform/cluster';
+import { type Budget, caps, gb, refusal } from '@agentlab/core/storage';
 import {
   BUILT_DANGLING,
   dockerBytes,
@@ -13,8 +13,8 @@ import {
   type GcPlan,
   type Removal,
   type SystemDf,
-} from '@agentlab/storage/docker';
-import { dockerDf, measure, placesOf } from '@agentlab/storage/measure';
+} from '@agentlab/platform/storage/docker';
+import { dockerDf, measure, placesOf } from '@agentlab/platform/storage/measure';
 import type { Cluster } from './config.ts';
 import * as images from './images.ts';
 import { Failed, type Plan, run, say, sizeBytes, warn } from './util.ts';

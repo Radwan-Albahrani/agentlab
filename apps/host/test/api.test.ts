@@ -3,8 +3,8 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { client } from '@agentlab/contracts';
-import { host as calls } from '@agentlab/contracts/host';
+import { client } from '@agentlab/core';
+import { host as calls } from '@agentlab/core/host';
 import type { FastifyInstance } from 'fastify';
 import { app, listen } from '../src/api/server.ts';
 import type { Queues } from '../src/jobs/enqueue.ts';

@@ -2,8 +2,8 @@
 // where it was asked, the owner's buttons relayed and no one else's.
 import { OWNER, bot, click, fresh, receive } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
-import type { Client } from '@agentlab/contracts';
-import type { Notice, watchBridge } from '@agentlab/contracts/watch';
+import type { Client } from '@agentlab/core';
+import type { Notice, watchBridge } from '@agentlab/core/watch';
 import { ID } from '../src/config.ts';
 import * as routing from '../src/routing.ts';
 import type { Json } from '../src/shapes.ts';

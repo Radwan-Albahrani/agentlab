@@ -2,7 +2,8 @@
 // ported): cluster.json, rendered compose files, secrets, two companions (one with a companion.db), T3 databases.
 // What the host watcher saw comes from the fake host API (fake.ts), over the same NOW.
 // Usage: bun apps/hub/test/fixtures.ts <folder> (wipes it first).
-import { isChatApp, person, type ClusterJson } from '@agentlab/cluster';
+import { isChatApp } from '@agentlab/core/chat-apps';
+import { person, type ClusterJson } from '@agentlab/platform/cluster';
 import {
   channels,
   decisions as decisionsTable,

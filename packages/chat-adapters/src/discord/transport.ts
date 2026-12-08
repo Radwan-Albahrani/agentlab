@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { adapter, qualify, rawId } from '@agentlab/cluster';
+import { adapter, qualify, rawId } from '@agentlab/core/chat-apps';
 import type { Channel } from '@agentlab/companion-store';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
@@ -44,7 +44,7 @@ import {
   type Problem,
   type Transport,
 } from '../contract.ts';
-import type { Logger } from '@agentlab/log';
+import type { Logger } from '@agentlab/platform/log';
 
 export const MAX_UPLOAD = 10 * 1024 * 1024; // a file in a server without boosts (10 MiB); larger ones are skipped
 export const MAX_DOWNLOAD = 100 * 1024 * 1024;

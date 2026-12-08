@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { useContracts } from '@agentlab/contracts/fastify';
+import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { companionOf, releaseWorktrees, serveBridge } from './bridge.ts';
 import * as companions from './companions.ts';
 import { eq } from 'drizzle-orm';

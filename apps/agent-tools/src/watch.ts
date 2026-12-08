@@ -5,9 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { KEY_HEADER, PORT } from '@agentlab/contracts/accounts';
-import { CallError, client, type Client } from '@agentlab/contracts';
-import { watchOwner, type ActInput, type Verdict, type WatchView } from '@agentlab/contracts/watch';
+import { KEY_HEADER, PORT } from '@agentlab/core/accounts';
+import { CallError, client, type Client } from '@agentlab/core';
+import { watchOwner, type ActInput, type Verdict, type WatchView } from '@agentlab/core/watch';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
 

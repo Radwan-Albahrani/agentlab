@@ -1,7 +1,7 @@
 // Homelab alerts: each host notice goes once to every admin whose phone is linked, not muted and has that kind on; a
 // notice raised while the hub was down still goes, old ones never; the kinds are an admin's switches.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import type { AlertNotice } from '@agentlab/contracts/host';
+import type { AlertNotice } from '@agentlab/core/host';
 import { Alerts, BACKLOG_S } from '../src/notify/alerts.ts';
 import type { Ping } from '../src/notify/bark.ts';
 import { get, post, proved, testHub, type Answer, type TestHub } from './harness.ts';

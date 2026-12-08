@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connection } from '@agentlab/queue';
+import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import * as config from '../../src/config.ts';
 import { GUEST } from '@agentlab/chat-adapters/telegram/machines';

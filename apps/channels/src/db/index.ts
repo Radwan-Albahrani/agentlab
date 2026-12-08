@@ -9,7 +9,7 @@ import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { MigrationsJournal } from 'drizzle-orm/migrator';
 import { primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { Policy } from '@agentlab/contracts/channels';
+import { Policy } from '@agentlab/core/channels';
 
 export const channels = sqliteTable('channels', {
   id: text('id').primaryKey(),

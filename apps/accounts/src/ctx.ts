@@ -1,6 +1,6 @@
 // What every part of the Accounts app works with: the agent's identity and files, the commands it runs and the
 // sign-in sessions. main.ts builds the real one; tests build theirs with fakes.
-import { logger, type Logger } from '@agentlab/log';
+import { logger, type Logger } from '@agentlab/platform/log';
 import { agentEnv, pathsOf, type AgentEnv, type Paths } from './env.ts';
 import { Logins, tmuxSessions } from './logins.ts';
 import { realShell, type Shell } from './shell.ts';

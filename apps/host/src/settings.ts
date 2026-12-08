@@ -9,7 +9,7 @@ export const QUEUE_SOCKET = process.env['AGENTLAB_QUEUE'] ?? '/run/agentlab/queu
 export const CURRENT_RELEASE = process.env['AGENTLAB_RELEASE'] ?? '/opt/agentlab/releases/current';
 // the host's own Valkey (host/install/15-valkey.sh): the dependency job's queue tests each start one of their own
 export const HOST_VALKEY = process.env['AGENTLAB_VALKEY'] ?? '/opt/agentlab/valkey/valkey-server';
-// the registry of secret files and what to do when one changes (agentctl's, in @agentlab/cluster)
+// the registry of secret files and what to do when one changes (agentctl's, in @agentlab/platform/cluster)
 export const SECRETS_MAP =
   process.env['AGENTLAB_SECRETS_MAP'] ?? join(RELEASE, 'packages', 'cluster', 'src', 'secrets-map.json');
 

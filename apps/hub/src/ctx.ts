@@ -1,7 +1,16 @@
-// Who a request is for and what it may be shown: the viewer's scope (@agentlab/scope) and the display settings.
+// Who a request is for and what it may be shown: the viewer's scope (@agentlab/platform/auth) and the display settings.
 // Screens ask `shown`; only this module, the routes and the display settings decide what is shown.
-import { person as personOf, type ClusterJson } from '@agentlab/cluster';
-import { LOCAL, owns, ownsCompanion, sees, seesAgent, seesCompanion, viewerOf, type Viewer } from '@agentlab/scope';
+import { person as personOf, type ClusterJson } from '@agentlab/platform/cluster';
+import {
+  LOCAL,
+  owns,
+  ownsCompanion,
+  sees,
+  seesAgent,
+  seesCompanion,
+  viewerOf,
+  type Viewer,
+} from '@agentlab/platform/auth';
 import { owners } from './cluster.ts';
 import { COMPANION_PART_KEYS, visible, type Display } from './display.ts';
 

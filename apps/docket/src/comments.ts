@@ -1,7 +1,7 @@
 // Comments as people and agents write them: @mentions resolved at write (a person on the board gets a notice, one not
 // on a team board an invitation for its owners to accept; the writer's own companions run on the writer's agent),
 // edits and deletes of one's own, and reactions.
-import { REACTIONS, handlesIn, roleAtLeast, type Actor, type Stage } from '@agentlab/docket';
+import { REACTIONS, handlesIn, roleAtLeast, type Actor, type Stage } from '@agentlab/core/docket-model';
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import {
   actorOf,

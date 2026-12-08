@@ -57,7 +57,7 @@ names a hub package, bump it in `hub/web/package.json`, run `bun install` in the
 
 - Clean, readable, not over-engineered. Comments say *why*, not what; module headers say why the mechanism exists.
 - TypeScript on Bun, one workspace (`apps/`, `packages/`): Fastify and Zod for every API (its contract in
-  `packages/contracts`), Drizzle on `bun:sqlite`, XState for real state machines, BullMQ through `@agentlab/queue` for
+  `packages/core`), Drizzle on `bun:sqlite`, XState for real state machines, BullMQ through `@agentlab/platform/queue` for
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,
   `scripts/boundaries.ts` for who may import whom) must pass; tests are `bun test`.
 - Shell: `set -eu`, passes `shellcheck`.

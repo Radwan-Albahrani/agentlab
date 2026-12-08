@@ -2,8 +2,8 @@
 // the cluster's channels and attachments and gives lifecycle events; a companion's key lists and reads through the
 // channels it is attached to. Bearer keys, compared in constant time.
 import { timingSafeEqual } from 'node:crypto';
-import { channels as api } from '@agentlab/contracts/channels';
-import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
+import { channels as api } from '@agentlab/core/channels';
+import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { NotLive, Refused } from './errors.ts';
 import type { ChannelsService } from './service.ts';

@@ -6,7 +6,6 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
 import {
   askOf,
-  CHAT_STAGES,
   haltOf,
   restore,
   restoreTurn,
@@ -17,12 +16,11 @@ import {
   stuckOf,
   turnStep,
   type Effect as Owes,
-  type Hold,
   type PipelineEvent,
   type PipelineSnapshot,
   type SavedRun,
-  type Stage,
 } from '@agentlab/docket';
+import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
 import { effects, handovers, runs } from '../../db/index.ts';
 import { moveHandover } from '../handover-machine.ts';
 import { laneOf, type Lane, type Owed, type ReportInput } from '../owed.ts';

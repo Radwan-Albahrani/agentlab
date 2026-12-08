@@ -3,7 +3,7 @@
 // snapshot is persisted after each move (channels.db), so a restart carries on in the same state, except that an
 // offline channel connects at once with its retries reset.
 import { assign, createActor, setup, type SnapshotFrom } from 'xstate';
-import type { ChannelState, FailReason } from '@agentlab/contracts/channels';
+import type { ChannelState, FailReason } from '@agentlab/core/channels';
 
 export const RETRY_CAP = 8;
 export const MAX_BACKOFF_MS = 5 * 60_000;

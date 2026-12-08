@@ -3,7 +3,15 @@
 // agent. A person turns tools on by grant (the Tool names their hub shows); each MCP tool says which grants list it,
 // and none does more than its grant did. Merging, archiving, deleting, stopping a run and the owner's decisions are
 // never tools.
-import { READ_TOOLS, REACTIONS, ESTIMATES, TOOLS, isClosedType, type Assignee, type Tool } from '@agentlab/docket';
+import {
+  READ_TOOLS,
+  REACTIONS,
+  ESTIMATES,
+  TOOLS,
+  isClosedType,
+  type Assignee,
+  type Tool,
+} from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {

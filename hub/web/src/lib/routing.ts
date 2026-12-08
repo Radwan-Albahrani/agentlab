@@ -1,15 +1,5 @@
-import type {
-  Channel,
-  Match,
-  NoticeKind,
-  Routing,
-  RoutingTry,
-  Rule,
-  RuleAction,
-  Where,
-  Work,
-} from '@agentlab/contracts/hub-companions';
-import type { ChatAppId } from '@agentlab/contracts/hub-parts';
+import type { Channel, Match, NoticeKind, Routing, RoutingTry, Rule, RuleAction, Where, Work } from '@agentlab/core/hub-companions';
+import type { ChatAppId } from '@agentlab/core/hub-parts';
 import { CHAT_APPS, chatApp } from './companion';
 
 // The Routing tab's words. A rule reads as a sentence of tokens: "When [someone else] asks for [a task] [in Slack]

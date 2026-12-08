@@ -2,13 +2,14 @@
 // channels service) and which of its companions listen on each. Claude Code and Codex start `channels-mcp` (stdio),
 // which posts each message to the relay here with the agent's key and the chat's T3 thread; a companion's chat gets no
 // channels tools. The agent has no network path to the host, so every tool is a request file the host's watcher
-// answers (@agentlab/requests), and the host decides whose channels: always the agent's owner's.
+// answers (@agentlab/platform/requests), and the host decides whose channels: always the agent's owner's.
 import { readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { adapter, ADAPTERS, isChatApp, SECRETS, sharable } from '@agentlab/cluster';
-import { triggerProblem } from '@agentlab/contracts/channels';
-import { newRequestId, Result, RESULTS_DIR, writeRequest, type ChannelRequest } from '@agentlab/requests';
+import { adapter, ADAPTERS, isChatApp, sharable } from '@agentlab/core/chat-apps';
+import { SECRETS } from '@agentlab/platform/cluster';
+import { triggerProblem } from '@agentlab/core/channels';
+import { newRequestId, Result, RESULTS_DIR, writeRequest, type ChannelRequest } from '@agentlab/platform/requests';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { CallToolResult, JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';

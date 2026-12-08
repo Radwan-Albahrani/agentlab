@@ -41,7 +41,7 @@ chat finished (`null` while one is live), for every worktree or only those of on
 
 `agent-t3 limited` lists the chats a usage limit stopped (nothing run in them since), with when the limit resets,
 read from T3's error item or, for an account pool such as TeamClaude ("Quota resets in 2h 37m"), from the chat's own
-words (`@agentlab/t3db`'s limits, the companion's too). The Accounts app's resumer (`apps/accounts/src/resumer.ts`)
+words (`@agentlab/t3/db`'s limits, the companion's too). The Accounts app's resumer (`apps/accounts/src/resumer.ts`)
 looks every minute and queues a `resume` job per stopped run that says "continue" to the chat a minute after its reset
 (an hour after the stop when nothing says), once per stopped run, for every chat on the agent; T3 resumes a paused turn by itself only when the provider names the reset time.
 
@@ -50,7 +50,7 @@ first (after `NOTICE_DAYS` untouched; 0 = at once), or nothing with `DISCARD=1`.
 worktrees; the companion bridge's `/api/t3/release` runs it with `DISCARD=1` on a finished PR review's chat and its
 workers the moment the review is done (a review only reads the code, so its checkouts hold nothing to keep). The host asks it through `docker exec -u agent` (agentctl before redeploying, shrinking a disk or
 resuming chats, the janitor before removing worktrees) instead of opening the database itself. It reads
-`~/.t3/userdata/statev2.sqlite` read-only through `@agentlab/t3db` (Drizzle on `bun:sqlite`). The host counts a stopped agent as idle and an agent that
+`~/.t3/userdata/statev2.sqlite` read-only through `@agentlab/t3/db` (Drizzle on `bun:sqlite`). The host counts a stopped agent as idle and an agent that
 can't answer as busy (no worktrees removed).
 
 Accounts API (the hub draws the UI): sign-ins and connectors (`/api/page`, `/api/state`, `/api/act`), env vars,

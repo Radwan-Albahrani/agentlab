@@ -1,6 +1,6 @@
 // What the gate reads from cluster.json, normalised once per version: hostnames and emails lowercased, a team name
 // that can safely go into a URL, and the decisions every request makes from them.
-import type { ClusterJson } from '@agentlab/cluster';
+import type { ClusterJson } from '@agentlab/platform/cluster';
 
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
 export const NONE = 'none'; // X-Agentlab-Agent with no agent chosen (hub, Coolify)

@@ -4,9 +4,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ClusterChannel } from '@agentlab/cluster';
-import type { ChannelStatus, Directory } from '@agentlab/contracts/channels';
-import { newRequestId } from '@agentlab/requests';
+import type { ClusterChannel } from '@agentlab/platform/cluster';
+import type { ChannelStatus, Directory } from '@agentlab/core/channels';
+import { newRequestId } from '@agentlab/platform/requests';
 import { intake } from '../src/watch/agent-requests.ts';
 import type { Reach } from '../src/watch/channel-reads.ts';
 import { fakeHost, type Fake } from './helpers.ts';

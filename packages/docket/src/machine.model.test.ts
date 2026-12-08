@@ -16,7 +16,7 @@ import {
   type PipelineSnapshot,
   type SavedRun,
 } from './machine.ts';
-import { canMove, CHAT_STAGES, HOLDS, type Stage } from './model.ts';
+import { canMove, CHAT_STAGES, HOLDS, type Stage } from '@agentlab/core/docket-model';
 
 const EVENTS: PipelineEvent[] = [
   { type: 'begin' },

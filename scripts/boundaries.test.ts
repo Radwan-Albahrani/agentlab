@@ -66,18 +66,18 @@ test('layering, listing, reaching outside, cycles, one-place code and secrets in
   expect(problems).toContain('apps/hub: an app depends on app @agentlab/gate');
   expect(problems).toContain('apps/hub/src/main.ts: imports @agentlab/a, which apps/hub does not list');
   expect(problems).toContain('apps/hub/src/main.ts: ../../gate/src/main.ts reaches outside apps/hub');
-  expect(problems).toContain('packages/a/src/index.ts: \\bcreateHmac\\( belongs only in packages/scope/**');
+  expect(problems).toContain('packages/a/src/index.ts: \\bcreateHmac\\( belongs only in packages/platform/src/auth/**');
   expect(problems).toContain('apps/gate/src/main.ts: a job schema names a secret field');
   expect(problems).toContain('apps/gate/src/main.ts: \\bnew (Queue|Worker|FlowProducer|QueueEvents)\\(');
 });
 
-test("T3's CLI, RPC, runtime file and database are reached through @agentlab/t3 and @agentlab/t3db alone", () => {
+test("T3's CLI, RPC, runtime file and database are reached through @agentlab/t3 alone", () => {
   const r = tree({
-    'packages/t3db/package.json': manifest('@agentlab/t3db'),
-    'packages/t3db/src/index.ts': 'export {};\n',
-    'apps/companion/package.json': manifest('@agentlab/companion', ['@agentlab/t3db']),
+    'packages/t3/package.json': manifest('@agentlab/t3'),
+    'packages/t3/src/db/index.ts': 'export {};\n',
+    'apps/companion/package.json': manifest('@agentlab/companion', ['@agentlab/t3']),
     'apps/companion/src/a.ts':
-      "import { readT3, Run } from '@agentlab/t3db';\nexec(['t3', 'thread', 'start']);\nread('server-runtime.json');\n",
+      "import { readT3, Run } from '@agentlab/t3/db';\nexec(['t3', 'thread', 'start']);\nread('server-runtime.json');\n",
     'apps/companion/src/b.ts': "send('orchestration.dispatchCommand');\nexec(['t3', 'auth', 'session', 'issue']);\n",
   });
   const problems = check(r);
@@ -88,15 +88,15 @@ test("T3's CLI, RPC, runtime file and database are reached through @agentlab/t3 
 
 test("the web app reads the hub's contracts as types and never declares their names again", () => {
   const r = tree({
-    'packages/contracts/package.json': manifest('@agentlab/contracts'),
-    'packages/contracts/src/hub.ts': 'export const Nav = 1;\nexport type Nav = number;\n',
-    'packages/contracts/src/jobs.ts': 'export const JobView = 1;\n', // not the hub's: the web app may name its own
-    'hub/web/src/api/client.ts': "import type { Nav } from '@agentlab/contracts/hub';\nexport const n: Nav = 1;\n",
+    'packages/core/package.json': manifest('@agentlab/core'),
+    'packages/core/src/hub.ts': 'export const Nav = 1;\nexport type Nav = number;\n',
+    'packages/core/src/jobs.ts': 'export const JobView = 1;\n', // not the hub's: the web app may name its own
+    'hub/web/src/api/client.ts': "import type { Nav } from '@agentlab/core/hub';\nexport const n: Nav = 1;\n",
     'hub/web/src/api/types.ts':
-      "import { Nav } from '@agentlab/contracts/hub';\nexport interface Nav {\n  x: 1;\n}\ntype JobView = 1;\n",
+      "import { Nav } from '@agentlab/core/hub';\nexport interface Nav {\n  x: 1;\n}\ntype JobView = 1;\n",
   });
   expect(check(r)).toEqual([
-    'hub/web/src/api/types.ts: imports @agentlab/contracts/hub as a value; the web app takes its types only',
+    'hub/web/src/api/types.ts: imports @agentlab/core/hub as a value; the web app takes its types only',
     "hub/web/src/api/types.ts: declares Nav, which the hub's contracts own",
   ]);
 });

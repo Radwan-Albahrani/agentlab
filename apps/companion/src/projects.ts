@@ -4,9 +4,9 @@
 // Every route says by what it was chosen (strongest first): repo (a review: its repository's project), named (the ask
 // names it), channel (named after it), thread (the thread mentions it), topic (shared words with its past chats),
 // default, checkout (a review of a repository with no project), earlier (a task from before routes were recorded).
-import type { RouteBy } from '@agentlab/companion-store';
-import { ROUTE_BY } from '@agentlab/companion-store';
-import { projectRows } from '@agentlab/t3db/snapshot';
+import type { RouteBy } from '@agentlab/core/companion-model';
+import { ROUTE_BY } from '@agentlab/core/companion-model';
+import { projectRows } from '@agentlab/t3/db/snapshot';
 import { basename, relative } from 'node:path';
 import { NAME, defaultProject } from './config.ts';
 import type { Route } from './shapes.ts';

@@ -1,7 +1,7 @@
 // How a chat's turn ended: a restart's cut (carried on), its owner's stop (final), or too fresh to tell (unsure). One
 // rule for Docket's runs and the companion's tasks.
 import { describe, expect, test } from 'bun:test';
-import type { TurnRead } from '@agentlab/t3db/turns';
+import type { TurnRead } from './db/turns.ts';
 import { endedBy, endedHow, RESTART_CUT_S, stopCause, turnOf } from './ended.ts';
 
 const START = Date.parse('2026-12-01T12:00:00.000Z') / 1000;

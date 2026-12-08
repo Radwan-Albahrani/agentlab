@@ -37,8 +37,8 @@ import {
   type Problem,
   type Transport,
 } from '../contract.ts';
-import type { Logger } from '@agentlab/log';
-import { adapter } from '@agentlab/cluster';
+import type { Logger } from '@agentlab/platform/log';
+import { adapter } from '@agentlab/core/chat-apps';
 
 export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich message
 export const RICH_MAX = 32000; // ...counted after escaping

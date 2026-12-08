@@ -1,5 +1,5 @@
 // Folders agentlab keeps inside the agents' pool, so the pool's one image caps them with everything else: the host
-// agent's folder and the backups (@agentlab/storage poolFolders). Each is a btrfs subvolume in <data>/agents/.agentlab,
+// agent's folder and the backups (@agentlab/core/storage poolFolders). Each is a btrfs subvolume in <data>/agents/.agentlab,
 // bound where it belongs at boot (agentlab-disks, right after the pool); a unit that uses one waits for it.
 //
 // A folder that already holds files moves in a job of its own (agentlab-pool-<name>, a transient unit outside the host
@@ -7,8 +7,8 @@
 // for that apply and any backup run, copies while things run, stops the folder's unit for the last changes, checks the
 // copy, sets the folder aside as <path>.before-pool (never deleted: a person removes it), binds the copy in its place
 // and starts the unit again. Any failure leaves the folder where it was; the copy so far stays for the next try.
-import { gb, caps, poolFolders, type PoolFolderName } from '@agentlab/storage';
-import * as measure from '@agentlab/storage/measure';
+import { gb, caps, poolFolders, type PoolFolderName } from '@agentlab/core/storage';
+import * as measure from '@agentlab/platform/storage/measure';
 import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import type { Cluster } from './config.ts';

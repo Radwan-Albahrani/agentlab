@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { logger } from '@agentlab/log';
+import { logger } from '@agentlab/platform/log';
 
 const log = logger('shim-sync');
 

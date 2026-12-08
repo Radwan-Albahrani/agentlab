@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { join } from 'node:path';
-import type { LoginState } from '@agentlab/contracts/accounts';
+import type { LoginState } from '@agentlab/core/accounts';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, writeText } from './files.ts';
 import { shQuote } from './shell.ts';

@@ -7,7 +7,7 @@
 //   stopped: stopping (a stop must be sent to T3) -> confirming (sent; T3 is read until its run shows settled) ->
 //   failed, with why; HALT_CHECKS reads that still see it running send another stop, and HALT_TRIES stops (sent or
 //   refused) that did not settle it leave it stuck (its owner stops it in T3). failed: it could not go on, with why.
-import { HALT_CHECKS, HALT_TRIES } from '@agentlab/docket';
+import { HALT_CHECKS, HALT_TRIES } from '@agentlab/core/docket-model';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
 export const MENTION_STATES = [

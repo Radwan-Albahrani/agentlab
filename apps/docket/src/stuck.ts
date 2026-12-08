@@ -1,8 +1,8 @@
 // A queued run nothing holds turns stuck with time alone (QUEUED_STUCK_MS), when no row changes. So each change of a
 // run that leaves it queued gets a run-stuck job for the time it would turn stuck, and that job, if it still is,
 // writes the change the hub follows.
-import { ChangesFeed, record } from '@agentlab/changes';
-import { stuckAt, stuckQueued } from '@agentlab/docket';
+import { ChangesFeed, record } from '@agentlab/platform/changes';
+import { stuckAt, stuckQueued } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import { Data, Effect, PubSub } from 'effect';
 import { useLogger, withLogger } from 'evlog/effect';

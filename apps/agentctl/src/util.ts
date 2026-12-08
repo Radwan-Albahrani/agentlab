@@ -1,9 +1,9 @@
 // Shared helpers: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
-import { writeFileAtomic } from '@agentlab/files';
+import { writeFileAtomic } from '@agentlab/platform/files';
 import { chmodSync, chownSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
-export { gb, sizeBytes } from '@agentlab/cluster';
+export { gb, sizeBytes } from '@agentlab/platform/cluster';
 
 export type Json = Record<string, unknown>; // a parsed JSON object of no fixed shape
 

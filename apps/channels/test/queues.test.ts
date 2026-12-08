@@ -2,8 +2,8 @@
 // an inbound event delivered twice is one job, in the companion's own queue; a send queued twice under one key runs
 // once, its result is the message ts, and a send to a channel that is not live yet waits and is tried again.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { inboundQueue, outboundQueue, type Inbound, type Outbound, type Sent } from '@agentlab/contracts/channels';
-import { add, connection, queueOf } from '@agentlab/queue';
+import { inboundQueue, outboundQueue, type Inbound, type Outbound, type Sent } from '@agentlab/core/channels';
+import { add, connection, queueOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { NotLive } from '../src/errors.ts';
 import { outboundJob, QueueSink, sendWorker } from '../src/queues.ts';

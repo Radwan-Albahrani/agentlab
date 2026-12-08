@@ -2,8 +2,8 @@
 // Times in these files are seconds since the epoch, as they always were.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { appendLine, trimLines, writeFileAtomic } from '@agentlab/files';
-import { Event } from '@agentlab/contracts/host';
+import { appendLine, trimLines, writeFileAtomic } from '@agentlab/platform/files';
+import { Event } from '@agentlab/core/host';
 import { EVENTS_KEPT } from './settings.ts';
 
 export const now = (): number => Date.now() / 1000;

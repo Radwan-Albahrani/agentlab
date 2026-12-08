@@ -14,7 +14,7 @@ import {
   type ChannelData,
   type DecisionRow,
 } from '@agentlab/companion-store';
-import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/contracts/hub-companions';
+import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync } from 'node:fs';

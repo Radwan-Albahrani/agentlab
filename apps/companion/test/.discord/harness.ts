@@ -7,7 +7,7 @@ import { fresh as freshCompanion, setSettings } from '../harness.ts';
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stamp } from '@agentlab/t3db';
+import { stamp } from '@agentlab/t3/db';
 import * as chat from '../../src/chat/index.ts';
 import { DiscordTransport } from '@agentlab/chat-adapters/discord/transport';
 import * as config from '../../src/config.ts';

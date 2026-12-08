@@ -1,7 +1,7 @@
 // The hub's own queue on a real Valkey (scripts/check.sh ts starts one and sets AGENTLAB_TEST_QUEUE): held approvals
 // and their Undo, asks that run out of tries and are tried again or dismissed from the hub, a gone device's push.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { add, connection } from '@agentlab/queue';
+import { add, connection } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Worker } from 'bullmq';
 import { createECDH } from 'node:crypto';
 import { askJob, HOLD_MS, holdId, Queues, webPushJob, workers, type Senders } from '../src/queue.ts';

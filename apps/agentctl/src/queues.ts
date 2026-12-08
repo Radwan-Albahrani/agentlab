@@ -1,7 +1,7 @@
 // The stacks' queues as agentctl sees them: one command at a time over a queue's unix socket (backups ask each for a
 // snapshot), and the host queue's jobs for `status`.
-import { queueOf, viewOf, titleOf } from '@agentlab/queue';
-import type { JobView } from '@agentlab/contracts';
+import { queueOf, viewOf, titleOf } from '@agentlab/platform/queue';
+import type { JobView } from '@agentlab/core';
 import { clock, exists, Failed, type Sleep } from './util.ts';
 
 export const HOST_QUEUE_SOCKET = '/run/agentlab/queue.sock';

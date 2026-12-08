@@ -1,6 +1,6 @@
 // Boot-time mount of cluster.json's storage images, before Docker starts (agentlab-disks.service), then the folders kept
 // in the pool bound where they belong; creating and growing them is `agentctl apply`'s job.
-import { poolFolders } from '@agentlab/storage';
+import { poolFolders } from '@agentlab/core/storage';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Run } from './run.ts';

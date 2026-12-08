@@ -5,8 +5,8 @@
 // Docket part (handle, name, tools, bot) is what the Docket service is told.
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { HANDLE, TOOLS, Tool } from '@agentlab/docket';
-import { MODELS, type Companion, type CompanionInput } from '@agentlab/contracts/accounts';
+import { HANDLE, TOOLS, Tool } from '@agentlab/core/docket-model';
+import { MODELS, type Companion, type CompanionInput } from '@agentlab/core/accounts';
 import type { Ctx } from './ctx.ts';
 import { settings } from './codemode.ts';
 import { isRecord, readJsonLoose, writeText } from './files.ts';

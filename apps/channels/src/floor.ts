@@ -6,8 +6,8 @@
 //   that haven't written to the channel in CONTACT_WINDOW (never bulk messaging). Edits and reactions on what is there
 //   don't count towards those (a turn's thinking line is edited every few seconds); what writes nothing at all (keep,
 //   guestClosed, lines) passes once the channel isn't paused.
-import type { ChatApp } from '@agentlab/cluster';
-import type { ChannelState, Send } from '@agentlab/contracts/channels';
+import type { ChatApp } from '@agentlab/core/chat-apps';
+import type { ChannelState, Send } from '@agentlab/core/channels';
 
 export const CONTACT_WINDOW = 24 * 3600;
 export const PER_MINUTE = 30;

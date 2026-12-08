@@ -3,8 +3,8 @@
 // CLAUDE.md and AGENTS.md, Codex's config, the throttle spool, docket-mcp-key), so it needs no step here.
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '@agentlab/files';
-import { logger } from '@agentlab/log';
+import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
+import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
 
 const log = logger('migrate');

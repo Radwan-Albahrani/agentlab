@@ -1,7 +1,7 @@
 // How a chat's turn ended: finished, a T3 restart's cut, or its owner's stop. The one reading every service follows
 // (Docket's runs, the companion's tasks): an owner's stop is final, a restart's cut is carried on, and a stop too fresh
 // to tell waits for T3 to say.
-import type { TurnRead } from '@agentlab/t3db/turns';
+import type { TurnRead } from './db/turns.ts';
 
 // A run cut by a T3 restart ends this close to the server's start (T3 marks the runs it lost at shutdown or start).
 export const RESTART_CUT_S = 120;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useCompanionCases, useCompanionTask } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
-import type { Case, CaseItem, Companion, ConversationLine, Faces, ItemState, Task } from '@agentlab/contracts/hub-companions';
+import type { Case, CaseItem, Companion, ConversationLine, Faces, ItemState, Task } from '@agentlab/core/hub-companions';
 import {
   audienceLabel,
   chatApp,

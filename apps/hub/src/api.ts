@@ -2,10 +2,10 @@
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import { readFileSync } from 'node:fs';
-import { buttonOf, signApproval } from '@agentlab/contracts/approval';
-import { ActInput } from '@agentlab/contracts/watch';
+import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
+import { ActInput } from '@agentlab/core/watch';
 import * as actions from './actions.ts';
-import type { AgentCompanions } from '@agentlab/contracts/accounts';
+import type { AgentCompanions } from '@agentlab/core/accounts';
 import { apps, chatApps, companions, displayName } from './cluster.ts';
 import { watchAsks } from './needs.ts';
 import { cancelledRuns } from './notify/t3.ts';

@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
-import { connection, obliterateAll, queueOf } from '@agentlab/queue';
+import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
 import * as companions from './companions.ts';
 import { owns } from './bridge.ts';
 import { bridgedThreads, grants, openRuns } from './db/index.ts';

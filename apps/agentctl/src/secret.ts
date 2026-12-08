@@ -1,5 +1,5 @@
 // `agentctl secret set <name>`: value from stdin only, never argv, written to the file agentlab reads.
-import { companionKeys } from '@agentlab/cluster';
+import { companionKeys } from '@agentlab/platform/cluster';
 import { mkdirSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Cluster } from './config.ts';

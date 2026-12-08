@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useStorage } from '../api/queries';
-import type { Convert, Pool } from '@agentlab/contracts/hub-parts';
-import type { DiskImage, DiskScan, PersonDisk, Storage as Data } from '@agentlab/contracts/hub-system';
+import type { Convert, Pool } from '@agentlab/core/hub-parts';
+import type { DiskImage, DiskScan, PersonDisk, Storage as Data } from '@agentlab/core/hub-system';
 import { CONVERTING, convertLine, fsLine } from '../lib/convert';
 import { ago, dateLabel, gb, pct, plural, toneFor } from '../lib/format';
 import {

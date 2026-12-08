@@ -15,8 +15,8 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
-import { SafeFolder } from '@agentlab/files/safe';
-import { Budget, poolDisk } from '@agentlab/storage';
+import { SafeFolder } from '@agentlab/platform/files/safe';
+import { Budget, poolDisk } from '@agentlab/core/storage';
 import { basename, dirname, join } from 'node:path';
 import { agentDir, notAFolder, refused } from './agentfolder.ts';
 import { person, type AgentCfg, type Cluster } from './config.ts';

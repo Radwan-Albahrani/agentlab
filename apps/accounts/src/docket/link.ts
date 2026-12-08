@@ -4,9 +4,10 @@
 import { timingSafeEqual } from 'node:crypto';
 import websocket from '@fastify/websocket';
 import type { FastifyInstance } from 'fastify';
-import { peer, type Channel, type Client, type Handlers } from '@agentlab/contracts';
-import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/contracts/docket-link';
-import { toAgentSteer } from '@agentlab/contracts/docket-steer';
+import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
+import type { Client } from '@agentlab/core';
+import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/core/docket-link';
+import { toAgentSteer } from '@agentlab/core/docket-steer';
 import type { Ctx } from '../ctx.ts';
 import { readText } from '../files.ts';
 

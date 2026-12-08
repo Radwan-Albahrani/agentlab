@@ -2,11 +2,11 @@
 // group may open. Nothing here takes a command line or a path; every name is checked against what the host knows.
 import { chmodSync, chownSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Containers, DepsRun, host as calls, Usage, type HeldUpdate } from '@agentlab/contracts/host';
-import { firstError, Holds, type Hold } from '@agentlab/releases';
-import { liveHolds, pinsAt } from '@agentlab/releases/held';
-import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
-import { serveJobs } from '@agentlab/queue/fastify';
+import { Containers, DepsRun, host as calls, Usage, type HeldUpdate } from '@agentlab/core/host';
+import { firstError, Holds, type Hold } from '@agentlab/platform/releases';
+import { liveHolds, pinsAt } from '@agentlab/platform/releases/held';
+import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
+import { serveJobs } from '@agentlab/platform/queue/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Host } from '../context.ts';
 import { CHORES, DEFS } from '../jobs/defs.ts';

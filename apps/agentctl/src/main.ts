@@ -1,5 +1,5 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
-import { CHAT_APPS } from '@agentlab/cluster';
+import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import * as address from './address.ts';
 import * as agents from './agents.ts';
 import * as apply from './apply.ts';

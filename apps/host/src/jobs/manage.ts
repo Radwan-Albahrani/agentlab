@@ -1,5 +1,5 @@
 // The admin's Manage screens' jobs: each one agentctl command, its arguments only ever values the contract checked.
-import type { Manage } from '@agentlab/contracts/host';
+import type { Manage } from '@agentlab/core/host';
 
 function limits(m: { memory?: string | undefined; cpus?: string | undefined }): string[] {
   return [...(m.memory ? ['--memory', m.memory] : []), ...(m.cpus ? ['--cpus', m.cpus] : [])];

@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import { useAgentCompanions, useCompanionAct, useDocketTools, type CompanionAct } from '../../api/docket';
-import type { AgentCompanion, AgentCompanions } from '@agentlab/contracts/accounts';
-import type { Board as DocketBoard } from '@agentlab/contracts/docket';
+import type { AgentCompanion, AgentCompanions } from '@agentlab/core/accounts';
+import type { Board as DocketBoard } from '@agentlab/core/docket';
 import { chatApp } from '../../lib/companion';
 import {
   blankPersona,

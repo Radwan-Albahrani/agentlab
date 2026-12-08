@@ -3,8 +3,8 @@
 // a Resume that says where the run goes back to.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { toDocket } from '@agentlab/contracts/docket-link';
-import type { Stage } from '@agentlab/docket';
+import { toDocket } from '@agentlab/core/docket-link';
+import type { Stage } from '@agentlab/core/docket-model';
 import { setPipeline, statusesOf } from '../src/boards.ts';
 import { issues, relations } from '../src/db/schema.ts';
 import { createIssue, get } from '../src/issues.ts';

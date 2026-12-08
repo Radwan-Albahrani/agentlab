@@ -3,7 +3,7 @@
 // again after its worker died follows the same run instead of starting a second one.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CancelledError, idle, ReleasedError } from '@agentlab/queue';
+import { CancelledError, idle, ReleasedError } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import type { Host } from '../context.ts';

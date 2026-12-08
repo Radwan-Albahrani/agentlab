@@ -13,7 +13,7 @@ import {
   walk,
   type Ioctl,
 } from '../src/watch/stored.ts';
-import type { Budget } from '@agentlab/storage';
+import type { Budget } from '@agentlab/core/storage';
 import * as storage from '../src/watch/storage.ts';
 import { fakeHost, write } from './helpers.ts';
 

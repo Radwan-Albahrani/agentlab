@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useAccounts, useEnvValue, useNav } from '../api/queries';
-import type { AccountsPage } from '@agentlab/contracts/hub-agents';
+import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { agentName } from '../lib/hostAgent';
 import { ago, plural } from '../lib/format';
 import {

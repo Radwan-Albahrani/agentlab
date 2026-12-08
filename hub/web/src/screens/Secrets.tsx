@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useSecrets, useSecretValue, useSecretVersions } from '../api/queries';
-import type { Secret, SecretKind } from '@agentlab/contracts/hub-system';
+import type { Secret, SecretKind } from '@agentlab/core/hub-system';
 import { ago, plural, versionLabel } from '../lib/format';
 import { filterSecrets, isKind, KIND_LABELS, kindCounts, users, type KindFilter, type SecretFilter } from '../lib/secretFilter';
 import {

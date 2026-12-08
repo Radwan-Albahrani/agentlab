@@ -2,7 +2,7 @@
 // throttle's heavy jobs, never what it works on.
 import { existsSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
-import type { Summary } from '@agentlab/contracts/accounts';
+import type { Summary } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
 import { browserUp } from './callback.ts';
 import { health } from './codeindex-job.ts';

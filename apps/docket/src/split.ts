@@ -3,7 +3,7 @@
 // the agent's outbox sending the split again changes nothing.
 import { and, eq } from 'drizzle-orm';
 import type { z } from 'zod';
-import type { toDocket } from '@agentlab/contracts/docket-link';
+import type { toDocket } from '@agentlab/core/docket-link';
 import { ownerOf } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { issues, relations, runs } from './db/schema.ts';

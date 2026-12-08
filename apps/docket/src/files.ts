@@ -1,8 +1,8 @@
 // Files on boards: people's uploads (images and PDFs, known by their bytes) kept under <data>/docket/files, and the
 // images of issues imported from Linear, which only load with the board's Linear key: fetched here from Linear's upload
 // host alone and kept in a size-capped cache. Each is served only to whoever can read a board that shows it.
-import { readJson, writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { FileType, UPLOAD_MAX, linearUpload, type Uploaded } from '@agentlab/contracts/docket';
+import { readJson, writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
+import { FileType, UPLOAD_MAX, linearUpload, type Uploaded } from '@agentlab/core/docket';
 import { and, eq, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';

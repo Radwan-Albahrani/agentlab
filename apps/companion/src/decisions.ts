@@ -11,7 +11,8 @@
 // Ids name where the decision lives: item|<task key>|<item id>, ask|<ask key>, draft|<draft key>.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DecisionKind, DecisionRow, DecisionState } from '@agentlab/companion-store';
+import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
+import type { DecisionRow } from '@agentlab/companion-store';
 import * as buttons from './buttons.ts';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';

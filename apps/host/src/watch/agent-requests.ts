@@ -3,9 +3,11 @@
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { adapter, COMPANION_NAME, isChatApp, person, type ClusterJson } from '@agentlab/cluster';
-import { CHANNELS_UID } from '@agentlab/contracts/channels';
-import { SafeFolder } from '@agentlab/files/safe';
+import { adapter, isChatApp } from '@agentlab/core/chat-apps';
+import { COMPANION_NAME } from '@agentlab/core/names';
+import { person, type ClusterJson } from '@agentlab/platform/cluster';
+import { CHANNELS_UID } from '@agentlab/core/channels';
+import { SafeFolder } from '@agentlab/platform/files/safe';
 import {
   MAX_PER_TICK,
   MAX_REQUEST_BYTES,
@@ -18,7 +20,7 @@ import {
   resultFile,
   subjectOf,
   type ChannelRequest,
-} from '@agentlab/requests';
+} from '@agentlab/platform/requests';
 import type { Host } from '../context.ts';
 import * as reads from './channel-reads.ts';
 import { dockerReach, type Reach } from './channel-reads.ts';

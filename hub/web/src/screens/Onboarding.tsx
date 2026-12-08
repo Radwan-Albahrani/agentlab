@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useAccounts } from '../api/queries';
-import type { AccountsPage } from '@agentlab/contracts/hub-agents';
+import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { EmptyState, GlyphTile, Group, Icon, press, Row, Screen, SkeletonRows, Status } from '../ds';
 import { webRoute } from '../lib/t3';
 import { useAct } from './act';

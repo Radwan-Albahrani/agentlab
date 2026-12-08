@@ -1,4 +1,4 @@
-import type { PoolAccount } from '@agentlab/contracts/accounts';
+import type { PoolAccount } from '@agentlab/core/accounts';
 import { poolDetail, usageWindows } from './signIns';
 
 const now = 1_800_000_000;

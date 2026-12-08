@@ -2,8 +2,8 @@
 // removed one stops, an attach, detach or move changes routing at once without reconnecting; a companion that leaves
 // gives up its threads there). Attachments a channel can't take (a second companion or a trigger word on a bot channel;
 // on a shared one a trigger word for two companions, two defaults) are refused before anything changes.
-import { collision, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
-import type { Logger } from '@agentlab/log';
+import { collision, type Channel, type ChannelStatus } from '@agentlab/core/channels';
+import type { Logger } from '@agentlab/platform/log';
 import type { Worker } from 'bullmq';
 import { ChannelActor, type ActorDeps } from './actor.ts';
 import { dropThreads } from './db/index.ts';

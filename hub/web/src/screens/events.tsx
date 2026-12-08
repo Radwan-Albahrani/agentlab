@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Event, Tone } from '@agentlab/contracts/hub-parts';
+import type { Event, Tone } from '@agentlab/core/hub-parts';
 import { ago, capitalize } from '../lib/format';
 import { GlyphTile, Group, press, Row } from '../ds';
 

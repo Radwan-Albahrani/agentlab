@@ -3,9 +3,9 @@ import { useSearchParams } from 'react-router';
 import { useJob, useJobs } from '../api/queries';
 import { useOpenT3 } from '../api/t3';
 import { isT3Link } from '../lib/t3';
-import type { HeldUpdate } from '@agentlab/contracts/host';
-import type { HubJob, JobQueue, JobSchedule, JobsPage } from '@agentlab/contracts/hub-system';
-import type { JobAction } from '@agentlab/contracts/jobs';
+import type { HeldUpdate } from '@agentlab/core/host';
+import type { HubJob, JobQueue, JobSchedule, JobsPage } from '@agentlab/core/hub-system';
+import type { JobAction } from '@agentlab/core/jobs';
 import { plural } from '../lib/format';
 import {
   ACTION_LOOK,

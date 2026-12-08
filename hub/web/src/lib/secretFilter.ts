@@ -1,4 +1,4 @@
-import type { Secret, SecretKind } from '@agentlab/contracts/hub-system';
+import type { Secret, SecretKind } from '@agentlab/core/hub-system';
 
 export type KindFilter = 'all' | SecretKind;
 

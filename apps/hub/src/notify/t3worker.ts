@@ -1,6 +1,6 @@
 // The hub's T3 reader thread: how busy an agent is, read from T3's large database here so a slow read never stalls a
 // request.
-import { readT3 } from '@agentlab/t3db';
+import { readT3 } from '@agentlab/t3/db';
 import { readLive } from './t3.ts';
 
 declare const self: Worker;

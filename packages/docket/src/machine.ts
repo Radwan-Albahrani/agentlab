@@ -3,7 +3,16 @@
 // and records the effects it owes in an outbox, in the same transaction as the new snapshot; a move it does not allow
 // throws.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
-import { canMove, CHAT_STAGES, HALT_CHECKS, HALT_TRIES, type Ask, type Halt, type Hold, type Stage } from './model.ts';
+import {
+  canMove,
+  CHAT_STAGES,
+  HALT_CHECKS,
+  HALT_TRIES,
+  type Ask,
+  type Halt,
+  type Hold,
+  type Stage,
+} from '@agentlab/core/docket-model';
 
 export interface PipelineSettings {
   plans: 'always' | 'risky' | 'never'; // when the owner OKs a plan

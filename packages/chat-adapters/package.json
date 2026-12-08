@@ -24,10 +24,9 @@
     "./remote": "./src/remote/transport.ts"
   },
   "dependencies": {
-    "@agentlab/cluster": "workspace:*",
     "@agentlab/companion-store": "workspace:*",
-    "@agentlab/contracts": "workspace:*",
-    "@agentlab/log": "workspace:*",
+    "@agentlab/core": "workspace:*",
+    "@agentlab/platform": "workspace:*",
     "@slack/bolt": "5.1.0",
     "@slack/web-api": "8.5.0",
     "discord.js": "14.28.1",

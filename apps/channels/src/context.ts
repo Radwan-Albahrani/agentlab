@@ -5,17 +5,10 @@
 import { join } from 'node:path';
 import type { ChannelContext, ChannelPolicy, ChannelStore, Connection } from '@agentlab/chat-adapters';
 import { secretsIn } from '@agentlab/chat-adapters/secret';
-import { adapter as registered, qualify } from '@agentlab/cluster';
+import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
 import type { WhatsappLink } from '@agentlab/companion-store';
-import {
-  GOWA_PORT,
-  gowaHost,
-  triggersOf,
-  type Attachment,
-  type Channel,
-  type Policy,
-} from '@agentlab/contracts/channels';
-import type { Logger } from '@agentlab/log';
+import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
+import type { Logger } from '@agentlab/platform/log';
 import { and, eq, inArray } from 'drizzle-orm';
 import { links, now, owners, policyOf, setPolicy, store, type Db } from './db/index.ts';
 

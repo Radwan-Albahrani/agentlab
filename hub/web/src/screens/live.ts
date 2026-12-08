@@ -1,8 +1,8 @@
 import { useDocketBoard, useDocketBoards } from '../api/docket';
 import { useNav, useNowBoard } from '../api/queries';
 import { agentName, hostNames } from '../lib/hostAgent';
-import type { IssueCard as DocketCard } from '@agentlab/contracts/docket';
-import type { NowAgent, RunningChat } from '@agentlab/contracts/hub';
+import type { IssueCard as DocketCard } from '@agentlab/core/docket';
+import type { NowAgent, RunningChat } from '@agentlab/core/hub';
 import { isRunning, runHeld, runLabel, runNote, STEPS, stepOf } from '../lib/docket';
 import { agentState, chatSince, chatTitle } from '../lib/agentState';
 import { plural, span } from '../lib/format';

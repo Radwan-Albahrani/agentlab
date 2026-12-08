@@ -1,5 +1,5 @@
 // The service's settings, from its environment (agentctl renders them into the docket container).
-import type { Trust } from '@agentlab/scope';
+import type { Trust } from '@agentlab/platform/auth';
 
 export interface Env {
   port: number;

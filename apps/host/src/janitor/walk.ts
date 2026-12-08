@@ -2,7 +2,7 @@
 // Agents' folders are walked through open folder handles (SafeFolder), so a link an agent plants is never followed.
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_DEPTH, SafeFolder } from '@agentlab/files/safe';
+import { MAX_DEPTH, SafeFolder } from '@agentlab/platform/files/safe';
 
 export interface Entry {
   name: string;

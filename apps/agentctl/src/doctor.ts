@@ -1,7 +1,7 @@
 // `agentctl doctor`: every check the cluster depends on, each with its fix.
-import { publicCluster } from '@agentlab/cluster';
-import { BLOCK_AT, type Budget, gb, IN_POOL, levelOf, overCap } from '@agentlab/storage';
-import { du, measure, placesOf } from '@agentlab/storage/measure';
+import { publicCluster } from '@agentlab/platform/cluster';
+import { BLOCK_AT, type Budget, gb, IN_POOL, levelOf, overCap } from '@agentlab/core/storage';
+import { du, measure, placesOf } from '@agentlab/platform/storage/measure';
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { release } from 'node:os';
 import { dirname } from 'node:path';

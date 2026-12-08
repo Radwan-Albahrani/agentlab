@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { ApiProvider } from '../api/provider';
 import type { Decisions } from '../api/actions';
-import type { NeedItem, NeedPost } from '@agentlab/contracts/inbox';
-import type { Overview } from '@agentlab/contracts/hub';
+import type { NeedItem, NeedPost } from '@agentlab/core/inbox';
+import type { Overview } from '@agentlab/core/hub';
 import { AskProvider } from '../ds';
 import { ShellContext } from '../shell/context';
 import NeedsYou from './NeedsYou';

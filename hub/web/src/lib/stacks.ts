@@ -1,4 +1,4 @@
-import type { Container } from '@agentlab/contracts/hub-parts';
+import type { Container } from '@agentlab/core/hub-parts';
 import { capitalize } from './format';
 import { useRestart } from './restarting';
 

@@ -20,10 +20,10 @@
 //   {"type": "escalate", "why": "..."}                      a chat on Sonnet hands on (tasks.escalate)
 // review.json is a PR review's own hand-over (reviews.ts).
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { writeFileAtomic } from '@agentlab/files';
-import { replaceFile } from '@agentlab/files/safe';
+import { writeFileAtomic } from '@agentlab/platform/files';
+import { replaceFile } from '@agentlab/platform/files/safe';
 import { basename, join } from 'node:path';
-import { defineJob, handle } from '@agentlab/queue';
+import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';

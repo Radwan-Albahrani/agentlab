@@ -3,8 +3,8 @@
 // while; when it comes back, every run it was in the middle of shows interrupted at its start, as T3 marks them.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { stamp } from '@agentlab/t3db';
-import { FakeT3Db, type FakeMessage } from '@agentlab/t3db/fake';
+import { stamp } from '@agentlab/t3/db';
+import { FakeT3Db, type FakeMessage } from '@agentlab/t3/db/fake';
 import type { Exec, ExecOptions } from '../../shell.ts';
 import { fakeT3Mcp, type FakeMcp } from '../../testing.ts';
 import type { World } from './testing.ts';

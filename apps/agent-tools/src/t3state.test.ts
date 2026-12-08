@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { epoch, readT3, type T3 } from '@agentlab/t3db';
+import { epoch, readT3, type T3 } from '@agentlab/t3/db';
 import { counted, t3Db, type ItemRow, type RunRow, type ThreadRow } from './db/t3-fixture.ts';
 import { answer, busy, chatWorktrees, inflight, limited, main, worktrees } from './t3state.ts';
 

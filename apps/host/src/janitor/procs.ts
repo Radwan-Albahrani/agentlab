@@ -5,7 +5,7 @@
 // agent's own worker already stops orphans that sit idle; these are the ones still burning CPU.)
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { basename } from 'node:path';
-import type { CleanupItem } from '@agentlab/contracts/host';
+import type { CleanupItem } from '@agentlab/core/host';
 import type { Host } from '../context.ts';
 
 export const ORPHAN_HOURS = 2;

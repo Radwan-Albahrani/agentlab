@@ -4,9 +4,9 @@
 // trims its caches (caches.ts). The host agent is root's own, so git runs on its repositories directly.
 import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { CleanupItem } from '@agentlab/contracts/host';
-import { Budget, overCap } from '@agentlab/storage';
-import { worktreeUse, type WorktreeUse } from '@agentlab/t3db/worktrees';
+import type { CleanupItem } from '@agentlab/core/host';
+import { Budget, overCap } from '@agentlab/core/storage';
+import { worktreeUse, type WorktreeUse } from '@agentlab/t3/db/worktrees';
 import type { Host } from '../context.ts';
 import { trimCaches } from './caches.ts';
 import { entries, size } from './walk.ts';
