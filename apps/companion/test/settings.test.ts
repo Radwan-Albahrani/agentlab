@@ -1,7 +1,7 @@
 import { fresh, setSettings } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { autoRetry, feature, mode, publishChannel } from '../src/config.ts';
-import { missingScopes, wantedScopes } from '@agentlab/chat-adapters/slack/transport';
+import { missingScopes, wantedScopes } from '@agentlab/platform/chat/slack/transport';
 
 beforeEach(fresh);
 

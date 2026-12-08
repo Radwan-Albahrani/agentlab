@@ -1,7 +1,7 @@
 // Databases for the hub's tests and throwaway instance, made as their owners make them: a companion.db with the Python
 // companion's schema, and T3's statev2.sqlite with T3's own DDL and the chats a test describes.
 import { Database } from 'bun:sqlite';
-import { COMPANION_MIGRATIONS, items, tasks, thread } from '@agentlab/companion-store';
+import { COMPANION_MIGRATIONS, items, tasks, thread } from '@agentlab/platform/companion';
 import { Message, Project, Request, Run, Thread, TurnItem } from '@agentlab/t3/db';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync, mkdirSync } from 'node:fs';

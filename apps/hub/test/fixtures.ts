@@ -16,7 +16,7 @@ import {
   type LineData,
   type LineKind,
   type LineState,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emptyCompanionDb, writeChats, type Chat as T3Chat } from '../src/db/testing.ts';

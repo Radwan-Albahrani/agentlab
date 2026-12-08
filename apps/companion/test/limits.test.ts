@@ -6,7 +6,7 @@ import * as machine from '../src/machine.ts';
 import * as publish from '../src/publish.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { say } from '@agentlab/chat-adapters/when';
+import { say } from '@agentlab/platform/chat/when';
 import { aTask, snapshot } from './helpers-tasks.ts';
 
 beforeEach(fresh);

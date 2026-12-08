@@ -3,7 +3,7 @@ import { agent, freshWa, hear, say, setSettings } from './harness.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { watchBridge } from '@agentlab/core/watch';
-import { FRIEND, GROUP, payload } from '@agentlab/chat-adapters/whatsapp/fake';
+import { FRIEND, GROUP, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { ID } from '../../src/config.ts';
 import * as watches from '../../src/watches.ts';
 

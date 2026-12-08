@@ -25,7 +25,7 @@ import * as polls from '../../src/polls.ts';
 import type { Item, Json, Poll, Task } from '../../src/shapes.ts';
 import { keyOf, state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { apiError, callback, group, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
+import { apiError, callback, group, message, priv, user } from '@agentlab/platform/chat/telegram/fake';
 
 beforeEach(fresh);
 afterEach(() => {

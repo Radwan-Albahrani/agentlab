@@ -1,7 +1,7 @@
 // One companion on Slack, Telegram and WhatsApp at once (tests_apps/conftest.py): COMPANION_TEST_APPS is fixed when
 // config.ts first loads, so this folder runs in a `bun test --isolate` of its own (suites.test.ts):
 //   COMPANION_TEST_APPS=slack,telegram,whatsapp bun test --isolate ./apps/companion/test/.apps
-// Slack is faked at its client (chat-adapters slack/fake.ts), Telegram at its Bot API (telegram/fake.ts), WhatsApp at its GOWA
+// Slack is faked at its client (platform's chat/slack/fake.ts), Telegram at its Bot API (telegram/fake.ts), WhatsApp at its GOWA
 // bridge (whatsapp/fake.ts, the owner's phone linked), T3 at its calls.
 import './apps.ts';
 import { bot, fresh, receive, setSettings } from '../harness.ts';
@@ -10,16 +10,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
 import * as chat from '../../src/chat/index.ts';
-import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
-import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
+import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
+import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as routing from '../../src/routing.ts';
 import type { Json } from '../../src/shapes.ts';
 import * as t3 from '../../src/t3.ts';
 import { ROOT } from '../env.ts';
-import { FakeGOWA, SECRET, event, payload } from '@agentlab/chat-adapters/whatsapp/fake';
-import { FakeStore, FakeTelegram, OWNER_ID, user } from '@agentlab/chat-adapters/telegram/fake';
+import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
+import { FakeStore, FakeTelegram, OWNER_ID, user } from '@agentlab/platform/chat/telegram/fake';
 import { channelContext } from '../../src/chat/context.ts';
 
 export { COMPANION_DIR, OWNER as SLACK_OWNER, bot, setSettings, slack } from '../harness.ts';

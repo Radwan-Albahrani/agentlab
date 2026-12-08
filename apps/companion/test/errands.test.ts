@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { decisions as decisionsTable } from '@agentlab/companion-store';
+import { decisions as decisionsTable } from '@agentlab/platform/companion';
 import * as chat from '../src/chat/index.ts';
 import { COMP } from '../src/config.ts';
 import * as errands from '../src/errands.ts';

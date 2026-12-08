@@ -1,4 +1,4 @@
-// A companion's words that cross its boundary: the states and kinds companion.db stores (companion-store's tables) and
+// A companion's words that cross its boundary: the states and kinds companion.db stores (@agentlab/platform/companion's tables) and
 // the hub's pages show.
 
 // A task's phase (the task machine's, apps/companion src/machine.ts)

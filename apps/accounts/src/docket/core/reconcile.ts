@@ -7,25 +7,12 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { desc, eq } from 'drizzle-orm';
 import { Effect } from 'effect';
-import {
-  CONTINUES,
-  coveredBy,
-  follow,
-  haltOf,
-  needsOk,
-  observed,
-  readPlan,
-  readReview,
-  readWork,
-  repoFolder,
-  restoreTurn,
-  saveTurn,
-  stageOf,
-  stuckOf,
-  type PipelineEvent,
-} from '@agentlab/docket';
+import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '../pipeline-machine.ts';
+import { coveredBy, readPlan, readReview, readWork } from '../handoff.ts';
+import { follow, observed, restoreTurn, saveTurn } from '../turn-machine.ts';
+import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
-import { ladderLine } from '@agentlab/review/triage';
+import { ladderLine } from '@agentlab/platform/review/triage';
 import { endedBy } from '@agentlab/t3';
 import { handovers, runs } from '../../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../../files.ts';

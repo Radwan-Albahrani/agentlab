@@ -8,12 +8,12 @@ import { readApproval, signApproval } from '@agentlab/platform/auth/approval';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { ChannelContext, Message, Transport } from '@agentlab/chat-adapters';
-import { settled } from '@agentlab/chat-adapters/later';
-import type { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
-import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@agentlab/chat-adapters/whatsapp/fake';
-import { fakeChannel as telegramFake } from '@agentlab/chat-adapters/telegram/fake';
-import type { FakeChannel, MakeFakeChannel } from '@agentlab/chat-adapters/testing';
+import type { ChannelContext, Message, Transport } from '@agentlab/platform/chat';
+import { settled } from '@agentlab/platform/chat/later';
+import type { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
+import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@agentlab/platform/chat/whatsapp/fake';
+import { fakeChannel as telegramFake } from '@agentlab/platform/chat/telegram/fake';
+import type { FakeChannel, MakeFakeChannel } from '@agentlab/platform/chat/testing';
 import {
   lookupKey,
   type Attachment,

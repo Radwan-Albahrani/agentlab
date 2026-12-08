@@ -79,8 +79,8 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
           LINT: ${{ steps.setup.outputs.lint }}
         run: |
-          # the web app, its design system and their tests are the web part's, with their own config
-          [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/web/|tests/ui/')
+          # the web app and its design system are the web part's, with their own config
+          [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/')
           # shellcheck disable=SC2086  # a space-separated list of folders
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
@@ -165,8 +165,8 @@ jobs:
           for w in $(seq 1 "$workers"); do
             for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
           done
-          # tests/web and tests/ui are the web part's (Vitest and the browser)
-          [ "$TESTS" = all ] && TESTS="packages apps $(printf '%s\n' tests/*/ | grep -vxE 'tests/web/|tests/ui/' | tr '\n' ' ')scripts"
+          # every member, and their tests under tests/ (tests/web and tests/ui are Vitest's)
+          [ "$TESTS" = all ] && TESTS=$(printf '%s\n' packages apps scripts tests/*/ | grep -vxE 'tests/(web|ui)/')
           update=() && [ "$MEASURE" = true ] && update=(--update-timings)
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
@@ -235,7 +235,7 @@ jobs:
             jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
           fi
           # shellcheck disable=SC2046  # the members' folders are words
-          bun scripts/ci/deal.ts measure $(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/web/|tests/ui/') > .lint-timings.json
+          bun scripts/ci/deal.ts measure $(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/') > .lint-timings.json
           jq -c . .lint-timings.json
       - if: hashFiles('.test-timings.json') != ''
         uses: actions/cache/save@v6.1.0

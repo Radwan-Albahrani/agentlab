@@ -447,7 +447,7 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
     settings the hub edits).
   - `restart` / `stop` / `start` / `remove` carry `{at}`. Every action works only on companions of the requesting agent.
 - **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion manifest`
-  prints a prefilled "create app from manifest" link (manifest from the checkout's `packages/chat-adapters/src/slack/manifest.yml` with the display
+  prints a prefilled "create app from manifest" link (manifest from the checkout's `packages/platform/src/chat/slack/manifest.yml` with the display
   name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them on the
   Slack channel with `channel secret`. A Telegram bot is the person's too: `channel add <id> telegram` prints the
   @BotFather steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot),
@@ -457,7 +457,7 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/core/src/chat-apps.ts`
   (id, name, icon, secret files, wording, markup, pairing, setup text), and the companion, hub, host, agentctl and
   agent-tools read it instead of naming an app. Adding an app = one entry there plus its adapter folder
-  `packages/chat-adapters/src/<id>/` (raw link, transport, format, fake), loaded by id. Ids: a new app is qualified,
+  `packages/platform/src/chat/<id>/` (raw link, transport, format, fake), loaded by id. Ids: a new app is qualified,
   every id it hands out
   is `app:raw` (`discord:123…`; the prefix comes off only where it calls its own API), so ids never pass for another
   app's; Slack, Telegram and WhatsApp keep bare ids (recognised by shape), and nothing stored is migrated. A
@@ -587,7 +587,7 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   an automation) never moves an issue a run works on. Only a person's move in Linear stops a run.
   The agent drives its runs with a reconciler (`apps/accounts/src/docket/core`): a `docket-tick` job per run reads T3's
   database, the chat's hand-over files, the companion's hand-over and the PR, moves the run's state machine
-  (`packages/docket`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
+  (`apps/accounts/src/docket/pipeline-machine.ts`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
   carry out per lane (T3, GitHub, the Docket link), each effect idempotent by its key, so a restart of T3, the agent or
   Docket at any moment repeats nothing and loses nothing. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the

@@ -5,12 +5,12 @@
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
-import type { ChannelContext, Json } from '@agentlab/chat-adapters';
+import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
+import type { ChannelContext, Json } from '@agentlab/platform/chat';
 import { SLACK_READS, SLACK_WRITES, type Send } from '@agentlab/core/channels';
 import { App, type Receiver } from '@slack/bolt';
 import { WebClient, type FilesUploadV2Arguments } from '@slack/web-api';
-import type { ChannelLink } from '@agentlab/chat-adapters/remote';
+import type { ChannelLink } from '@agentlab/platform/chat/remote';
 
 const BASE = 'http://channel.invalid/api/';
 type Read = (typeof SLACK_READS)[number];

@@ -9,14 +9,14 @@ import { App } from '@slack/bolt';
 import * as config from '../src/config.ts';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import * as jobs from '../src/jobs.ts';
 import * as machine from '../src/machine.ts';
 import { settled } from '../src/later.ts';
 import { key, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '../src/shapes.ts';
-import { FakeSlack, FakeUserClient } from '@agentlab/chat-adapters/slack/fake';
+import { FakeSlack, FakeUserClient } from '@agentlab/platform/chat/slack/fake';
 import { channelContext } from '../src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, OWNERS } from './env.ts';

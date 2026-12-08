@@ -26,9 +26,9 @@
     "apps/*/test",
     "apps/*/launcher",
     "apps/*/test/.*/*.ts",
-    "tests",
     "scripts/*.ts",
-    "scripts/ci/*.ts"
+    "scripts/ci/*.ts",
+    "tests"
   ],
   "exclude": ["apps/web", "packages/ui", "tests/web", "tests/ui"]
 }

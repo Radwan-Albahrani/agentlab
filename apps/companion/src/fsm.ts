@@ -3,9 +3,9 @@
 // and to() refuses any move the machine doesn't have with IllegalStateError, a bug, never something to work around.
 // machine.ts (tasks), ledger.ts (items) and the machines below are the whole of the companion's lifecycle state.
 import type { ChannelState, DecisionState, FileState } from '@agentlab/core/companion-model';
-import { Machine } from '@agentlab/chat-adapters/fsm';
+import { Machine } from '@agentlab/platform/chat/fsm';
 
-export { IllegalStateError, Machine } from '@agentlab/chat-adapters/fsm';
+export { IllegalStateError, Machine } from '@agentlab/platform/chat/fsm';
 
 export type DraftState = 'pending' | 'posted' | 'revising' | 'editing' | 'discarded';
 export type AskState = 'pending' | 'approved' | 'declined';

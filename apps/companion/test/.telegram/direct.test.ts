@@ -21,7 +21,7 @@ import * as machine from '../../src/machine.ts';
 import * as mirror from '../../src/mirror.ts';
 import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
-import { user } from '@agentlab/chat-adapters/telegram/fake';
+import { user } from '@agentlab/platform/chat/telegram/fake';
 
 beforeEach(fresh);
 afterEach(() => {

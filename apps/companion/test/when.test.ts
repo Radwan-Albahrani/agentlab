@@ -4,7 +4,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as prompts from '../src/prompts.ts';
-import * as when from '@agentlab/chat-adapters/when';
+import * as when from '@agentlab/platform/chat/when';
 
 const SRC = join(import.meta.dir, '..', 'src');
 

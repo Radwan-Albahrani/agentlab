@@ -1,5 +1,5 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
-import { companionThreads } from '@agentlab/companion-store';
+import { companionThreads } from '@agentlab/platform/companion';
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { AGENT_HOME, within } from '@agentlab/platform/cluster';
 import { SafeFolder } from '@agentlab/platform/files/safe';

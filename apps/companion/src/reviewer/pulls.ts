@@ -1,7 +1,7 @@
 // Pull requests via the App: the open list, a review's starting facts, and publishing the result.
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import type { Ci, GithubUser, OpenPull } from '@agentlab/companion-store';
+import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
 import { GitHubError, type GitHub } from './github.ts';
 import type { Inline } from './report.ts';
 

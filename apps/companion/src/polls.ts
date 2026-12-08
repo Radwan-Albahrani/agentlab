@@ -1,6 +1,6 @@
 // Public button polls the companion runs in a channel; state.polls[id].votes: user -> chosen option indexes.
 import { randomBytes } from 'node:crypto';
-import type { PollRow } from '@agentlab/companion-store';
+import type { PollRow } from '@agentlab/platform/companion';
 import * as buttons from './buttons.ts';
 import * as chat from './chat/index.ts';
 import { COMP, log } from './config.ts';
@@ -8,8 +8,8 @@ import { POLL } from './fsm.ts';
 import type { Action, Button, Json, Poll, PollSpec, Post, Task } from './shapes.ts';
 import { save, state } from './state.ts';
 import { isoMinutes } from './prompts.ts';
-import { str } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { str } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 
 export const BAR = 10; // characters of the longest bar
 

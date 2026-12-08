@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as config from '../src/config.ts';
 import { AGENT_FILES, NAME, log } from '../src/config.ts';
-import * as fmt from '@agentlab/chat-adapters/telegram/format';
-import { TelegramError } from '@agentlab/chat-adapters/telegram/link';
-import { RICH_LIMIT, RICH_MAX, CAPTION_LIMIT, TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
-import { cap } from '@agentlab/chat-adapters/text';
+import * as fmt from '@agentlab/platform/chat/telegram/format';
+import { TelegramError } from '@agentlab/platform/chat/telegram/link';
+import { RICH_LIMIT, RICH_MAX, CAPTION_LIMIT, TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
+import { cap } from '@agentlab/platform/chat/text';
 import { settled } from '../src/later.ts';
 import type { Action, Json, Message } from '../src/shapes.ts';
-import * as text from '@agentlab/chat-adapters/text';
+import * as text from '@agentlab/platform/chat/text';
 import {
   BOT_ID,
   BOT_NAME,
@@ -25,7 +25,7 @@ import {
   message,
   priv,
   user,
-} from '@agentlab/chat-adapters/telegram/fake';
+} from '@agentlab/platform/chat/telegram/fake';
 import { channelContext } from '../src/chat/context.ts';
 
 const OWNER = String(OWNER_ID);

@@ -46,22 +46,6 @@ test('a member in a nested folder (the kernel) is a member like the rest', () =>
   expect(select(['packages/kernel/changes/src/table.ts'], hub).tests).toBe('apps/hub packages/kernel/changes');
 });
 
-test('an app’s tests in tests/<app> run and lint with it, and a change there reaches that app alone', () => {
-  const local = [...ws, { name: '@agentlab/local', dir: 'apps/local', deps: ['@agentlab/core'] }];
-  const has = (dir: string) => dir === 'tests/local';
-  expect(select(['apps/local/src/main.ts'], local, has).tests).toBe('apps/local tests/local');
-  expect(select(['tests/local/server/unit/token.test.ts'], local, has)).toMatchObject({
-    tests: 'apps/local tests/local',
-    lint: 'apps/local scripts tests/local',
-    web: false,
-  });
-  expect(select(['packages/core/src/ids.ts'], local, has).tests).toBe(
-    'apps/gate apps/hub apps/local packages/core packages/queue tests/local',
-  );
-  // a tests/ folder of no app may be read by anything
-  expect(select(['tests/support/x.ts'], local, has).tests).toBe('all');
-});
-
 test('the lint checks the members a change reaches and scripts/, never for the web app, a test fixture or docs', () => {
   expect(select(['packages/files/src/index.ts'], ws).lint).toBe('apps/host apps/hub packages/files scripts');
   expect(select(['scripts/boundaries.ts'], ws).lint).toBe('scripts');
@@ -71,6 +55,19 @@ test('the lint checks the members a change reaches and scripts/, never for the w
   // a contract the web app reads: the members it reaches, but not the web app, which the web part lints
   expect(select(['packages/core/src/hub.ts'], ws).lint).toBe('apps/gate apps/hub packages/core packages/queue scripts');
   expect(select(['bun.lock'], ws).lint).toBe('all');
+});
+
+test('a member’s tests under tests/ run and lint with it, and a change to them alone reaches only them', () => {
+  const testDirs = ['tests/core', 'tests/hub'];
+  const s = select(['packages/core/src/ids.ts'], ws, testDirs);
+  expect(s.tests).toBe('apps/gate apps/hub packages/core packages/queue tests/core tests/hub');
+  expect(s.lint).toBe('apps/gate apps/hub packages/core packages/queue scripts tests/core tests/hub');
+  const t = select(['tests/hub/screens/unit/screens.test.ts'], ws, testDirs);
+  expect(t.tests).toBe('tests/hub');
+  expect(t.lint).toBe('tests/hub');
+  expect(t.e2e).toBe(false);
+  // a folder under tests/ that no member is named after is outside every member: every test
+  expect(select(['tests/support/fake.ts'], ws, testDirs).tests).toBe('all');
 });
 
 test('an image builds when how it builds changes: its Dockerfile, its own inputs, or what any member installs', () => {
@@ -234,6 +231,7 @@ test('a change between two trees (the host’s base and a candidate) is read the
     'packages/queue/package.json': JSON.stringify({ name: '@agentlab/queue', dependencies: { bullmq: '6.7.10' } }),
     'packages/queue/src/index.test.ts': "process.env['AGENTLAB_TEST_QUEUE']",
     'apps/host/package.json': JSON.stringify({ name: '@agentlab/host', dependencies: { '@agentlab/queue': '*' } }),
+    'tests/host/jobs/unit/jobs.test.ts': "process.env['AGENTLAB_TEST_QUEUE']",
   };
   const before = tree(files);
   expect(dependencyDirs(before, tree(files))).toEqual(none);
@@ -242,5 +240,9 @@ test('a change between two trees (the host’s base and a candidate) is read the
     'packages/core',
   );
   const valkey = dependencyDirs(before, tree({ ...files, ...pin('images', 'valkey', 'valkey/valkey:9.2.1-alpine') }));
-  expect(valkey.tests).toBe('apps/agentctl packages/queue');
+  expect(valkey.tests).toBe('apps/agentctl packages/queue tests/host');
+  const queue = JSON.stringify({ name: '@agentlab/queue', dependencies: { bullmq: '6.8.0' } });
+  expect(dependencyDirs(before, tree({ ...files, 'packages/queue/package.json': queue })).tests).toBe(
+    'apps/host packages/queue tests/host',
+  );
 });

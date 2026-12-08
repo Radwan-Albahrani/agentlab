@@ -59,7 +59,8 @@ check with `apps/web/test.sh all`; or wait for the weekly bun update.
 - TypeScript on Bun, one workspace (`apps/`, `packages/`): Fastify and Zod for every API (its contract in
   `packages/core`), Drizzle on `bun:sqlite`, XState for real state machines, BullMQ through `@agentlab/platform/queue` for
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,
-  `scripts/boundaries.ts` for who may import whom) must pass; tests are `bun test`.
+  `scripts/boundaries.ts` for who may import whom) must pass; tests are `bun test`, in `tests/<app or package>/<feature>/`
+  (`unit`, `integration`, `e2e`) as each app moves there.
 - Shell: `set -eu`, passes `shellcheck`.
 - Web app (`apps/web` and its design system `packages/ui`, their tests in `tests/web` and `tests/ui`): TypeScript, React, StyleX, Base UI; `bun`.
   `apps/web/test.sh check` must pass (types, lint, format, vitest and the production build).

@@ -1,5 +1,5 @@
 // A fake GitHub API for the reviewer (tests/fake_github.py): pull requests, files, stacks, review threads.
-import type { GithubUser } from '@agentlab/companion-store';
+import type { GithubUser } from '@agentlab/platform/companion';
 import { GitHubError, type CallOptions, type GitHub, type Installation, type Repo } from '../../src/reviewer/github.ts';
 
 export const REPO = 'example-org/app';

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
-import type { RunnerStatus } from '@agentlab/companion-store';
+import type { RunnerStatus } from '@agentlab/platform/companion';
 import { Launcher, sha256, type Paths } from '../launcher/launcher.ts';
 
 let root = '';

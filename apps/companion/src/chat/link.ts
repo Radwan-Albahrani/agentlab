@@ -20,7 +20,7 @@ import { invoke } from '@agentlab/core';
 import type { Logger } from '@agentlab/platform/log';
 import { add, defineJob, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Queue, QueueEvents } from 'bullmq';
-import type { ChannelLink } from '@agentlab/chat-adapters/remote';
+import type { ChannelLink } from '@agentlab/platform/chat/remote';
 
 export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's
 const LOOKUP_WAIT_MS = 2_500;

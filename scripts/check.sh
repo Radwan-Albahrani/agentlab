@@ -40,17 +40,20 @@ on_ci() {
 }
 
 # The folders `tests` runs, each in a `bun test` of its own: TESTS's folders and files, with apps and packages each
-# split into their apps and packages that have tests.
+# split into their apps and packages that have tests, and tests into its folders (tests/web and tests/ui are Vitest's).
 test_targets() {
   local t d
   for t in ${TESTS:-packages apps tests scripts}; do
     case "${t%/}" in
-      apps | packages | tests)
-        for d in "$REPO/${t%/}"/*/; do
-          [ "${t%/}" = tests ] || [ -f "$d/package.json" ] || continue
+      tests)
+        for d in "$REPO"/tests/*/; do
           d=${d#"$REPO/"}
-          # the web part's tests run under Vitest and the browser
-          case "$d" in tests/web/ | tests/ui/) continue ;; esac
+          case "$d" in tests/web/ | tests/ui/) ;; *) echo "${d%/}" ;; esac
+        done ;;
+      apps | packages)
+        for d in "$REPO/${t%/}"/*/; do
+          [ -f "$d/package.json" ] || continue
+          d=${d#"$REPO/"}
           find "$REPO/$d" -name node_modules -prune -o -name '*.test.ts' -print | grep -q . && echo "${d%/}"
         done ;;
       *) echo "${t%/}" ;;
@@ -148,7 +151,7 @@ part_types() {
 }
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" targets
-  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
+  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages|tests)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
     [ ! -e "$REPO/$TESTS" ]; }; then
     on_ci "the full test suite" "TESTS=<one app, package or test file> scripts/check.sh tests"
     return

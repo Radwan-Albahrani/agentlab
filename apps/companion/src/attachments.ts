@@ -9,7 +9,7 @@ import { log } from './config.ts';
 import { ATTACHMENT } from './fsm.ts';
 import * as gate from './gate.ts';
 import type { Attachment, Item, Json } from './shapes.ts';
-import { str } from '@agentlab/chat-adapters/text';
+import { str } from '@agentlab/platform/chat/text';
 
 // Files someone sent (a message's files), downloaded into <folder>: ready to pass on, or held with why.
 export async function fetched(files: readonly (Json | string)[], folder: string): Promise<Attachment[]> {

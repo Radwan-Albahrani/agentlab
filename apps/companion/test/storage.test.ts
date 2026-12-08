@@ -2,7 +2,7 @@ import { COMPANION_DIR, ROUTE, fresh, setSettings } from './harness.ts';
 import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { items as itemTable, store, tasks as taskTable } from '@agentlab/companion-store';
+import { items as itemTable, store, tasks as taskTable } from '@agentlab/platform/companion';
 import { eq, gt } from 'drizzle-orm';
 import * as chat from '../src/chat/index.ts';
 import * as config from '../src/config.ts';

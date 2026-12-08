@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
-import { repoFolder } from '@agentlab/docket';
+import { repoFolder } from '@agentlab/core/docket-repo';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef } from '@agentlab/platform/utils/github-ref';

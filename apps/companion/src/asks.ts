@@ -21,7 +21,7 @@ import * as reviews from './reviews.ts';
 import { key, newTask, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote } from '@agentlab/chat-adapters/text';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
 type TaskAsk = Extract<HubAsk, { type: 'task' }>;
 

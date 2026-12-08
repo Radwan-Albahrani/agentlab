@@ -1,7 +1,7 @@
 // Runs saved before the Effect core (runs.db rows in the old shape) load, report what they can be resumed to, and
 // resume to their real step after the upgrade: the shape below is a stopped live run's, its texts made up.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { stageOf, stuckOf } from '@agentlab/docket';
+import { stageOf, stuckOf } from '../pipeline-machine.ts';
 import { handovers, runs } from '../../db/index.ts';
 import { tick } from './reconcile.ts';
 import { reportResumables, startRun } from './owner.ts';

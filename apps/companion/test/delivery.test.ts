@@ -2,7 +2,7 @@ import { bot, click, fresh, got, ROUTE, slack } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { noConfig } from '@agentlab/companion-store';
+import { noConfig } from '@agentlab/platform/companion';
 import * as attachments from '../src/attachments.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import * as config from '../src/config.ts';
@@ -17,7 +17,7 @@ import * as prompts from '../src/prompts.ts';
 import type { Item, Json, Task } from '../src/shapes.ts';
 import { newTask } from '../src/state.ts';
 import * as tasks from '../src/tasks.ts';
-import { str } from '@agentlab/chat-adapters/text';
+import { str } from '@agentlab/platform/chat/text';
 import { agentSends, receipts } from './helpers-tasks.ts';
 
 beforeEach(async () => {

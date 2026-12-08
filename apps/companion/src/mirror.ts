@@ -6,7 +6,7 @@
 // elsewhere its words as Markdown under a head line.
 import { createHash } from 'node:crypto';
 import { pyDumps } from '@agentlab/platform/utils/json';
-import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/companion-store';
+import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
 import * as attachments from './attachments.ts';
 import * as chat from './chat/index.ts';
 import { COMP, NAME, isOwner, log } from './config.ts';
@@ -16,8 +16,8 @@ import * as machine from './machine.ts';
 import type { Attachment, CopyRecord, Json, Mirror, Task, ThreadMessage } from './shapes.ts';
 import { keyOf, save, state } from './state.ts';
 import * as summary from './summary.ts';
-import { firstSentence, quote } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 
 export const SWEEP_EVERY = 60;
 export const ALIVE = 24 * 3600; // a thread quiet this long is no longer swept; its next message syncs it again

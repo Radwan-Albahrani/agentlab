@@ -6,8 +6,8 @@ import { NAME, log } from '../config.ts';
 import { ATTACHMENT } from '../fsm.ts';
 import { hashed, type SlackCopies } from '../mirror.ts';
 import type { Attachment, Json, Task } from '../shapes.ts';
-import { firstSentence } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { firstSentence } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 import * as chat from './index.ts';
 import { slack } from './slack-ref.ts';
 

@@ -5,7 +5,7 @@ Slack app install, a Telegram or Discord bot, a WhatsApp device through GOWA), r
 machine, and serves the companions **attached** to it. agentctl renders and starts one per person with a channel; a
 companion talks to its chat apps only through it.
 
-- **Adapters**: each app's transport comes from `@agentlab/chat-adapters` (loaded by id from the registry in
+- **Adapters**: each app's transport comes from `@agentlab/platform/chat` (loaded by id from the registry in
   `@agentlab/core/chat-apps`), built from a context this service makes: the channel's secrets folder, its rows in
   `channels.db`, and default handling made from its attachments.
 - **Lifecycle** (`src/machine.ts`): `unconfigured → connecting → live`, `pairing`, `offline` (retry n of 8, backoff to

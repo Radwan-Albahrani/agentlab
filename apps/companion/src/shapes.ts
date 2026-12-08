@@ -3,9 +3,9 @@
 // start instead of misbehaving later. The states inside are named by their machines: machine.ts, ledger.ts, fsm.ts.
 import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
 import { z } from 'zod';
-import { Plan } from '@agentlab/review/triage';
+import { Plan } from '@agentlab/platform/review/triage';
 
-export type { Json } from '@agentlab/chat-adapters';
+export type { Json } from '@agentlab/platform/chat';
 
 const Any = z.record(z.string(), z.unknown());
 
@@ -503,5 +503,5 @@ export const State = z.strictObject({
 });
 export type State = z.infer<typeof State>;
 
-// --- the chat seam: what the transports hand the core, not kept in State (@agentlab/chat-adapters) -------------
-export type { Action, Button, Message, Style, ThreadMessage } from '@agentlab/chat-adapters';
+// --- the chat seam: what the transports hand the core, not kept in State (@agentlab/platform/chat) ---------------
+export type { Action, Button, Message, Style, ThreadMessage } from '@agentlab/platform/chat';

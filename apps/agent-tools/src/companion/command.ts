@@ -20,7 +20,7 @@ import {
   type Request,
 } from '@agentlab/platform/requests';
 import type { z } from 'zod';
-import SLACK_TEMPLATE from '@agentlab/chat-adapters/slack/manifest.yml' with { type: 'text' };
+import SLACK_TEMPLATE from '@agentlab/platform/chat/slack/manifest.yml' with { type: 'text' };
 import { LIVE, names } from './live.ts';
 
 export const USAGE = `companion: create, change and look after your companions. Each is one record on this agent (its name,
@@ -55,7 +55,7 @@ The agent has no network path to the host, so every change to a bot goes through
 
 export const CODE = '/workspace/companions';
 export const STATE = '/workspace/.companion';
-export const SLACK_MANIFEST = 'packages/chat-adapters/src/slack/manifest.yml'; // in a companion's checkout
+export const SLACK_MANIFEST = 'packages/platform/src/chat/slack/manifest.yml'; // in a companion's checkout
 export const SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml=';
 const TEMPLATE: string = typeof SLACK_TEMPLATE === 'string' ? SLACK_TEMPLATE : ''; // bundled as text
 const BOT_ACTIONS = ['restart', 'stop', 'start'] as const;
