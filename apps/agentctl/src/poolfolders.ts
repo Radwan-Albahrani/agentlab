@@ -1,15 +1,18 @@
 // Folders agentlab keeps inside the agents' pool, so the pool's one image caps them with everything else: the host
-// agent's folder and the backups (@agentlab/core/storage poolFolders). Each is a btrfs subvolume in <data>/agents/.agentlab,
-// bound where it belongs at boot (agentlab-disks, right after the pool); a unit that uses one waits for it.
+// agent's folder, the backups, the queues, the releases and Bun, the build cache and the Docker volumes
+// (@agentlab/core/storage poolFolders). Each is a btrfs subvolume in <data>/agents/.agentlab, bound where it belongs at
+// boot by agentlab-disks (a shell script: Bun and the releases are in the pool), right after the pool; a unit that uses
+// one waits for it.
 //
 // A folder that already holds files moves in a job of its own (agentlab-pool-<name>, a transient unit outside the host
 // agent's, since the apply that starts it may run in the host agent's own terminal): it waits for agentctl's lock, so
-// for that apply and any backup run, copies while things run, stops the folder's unit for the last changes, checks the
-// copy, sets the folder aside as <path>.before-pool (never deleted: a person removes it), binds the copy in its place
-// and starts the unit again. Any failure leaves the folder where it was; the copy so far stays for the next try.
-import { gb, caps, poolFolders, type PoolFolderName } from '@agentlab/core/storage';
+// for that apply and any backup or update, copies while things run, stops what writes in it for the last changes (its
+// units, and for the queues the containers that mount them), checks the copy, sets the folder aside as
+// <path>.before-pool (never deleted: a person removes it), binds the copy in its place and starts what it stopped
+// again. Any failure leaves the folder where it was; the copy so far stays for the next try.
+import { gb, caps, PART_OF, poolFolders, BUN_ROOT, RELEASES, type PoolFolderName } from '@agentlab/core/storage';
 import * as measure from '@agentlab/platform/storage/measure';
-import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import type { Cluster } from './config.ts';
 import { event } from './convert.ts';
@@ -37,17 +40,23 @@ import {
 
 export interface PoolFolder {
   name: PoolFolderName;
-  path: string; // where it belongs
+  path: string; // where it belongs ('' for one used only in the pool)
   sub: string; // its subvolume in the pool
-  unit: string; // the unit that writes in it, stopped for the last changes ('' for none)
+  units: string[]; // the host's units that use it: they wait for it at boot
+  stop: string[]; // those stopped for a move's last changes
+  containers: boolean; // a move stops the running containers that mount it for its last changes, and starts them again
   keys: string[]; // paths in it that must come across byte for byte (a folder: each file in it)
 }
+
+// the units that run from a release on Bun (the queue runs the host's Valkey, outside them)
+const RUN_FROM_RELEASE = ['agentlab-watch.service', 'agentlab-throttle.service'];
+export const QUEUE_UNIT = 'agentlab-queue.service';
 
 // everything: hard links, ACLs, extended attributes, sparse files, owners by number; nothing from another filesystem
 export const COPY = ['rsync', '-aHAXS', '--numeric-ids', '--delete', '-x'];
 const COPY_FOR_S = 6 * 3600;
 
-// Seams the tests replace: what the host says.
+// Seams the tests replace: what the host says, and where its releases and Bun are.
 export const io = {
   bytes: (path: string): number => measure.du(path),
   poolFs: (pool: string): string => disks.mountFs(pool),
@@ -62,17 +71,28 @@ export const io = {
   },
   unitActive: (unit: string): boolean => run(['systemctl', 'is-active', '-q', unit], { check: false })[0] === 0,
   systemd: '/etc/systemd/system',
+  roots: { releases: RELEASES, bun: BUN_ROOT },
 };
 
 export function folders(cfg: Cluster): PoolFolder[] {
   const ha = cfg.host_agent;
   const home = relative(hostagent.folder(cfg), ha.home);
   const signIns = [...Object.values(hostagent.SIGN_INS), hostagent.POOL_CONFIG, hostagent.T3_DB, '.ssh'];
-  return poolFolders(cfg.data, ha.enabled ? hostagent.folder(cfg) : '').map(([name, path, sub]) => ({
+  const uses: Partial<Record<PoolFolderName, Pick<PoolFolder, 'units' | 'stop' | 'containers'>>> = {
+    'host-agent': { units: [hostagent.UNIT], stop: [hostagent.UNIT], containers: false },
+    queues: { units: [QUEUE_UNIT], stop: [QUEUE_UNIT], containers: true },
+    // only agentctl writes them, and the move holds its lock: the units reading them keep running
+    releases: { units: RUN_FROM_RELEASE, stop: [], containers: false },
+    bun: { units: RUN_FROM_RELEASE, stop: [], containers: false },
+  };
+  return poolFolders(cfg.data, ha.enabled ? hostagent.folder(cfg) : '', io.roots).map(([name, path, sub]) => ({
     name,
     path,
     sub,
-    unit: name === 'host-agent' ? hostagent.UNIT : '',
+    units: [],
+    stop: [],
+    containers: false,
+    ...uses[name],
     keys: name === 'host-agent' ? signIns.map((rel) => `${home}/${rel}`) : [],
   }));
 }
@@ -119,25 +139,21 @@ export function refused(cfg: Cluster, f: PoolFolder, bytes: number): string {
   if (tools.length) return `${tools.join(', ')} not installed (btrfs-progs, rsync, util-linux)`;
   const inside = io.mountsInside(f.path);
   if (inside.length) return `${inside.join(', ')} mounted inside it would stay behind: unmount them first`;
-  const held = io.holders(f.path);
+  const held = f.containers ? [] : io.holders(f.path);
   if (held.length) return `running containers use it (${held.join(', ')}): stop them first`;
   const need = Math.ceil(bytes * disks.HEADROOM);
   const free = disks.io.usage(pool(cfg))?.avail ?? 0;
   if (need > free)
-    return `the pool has ${gb(free)} free and the copy needs ${gb(need)}: free some of the pool, or grow it ([storage] pool_size)`;
+    return `the pool has ${gb(free)} free and the copy needs ${gb(need)}: free some of the pool, or raise [storage] budget`;
   return '';
 }
 
 // `agentctl storage into-pool <name>`: the move, run as jobUnit(name) (moveJob).
 export async function job(cfg: Cluster, name: string): Promise<void> {
   needRoot(`agentctl storage into-pool ${name}`);
-  const f = folders(cfg).find((x) => x.name === name);
-  if (!f)
-    throw new Failed(
-      `no folder ${name} to move into the pool (${folders(cfg)
-        .map((x) => x.name)
-        .join(', ')})`,
-    );
+  const movable = folders(cfg).filter((x) => x.path);
+  const f = movable.find((x) => x.name === name);
+  if (!f) throw new Failed(`no folder ${name} to move into the pool (${movable.map((x) => x.name).join(', ')})`);
   const off = notInPool(cfg);
   if (off) throw new Failed(`${f.path} stays outside the agents' pool: ${off}`);
   if (exists(f.sub) || !hasFiles(f.path)) {
@@ -152,25 +168,33 @@ export async function job(cfg: Cluster, name: string): Promise<void> {
   }
   const staged = `${f.sub}.new`; // the copy, until it checks out
   say(`moving ${f.path} (${gb(bytes)}) into the agents' pool`);
-  let stopped = false;
+  const stopped: string[] = [];
+  let containers: string[] = [];
   try {
     if (!exists(staged)) {
       mkdirSync(dirname(staged), { recursive: true, mode: 0o700 });
       run(['btrfs', 'subvolume', 'create', staged]);
     }
     nocow(f, staged);
-    // the bulk while it runs, so its unit is stopped only for what changed since
+    // the bulk while it runs, so what writes in it is stopped only for what changed since
     run([...COPY, `${f.path}/`, `${staged}/`], { check: false, timeout: COPY_FOR_S });
-    if (f.unit && io.unitActive(f.unit)) {
-      say(`stopping ${f.unit} for the last changes`);
-      run(['systemctl', 'stop', f.unit]);
-      stopped = true;
+    for (const unit of f.stop.filter((u) => io.unitActive(u))) {
+      say(`stopping ${unit} for the last changes`);
+      run(['systemctl', 'stop', unit]);
+      stopped.push(unit);
+    }
+    if (f.containers) {
+      containers = io.holders(f.path);
+      if (containers.length) {
+        say(`stopping the containers that use it for the last changes (${containers.join(', ')})`);
+        run(['docker', 'stop', ...containers]);
+      }
     }
     run([...COPY, `${f.path}/`, `${staged}/`], { timeout: COPY_FOR_S });
     const mismatch = copyDiffers(f, f.path, staged);
     if (mismatch) throw new Failed(`the copy does not match the folder: ${mismatch}`);
     swap(f, staged);
-    await dropIn(f, new Plan(false));
+    await dropIns(f, new Plan(false));
     say(`${f.path} is in the agents' pool; the folder from before is ${beforePool(f)}`);
     event(cfg, `${f.path} moved into the agents' pool`, `${gb(bytes)}; ${beforePool(f)} is kept until you remove it`);
   } catch (error) {
@@ -178,10 +202,16 @@ export async function job(cfg: Cluster, name: string): Promise<void> {
     event(cfg, `${f.path} could not move into the agents' pool`, `${said.slice(-300)}; it stays where it was`, false);
     throw error;
   } finally {
-    // a restart even when nothing stopped it: the apply that started this left that to it
-    if (f.unit) {
-      const [rc, out] = run(['systemctl', stopped ? 'start' : 'restart', f.unit], { check: false });
-      if (rc) warn(`${f.unit} did not start again: ${out.slice(-300)}; run systemctl start ${f.unit}`);
+    // the containers find their folder at the same path, now in the pool; the host agent restarts even when nothing
+    // stopped it: the apply that started this left that to it
+    if (containers.length) {
+      const [rc, out] = run(['docker', 'start', ...containers], { check: false });
+      if (rc) warn(`the containers did not start again: ${out.slice(-300)}; run docker start ${containers.join(' ')}`);
+    }
+    const again = f.name === 'host-agent' && !stopped.length ? [hostagent.UNIT] : stopped;
+    for (const unit of again) {
+      const [rc, out] = run(['systemctl', stopped.includes(unit) ? 'start' : 'restart', unit], { check: false });
+      if (rc) warn(`${unit} did not start again: ${out.slice(-300)}; run systemctl start ${unit}`);
     }
   }
 }
@@ -214,20 +244,49 @@ export function moveJob(configPath: string, name: string): string[] {
   ];
 }
 
+// What agentlab-disks mounts at boot, one per line: "image <file> <mount point>" for each storage image, then
+// "bind <subvolume> <path>" for each folder kept in the pool (bound once it is there).
+export function mountsPath(cfg: Cluster): string {
+  return `${cfg.data}/rendered/mounts`;
+}
+
+export function mountsList(cfg: Cluster): string {
+  const lines = disks.units(cfg).map((u) => `image\t${u.image}\t${u.mount}`);
+  if (cfg.storage.mode === 'shared' && cfg.storage.pool_size)
+    for (const f of folders(cfg).filter((x) => x.path)) lines.push(`bind\t${f.sub}\t${f.path}`);
+  return lines.map((l) => `${l}\n`).join('');
+}
+
+export async function writeMounts(cfg: Cluster, plan: Plan): Promise<void> {
+  const path = mountsPath(cfg);
+  const text = mountsList(cfg);
+  if (!differs(path, text)) return;
+  await plan.do(`write ${path} (what agentlab-disks mounts at boot)`, null, () => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeAtomic(path, text);
+  });
+}
+
 // On apply: each folder in the pool and bound in place; a new one made there, one that holds files handed to its job.
-// The names whose job will stop and start their unit once this agentctl is done.
+// The names whose job will move them once this agentctl is done.
 export async function ensure(cfg: Cluster, plan: Plan, configPath: string): Promise<Set<PoolFolderName>> {
   const moving = new Set<PoolFolderName>();
   if (notInPool(cfg)) return moving; // doctor says why
   for (const f of folders(cfg)) {
-    if (exists(f.sub) || !hasFiles(f.path)) {
+    if (exists(f.sub) || !f.path || !hasFiles(f.path)) {
       if (!exists(f.sub))
-        await plan.do(`make ${f.path} a folder in the agents' pool (${f.sub})`, null, () => {
-          mkdirSync(dirname(f.sub), { recursive: true, mode: 0o700 });
-          run(['btrfs', 'subvolume', 'create', f.sub]);
-          bind(f);
-        });
-      else if (!disks.io.isMount(f.path)) {
+        await plan.do(
+          f.path
+            ? `make ${f.path} a folder in the agents' pool (${f.sub})`
+            : `make the ${f.name} folder in the agents' pool (${f.sub})`,
+          null,
+          () => {
+            mkdirSync(dirname(f.sub), { recursive: true, mode: 0o700 });
+            run(['btrfs', 'subvolume', 'create', f.sub]);
+            if (f.path) bind(f);
+          },
+        );
+      else if (f.path && !disks.io.isMount(f.path)) {
         if (hasFiles(f.path)) {
           warn(
             `${f.path} holds files but is not bound to its folder in the pool (${f.sub}): move them aside, then apply`,
@@ -238,7 +297,7 @@ export async function ensure(cfg: Cluster, plan: Plan, configPath: string): Prom
           bind(f);
         });
       }
-      await dropIn(f, plan);
+      await dropIns(f, plan);
       continue;
     }
     if (io.jobActive(f.name)) {
@@ -253,7 +312,8 @@ export async function ensure(cfg: Cluster, plan: Plan, configPath: string): Prom
       continue;
     }
     const cmd = moveJob(configPath, f.name);
-    const stops = f.unit ? `, stops ${f.unit} for the last changes` : '';
+    const stopping = [...f.stop, ...(f.containers ? ['the containers that use it'] : [])];
+    const stops = stopping.length ? `, stops ${stopping.join(' and ')} for the last changes` : '';
     const got = await plan.do(
       `move ${f.path} (${gb(bytes)}) into the agents' pool once this agentctl is done: ${jobUnit(f.name)} copies it` +
         `${stops}, checks the copy and binds it in place; the folder stays as ${beforePool(f)} ` +
@@ -276,14 +336,14 @@ function bind(f: PoolFolder): void {
   run(['mount', '--bind', f.sub, f.path]);
 }
 
-export function dropInPath(unit: string): string {
-  return `${io.systemd}/${unit}.d/20-pool-folder.conf`;
+export function dropInPath(unit: string, f: PoolFolder): string {
+  return `${io.systemd}/${unit}.d/20-pool-${f.name}.conf`;
 }
 
-// Its unit never starts on the empty folder under the bind: it waits for agentlab-disks to bind it at boot.
+// A unit that uses the folder never starts on the empty folder under the bind: it waits for agentlab-disks at boot.
 export function dropInText(f: PoolFolder): string {
   return (
-    "# agentlab: its folder lives in the agents' pool, bound at boot by agentlab-disks; written by agentctl apply.\n" +
+    "# agentlab: a folder it uses lives in the agents' pool, bound at boot by agentlab-disks; written by agentctl apply.\n" +
     '[Unit]\n' +
     'After=agentlab-disks.service\n' +
     `RequiresMountsFor=${f.path}\n` +
@@ -293,13 +353,22 @@ export function dropInText(f: PoolFolder): string {
   );
 }
 
-async function dropIn(f: PoolFolder, plan: Plan): Promise<void> {
-  const path = dropInPath(f.unit);
-  if (!f.unit || !differs(path, dropInText(f))) return;
-  await plan.do(`write ${path} (${f.unit} waits for ${f.path} at boot)`, null, () => {
-    writeAtomic(path, dropInText(f));
-    run(['systemctl', 'daemon-reload']);
-  });
+// Once the folder is in the pool and bound, each unit that uses it waits for it.
+async function dropIns(f: PoolFolder, plan: Plan): Promise<void> {
+  if (!f.path || !exists(f.sub)) return;
+  for (const unit of f.units) {
+    const legacy = `${io.systemd}/${unit}.d/20-pool-folder.conf`; // the host agent's, from before each folder had its own
+    if (exists(legacy))
+      await plan.do(`remove ${legacy}`, null, () => {
+        rmSync(legacy);
+      });
+    const path = dropInPath(unit, f);
+    if (!differs(path, dropInText(f))) continue;
+    await plan.do(`write ${path} (${unit} waits for ${f.path} at boot)`, null, () => {
+      writeAtomic(path, dropInText(f));
+      run(['systemctl', 'daemon-reload']);
+    });
+  }
 }
 
 // Busy databases (T3's) uncompressed and written in place in the copy, as in an agent's folder.
@@ -361,18 +430,12 @@ function swap(f: PoolFolder, staged: string): void {
   }
 }
 
-// Doctor: each folder in the pool and bound, its size against its share of the budget (a soft cap: a warning past it),
+// Doctor: each folder in the pool and bound, its size against its share of the pool (a soft cap: a warning past it),
 // and what a move left behind.
 export function checks(cfg: Cluster, c: Checks): void {
   const off = notInPool(cfg);
   if (off) {
-    c.add(
-      'pool-folders',
-      false,
-      `the host agent's folder and the backups stay outside the agents' pool: ${off}`,
-      '',
-      'info',
-    );
+    c.add('pool-folders', false, `agentlab's folders stay outside the agents' pool: ${off}`, '', 'info');
     return;
   }
   if (!isRoot()) {
@@ -382,33 +445,36 @@ export function checks(cfg: Cluster, c: Checks): void {
   const cap = caps(sizeBytes(cfg.storage.budget));
   for (const f of folders(cfg)) {
     const id = `pool-${f.name}`;
-    const bytes = io.bytes(f.path);
+    const where = f.path || f.sub;
+    const bytes = io.bytes(where);
+    const share = cap[PART_OF[f.name]];
     if (!exists(f.sub)) {
       c.add(
         id,
         false,
-        `${f.path} (${gb(bytes)}) is not in the agents' pool yet, so the pool's cap does not hold it`,
+        `${where} (${gb(bytes)}) is not in the agents' pool yet, so the pool's cap does not hold it`,
         'agentctl apply --dry-run says what moving it takes, then agentctl apply',
         'warning',
       );
-    } else if (!disks.io.isMount(f.path)) {
+    } else if (f.path && !disks.io.isMount(f.path)) {
       c.add(
         id,
         false,
-        `${f.path} is not bound to its folder in the pool (${f.sub})${f.unit ? `, so ${f.unit} does not start` : ''}`,
+        `${f.path} is not bound to its folder in the pool (${f.sub})` +
+          (f.units.length ? `, so ${f.units.join(', ')} do not start` : ''),
         'agentctl apply (it binds it); then journalctl -u agentlab-disks',
       );
     } else {
-      const within = bytes <= cap[f.name];
+      const within = bytes <= share;
       c.add(
         id,
         within,
-        `${f.path}: ${gb(bytes)} in the agents' pool, ${within ? 'within' : 'past'} its ${gb(cap[f.name])} share of the budget`,
+        `${where}: ${gb(bytes)} in the agents' pool, ${within ? 'within' : 'past'} its ${gb(share)} share of it`,
         'free some of it, or raise [storage] budget',
         'warning',
       );
     }
-    if (lexists(beforePool(f)))
+    if (f.path && lexists(beforePool(f)))
       c.add(
         `${id}-before`,
         false,

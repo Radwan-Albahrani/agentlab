@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { links, requestHost } from '../src/cluster.ts';
+import { diskOf, summarize } from '@agentlab/core/storage';
 import { addT3 } from '../src/db/testing.ts';
 import { agentState, containerNames, domainOf } from '../src/domains.ts';
 import { secretNeeds } from '../src/needs.ts';
@@ -405,22 +406,25 @@ describe('storage', () => {
   });
 
   test("the disk budget is an admin's to see", async () => {
-    const parts = [
-      { key: 'pool' as const, label: 'Agents', bytes: 60 * GB, cap: 62 * GB },
-      { key: 'logs' as const, label: 'Logs', bytes: 11 * GB, cap: GB },
-    ];
-    t.up.usage.budget = { at: 1, budget: 100 * GB, used: 71 * GB, pct: 71, level: 'ok', parts };
-    const shown = ((await storage(as('admin@example.com'))) as { budget: { used: number; parts: Json[] } }).budget;
-    expect(shown.used).toBe(71 * GB);
-    expect(shown.parts.map((p) => [p['key'], p['inPool']])).toEqual([
-      ['pool', true],
-      ['logs', false],
-    ]);
+    t.up.usage.budget = summarize(100 * GB, { pool: 60 * GB, images: 11 * GB }, 1, diskOf(120 * GB, 40 * GB));
+    const shown = ((await storage(as('admin@example.com'))) as { budget: { used: number; parts: Json[]; wsl: Json } })
+      .budget;
+    expect(shown.used).toBe(60 * GB); // the images are outside the pool
+    expect(shown.parts.filter((p) => !p['inPool']).map((p) => p['key'])).toEqual(['images', 'logs']);
+    expect(shown.wsl['free']).toBe(40 * GB);
     expect('budget' in (await storage(as('sara@example.com')))).toBe(false);
   });
 
+  test('the WSL disk filling shows under Needs you, though the pool has room', async () => {
+    t.up.usage.budget = summarize(100 * GB, { pool: 40 * GB }, 1, diskOf(120 * GB, 3 * GB));
+    const needs = ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs;
+    const disk = needs.filter((n) => n['icon'] === 'disk').map((n) => [n['title'], n['tone']]);
+    expect(disk).toContainEqual(['WSL disk 98% full', 'bad']);
+    expect(disk.some(([title]) => String(title).startsWith('Disk budget'))).toBe(false);
+  });
+
   test('past 80% of the budget, Needs you shows the budget, not the pool', async () => {
-    t.up.usage.budget = { at: 1, budget: 100 * GB, used: 83 * GB, pct: 83, level: 'warn', parts: [] };
+    t.up.usage.budget = summarize(100 * GB, { pool: 83 * GB }, 1);
     const needs = ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs;
     const disk = needs.filter((n) => n['icon'] === 'disk').map((n) => [n['title'], n['detail'], n['tone']]);
     expect(disk).toContainEqual(['Disk budget 83% full', '83 GB of 100 GB used.', 'warn']);

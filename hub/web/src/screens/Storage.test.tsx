@@ -10,16 +10,19 @@ import Storage from './Storage';
 const GB = 2 ** 30;
 type Budget = NonNullable<Data['budget']>;
 
-const budget = (used: number, level: Budget['level'], buildCache = 2): Budget => ({
+const budget = (used: number, level: Budget['level'], buildCache = 2, wsl: Budget['wsl'] = null): Budget => ({
   at: Date.now() / 1000 - 60,
   budget: 100 * GB,
   used: used * GB,
   pct: used,
-  level,
+  pool: level,
+  level: wsl && wsl.level !== 'ok' ? wsl.level : level,
+  wsl,
   parts: [
-    { key: 'pool', label: 'Agents', bytes: (used - buildCache) * GB, cap: 90 * GB, inPool: true },
+    { key: 'pool', label: 'Agents', bytes: (used - buildCache) * GB, cap: 72 * GB, inPool: true },
     { key: 'backups', label: 'Backups', bytes: 0, cap: 3 * GB, inPool: true },
-    { key: 'build-cache', label: 'Build cache', bytes: buildCache * GB, cap: 4 * GB, inPool: false },
+    { key: 'build-cache', label: 'Build cache', bytes: buildCache * GB, cap: 4 * GB, inPool: true },
+    { key: 'images', label: 'Docker images (outside the pool)', bytes: 9 * GB, cap: 0, inPool: false },
   ],
 });
 
@@ -55,7 +58,7 @@ function show(over: Partial<Data>) {
   );
 }
 
-test('the disk budget: one number, a meter, and every part against its cap', async () => {
+test('the disk budget: the pool is the one number, every part in it against its share, images apart', async () => {
   show({ budget: budget(71, 'ok'), pool: { size: 100 * GB, used: 50 * GB, avail: 50 * GB } });
   await expect(screen.findByText('71 GB of 100 GB used · 71%')).resolves.toBeTruthy(); // the headline
   expect(screen.getByText('71 GB of 100 GB used')).toBeTruthy();
@@ -65,17 +68,30 @@ test('the disk budget: one number, a meter, and every part against its cap', asy
   expect(screen.getByRole('meter', { name: 'Budget used' }).getAttribute('aria-valuenow')).toBe('71');
   const pool = screen.getByText('Agents').closest('ul') as HTMLElement;
   expect(within(pool).getByText('Backups')).toBeTruthy();
-  expect(within(pool).queryByText('Build cache')).toBeNull();
-  expect(screen.getByText('Outside the pool, counted against it')).toBeTruthy();
-  expect(screen.getAllByText(/^Cap /)).toHaveLength(3);
-  expect(screen.queryByText(/Over cap/)).toBeNull();
+  expect(within(pool).getByText('Build cache')).toBeTruthy();
+  expect(within(pool).getAllByText(/^Share /)).toHaveLength(3);
+  const outside = screen.getByText('Docker images (outside the pool)').closest('ul') as HTMLElement;
+  expect(within(outside).getByText('Current and previous only')).toBeTruthy();
+  expect(screen.getByText(/not part of the pool's %/)).toBeTruthy();
+  expect(screen.queryByText(/Over its share/)).toBeNull();
+  expect(screen.queryByText('WSL disk')).toBeNull(); // off WSL
 });
 
-test('past 95% it says new work is paused, and flags a part over its cap', async () => {
+test('past 95% it says new work is paused, and flags a part over its share', async () => {
   show({ budget: budget(96, 'block', 6) });
   await expect(screen.findByText('Full: new work paused')).resolves.toBeTruthy();
   expect(screen.getByText(/^New builds and heavy jobs are paused until space is freed\./)).toBeTruthy();
-  expect(screen.getByText('Over cap of 4 GB')).toBeTruthy();
+  expect(screen.getByText('Over its share of 4 GB')).toBeTruthy();
+});
+
+test('the WSL disk is its own line, with its own level', async () => {
+  const wsl = { size: 120 * GB, used: 117 * GB, free: 3 * GB, pct: 97.5, level: 'block' as const };
+  show({ budget: budget(40, 'ok', 2, wsl) });
+  await expect(screen.findByText('WSL disk')).resolves.toBeTruthy();
+  expect(screen.getByText('3.0 GB free')).toBeTruthy();
+  expect(screen.getByText('98%')).toBeTruthy();
+  expect(screen.getByText('60 GB left')).toBeTruthy(); // the pool itself is fine
+  expect(screen.getByText('New builds and heavy jobs are paused until space is freed.')).toBeTruthy();
 });
 
 test('before the first measurement it says it is measuring', async () => {

@@ -14,6 +14,7 @@ import {
 } from '@agentlab/core/accounts';
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
+import { diskOf, summarize } from '@agentlab/core/storage';
 import {
   host,
   type CleanupLog,
@@ -152,25 +153,23 @@ export class Upstream {
         { agent: 'admin', path: 'workspace/app', bytes: 8 * GB },
       ],
     },
-    // nearly full, with the build cache past its cap
-    budget: {
-      at: NOW - 120,
-      budget: 100 * GB,
-      used: 83 * GB,
-      pct: 83,
-      level: 'warn',
-      parts: [
-        { key: 'pool', label: 'Agents', bytes: 53 * GB, cap: 62 * GB },
-        { key: 'host-agent', label: 'Host agent', bytes: 9 * GB, cap: 12 * GB },
-        { key: 'backups', label: 'Backups', bytes: 0.05 * GB, cap: 3 * GB },
-        { key: 'images', label: "agentlab's Docker images", bytes: 13 * GB, cap: 14 * GB },
-        { key: 'build-cache', label: 'Build cache', bytes: 6 * GB, cap: 4 * GB },
-        { key: 'volumes', label: "agentlab's Docker volumes", bytes: 0.4 * GB, cap: 2 * GB },
-        { key: 'releases', label: 'Releases', bytes: 0.9 * GB, cap: GB },
-        { key: 'queues', label: 'Queues', bytes: 0.05 * GB, cap: GB },
-        { key: 'logs', label: 'Logs', bytes: 0.6 * GB, cap: GB },
-      ],
-    },
+    // the pool nearly full, with the build cache past its share; the WSL disk fine
+    budget: summarize(
+      100 * GB,
+      {
+        pool: 62.6 * GB,
+        'host-agent': 9 * GB,
+        backups: 0.05 * GB,
+        'build-cache': 10 * GB,
+        volumes: 0.4 * GB,
+        releases: 0.9 * GB,
+        queues: 0.05 * GB,
+        images: 13 * GB,
+        logs: 0.6 * GB,
+      },
+      NOW - 120,
+      diskOf(120 * GB, 30 * GB),
+    ),
   };
   containers: Container[] = [
     container('edge', 'edge', 'agentlab-core'),

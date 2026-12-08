@@ -11,6 +11,7 @@ reads `<data>/rendered/cluster.json` (`$AGENTLAB_CLUSTER`).
 | `systemd/` | unit templates: `agentlab.slice`, `agentlab-disks.service` (storage mounts before Docker), `agentlab-queue.service` (the host queue), `agentlab-throttle.service`, `agentlab-watch.service`, `agentlab-firewall.service`, `cloudflared.service` |
 | `valkey/` | the Valkey build for queues outside a Valkey container (the host's, the host agent's, each agent's): one binary on Ubuntu 22.04's glibc, at the version of the stacks' Valkey image |
 | `hostagent/` | the host agent's tool installers (`[host_agent]`) |
+| `bin/` | `agentlab-disks`: the boot-time mounter `agentlab-disks.service` runs (a shell script: Bun and the releases live in the pool it mounts), reading the list `agentctl apply` writes to `<data>/rendered/mounts` |
 | `wsl/` | WSL helpers (autostart on Windows) |
 
 Agents talk to the host only through files on their own disk: the throttle spool (`~/.local/state/agent-throttle`)

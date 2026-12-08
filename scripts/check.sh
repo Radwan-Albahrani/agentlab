@@ -90,8 +90,17 @@ part_browser() {
 }
 
 # A cache volume kept between runs, labelled so agentlab's GC can remove it while no check uses it (a bare `-v name:`
-# would make it unlabelled).
-cache_volume() { docker volume create --label agentlab.check=1 "$1" >/dev/null 2>&1 || true; }
+# would make it unlabelled). On an agentlab host (AGENTLAB_CHECK_VOLUMES) it is bound to a folder in the agents' pool
+# instead, so the pool's cap holds it.
+cache_volume() {
+  if [ -n "${AGENTLAB_CHECK_VOLUMES:-}" ]; then
+    mkdir -p "${AGENTLAB_CHECK_VOLUMES}/$1" &&
+      docker volume create --label agentlab.check=1 --label agentlab.pool=1 --opt type=none --opt o=bind \
+        --opt "device=${AGENTLAB_CHECK_VOLUMES}/$1" "$1" >/dev/null 2>&1 || true
+  else
+    docker volume create --label agentlab.check=1 "$1" >/dev/null 2>&1 || true
+  fi
+}
 
 ts_image() {  # the Bun image with what the tests run beside Bun: git (template and worktree tests), gcc (the
   # emulator's non-dumpable preload), python3 (agentctl's launcher as the last Python update runs it), gpg and unzip

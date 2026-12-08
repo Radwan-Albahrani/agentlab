@@ -7,6 +7,7 @@ import { workspaceMembers, type Member } from '@agentlab/platform/workspace';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import * as builder from './builder.ts';
 import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { progress } from './steps.ts';
@@ -230,7 +231,7 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
   const version = valkeyVersion(cfg);
   const image = valkeyImage(cfg);
   if (present(image)) return image;
-  await plan.do(`build ${image} from host/valkey/Dockerfile`, [
+  const cmd = [
     'docker',
     'build',
     '--progress=plain', // a failure's log then ends with its cause, not only the step's command
@@ -240,7 +241,10 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
     '--build-arg',
     `VALKEY_VERSION=${version}`,
     join(REPO, 'host', 'valkey'),
-  ]);
+  ];
+  const what = `build ${image} from host/valkey/Dockerfile`;
+  if (plan.dry) await plan.do(what, cmd);
+  else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
   return image;
 }
 
@@ -315,7 +319,7 @@ export async function build(
     const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
     const what = `build ${image} from ${DOCKERFILES[name]}`;
     if (plan.dry) await plan.do(what, cmd);
-    else await plan.do(what, null, () => runAsync(cmd));
+    else await plan.do(what, null, () => runAsync(cmd, { env: builder.buildEnv(cfg) }));
     if (name === 'agent' && !plan.dry) checkCodeIndex(cfg, image, before);
     built.add(name);
     progress({ done: built.size, total: todo.length, item: name });

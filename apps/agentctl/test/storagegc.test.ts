@@ -30,7 +30,7 @@ const df = SystemDf.parse({
     { Name: 'agentlab-check-ts-cache', Labels: '', Size: '200MB', Links: '0' },
     { Name: 'media', Labels: '', Size: '1GB', Links: '0' },
   ],
-  BuildCache: [{ Size: '6GB', InUse: 'false' }],
+  BuildCache: [{ Size: '10GB', InUse: 'false' }],
 });
 
 let calls: string[][] = [];
@@ -65,6 +65,26 @@ test("clean removes agentlab's unused images and volumes and prunes the cache to
   expect(got.build_cache).toBe(1.9e9);
   expect(got.freed).toBe(200e6 + 1e9 + 200e6 + 1.9e9);
   expect(OUT.messages.at(-1)).toBe('Docker: freed about 3.3 GB');
+});
+
+test("with agentlab's builder in the pool, its cache is what is measured and pruned", async () => {
+  const cfg = resolve();
+  spyOn(gc.host, 'cache').mockReturnValue({ builder: 'agentlab', bytes: 9e9 });
+  await gc.clean(cfg, new Plan(false));
+  expect(removals().at(-1)).toEqual([
+    'docker',
+    'buildx',
+    'prune',
+    '--builder',
+    'agentlab',
+    '-f',
+    '--max-used-space',
+    String(gc.cacheCap(cfg)),
+  ]);
+  spyOn(gc.host, 'cache').mockReturnValue({ builder: 'agentlab', bytes: 1e9 });
+  calls = [];
+  await gc.clean(cfg, new Plan(false));
+  expect(removals().some((c) => c.includes('prune'))).toBe(false); // within its share
 });
 
 test('a dry run says what it would remove and removes nothing', async () => {

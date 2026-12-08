@@ -90,7 +90,7 @@ describe('scripts', () => {
     expect(boot?.text).toContain("$Distro = 'Ubuntu-24.04'\n");
     expect(boot?.text).toContain("$Vhds = @('E:\\WSL\\it''s.vhd')\n$Mounts = @('/srv/media')\n");
     expect(boot?.text).toEndWith(readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8'));
-    expect(boot?.text).toContain(`$DiskSize = ${String(140 * GIB)}\n$CompactAt = '02:30'\n`);
+    expect(boot?.text).toContain(`$DiskSize = ${String(120 * GIB)}\n$CompactAt = '02:30'\n`);
     expect(boot?.windows).toBe('C:\\ProgramData\\agentlab\\boot.ps1');
     expect(watchdog?.text).toContain("$BootTask = 'agentlab-boot'\n$Limit = 3\n");
   });
@@ -265,7 +265,7 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
   const boot = (): string => readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8');
 
   test('the cap is the [storage] budget plus [wsl] disk_headroom (40G), whole MiB', () => {
-    expect(wslhost.diskCap(cfg)).toEqual({ bytes: 140 * GIB, held: '' });
+    expect(wslhost.diskCap(cfg)).toEqual({ bytes: 120 * GIB, held: '' });
     expect(wslhost.diskCap(resolve(undefined, { storage__budget: '250G', wsl__disk_headroom: '60G' })).bytes).toBe(
       310 * GIB,
     );
@@ -274,22 +274,22 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
   });
 
   test('it never asks to shrink below what the disk holds plus room, and apply says why', async () => {
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 135 * GIB });
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 115 * GIB });
     const held = wslhost.diskCap(cfg);
     expect(held.bytes).toBe(0);
-    expect(held.held).toContain('not shrinking the WSL disk to 140.0 GiB ([storage] budget + [wsl] disk_headroom)');
+    expect(held.held).toContain('not shrinking the WSL disk to 120.0 GiB ([storage] budget + [wsl] disk_headroom)');
     expect(wslhost.scripts(cfg, 'Ubuntu')[0]?.text).toContain('$DiskSize = 0\n');
     await wslhost.ensure(cfg, new Plan(false));
     expect(OUT.warnings.join(' ')).toContain('not shrinking the WSL disk');
 
     // this host: a 1 TiB disk holding 97 GiB
     spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 97 * GIB });
-    expect(wslhost.diskCap(cfg).bytes).toBe(140 * GIB);
+    expect(wslhost.diskCap(cfg).bytes).toBe(120 * GIB);
     // growing, or a disk already at its cap, is always fine however full it is
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 140 * GIB, used: 139 * GIB });
-    expect(wslhost.diskCap(cfg).bytes).toBe(140 * GIB);
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 120 * GIB, used: 119 * GIB });
+    expect(wslhost.diskCap(cfg).bytes).toBe(120 * GIB);
     spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 60 * GIB, used: 59 * GIB });
-    expect(wslhost.diskCap(cfg).bytes).toBe(140 * GIB);
+    expect(wslhost.diskCap(cfg).bytes).toBe(120 * GIB);
   });
 
   test('the boot task resizes before it starts the distro, only when the size differs, and never below its file', () => {
@@ -361,16 +361,16 @@ describe('doctor on the WSL disk', () => {
   };
 
   test('a disk at the budget passes; a bigger one says the boot task resizes it at the next start', () => {
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 140 * GIB, used: 60 * GIB });
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 120 * GIB, used: 60 * GIB });
     expect(check()['wsl-disk']?.ok).toBe(true);
     spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 60 * GIB });
     const got = check()['wsl-disk'];
     expect([got?.ok, got?.message]).toEqual([
       false,
-      'WSL disk: 1024.0 GiB, 60.0 GiB used; [storage] budget + [wsl] disk_headroom caps it at 140.0 GiB',
+      'WSL disk: 1024.0 GiB, 60.0 GiB used; [storage] budget + [wsl] disk_headroom caps it at 120.0 GiB',
     ]);
     expect(got?.fix).toContain('resizes it the next time WSL starts');
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 135 * GIB });
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 115 * GIB });
     expect(check()['wsl-disk']?.fix).toContain('not shrinking the WSL disk');
   });
 

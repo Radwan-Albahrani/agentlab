@@ -119,14 +119,20 @@ export function run(cmd: string[], opts: RunOptions = {}): [number, string] {
 // run, without blocking the process: for long commands that run side by side (image builds). Output is captured.
 export async function runAsync(
   cmd: string[],
-  opts: Pick<RunOptions, 'check' | 'timeout'> = {},
+  opts: Pick<RunOptions, 'check' | 'timeout' | 'env'> = {},
 ): Promise<[number, string]> {
   const check = opts.check ?? true;
   const timeout = (opts.timeout ?? 600) * 1000;
   const start = performance.now();
   let p: ReturnType<typeof Bun.spawn>;
   try {
-    p = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout });
+    p = Bun.spawn(cmd, {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout,
+      ...(opts.env ? { env: opts.env } : {}),
+    });
   } catch {
     if (check) throw new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
     return [127, `${cmd[0]}: not installed`];

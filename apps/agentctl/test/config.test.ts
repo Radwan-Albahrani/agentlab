@@ -221,6 +221,16 @@ google_client_secret_file = "/s/secret"
     expect(disks.units(resolve())).toEqual([]);
   });
 
+  test('the shared pool is the whole budget, whatever else lives outside it or pool_size says', () => {
+    const at = (budget: string, pool = '100G') =>
+      disks.units(resolve(BASE, { storage__pool_size: pool, storage__budget: budget }))[0]?.size;
+    expect(at('100G')).toBe('100g');
+    expect(at('100G', '50G')).toBe('100g');
+    expect(at('250G')).toBe('250g');
+    // 107374182400 bytes, the live pool's image exactly: an apply leaves it as it is
+    expect(disks.units(resolve(BASE, { storage__pool_size: '100G' }))[0]?.size).toBe('100g');
+  });
+
   test('published ports only for one person without a gate', () => {
     const one = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
     const text = `${one}\n[agents.publish]\nt3 = 7101\n`;

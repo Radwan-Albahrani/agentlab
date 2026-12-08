@@ -25,6 +25,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
+import * as builder from './builder.ts';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './config.ts';
 import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
@@ -185,6 +186,7 @@ export function environment(cfg: Cluster): Record<string, string> {
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
     TZ: cfg.timezone,
+    ...builder.env(cfg), // its builds and checks' caches in the agents' pool
   };
 }
 
@@ -274,7 +276,7 @@ export function dockerShim(): string {
     `      run|create) cmd=$2; shift 2; exec ${DOCKER} container "$cmd" ${pool} "$@" ;;\n` +
     '    esac ;;\n' +
     'esac\n' +
-    "# builds run in BuildKit's own daemon, outside the pool\n" +
+    "# builds run in BuildKit's own container, outside the memory pool\n" +
     `exec ${DOCKER} "$@"\n`
   );
 }

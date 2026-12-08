@@ -4,6 +4,13 @@ import { z } from 'zod';
 
 // Every image, container and volume agentlab's checks and tests make carries this label.
 export const CHECK_LABEL = 'agentlab.check';
+// A volume bound to a folder in the agents' pool carries this: du counts it there, and removing it would leave its files.
+export const POOL_LABEL = 'agentlab.pool';
+
+// agentlab's own BuildKit, a docker-container builder whose state volume is bound to the build-cache folder in the
+// agents' pool, so the build cache counts in the pool's cap; without a pool, builds use Docker's own builder.
+export const BUILDER = 'agentlab';
+export const BUILDER_VOLUME = `buildx_buildkit_${BUILDER}0_state`;
 
 const Image = z.object({
   ID: z.string(),
@@ -58,8 +65,15 @@ export function imageBytes(df: SystemDf): number {
   return unique + Math.max(0, ...ours.map((i) => dockerBytes(i.SharedSize)));
 }
 
+function inPool(v: Pick<DfVolume, 'Labels'>): boolean {
+  return POOL_LABEL in labelsOf(v.Labels);
+}
+
+// agentlab's volumes in Docker's own store (those bound into the pool are measured there).
 export function volumeBytes(df: SystemDf): number {
-  return (df.Volumes ?? []).filter(isAgentlabVolume).reduce((n, v) => n + dockerBytes(v.Size), 0);
+  return (df.Volumes ?? [])
+    .filter((v) => isAgentlabVolume(v) && !inPool(v))
+    .reduce((n, v) => n + dockerBytes(v.Size), 0);
 }
 
 export function buildCacheBytes(df: SystemDf): number {
@@ -111,19 +125,25 @@ export function unusedImages(df: SystemDf, built: ReadonlySet<string> = new Set(
   });
 }
 
-// agentlab's volumes (named agentlab-*, or labelled CHECK_LABEL) no container uses.
+// agentlab's volumes (named agentlab-*, or labelled CHECK_LABEL) no container uses, but those bound into the pool.
 export function unusedVolumes(df: SystemDf): Removal[] {
   return (df.Volumes ?? [])
-    .filter((v) => isAgentlabVolume(v) && v.Links === '0')
+    .filter((v) => isAgentlabVolume(v) && !inPool(v) && v.Links === '0')
     .map((v) => ({ name: v.Name, bytes: dockerBytes(v.Size) }));
 }
 
-export function gcPlan(df: SystemDf, cacheCap: number, built: ReadonlySet<string> = new Set()): GcPlan {
+// `cache`: the build cache's bytes, Docker's own builder's unless agentlab's builder holds it in the pool.
+export function gcPlan(
+  df: SystemDf,
+  cacheCap: number,
+  built: ReadonlySet<string> = new Set(),
+  cache = buildCacheBytes(df),
+): GcPlan {
   return {
     images: unusedImages(df, built),
     volumes: unusedVolumes(df),
     cacheCap,
-    cacheOver: Math.max(0, buildCacheBytes(df) - cacheCap),
+    cacheOver: Math.max(0, cache - cacheCap),
   };
 }
 
@@ -139,9 +159,10 @@ export const BUILT_DANGLING: readonly string[][] = [SOURCE_LABEL, CHECK_LABEL].m
   `label=${label}`,
 ]);
 
-// BuildKit's cache pruned down to its cap (Docker 28 and later; --keep-storage before).
-export function pruneCache(cap: number, old = false): string[] {
-  return ['docker', 'builder', 'prune', '-f', old ? '--keep-storage' : '--max-used-space', String(cap)];
+// BuildKit's cache pruned down to its cap (Docker 28 and later; --keep-storage before): `builder`'s, or Docker's own.
+export function pruneCache(cap: number, old = false, builder = ''): string[] {
+  const which = builder ? ['buildx', 'prune', '--builder', builder] : ['builder', 'prune'];
+  return ['docker', ...which, '-f', old ? '--keep-storage' : '--max-used-space', String(cap)];
 }
 
 // What a prune printed it freed ("Total:	1.2GB"), 0 when it does not say.

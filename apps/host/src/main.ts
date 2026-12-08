@@ -1,6 +1,6 @@
 // The host program, one per unit: `watch` (the sensing loops, the host queue's workers and the host API for the hub),
-// `throttle` (the heavy-job broker), `mount-storage` (boot-time disk mounts), `scan` (the storage breakdown) and `budget`
-// (the disk budget's measurement), each run in a unit of its own by the watcher, `janitor` and `deps-upgrade` (each
+// `throttle` (the heavy-job broker), `scan` (the storage breakdown) and `budget` (the disk budget's measurement), each
+// run in a unit of its own by the watcher, `janitor` and `deps-upgrade` (each
 // chore's work, in a process its job starts, ending with its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
 import { ClusterFile, type ClusterJson } from '@agentlab/platform/cluster';
 import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
@@ -15,7 +15,6 @@ import { syncSchedules } from './jobs/schedules.ts';
 import { FAILED, handlers, RESULT, STEP } from './jobs/worker.ts';
 import { janitor } from './janitor/janitor.ts';
 import { migrate } from './migrate.ts';
-import { mountStorage } from './mount-storage.ts';
 import { run } from './run.ts';
 import { SOURCES } from './deps/sources.ts';
 import {
@@ -149,13 +148,6 @@ async function main(argv: string[]): Promise<number> {
     case 'throttle':
       await mainThrottle(logger('host-throttle'));
       return 0;
-    case 'mount-storage':
-      return mountStorage(
-        CLUSTER_PATH,
-        run,
-        (l) => process.stdout.write(`${l}\n`),
-        (l) => process.stderr.write(`${l}\n`),
-      );
     case 'scan': {
       const log = logger('host-scan');
       await scan(hostOf(await clusterOf(log), log, NO_QUEUE));
@@ -201,7 +193,7 @@ async function main(argv: string[]): Promise<number> {
       break;
   }
   process.stderr.write(
-    'usage: host watch | throttle | mount-storage | scan | budget | janitor [--dry] [--why <reason>] | deps-upgrade\n',
+    'usage: host watch | throttle | scan | budget | janitor [--dry] [--why <reason>] | deps-upgrade\n',
   );
   return 2;
 }

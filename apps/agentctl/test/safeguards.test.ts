@@ -225,7 +225,7 @@ test('doctor checks each safeguard and the nightly backups', () => {
   } as unknown as Cluster;
   writeFileSync(guards.files.script, guards.script(c));
   writeFileSync(guards.files.journald, guards.journald());
-  writeFileSync(guards.files.dockerDaemon, guards.daemonJson('{}', '4GB') ?? '');
+  writeFileSync(guards.files.dockerDaemon, guards.daemonJson('{}', '8GB') ?? '');
   writeFileSync(guards.files.fstrimLog, `${Math.floor(Date.now() / 1000)} ok; /: 1 GiB trimmed\n`);
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
   spyOn(doctor.host, 'active').mockImplementation(() => true);
@@ -388,7 +388,7 @@ test("BuildKit's GC is set in daemon.json at the build cache's cap, every other 
   expect(guards.keepStorage(2 ** 30 + 2 ** 29)).toBe('1536MB');
   await guards.ensureBuildkitGc(c, new Plan(false));
   const got = JSON.parse(readFileSync(guards.files.dockerDaemon, 'utf8')) as Record<string, unknown>;
-  expect(got).toEqual({ ...live, builder: { gc: { enabled: true, defaultKeepStorage: '4GB' } } });
+  expect(got).toEqual({ ...live, builder: { gc: { enabled: true, defaultKeepStorage: '8GB' } } });
   expect(calls).toEqual([]);
   OUT.changes = [];
   await guards.ensureBuildkitGc(c, new Plan(false));
@@ -428,7 +428,7 @@ test('doctor checks the journal, BuildKit’s GC and that the trim ran ok in the
   spyOn(util.clock, 'now').mockReturnValue(now);
   const files: Record<string, string> = {
     [guards.files.journald]: guards.journald(),
-    [guards.files.dockerDaemon]: '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "4GB"}}}',
+    [guards.files.dockerDaemon]: '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "8GB"}}}',
     [guards.files.fstrimLog]: `${now - 3600} ok; /: 1 GiB trimmed\n`,
     '/proc/uptime': '7200.0 1.0\n',
   };

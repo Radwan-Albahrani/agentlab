@@ -754,6 +754,43 @@ function oneCrossing(file: AlertsFile, notices: AlertNotice[]): AlertNotice[] {
   return notices.filter((n) => !drop.has(n.id));
 }
 
+// The WSL disk filling (the pool's image, Docker's store and the OS share it): the same two levels as the budget.
+export function wslReadings(d: disk.Disk, file: AlertsFile, agents: string[]): Reading[] {
+  const pct = Math.round(d.pct);
+  const left = `The WSL disk has ${disk.gb(d.free)} free of ${disk.gb(d.size)}.`;
+  const why = 'Docker images and logs outside the pool fill it too.';
+  return levels(
+    file,
+    'storage:wsl',
+    d.pct,
+    {
+      alert: {
+        title: `WSL disk ${pct}% full`,
+        body: `${left} ${why} At ${disk.BLOCK_AT}% (or under ${disk.gb(disk.BLOCK_FREE)} free) new builds and heavy jobs are blocked. ${FREE}`,
+      },
+      recovered: { title: `WSL disk back to ${pct}%`, body: left },
+      tell: {
+        agents,
+        text:
+          `Notice from agentlab: the machine's disk is ${pct}% full. ${KEEP_SMALL} Past ${disk.BLOCK_AT}% new builds, ` +
+          'installs and test runs are refused until space is freed.',
+      },
+    },
+    {
+      alert: {
+        title: `WSL disk ${pct}% full: new builds blocked`,
+        body: `${left} New builds and heavy jobs are blocked until space is freed. ${why} ${FREE}`,
+      },
+      tell: {
+        agents,
+        text:
+          `Notice from agentlab: the machine's disk is ${pct}% full, so new builds, installs and test runs are ` +
+          `refused until space is freed. ${KEEP_SMALL}`,
+      },
+    },
+  );
+}
+
 export function budgetReadings(b: disk.Budget, file: AlertsFile, agents: string[]): Reading[] {
   const pct = Math.round(b.pct);
   const used = `agentlab uses ${disk.gb(b.used)} of its ${disk.gb(b.budget)} disk budget (${b.pct}%).`;
@@ -848,7 +885,9 @@ export function storageReadings(
   const b = usage?.budget;
   if (b && at - b.at <= disk.STALE_S) {
     const everyone = cluster.agents.filter((a) => a.id && a.path).map((a) => a.id);
-    out.push(...budgetReadings(b, file, hostAgent ? [...everyone, HOST_AGENT] : everyone));
+    const told = hostAgent ? [...everyone, HOST_AGENT] : everyone;
+    out.push(...budgetReadings(b, file, told));
+    if (b.wsl) out.push(...wslReadings(b.wsl, file, told));
   }
   const shares = sharesOf(usage, cluster, at);
   if (!shares.length) return out; // nothing fresh to say about them: open incidents wait
@@ -859,7 +898,7 @@ export function storageReadings(
   }
   const gone = { title: '', body: '' };
   for (const key of open(file, 'storage')) {
-    if (seen.has(key) || key.startsWith('storage:budget')) continue;
+    if (seen.has(key) || key.startsWith('storage:budget') || key.startsWith('storage:wsl')) continue;
     out.push({ key, kind: 'storage', event: 'good', alert: gone, recovered: gone, quiet: true }); // its disk is gone
   }
   return out;

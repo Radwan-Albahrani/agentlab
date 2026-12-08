@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'nod
 import { basename, join, relative, resolve } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Usage, Use } from '@agentlab/core/host';
-import { BLOCK_AT, Budget, gb, levelOf, refusal, STALE_S } from '@agentlab/core/storage';
+import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_S, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import { agentsOf, type Host } from '../context.ts';
 import { unitActive } from '../run.ts';
@@ -30,6 +30,7 @@ type Row = NonNullable<Usage['scan']>['items'][number];
 export interface StorageState {
   alerted?: Record<string, number>; // storage key -> level last alerted
   unmounted?: string[];
+  wsl?: Level; // the WSL disk's level last seen
 }
 
 // The mount points in /proc/self/mounts, in order (the last mount at a path is the one in use).
@@ -91,6 +92,16 @@ export async function alert(host: Host, state: StorageState, key: string, label:
     host.store.event('alert', `${label} back to ${pct.toFixed(0)}%`);
   }
   if (change) alerted[key] = change[1];
+}
+
+// The WSL disk rising to its warn or block level: the cleanup, with the Docker GC (agentlab's unused images, the build
+// cache past its share), runs now, once per rise.
+export async function wslCleanup(host: Host, state: StorageState, d: Disk): Promise<void> {
+  const was = state.wsl ?? 'ok';
+  state.wsl = d.level;
+  if (d.level === 'ok' || d.level === was || worst(d.level, was) !== d.level) return;
+  await host.enqueue.janitor(`WSL disk at ${Math.round(d.pct)}%`);
+  host.store.event('cleanup', `Cleanup started: WSL disk at ${Math.round(d.pct)}% (${gb(d.free)} free)`);
 }
 
 // {fs: as mounted at `mount`, converted: when its btrfs conversion finished}, what is known of each.
@@ -333,7 +344,10 @@ export async function check(host: Host, state: StorageState): Promise<void> {
   state.unmounted = unmounted;
   for (const [unit, use] of Object.entries(units))
     if (use) await alert(host, state, unit, `${basename(unit)} disk`, use);
-  await alert(host, state, '_server', 'Server disk', hostUsage(host.paths.data));
+  const wsl = lastBudget(host.store)?.wsl;
+  if (wsl)
+    await wslCleanup(host, state, wsl); // its alerts are the budget's (alerts.ts)
+  else await alert(host, state, '_server', 'Server disk', hostUsage(host.paths.data));
   const scan = snapshot.scan;
   const scanned = scan?.stored ? scan.at : 0; // an older scan measured file sizes
   if (now() - scanned > SCAN_EVERY_S || cleanedSince(host, scanned)) await startScan(host);

@@ -13,7 +13,7 @@ import {
   walk,
   type Ioctl,
 } from '../src/watch/stored.ts';
-import type { Budget } from '@agentlab/core/storage';
+import { type Budget, diskOf, levelOf } from '@agentlab/core/storage';
 import * as storage from '../src/watch/storage.ts';
 import { fakeHost, write } from './helpers.ts';
 
@@ -40,6 +40,24 @@ describe('fill alerts', () => {
       '💾 sara disk 92% full',
       '💾 sara disk 85% full',
     ]);
+  });
+
+  test('the WSL disk rising to its warn or block level runs the cleanup (the Docker GC with it), once per rise', async () => {
+    const { host, enqueued } = fakeHost();
+    const state: storage.StorageState = {};
+    const G = 1e9;
+    await storage.wslCleanup(host, state, diskOf(30 * G, 20 * G));
+    expect(enqueued).toEqual([]);
+    await storage.wslCleanup(host, state, diskOf(30 * G, 7 * G)); // 77% used, but under 8 GB free: warn
+    await storage.wslCleanup(host, state, diskOf(30 * G, 6 * G));
+    expect(enqueued.map((e) => e.kind)).toEqual(['janitor']);
+    await storage.wslCleanup(host, state, diskOf(30 * G, 3 * G)); // under 4 GB free: block
+    expect(enqueued).toHaveLength(2);
+    await storage.wslCleanup(host, state, diskOf(30 * G, 6 * G)); // easing back: nothing new
+    expect(enqueued).toHaveLength(2);
+    expect(host.store.events(['cleanup']).map((e) => e.title)[0]).toBe(
+      'Cleanup started: WSL disk at 95% (3.0 GB free)',
+    );
   });
 });
 
@@ -137,14 +155,19 @@ test('the storage check reports every agent', async () => {
 describe('the disk budget', () => {
   const GB = 1e9;
   // the agents' part: `bytes` of a `cap` (0: no share to speak of)
-  const budgetAt = (pct: number, at: number, bytes = 0, cap = 0): Budget => ({
-    at,
-    budget: 100 * GB,
-    used: pct * GB,
-    pct,
-    level: pct >= 95 ? 'block' : pct >= 80 ? 'warn' : 'ok',
-    parts: [{ key: 'pool', label: 'Agents', bytes, cap }],
-  });
+  const budgetAt = (pct: number, at: number, bytes = 0, cap = 0): Budget => {
+    const level = levelOf(pct, 100);
+    return {
+      at,
+      budget: 100 * GB,
+      used: pct * GB,
+      pct,
+      pool: level,
+      level,
+      parts: [{ key: 'pool', label: 'Agents', bytes, cap, inPool: true }],
+      wsl: null,
+    };
+  };
 
   test('measured again only once it is old or a cleanup ran since', async () => {
     const { host, calls } = fakeHost();
@@ -164,7 +187,7 @@ describe('the disk budget', () => {
     host.store.dump('usage.json', { budget: budgetAt(96, t) });
     const all = storage.heavyRefusals(host.store, shared, 'This build', t);
     expect([...all.keys()].sort()).toEqual(['omar', 'sara']);
-    expect(all.get('sara')).toStartWith('This build refused: agentlab uses 96 GB of its 100 GB disk budget');
+    expect(all.get('sara')).toStartWith("This build refused: agentlab's pool uses 96 GB of its 100 GB budget");
     expect(storage.budgetRefusal(host.store, 'The backup', t)).toStartWith('The backup refused:');
     expect(storage.heavyRefusals(host.store, shared, 'This build', t + 3600).size).toBe(0);
     host.store.dump('usage.json', { budget: budgetAt(70, t, 59 * GB, 62 * GB) });

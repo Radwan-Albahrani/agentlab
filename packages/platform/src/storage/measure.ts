@@ -1,27 +1,31 @@
-// Measuring the budget on the host (as root): the pool by what its filesystem holds, folders with du, agentlab's
-// Docker share from Docker's own accounting, journald from journalctl.
-import { summarize, type Budget, type PartKey } from '@agentlab/core/storage';
+// Measuring the budget on the host (as root): the pool by what its filesystem holds, the folders kept in it with du,
+// agentlab's images from Docker's own accounting, journald from journalctl, and on WSL the distro's disk.
+import { diskOf, PART_OF, poolFolders, summarize, type Budget, type Disk, type PartKey } from '@agentlab/core/storage';
 import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { sizeBytes, type ClusterJson } from '../cluster/index.ts';
-import { buildCacheBytes, imageBytes, SystemDf, volumeBytes } from './docker.ts';
+import { BUILDER, buildCacheBytes, imageBytes, SystemDf, volumeBytes } from './docker.ts';
+import { onWsl } from './wsl.ts';
 
-export const RELEASES = '/opt/agentlab/releases';
-export const BUN_ROOT = '/opt/agentlab/bun';
 export const CONTAINER_LOGS = '/var/lib/docker/containers';
 export const MOUNTS = '/proc/self/mounts';
+
+// A folder kept in the pool: where it belongs ('' for none) and its subvolume there, once made.
+export interface Kept {
+  part: PartKey;
+  path: string;
+  sub: string;
+}
 
 export interface Places {
   budget: number; // bytes
   pools: string[]; // the agents' disks' mount points (the shared pool, or the people's disks)
   folders: string[]; // the agents' plain folder, when there is no disk
-  hostAgent: string; // the host agent's folder ('' when it is off)
-  releases: string[];
-  queues: string;
-  backups: string;
+  kept: Kept[];
+  root: string; // the WSL distro's disk to measure ('' off WSL)
 }
 
-export function placesOf(c: ClusterJson, releases = RELEASES, bunRoot = BUN_ROOT): Places {
+export function placesOf(c: ClusterJson, wsl = onWsl()): Places {
   const pools =
     c.storage.mode === 'per-person'
       ? [...new Set(c.agents.map((a) => a.storage_unit).filter(Boolean))]
@@ -32,10 +36,12 @@ export function placesOf(c: ClusterJson, releases = RELEASES, bunRoot = BUN_ROOT
     budget: sizeBytes(c.storage.budget || '100g'),
     pools,
     folders: pools.length ? [] : [join(c.data, 'agents')],
-    hostAgent: c.host_agent?.folder ?? '',
-    releases: [releases, bunRoot],
-    queues: join(c.data, 'queues'),
-    backups: join(c.data, 'backups'),
+    kept: poolFolders(c.data, c.host_agent?.folder ?? '').map(([name, path, sub]) => ({
+      part: PART_OF[name],
+      path,
+      sub,
+    })),
+    root: wsl ? '/' : '',
   };
 }
 
@@ -130,29 +136,51 @@ export function dockerDf(exec: Run = run): SystemDf | null {
   }
 }
 
-// The pool holds its agents, and the host agent's home and the backups once they moved in: they are counted as their
-// own parts, so the agents' part is what the pool's filesystem holds less them.
+// The pool holds its agents and the folders kept in it: those count as their own parts, so the agents' part is what
+// the pool's filesystem holds less them. A folder not moved in yet counts where it is; so does the build cache in
+// Docker's own builder, where there is no pool for it.
 export function measureParts(p: Places, exec: Run = run, mounts = MOUNTS): Partial<Record<PartKey, number>> {
   const df = dockerDf(exec);
-  const hostAgent = p.hostAgent ? du(p.hostAgent, exec) : 0;
-  const backups = du(p.backups, exec);
   const pools = new Set(p.pools.map((m) => sourceOf(m, mounts)).filter(Boolean));
   const inPool = (path: string): boolean => Boolean(path) && pools.has(sourceOf(path, mounts));
   const held = p.pools.reduce((n, m) => n + (existsSync(m) ? fsUsed(m) : 0), 0);
-  const moved = (inPool(p.hostAgent) ? hostAgent : 0) + (inPool(p.backups) ? backups : 0);
+  const out: Partial<Record<PartKey, number>> = {};
+  let moved = 0;
+  let cacheInPool = false;
+  for (const k of p.kept) {
+    const where = k.path || (existsSync(k.sub) ? k.sub : '');
+    const bytes = du(where, exec);
+    out[k.part] = (out[k.part] ?? 0) + bytes;
+    if (inPool(where)) moved += bytes;
+    if (k.part === 'build-cache' && where) cacheInPool = true;
+  }
+  if (!cacheInPool) out['build-cache'] = df ? buildCacheBytes(df) : 0;
+  out.volumes = (out.volumes ?? 0) + (df ? volumeBytes(df) : 0);
   return {
+    ...out,
     pool: Math.max(0, held - moved) + p.folders.reduce((n, f) => n + du(f, exec), 0),
-    'host-agent': hostAgent,
-    backups,
     images: df ? imageBytes(df) : 0,
-    'build-cache': df ? buildCacheBytes(df) : 0,
-    volumes: df ? volumeBytes(df) : 0,
-    releases: p.releases.reduce((n, r) => n + du(r, exec), 0),
-    queues: du(p.queues, exec),
     logs: journalBytes(exec) + containerLogBytes(),
   };
 }
 
+// The build cache the GC holds to its cap: agentlab's builder's, once its folder is in the pool, else Docker's own.
+export function buildCache(c: ClusterJson, df: SystemDf, exec: Run = run): { builder: string; bytes: number } {
+  const sub = poolFolders(c.data, '').find(([name]) => name === 'build-cache')?.[2] ?? '';
+  return existsSync(sub) ? { builder: BUILDER, bytes: du(sub, exec) } : { builder: '', bytes: buildCacheBytes(df) };
+}
+
+// The disk `root` is on, as the levels read it; null for none.
+export function diskAt(root: string): Disk | null {
+  if (!root) return null;
+  try {
+    const s = statfsSync(root);
+    return diskOf(s.blocks * s.bsize, s.bavail * s.bsize);
+  } catch {
+    return null;
+  }
+}
+
 export function measure(p: Places, exec: Run = run, at = Date.now() / 1000): Budget {
-  return summarize(p.budget, measureParts(p, exec), at);
+  return summarize(p.budget, measureParts(p, exec), at, diskAt(p.root));
 }

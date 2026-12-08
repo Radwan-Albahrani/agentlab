@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Container } from '@agentlab/core/host';
-import type { Budget } from '@agentlab/core/storage';
+import { type Budget, type Disk, diskOf, levelOf, worst } from '@agentlab/core/storage';
 import { stamp } from '@agentlab/t3/db';
 import { FakeT3Db } from '@agentlab/t3/db/fake';
 import * as alerts from '../src/watch/alerts.ts';
@@ -471,18 +471,46 @@ describe('the disk budget and agents disks', () => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   });
 
-  function budgetAt(pct: number, at: number): Budget {
+  function budgetAt(pct: number, at: number, wsl: Disk | null = null): Budget {
     const used = pct * GB;
-    const part = (key: Budget['parts'][number]['key'], label: string, bytes: number) => ({ key, label, bytes, cap: 0 });
+    const part = (key: Budget['parts'][number]['key'], label: string, bytes: number) => ({
+      key,
+      label,
+      bytes,
+      cap: 0,
+      inPool: true,
+    });
+    const level = levelOf(pct, 100);
     return {
       at,
       budget: 100 * GB,
       used,
       pct,
-      level: pct >= 95 ? 'block' : pct >= 80 ? 'warn' : 'ok',
-      parts: [part('pool', "Agents' storage", used * 0.6), part('images', 'Docker images', used * 0.4)],
+      pool: level,
+      level: wsl ? worst(level, wsl.level) : level,
+      parts: [part('pool', "Agents' storage", used * 0.6), part('host-agent', 'Host agent', used * 0.4)],
+      wsl,
     };
   }
+
+  test('the WSL disk filling alerts and blocks on its own, at the same levels, by % or by what is left', () => {
+    const fake = storageHost();
+    const file = alerts.load(fake.host);
+    const t = 2_000_000;
+    const at = (free: number) =>
+      alerts.storageReadings({ budget: budgetAt(40, t, diskOf(120 * GB, free)) }, file, fake.cfg, false, t);
+    const wsl = (rs: ReturnType<typeof at>) => rs.filter((r) => r.key.startsWith('storage:wsl'));
+    expect(wsl(at(60 * GB)).map((r) => r.event)).toEqual(['good', 'good']);
+    const [warn, block] = wsl(at(3.5 * GB));
+    expect([warn?.event, block?.event]).toEqual(['bad', 'bad']);
+    expect(block?.alert.title).toBe('WSL disk 97% full: new builds blocked');
+    expect(warn?.alert.body).toContain('The WSL disk has 3.5 GB free of 120 GB.');
+    expect(
+      at(3.5 * GB)
+        .filter((r) => r.key.startsWith('storage:budget'))
+        .map((r) => r.event),
+    ).toEqual(['good', 'good']); // the pool has room
+  });
 
   function storageHost(): Fake {
     const fake = fakeHost();
@@ -520,7 +548,7 @@ describe('the disk budget and agents disks', () => {
     const fake = storageHost();
     const file = alerts.load(fake.host);
     const [warn, block] = alerts.budgetReadings(budgetAt(96, 0), file, ['sara']);
-    expect(warn?.alert.body).toContain("Largest: agents' storage 58 GB, docker images 38 GB.");
+    expect(warn?.alert.body).toContain("Largest: agents' storage 58 GB, host agent 38 GB.");
     expect(block?.alert.body).toContain('New builds and heavy jobs are blocked until space is freed.');
     expect(block?.tell?.text).toContain('new builds, installs and test runs are refused');
     expect(alerts.storageReadings({ budget: budgetAt(96, 0) }, file, fake.cfg, false, 3600)).toEqual([]);
@@ -565,7 +593,7 @@ describe('the disk budget and agents disks', () => {
     const t = 3_000_000;
     const budget: Budget = {
       ...budgetAt(70, t),
-      parts: [{ key: 'pool', label: 'Agents', bytes: 59 * GB, cap: 62 * GB }],
+      parts: [{ key: 'pool', label: 'Agents', bytes: 59 * GB, cap: 62 * GB, inPool: true }],
     };
     const got = alerts.apply(fake.host, file, alerts.storageReadings({ budget }, file, fake.cfg, false, t), t);
     expect(got.map((n) => [n.key, n.title])).toEqual([
