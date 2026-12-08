@@ -115,6 +115,26 @@ test("the web app takes values only from core's rule modules, which import no ot
   ]);
 });
 
+test('the web app imports only ui and core; features meet through their index, shared sits below them', () => {
+  const r = tree({
+    'apps/web/src/features/docket/index.ts': "export { useBoard } from './hooks/board';\n",
+    'apps/web/src/features/docket/hooks/board.ts':
+      "import { say } from '@agentlab/ui';\nexport const useBoard = say;\n",
+    'apps/web/src/features/inbox/screens/Inbox.tsx':
+      "import { useBoard } from '../../docket';\nimport { useBoard as b } from '../../docket/hooks/board';\nexport { useBoard, b };\n",
+    'apps/web/src/features/inbox/screens/Shell.tsx': "import { Shell } from '../../../app/Shell';\nexport { Shell };\n",
+    'apps/web/src/shared/utils/x.ts': "import { useBoard } from '../../features/docket';\nexport { useBoard };\n",
+    'apps/web/src/app/Shell.tsx':
+      "import type { Run } from '@agentlab/platform/runs';\nimport { useBoard } from '../features/docket';\nconst Inbox = () => import('../features/inbox/screens/Inbox');\nexport { useBoard, Inbox };\nexport type { Run };\n",
+  });
+  expect(check(r)).toEqual([
+    'apps/web/src/app/Shell.tsx: imports @agentlab/platform/runs; the web app imports only @agentlab/ui and @agentlab/core',
+    'apps/web/src/features/inbox/screens/Inbox.tsx: imports apps/web/src/features/docket/hooks/board.ts; another feature is reached only through its index.ts',
+    'apps/web/src/features/inbox/screens/Shell.tsx: imports apps/web/src/app/Shell.tsx; a feature never imports the app',
+    'apps/web/src/shared/utils/x.ts: imports apps/web/src/features/docket/index.ts; shared sits below the features and the app',
+  ]);
+});
+
 test('pairing with T3 and signing in to it go through @agentlab/t3/auth alone', () => {
   const r = tree({
     'packages/t3/package.json': manifest('@agentlab/t3'),

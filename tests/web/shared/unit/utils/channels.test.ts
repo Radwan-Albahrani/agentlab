@@ -13,7 +13,7 @@ import {
   peopleOn,
   showsLinking,
   triggersOf,
-} from '../../../../../apps/web/src/lib/channels';
+} from '../../../../../apps/web/src/shared/utils/channels';
 import { triggerProblem } from '@agentlab/core/channel-rules';
 
 test('a state reads as a pill; no state is the service not answering', () => {

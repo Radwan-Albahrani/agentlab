@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import type { IssueCard as DocketCard } from '@agentlab/core/docket';
-import { RunLine } from '../../../../apps/web/src/ds/IssueCard';
+import { RunLine } from '../../../../apps/web/src/features/docket/components/IssueCard';
 
 test("bug 10: counts a working run from when the run last moved, not from the issue's last edit", () => {
   const now = Date.now();

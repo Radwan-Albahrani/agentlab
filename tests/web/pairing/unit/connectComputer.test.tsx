@@ -1,12 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { ApiProvider } from '../../../../apps/web/src/api/provider';
+import { ApiProvider } from '../../../../apps/web/src/shared/api/provider';
 import type { Connector } from '@agentlab/core/accounts';
-import { AskProvider } from '../../../../apps/web/src/ds/index';
-import { copyText } from '../../../../apps/web/src/screens/act';
-import { ConnectComputer, startCommand, WAYS } from '../../../../apps/web/src/screens/connectComputer';
-import { ConnectorRow } from '../../../../apps/web/src/screens/signIns';
+import { AskProvider } from '@agentlab/ui';
+import { copyText } from '../../../../apps/web/src/shared/hooks/act';
+import { ConnectComputer, startCommand, WAYS } from '../../../../apps/web/src/features/pairing/screens/connectComputer';
+import { ConnectorRow } from '../../../../apps/web/src/features/sign-ins/screens/signIns';
 
-vi.mock('../../../../apps/web/src/screens/act', async (original) => ({
+vi.mock('../../../../apps/web/src/shared/hooks/act', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   copyText: vi.fn<(text: string, what?: string) => Promise<void>>(() => Promise.resolve()),
 }));

@@ -1,5 +1,5 @@
 import type { PoolAccount } from '@agentlab/core/accounts';
-import { poolDetail, usageWindows } from '../../../../apps/web/src/screens/signIns';
+import { poolDetail, usageWindows } from '../../../../apps/web/src/features/sign-ins/screens/signIns';
 
 const now = 1_800_000_000;
 const account: PoolAccount = {

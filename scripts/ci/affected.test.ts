@@ -16,7 +16,8 @@ const ws = [
   { name: '@agentlab/hub', dir: 'apps/hub', deps: ['@agentlab/queue', '@agentlab/files'] },
   { name: '@agentlab/gate', dir: 'apps/gate', deps: ['@agentlab/core'] },
   { name: '@agentlab/host', dir: 'apps/host', deps: ['@agentlab/files'] },
-  { name: '@agentlab/web', dir: 'apps/web', deps: ['@agentlab/core'] },
+  { name: '@agentlab/ui', dir: 'packages/ui', deps: [] },
+  { name: '@agentlab/web', dir: 'apps/web', deps: ['@agentlab/core', '@agentlab/ui'] },
 ];
 
 test('a change reaches its member and every member that depends on it, transitively', () => {
@@ -95,6 +96,13 @@ test("the web app runs its own checks, the hub's tests (they read its fixtures) 
   expect(s.tests).toBe('apps/hub');
   expect([s.web, s.e2e]).toEqual([true, true]);
   expect(s.images).toEqual([]);
+});
+
+test('the design system and the web lint config run the web checks only; the design system the browser too', () => {
+  const ui = select(['packages/ui/src/marks.tsx'], ws);
+  expect([ui.tests, ui.lint, ui.web, ui.e2e, ui.images]).toEqual(['', '', true, true, []]);
+  const config = select(['.oxlintrc.web.json'], ws);
+  expect([config.tests, config.lint, config.web, config.e2e, config.images]).toEqual(['', '', true, false, []]);
 });
 
 test("the web app's checks also run for a change that reaches the contracts it reads", () => {

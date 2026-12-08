@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { Markdown } from '../../../../../apps/web/src/ds/Markdown';
+import { Markdown } from '../../../../../apps/web/src/shared/components/Markdown';
 
 // A board's Markdown: its own files show as images (a Linear upload through Docket's file route, which holds the
 // key); any other image stays its alt text, so a page never loads from elsewhere.

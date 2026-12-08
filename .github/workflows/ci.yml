@@ -79,8 +79,8 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
           LINT: ${{ steps.setup.outputs.lint }}
         run: |
-          # the web app is the web part's, with its own config (never a nested one here)
-          [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ scripts/ | grep -vx apps/web/)
+          # the web app and its design system are the web part's, with their own config
+          [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/')
           # shellcheck disable=SC2086  # a space-separated list of folders
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
@@ -91,15 +91,15 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
-          paths=(apps/web/src/screens/* apps/web/vite.config.ts tests/web/*/ tests/web/playwright.config.ts tests/ui)
-          for p in apps/web/src/*; do [ "$p" = apps/web/src/screens ] || paths+=("$p"); done
+          paths=(apps/web/src/features/*/ apps/web/src/app apps/web/src/shared packages/ui/src apps/web/vite.config.ts
+            tests/web/*/ tests/web/playwright.config.ts tests/ui)
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
           echo "paths: ${mine[*]}"
           # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job; the config stays
-          # beside the app's own, as its overrides' paths are the app's
-          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' apps/web/.oxlintrc.json \
-            >apps/web/.oxlintrc.ci.json
-          scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint -c apps/web/.oxlintrc.ci.json --type-aware --deny-warnings "${mine[@]}"
+          # beside the web one, as its overrides' paths are the repo's
+          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.web.json \
+            >.oxlintrc.web.ci.json
+          scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
@@ -111,6 +111,8 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
       - run: scripts/ci/budget.sh 5 'typecheck (workspace)' -- bun check --no-script
+      - working-directory: packages/ui
+        run: ../../scripts/ci/budget.sh 3 'typecheck (ui)' -- bun check --no-script
       - working-directory: apps/web
         run: ../../scripts/ci/budget.sh 5 'typecheck (web)' -- bun check --no-script
       # the web app's tests (tests/web: unit and browser) and the design system's (tests/ui)
@@ -232,7 +234,7 @@ jobs:
             jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
           fi
           # shellcheck disable=SC2046  # the members' folders are words
-          bun scripts/ci/deal.ts measure $(printf '%s\n' apps/*/ packages/*/ scripts/ | grep -vx apps/web/) > .lint-timings.json
+          bun scripts/ci/deal.ts measure $(printf '%s\n' apps/*/ packages/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/') > .lint-timings.json
           jq -c . .lint-timings.json
       - if: hashFiles('.test-timings.json') != ''
         uses: actions/cache/save@v6.1.0
@@ -274,11 +276,11 @@ jobs:
         uses: ./.github/actions/setup
         with: { when: web, start: node_modules/.bin/oxlint }
       - if: steps.setup.outputs.needed == 'true'
-        # StyleX's rules alone, over the whole app (the lint shards run every other rule)
+        # StyleX's rules alone, over the whole app and its design system (the lint shards run every other rule)
         run: |
           jq '{"$schema", jsPlugins, env, ignorePatterns, plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("stylex/"))))}' \
-            apps/web/.oxlintrc.json >apps/web/.oxlintrc.ci.json
-          scripts/ci/budget.sh 5 'lint (web StyleX)' -- ./node_modules/.bin/oxlint -c apps/web/.oxlintrc.ci.json --deny-warnings apps/web
+            .oxlintrc.web.json >.oxlintrc.web.ci.json
+          scripts/ci/budget.sh 5 'lint (web StyleX)' -- ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --deny-warnings apps/web packages/ui
       - if: steps.setup.outputs.needed == 'true'
         working-directory: apps/web
         run: ../../scripts/ci/budget.sh 30 'build (web)' -- bun --bun vite build --logLevel warn

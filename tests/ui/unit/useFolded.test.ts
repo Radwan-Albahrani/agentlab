@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { useFolded } from '../../../apps/web/src/lib/useFolded';
+import { useFolded } from '@agentlab/ui';
 
 afterEach(() => {
   vi.restoreAllMocks();

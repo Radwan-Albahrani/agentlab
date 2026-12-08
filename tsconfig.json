@@ -29,5 +29,5 @@
     "scripts/*.ts",
     "scripts/ci/*.ts"
   ],
-  "exclude": ["apps/web"]
+  "exclude": ["apps/web", "packages/ui"]
 }

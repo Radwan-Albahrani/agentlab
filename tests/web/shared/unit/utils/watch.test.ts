@@ -14,7 +14,7 @@ import {
   watchLine,
   watchPill,
   WATCH_STATE,
-} from '../../../../../apps/web/src/lib/watch';
+} from '../../../../../apps/web/src/shared/utils/watch';
 
 const NOW = 1_800_000_000;
 

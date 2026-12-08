@@ -16,7 +16,7 @@ import {
   upcoming,
   toneFor,
   versionLabel,
-} from '../../../../../apps/web/src/lib/format';
+} from '../../../../../apps/web/src/shared/utils/format';
 
 describe('format', () => {
   const now = 1_800_000_000;

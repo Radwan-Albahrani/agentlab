@@ -18,4 +18,4 @@ playwright-report/
 .e2e-timings.json
 tests/web/.shard.txt
 tests/web/.report.json
-apps/web/.oxlintrc.ci.json
+.oxlintrc.web.ci.json

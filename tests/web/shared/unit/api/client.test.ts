@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { api, ApiError } from '../../../../../apps/web/src/api/client';
+import { api, ApiError } from '../../../../../apps/web/src/shared/api/client';
 import type { Board as DocketBoard } from '@agentlab/core/docket';
 
 // Docket's board is asked for again every few seconds: with the version the page has, so an unchanged board is a 304

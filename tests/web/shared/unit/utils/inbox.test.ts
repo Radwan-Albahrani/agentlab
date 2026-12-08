@@ -11,7 +11,7 @@ import {
   tabOf,
   unreadCounts,
   worthALook,
-} from '../../../../../apps/web/src/lib/inbox';
+} from '../../../../../apps/web/src/shared/utils/inbox';
 
 const need = (title: string, over: Partial<NeedItem> = {}): NeedItem => ({
   key: title,

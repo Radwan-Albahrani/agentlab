@@ -1,4 +1,4 @@
-import { answered, DECISION } from '../../../../../apps/web/src/lib/decision';
+import { answered, DECISION } from '../../../../../apps/web/src/shared/utils/decision';
 
 test('a decision is answered once: a yes is never done without the hub holding it first', () => {
   expect(DECISION.to('waiting', 'sending')).toBe('sending');
