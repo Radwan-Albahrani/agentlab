@@ -46,7 +46,7 @@ export const files = {
 };
 
 export const AUTOHEAL = 'agentlab-autoheal';
-export const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and hub/test.sh label their containers with it
+export const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and apps/web/test.sh label their containers with it
 export const FAILED_CHECKS = 6; // health checks failed in a row before a restart (several minutes)
 export const SYSTEM_RESERVE = '6G'; // system.slice's MemoryLow: the host's services keep this much
 

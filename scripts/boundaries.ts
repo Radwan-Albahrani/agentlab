@@ -92,6 +92,10 @@ const ONLY_IN: OnlyIn[] = [
 // A job's data is kept in its queue's append-only file: no secret value may be part of it.
 const JOB_SECRET = /\b(value|token|password|secret)\s*:\s*z\./;
 
+// per extension: a .ts file's `<T>(v: T) =>` is JSX to the tsx loader, and the rest of the file then misparses
+const transpilers = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }) };
+const transpilerFor = (file: string): Bun.Transpiler => (file.endsWith('.tsx') ? transpilers.tsx : transpilers.ts);
+
 function members(root: string): Member[] {
   return workspaceMembers(root).map((m) => ({
     name: m.name,
@@ -135,9 +139,32 @@ function cycles(list: Member[]): string[] {
 // The hub's web app reads the hub's answers as the contracts' types: it imports them as types only and never declares
 // one of their names again by hand. Values it takes only from core's rule modules, which import no other value (no
 // Zod), so the rules the backends check are the ones the web shows and nothing else of the workspace is bundled.
-const WEB = 'hub/web/src';
+const WEB = 'apps/web/src';
 const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
-const WEB_VALUES = /^@agentlab\/core\/(?:[a-z]+-rules|chat-apps|emoji)$/;
+const WEB_VALUES = /^@agentlab\/(?:core\/(?:[a-z]+-rules|chat-apps|emoji)|ui(?:\/[\w.]+)?)$/;
+const WEB_PACKAGES = /^@agentlab\/(?:core|ui)(?:\/|$)/;
+
+// The web app's layers: app composes features, a feature reaches another only through its index.ts, and shared sits
+// below both.
+function webLayer(rel: string): { layer: 'app' | 'shared' | 'feature' | 'other'; feature?: string } {
+  const m = /^apps\/web\/src\/(app|shared|features)\/(?:([^/]+)\/)?/.exec(rel);
+  if (!m) return { layer: 'other' };
+  if (m[1] === 'features') return { layer: 'feature', feature: m[2] ?? '' };
+  return { layer: m[1] === 'app' ? 'app' : 'shared' };
+}
+
+function webLayerProblem(rel: string, target: string): string | undefined {
+  const from = webLayer(rel);
+  const to = webLayer(target);
+  if (from.layer === 'shared' && (to.layer === 'feature' || to.layer === 'app'))
+    return `${rel}: imports ${target}; shared sits below the features and the app`;
+  if (from.layer === 'feature' && to.layer === 'app')
+    return `${rel}: imports ${target}; a feature never imports the app`;
+  const index = new RegExp(`^apps/web/src/features/${to.feature ?? ''}/index\\.tsx?$`);
+  if (from.layer === 'feature' && to.layer === 'feature' && from.feature !== to.feature && !index.test(target))
+    return `${rel}: imports ${target}; another feature is reached only through its index.ts`;
+  return undefined;
+}
 const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps|emoji)\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
@@ -160,8 +187,25 @@ function webProblems(root: string, contracts: string[]): string[] {
   for (const file of sources(root, WEB)) {
     const rel = relative(root, file).split(sep).join('/');
     const code = readFileSync(file, 'utf8');
+    // types too, which the transpiler's scan leaves out
+    for (const m of code.matchAll(/(?:\bfrom\s+|\bimport\(\s*)'(@agentlab\/[^']+)'/g)) {
+      if (!WEB_PACKAGES.test(m[1] ?? ''))
+        problems.push(`${rel}: imports ${m[1]}; the web app imports only @agentlab/ui and @agentlab/core`);
+    }
+    for (const { path, kind } of transpilerFor(file).scanImports(code)) {
+      if (!path.startsWith('.') || kind === 'dynamic-import') continue;
+      const target = relative(root, resolve(dirname(file), path))
+        .split(sep)
+        .join('/');
+      // the file it names: as written, with an extension, or a folder's index
+      const at = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
+        .map((x) => target + x)
+        .find((p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile());
+      const problem = webLayerProblem(rel, at ?? target);
+      if (problem) problems.push(problem);
+    }
     for (const m of code.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+'(@agentlab\/[^']+)'/gm)) {
-      if (!WEB_VALUES.test(m[1] ?? ''))
+      if (WEB_PACKAGES.test(m[1] ?? '') && !WEB_VALUES.test(m[1] ?? ''))
         problems.push(`${rel}: imports ${m[1]} as a value; the web app takes types, and values only from core's rules`);
     }
     for (const m of code.matchAll(/^(?:export\s+)?(?:interface|type)\s+(\w+)\b/gm)) {
@@ -174,8 +218,6 @@ function webProblems(root: string, contracts: string[]): string[] {
 export function check(root: string): string[] {
   const list = members(root);
   const byName = new Map(list.map((m) => [m.name, m]));
-  // per extension: a .ts file's `<T>(v: T) =>` is JSX to the tsx loader, and the rest of the file then misparses
-  const transpilers = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }) };
   const problems = cycles(list.filter((m) => m.kind === 'package'));
   for (const m of list) {
     for (const dep of m.deps) {
@@ -188,7 +230,7 @@ export function check(root: string): string[] {
     for (const file of sources(root, m.dir)) {
       const rel = relative(root, file).split(sep).join('/');
       const code = readFileSync(file, 'utf8');
-      const transpiler = file.endsWith('.tsx') ? transpilers.tsx : transpilers.ts;
+      const transpiler = transpilerFor(file);
       for (const { path } of transpiler.scanImports(code)) {
         if (path.startsWith('@agentlab/')) {
           const name = path.split('/').slice(0, 2).join('/');

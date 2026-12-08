@@ -9,8 +9,9 @@ updates:
     commit-message: { prefix: ci }
     groups: { actions: { patterns: ["*"] } }
 
+  # the web app's pins (a member of the one workspace and its bun.lock); the host's deps-upgrade job moves the rest
   - package-ecosystem: bun
-    directory: /hub/web
+    directory: /apps/web
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     commit-message: { prefix: "chore(deps)" }

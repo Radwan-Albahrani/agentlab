@@ -48,10 +48,10 @@ pull request title is the commit message: write it in the same format.
 
 Each agentlab host moves the workspace's packages, Bun and Valkey itself: a daily job takes versions at least 7 days
 old, runs the checks on them and keeps only what passes (`apps/host/src/deps`). Dependabot opens grouped weekly updates
-for Actions, the hub web app's bun packages and the Docker base images. Its
-automatic *security* fix pull requests for the hub fail: they run as npm and can't rewrite `bun.lock`. When an alert
-names a hub package, bump it in `hub/web/package.json`, run `bun install` in the hub's pinned Bun image (see
-`hub/test.sh`) to update `bun.lock`, and check with `hub/test.sh all`; or wait for the weekly bun update.
+for Actions, the web app's bun packages and the Docker base images. Its
+automatic *security* fix pull requests for the web app fail: they run as npm and can't rewrite `bun.lock`. When an
+alert names a web package, bump it in `apps/web/package.json`, run `bun install` at the root to update `bun.lock`, and
+check with `apps/web/test.sh all`; or wait for the weekly bun update.
 
 ## Code style
 
@@ -61,8 +61,8 @@ names a hub package, bump it in `hub/web/package.json`, run `bun install` in the
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,
   `scripts/boundaries.ts` for who may import whom) must pass; tests are `bun test`.
 - Shell: `set -eu`, passes `shellcheck`.
-- Hub web: TypeScript, React, StyleX, Base UI; `bun`. `bun run verify` in `hub/web` must pass, as must
-  `hub/test.sh check` (vitest and the production build).
+- Web app (`apps/web` and its design system `packages/ui`, their tests in `tests/web` and `tests/ui`): TypeScript, React, StyleX, Base UI; `bun`.
+  `apps/web/test.sh check` must pass (types, lint, format, vitest and the production build).
 - LF line endings everywhere (`.gitattributes` enforces it).
 - Nothing personal in the repo: no real names, emails, domains, IPs, tokens or company details. Tests and examples use
   `example.com`.

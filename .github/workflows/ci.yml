@@ -34,9 +34,10 @@ defaults:
 jobs:
   # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
   # members over ten, dealt by main's measured lint times (the timings job), and the web app's folders (each screen
-  # its own) over four, dealt by their files. A pull request lints only what its diff reaches (the members it changes
-  # and their dependents; the web app when it changes). oxlint is started once in setup: its first start reads it from
-  # the restored cache, up to 4 s on a cold runner, and that is setup's time, not the lint's.
+  # its own) with its tests over four, dealt by their files. A pull request lints only what its diff reaches (the
+  # members it changes and their dependents; the web app when it or its tests change). oxlint is started once in setup:
+  # its first start reads it from the restored cache, up to 4 s on a cold runner, and that is setup's time, not the
+  # lint's.
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
@@ -65,10 +66,8 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with:
-          # the web app's types come from the workspace's contracts, read with the workspace's packages
-          modules: "${{ matrix.part == 'web' && 'root web' || 'root' }}"
           when: "${{ matrix.part == 'web' && 'web' || 'lint' }}"
-          start: "${{ matrix.part == 'web' && 'hub/web/node_modules/.bin/oxlint' || 'node_modules/.bin/oxlint' }}"
+          start: node_modules/.bin/oxlint
       - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
         uses: actions/cache/restore@v6.1.0
         with:
@@ -80,24 +79,27 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
           LINT: ${{ steps.setup.outputs.lint }}
         run: |
-          [ "$LINT" = all ] && LINT=$(echo apps/*/ packages/*/ tests/*/ scripts/)
+          # the web app, its design system and their tests are the web part's, with their own config
+          [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/web/|tests/ui/')
           # shellcheck disable=SC2086  # a space-separated list of folders
           mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
-          scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
+          scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- \
+            ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
       - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
-        working-directory: hub/web
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
-          paths=(src/screens/* vite.config.ts)
-          for p in src/*; do [ "$p" = src/screens ] || paths+=("$p"); done
-          mapfile -t mine < <(bun ../../scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
+          paths=(apps/web/src/features/*/ apps/web/src/app apps/web/src/shared packages/ui/src apps/web/vite.config.ts
+            tests/web/*/ tests/web/playwright.config.ts tests/ui)
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
           echo "paths: ${mine[*]}"
-          # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job
-          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
-          ../../scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings "${mine[@]}"
+          # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job; the config stays
+          # beside the web one, as its overrides' paths are the repo's
+          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.web.json \
+            >.oxlintrc.web.ci.json
+          scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
@@ -108,24 +110,17 @@ jobs:
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
-        with: { modules: root web e2e }
       - run: scripts/ci/budget.sh 5 'typecheck (workspace)' -- bun check --no-script
-      - working-directory: hub/web
+      - working-directory: packages/ui
+        run: ../../scripts/ci/budget.sh 3 'typecheck (ui)' -- bun check --no-script
+      - working-directory: apps/web
         run: ../../scripts/ci/budget.sh 5 'typecheck (web)' -- bun check --no-script
-      - working-directory: hub/web/e2e
-        run: ../../../scripts/ci/budget.sh 2 'typecheck (e2e)' -- bun check --no-script
-      # the browser suite's lint: here, where its packages are, as the web lint runs only when the app changes
-      # no node in it (its first start on a cold runner takes 3-4 s): oxlint under bun, warm from the checks above, and
-      # tsgolint's own binary rather than its node launcher
-      - working-directory: hub/web
-        run: |
-          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
-          tsgolint=(node_modules/@oxlint-tsgolint/*/tsgolint)
-          export OXLINT_TSGOLINT_PATH=$PWD/${tsgolint[0]}
-          ../../scripts/ci/budget.sh 3 'lint (e2e)' -- bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings e2e
+      # the web app's tests (tests/web: unit and browser) and the design system's (tests/ui)
+      - working-directory: tests/web
+        run: ../../scripts/ci/budget.sh 3 'typecheck (web tests)' -- bun check --no-script
+      - working-directory: tests/ui
+        run: ../../scripts/ci/budget.sh 2 'typecheck (ui tests)' -- bun check --no-script
       - run: scripts/ci/budget.sh 2 format -- bun run format:check
-      - working-directory: hub/web
-        run: ../../scripts/ci/budget.sh 2 'format (web)' -- bun fmt --no-script --check
       - run: scripts/ci/budget.sh 2 boundaries -- bun run boundaries
       - if: steps.setup.outputs.shell == 'true'
         run: scripts/ci/budget.sh 15 shellcheck -- scripts/check.sh shell
@@ -170,7 +165,8 @@ jobs:
           for w in $(seq 1 "$workers"); do
             for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
           done
-          [ "$TESTS" = all ] && TESTS='packages apps tests scripts'
+          # tests/web and tests/ui are the web part's (Vitest and the browser)
+          [ "$TESTS" = all ] && TESTS="packages apps $(printf '%s\n' tests/*/ | grep -vxE 'tests/web/|tests/ui/' | tr '\n' ' ')scripts"
           update=() && [ "$MEASURE" = true ] && update=(--update-timings)
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
@@ -238,7 +234,8 @@ jobs:
             [ -f .e2e-timings.json ] || echo '{}' > .e2e-timings.json
             jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
           fi
-          bun scripts/ci/deal.ts measure apps/*/ packages/*/ tests/*/ scripts/ > .lint-timings.json
+          # shellcheck disable=SC2046  # the members' folders are words
+          bun scripts/ci/deal.ts measure $(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/web/|tests/ui/') > .lint-timings.json
           jq -c . .lint-timings.json
       - if: hashFiles('.test-timings.json') != ''
         uses: actions/cache/save@v6.1.0
@@ -255,8 +252,8 @@ jobs:
           path: .lint-timings.json
           key: lint-timings-${{ github.sha }}
 
-  # the web app's unit tests (Vitest), in random order, files sharing a worker's module graph (src/test/setup.ts
-  # resets what a file changes)
+  # the web app's unit tests (Vitest, tests/web/<feature>/unit and tests/ui), in random order, files sharing a
+  # worker's module graph (tests/web/support/setup.ts resets what a file changes)
   web:
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 3
@@ -265,9 +262,9 @@ jobs:
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
-        with: { modules: web, when: web }
+        with: { when: web }
       - if: steps.setup.outputs.needed == 'true'
-        working-directory: hub/web
+        working-directory: apps/web
         run: ../../scripts/ci/budget.sh 60 'tests (web)' -- bun --bun vitest run --reporter=dot
 
   build:
@@ -278,16 +275,15 @@ jobs:
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
-        with: { modules: web, when: web, start: hub/web/node_modules/.bin/oxlint }
+        with: { when: web, start: node_modules/.bin/oxlint }
       - if: steps.setup.outputs.needed == 'true'
-        working-directory: hub/web
-        # StyleX's rules alone, over the whole app (the lint shards run every other rule)
+        # StyleX's rules alone, over the whole app and its design system (the lint shards run every other rule)
         run: |
           jq '{"$schema", jsPlugins, env, ignorePatterns, plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("stylex/"))))}' \
-            .oxlintrc.json >.oxlintrc.ci.json
-          ../../scripts/ci/budget.sh 5 'lint (web StyleX)' -- ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --deny-warnings
+            .oxlintrc.web.json >.oxlintrc.web.ci.json
+          scripts/ci/budget.sh 5 'lint (web StyleX)' -- ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --deny-warnings apps/web packages/ui
       - if: steps.setup.outputs.needed == 'true'
-        working-directory: hub/web
+        working-directory: apps/web
         run: ../../scripts/ci/budget.sh 30 'build (web)' -- bun --bun vite build --logLevel warn
 
   # The images as agentctl builds them (from the repo root), from main's layer cache: base image bumps only show their
@@ -363,16 +359,18 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    env:
+      HUBS: 4 # a shard's hubs, one per Playwright worker
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
-        with: { modules: e2e, when: e2e }
+        with: { when: e2e }
       - if: steps.setup.outputs.needed == 'true'
         name: images
         run: |
-          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' hub/test.sh)
+          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' apps/web/test.sh)
           docker pull -q "$playwright" >/dev/null & pids=($!)
           # the Bun test.sh hands the Playwright container (3.7 s to pull inside the browser budget otherwise)
           docker pull -q "oven/bun:$(cat .bun-version)" >/dev/null & pids+=($!)
@@ -390,11 +388,12 @@ jobs:
       - if: steps.setup.outputs.needed == 'true'
         name: deal
         run: |
-          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' hub/test.sh)
-          docker run --rm -v "$PWD/hub/web/e2e:/e2e" -w /e2e "$playwright" npx playwright test --list > /tmp/e2e-all.txt
+          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' apps/web/test.sh)
+          docker run --rm -v "$PWD:/repo" -w /repo/tests/web "$playwright" /repo/node_modules/.bin/playwright test --list \
+            > /tmp/e2e-all.txt
           bun scripts/ci/e2e-shard.ts deal /tmp/e2e-all.txt .e2e-timings.json \
-            ${{ strategy.job-total }} ${{ matrix.shard }} > hub/web/e2e/.shard.txt
-          echo "$(wc -l < hub/web/e2e/.shard.txt) of $(grep -c '^ *\[' /tmp/e2e-all.txt) tests"
+            ${{ strategy.job-total }} ${{ matrix.shard }} "$HUBS" > tests/web/.shard.txt
+          echo "$(wc -l < tests/web/.shard.txt) of $(grep -c '^ *\[' /tmp/e2e-all.txt) tests"
       - if: steps.setup.outputs.needed == 'true'
         name: browser
         env:
@@ -404,9 +403,8 @@ jobs:
           TEST_LIST: .shard.txt
           REPORT: ${{ env.MEASURE == 'true' && '.report.json' || '' }}
           SHARD_NAME: ${{ matrix.shard }}/${{ strategy.job-total }}
-          HUBS: 4
           RESULTS: ${{ runner.temp }}/e2e-results
-        run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- hub/test.sh browser
+        run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- apps/web/test.sh browser
       # a flaky failure is found from what the page showed: each failed test's page snapshot and screenshot
       - if: failure() && steps.setup.outputs.needed == 'true'
         uses: actions/upload-artifact@v7.0.2
@@ -419,7 +417,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: e2e-report-${{ matrix.shard }}
-          path: hub/web/e2e/.report.json
+          path: tests/web/.report.json
           include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
           if-no-files-found: error
           retention-days: 1

@@ -1,14 +1,14 @@
 #!/bin/bash
 # Check every part of the repo in pinned containers, so only Docker is needed and every machine (and CI) checks with
 # the same tools. Usage: scripts/check.sh [part ...]   parts: types tests shell hub channels browser
-#   types    the TypeScript workspace (apps/, packages/, scripts/): types, lint, format, boundaries
+#   types    the TypeScript workspace but the web app (apps/, packages/, scripts/): types, lint, format, boundaries
 #   tests    its tests (TESTS=<folders or files>: only those), each folder in a `bun test` of its own, the queue tests
 #            on a real Valkey of their own
 #   shell    shellcheck over every shell script
-#   hub      the hub's web app: types, lint, format, unit tests, production build (hub/test.sh check)
+#   hub      the hub's web app: types, lint, format, unit tests, production build (apps/web/test.sh check)
 #   channels the channels image with its real transports against fakes of their far ends (apps/channels/test/live)
-#   browser  the hub's image over the example data, clicked through in Playwright (hub/test.sh browser; SPEC=<file>:
-#            only that spec)
+#   browser  the hub's image over the example data, clicked through in Playwright (apps/web/test.sh browser;
+#            SPEC=<file>: only that spec, one of tests/web/*/e2e)
 # FIX=1 formats the workspace and lets the web app's linter fix first. CHECK_MEMORY=6g caps the checks' containers.
 # Parts run side by side; each prints its output when done, in order.
 # Outside CI (`CI` unset: the homelab, a laptop) the full suites never run: a `bun test` over the workspace once grew to
@@ -49,6 +49,8 @@ test_targets() {
         for d in "$REPO/${t%/}"/*/; do
           [ "${t%/}" = tests ] || [ -f "$d/package.json" ] || continue
           d=${d#"$REPO/"}
+          # the web part's tests run under Vitest and the browser
+          case "$d" in tests/web/ | tests/ui/) continue ;; esac
           find "$REPO/$d" -name node_modules -prune -o -name '*.test.ts' -print | grep -q . && echo "${d%/}"
         done ;;
       *) echo "${t%/}" ;;
@@ -58,7 +60,7 @@ test_targets() {
 
 shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellcheck shell=` line (files that are sourced)
   local f
-  (cd "$REPO" && find . \( -name .git -o -name node_modules -o -path ./hub/web -o -path ./dist \) -prune -o -type f -print) |
+  (cd "$REPO" && find . \( -name .git -o -name node_modules -o -path ./apps/web/dist -o -path ./dist \) -prune -o -type f -print) |
     sort | while read -r f; do
       { head -n1 "$REPO/$f" | grep -qE '^#!.*[/ ](ba)?sh( |$)' || grep -q '^# shellcheck shell=' "$REPO/$f"; } &&
         echo "${f#./}"
@@ -70,7 +72,7 @@ part_shell() {
   docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
     'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
-part_hub() { "$REPO/hub/test.sh" check; }
+part_hub() { "$REPO/apps/web/test.sh" check; }
 part_channels() {  # the channels image on a container network against its far ends; the test runs on this host's Bun
   local tag="agentlab/channels:check-$$-$RANDOM"  # (it mounts host folders into the containers it starts)
   command -v bun >/dev/null || { echo "channels: needs Bun on this host"; return 1; }
@@ -81,11 +83,11 @@ part_channels() {  # the channels image on a container network against its far e
 }
 part_browser() {
   if [ -n "${CI:-}" ]; then
-    "$REPO/hub/test.sh" browser
-  elif [ -n "${SPEC:-}" ] && [ -f "$REPO/hub/web/e2e/${SPEC}" ]; then
-    HUBS=1 "$REPO/hub/test.sh" browser "$SPEC"
+    "$REPO/apps/web/test.sh" browser
+  elif [ -n "${SPEC:-}" ] && compgen -G "$REPO/tests/web/*/e2e/${SPEC}" >/dev/null; then
+    HUBS=1 "$REPO/apps/web/test.sh" browser "$SPEC"
   else
-    on_ci "the browser suite" "SPEC=<one spec in hub/web/e2e> scripts/check.sh browser"
+    on_ci "the browser suite" "SPEC=<one spec in tests/web/*/e2e> scripts/check.sh browser"
   fi
 }
 

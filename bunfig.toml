@@ -1,4 +1,4 @@
-# Bun for every TypeScript part (apps/, packages/, scripts/*.ts); hub/web keeps its own until the hub moves here.
+# Bun for every TypeScript part (apps/, packages/, tests/, scripts/*.ts), the web app among them.
 [install]
 # a version is installed only once it has been published for 7 days (the supply-chain grace period)
 minimumReleaseAge = 604800

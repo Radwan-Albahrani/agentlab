@@ -185,7 +185,7 @@ describe('the files an image is built from', () => {
 
   function workspace(): void {
     rmSync(repo, { recursive: true, force: true });
-    put('.dockerignore', '**/node_modules\n.git\nhub/web/dist\n');
+    put('.dockerignore', '**/node_modules\n.git\napps/web/dist\n');
     put('package.json', '{"workspaces":["apps/*","packages/*"]}');
     put('bun.lock', 'lock 1');
     put('bunfig.toml', '');
@@ -199,7 +199,8 @@ describe('the files an image is built from', () => {
     put('apps/hub/package.json', pkg('@agentlab/hub', ['@agentlab/log']));
     put('apps/hub/Dockerfile', 'FROM hub');
     put('apps/hub/src/main.ts', 'hub();');
-    put('hub/web/src/app.tsx', 'app();');
+    put('apps/web/package.json', pkg('@agentlab/web', ['@agentlab/log']));
+    put('apps/web/src/app.tsx', 'app();');
     put('apps/docket/package.json', pkg('@agentlab/docket-service', ['@agentlab/docket']));
     put('apps/docket/Dockerfile', 'FROM docket');
     put('apps/docket/src/main.ts', 'docket();');
@@ -214,7 +215,7 @@ describe('the files an image is built from', () => {
     put('apps/hub/src/main.ts', 'hub(2);');
     expect(keys()).toEqual({ ...before, hub: keys()['hub'] ?? '' });
     expect(keys()['hub']).not.toBe(before['hub']);
-    put('hub/web/src/app.tsx', 'app(2);');
+    put('apps/web/src/app.tsx', 'app(2);');
     const web = keys();
     expect(web['hub']).not.toBe(before['hub']);
     expect(web['gate']).toBe(before['gate']);
@@ -235,7 +236,7 @@ describe('the files an image is built from', () => {
     workspace();
     const before = keys();
     put('apps/gate/node_modules/x/index.js', 'x');
-    put('hub/web/dist/index.html', '<html>');
+    put('apps/web/dist/index.html', '<html>');
     expect(keys()).toEqual(before);
     put('bun.lock', 'lock 2');
     const locked = keys();

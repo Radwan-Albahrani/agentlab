@@ -91,13 +91,13 @@ test("the web app reads the hub's contracts as types and never declares their na
     'packages/core/package.json': manifest('@agentlab/core'),
     'packages/core/src/hub.ts': 'export const Nav = 1;\nexport type Nav = number;\n',
     'packages/core/src/jobs.ts': 'export const JobView = 1;\n', // not the hub's: the web app may name its own
-    'hub/web/src/api/client.ts': "import type { Nav } from '@agentlab/core/hub';\nexport const n: Nav = 1;\n",
-    'hub/web/src/api/types.ts':
+    'apps/web/src/api/client.ts': "import type { Nav } from '@agentlab/core/hub';\nexport const n: Nav = 1;\n",
+    'apps/web/src/api/types.ts':
       "import { Nav } from '@agentlab/core/hub';\nexport interface Nav {\n  x: 1;\n}\ntype JobView = 1;\n",
   });
   expect(check(r)).toEqual([
-    "hub/web/src/api/types.ts: imports @agentlab/core/hub as a value; the web app takes types, and values only from core's rules",
-    "hub/web/src/api/types.ts: declares Nav, which the hub's contracts own",
+    "apps/web/src/api/types.ts: imports @agentlab/core/hub as a value; the web app takes types, and values only from core's rules",
+    "apps/web/src/api/types.ts: declares Nav, which the hub's contracts own",
   ]);
 });
 
@@ -106,12 +106,32 @@ test("the web app takes values only from core's rule modules, which import no ot
     'packages/core/package.json': manifest('@agentlab/core'),
     'packages/core/src/watch-rules.ts': "import type { X } from './watch.ts';\nexport const OVER = ['done'];\n",
     'packages/core/src/channel-rules.ts': "import { z } from 'zod';\nimport { OVER } from './watch-rules.ts';\n",
-    'hub/web/src/lib/watch.ts': "import { OVER } from '@agentlab/core/watch-rules';\nexport { OVER };\n",
-    'hub/web/src/lib/docket.ts': "export { Board } from '@agentlab/core/docket';\n",
+    'apps/web/src/lib/watch.ts': "import { OVER } from '@agentlab/core/watch-rules';\nexport { OVER };\n",
+    'apps/web/src/lib/docket.ts': "export { Board } from '@agentlab/core/docket';\n",
   });
   expect(check(r)).toEqual([
     'packages/core/src/channel-rules.ts: imports zod as a value; a rule module the web app bundles imports only types',
-    "hub/web/src/lib/docket.ts: imports @agentlab/core/docket as a value; the web app takes types, and values only from core's rules",
+    "apps/web/src/lib/docket.ts: imports @agentlab/core/docket as a value; the web app takes types, and values only from core's rules",
+  ]);
+});
+
+test('the web app imports only ui and core; features meet through their index, shared sits below them', () => {
+  const r = tree({
+    'apps/web/src/features/docket/index.ts': "export { useBoard } from './hooks/board';\n",
+    'apps/web/src/features/docket/hooks/board.ts':
+      "import { say } from '@agentlab/ui';\nexport const useBoard = say;\n",
+    'apps/web/src/features/inbox/screens/Inbox.tsx':
+      "import { useBoard } from '../../docket';\nimport { useBoard as b } from '../../docket/hooks/board';\nexport { useBoard, b };\n",
+    'apps/web/src/features/inbox/screens/Shell.tsx': "import { Shell } from '../../../app/Shell';\nexport { Shell };\n",
+    'apps/web/src/shared/utils/x.ts': "import { useBoard } from '../../features/docket';\nexport { useBoard };\n",
+    'apps/web/src/app/Shell.tsx':
+      "import type { Run } from '@agentlab/platform/runs';\nimport { useBoard } from '../features/docket';\nconst Inbox = () => import('../features/inbox/screens/Inbox');\nexport { useBoard, Inbox };\nexport type { Run };\n",
+  });
+  expect(check(r)).toEqual([
+    'apps/web/src/app/Shell.tsx: imports @agentlab/platform/runs; the web app imports only @agentlab/ui and @agentlab/core',
+    'apps/web/src/features/inbox/screens/Inbox.tsx: imports apps/web/src/features/docket/hooks/board.ts; another feature is reached only through its index.ts',
+    'apps/web/src/features/inbox/screens/Shell.tsx: imports apps/web/src/app/Shell.tsx; a feature never imports the app',
+    'apps/web/src/shared/utils/x.ts: imports apps/web/src/features/docket/index.ts; shared sits below the features and the app',
   ]);
 });
 

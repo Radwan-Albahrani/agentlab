@@ -8,12 +8,25 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Shards of `items`, by `weight` (undefined: not known, weighed as the known ones' median, or `guess` if none is).
+// How long a shard's items take on `workers` workers that each take the next item when free, when the longest come
+// last (the browser suite runs in its projects' order, not by length): on one worker, their total.
+export function wallTime(weights: number[], workers: number): number {
+  const free = Array.from({ length: workers }, () => 0);
+  for (const w of weights.toSorted((a, b) => a - b)) {
+    const next = free.indexOf(Math.min(...free));
+    free[next] = (free[next] ?? 0) + w;
+  }
+  return Math.max(...free);
+}
+
+// Shards of `items`, by `weight` (undefined: not known, weighed as the known ones' median, or `guess` if none is), each
+// item to the shard whose wall time it raises the least (on one worker: the shard with the least so far).
 export function byWeight(
   items: string[],
   weight: (item: string) => number | undefined,
   n: number,
   guess = 1,
+  workers = 1,
 ): string[][] {
   const known = items
     .map(weight)
@@ -22,11 +35,16 @@ export function byWeight(
   const median = known[Math.floor(known.length / 2)] ?? guess;
   const weighed = items.map((item) => ({ item, w: weight(item) ?? median }));
   weighed.sort((a, b) => b.w - a.w || a.item.localeCompare(b.item));
-  const shards = Array.from({ length: n }, () => ({ w: 0, items: [] as string[] }));
+  const shards = Array.from({ length: n }, () => ({ w: 0, weights: [] as number[], items: [] as string[] }));
+  const after = (s: (typeof shards)[number], w: number) => wallTime([...s.weights, w], workers);
   for (const { item, w } of weighed) {
-    const least = shards.reduce((a, b) => (b.w < a.w ? b : a));
-    least.w += w;
-    least.items.push(item);
+    const best = shards.reduce((a, b) => {
+      const by = after(b, w) - after(a, w);
+      return by < 0 || (by === 0 && b.w < a.w) ? b : a;
+    });
+    best.w += w;
+    best.weights.push(w);
+    best.items.push(item);
   }
   return shards.map((s) => s.items);
 }
@@ -64,7 +82,9 @@ export function finishedIn(output: string): number | undefined {
 function measure(paths: string[]): Times {
   const ms: Record<string, number> = {};
   for (const path of paths) {
-    const ran = Bun.spawnSync(['./node_modules/.bin/oxlint', '--type-aware', path], { stderr: 'pipe' });
+    const ran = Bun.spawnSync(['./node_modules/.bin/oxlint', '--disable-nested-config', '--type-aware', path], {
+      stderr: 'pipe',
+    });
     const took = finishedIn(`${ran.stdout.toString()}\n${ran.stderr.toString()}`);
     if (took === undefined) throw new Error(`oxlint on ${path} said no time:\n${ran.stderr.toString()}`);
     ms[bare(path)] = took;
