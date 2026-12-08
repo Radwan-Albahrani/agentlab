@@ -28,6 +28,7 @@ import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '../
 let cacheRoot = '';
 beforeEach(() => {
   cacheRoot = mkdtempSync(join(tmpdir(), 'agentctl-cbm-'));
+  hostagent.host.codexRequirements = `${cacheRoot}/requirements.toml`; // never /etc
   hostagent.host.codeIndexCache = `${cacheRoot}/codebase-memory-mcp`;
   spyOn(hostagent.host, 'codeIndexCacheRefused').mockReturnValue('');
 });
@@ -36,6 +37,7 @@ afterEach(() => {
   mock.restore();
   hostagent.host.unitPath = hostagent.UNIT_PATH;
   hostagent.host.dropInPath = hostagent.DROP_IN_PATH;
+  hostagent.host.codexRequirements = hostagent.CODEX_REQUIREMENTS;
   hostagent.host.codeIndexCache = hostagent.CODE_INDEX_CACHE;
   rmSync(cacheRoot, { recursive: true, force: true });
   quiet();
@@ -168,12 +170,16 @@ describe('Helpers in T3 child threads', () => {
     const hook = '/ha/bin/use-t3-threads';
     const mine = { permissions: { defaultMode: 'auto' }, hooks: { Stop: [{ hooks: [] }] } };
     const once = hostagent.claudeSettings(JSON.stringify(mine), hook) ?? '';
-    const doc = JSON.parse(once) as { permissions: unknown; hooks: { Stop: unknown; PreToolUse: unknown } };
-    expect(doc.permissions).toEqual(mine.permissions);
+    const doc = JSON.parse(once) as {
+      permissions: { defaultMode: string };
+      hooks: { Stop: unknown; PreToolUse: unknown };
+    };
+    expect(doc.permissions.defaultMode).toBe('auto');
     expect(doc.hooks.Stop).toEqual(mine.hooks.Stop);
     expect(doc.hooks.PreToolUse).toEqual([
-      { matcher: '^(Agent|Task)$', hooks: [{ type: 'command', command: hook, timeout: 5 }] },
+      { matcher: '^(Agent|Task|TeamCreate)$', hooks: [{ type: 'command', command: hook, timeout: 5 }] },
     ]);
+    expect((doc.permissions as { deny?: string[] }).deny).toEqual(hostagent.SUBAGENT_TOOLS);
     expect(hostagent.claudeSettings(once, hook)).toBeUndefined();
     expect(hostagent.claudeSettings('not json', hook)).toBeUndefined();
     expect(hostagent.WRAPPERS).toContain('use-t3-threads');
@@ -181,7 +187,15 @@ describe('Helpers in T3 child threads', () => {
       join(import.meta.dir, '..', '..', '..', '..', 'image', 'claude-managed-settings.json'),
       'utf8',
     );
-    expect(managed).toContain('^(Agent|Task)$'); // the same matcher as the agents'
+    expect(managed).toContain('^(Agent|Task|TeamCreate)$'); // the same matcher as the agents'
+  });
+
+  test("Codex's requirements are the image's with the hook at the host agent's link, and never replace somebody else's", () => {
+    const text = hostagent.codexRequirements(undefined, '/ha/bin/use-t3-threads') ?? '';
+    expect(text).toContain('multi_agent = false');
+    expect(text).toContain('command = "/ha/bin/use-t3-threads"');
+    expect(hostagent.codexRequirements(text, '/ha/bin/use-t3-threads')).toBe(text);
+    expect(hostagent.codexRequirements('allowed_sandbox_modes = []\n', '/ha/bin/use-t3-threads')).toBeUndefined();
   });
 });
 
@@ -725,6 +739,10 @@ describe('Apply', () => {
       chmodSync(ha.home, 0o700);
       writeIfChanged(hostagent.supervisorConf(cfg), hostagent.supervisord(cfg));
       writeIfChanged(`${d}/unit`, hostagent.unit(cfg));
+      writeIfChanged(
+        hostagent.host.codexRequirements,
+        hostagent.codexRequirements(undefined, `${d}/hostagent/bin/use-t3-threads`) ?? '',
+      );
       const applied = { t3: hostagent.t3Defaults(cfg), projects: [] };
       writeIfChanged(hostagent.appliedPath(cfg), `${JSON.stringify(applied, null, 2)}\n`);
       writeIfChanged(`${ha.home}/${hostagent.T3_SETTINGS}`, JSON.stringify(hostagent.t3Defaults(cfg)));

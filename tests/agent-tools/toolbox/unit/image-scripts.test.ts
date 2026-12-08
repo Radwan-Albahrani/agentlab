@@ -245,27 +245,65 @@ test('the engine scripts are bash', () => {
     expect(readFileSync(join(IMAGE, name), 'utf8').split('\n')[0]).toBe('#!/bin/bash');
 });
 
-function hook(env: Record<string, string>): Ran {
-  return run(['sh', join(IMAGE, 'use-t3-threads')], { PATH, ...env }, '{"tool_name": "Agent"}');
+function hook(env: Record<string, string>, tool = 'Agent'): Ran {
+  return run(['sh', join(IMAGE, 'use-t3-threads')], { PATH, ...env }, JSON.stringify({ tool_name: tool }));
 }
+
+interface Managed {
+  permissions: { deny: string[] };
+  hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+}
+
+const managed = (): Managed => JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as Managed;
+
+const CLAUDE_TOOLS = ['Agent', 'Task', 'TeamCreate'];
+const CODEX_TOOLS = ['spawn_agent', 'spawn_agents_on_csv', 'send_input', 'resume_agent', 'wait_agent', 'close_agent'];
 
 test('in a T3 chat a built-in subagent is turned into a T3 child thread', () => {
   const out = hook({ T3CODE_THREAD_ID: 'mcp:abc' });
-  expect(out.code).toBe(2); // blocks the call; stderr goes back to Claude
+  expect(out.code).toBe(2); // blocks the call; stderr goes back to the model
   expect(out.stderr).toContain('mcp__t3-code__delegate_task');
+  expect(out.stderr).not.toContain('t3 thread start');
 });
 
-test('outside T3 subagents stay allowed', () => {
-  expect(hook({}).code).toBe(0);
+test('outside T3 a built-in subagent is blocked too, and the message gives the shell command', () => {
+  const out = hook({});
+  expect(out.code).toBe(2);
+  expect(out.stderr).toContain('t3 thread start . "<the same instructions>" --wait');
+  expect(out.stderr).toContain('--worktree <base-branch> --branch <name>');
+  expect(out.stderr).not.toContain('delegate_task');
 });
 
-test('the policy hooks the agent tools to it', () => {
-  const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
+test('every tool the managed settings and the Codex requirements match is blocked, in and out of T3', () => {
+  const claude = new RegExp(managed().hooks.PreToolUse[0]?.matcher ?? '');
+  const codex = /^matcher = "(.+)"$/m.exec(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8'))?.[1] ?? '';
+  expect(CLAUDE_TOOLS.every((t) => claude.test(t))).toBe(true);
+  expect(CODEX_TOOLS.every((t) => new RegExp(codex).test(t))).toBe(true);
+  expect(claude.test('Workflow')).toBe(false);
+  for (const tool of [...CLAUDE_TOOLS, ...CODEX_TOOLS]) {
+    expect(hook({ T3CODE_THREAD_ID: 'mcp:abc' }, tool).code).toBe(2);
+    expect(hook({}, tool).code).toBe(2);
+  }
+});
+
+test('the managed settings deny the tools and hook them to the script, where user settings cannot undo it', () => {
+  const settings = managed();
+  expect(settings.permissions.deny).toEqual(CLAUDE_TOOLS);
+  expect(settings.hooks.PreToolUse[0]?.matcher).toBe(`^(${CLAUDE_TOOLS.join('|')})$`);
+  expect(settings.hooks.PreToolUse[0]?.hooks[0]?.command).toBe('/usr/local/bin/use-t3-threads');
+  const docker = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  expect(docker).toContain('image/claude-managed-settings.json /etc/claude-code/managed-settings.json');
+  expect(docker).toContain('image/codex-requirements.toml /etc/codex/requirements.toml');
+  expect(docker).toContain('image/use-t3-threads /usr/local/bin/');
+});
+
+test('the Codex requirements pin its multi-agent features off and hook its subagent tools to the script', () => {
+  const toml = Bun.TOML.parse(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8')) as {
+    features: Record<string, boolean>;
     hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
   };
-  const first = settings.hooks.PreToolUse[0];
-  expect(first?.matcher).toBe('^(Agent|Task)$');
-  expect(first?.hooks[0]?.command).toBe('/usr/local/bin/use-t3-threads');
+  expect(toml.features).toEqual({ multi_agent: false, multi_agent_v2: false });
+  expect(toml.hooks.PreToolUse[0]?.hooks[0]?.command).toBe('/usr/local/bin/use-t3-threads');
 });
 
 test("the policy lets a worktree's chat reach the workspace its links point into, without asking", () => {

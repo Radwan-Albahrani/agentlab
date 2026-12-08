@@ -91,6 +91,9 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 - In a repo, find code with `codebase-memory` before Grep, Glob or reading files to look: `search_graph` (`name_pattern` or a `query`) finds it, `trace_path` who calls it, `get_file_outline` a file's symbols, `get_code_snippet` one's source; then Read only those lines. `project` is the main checkout's path without its first `/`, each `/` a `-` (`/workspace/shop`: `workspace-shop`).
 <!-- /code-index -->
 
+### Helpers
+- Helpers (subagents, parallel work) always go through T3: a child thread (`delegate_task`, or `t3 thread start` from a shell) or a new thread. The built-in subagent tools of Claude Code and Codex are blocked.
+
 ### Disk space (one disk for all your work: keep it lean)
 - For parallel work on a repository, use worktrees, never full copies or fresh clones: a copy brings its own
   `node_modules` and build caches (gigabytes each). Let T3 make them: a child thread with `delegate_task` and isolation
