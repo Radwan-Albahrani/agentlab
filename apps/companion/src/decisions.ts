@@ -27,7 +27,8 @@ import * as posts from './posts.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
 import { save, state } from './state.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, str } from '@agentlab/platform/chat/text';
+import { firstSentence } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 

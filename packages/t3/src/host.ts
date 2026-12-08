@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import * as cli from './cli.ts';
 import { failure, type T3Refused, type T3Unreachable } from './errors.ts';
 import { op } from './op.ts';
-import { str } from './runtime.ts';
+import { asScalarString as str } from '@agentlab/platform/utils/json';
 
 // Makes `path` a T3 project (T3 takes it whether or not its server runs).
 export function addProject(c: cli.Cli, title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused> {

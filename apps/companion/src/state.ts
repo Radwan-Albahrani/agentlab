@@ -4,6 +4,7 @@
 import { COMP } from './config.ts';
 import { State, Task, type Line, type Review, type Route } from './shapes.ts';
 import type { JobLink } from '@agentlab/core/jobs';
+import { isRecord } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
 
 // task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
@@ -14,10 +15,6 @@ const TRANSPORT_ROWS = ['tg:', 'wa:'];
 // rows the first start's migration reads and removes (migrate.ts), not state
 const MIGRATED_ROWS = new Set(['review_queue']);
 const written = new Map<string, string>(); // store key -> JSON last written
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
 
 // A task saved before a field was always set reads with newTask's defaults for it.
 function filled(raw: unknown): unknown {

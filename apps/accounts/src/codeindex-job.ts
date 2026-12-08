@@ -31,7 +31,8 @@ import {
   version,
 } from './codeindex.ts';
 import type { Ctx } from './ctx.ts';
-import { readJsonLoose, writeText } from './files.ts';
+import { readJsonLoose } from '@agentlab/platform/files';
+import { writeText } from './files.ts';
 import { codeIndex, codeIndexNightly } from './queue.ts';
 import { t3Userdata } from './t3.ts';
 

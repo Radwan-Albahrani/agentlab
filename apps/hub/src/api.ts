@@ -35,6 +35,7 @@ import {
   services,
   storage,
 } from './screens/system.ts';
+import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from './screens/channels.ts';
 import type { View } from './screens/common.ts';
 import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './screens/jobs.ts';
@@ -58,10 +59,6 @@ function hubApproval(v: View, act: { id: string; action: string; hit?: string; s
   return signApproval(pem, 'hub', buttonOf(act));
 }
 const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'owncompanion.{0}', ...extra];
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
-}
 
 // The name of a secret this admin may open: another person's companion's secrets are refused.
 function ownSecret(v: View, name: string): string {

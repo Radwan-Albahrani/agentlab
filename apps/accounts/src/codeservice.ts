@@ -16,7 +16,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
 import * as connectors from './connectors.ts';
 import type { Ctx } from './ctx.ts';
-import { isRecord, str, writeText } from './files.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { writeText } from './files.ts';
 
 export const PORT = 8792;
 export const URL = `http://127.0.0.1:${PORT}/mcp`;

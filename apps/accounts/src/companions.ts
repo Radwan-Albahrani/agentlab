@@ -9,7 +9,9 @@ import { HANDLE, TOOLS, Tool } from '@agentlab/core/docket-model';
 import { MODELS, type Companion, type CompanionInput } from '@agentlab/core/accounts';
 import type { Ctx } from './ctx.ts';
 import { settings } from './codemode.ts';
-import { isRecord, readJsonLoose, writeText } from './files.ts';
+import { readJsonLoose } from '@agentlab/platform/files';
+import { isRecord } from '@agentlab/platform/utils/json';
+import { writeText } from './files.ts';
 import { NAME as CONNECTOR } from './connectors.ts';
 
 export const CONTAINER = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion container's name

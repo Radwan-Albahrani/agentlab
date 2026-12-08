@@ -53,7 +53,8 @@ import {
 } from './shapes.ts';
 import { key, keyOf, newTask, reviewOf, save, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
-import { firstSentence, mins, noEmoji, str } from '@agentlab/platform/chat/text';
+import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 
 export const THINKING = ':seedling: thinking…';

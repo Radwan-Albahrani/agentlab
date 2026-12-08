@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { readJsonLoose } from '../files/index.ts';
 import { parseImage } from './index.ts';
 
 // Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
@@ -64,14 +65,6 @@ export function pinned(root: string): Map<string, string> {
   return out;
 }
 
-function readJson(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return undefined;
-  }
-}
-
 // Every pin in a tree by its hold key (npm:zod, bun:bun, image:bark, build:git); empty when the tree is missing.
 export function pinsAt(root: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -87,7 +80,7 @@ export function pinsAt(root: string): Map<string, string> {
       images: z.record(z.string(), z.string()).default({}),
       builds: z.record(z.string(), z.string()).default({}),
     })
-    .safeParse(readJson(join(root, 'versions.json')) ?? {});
+    .safeParse(readJsonLoose(join(root, 'versions.json')) ?? {});
   if (versions.success) {
     for (const [name, ref] of Object.entries(versions.data.images)) out.set(`image:${name}`, ref);
     for (const [name, version] of Object.entries(versions.data.builds)) out.set(`build:${name}`, version);

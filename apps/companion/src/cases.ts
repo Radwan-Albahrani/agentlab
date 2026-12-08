@@ -18,7 +18,8 @@ import * as prompts from './prompts.ts';
 import type { DmThread, Item, ItemData, Json, Message, Queued, Task, ThreadMessage } from './shapes.ts';
 import { keyOf, save, state } from './state.ts';
 import * as t3 from './t3.ts';
-import { firstSentence, noEmoji, quote, str } from '@agentlab/platform/chat/text';
+import { firstSentence, noEmoji, quote } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 
 export const THINKING = ':seedling: thinking…';

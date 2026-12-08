@@ -2,7 +2,7 @@
 // long poll's getUpdates. No handling: what an update means and what to answer is the transport's (the companion's).
 import { randomUUID } from 'node:crypto';
 import type { Logger } from '../../log/index.ts';
-import { onlyText as str } from '../text.ts';
+import { asRecord as rec, asString as str } from '../../utils/json.ts';
 
 export const API = 'https://api.telegram.org';
 export const POLL_SECONDS = 50;
@@ -38,10 +38,6 @@ export interface TelegramLinkOptions {
   api?: string;
   fetch?: Fetcher;
   sleep?: (seconds: number) => Promise<void>;
-}
-
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
 }
 
 function multipart(params: Json, files: NonNullable<CallOptions['files']>): [Uint8Array, string] {

@@ -28,7 +28,8 @@ import { turnOf, type Turn } from './ended.ts';
 import { failure, NotSettled, T3Refused, T3Unreachable } from './errors.ts';
 import { claudeDefault, defaultSelection, modelArgs, modelId, strongestModel, type Model } from './models.ts';
 import { op } from './op.ts';
-import { environmentId, isRecord, serverStarted, str, type Json } from './runtime.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { environmentId, serverStarted, type Json } from './runtime.ts';
 
 export type { Pending, Turn, Watched, WatchAsk, Model, Pick };
 export type { Exec, ExecOptions, Run } from './cli.ts';

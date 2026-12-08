@@ -1,5 +1,7 @@
 // Usage limits (Claude's 5-hour or weekly, Codex's, an account pool's): told apart from passing errors, with the time
 // they reset. Times are epoch seconds; a time without a zone is in local (the cluster's) time.
+import { isRecord } from '@agentlab/platform/utils/json';
+
 export type Hit = [hit: boolean, resetsAt: number | null];
 
 const LIMIT =
@@ -31,10 +33,6 @@ export function parse(text: unknown, now?: number): Hit {
   const s = textOf(text);
   if (!LIMIT.test(s)) return [false, null];
   return [true, resetsAt(s, now)];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // The same from a T3 `error` turn item (JSON): failure.class 'usage_limit' with failure.resetAt, else its text.

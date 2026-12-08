@@ -9,7 +9,7 @@ import {
   type Facts,
   type Plan,
 } from '@agentlab/platform/review/triage';
-import { isRecord, str } from '../files.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 
 type Gh = (args: string[]) => Promise<{ code: number; out: string }>;
 

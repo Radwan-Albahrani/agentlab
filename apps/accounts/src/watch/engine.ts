@@ -8,12 +8,13 @@
 // asks for is answered here (gate): only a tool of an allowed connector its server marks read-only runs; anything else
 // (a shell command, a file write, a tool that changes data) is declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the strongest configured model, set on each of those turns.
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
+import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef } from '@agentlab/platform/utils/github-ref';
@@ -120,14 +121,6 @@ const safeId = (s: string) => s.replace(/[^\w.-]/g, '-');
 
 export function folder(d: store.Store, id: string): string {
   return join(d.ctx.paths.handoff, `watch-${safeId(id)}`);
-}
-
-function readJson(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as unknown;
-  } catch {
-    return undefined;
-  }
 }
 
 function why(error: unknown): string {
@@ -245,7 +238,7 @@ async function awaitFile(
       await pause(d.stopped, d.pollMs);
       continue;
     }
-    if (existsSync(path)) return readJson(path) ?? { unreadable: true };
+    if (existsSync(path)) return readJsonLoose(path) ?? { unreadable: true };
     if (reminded) return undefined;
     await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
     reminded = true;
@@ -1461,7 +1454,7 @@ export function expiryOf(ctx: Ctx, server: string): number {
   if (!s?.shared) return 0;
   const file = connectors.tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
   if (!file) return 0;
-  const got = readJson(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
+  const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
   if (typeof got?.expires_at === 'number') return got.expires_at > 1e12 ? got.expires_at / 1000 : got.expires_at;
   if (typeof got?.expires_in === 'number') return statSync(file).mtimeMs / 1000 + got.expires_in;
   return 0;

@@ -14,14 +14,11 @@ import { save, state } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 
 // cached lookups: channel kinds, members (answers only, never a failed lookup). Exported for tests.
 export const known = new Map<string, boolean>();
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : '';
-}
 
 // The conversations being collected (state.pending_requests): someone's request until it settles (REQ_SETTLE).
 export function pending(): Record<string, Request> {

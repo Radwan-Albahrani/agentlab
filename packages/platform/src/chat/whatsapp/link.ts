@@ -5,7 +5,7 @@
 import { createHmac } from 'node:crypto';
 import { basename } from 'node:path';
 import { sameKey } from '../../auth/index.ts';
-import { scalarText as str } from '../text.ts';
+import { asRecord as rec, asScalarString as str } from '../../utils/json.ts';
 
 type Json = Record<string, unknown>;
 export type Files = Record<string, [name: string, data: Uint8Array]>;
@@ -46,10 +46,6 @@ export interface GowaOptions {
   env: () => string; // whatsapp-gowa.env, the file GOWA reads as its .env
   base?: string;
   fetcher?: Fetcher;
-}
-
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
 }
 
 function why(error: unknown): string {

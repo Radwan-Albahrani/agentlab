@@ -1,6 +1,6 @@
 // Shared helpers: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
-import { writeFileAtomic } from '@agentlab/platform/files';
-import { pyDumps } from '@agentlab/platform/utils/json';
+import { readJsonLoose, writeFileAtomic } from '@agentlab/platform/files';
+import { asRecord, pyDumps } from '@agentlab/platform/utils/json';
 import { chmodSync, chownSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
@@ -225,32 +225,12 @@ export function differs(path: string, text: string): boolean {
   }
 }
 
-export function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-export function loadJson(path: string): unknown {
-  const text = readText(path);
-  if (text === undefined) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-export function isObject(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
+export { readJsonLoose as loadJson, readText } from '@agentlab/platform/files';
+export { isRecord as isObject, pyStr as str } from '@agentlab/platform/utils/json';
 
 // A JSON object from a file, {} when missing, unreadable or not an object.
 export function loadObject(path: string): Json {
-  const got = loadJson(path);
-  return isObject(got) ? got : {};
+  return asRecord(readJsonLoose(path));
 }
 
 // Now, to the second, for a 'written at' field: in UTC, or the host's local time with its offset.
@@ -352,11 +332,3 @@ export function lockHolder(path: string = LOCK): string {
 }
 
 export { errorText } from '@agentlab/platform/utils/text';
-
-// A value read from JSON as text: strings as they are, numbers and booleans in words, anything else as JSON.
-export function str(v: unknown): string {
-  if (typeof v === 'string') return v;
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
-  return JSON.stringify(v);
-}

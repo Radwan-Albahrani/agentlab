@@ -3,6 +3,7 @@
 import { createHash, randomBytes, type KeyObject } from 'node:crypto';
 import { cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
+import { urlQuote } from '@agentlab/platform/utils/quote';
 import { z } from 'zod';
 import { claims, emailClaim, rs256Kid, rsaKeys, TokenError } from './jwt.ts';
 import { Secrets } from './secrets.ts';
@@ -58,11 +59,6 @@ export type Discovery = z.infer<typeof Discovery>;
 
 const TokenAnswer = z.object({ id_token: z.string().min(1) });
 const Jwks = z.object({ keys: z.array(z.unknown()) });
-
-// Python's urllib.parse.quote(s, safe=''): only letters, digits and _.-~ stay as they are.
-function quote(text: string): string {
-  return encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-}
 
 function monotonic(): number {
   return performance.now() / 1000;
@@ -171,7 +167,8 @@ export class Provider {
       ? conf.token_endpoint_auth_methods_supported
       : ['client_secret_basic'];
     if (methods.includes('client_secret_basic')) {
-      headers['Authorization'] = `Basic ${Buffer.from(`${quote(clientId)}:${quote(clientSecret)}`).toString('base64')}`;
+      headers['Authorization'] =
+        `Basic ${Buffer.from(`${urlQuote(clientId, '')}:${urlQuote(clientSecret, '')}`).toString('base64')}`;
     } else {
       form['client_secret'] = clientSecret;
     }

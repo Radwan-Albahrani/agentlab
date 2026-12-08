@@ -6,7 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Effect } from 'effect';
 import { failure, T3Unreachable } from './errors.ts';
-import { binary, isRecord, str, type Json } from './runtime.ts';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { binary, type Json } from './runtime.ts';
 
 export interface Exec {
   code: number; // 124 when it timed out

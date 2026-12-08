@@ -1,6 +1,7 @@
 // cluster.json as the hub reads it: agents, companions and their apps, links to agents, sizes.
 import { ADAPTERS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import { shortened, type ClusterJson } from '@agentlab/platform/cluster';
+import { urlQuote as quote } from '@agentlab/platform/utils/quote';
 import { KEYS_DIR } from '@agentlab/core/accounts';
 import type { ChatAppInfo } from '@agentlab/core/hub';
 import { readFileSync } from 'node:fs';
@@ -141,10 +142,6 @@ export function requestHost(raw = ''): string {
   const colon = host.lastIndexOf(':');
   const name = colon < 0 ? host : host.slice(0, colon);
   return HOSTNAME.test(name) ? name : '';
-}
-
-function quote(text: string, safe: string): string {
-  return encodeURIComponent(text).replace(/%2F/g, safe.includes('/') ? '/' : '%2F');
 }
 
 // Opens `path` (on the cluster domain) as the agent, through the gate's view switch.

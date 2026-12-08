@@ -22,7 +22,8 @@ import { adapter, qualify, rawId } from '@agentlab/core/chat-apps';
 import type { Channel } from '../../companion/index.ts';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
-import { EMOJI, cap, freeName, head, scalarText as str, emoji as shortcodes } from '../text.ts';
+import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
+import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
@@ -126,14 +127,6 @@ interface PersonRow {
   guilds: string[]; // the trusted servers they were seen in
 }
 type Job = () => Promise<void>;
-
-function rec(v: unknown): Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
-}
-
-function arr(v: unknown): Json[] {
-  return Array.isArray(v) ? v.map(rec) : [];
-}
 
 function now(): number {
   return Date.now() / 1000;

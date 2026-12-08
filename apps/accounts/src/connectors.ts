@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import type { LoginState } from '@agentlab/core/accounts';
 import { CONNECTOR_NAME } from '@agentlab/core/local-rules';
 import type { Ctx } from './ctx.ts';
-import { isRecord, readJsonLoose, readText, writeText } from './files.ts';
+import { readJsonLoose, readText } from '@agentlab/platform/files';
+import { isRecord } from '@agentlab/platform/utils/json';
+import { writeText } from './files.ts';
 import { shQuote } from './shell.ts';
 
 export const GITHUB_MCP = 'https://api.githubcopilot.com/mcp/';
