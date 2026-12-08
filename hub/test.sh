@@ -15,6 +15,7 @@
 #   browser          build, start throwaway hubs in a free slot, e2e, stop them (when `check` already ran, e.g. in
 #                    scripts/check.sh); runs side by side with others (HUBS=<n>, default 6)
 #   all              check, then browser
+#   reap             remove what browser runs that are no longer alive left (every browser run does it first)
 set -uo pipefail
 HUB=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "${HUB}/.." && pwd)
@@ -32,6 +33,9 @@ POOL=()  # on an agentlab host the containers share the agents' memory pool (bui
 # each capped with no swap (scripts/check.sh sets CHECK_MEMORY outside CI): a check never takes the serving host
 [ -d /sys/fs/cgroup/agentlab.slice ] &&
   POOL=(--cgroup-parent=agentlab.slice --memory "${CHECK_MEMORY:-6g}" --memory-swap "${CHECK_MEMORY:-6g}")
+
+OWNER_LABEL=()  # set by a browser run: names the run that owns what it starts, so a later run can reap it once dead
+OWNER_KEY=agentlab.check.owner
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -75,6 +79,35 @@ cmd_clean() {
   echo "removed ${TAG}:${tag} and ${DOCKET_TAG}:${tag}"
 }
 
+# "<host>:<pid>:<start time>": the start time tells a run from a later process that got its pid.
+run_owner() {
+  local start
+  start=$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20)
+  echo "$(hostname):$1:${start}"
+}
+
+# Removes what browser runs that are no longer alive left: their containers, then their image tags. Only runs of this
+# host are judged (another host's pids mean nothing here), and a run still alive is never touched.
+reap_dead() {
+  local owner host pid start dead=() own
+  while read -r owner; do
+    [ -n "${owner}" ] || continue
+    IFS=: read -r host pid start <<<"${owner}"
+    [ "${host}" = "$(hostname)" ] || continue
+    [ "$(run_owner "${pid}")" = "${owner}" ] && continue
+    dead+=("${owner}")
+  done < <({
+    docker ps -a --filter "label=${OWNER_KEY}" --format "{{.Label \"${OWNER_KEY}\"}}"
+    docker images --filter "label=${OWNER_KEY}" --format "{{.Label \"${OWNER_KEY}\"}}"
+  } 2>/dev/null | sort -u)
+  for own in "${dead[@]}"; do
+    docker ps -aq --filter "label=${OWNER_KEY}=${own}" | xargs -r docker rm -f >/dev/null 2>&1
+    docker images --filter "label=${OWNER_KEY}=${own}" --format '{{.Repository}}:{{.Tag}}' | xargs -r docker rmi >/dev/null 2>&1
+    echo "reaped the leftovers of a dead run (${own})" >&2
+  done
+  return 0
+}
+
 # Waits for a throwaway container to answer on its URL; says why when it does not.
 wait_up() {
   local name=$1 url=$2
@@ -100,9 +133,9 @@ cmd_instance() {
       # No health check: the images' probes ask port 8080, these answer on their own ports (wait_up checks them)
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
-        docker run "${POOL[@]}" --label agentlab.check=1 --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
+        docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
           -v "${REPO}/apps/docket/test:/app/apps/docket/test:ro" "${docket_image}" bun apps/docket/test/instance.ts >/dev/null &
-        docker run "${POOL[@]}" --label agentlab.check=1 --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
+        docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
           -v "${REPO}/apps/hub/test:/app/apps/hub/test:ro" "${image}" bun apps/hub/test/instance.ts /tmp/hub >/dev/null &
       done
@@ -156,15 +189,17 @@ cmd_browser() {
   # IMAGE and DOCKET_IMAGE given: built already (CI builds them from its layer cache), left as they are
   OWN=() CLAIMED=''
   trap browser_done EXIT
-  trap 'exit 130' INT TERM
+  trap 'exit 130' INT TERM HUP
+  OWNER_LABEL=(--label "${OWNER_KEY}=$(run_owner $$)")
+  reap_dead   # a run killed past its traps (SIGKILL, a timeout's kill) left its containers; they go before this one starts
   local run_tag=run-$$-${RANDOM}
   if [ -z "${IMAGE:-}" ]; then
     IMAGE=${TAG}:${run_tag} OWN+=("${IMAGE}")
-    docker build -q --label agentlab.check=1 -f "${REPO}/apps/hub/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
+    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/hub/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
   fi
   if [ -z "${DOCKET_IMAGE:-}" ]; then
     DOCKET_IMAGE=${DOCKET_TAG}:${run_tag} OWN+=("${DOCKET_IMAGE}")
-    docker build -q --label agentlab.check=1 -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
+    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
   fi
   local claimed='' listening
   HUBS=${HUBS:-6}
@@ -172,7 +207,7 @@ cmd_browser() {
   for SLOT in $(seq 1 30); do
     # a slot whose ports something else listens on is skipped
     grep -qxF "${listening}" < <(seq $((7189 + 100 * SLOT)) $((7189 + 100 * SLOT + HUBS - 1))) && continue
-    docker create "${POOL[@]}" --label agentlab.check=1 --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
+    docker create "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
   done
   [ -n "${claimed}" ] || die "no free slot: docker ps -a --filter label=agentlab.check=1"
   TEST_PORT=$((7189 + 100 * SLOT)) NAME=agentlab-hub-test-${SLOT} CLAIMED=1
@@ -182,7 +217,7 @@ cmd_browser() {
 
 # The end of a browser run: its slot's containers, then the image tags it made.
 browser_done() {
-  trap '' INT TERM   # a second interrupt never cuts the clean-up short
+  trap '' INT TERM HUP   # a second interrupt never cuts the clean-up short
   if [ -n "${CLAIMED}" ]; then
     cmd_instance stop >/dev/null
     docker rm -f "${NAME}" >/dev/null 2>&1
@@ -195,7 +230,9 @@ cmd_all() {
   cmd_browser "$@"
 }
 
+cmd_reap() { reap_dead; }
+
 cmd=${1:-}; shift || true
 cmd=cmd_${cmd//-/_}
-declare -F "${cmd}" >/dev/null || { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+declare -F "${cmd}" >/dev/null || { sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 "${cmd}" "$@"
