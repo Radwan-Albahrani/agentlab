@@ -5,7 +5,7 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, isHostAgent, withHostAgent } from './cluster.ts';
+import { accountsKey, accountsUrl, withHostAgent } from './cluster.ts';
 import { CompanionConfig } from './db/config.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
