@@ -55,7 +55,7 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   await page.goto('/');
   await settled(page);
   const main = page.getByRole('main');
-  await expect(main.getByText('9 things waiting')).toBeVisible();
+  await expect(main.getByText('10 things waiting')).toBeVisible();
   const working = main.getByRole('group', { name: 'Working now' });
   await expect(working.getByRole('link', { name: /^ENG-5 Rate-limit the public API/ })).toHaveAttribute('href', '/docket/ENG-5');
   await expect(working.getByRole('link', { name: /^admin\b/ })).toHaveAttribute('href', '/agents/admin');
@@ -66,6 +66,8 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   await expect(asks.nth(1)).toContainText('Omar asks');
   const also = main.getByRole('group', { name: 'Also waiting' });
   await expect(also.getByRole('link', { name: /disk 83% full/ })).toHaveAttribute('href', '/storage');
+  // agentlab's disk budget, the one number the Storage page leads with
+  await expect(also.getByRole('link', { name: /^Disk budget 83% full/ })).toContainText('83 GB of 100 GB used.');
   await also.getByRole('link', { name: /^Approve a change: Draft the release notes/ }).click();
   await expect(page).toHaveURL(/\/companions\/scout$/);
   await page.goBack();
