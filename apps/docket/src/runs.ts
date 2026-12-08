@@ -21,7 +21,14 @@ import type { toAgent, toDocket } from '@agentlab/core/docket-link';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';
-import { projectsOf, roleStatus, statusById, statusesOf, statusLookup, type StatusOf } from './boards.ts';
+import {
+  projectsOf,
+  roleStatus,
+  statusById,
+  statusesOf,
+  statusLookup,
+  type StatusOf,
+} from './features/boards/index.ts';
 import { DocketError, hubLink, type Ctx } from './ctx.ts';
 import { boardById, issueById, issuesWhere, newId, saveIssue } from './db/rows.ts';
 import {

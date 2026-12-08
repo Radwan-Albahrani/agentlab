@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { boardFor, boardsOf, issueLevel, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { comments, issues, links } from './db/schema.ts';
-import { addLink, issueFor } from './issues.ts';
+import { addLink, issueFor } from './features/issues/index.ts';
 import { keyOf, type LinearDeps } from './linear/sync.ts';
 
 export const LINEAR_FILE_MAX = 25 * 1024 * 1024; // bytes of one Linear file Docket shows

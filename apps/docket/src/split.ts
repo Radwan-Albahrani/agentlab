@@ -10,7 +10,7 @@ import { issueById, issuesWhere, newId } from './db/rows.ts';
 import { issues, relations, runs } from './db/schema.ts';
 import { log } from './history.ts';
 import { identifier } from './inbox.ts';
-import { createIssue } from './issues.ts';
+import { createIssue } from './features/issues/index.ts';
 import { boardRow } from './runs.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;

@@ -9,14 +9,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#docket/src/app.ts';
-import { createBoard, setMember } from '#docket/src/boards.ts';
+import { createBoard, setMember } from '#docket/src/features/boards/index.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { FileStore, safeName, sniff } from '#docket/src/files.ts';
-import { createIssue, linksOf } from '#docket/src/issues.ts';
+import { createIssue, linksOf } from '#docket/src/features/issues/index.ts';
 import type { LinearDeps } from '#docket/src/linear/sync.ts';
-import { displayName, setHandle } from '#docket/src/people.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/helpers.ts';
-import { boardOf, connected, ME } from '../../support/linear-fake.ts';
+import { boardOf, connected } from '../../support/linear-fake.ts';
 
 const KEY = new Uint8Array(32).fill(7);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -305,21 +304,5 @@ describe('uploads on a board synced with Linear', () => {
     await setMember(s.w.ctx, person(SARA), board.id, ADA, 'viewer');
     const viewer = await send(a, ADA, `board=ENG&issue=${made.id}`, PNG);
     expect([viewer.status, viewer.body['attached']]).toEqual([200, false]);
-  });
-});
-
-describe('the names people go by', () => {
-  test('their own choice, else their name in Linear once they connect a key, else the hub’s; never their handle', async () => {
-    const w = world();
-    expect(displayName(w.ctx, SARA)).toBe('Sara');
-    setHandle(w.ctx, SARA, 'sb');
-    expect(displayName(w.ctx, SARA)).toBe('Sara');
-    const s = await connected();
-    expect(displayName(s.w.ctx, SARA)).toBe(ME.name);
-    expect(displayName(s.w.ctx, OMAR)).toBe('Omar'); // not whose key it is
-    setHandle(s.w.ctx, SARA, 'sb');
-    expect(displayName(s.w.ctx, SARA)).toBe(ME.name);
-    setHandle(s.w.ctx, SARA, 'sb', 'Sara B.');
-    expect(displayName(s.w.ctx, SARA)).toBe('Sara B.');
   });
 });

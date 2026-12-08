@@ -4,7 +4,6 @@ import {
   ESTIMATES,
   PRIORITIES,
   actorKey,
-  identifierOf,
   isClosedType,
   type Actor,
   type Assignee,
@@ -17,7 +16,6 @@ import {
   agentsOf,
   agentWorkLevel,
   canRead,
-  findBoard,
   need,
   ownerOf,
   roleOn,
@@ -26,37 +24,37 @@ import {
   type IssueRow,
   type PersonWho,
   type Who,
-} from './access.ts';
-import { projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
-import { DocketError, type Ctx, type Jobs } from './ctx.ts';
-import { boardById, insertIssue, issueById, issuesWhere, newId, saveIssue, type IssueValues } from './db/rows.ts';
-import { searchMatch } from './db/search.ts';
-import { companions, history, issues, links, redirects, relations, subscribers, type LinearRef } from './db/schema.ts';
-import { log, nameOf } from './history.ts';
-import { identifier, tellClosed } from './inbox.ts';
-import { prOf } from './linear/api.ts';
-import { syncPeople } from './people.ts';
-import { positionBefore } from './positions.ts';
-import { archived, assigned, closed, isRunning, moved, pushLinear, runOf, stopRun, textOf, unblocked } from './runs.ts';
-
-export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
-  const text = ref.trim();
-  const byId = issueById(ctx.db, text);
-  if (byId) return byId;
-  const ident = identifierOf(text);
-  if (!ident) return undefined;
-  const synced = issuesWhere(ctx.db, eq(issues.linearKey, text.toUpperCase())).sort(
-    (a, b) => Number(a.archived) - Number(b.archived),
-  )[0];
-  if (synced) return synced;
-  const board = findBoard(ctx, ident.key);
-  const numbered = board
-    ? issuesWhere(ctx.db, and(eq(issues.board, board.id), eq(issues.number, ident.number)))[0]
-    : undefined;
-  if (numbered) return numbered;
-  const moved = ctx.db.select().from(redirects).where(eq(redirects.key, text.toUpperCase())).get();
-  return moved ? issueById(ctx.db, moved.issue) : undefined;
-}
+} from '../../../access.ts';
+import { DocketError, type Ctx } from '../../../ctx.ts';
+import type { Jobs } from '../../../docket.ts';
+import {
+  boardById,
+  insertIssue,
+  issueById,
+  issuesWhere,
+  newId,
+  saveIssue,
+  type IssueValues,
+} from '../../../db/rows.ts';
+import { companions, history, issues, links, relations, subscribers, type LinearRef } from '../../../db/schema.ts';
+import { log, nameOf } from '../../../history.ts';
+import { identifier, tellClosed } from '../../../inbox.ts';
+import { prOf } from '../../../linear/api.ts';
+import { positionBefore } from '../../../positions.ts';
+import {
+  archived,
+  assigned,
+  closed,
+  isRunning,
+  moved,
+  pushLinear,
+  runOf,
+  stopRun,
+  textOf,
+  unblocked,
+} from '../../../runs.ts';
+import { projectsOf, roleStatus, statusById, takeNumber } from '../../boards/index.ts';
+import { findIssue, get, linkRows } from './reads.ts';
 
 // An issue `who` may see (read) or change (work); one they may not know of is "No such issue." either way.
 export function issueFor(
@@ -68,12 +66,6 @@ export function issueFor(
   const issue = findIssue(ctx, ref);
   if (!issue || issue.archived) throw new DocketError('No such issue.', 404);
   return { issue, board: need(ctx, who, issue, needed) };
-}
-
-export function get(ctx: Ctx, id: string): IssueRow {
-  const row = issueById(ctx.db, id);
-  if (!row) throw new DocketError('No such issue.', 404);
-  return row;
 }
 
 export interface Fields {
@@ -444,19 +436,6 @@ export async function unarchiveIssue(ctx: Ctx, who: Who, ref: string): Promise<I
   return get(ctx, issue.id);
 }
 
-// The board's live issues whose description or comments hold `q` (any case); titles and keys the page matches itself.
-export function searchText(ctx: Ctx, board: BoardRow, q: string): string[] {
-  const words = q.trim();
-  if (!words) return [];
-  return ctx.db
-    .select({ id: issues.id })
-    .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.archived, false), searchMatch(words)))
-    .limit(500)
-    .all()
-    .map((r) => r.id);
-}
-
 // Someone left a team board: their agents may no longer work its issues, so those runs stop and the issues go back to
 // no one.
 export async function dropAgentsOf(ctx: Ctx, who: PersonWho, board: BoardRow, email: string): Promise<void> {
@@ -594,29 +573,6 @@ export function duplicatesOf(ctx: Ctx, issueIds: string[]): Map<string, string> 
 
 // --- links: pull requests and other URLs, as Linear's attachments ------------------------------------------------
 
-export type LinkRow = typeof links.$inferSelect;
-
-export function linkRows(ctx: Ctx, issue: string): LinkRow[] {
-  return linkRowsOf(ctx, [issue]).get(issue) ?? [];
-}
-
-// linkRows for many issues at once, by issue id (only those with a link).
-export function linkRowsOf(ctx: Ctx, issueIds: string[]): Map<string, LinkRow[]> {
-  const out = new Map<string, LinkRow[]>();
-  const rows = ctx.db
-    .select()
-    .from(links)
-    .where(and(inArray(links.issue, issueIds), eq(links.gone, false)))
-    .all()
-    .sort((a, b) => b.at - a.at);
-  for (const l of rows) {
-    const list = out.get(l.issue) ?? [];
-    list.push(l);
-    out.set(l.issue, list);
-  }
-  return out;
-}
-
 export async function addLink(ctx: Ctx, who: Who, ref: string, url: string, title: string): Promise<IssueRow> {
   const { issue, board } = issueFor(ctx, who, ref, 'work');
   if (!/^https?:\/\//.test(url)) throw new DocketError('A link is an http(s) URL.');
@@ -715,7 +671,7 @@ export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValue
       if (values[f] !== undefined) checked(ctx, board, issue, f, values[f]);
     }
   }
-  syncPeople(ctx); // the cluster's new people in first: a rollback must not take the rows it remembers adding
+  ctx.people.syncPeople(); // the cluster's new people in first: a rollback must not take the rows it remembers adding
   const held = heldJobs(ctx.jobs);
   const inside = { ...ctx, jobs: held.jobs };
   ctx.db.$client.run('begin immediate');
@@ -763,14 +719,4 @@ export function setSubscribed(ctx: Ctx, who: Who, ref: string, on: boolean): Iss
   const { issue } = issueFor(ctx, who, ref, 'read');
   subscribe(ctx, issue.id, who.email, on, true);
   return issue;
-}
-
-export function subscribed(ctx: Ctx, issue: string, email: string): boolean {
-  return (
-    ctx.db
-      .select()
-      .from(subscribers)
-      .where(and(eq(subscribers.issue, issue), eq(subscribers.email, email)))
-      .get()?.on ?? false
-  );
 }

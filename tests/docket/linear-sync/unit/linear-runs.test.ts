@@ -2,9 +2,9 @@
 // must not undo the move (nor stop the run), an integration's move never stops a run, and a person's later move does.
 import { describe, expect, test } from 'bun:test';
 import type { Stage } from '@agentlab/core/docket-model';
-import { setPipeline, statusesOf } from '#docket/src/boards.ts';
+import { setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
 import { historyOf } from '#docket/src/history.ts';
-import { createIssue, get, moveIssue } from '#docket/src/issues.ts';
+import { createIssue, get, moveIssue } from '#docket/src/features/issues/index.ts';
 import { pull, push, repair } from '#docket/src/linear/sync.ts';
 import { report, runOf } from '#docket/src/runs.ts';
 import { OMAR, SARA, person } from '../../support/helpers.ts';

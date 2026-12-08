@@ -4,7 +4,6 @@ import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { ownerOf } from '../access.ts';
-import { setCompanions } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import type { Mcp } from '../mcp/server.ts';
 import { mentionReport } from '../mentions.ts';
@@ -40,7 +39,7 @@ export function handlersFor(ctx: Ctx, mcp: Mcp, agent: string): Handlers<typeof 
     companions: (input) =>
       refusing(() => {
         owner();
-        setCompanions(ctx, agent, input.own, input.companions, input.repos);
+        ctx.companions.setCompanions(agent, input.own, input.companions, input.repos);
         return { ok: true as const };
       }),
     report: (input) =>

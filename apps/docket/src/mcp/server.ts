@@ -6,7 +6,6 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { AgentWho } from '../access.ts';
-import { toolsOf } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { DEFS, granted, writes } from './tools.ts';
 
@@ -110,7 +109,7 @@ export class Mcp {
         },
         async (args: Record<string, unknown>) => {
           // checked again here: the list a chat got may be older than its owner's last change
-          const grants = new Set<Tool>(toolsOf(this.ctx, who.agent, who.companion));
+          const grants = new Set<Tool>(this.ctx.companions.toolsOf(who.agent, who.companion));
           if (!granted(def, grants)) {
             const whom = who.companion ? `@${who.companion}` : `${who.agent}’s own chats`;
             return {
@@ -150,7 +149,7 @@ export class Mcp {
       if (this.sessions.size <= MAX_SESSIONS) break;
       this.sessions.delete(old);
     }
-    const grants = new Set<Tool>(toolsOf(this.ctx, who.agent, who.companion));
+    const grants = new Set<Tool>(this.ctx.companions.toolsOf(who.agent, who.companion));
     for (const [name, tool] of session.tools) {
       const on = DEFS[name] !== undefined && granted(DEFS[name], grants);
       if (on && !tool.enabled) tool.enable();

@@ -11,11 +11,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#docket/src/app.ts';
-import { createBoard, setGrant, setPipeline, statusesOf } from '#docket/src/boards.ts';
+import { createBoard, setGrant, setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
 import { readEnv, trustOf } from '#docket/src/env.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
-import { createIssue, moveIssue } from '#docket/src/issues.ts';
+import { createIssue, moveIssue } from '#docket/src/features/issues/index.ts';
 import { report, runOf } from '#docket/src/runs.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/helpers.ts';
 

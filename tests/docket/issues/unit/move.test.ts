@@ -15,14 +15,14 @@ import {
   setProjects,
   statusById,
   statusesOf,
-} from '#docket/src/boards.ts';
+} from '#docket/src/features/boards/index.ts';
 import { comment } from '#docket/src/comments.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { deleteBoard } from '#docket/src/delete.ts';
 import { FileStore } from '#docket/src/files.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { inbox } from '#docket/src/inbox.ts';
-import { createIssue, findIssue, get, linksOf, moveIssue } from '#docket/src/issues.ts';
+import { createIssue, findIssue, get, linksOf, moveIssue } from '#docket/src/features/issues/index.ts';
 import { push, setKey } from '#docket/src/linear/sync.ts';
 import { moveIssues } from '#docket/src/move.ts';
 import { OMAR, SARA, person, refused, teamBoard } from '../../support/helpers.ts';

@@ -18,7 +18,7 @@ import {
   setPipeline,
   statusesOf,
   type StatusRow,
-} from '#docket/src/boards.ts';
+} from '#docket/src/features/boards/index.ts';
 import { comment, react } from '#docket/src/comments.ts';
 import {
   boards,
@@ -38,7 +38,7 @@ import {
 } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
 import { inbox } from '#docket/src/inbox.ts';
-import { createIssue, findIssue, moveIssue, relate } from '#docket/src/issues.ts';
+import { createIssue, findIssue, moveIssue, relate } from '#docket/src/features/issues/index.ts';
 import { moveIssues } from '#docket/src/move.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/helpers.ts';
 

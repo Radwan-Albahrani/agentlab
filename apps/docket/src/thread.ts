@@ -7,7 +7,7 @@ import { newId } from './db/rows.ts';
 import { comments, issues, type CommentAuthor } from './db/schema.ts';
 import { log } from './history.ts';
 import { addNotice, followers } from './inbox.ts';
-import { subscribe } from './issues.ts';
+import { subscribe } from './features/issues/index.ts';
 
 export type CommentRow = typeof comments.$inferSelect;
 

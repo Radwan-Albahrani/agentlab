@@ -17,14 +17,13 @@ import {
   type PersonWho,
   type Who,
 } from './access.ts';
-import { invite } from './boards.ts';
+import { invite } from './features/boards/index.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { comments, companions, reactions } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice } from './inbox.ts';
-import { issueFor, subscribe } from './issues.ts';
+import { issueFor, subscribe } from './features/issues/index.ts';
 import { askCompanion, lastAskedIn } from './mentions.ts';
-import { byHandle } from './people.ts';
 import { runOf } from './runs.ts';
 import { authorKey, commentById, insertComment, tellFollowers, type CommentRow } from './thread.ts';
 
@@ -51,7 +50,7 @@ function resolve(ctx: Ctx, writer: string, handle: string): { asked?: Asked; per
     if (handle === 'agent' && mine.length === 1)
       return { asked: { agent: mine[0] ?? '', companion: '', name: mine[0] ?? '' } };
   }
-  const someone = byHandle(ctx, handle);
+  const someone = ctx.people.byHandle(handle);
   if (someone) return { person: someone.email };
   if (mine.includes(handle)) return { asked: { agent: handle, companion: '', name: handle } };
   return {};
@@ -84,7 +83,7 @@ export async function comment(
       if (found.asked && asked.length < MAX_ASKED) asked.push(found.asked);
       if (found.person) people.push(found.person);
     } else {
-      const someone = byHandle(ctx, handle);
+      const someone = ctx.people.byHandle(handle);
       if (someone) people.push(someone.email);
     }
   }

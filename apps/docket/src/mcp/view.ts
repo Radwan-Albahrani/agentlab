@@ -2,15 +2,14 @@
 // people by name and handle (never an email), and only what the calling agent may read.
 import { and, eq } from 'drizzle-orm';
 import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow, type IssueRow } from '../access.ts';
-import { projectsOf, statusById } from '../boards.ts';
+import { projectsOf, statusById } from '../features/boards/index.ts';
 import { commentsOf } from '../comments.ts';
 import { hubLink, type Ctx } from '../ctx.ts';
 import { issueById, issuesWhere } from '../db/rows.ts';
 import { issues } from '../db/schema.ts';
 import { actorName, historyOf, nameOf } from '../history.ts';
 import { followers, identifier } from '../inbox.ts';
-import { linkRows, refView, relationsOf } from '../issues.ts';
-import { person } from '../people.ts';
+import { linkRows, refView, relationsOf } from '../features/issues/index.ts';
 import { closed, runOf, startWhy, waitingOn } from '../runs.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
@@ -39,7 +38,7 @@ function fetchIssue(ctx: Ctx, id: string): IssueRow | undefined {
 export function assigneeView(ctx: Ctx, issue: IssueRow): Out | null {
   const a = issue.assignee;
   if (a?.kind === 'person') {
-    const p = person(ctx, a.email);
+    const p = ctx.people.person(a.email);
     return tidy({ kind: 'person', name: p?.name ?? a.email, handle: p?.handle ? `@${p.handle}` : '' });
   }
   if (a?.kind === 'agent') {
@@ -209,7 +208,7 @@ export function activity(ctx: Ctx, issue: IssueRow, limit: number): Out[] {
   // people by name, projects by name, as the hub shows them
   const shown = (value: string, field: string) =>
     /^[^@\s]+@[^@\s]+$/.test(value)
-      ? (person(ctx, value)?.name ?? 'someone')
+      ? (ctx.people.person(value)?.name ?? 'someone')
       : field === 'project'
         ? (projects.get(value) ?? value)
         : value;
@@ -302,7 +301,7 @@ export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow,
             started: run ? when(run.started) : '',
           })
         : null,
-    subscribers: followers(ctx, issue.id).map((email) => person(ctx, email)?.name ?? 'someone'),
+    subscribers: followers(ctx, issue.id).map((email) => ctx.people.person(email)?.name ?? 'someone'),
     comments: said.comments,
     threads: said.threads,
     older_threads: said.older || undefined,

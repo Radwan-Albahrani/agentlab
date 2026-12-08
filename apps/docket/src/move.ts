@@ -14,13 +14,13 @@ import {
   type IssueRow,
   type Who,
 } from './access.ts';
-import { projectsOf, statusById, statusesOf, takeNumber } from './boards.ts';
+import { projectsOf, statusById, statusesOf, takeNumber } from './features/boards/index.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { issueById, NEW_LABEL_COLOR, newId, saveIssue } from './db/rows.ts';
 import { issues, labels, links, redirects } from './db/schema.ts';
 import { log } from './history.ts';
 import { identifier } from './inbox.ts';
-import { issueFor } from './issues.ts';
+import { issueFor } from './features/issues/index.ts';
 import { positionBefore } from './positions.ts';
 import { isRunning, moved, pickUp, runOf } from './runs.ts';
 

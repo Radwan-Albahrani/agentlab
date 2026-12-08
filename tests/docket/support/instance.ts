@@ -11,16 +11,16 @@ import { logger } from '@agentlab/platform/log';
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { buildApp } from '#docket/src/app.ts';
-import { setCompanions } from '#docket/src/companions.ts';
-import type { Ctx, JobInfo } from '#docket/src/ctx.ts';
+import type { Ctx } from '#docket/src/ctx.ts';
+import type { JobInfo } from '#docket/src/docket.ts';
 import { openDb } from '#docket/src/db/index.ts';
 import { issues, runs } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
-import { findIssue } from '#docket/src/issues.ts';
+import { findIssue } from '#docket/src/features/issues/index.ts';
 import type { LinearApi, LinearTeam } from '#docket/src/linear/api.ts';
 import { runImport } from '#docket/src/linear/sync.ts';
 import { report } from '#docket/src/runs.ts';
-import { clusterOf, RecordedJobs } from './memory.ts';
+import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 const ADMIN = 'admin@example.com';
 const SARA = 'sara@example.com';
@@ -145,7 +145,13 @@ const cluster = clusterOf(
   [ADMIN],
   'none',
 );
-const ctx: Ctx = { db: openDb(''), now: Date.now, cluster: () => cluster, jobs: new Jobs(), log: logger('docket') };
+const ctx: Ctx = contextFor({
+  db: openDb(''),
+  now: Date.now,
+  cluster: () => cluster,
+  jobs: new Jobs(),
+  log: logger('docket'),
+});
 const app = buildApp(ctx, {
   trust: () => ({ key: undefined, publishedOwner: ADMIN, allowNone: true }),
   linear,
@@ -194,8 +200,7 @@ async function run(id: string, steps: Step[]): Promise<void> {
 }
 
 async function seed(jobs: Jobs): Promise<void> {
-  setCompanions(
-    ctx,
+  ctx.companions.setCompanions(
     'admin',
     ['search_issues', 'get_issue', 'comment'],
     [{ handle: 'qa', displayName: 'QA', tools: ['search_issues', 'get_issue', 'comment'], bot: '' }],
@@ -205,7 +210,7 @@ async function seed(jobs: Jobs): Promise<void> {
       { folder: 'website', github: 'example/website' },
     ],
   );
-  setCompanions(ctx, 'sara', ['search_issues', 'get_issue'], []);
+  ctx.companions.setCompanions('sara', ['search_issues', 'get_issue'], []);
 
   // Engineering: admin's team board, sara a member, the pipeline on with admin's agent working it
   await act(ADMIN, 'create-board', { key: 'ENG', name: 'Engineering', kind: 'team' });
@@ -349,8 +354,7 @@ async function seed(jobs: Jobs): Promise<void> {
 // a fresh service: its database and queue new, then seeded unless asked for none
 async function reset(empty: boolean): Promise<void> {
   const jobs = new Jobs();
-  ctx.db = openDb('');
-  ctx.jobs = jobs;
+  Object.assign(ctx, contextFor({ ...ctx, db: openDb(''), jobs })); // the features' services hold the database
   if (!empty) await seed(jobs);
 }
 

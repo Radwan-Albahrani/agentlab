@@ -3,7 +3,6 @@
 import {
   ROLE_TYPE,
   STATUS_ROLES,
-  STATUS_TYPES,
   roleAtLeast,
   type BoardKind,
   type BoardRole,
@@ -11,10 +10,27 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/core/docket-model';
-import { and, count, eq, inArray, notInArray } from 'drizzle-orm';
-import { agentsOf, boardFor, findBoard, ownedBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
-import { DocketError, type Ctx } from './ctx.ts';
-import { boardsWhere, DEFAULT_PIPELINE, insertBoard, labelIds, newId, savePipeline, type Writer } from './db/rows.ts';
+import { and, count, eq, notInArray } from 'drizzle-orm';
+import {
+  agentsOf,
+  boardFor,
+  findBoard,
+  ownedBoard,
+  ownerOf,
+  roleOn,
+  type BoardRow,
+  type PersonWho,
+} from '../../../access.ts';
+import { DocketError, type Ctx } from '../../../ctx.ts';
+import {
+  boardsWhere,
+  DEFAULT_PIPELINE,
+  insertBoard,
+  labelIds,
+  newId,
+  savePipeline,
+  type Writer,
+} from '../../../db/rows.ts';
 import {
   boards,
   grants,
@@ -28,12 +44,10 @@ import {
   views,
   type LinearSettings,
   type PipelineSettings,
-} from './db/schema.ts';
-import { log } from './history.ts';
-import { addNotice } from './inbox.ts';
-import { inCluster, person } from './people.ts';
-
-export type StatusRow = typeof statuses.$inferSelect;
+} from '../../../db/schema.ts';
+import { log } from '../../../history.ts';
+import { addNotice } from '../../../inbox.ts';
+import { projectsOf, statusesOf, viewsFor } from './reads.ts';
 
 export const LINEAR_OFF: LinearSettings = {
   on: false,
@@ -69,7 +83,7 @@ const ROLE_WORD: Record<StatusRole, string> = {
 // --- boards ---------------------------------------------------------------------------------------------------------
 
 export function createBoard(ctx: Ctx, who: PersonWho, kind: BoardKind, key: string, name: string): BoardRow {
-  if (!inCluster(ctx, who.email)) throw new DocketError('You are not one of this cluster’s people.', 403);
+  if (!ctx.people.inCluster(who.email)) throw new DocketError('You are not one of this cluster’s people.', 403);
   if (findBoard(ctx, key)) throw new DocketError(`${key} is taken: pick another key.`);
   const id = newId();
   const now = ctx.now();
@@ -194,7 +208,7 @@ export async function setMember(ctx: Ctx, who: PersonWho, ref: string, email: st
   const board = boardFor(ctx, who, ref, 'owner');
   teamBoard(board);
   const them = email.trim().toLowerCase();
-  if (!inCluster(ctx, them)) throw new DocketError(`${them} is not one of this cluster’s people.`);
+  if (!ctx.people.inCluster(them)) throw new DocketError(`${them} is not one of this cluster’s people.`);
   const was = roleOn(ctx, board, them);
   if (was === 'owner' && role !== 'owner' && owners(ctx, board).length === 1) {
     throw new DocketError('A board keeps at least one owner: make someone else an owner first.');
@@ -286,7 +300,7 @@ export async function answerInvite(
     return 'Not added.';
   }
   await setMember(ctx, who, board.id, them, role);
-  return `Added ${person(ctx, them)?.name ?? them}.`;
+  return `Added ${ctx.people.person(them)?.name ?? them}.`;
 }
 
 export function setGrant(
@@ -332,58 +346,6 @@ export function grantOwnAgents(db: Writer, board: BoardRow, agents: string[]): n
 }
 
 // --- statuses ---------------------------------------------------------------------------------------------------
-
-export function statusesOf(ctx: Ctx, board: string): StatusRow[] {
-  return ctx.db
-    .select()
-    .from(statuses)
-    .where(eq(statuses.board, board))
-    .all()
-    .sort(
-      (a, b) =>
-        STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) ||
-        a.position - b.position ||
-        a.name.localeCompare(b.name),
-    );
-}
-
-export function statusById(ctx: Ctx, board: string, id: string): StatusRow | undefined {
-  return ctx.db
-    .select()
-    .from(statuses)
-    .where(and(eq(statuses.board, board), eq(statuses.id, id)))
-    .get();
-}
-
-export type StatusOf = (board: string, id: string) => StatusRow | undefined;
-
-// statusById over these boards' statuses, read at once.
-export function statusLookup(ctx: Ctx, boardIds: string[]): StatusOf {
-  const byId = new Map(
-    ctx.db
-      .select()
-      .from(statuses)
-      .where(inArray(statuses.board, boardIds))
-      .all()
-      .map((s) => [s.id, s]),
-  );
-  return (board, id) => {
-    const s = byId.get(id);
-    return s?.board === board ? s : undefined;
-  };
-}
-
-// A status by its id or its name (case aside).
-export function statusByRef(ctx: Ctx, board: string, ref: string): StatusRow | undefined {
-  const want = ref.trim().toLowerCase();
-  return statusesOf(ctx, board).find((s) => s.id.toLowerCase() === want || s.name.toLowerCase() === want);
-}
-
-export function roleStatus(ctx: Ctx, board: string, role: StatusRole): StatusRow {
-  const found = statusesOf(ctx, board).find((s) => s.role === role);
-  if (!found) throw new Error(`board ${board} has no ${role} status`);
-  return found;
-}
 
 export interface StatusInput {
   id?: string | undefined;
@@ -467,15 +429,6 @@ export function setStatuses(ctx: Ctx, who: PersonWho, ref: string, rows: StatusI
 
 // --- labels, projects, views, settings ---------------------------------------------------------------------------
 
-export function labelsOf(ctx: Ctx, board: string): { name: string; color: string }[] {
-  return ctx.db
-    .select({ name: labels.name, color: labels.color })
-    .from(labels)
-    .where(eq(labels.board, board))
-    .all()
-    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-}
-
 export function setLabels(ctx: Ctx, who: PersonWho, ref: string, rows: { name: string; color: string }[]): void {
   const board = boardFor(ctx, who, ref, 'member');
   const seen = new Map<string, { name: string; color: string }>();
@@ -500,15 +453,6 @@ export function setLabels(ctx: Ctx, who: PersonWho, ref: string, rows: { name: s
       .where(and(eq(labels.board, board.id), notInArray(labels.id, ids)))
       .run();
   });
-}
-
-export function projectsOf(ctx: Ctx, board: string): (typeof projects.$inferSelect)[] {
-  return ctx.db
-    .select()
-    .from(projects)
-    .where(eq(projects.board, board))
-    .all()
-    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function setProjects(
@@ -545,16 +489,6 @@ export function setProjects(
       )
       .run();
   });
-}
-
-export function viewsFor(ctx: Ctx, board: string, email: string): (typeof views.$inferSelect)[] {
-  return ctx.db
-    .select()
-    .from(views)
-    .where(eq(views.board, board))
-    .all()
-    .filter((v) => v.shared || v.person === email)
-    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export interface ViewInput {

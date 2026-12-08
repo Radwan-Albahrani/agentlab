@@ -2,7 +2,7 @@
 // bulk edits that change every picked issue or none, archiving, and who follows them.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { setMember, statusesOf } from '#docket/src/boards.ts';
+import { setMember, statusesOf } from '#docket/src/features/boards/index.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { historyOf, log } from '#docket/src/history.ts';
 import { followers } from '#docket/src/inbox.ts';
@@ -21,7 +21,7 @@ import {
   setSubscribed,
   unarchiveIssue,
   unrelate,
-} from '#docket/src/issues.ts';
+} from '#docket/src/features/issues/index.ts';
 import { comment, deleteComment } from '#docket/src/comments.ts';
 import { positionBefore } from '#docket/src/positions.ts';
 import { boardView, card } from '#docket/src/shown.ts';
