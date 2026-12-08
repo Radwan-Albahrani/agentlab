@@ -15,7 +15,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { CallToolResult, JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import * as companions from './companions.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from './utils/ctx.ts';
 
 export const INSTRUCTIONS = [
   "Your owner's channels: their connections to chat apps (Slack, Telegram, WhatsApp, Discord), run by their channels " +

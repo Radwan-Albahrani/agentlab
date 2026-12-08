@@ -12,14 +12,14 @@ import { askRung } from '@agentlab/platform/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
 import { modelSettingsOf, t3Of } from './t3.ts';
 import * as companions from './companions.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from './utils/ctx.ts';
 import type { RunsDb } from './utils/db.ts';
 import { realChats, type Chats } from './utils/chats.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from './features/runs/index.ts';
 import type { Mention, MentionDeps } from './features/mentions/index.ts';
 import type { Workspace } from './features/workspace/index.ts';
-import { due, enqueue, runIndex } from './codeindex-job.ts';
+import { due, enqueue, runIndex } from './features/code-index/index.ts';
 import {
   AGENT,
   CODE_INDEX,
@@ -44,13 +44,10 @@ import {
   type MentionsShape,
   type RunsShape,
 } from './layers.ts';
-import { shQuote } from './shell.ts';
-import * as pool from './pool.ts';
-import { SignIns } from './signin.ts';
-import { realWatchChats } from './watch/chats.ts';
-import type * as watchEngine from './watch/engine.ts';
-import { bullJobs, LOOK, watchWorkers, WATCH } from './watch/jobs.ts';
-import { McpPool, specOf } from './watch/mcp.ts';
+import { shQuote } from './utils/shell.ts';
+import { pool, SignIns } from './features/sign-ins/index.ts';
+import { realWatchChats, bullJobs, LOOK, watchWorkers, WATCH, McpPool, specOf } from './features/watches/index.ts';
+import type { watchEngine } from './features/watches/index.ts';
 
 export interface Agent {
   ctx: Ctx;

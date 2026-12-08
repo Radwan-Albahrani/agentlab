@@ -13,7 +13,7 @@ import { Effect, type Context } from 'effect';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/core/accounts';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
-import type { Ctx } from '../../../ctx.ts';
+import type { Ctx } from '../../../utils/ctx.ts';
 import * as companions from '../../../companions.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';

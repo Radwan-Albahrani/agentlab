@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as page from '#accounts/src/page.ts';
-import * as pool from '#accounts/src/pool.ts';
-import { SignIns } from '#accounts/src/signin.ts';
+import * as pool from '#accounts/src/features/sign-ins/utils/pool.ts';
+import { SignIns } from '#accounts/src/features/sign-ins/utils/signin.ts';
 import { dig, testCtx } from '#accounts/src/testing.ts';
 
 const CODEX = `cli_auth_credentials_store = "file"

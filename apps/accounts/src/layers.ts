@@ -11,7 +11,7 @@ import { ReviewsService } from './features/reviews/index.ts';
 import { liveLayer, RunReviews, RunsService, type PipelineDeps } from './features/runs/index.ts';
 import { WaitsController, WaitsService } from './features/waits/index.ts';
 import { WorkspaceHost, WorkspaceService } from './features/workspace/index.ts';
-import type { Shell } from './shell.ts';
+import type { Shell } from './utils/shell.ts';
 import { RunsDatabase, type RunsDb } from './utils/db.ts';
 import { AgentQueue } from './utils/queues.ts';
 

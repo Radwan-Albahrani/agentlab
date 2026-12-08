@@ -2,7 +2,14 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { idleSeconds, Janitor, orphans, readProc, supervised, type Proc } from '#agent-tools/src/janitor.ts';
+import {
+  idleSeconds,
+  Janitor,
+  orphans,
+  readProc,
+  supervised,
+  type Proc,
+} from '#agent-tools/src/features/cleanup/utils/janitor.ts';
 
 let proc = '';
 beforeEach(() => {

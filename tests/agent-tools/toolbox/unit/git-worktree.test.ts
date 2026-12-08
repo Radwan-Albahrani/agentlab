@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { main, type Options } from '#agent-tools/src/git-worktree.ts';
+import { main, type Options } from '#agent-tools/src/features/toolbox/utils/git-worktree.ts';
 
 const GIT = Bun.which('git');
 const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');

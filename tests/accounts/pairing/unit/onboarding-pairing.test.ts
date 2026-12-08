@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import * as onboarding from '#accounts/src/onboarding.ts';
-import * as pairing from '#accounts/src/pairing.ts';
-import { SignIns } from '#accounts/src/signin.ts';
+import * as onboarding from '#accounts/src/features/sign-ins/utils/onboarding.ts';
+import * as pairing from '#accounts/src/features/pairing/utils/pairing.ts';
+import { SignIns } from '#accounts/src/features/sign-ins/utils/signin.ts';
 import { testCtx, type TestCtx } from '#accounts/src/testing.ts';
 
 describe('onboarding', () => {

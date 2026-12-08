@@ -4,7 +4,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FEEDS, type Published } from '@agentlab/platform/releases';
-import { readState, TOOLS, updateAll, updateTool, type Exec, type Tool } from '#agent-tools/src/tools.ts';
+import {
+  readState,
+  TOOLS,
+  updateAll,
+  updateTool,
+  type Exec,
+  type Tool,
+} from '#agent-tools/src/features/toolbox/utils/tools.ts';
 
 const NOW = Date.parse('2026-12-03T00:00:00Z');
 const day = 86_400_000;

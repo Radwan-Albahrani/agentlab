@@ -1,3 +1,3 @@
-import { main } from '../shim-sync.ts';
+import { shimSync } from '../features/toolbox/index.ts';
 
-await main();
+await shimSync();

@@ -12,22 +12,19 @@ import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
 import { companionOf, serveBridge } from './bridge.ts';
-import { browserUp } from './callback.ts';
+import { browserUp } from './utils/callback.ts';
 import * as companions from './companions.ts';
-import * as connectors from './connectors.ts';
+import { connectors } from './features/connectors/index.ts';
 import { keyMatches, serveLink } from './docket/link.ts';
-import * as envfile from './envfile.ts';
-import * as onboarding from './onboarding.ts';
+import { envfile, publicUrl } from './features/agent-settings/index.ts';
+import { onboarding, signin } from './features/sign-ins/index.ts';
 import * as page from './page.ts';
-import * as pairing from './pairing.ts';
-import { publicUrl } from './public-url.ts';
+import { pairing } from './features/pairing/index.ts';
 import { DEFS } from './queue.ts';
 import { toMs } from '@agentlab/platform/utils/time';
-import * as signin from './signin.ts';
-import { summary } from './summary.ts';
+import { summary } from './features/agents/index.ts';
 import { Runtime, RuntimeController, type Run } from './features/runtime/index.ts';
-import { WATCH_DEFS } from './watch/jobs.ts';
-import { serveWatchOwner } from './watch/routes.ts';
+import { WATCH_DEFS, serveWatchOwner } from './features/watches/index.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +

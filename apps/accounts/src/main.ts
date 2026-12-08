@@ -4,20 +4,17 @@ import { initWideEvents } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from './agent.ts';
 import { botMade, ChannelsMcp, ChannelTools, fileAsk } from './channels-mcp.ts';
-import * as codeindex from './codeindex.ts';
-import { clearIndexQueue, indexLoop, scheduleNightly } from './codeindex-job.ts';
-import * as codemode from './codemode.ts';
-import * as connectors from './connectors.ts';
-import { realCtx, type Ctx } from './ctx.ts';
+import { codeindex, clearIndexQueue, indexLoop, scheduleNightly } from './features/code-index/index.ts';
+import { codemode, connectors } from './features/connectors/index.ts';
+import { realCtx, type Ctx } from './utils/ctx.ts';
 import { openRuns } from './db/index.ts';
 import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
 import { migrate } from './migrate.ts';
-import * as pool from './pool.ts';
+import { pool, FLOWS } from './features/sign-ins/index.ts';
 import { Effect } from 'effect';
 import { toMs } from '@agentlab/platform/utils/time';
 import { PORT } from '@agentlab/core/accounts';
 import { server } from './server.ts';
-import { FLOWS } from './signin.ts';
 
 // Each rewrites Codex's config, so one after the other.
 async function setupTools(ctx: Ctx): Promise<void> {

@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listen, Proxy, type Options } from '#agent-tools/src/docker-on-demand.ts';
-import type { Exec } from '#agent-tools/src/updater.ts';
+import { listen, Proxy, type Options } from '#agent-tools/src/features/toolbox/utils/docker-on-demand.ts';
+import type { Exec } from '#agent-tools/src/features/toolbox/utils/updater.ts';
 
 let dir = '';
 let engine: Server | null = null;

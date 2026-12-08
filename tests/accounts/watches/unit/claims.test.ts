@@ -9,8 +9,8 @@ import {
   type ClaimContext,
   type ClaimEvent,
   type ClaimState,
-} from '#accounts/src/watch/claim-machine.ts';
-import { brokeBy, verdictOf } from '#accounts/src/watch/claims.ts';
+} from '#accounts/src/features/watches/claim.machine.ts';
+import { brokeBy, verdictOf } from '#accounts/src/features/watches/utils/claims.ts';
 
 const checked = (verdict: CheckVerdict, why = 'payment_failed is flat', at = 1): ClaimEvent => ({
   type: 'checked',

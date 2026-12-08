@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as codeservice from '#accounts/src/codeservice.ts';
-import * as connectors from '#accounts/src/connectors.ts';
+import * as codeservice from '#accounts/src/features/connectors/utils/codeservice.ts';
+import * as connectors from '#accounts/src/features/connectors/utils/connectors.ts';
 import { dig, testCtx } from '#accounts/src/testing.ts';
 
 // A connector: reads and changes a script may make (one paged in later), and three that need the owner's OK.

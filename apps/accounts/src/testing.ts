@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@agentlab/platform/log';
-import type { Ctx } from './ctx.ts';
-import { agentEnv, pathsOf, type AgentEnv } from './env.ts';
-import { Logins, type Sessions } from './logins.ts';
-import type { Exec, ExecOptions, Ran, Shell } from './shell.ts';
+import type { Ctx } from './utils/ctx.ts';
+import { agentEnv, pathsOf, type AgentEnv } from './utils/env.ts';
+import { Logins, type Sessions } from './utils/logins.ts';
+import type { Exec, ExecOptions, Ran, Shell } from './utils/shell.ts';
 
 export class FakeShell implements Shell {
   ran: string[] = [];

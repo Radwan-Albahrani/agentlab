@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LazyServer, type Options } from '#agent-tools/src/browser-mcp-lazy.ts';
+import { LazyServer, type Options } from '#agent-tools/src/features/toolbox/utils/browser-mcp-lazy.ts';
 
 // A stand-in Playwright MCP: notes each start (its arguments) and answers initialize, tools/list and tools/call.
 const FAKE = `

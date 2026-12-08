@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { namesWord } from '@agentlab/platform/utils/text';
-import type { Shell } from '../../../shell.ts';
+import type { Shell } from '../../../utils/shell.ts';
 
 export interface Workspace {
   repos(): Promise<WorkspaceRepo[]>; // folders with a .git, each with its origin's owner/name on GitHub

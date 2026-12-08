@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { realShell } from '#accounts/src/shell.ts';
+import { realShell } from '#accounts/src/utils/shell.ts';
 import { realWorkspace } from '#accounts/src/features/workspace/utils/repos.ts';
 
 function git(dir: string, ...args: string[]): void {

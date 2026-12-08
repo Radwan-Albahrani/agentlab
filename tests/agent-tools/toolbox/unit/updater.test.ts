@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FEEDS } from '@agentlab/platform/releases';
-import type { T3Server } from '#agent-tools/src/t3server.ts';
+import type { T3Server } from '#agent-tools/src/features/toolbox/utils/t3server.ts';
 import {
   alignPool,
   alignT3,
@@ -17,7 +17,7 @@ import {
   Waiter,
   type Exec,
   type Settings,
-} from '#agent-tools/src/updater.ts';
+} from '#agent-tools/src/features/toolbox/utils/updater.ts';
 
 const PS_015 = 'bash -lc exec t3 serve\n/home/agent/.t3/runtime/versions/0.1.5/t3 serve --host 0.0.0.0 --port 3773\n';
 

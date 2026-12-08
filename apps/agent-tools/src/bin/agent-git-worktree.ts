@@ -1,3 +1,3 @@
-import { main } from '../git-worktree.ts';
+import { gitWorktree } from '../features/toolbox/index.ts';
 
-process.exit(main(process.argv.slice(2)));
+process.exit(gitWorktree(process.argv.slice(2)));

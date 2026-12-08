@@ -1,3 +1,3 @@
-import { main } from '../agent-config.ts';
+import { main } from '../features/agent-settings/index.ts';
 
 process.exit(main(process.argv.slice(2)));

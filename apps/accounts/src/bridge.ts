@@ -14,7 +14,7 @@ import { levelOf, type Effort, type ModelSettings, type Tier } from '@agentlab/c
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import * as companions from './companions.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from './utils/ctx.ts';
 import type { Answer } from './features/reviews/index.ts';
 import type { Features } from './layers.ts';
 import { keyMatches } from './docket/link.ts';
@@ -22,13 +22,13 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { release } from './queue.ts';
-import { loginChangedAt } from './signin.ts';
+import { loginChangedAt } from './features/sign-ins/index.ts';
 import { T3Refused, T3Unreachable, type Model } from '@agentlab/t3';
 import { parse as limitOf } from '@agentlab/t3/db/limits';
 import { RuntimeController, type Run } from './features/runtime/index.ts';
 import { modelSettingsOf, t3, t3Of } from './t3.ts';
-import type { WatchDeps } from './watch/engine.ts';
-import { serveWatchBridge } from './watch/routes.ts';
+import type { WatchDeps } from './features/watches/index.ts';
+import { serveWatchBridge } from './features/watches/index.ts';
 
 const WITHDRAWN_SHOWN_S = 3600; // a withdrawn hand-over is listed this long, for its companion to stop the review
 

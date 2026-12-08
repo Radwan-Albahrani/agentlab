@@ -12,12 +12,12 @@ import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/app
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { openRuns, watches, watchHits } from '#accounts/src/db/index.ts';
 import { testCtx } from '#accounts/src/testing.ts';
-import type { WatchDeps } from '#accounts/src/watch/engine.ts';
-import { freshFix, moveFix, type FixEvent } from '#accounts/src/watch/fix-machine.ts';
-import { planSeen } from '#accounts/src/watch/spec.ts';
-import { serveWatchBridge, serveWatchOwner } from '#accounts/src/watch/routes.ts';
-import * as store from '#accounts/src/watch/store.ts';
-import { freshWatch, moveWatch, restoreWatch } from '#accounts/src/watch/watch-machine.ts';
+import type { WatchDeps } from '#accounts/src/features/watches/utils/engine.ts';
+import { freshFix, moveFix, type FixEvent } from '#accounts/src/features/watches/fix.machine.ts';
+import { planSeen } from '#accounts/src/features/watches/utils/spec.ts';
+import { serveWatchBridge, serveWatchOwner } from '#accounts/src/features/watches/utils/routes.ts';
+import * as store from '#accounts/src/features/watches/utils/store.ts';
+import { freshWatch, moveWatch, restoreWatch } from '#accounts/src/features/watches/watch.machine.ts';
 
 let app: FastifyInstance;
 let d: WatchDeps;

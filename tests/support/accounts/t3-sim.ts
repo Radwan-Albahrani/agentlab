@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
 import { FakeT3Db, type FakeMessage } from '@agentlab/t3/db/fake';
-import type { Exec, ExecOptions } from '#accounts/src/shell.ts';
+import type { Exec, ExecOptions } from '#accounts/src/utils/shell.ts';
 import { fakeT3Mcp, type FakeMcp } from '#accounts/src/testing.ts';
 import type { World } from './world.ts';
 
