@@ -6,8 +6,18 @@
     "./auth": "./src/auth/index.ts",
     "./auth/approval": "./src/auth/approval.ts",
     "./changes": "./src/changes/index.ts",
+    "./chat": "./src/chat/contract.ts",
+    "./chat/discord": "./src/chat/discord/index.ts",
+    "./chat/remote": "./src/chat/remote/transport.ts",
+    "./chat/slack": "./src/chat/slack/index.ts",
+    "./chat/slack/manifest.yml": "./src/chat/slack/manifest.yml",
+    "./chat/telegram": "./src/chat/telegram/index.ts",
+    "./chat/whatsapp": "./src/chat/whatsapp/index.ts",
+    "./chat/*": "./src/chat/*.ts",
     "./cluster": "./src/cluster/index.ts",
     "./cluster/testing": "./src/cluster/testing.ts",
+    "./companion": "./src/companion/index.ts",
+    "./companion/*": "./src/companion/*.ts",
     "./files": "./src/files/index.ts",
     "./files/safe": "./src/files/safe.ts",
     "./log": "./src/log/index.ts",
@@ -18,6 +28,7 @@
     "./releases/held": "./src/releases/held.ts",
     "./requests": "./src/requests/index.ts",
     "./requests/spool": "./src/requests/spool.ts",
+    "./review/*": "./src/review/*.ts",
     "./rpc/fastify": "./src/rpc/fastify.ts",
     "./rpc/link": "./src/rpc/link.ts",
     "./storage/docker": "./src/storage/docker.ts",
@@ -29,11 +40,29 @@
   "dependencies": {
     "@agentlab/core": "workspace:*",
     "bullmq": "6.7.10",
+    "drizzle-orm": "1.0.0-rc.6",
     "effect": "4.1.7",
     "evlog": "2.38.0",
     "fastify": "5.12.8",
     "fastify-type-provider-zod": "7.0.0",
     "ioredis": "6.1.0",
+    "xstate": "5.33.4",
     "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@slack/bolt": "*",
+    "@slack/web-api": "*",
+    "discord.js": "*"
+  },
+  "peerDependenciesMeta": {
+    "@slack/bolt": {
+      "optional": true
+    },
+    "@slack/web-api": {
+      "optional": true
+    },
+    "discord.js": {
+      "optional": true
+    }
   }
 }

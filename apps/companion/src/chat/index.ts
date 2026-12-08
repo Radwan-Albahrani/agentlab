@@ -7,7 +7,7 @@
 // app, and its channel keyed by the app takes it), so an answer goes back only where its message came in. A call about
 // none takes `key`, else the home channel.
 import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
-import type { Channel, Field } from '@agentlab/companion-store';
+import type { Channel, Field } from '@agentlab/platform/companion';
 import * as config from '../config.ts';
 import type { Button, Json, ThreadMessage } from '../shapes.ts';
 import type {
@@ -19,8 +19,8 @@ import type {
   PostOptions,
   Problem,
   Transport,
-} from '@agentlab/chat-adapters';
-import { FILE_CHANNEL, SEPARATOR } from '@agentlab/chat-adapters/remote';
+} from '@agentlab/platform/chat';
+import { FILE_CHANNEL, SEPARATOR } from '@agentlab/platform/chat/remote';
 
 for (const key of config.KEYS) {
   const app = config.appOfKey(key);

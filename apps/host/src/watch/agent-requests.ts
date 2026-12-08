@@ -25,7 +25,7 @@ import type { Host } from '../context.ts';
 import * as reads from './channel-reads.ts';
 import { dockerReach, type Reach } from './channel-reads.ts';
 import { companionKeys, readMap } from './secrets.ts';
-import { dumps, normalise, type FieldRule } from '@agentlab/companion-store/settings-rule';
+import { dumps, normalise, type FieldRule } from '@agentlab/platform/companion/settings-rule';
 
 export type Answer = [ok: boolean, message: string, data?: unknown];
 

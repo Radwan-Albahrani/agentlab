@@ -10,7 +10,7 @@ import {
   type Field,
   type Heartbeat,
   type RunnerStatus,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import type { ChannelState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';

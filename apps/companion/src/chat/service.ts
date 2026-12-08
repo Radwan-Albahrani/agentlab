@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs';
 import { companionQueueUser, inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/core/channels';
 import { connection, defineJob, handle, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Worker } from 'bullmq';
-import { normalise, type Field } from '@agentlab/companion-store';
+import { normalise, type Field } from '@agentlab/platform/companion';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import type { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import type { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import * as config from '../config.ts';
 import { channelContext } from './context.ts';
 import * as chat from './index.ts';
 import { Outbox, Service, ServiceLink, SyncLookups } from './link.ts';
-import { RemoteTransport, SEPARATOR, type ChannelLink } from '@agentlab/chat-adapters/remote';
+import { RemoteTransport, SEPARATOR, type ChannelLink } from '@agentlab/platform/chat/remote';
 import { remoteSlack } from './remote-slack.ts';
 import { useSlack } from './slack-ref.ts';
 

@@ -13,7 +13,7 @@ import type { Json, Request, ThreadMessage } from './shapes.ts';
 import { save, state } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote } from '@agentlab/chat-adapters/text';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { errorText } from '@agentlab/platform/utils/text';
 
 // cached lookups: channel kinds, members (answers only, never a failed lookup). Exported for tests.

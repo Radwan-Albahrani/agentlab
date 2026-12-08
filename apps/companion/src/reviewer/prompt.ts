@@ -1,7 +1,7 @@
 // The brief for the lead chat of a pull request review.
 import type { Facts } from './pulls.ts';
-import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/review/brief';
-import type { Plan } from '@agentlab/review/triage';
+import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
+import type { Plan } from '@agentlab/platform/review/triage';
 
 const WORDING = `How a finding reads (it is posted as is):
 - "title": imperative, specific, under 80 characters (e.g. "Reject expired tokens before granting MCP access").

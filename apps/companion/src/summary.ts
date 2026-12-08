@@ -1,7 +1,7 @@
 // A long case, summarized: once a case's thread passes SUMMARY_AT messages, the agent's quick model writes what was
 // asked, what was done, where it stands and what waits on the owner, from the thread itself; every case also gets a
 // title from its opening (rewritten with each summary). Both show on the hub's case and on the case head.
-import type { LineRow } from '@agentlab/companion-store';
+import type { LineRow } from '@agentlab/platform/companion';
 import * as chat from './chat/index.ts';
 import { NAME, log } from './config.ts';
 import { later } from './later.ts';
@@ -10,7 +10,7 @@ import * as prompts from './prompts.ts';
 import type { Task } from './shapes.ts';
 import { keyOf, save } from './state.ts';
 import * as t3 from './t3.ts';
-import { say } from '@agentlab/chat-adapters/when';
+import { say } from '@agentlab/platform/chat/when';
 
 export const SUMMARY_AT = 25;
 export const SUMMARY_EVERY = 15;

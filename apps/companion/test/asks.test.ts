@@ -2,7 +2,7 @@ import { COMPANION_DIR, OWNER, bot, click, ended, fresh, got, press, slack, t3Qu
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { events, polls as pollsTable } from '@agentlab/companion-store';
+import { events, polls as pollsTable } from '@agentlab/platform/companion';
 import type { HubAsk } from '@agentlab/core/hub-companion';
 import { eq } from 'drizzle-orm';
 import * as asks from '../src/asks.ts';
@@ -21,7 +21,7 @@ import type { Json, Poll, Task } from '../src/shapes.ts';
 import { state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { say } from '@agentlab/chat-adapters/when';
+import { say } from '@agentlab/platform/chat/when';
 import { agentSends, receipts } from './helpers-decisions.ts';
 import { knowPeople, pythonAsk } from './helpers-routing.ts';
 

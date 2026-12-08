@@ -26,7 +26,7 @@ import * as mirror from '../../src/mirror.ts';
 import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { BOT_ID, FRIEND, apiError } from '@agentlab/chat-adapters/discord/fake';
+import { BOT_ID, FRIEND, apiError } from '@agentlab/platform/chat/discord/fake';
 
 const BOT = `<@${BOT_ID}>`;
 const ALEX = `discord:${FRIEND.id}`;

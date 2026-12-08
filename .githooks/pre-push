@@ -12,7 +12,7 @@ ws=() web=()
 for f in "${files[@]}"; do
   case "$f" in
     apps/web/* | packages/ui/* | tests/web/* | tests/ui/*) web+=("$f") ;;
-    apps/* | packages/* | scripts/*) ws+=("$f") ;;
+    apps/* | packages/* | tests/* | scripts/*) ws+=("$f") ;;
   esac
 done
 rc=0

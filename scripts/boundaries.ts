@@ -24,8 +24,8 @@ const ONLY_IN: OnlyIn[] = [
     // GOWA's webhook signature, checked where the webhook arrives (and made by the tests' fake GOWA)
     allowed: [
       'packages/platform/src/auth/**',
-      'packages/chat-adapters/src/whatsapp/link.ts',
-      'packages/chat-adapters/src/whatsapp/fake.ts',
+      'packages/platform/src/chat/whatsapp/link.ts',
+      'packages/platform/src/chat/whatsapp/fake.ts',
     ],
     why: 'keys and MACs are derived in @agentlab/platform/auth alone',
   },
@@ -81,7 +81,7 @@ const ONLY_IN: OnlyIn[] = [
     // beside them: @agentlab/platform/changes, which writes a service's changes table through the connection it is given
     allowed: [
       'packages/t3/src/db/**',
-      'packages/companion-store/**',
+      'packages/platform/src/companion/**',
       'packages/platform/src/changes/**',
       'apps/*/src/db/**',
     ],

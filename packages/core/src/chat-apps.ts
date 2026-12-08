@@ -1,7 +1,7 @@
 // The chat apps a companion can live in, one adapter each: everything that differs by app is declared here, and the
 // companion, hub, host, agentctl and agent-tools read it instead of naming an app. Adding an app = its entry here (and in
-// CHAT_APPS) plus its adapter folder packages/chat-adapters/src/<id>/ (link, transport, format, fake; index.ts exports
-// `adapter`), which @agentlab/chat-adapters/registry loads by id.
+// CHAT_APPS) plus its adapter folder packages/platform/src/chat/<id>/ (link, transport, format, fake; index.ts exports
+// `adapter`), which @agentlab/platform/chat/registry loads by id.
 //
 // Ids: an app with `qualified: true` writes every id it hands out (channel, thread root's channel, user) as
 // "<app>:<raw>", and strips the prefix only where it calls its own API, so its ids never pass for another app's. The

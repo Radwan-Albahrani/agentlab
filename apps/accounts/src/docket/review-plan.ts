@@ -1,5 +1,5 @@
-// Sizes a run's pull request on the review ladder (the companion's, `@agentlab/review`) and writes its review chat's brief.
-import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/review/brief';
+// Sizes a run's pull request on the review ladder (the companion's, `@agentlab/platform/review`) and writes its review chat's brief.
+import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
 import {
   MAX_DIFF,
   MAX_FILES_SHOWN,
@@ -8,7 +8,7 @@ import {
   type Ask,
   type Facts,
   type Plan,
-} from '@agentlab/review/triage';
+} from '@agentlab/platform/review/triage';
 import { isRecord, str } from '../files.ts';
 
 type Gh = (args: string[]) => Promise<{ code: number; out: string }>;

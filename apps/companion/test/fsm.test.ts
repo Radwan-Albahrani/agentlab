@@ -1,7 +1,7 @@
 // Every lifecycle is an explicit machine: named states, listed moves, anything else refused (src/fsm.ts).
 import { fresh, ROUTE } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { CALL_STATUS, STATUS_DUE } from '@agentlab/chat-adapters/whatsapp/machines';
+import { CALL_STATUS, STATUS_DUE } from '@agentlab/platform/chat/whatsapp/machines';
 import { ASK, CHANNEL, DRAFT, IllegalStateError, Machine, POLL } from '../src/fsm.ts';
 import * as machine from '../src/machine.ts';
 import { newTask } from '../src/state.ts';

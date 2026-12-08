@@ -5,7 +5,7 @@ import { OWNER, ROOT, bot, fresh, receive, setSettings, slack, t3Quiet, taskAt }
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { thread as threadTable } from '@agentlab/companion-store';
+import { thread as threadTable } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
 import * as cases from '../src/cases.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
@@ -22,7 +22,7 @@ import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends } from './helpers-decisions.ts';
 import { knowPeople } from './helpers-routing.ts';
-import { slackError } from '@agentlab/chat-adapters/slack/fake';
+import { slackError } from '@agentlab/platform/chat/slack/fake';
 
 const ALEX_DM = 'D_U_ALEX';
 const route = (m: Parameters<typeof routing.route>[0]) => routing.route(m);

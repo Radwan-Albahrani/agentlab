@@ -1,9 +1,9 @@
 // Text cut and quoted as the Python companion did: lengths in characters (an emoji is one, never cut in half) and
 // lines as str.splitlines() reads them. A differential run of these against the Python functions found the cases.
 import { expect, test } from 'bun:test';
-import { caption, pieces } from '@agentlab/chat-adapters/whatsapp/format';
-import { truncate } from '@agentlab/chat-adapters/telegram/format';
-import { chars, firstSentence, quote, split, toSlack } from '@agentlab/chat-adapters/text';
+import { caption, pieces } from '@agentlab/platform/chat/whatsapp/format';
+import { truncate } from '@agentlab/platform/chat/telegram/format';
+import { chars, firstSentence, quote, split, toSlack } from '@agentlab/platform/chat/text';
 
 const SMILE = String.fromCodePoint(0x1f600);
 const whole = (s: string): boolean => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);

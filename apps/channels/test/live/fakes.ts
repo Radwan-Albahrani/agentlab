@@ -2,7 +2,7 @@
 // Socket Mode link (on SLACK_PORT, the service's api-url.txt pointing here) and a GOWA (FakeGOWA over HTTP on GOWA_PORT).
 // The real transports reach them over the network as they reach the real ones.
 import type { ServerWebSocket } from 'bun';
-import { FakeGOWA } from '@agentlab/chat-adapters/whatsapp/fake';
+import { FakeGOWA } from '@agentlab/platform/chat/whatsapp/fake';
 
 export const SLACK_PORT = 8080;
 export const GOWA_PORT = 3000;

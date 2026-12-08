@@ -20,7 +20,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import * as inbox from '../../src/inbox.ts';
 import type { Ask, Message } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
-import { BOT_ID, FRIEND, GENERAL, STRANGER } from '@agentlab/chat-adapters/discord/fake';
+import { BOT_ID, FRIEND, GENERAL, STRANGER } from '@agentlab/platform/chat/discord/fake';
 
 const BOT = `<@${BOT_ID}>`;
 const ALEX = `discord:${FRIEND.id}`;

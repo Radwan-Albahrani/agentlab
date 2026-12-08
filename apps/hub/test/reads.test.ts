@@ -1,6 +1,6 @@
 // What the hub derives and how it reads companions (hub/tests/test_hub.py HubReads, but the golden screens, which are
 // golden.test.ts): pulls' outcomes, the case filters, long threads, one read per companion, and the routes' display keys.
-import { items, tasks, thread } from '@agentlab/companion-store';
+import { items, tasks, thread } from '@agentlab/platform/companion';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

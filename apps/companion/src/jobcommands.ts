@@ -9,7 +9,7 @@ import { jobsApi } from '@agentlab/platform/queue';
 import * as chat from './chat/index.ts';
 import { BRIDGE, secret } from './config.ts';
 import * as jobs from './jobs.ts';
-import { say } from '@agentlab/chat-adapters/when';
+import { say } from '@agentlab/platform/chat/when';
 
 type JobsApi = Client<typeof jobsCalls>;
 

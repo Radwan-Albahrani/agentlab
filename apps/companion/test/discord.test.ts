@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as config from '../src/config.ts';
 import { AGENT_FILES } from '../src/config.ts';
-import * as fmt from '@agentlab/chat-adapters/discord/format';
-import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '@agentlab/chat-adapters/discord/transport';
+import * as fmt from '@agentlab/platform/chat/discord/format';
+import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '@agentlab/platform/chat/discord/transport';
 import type { Action, Button, Message } from '../src/shapes.ts';
 import {
   BOT_ID,
@@ -19,7 +19,7 @@ import {
   FakeDiscord,
   FakeStore,
   apiError,
-} from '@agentlab/chat-adapters/discord/fake';
+} from '@agentlab/platform/chat/discord/fake';
 import { channelContext } from '../src/chat/context.ts';
 
 // A promise's failure as text ('' when it didn't fail).

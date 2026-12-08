@@ -2,15 +2,15 @@
 // fixed when config.ts first loads, so this folder runs in a `bun test --isolate` of its own (suites.test.ts):
 //   COMPANION_TEST_APPS=whatsapp bun test --isolate ./apps/companion/test/.whatsapp
 // Events go through the transport's handleEvent (the webhook's path after its signature check) into routing and the
-// real shared modules; only GOWA (chat-adapters whatsapp/fake.ts), T3 and GitHub are faked. Every GOWA request is recorded.
+// real shared modules; only GOWA (platform's chat/whatsapp/fake.ts), T3 and GitHub are faked. Every GOWA request is recorded.
 import './apps.ts';
 import { fresh, setSettings } from '../harness.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
-import type { WhatsappLink } from '@agentlab/companion-store';
+import type { WhatsappLink } from '@agentlab/platform/companion';
 import * as chat from '../../src/chat/index.ts';
-import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
+import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -18,8 +18,8 @@ import type { Json, Outcome, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { FakeGOWA, SECRET, event, payload } from '@agentlab/chat-adapters/whatsapp/fake';
-import { signature } from '@agentlab/chat-adapters/whatsapp/format';
+import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
+import { signature } from '@agentlab/platform/chat/whatsapp/format';
 import { snapshot } from '../helpers-tasks.ts';
 import { ROOT } from '../env.ts';
 import { channelContext } from '../../src/chat/context.ts';

@@ -1,7 +1,7 @@
 // The repository a run works in: the board's setting, else the agent's pick from what the issue says, its board's
 // earlier runs, its name, then the model; why it picked goes on the card.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import type { WorkspaceRepo } from '@agentlab/docket';
+import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import type { Dispatch } from '../pipeline.ts';
 import { startRun } from './owner.ts';
 import { dispatch, loudLog, PLAN, quietLog, World } from './testing.ts';

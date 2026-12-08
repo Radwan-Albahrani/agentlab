@@ -1,5 +1,5 @@
 // A companion's companion.db, read-only (the companion writes it all the time; its schema is
-// @agentlab/companion-store's): each read opens it, reads, and closes it. A database that is missing or can't be read
+// @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
 // right now reads as empty: the screens show the companion without its work rather than fail.
 import { Database } from 'bun:sqlite';
 import {
@@ -13,7 +13,7 @@ import {
   thread,
   type ChannelData,
   type DecisionRow,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';

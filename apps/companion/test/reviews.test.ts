@@ -2,7 +2,7 @@ import { OWNER, ROUTE, bot, ended, fresh, got, receive, setSettings, slack, task
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CardRow } from '@agentlab/companion-store';
+import type { CardRow } from '@agentlab/platform/companion';
 import * as chat from '../src/chat/index.ts';
 import * as config from '../src/config.ts';
 import { FILES } from '../src/config.ts';
@@ -22,7 +22,7 @@ import type { Json, ReviewEntry, Task } from '../src/shapes.ts';
 import { keyOf, newTask, reload, reviewOf, save, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { say } from '@agentlab/chat-adapters/when';
+import { say } from '@agentlab/platform/chat/when';
 import { FakeGitHub, PATCH, REPO } from './fakes/github.ts';
 import { agentSends } from './helpers-decisions.ts';
 import { holdReviews, type ReviewQueue } from './helpers-reviews.ts';

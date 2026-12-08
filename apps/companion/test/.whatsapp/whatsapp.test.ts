@@ -21,8 +21,8 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3/db';
 import * as chat from '../../src/chat/index.ts';
-import { ENDPOINTS, WhatsAppError } from '@agentlab/chat-adapters/whatsapp/link';
-import * as fmt from '@agentlab/chat-adapters/whatsapp/format';
+import { ENDPOINTS, WhatsAppError } from '@agentlab/platform/chat/whatsapp/link';
+import * as fmt from '@agentlab/platform/chat/whatsapp/format';
 import {
   CALL_WINDOW,
   HUB_LINE,
@@ -30,7 +30,7 @@ import {
   RECONNECT,
   STATUS_EDITABLE,
   WhatsappTransport,
-} from '@agentlab/chat-adapters/whatsapp/transport';
+} from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as ledger from '../../src/ledger.ts';
@@ -40,8 +40,8 @@ import * as publish from '../../src/publish.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { say as when } from '@agentlab/chat-adapters/when';
-import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/chat-adapters/whatsapp/fake';
+import { say as when } from '@agentlab/platform/chat/when';
+import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/platform/chat/whatsapp/fake';
 
 const SIGNED = fmt.signature('Leafy');
 
@@ -502,7 +502,7 @@ test('only the listed endpoints', async () => {
   const refused = await wa.call('POST', '/message/{id}/read', { ids: { id: 'x' } }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(WhatsAppError);
   // by the package, not a path: in a companion's checkout the packages sit at its root, not four folders up
-  const src = readFileSync(Bun.resolveSync('@agentlab/chat-adapters/whatsapp/transport', import.meta.dir), 'utf8');
+  const src = readFileSync(Bun.resolveSync('@agentlab/platform/chat/whatsapp/transport', import.meta.dir), 'utf8');
   const routes = [...src.matchAll(/'(\/send\/\w+)'/g)].map((m) => m[1] ?? '');
   const listed = new Set([...ENDPOINTS].map((e) => e.split(' ')[1]));
   expect(routes.length).toBeGreaterThan(0);

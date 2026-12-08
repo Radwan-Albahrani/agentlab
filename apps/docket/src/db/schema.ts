@@ -14,7 +14,7 @@ import type {
   StatusType,
   Tool,
 } from '@agentlab/core/docket-model';
-import type { WorkspaceRepo } from '@agentlab/docket';
+import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 

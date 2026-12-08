@@ -20,7 +20,7 @@ import * as config from '../../src/config.ts';
 import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as tasks from '../../src/tasks.ts';
-import { apiError, user } from '@agentlab/chat-adapters/telegram/fake';
+import { apiError, user } from '@agentlab/platform/chat/telegram/fake';
 
 beforeEach(fresh);
 afterEach(() => {

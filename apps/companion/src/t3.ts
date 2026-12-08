@@ -24,7 +24,7 @@ import {
 import { Effect } from 'effect';
 import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
 import type { Ask } from './t3worker.ts';
-import { say } from '@agentlab/chat-adapters/when';
+import { say } from '@agentlab/platform/chat/when';
 
 export { subagentBusy, type Snapshot } from '@agentlab/t3/db/snapshot';
 

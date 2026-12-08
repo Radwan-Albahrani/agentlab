@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
 import * as chat from '../../src/chat/index.ts';
-import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
+import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -18,7 +18,7 @@ import * as requests from '../../src/requests.ts';
 import type { Json, Outcome, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { FakeStore, FakeTelegram, group, message } from '@agentlab/chat-adapters/telegram/fake';
+import { FakeStore, FakeTelegram, group, message } from '@agentlab/platform/chat/telegram/fake';
 import { ROOT } from '../env.ts';
 import { channelContext } from '../../src/chat/context.ts';
 

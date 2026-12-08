@@ -15,7 +15,7 @@ import type {
   PullReview,
   PullRow,
   RunPos,
-} from '@agentlab/companion-store';
+} from '@agentlab/platform/companion';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import {
   defineJob,
@@ -49,7 +49,7 @@ import * as pulls from './reviewer/pulls.ts';
 import type { Target, Thread } from './reviewer/pulls.ts';
 import * as report from './reviewer/report.ts';
 import type { Finding, Severity } from './reviewer/report.ts';
-import * as triage from '@agentlab/review/triage';
+import * as triage from '@agentlab/platform/review/triage';
 import {
   Origin,
   type Asker,
@@ -64,8 +64,8 @@ import {
 import { key, keyOf, newTask, reviewOf, save, state, taskChat } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, noEmoji, str } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { firstSentence, noEmoji, str } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 
 export const APP_ID = 'github-app-id.txt';
 export const APP_KEY = 'github-app-key.pem';

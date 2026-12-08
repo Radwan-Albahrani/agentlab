@@ -21,7 +21,7 @@ import {
 } from './db/chats.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch, type WatchAsk, type Watched } from './db/watch.ts';
-import type { Pick } from '@agentlab/review/triage';
+import type { Pick } from '@agentlab/platform/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';

@@ -31,8 +31,8 @@ agent's owner sends it again from the hub, which puts the issue back to waiting 
 An agent runs an issue without asking only on its owner's words: one a colleague, an agent or Linear wrote (or changed
 since the owner last did or OK'd it) waits for the owner's Start.
 
-Uses: `@agentlab/docket` (owns it), `@agentlab/core` (owns `docket.ts` and `docket-model.ts`, what the hub calls,
-and the service side of `docket-link.ts`), `@agentlab/platform` (`auth`, `cluster`, `queue`, `files`, `log`,
+Uses: `@agentlab/core` (owns `docket.ts`, `docket-model.ts` and `docket-repo.ts`, what the hub calls, and the service
+side of `docket-link.ts`), `@agentlab/platform` (`auth`, `cluster`, `queue`, `files`, `log`,
 `changes`).
 
 ## Tests

@@ -21,7 +21,7 @@ import {
   type Plan,
   type Sized,
   type Size,
-} from '@agentlab/review/triage';
+} from '@agentlab/platform/review/triage';
 
 const MODELS = { haiku: 'm-haiku', sonnet: 'm-sonnet', opus: 'm-opus' };
 

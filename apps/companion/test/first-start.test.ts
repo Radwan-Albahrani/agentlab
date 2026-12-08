@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, sta
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
-import { CompanionStore } from '@agentlab/companion-store';
+import { CompanionStore } from '@agentlab/platform/companion';
 import * as cases from '../src/cases.ts';
 import * as config from '../src/config.ts';
 import { pythonStoreRows } from '../src/db/fixtures.ts';

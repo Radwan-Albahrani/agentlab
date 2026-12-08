@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
-import type { DecisionRow } from '@agentlab/companion-store';
+import type { DecisionRow } from '@agentlab/platform/companion';
 import * as buttons from './buttons.ts';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
@@ -27,8 +27,8 @@ import * as posts from './posts.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
 import { save, state } from './state.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, str } from '@agentlab/chat-adapters/text';
-import { say } from '@agentlab/chat-adapters/when';
+import { firstSentence, str } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const KEEP_S = 86400; // how long a hub answer's outcome stays listed

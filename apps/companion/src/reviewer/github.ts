@@ -1,6 +1,6 @@
 // GitHub App client: a JWT from the App's id and key, cached installation tokens, REST and GraphQL calls.
 import { createSign } from 'node:crypto';
-import type { GithubUser } from '@agentlab/companion-store';
+import type { GithubUser } from '@agentlab/platform/companion';
 
 export const API = 'https://api.github.com';
 const READ_TRIES = 3; // a GET whose connection drops mid-answer is asked again

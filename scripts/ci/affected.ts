@@ -10,9 +10,9 @@
 //   e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
-// change in a member reaches every member that depends on it. A test that reads a file outside its own folder
-// (cluster.example.json, host/, cli/...) is why any change outside apps/<x>/ and
-// packages/<x>/ selects every test: those reads are invisible to the graph.
+// change in a member reaches every member that depends on it; a member's tests are its folder and tests/<x>/. A test
+// that reads a file outside its own folder (cluster.example.json, host/, cli/...) is why any change outside apps/<x>/,
+// packages/<x>/ and tests/<x>/ selects every test: those reads are invisible to the graph.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +27,19 @@ const WEB = 'apps/web';
 const UI = 'packages/ui';
 
 const members = (root = ROOT): Member[] => workspaceMembers(root);
+
+// A member's tests outside it: tests/<its folder's name> (tests/platform for packages/platform)
+const testsOf = (dir: string): string => `tests/${dir.split('/').at(-1) ?? ''}`;
+
+// The workspace's test folders under tests/ (tests/web and tests/ui are the web output's, not bun test's)
+export function testFolders(root = ROOT): string[] {
+  const top = join(root, 'tests');
+  if (!existsSync(top)) return [];
+  return readdirSync(top, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !['web', 'ui'].includes(e.name))
+    .map((e) => `tests/${e.name}`)
+    .sort();
+}
 
 // The members a change in `changed` reaches: those members and every member that depends on one, transitively.
 export function reached(all: Member[], changed: Set<string>): Set<string> {
@@ -64,11 +77,17 @@ const GLOBAL = [
   /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\.json|\.oxlintrc\.json|\.bun-version|versions\.json|\.dockerignore)$/,
 ];
 
-export function select(files: string[], all: Member[]): Selection {
+// `testDirs`: the test folders under tests/ (testFolders()); each belongs to the member it is named after.
+export function select(files: string[], all: Member[], testDirs: string[] = []): Selection {
   if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
   const dirs = new Set(all.map((m) => m.dir));
-  // the member folder holding `f` (packages/platform holds packages/platform/src/changes/table.ts), else ''
-  const memberOf = (f: string) => [...dirs].find((d) => f.startsWith(`${d}/`)) ?? '';
+  const ownTests = new Map(all.filter((m) => testDirs.includes(testsOf(m.dir))).map((m) => [testsOf(m.dir), m.dir]));
+  // the member holding `f` (packages/platform holds packages/platform/src/changes/table.ts and tests/platform/...)
+  const memberOf = (f: string) =>
+    [...dirs].find((d) => f.startsWith(`${d}/`)) ?? [...ownTests].find(([t]) => f.startsWith(`${t}/`))?.[1] ?? '';
+  // the folders a member's tests and lint cover: its own and its tests under tests/
+  const withTests = (members: string[]) =>
+    members.flatMap((d) => (ownTests.get(testsOf(d)) === d ? [d, testsOf(d)] : [d]));
   // the web app and its design system are members whose checks are the web output's (Vitest, their own lint), never
   // the workspace's bun test
   const webApp = (f: string) => f.startsWith(`${WEB}/`) || f.startsWith(`${UI}/`);
@@ -81,10 +100,12 @@ export function select(files: string[], all: Member[]): Selection {
   const hit = reached(all, inMembers);
   const workspace = (dirs: Iterable<string>) => [...dirs].filter((d) => d !== WEB && d !== UI);
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
-  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : workspace(hit).sort().join(' ');
+  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f))
+    ? 'all'
+    : withTests(workspace(hit)).sort().join(' ');
   // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any
   const changed = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
-  const linted = workspace(reached(all, changed));
+  const linted = withTests(workspace(reached(all, changed)));
   if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
   const lint = linted.sort().join(' ');
   const web = hit.has(WEB) || files.some(webTests);
@@ -203,12 +224,19 @@ function keyed(files: string[], read: Reader, valkey: string[]): Selection {
 
 // What a dependency change reaches: `files` (the files it changed) read through `read`, `valkey` the members whose
 // tests run on a real Valkey.
-export function upgrade(files: string[], read: Reader, all: Member[], valkey: string[]): Selection {
+export function upgrade(
+  files: string[],
+  read: Reader,
+  all: Member[],
+  valkey: string[],
+  testDirs: string[] = [],
+): Selection {
   return union(
     keyed(files, read, valkey),
     select(
       files.filter((f) => !KEYED.has(f)),
       all,
+      testDirs,
     ),
   );
 }
@@ -221,18 +249,20 @@ function changedFiles(base: string): string[] {
   return lines(git('diff', '--name-only', `origin/${base}...HEAD`));
 }
 
-// The members with a test on a real Valkey: a source that reads AGENTLAB_TEST_QUEUE.
+// The folders with a test on a real Valkey (members and their tests under tests/): a source that reads
+// AGENTLAB_TEST_QUEUE.
 function queueUsers(root: string): string[] {
+  const testDirs = testFolders(root);
   return members(root)
-    .filter((m) =>
-      readdirSync(join(root, m.dir), { recursive: true, encoding: 'utf8' }).some(
+    .flatMap((m) => (testDirs.includes(testsOf(m.dir)) ? [m.dir, testsOf(m.dir)] : [m.dir]))
+    .filter((dir) =>
+      readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).some(
         (f) =>
           /\.tsx?$/.test(f) &&
           !f.split('/').includes('node_modules') &&
-          readFileSync(join(root, m.dir, f), 'utf8').includes('AGENTLAB_TEST_QUEUE'),
+          readFileSync(join(root, dir, f), 'utf8').includes('AGENTLAB_TEST_QUEUE'),
       ),
-    )
-    .map((m) => m.dir);
+    );
 }
 
 // A dependency change between two trees (the host's base and a candidate): the dependency files that differ.
@@ -244,7 +274,7 @@ export function dependencyDirs(before: string, after: string): Selection {
   const all = members(after);
   const manifests = [...members(before), ...all].map((m) => `${m.dir}/package.json`);
   const files = [...new Set([...KEYED, ...manifests])].filter((f) => read('before', f) !== read('after', f)).sort();
-  return upgrade(files, read, all, queueUsers(after));
+  return upgrade(files, read, all, queueUsers(after), testFolders(after));
 }
 
 if (import.meta.main) {
@@ -255,7 +285,7 @@ if (import.meta.main) {
   const files = base && !deps ? changedFiles(base) : [];
   let picked = EVERYTHING;
   if (deps) picked = dependencyDirs(before ?? '', after ?? '');
-  else if (base) picked = select(files, members());
+  else if (base) picked = select(files, members(), testFolders());
   const lines = [
     `tests=${picked.tests}`,
     `lint=${picked.lint}`,
