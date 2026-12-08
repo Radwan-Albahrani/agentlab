@@ -195,6 +195,7 @@ describe('T3 reads', () => {
     Object.entries(RUNS).forEach(([chat, [status, ended]], n) => {
       const at = ago(9 * 3600 - n);
       asked.set(at, chat);
+      const done = ended === null ? null : ago(ended); // one instant for the chat and its worker's twin
       for (const [tid, source] of [
         [chat, PAYLOADS.user],
         [`w-${chat}`, PAYLOADS.mcp],
@@ -205,7 +206,7 @@ describe('T3 reads', () => {
           threadId: tid,
           status,
           requestedAt: at,
-          completedAt: ended === null ? null : ago(ended),
+          completedAt: done,
         });
       }
     });
