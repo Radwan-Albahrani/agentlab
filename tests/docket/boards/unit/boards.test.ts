@@ -25,8 +25,8 @@ import {
   setStatuses,
   statusesOf,
   viewsFor,
-} from '#docket/src/boards.ts';
-import { createIssue, dropAgentsOf, findIssue, get } from '#docket/src/issues.ts';
+} from '#docket/src/features/boards/index.ts';
+import { createIssue, dropAgentsOf, findIssue, get } from '#docket/src/features/issues/index.ts';
 import { boardView } from '#docket/src/shown.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/helpers.ts';
 import { clusterOf } from '../../support/memory.ts';

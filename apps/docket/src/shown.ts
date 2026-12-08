@@ -23,7 +23,7 @@ import {
   statusLookup,
   viewsFor,
   type StatusOf,
-} from './boards.ts';
+} from './features/boards/index.ts';
 import { commentCounts, commentsOf } from './comments.ts';
 import type { Ctx } from './ctx.ts';
 import { issuesWhere } from './db/rows.ts';
@@ -39,7 +39,7 @@ import {
   relationsOf,
   subscribed,
   type LinkRow,
-} from './issues.ts';
+} from './features/issues/index.ts';
 import { mentionsOf } from './mentions.ts';
 import { closed, resumeOf, runsOf, slotsAhead, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
 

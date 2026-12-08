@@ -12,11 +12,19 @@ import {
   setPipeline,
   setProjects,
   statusesOf,
-} from '#docket/src/boards.ts';
+} from '#docket/src/features/boards/index.ts';
 import { comment, react } from '#docket/src/comments.ts';
 import { saveIssue } from '#docket/src/db/rows.ts';
 import { historyOf } from '#docket/src/history.ts';
-import { addLink, createIssue, editIssue, findIssue, get, moveIssue, relate } from '#docket/src/issues.ts';
+import {
+  addLink,
+  createIssue,
+  editIssue,
+  findIssue,
+  get,
+  moveIssue,
+  relate,
+} from '#docket/src/features/issues/index.ts';
 import { INSTRUCTIONS, Mcp } from '#docket/src/mcp/server.ts';
 import { DEFS, catalogue } from '#docket/src/mcp/tools.ts';
 import { runOf } from '#docket/src/runs.ts';

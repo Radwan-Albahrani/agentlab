@@ -17,12 +17,12 @@ import {
   type PersonWho,
   type Who,
 } from './access.ts';
-import { invite } from './boards.ts';
+import { invite } from './features/boards/index.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { comments, companions, reactions } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice } from './inbox.ts';
-import { issueFor, subscribe } from './issues.ts';
+import { issueFor, subscribe } from './features/issues/index.ts';
 import { askCompanion, lastAskedIn } from './mentions.ts';
 import { runOf } from './runs.ts';
 import { authorKey, commentById, insertComment, tellFollowers, type CommentRow } from './thread.ts';

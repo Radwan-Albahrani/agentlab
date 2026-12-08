@@ -16,7 +16,7 @@ import type { JobInfo } from '#docket/src/docket.ts';
 import { openDb } from '#docket/src/db/index.ts';
 import { issues, runs } from '#docket/src/db/schema.ts';
 import { FileStore } from '#docket/src/files.ts';
-import { findIssue } from '#docket/src/issues.ts';
+import { findIssue } from '#docket/src/features/issues/index.ts';
 import type { LinearApi, LinearTeam } from '#docket/src/linear/api.ts';
 import { runImport } from '#docket/src/linear/sync.ts';
 import { report } from '#docket/src/runs.ts';

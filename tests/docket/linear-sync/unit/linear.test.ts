@@ -7,11 +7,11 @@ import { eq } from 'drizzle-orm';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentLevel, findBoard } from '#docket/src/access.ts';
-import { setGrant, statusesOf, type StatusRow } from '#docket/src/boards.ts';
+import { setGrant, statusesOf, type StatusRow } from '#docket/src/features/boards/index.ts';
 import { comment, commentsOf, deleteComment, editComment, resolveThread, shareComment } from '#docket/src/comments.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { historyOf } from '#docket/src/history.ts';
-import { createIssue, editIssue, get } from '#docket/src/issues.ts';
+import { createIssue, editIssue, get } from '#docket/src/features/issues/index.ts';
 import type { LinearCommentRow } from '#docket/src/linear/api.ts';
 import {
   importBoard,

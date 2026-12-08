@@ -4,11 +4,11 @@
 // history; Linear's identifier as the key; and the re-sync of every linked issue, which changes nothing twice.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { statusById, statusesOf } from '#docket/src/boards.ts';
+import { statusById, statusesOf } from '#docket/src/features/boards/index.ts';
 import { commentsOf, reactionsOf } from '#docket/src/comments.ts';
 import { boards, history, issues, relations } from '#docket/src/db/schema.ts';
 import { historyOf } from '#docket/src/history.ts';
-import { addLink, editIssue, findIssue, get, relate, unrelate } from '#docket/src/issues.ts';
+import { addLink, editIssue, findIssue, get, relate, unrelate } from '#docket/src/features/issues/index.ts';
 import { REPAIR_VERSION, pull, push, repair, setKey, setSettings } from '#docket/src/linear/sync.ts';
 import { issueView } from '#docket/src/shown.ts';
 import { OMAR, SARA, person } from '../../support/helpers.ts';

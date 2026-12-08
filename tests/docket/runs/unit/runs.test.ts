@@ -4,11 +4,11 @@ import { describe, expect, test } from 'bun:test';
 import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/core/docket-model';
 import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
-import { setGrant, setPipeline, setProjects, statusesOf } from '#docket/src/boards.ts';
+import { setGrant, setPipeline, setProjects, statusesOf } from '#docket/src/features/boards/index.ts';
 import { comment } from '#docket/src/comments.ts';
 import { historyOf } from '#docket/src/history.ts';
 import { inbox, needs } from '#docket/src/inbox.ts';
-import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '#docket/src/issues.ts';
+import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '#docket/src/features/issues/index.ts';
 import {
   decide,
   dismissResume,

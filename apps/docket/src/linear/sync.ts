@@ -17,7 +17,15 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardFor, findBoard, ownerOf, roleOn, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
 import { boardById, issueById, issuesWhere, newId, saveIssue } from '../db/rows.ts';
-import { createBoard, LINEAR_OFF, setLinear, setStatuses, statusById, statusesOf, type StatusRow } from '../boards.ts';
+import {
+  createBoard,
+  LINEAR_OFF,
+  setLinear,
+  setStatuses,
+  statusById,
+  statusesOf,
+  type StatusRow,
+} from '../features/boards/index.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import {
   boards,
@@ -33,7 +41,7 @@ import {
   type LinearSettings,
 } from '../db/schema.ts';
 import { actorName, log } from '../history.ts';
-import { applyEdit, applyMove, createIssue, subscribe } from '../issues.ts';
+import { applyEdit, applyMove, createIssue, subscribe } from '../features/issues/index.ts';
 import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../runs.ts';
 import { authorKey, insertComment, tellFollowers, type CommentRow } from '../thread.ts';
 import {

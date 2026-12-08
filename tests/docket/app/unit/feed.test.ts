@@ -11,7 +11,7 @@ import { buildApp } from '#docket/src/app.ts';
 import { comment } from '#docket/src/comments.ts';
 import { MIGRATIONS, openDb } from '#docket/src/db/index.ts';
 import { issues } from '#docket/src/db/schema.ts';
-import { createIssue } from '#docket/src/issues.ts';
+import { createIssue } from '#docket/src/features/issues/index.ts';
 import { OMAR, oldBoard, person, teamBoard, world } from '../../support/helpers.ts';
 
 const dirs: string[] = [];

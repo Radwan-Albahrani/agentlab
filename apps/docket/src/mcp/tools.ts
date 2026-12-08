@@ -29,7 +29,7 @@ import {
   type IssueRow,
   type Level,
 } from '../access.ts';
-import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf } from '../boards.ts';
+import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf } from '../features/boards/index.ts';
 import { comment, react, resolveThread } from '../comments.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { issuesWhere } from '../db/rows.ts';
@@ -50,7 +50,7 @@ import {
   removeLink,
   unrelate,
   type Fields,
-} from '../issues.ts';
+} from '../features/issues/index.ts';
 import { moveIssues } from '../move.ts';
 import { closed, isRunning, runOf, waitingOn } from '../runs.ts';
 import { countsOf } from '../shown.ts';

@@ -2,10 +2,10 @@
 // blocker closes); and a board's auto pickup hands its Ready issues that nobody else has to its default agent.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { setPipeline, statusesOf } from '#docket/src/boards.ts';
+import { setPipeline, statusesOf } from '#docket/src/features/boards/index.ts';
 import { issues } from '#docket/src/db/schema.ts';
 import { historyOf } from '#docket/src/history.ts';
-import { createIssue, editIssue, get, moveIssue, relate } from '#docket/src/issues.ts';
+import { createIssue, editIssue, get, moveIssue, relate } from '#docket/src/features/issues/index.ts';
 import { pickUp, report, runOf, start, stop } from '#docket/src/runs.ts';
 import { card } from '#docket/src/shown.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '../../support/helpers.ts';

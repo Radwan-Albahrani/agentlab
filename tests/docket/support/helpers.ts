@@ -4,7 +4,7 @@ import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
 import type { PersonWho, AgentWho } from '#docket/src/access.ts';
-import { createBoard, LINEAR_OFF, setMember } from '#docket/src/boards.ts';
+import { createBoard, LINEAR_OFF, setMember } from '#docket/src/features/boards/index.ts';
 import type { Ctx } from '#docket/src/ctx.ts';
 import { openDb, type Db } from '#docket/src/db/index.ts';
 import { DEFAULT_PIPELINE } from '#docket/src/db/rows.ts';
