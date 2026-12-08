@@ -31,6 +31,15 @@ on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun
 Skills: `skills/companion` and `skills/watch` are installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
 `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
 
+Helpers: every helper goes through T3 (a child thread or a new thread), never the CLIs' own subagent tools.
+`claude-managed-settings.json` (`/etc/claude-code/managed-settings.json`, which user and project settings can't override)
+denies Claude Code's `Agent`, `Task` and `TeamCreate` and hooks them to `use-t3-threads`; `codex-requirements.toml`
+(`/etc/codex/requirements.toml`, which `config.toml` can't override) pins Codex's `multi_agent` and `multi_agent_v2`
+features off and hooks its `spawn_agent`, `spawn_agents_on_csv`, `send_input`, `resume_agent`, `wait_agent` and
+`close_agent` to the same script. The hook fails with how to do the work in T3: `mcp__t3-code__delegate_task` inside T3,
+`t3 thread start` outside it. The deny rules and feature pins are the
+hard block; the hook is the message, and a session started with `--bare` or `--safe-mode` skips hooks only.
+
 Commands for the agents: `android-emulator` (start/stop/status/wipe) and `companion` (list/status/logs/test/restart/
 stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the
 host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).

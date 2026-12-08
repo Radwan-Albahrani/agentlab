@@ -59,6 +59,7 @@ export const UNIT_PATH = `/etc/systemd/system/${UNIT}`;
 export const POOL_SLICE = 'agentlab.slice';
 // Set the slice by hand before the unit did; apply removes this one file.
 export const DROP_IN_PATH = `/etc/systemd/system/${UNIT}.d/10-agents-pool.conf`;
+export const CODEX_REQUIREMENTS = '/etc/codex/requirements.toml';
 export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
 export const CODE_INDEX_SCRIPT = join(REPO, 'host', 'hostagent', 'codebase-memory.sh');
@@ -343,6 +344,7 @@ export function signedIn(home: string): Record<string, boolean> {
 export const host = {
   unitPath: UNIT_PATH,
   dropInPath: DROP_IN_PATH,
+  codexRequirements: CODEX_REQUIREMENTS,
   codeIndexCache: CODE_INDEX_CACHE,
   active: (): boolean => run(['systemctl', 'is-active', '-q', UNIT], { check: false })[0] === 0,
   // the cgroup its running processes are in ('' when stopped), e.g. /agentlab.slice/agentlab-host-agent.service
@@ -571,8 +573,13 @@ async function chmod(plan: Plan, path: string, mode: number): Promise<void> {
   });
 }
 
-// Its Claude Code settings with the agent image's hook that sends built-in subagents to T3 child threads (the image
-// sets it in managed-settings.json); undefined when it is there already or the file isn't JSON (left as it is).
+// The tools that start helpers of their own; the agent image blocks them in managed-settings.json and its Codex requirements.
+export const SUBAGENT_TOOLS = ['Agent', 'Task', 'TeamCreate'];
+const SUBAGENT_MATCHER = `^(${SUBAGENT_TOOLS.join('|')})$`;
+
+// Its Claude Code settings with the image's block on built-in subagents (the image sets it in managed-settings.json):
+// deny rules take the tools away, the hook sends a model that still reaches them to T3. undefined when it is all there
+// already or the file isn't JSON (left as it is).
 export function claudeSettings(current: string | undefined, hook: string): string | undefined {
   let doc: Record<string, unknown>;
   try {
@@ -580,12 +587,29 @@ export function claudeSettings(current: string | undefined, hook: string): strin
   } catch {
     return undefined;
   }
+  const permissions = (doc['permissions'] ?? {}) as Record<string, unknown>;
+  const deny = Array.isArray(permissions['deny']) ? (permissions['deny'] as unknown[]) : [];
+  const missingDeny = SUBAGENT_TOOLS.filter((tool) => !deny.includes(tool));
   const hooks = (doc['hooks'] ?? {}) as Record<string, unknown>;
   const pre = Array.isArray(hooks['PreToolUse']) ? (hooks['PreToolUse'] as unknown[]) : [];
-  if (JSON.stringify(pre).includes(JSON.stringify(hook))) return undefined;
-  const entry = { matcher: '^(Agent|Task)$', hooks: [{ type: 'command', command: hook, timeout: 5 }] };
-  doc['hooks'] = { ...hooks, PreToolUse: [...pre, entry] };
+  const hooked =
+    JSON.stringify(pre).includes(JSON.stringify(SUBAGENT_MATCHER)) &&
+    JSON.stringify(pre).includes(JSON.stringify(hook));
+  if (!missingDeny.length && hooked) return undefined;
+  const entry = { matcher: SUBAGENT_MATCHER, hooks: [{ type: 'command', command: hook, timeout: 5 }] };
+  doc['permissions'] = { ...permissions, deny: [...deny, ...missingDeny] };
+  doc['hooks'] = { ...hooks, PreToolUse: hooked ? pre : [...pre, entry] };
   return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+const CODEX_REQUIREMENTS_MARK = "# Codex's managed requirements";
+
+// The image's Codex requirements (subagent tools off, hook to T3) with the hook at the host agent's link; undefined when
+// the file there is somebody else's.
+export function codexRequirements(current: string | undefined, hook: string): string | undefined {
+  if (current !== undefined && !current.startsWith(CODEX_REQUIREMENTS_MARK)) return undefined;
+  const image = readFileSync(join(REPO, 'image', 'codex-requirements.toml'), 'utf8');
+  return image.replace('/usr/local/bin/use-t3-threads', hook);
 }
 
 // ~/.claude/CLAUDE.md imports the context file; Codex's AGENTS.md (no imports) says to read it.
@@ -764,9 +788,23 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true, movingIntoP
     const text = `${JSON.stringify(CLAUDE_SETTINGS, null, 2)}\n`;
     await write(plan, "set the host agent's Claude Code to auto mode", settings, text);
   }
-  const hooked = claudeSettings(readText(settings), `${folder(cfg)}/bin/use-t3-threads`);
+  const hook = `${folder(cfg)}/bin/use-t3-threads`;
+  const hooked = claudeSettings(readText(settings), hook);
   if (hooked !== undefined)
     await write(plan, "send the host agent's Claude Code helpers to T3 child threads", settings, hooked);
+  const requirements = codexRequirements(readText(host.codexRequirements), hook);
+  if (requirements !== undefined && differs(host.codexRequirements, requirements)) {
+    await plan.do('make the folder for the Codex requirements', null, () => {
+      mkdirSync(dirname(host.codexRequirements), { recursive: true });
+    });
+    await write(
+      plan,
+      "send the host agent's Codex helpers to T3 child threads",
+      host.codexRequirements,
+      requirements,
+      0o644,
+    );
+  }
   await contextFiles(safe, plan);
   const last = readApplied(cfg);
   await t3Settings(safe, plan, last);
@@ -892,6 +930,7 @@ export async function setup(cfg: Cluster, opts: SetupOptions): Promise<{ root: s
     target = { ...cfg, host_agent: { ...ha, home: `${root}${ha.home}`, workspace: `${root}${ha.workspace}` } };
     host.unitPath = `${root}${UNIT_PATH}`;
     host.dropInPath = `${root}${DROP_IN_PATH}`;
+    host.codexRequirements = `${root}${CODEX_REQUIREMENTS}`;
   }
   const before = OUT.changes.length;
   say(`${opts.dry ? 'Dry run: ' : ''}the host agent${root ? ` under ${root} (systemd left alone)` : ''}`);

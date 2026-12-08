@@ -134,7 +134,7 @@ COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
      image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
-# T3 chats delegate to T3 child threads (tracked and shown in T3), not built-in subagents
+# helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
@@ -142,6 +142,7 @@ COPY --from=git /out/usr/local/ /usr/local/
 RUN git config --system worktree.useRelativePaths true && git --version
 COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
 COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
 COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf
