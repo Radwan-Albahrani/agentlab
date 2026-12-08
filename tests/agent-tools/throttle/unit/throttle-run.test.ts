@@ -13,7 +13,7 @@ import {
   runMeasured,
   treeRssMb,
   type Options,
-} from '#agent-tools/src/throttle-run.ts';
+} from '#agent-tools/src/features/throttle/utils/throttle-run.ts';
 
 let dir = '';
 let spool = '';

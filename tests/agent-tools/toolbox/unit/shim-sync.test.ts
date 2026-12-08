@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { heavyTools, nextChange, sync, type Options } from '#agent-tools/src/shim-sync.ts';
+import { heavyTools, nextChange, sync, type Options } from '#agent-tools/src/features/toolbox/utils/shim-sync.ts';
 
 const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
 const SHIM = join(IMAGE, 'throttle', 'shim');

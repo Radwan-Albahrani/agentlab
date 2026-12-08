@@ -23,7 +23,10 @@ The app is moving into features (`src/features/<feature>`, each with its schema,
 Effect services, composed once in `src/layers.ts`): `chats` (whose each T3 chat is: the companion that started it over
 the bridge, the record it speaks for, its mention), `waits` (a stopped chat's wait; its `resume` job is only the
 timer), `runs` (the pipeline machine, its moves and reports, which carry `resume_to`, `stop_cause` and `stop_by`),
-`reviews` (the hand-over side), `mentions` (the agent side) and `workspace`. runs.db (Drizzle migrations in `drizzle/`) keeps a copy of itself in
+`reviews` (the hand-over side), `mentions` (the agent side), `workspace`, `sign-ins` (Claude, Codex, GitHub and Expo
+sign-ins, onboarding and the account pool), `connectors` (MCP connectors and code mode), `code-index`, `agent-settings`
+(the owner's env file and the public URLs), `pairing` (T3 pairing links and devices), `agents` (the hub's card of the
+agent) and `watches` (the PR and deploy watches, their machines and jobs). runs.db (Drizzle migrations in `drizzle/`) keeps a copy of itself in
 `backups/` before any pending migration runs.
 
 First start after the Python Accounts app (`src/migrate.ts`, once each, backups in `~/.local/state/agent/accounts/.pre-ts/`): the Python resumer's

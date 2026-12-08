@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as codeservice from '#accounts/src/codeservice.ts';
-import * as connectors from '#accounts/src/connectors.ts';
+import * as codeservice from '#accounts/src/features/connectors/utils/codeservice.ts';
+import * as connectors from '#accounts/src/features/connectors/utils/connectors.ts';
 import * as page from '#accounts/src/page.ts';
-import { SignIns } from '#accounts/src/signin.ts';
-import { summary as summaryOf } from '#accounts/src/summary.ts';
+import { SignIns } from '#accounts/src/features/sign-ins/utils/signin.ts';
+import { summary as summaryOf } from '#accounts/src/features/agents/utils/summary.ts';
 import { testCtx, type TestCtx } from '#accounts/src/testing.ts';
 
 function home(): TestCtx {

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as envfile from '#accounts/src/envfile.ts';
+import * as envfile from '#accounts/src/features/agent-settings/utils/envfile.ts';
 
 function file(): string {
   return join(mkdtempSync(join(tmpdir(), 'env-')), 'env');

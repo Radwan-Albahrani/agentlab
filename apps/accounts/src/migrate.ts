@@ -14,15 +14,15 @@ import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
-import { settings } from './codemode.ts';
+import { settings } from './features/connectors/index.ts';
 import * as companions from './companions.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from './utils/ctx.ts';
 import { chats, type RunsDb } from './db/index.ts';
 import { oldGrants } from './db/old-docket.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import { writeText } from './files.ts';
+import { writeText } from './utils/files.ts';
 import { jobId, MAX_TRIES } from './features/waits/index.ts';
 import type { WaitsShape } from './layers.ts';
 

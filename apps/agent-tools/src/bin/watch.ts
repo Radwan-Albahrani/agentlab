@@ -1,4 +1,4 @@
-import { accountsWatch, main } from '../watch.ts';
+import { accountsWatch, main } from '../features/watches/index.ts';
 
 process.exit(
   await main(

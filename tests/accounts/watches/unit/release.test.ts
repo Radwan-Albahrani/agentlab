@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { trustOf, type Mcp, type Tool } from '#accounts/src/watch/mcp.ts';
+import { trustOf, type Mcp, type Tool } from '#accounts/src/features/watches/utils/mcp-pool.ts';
 import { prLinks, prRef } from '@agentlab/platform/utils/github-ref';
 import {
   contains,
@@ -9,8 +9,8 @@ import {
   SignalRefused,
   type Approved,
   type Gh,
-} from '#accounts/src/watch/release.ts';
-import type { ReleaseSignal } from '#accounts/src/watch/spec.ts';
+} from '#accounts/src/features/watches/utils/release.ts';
+import type { ReleaseSignal } from '#accounts/src/features/watches/utils/spec.ts';
 
 const none: Approved = () => false;
 

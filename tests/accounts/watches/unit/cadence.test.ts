@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkEveryMs, LATE_EVERY_MS } from '#accounts/src/watch/cadence.ts';
+import { checkEveryMs, LATE_EVERY_MS } from '#accounts/src/features/watches/utils/cadence.ts';
 
 describe('when a watch’s checks run', () => {
   test('every 15 minutes for the first 2 hours after release, hourly to a day, then every 6 hours', () => {

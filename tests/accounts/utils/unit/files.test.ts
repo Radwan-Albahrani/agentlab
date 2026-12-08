@@ -3,10 +3,10 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as connectors from '#accounts/src/connectors.ts';
-import * as envfile from '#accounts/src/envfile.ts';
-import { writeText } from '#accounts/src/files.ts';
-import * as pool from '#accounts/src/pool.ts';
+import * as connectors from '#accounts/src/features/connectors/utils/connectors.ts';
+import * as envfile from '#accounts/src/features/agent-settings/utils/envfile.ts';
+import { writeText } from '#accounts/src/utils/files.ts';
+import * as pool from '#accounts/src/features/sign-ins/utils/pool.ts';
 import { testCtx } from '#accounts/src/testing.ts';
 
 describe('files', () => {

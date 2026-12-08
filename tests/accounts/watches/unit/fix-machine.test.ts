@@ -9,7 +9,7 @@ import {
   restoreFix,
   type FixEvent,
   type FixState,
-} from '#accounts/src/watch/fix-machine.ts';
+} from '#accounts/src/features/watches/fix.machine.ts';
 
 const PR = { repo: 'acme/api', number: 131, url: 'https://github.com/acme/api/pull/131' };
 

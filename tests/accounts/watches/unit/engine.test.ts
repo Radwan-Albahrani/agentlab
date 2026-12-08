@@ -12,16 +12,16 @@ import { ReleasedError } from '@agentlab/platform/queue';
 import { handovers, openRuns, watchHits, watchReads, watchRepos, watchTools } from '#accounts/src/db/index.ts';
 import type { Chats } from '#accounts/src/utils/chats.ts';
 import { testCtx, within, type TestCtx } from '#accounts/src/testing.ts';
-import { APPROVAL_REQUIRED, type Pending, type WatchChats } from '#accounts/src/watch/chats.ts';
-import * as engine from '#accounts/src/watch/engine.ts';
-import * as jobs from '#accounts/src/watch/jobs.ts';
-import type { FixContext } from '#accounts/src/watch/fix-machine.ts';
-import { McpPool, TIMES } from '#accounts/src/watch/mcp.ts';
-import * as prompts from '#accounts/src/watch/prompts.ts';
-import { askKey, planSeen } from '#accounts/src/watch/spec.ts';
-import * as store from '#accounts/src/watch/store.ts';
-import { viewOf } from '#accounts/src/watch/view.ts';
-import { FIX_WAIT_S } from '#accounts/src/watch/watch-machine.ts';
+import { APPROVAL_REQUIRED, type Pending, type WatchChats } from '#accounts/src/features/watches/utils/chats.ts';
+import * as engine from '#accounts/src/features/watches/utils/engine.ts';
+import * as jobs from '#accounts/src/features/watches/utils/watch-jobs.ts';
+import type { FixContext } from '#accounts/src/features/watches/fix.machine.ts';
+import { McpPool, TIMES } from '#accounts/src/features/watches/utils/mcp-pool.ts';
+import * as prompts from '#accounts/src/features/watches/utils/prompts.ts';
+import { askKey, planSeen } from '#accounts/src/features/watches/utils/spec.ts';
+import * as store from '#accounts/src/features/watches/utils/store.ts';
+import { viewOf } from '#accounts/src/features/watches/utils/view.ts';
+import { FIX_WAIT_S } from '#accounts/src/features/watches/watch.machine.ts';
 
 const FAKE = `
 const state = () => JSON.parse(require('node:fs').readFileSync(process.env.FAKE_STATE, 'utf8'));

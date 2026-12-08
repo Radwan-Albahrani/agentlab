@@ -12,22 +12,15 @@ import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
 import { companionOf, serveBridge } from './bridge.ts';
-import { browserUp } from './callback.ts';
+import { browserUp } from './utils/callback.ts';
 import * as companions from './companions.ts';
-import * as connectors from './connectors.ts';
 import { keyMatches, serveLink } from './docket/link.ts';
-import * as envfile from './envfile.ts';
-import * as onboarding from './onboarding.ts';
+import { publicUrl } from './features/agent-settings/index.ts';
 import * as page from './page.ts';
-import * as pairing from './pairing.ts';
-import { publicUrl } from './public-url.ts';
 import { DEFS } from './queue.ts';
 import { toMs } from '@agentlab/platform/utils/time';
-import * as signin from './signin.ts';
-import { summary } from './summary.ts';
 import { Runtime, RuntimeController, type Run } from './features/runtime/index.ts';
-import { WATCH_DEFS } from './watch/jobs.ts';
-import { serveWatchOwner } from './watch/routes.ts';
+import { WATCH_DEFS, serveWatchOwner } from './features/watches/index.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -107,43 +100,13 @@ function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
   serveWatchOwner(app, a.watch);
   serve(app, accounts.page, () => page.page(ctx, signIns, a.indexQueue));
   serve(app, accounts.act, async (input) => ({ message: await page.act(ctx, signIns, input).catch(bad) }));
-  serve(app, accounts.state, async (input) => {
-    if (Object.hasOwn(signin.FLOWS, input.p)) return signin.flowOf(ctx, signIns, input.p);
-    const name = input.p.startsWith('mcp-') ? input.p.slice(4) : '';
-    if (name && Object.hasOwn(connectors.load(ctx), name)) return connectors.loginState(ctx, name);
-    throw refuse(404, 'no such sign-in');
-  });
-  serve(app, accounts.summary, () => summary(ctx, signIns, a.indexQueue));
+  a.app.signInsController.routes(app);
+  a.app.agentsController.routes(app);
   RuntimeController.owner(app, run);
-  serve(app, accounts.onboarding, () => onboarding.state(ctx, signIns));
-  serve(app, accounts.finishOnboarding, async () => {
-    const why = await onboarding.finish(ctx, signIns);
-    if (why) throw refuse(409, why);
-    return onboarding.state(ctx, signIns);
-  });
-  serve(app, accounts.devices, async () => ({ devices: await pairing.devices(ctx) }));
-  serve(app, accounts.revokeDevice, async (input) => {
-    const why = await pairing.revoke(ctx, input.id);
-    if (why) throw refuse(why === pairing.NO_DEVICE ? 404 : 502, why);
-    return { ok: true as const };
-  });
-  serve(app, accounts.pair, (input) => pairing.pair(ctx, input.kind, input.label, input.host));
-  serve(app, accounts.browserSession, async (input) => ({ cookies: await pairing.browserSession(ctx, input) }));
+  a.app.pairing.routes(app);
   a.features.waitsController.routes(app, () => toMs(ctx.now()));
   a.features.modelsController.routes(app);
-  serve(app, accounts.envValue, (input) =>
-    Promise.resolve({ key: input.k, value: envfile.load(ctx.paths.envFile)[input.k] ?? null }),
-  );
-  const applied = (r: envfile.Applied) => ({ errors: r.errors, count: r.count });
-  serve(app, accounts.envSet, (input) => {
-    const r = envfile.set(ctx.paths.envFile, input.key, input.value);
-    if (!r.ok) throw refuse(400, r.errors.join(' '));
-    return Promise.resolve(applied(r));
-  });
-  serve(app, accounts.envDelete, (input) => Promise.resolve(applied(envfile.remove(ctx.paths.envFile, input.key))));
-  serve(app, accounts.envImport, (input) =>
-    Promise.resolve(applied(envfile.importText(ctx.paths.envFile, input.text))),
-  );
+  a.app.settings.routes(app);
 
   const changed = () => {
     const client = a.link.client;
@@ -153,16 +116,11 @@ function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
       });
     }
   };
-  serve(app, accounts.companions, () => {
-    const added = connectors.load(ctx);
-    return Promise.resolve({
-      companions: companions.list(ctx),
-      connectors: Object.entries(connectors.servers(ctx))
-        .filter(([n]) => n in added)
-        .map(([name, s]) => ({ name, what: s.what })),
-      own: companions.ownTools(ctx),
-    });
-  });
+  serve(app, accounts.companions, async () => ({
+    companions: companions.list(ctx),
+    connectors: await Effect.runPromise(a.app.connectors.added),
+    own: companions.ownTools(ctx),
+  }));
   serve(app, accounts.saveCompanion, (input) => {
     try {
       const kept = companions.save(ctx, input);

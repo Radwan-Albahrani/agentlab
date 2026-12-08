@@ -33,7 +33,7 @@ import type { SavedTurn } from '../turn.machine.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
-import type { Ctx } from '../../../ctx.ts';
+import type { Ctx } from '../../../utils/ctx.ts';
 import type { RunsDb } from '../../../utils/db.ts';
 import type { Services } from '../layer.ts';
 import type { ToDocket } from '../../../docket/link.ts';

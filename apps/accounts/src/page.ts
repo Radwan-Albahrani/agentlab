@@ -1,18 +1,14 @@
 // The hub's Accounts page: everything it shows (page) and its buttons (act).
 import type { Page } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
-import { browserUp, openCallback } from './callback.ts';
-import * as codeindex from './codeindex.ts';
-import { status as codeIndexStatus } from './codeindex-job.ts';
-import * as codemode from './codemode.ts';
-import * as connectors from './connectors.ts';
-import type { Ctx } from './ctx.ts';
-import * as envfile from './envfile.ts';
-import { takeFlash } from './flash.ts';
-import * as onboarding from './onboarding.ts';
-import * as pairing from './pairing.ts';
-import * as pool from './pool.ts';
-import * as signin from './signin.ts';
+import { browserUp, openCallback } from './utils/callback.ts';
+import { codeindex, status as codeIndexStatus } from './features/code-index/index.ts';
+import { codemode, connectors } from './features/connectors/index.ts';
+import type { Ctx } from './utils/ctx.ts';
+import { envfile } from './features/agent-settings/index.ts';
+import { takeFlash } from './utils/flash.ts';
+import { onboarding, pool, signin } from './features/sign-ins/index.ts';
+import { pairing } from './features/pairing/index.ts';
 
 // An action or target the page does not have (a 400, never a message to show).
 export class Unknown extends Error {}

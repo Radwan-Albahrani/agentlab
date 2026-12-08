@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KEY_HEADER } from '@agentlab/core/accounts';
-import { accountsT3 } from '#agent-tools/src/t3server.ts';
+import { accountsT3 } from '#agent-tools/src/features/toolbox/utils/t3server.ts';
 
 const home = mkdtempSync(join(tmpdir(), 't3server-'));
 let server: ReturnType<typeof Bun.serve>;

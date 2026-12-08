@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as codeindex from '#accounts/src/codeindex.ts';
-import * as codemode from '#accounts/src/codemode.ts';
-import { agentEnv } from '#accounts/src/env.ts';
+import * as codeindex from '#accounts/src/features/code-index/utils/codeindex.ts';
+import * as codemode from '#accounts/src/features/connectors/utils/codemode.ts';
+import { agentEnv } from '#accounts/src/utils/env.ts';
 import * as page from '#accounts/src/page.ts';
-import { SignIns } from '#accounts/src/signin.ts';
+import { SignIns } from '#accounts/src/features/sign-ins/utils/signin.ts';
 import { dig, testCtx, type TestCtx } from '#accounts/src/testing.ts';
 
 afterEach(() => {

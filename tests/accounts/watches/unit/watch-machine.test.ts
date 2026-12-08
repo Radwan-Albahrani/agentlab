@@ -12,7 +12,7 @@ import {
   type WatchContext,
   type WatchEvent,
   type WatchState,
-} from '#accounts/src/watch/watch-machine.ts';
+} from '#accounts/src/features/watches/watch.machine.ts';
 
 const T0 = 1_000_000;
 const ENDS = T0 + 4 * 3600;

@@ -24,7 +24,7 @@ import {
   writeNotes,
   writeRtk,
   type NotesOptions,
-} from '#agent-tools/src/agent-config.ts';
+} from '#agent-tools/src/features/agent-settings/utils/agent-config.ts';
 import { names } from '#agent-tools/src/companion/live.ts';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
 import { CLAUDE, CODEX, tiersOf } from '../../../support/t3-models.ts';

@@ -12,19 +12,16 @@ import { askRung } from '@agentlab/platform/review/triage';
 import { releaseWorktrees, triage } from './bridge.ts';
 import { modelSettingsOf, t3Of } from './t3.ts';
 import * as companions from './companions.ts';
-import type { Ctx } from './ctx.ts';
+import type { Ctx } from './utils/ctx.ts';
 import type { RunsDb } from './utils/db.ts';
 import { realChats, type Chats } from './utils/chats.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from './features/runs/index.ts';
 import type { Mention, MentionDeps } from './features/mentions/index.ts';
 import type { Workspace } from './features/workspace/index.ts';
-import { due, enqueue, runIndex } from './codeindex-job.ts';
+import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from './features/code-index/index.ts';
 import {
   AGENT,
-  CODE_INDEX,
-  codeIndex,
-  codeIndexNightly,
   DOCKET,
   docketEffects,
   docketReport,
@@ -36,27 +33,27 @@ import {
 } from './queue.ts';
 import { postpone, resume, SCAN_MS } from './features/waits/index.ts';
 import {
+  appFeaturesOf,
   featuresOf,
   mentionsOf,
   runsOf,
   workspaceOf,
+  type AppFeatures,
   type Features,
   type MentionsShape,
   type RunsShape,
 } from './layers.ts';
-import { shQuote } from './shell.ts';
-import * as pool from './pool.ts';
-import { SignIns } from './signin.ts';
-import { realWatchChats } from './watch/chats.ts';
-import type * as watchEngine from './watch/engine.ts';
-import { bullJobs, LOOK, watchWorkers, WATCH } from './watch/jobs.ts';
-import { McpPool, specOf } from './watch/mcp.ts';
+import { shQuote } from './utils/shell.ts';
+import type { SignIns } from './features/sign-ins/index.ts';
+import { realWatchChats, bullJobs, LOOK, watchWorkers, WATCH, McpPool, specOf } from './features/watches/index.ts';
+import type { watchEngine } from './features/watches/index.ts';
 
 export interface Agent {
   ctx: Ctx;
   db: RunsDb;
   signIns: SignIns;
   features: Features; // the features shaped as Effect services (src/features)
+  app: AppFeatures; // the agent's own settings, sign-ins, connectors, code index, pairing and card
   link: DocketLink;
   agentQueue: Queue;
   docketQueue: Queue;
@@ -90,6 +87,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const indexQueue = queueOf(CODE_INDEX, connection);
   const watchQueue = queueOf(WATCH, connection);
   const lookQueue = queueOf(LOOK, connection);
+  const app = appFeaturesOf(ctx, indexQueue);
   const features = featuresOf(db, agentQueue, t3Of(ctx), {
     models: ctx.paths.modelSettings,
     agent: ctx.paths.settings,
@@ -110,7 +108,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   let poolSeen: [number, number | undefined] | undefined; // when the pool was last read, and when it frees Claude
   const poolFreeAt = async () => {
     if (poolSeen && ctx.now() - poolSeen[0] < POOL_LOOK_S) return poolSeen[1];
-    const at = await pool.freeAt(ctx);
+    const at = await Effect.runPromise(app.signIns.pool.freeAt);
     poolSeen = [ctx.now(), at];
     return at;
   };
@@ -199,8 +197,9 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const agent: Agent = {
     ctx,
     db,
-    signIns: new SignIns(ctx),
+    signIns: app.signIns.signIns,
     features,
+    app,
     link,
     agentQueue,
     docketQueue,

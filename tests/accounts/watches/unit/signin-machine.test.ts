@@ -8,7 +8,7 @@ import {
   signinState,
   type SigninEvent,
   type SigninState,
-} from '#accounts/src/watch/signin-machine.ts';
+} from '#accounts/src/features/watches/signin.machine.ts';
 
 const EVENTS: SigninEvent[] = [
   { type: 'connected', expiresAt: 100 },

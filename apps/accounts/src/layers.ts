@@ -4,16 +4,23 @@
 import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
+import { AgentsController } from './features/agents/index.ts';
+import { SettingsController } from './features/agent-settings/index.ts';
 import { ChatsService } from './features/chats/index.ts';
+import { CodeIndexService } from './features/code-index/index.ts';
+import { ConnectorsService } from './features/connectors/index.ts';
+import { PairingController } from './features/pairing/index.ts';
+import { SignInsController, SignInsService } from './features/sign-ins/index.ts';
 import { MentionHost, MentionsService, type MentionDeps } from './features/mentions/index.ts';
 import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from './features/models/index.ts';
 import { ReviewsService } from './features/reviews/index.ts';
 import { liveLayer, RunReviews, RunsService, type PipelineDeps } from './features/runs/index.ts';
 import { WaitsController, WaitsService } from './features/waits/index.ts';
 import { WorkspaceHost, WorkspaceService } from './features/workspace/index.ts';
-import type { Shell } from './shell.ts';
+import type { Shell } from './utils/shell.ts';
+import { AgentCtx, type Ctx } from './utils/ctx.ts';
 import { RunsDatabase, type RunsDb } from './utils/db.ts';
-import { AgentQueue } from './utils/queues.ts';
+import { AgentQueue, IndexQueue } from './utils/queues.ts';
 
 export type ChatsShape = Context.Service.Shape<typeof ChatsService>;
 export type WaitsShape = Context.Service.Shape<typeof WaitsService>;
@@ -81,6 +88,43 @@ export function featuresOf(db: RunsDb, agentQueue: Queue, t3: T3Client, models?:
     };
   });
   return Effect.runSync(services.pipe(Effect.provide(featuresLayer(db, agentQueue, t3, models))));
+}
+
+// The agent's own settings, sign-ins, connectors, code index, pairing and card, built once from its Ctx and the code
+// index queue (none: no index job is shown).
+export interface AppFeatures {
+  settings: Context.Service.Shape<typeof SettingsController>;
+  pairing: Context.Service.Shape<typeof PairingController>;
+  signIns: Context.Service.Shape<typeof SignInsService>;
+  signInsController: Context.Service.Shape<typeof SignInsController>;
+  connectors: Context.Service.Shape<typeof ConnectorsService>;
+  codeIndex: Context.Service.Shape<typeof CodeIndexService>;
+  agentsController: Context.Service.Shape<typeof AgentsController>;
+}
+
+export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
+  const services = Layer.mergeAll(SignInsService.layer, ConnectorsService.layer, CodeIndexService.layer);
+  const layer = Layer.mergeAll(
+    SettingsController.layer,
+    PairingController.layer,
+    SignInsController.layer,
+    AgentsController.layer,
+  ).pipe(
+    Layer.provideMerge(services),
+    Layer.provide(Layer.mergeAll(Layer.succeed(AgentCtx, ctx), Layer.succeed(IndexQueue, indexQueue))),
+  );
+  const built = Effect.gen(function* built() {
+    return {
+      settings: yield* SettingsController,
+      pairing: yield* PairingController,
+      signIns: yield* SignInsService,
+      signInsController: yield* SignInsController,
+      connectors: yield* ConnectorsService,
+      codeIndex: yield* CodeIndexService,
+      agentsController: yield* AgentsController,
+    };
+  });
+  return Effect.runSync(built.pipe(Effect.provide(layer)));
 }
 
 // The agent's workspace: the folder its repositories are cloned in, read through the shell.

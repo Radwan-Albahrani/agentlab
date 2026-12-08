@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { memory, resources } from '#accounts/src/summary.ts';
+import { memory, resources } from '#accounts/src/features/agents/utils/summary.ts';
 import { testCtx } from '#accounts/src/testing.ts';
 
 const GB = 2 ** 30;

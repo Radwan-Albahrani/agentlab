@@ -1,4 +1,4 @@
-import { defaults, LazyServer } from '../browser-mcp-lazy.ts';
+import { defaults, LazyServer } from '../features/toolbox/index.ts';
 
 await new LazyServer(defaults()).serve();
 process.exit(0);

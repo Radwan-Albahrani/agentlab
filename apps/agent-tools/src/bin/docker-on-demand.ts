@@ -1,3 +1,3 @@
-import { main } from '../docker-on-demand.ts';
+import { dockerOnDemand } from '../features/toolbox/index.ts';
 
-await main();
+await dockerOnDemand();

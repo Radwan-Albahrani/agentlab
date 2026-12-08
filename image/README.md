@@ -76,12 +76,12 @@ Code mode (opt-in per agent, off by default; the Sign-ins page's switch, `/api/a
 more MCP server, `code`, to Claude Code and Codex: [pctx](https://github.com/portofcontext/pctx) (pinned in the
 Dockerfile by version and checksum), in front of the agent's own connectors, so the model can run many connector
 calls as one TypeScript script in pctx's Deno sandbox (no files, environment, network or processes). The direct tools
-stay, and the tools that need the owner's OK (`needsOwner` in `apps/accounts/src/codeservice.ts`: merges, deletes,
+stay, and the tools that need the owner's OK (`needsOwner` in `apps/accounts/src/features/connectors/utils/codeservice.ts`: merges, deletes,
 closing, messages and comments, access, deploys, money, or marked destructive) are only direct: left out of pctx and
-refused from a script. `apps/accounts/src/codemode.ts` owns the switch: the setting
+refused from a script. `apps/accounts/src/features/connectors/utils/codemode.ts` owns the switch: the setting
 (`~/.config/agent/settings.json`), the two registrations (HTTP, `127.0.0.1:8792/mcp`), the supervisord service
 `code-mode` (running only while it is on) and the notes (`<!-- code-mode -->` in `agent-instructions.md`).
-`apps/accounts/src/codeservice.ts` is the service: one pctx for all chats, and one mcp-remote per connector, each offered to
+`apps/accounts/src/features/connectors/utils/codeservice.ts` is the service: one pctx for all chats, and one mcp-remote per connector, each offered to
 pctx on its own unix socket (`~/.config/agent/code-mode/`, through `nc`) with all its tools but those that need the
 owner's OK. A connector that doesn't answer its handshake in 30 s is left out, named in the server's
 instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
@@ -92,11 +92,11 @@ adds the MCP server `codebase-memory` to Claude Code and Codex:
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), one static binary at
 `/usr/local/bin/codebase-memory-mcp` (the portable build, pinned with its checksum in `versions.json` and moved on by
 the dependency upgrade under the 7-day rule), with no telemetry and no model calls. Its answers come from a graph of
-each T3 project's repository. `apps/accounts/src/codeindex.ts` owns the switch: the setting (`code_index` in
+each T3 project's repository. `apps/accounts/src/features/code-index/utils/codeindex.ts` owns the switch: the setting (`code_index` in
 `~/.config/agent/settings.json`), the two registrations (stdio, its `scout` tool profile; Codex enables only
 `search_graph`, `trace_path`, `get_code_snippet` and `get_file_outline`, ~1.4k tokens of definitions per chat), its
 settings (no build when a chat starts, no watcher, no graph UI: only our job builds) and the notes
-(`<!-- code-index -->`). `apps/accounts/src/codeindex-job.ts` builds and updates the indexes on the agent's queue
+(`<!-- code-index -->`). `apps/accounts/src/features/code-index/utils/job.ts` builds and updates the indexes on the agent's queue
 `code-index`, one repository at a time, through `agent-throttle-run` and `ionice -c3`: the first time, after a chat
 turn ends with the repository changed (at most every 10 minutes), and nightly, each run stopped after 45 minutes. Each
 build gets a daemon of its own, never a chat's. Every repository is indexed; a build whose processes (found by a marker
@@ -181,7 +181,7 @@ hub's Sign-ins page adds them (`teamclaude login --token`, `login --codex --no-b
 sign-ins), signs them out, pauses them and shows each one's 5-hour and weekly use. The pool is per agent: its config
 and tokens live in this agent's `~/.config/teamclaude.json`, and the proxy listens on `127.0.0.1` only.
 
-`apps/accounts/src/pool.ts` keeps everything in line with that config, on start and after every change:
+`apps/accounts/src/features/sign-ins/utils/pool.ts` keeps everything in line with that config, on start and after every change:
 
 - `pool` runs only while there is an account (TeamClaude refuses to start without one).
 - Claude Code: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` while an enabled Claude account is in the pool.

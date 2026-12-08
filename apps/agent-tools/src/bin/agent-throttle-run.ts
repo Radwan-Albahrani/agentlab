@@ -1,3 +1,3 @@
-import { exitAs, main } from '../throttle-run.ts';
+import { exitAs, main } from '../features/throttle/index.ts';
 
 exitAs(await main(process.argv.slice(2)));

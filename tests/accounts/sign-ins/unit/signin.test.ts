@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { check, loginChangedAt, SignIns, start, state } from '#accounts/src/signin.ts';
+import { check, loginChangedAt, SignIns, start, state } from '#accounts/src/features/sign-ins/utils/signin.ts';
 import { testCtx } from '#accounts/src/testing.ts';
 
 const GH_SCREEN = `! Opt in to expiring, auto-refreshing OAuth tokens: https://github.blog/changelog/2026-10-21-github-cli-opt-in-to-expiring-auto-refreshing-oauth-tokens/

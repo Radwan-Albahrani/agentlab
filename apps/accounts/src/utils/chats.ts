@@ -2,7 +2,7 @@
 import type { Tier } from '@agentlab/core/models';
 import type { ChatRuns, Model, Tree, Turn } from '@agentlab/t3';
 import { Effect } from 'effect';
-import type { Ctx } from '../ctx.ts';
+import type { Ctx } from './ctx.ts';
 import { t3, t3Of } from '../t3.ts';
 
 export type { ChatRuns, Tree, Turn };
