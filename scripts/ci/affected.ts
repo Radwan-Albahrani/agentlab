@@ -139,7 +139,7 @@ export function select(files: string[], all: Member[], testDirs: string[] = []):
     'apps/companion': (f) =>
       f === 'apps/companion/Dockerfile' ||
       f.startsWith('apps/companion/launcher/') ||
-      f === 'apps/agentctl/src/prebuild.ts',
+      f === 'apps/agentctl/src/features/companions/utils/prebuild.ts',
     'apps/channels': (f) => f === 'apps/channels/Dockerfile',
   };
   // the channels image is also run against its far ends (tests/channels/channels/e2e), over a release built from the

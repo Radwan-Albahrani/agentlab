@@ -18,7 +18,7 @@ import type { Cluster } from '../../../utils/config.ts';
 import { event } from './convert.ts';
 import * as disks from './disks.ts';
 import type { Checks } from '../../stacks/index.ts';
-import * as hostagent from '../../../hostagent.ts';
+import { hostagent } from '../../host-agent/index.ts';
 import {
   CHECKOUT,
   differs,

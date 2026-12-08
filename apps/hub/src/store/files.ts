@@ -26,7 +26,11 @@ export function readJson<T>(path: string, fallback: T): T {
 
 // An object from a JSON file: anything else (missing, broken, a list) reads as {}.
 export function readObject(path: string): Json {
-  const value: unknown = readJson(path, {});
+  return asObject(readJson(path, {}));
+}
+
+// A value that is an object; anything else is {}.
+export function asObject(value: unknown): Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {};
 }
 

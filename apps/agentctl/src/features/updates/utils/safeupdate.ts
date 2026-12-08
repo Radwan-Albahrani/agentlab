@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { setup, transition } from 'xstate';
 import type { Cluster } from '../../../utils/config.ts';
 import { deploy, health, mounted, render } from '../../stacks/index.ts';
-import * as install from '../../../install.ts';
+import { install } from '../../setup/index.ts';
 import * as lock from '../../../utils/lock.ts';
 import { clock, exists, Failed, run, say, type Sleep } from '../../../utils/util.ts';
 

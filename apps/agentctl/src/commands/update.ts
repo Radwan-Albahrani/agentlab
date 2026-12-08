@@ -6,14 +6,14 @@ import { client } from '@agentlab/core';
 import { host } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import * as apply from './apply.ts';
-import * as codeindex from '../codeindex.ts';
+import { codeindex } from '../features/code-index/index.ts';
 import { hostSocket, type AgentCfg, type Cluster } from '../utils/config.ts';
 import type { convert } from '../features/storage/index.ts';
 import type { StackKind } from '../features/stacks/index.ts';
 import { deploy, health, images, pins, render } from '../features/stacks/index.ts';
 import { deps } from '../features/deps/index.ts';
-import * as hostagent from '../hostagent.ts';
-import * as install from '../install.ts';
+import { hostagent } from '../features/host-agent/index.ts';
+import { install } from '../features/setup/index.ts';
 import * as lock from '../utils/lock.ts';
 import { machine, moveTo, stateOf } from '../utils/machine.ts';
 import { overlay, reload, rollout, safeupdate as safe } from '../features/updates/index.ts';
@@ -22,7 +22,7 @@ import { storagegc } from '../features/safeguards/index.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
 import { elapsed, type NextStep, type Tone } from '../utils/look.ts';
 import { progress, Steps } from '../utils/steps.ts';
-import * as template from '../template.ts';
+import { template } from '../features/companions/index.ts';
 import * as verified from '../utils/verified.ts';
 import {
   CHECKOUT,

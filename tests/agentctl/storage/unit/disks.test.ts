@@ -21,7 +21,7 @@ import * as lock from '#agentctl/src/utils/lock.ts';
 import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
 import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
 import * as status from '#agentctl/src/commands/status.ts';
-import * as template from '#agentctl/src/template.ts';
+import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';

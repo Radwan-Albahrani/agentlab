@@ -20,9 +20,9 @@ import * as apply from '#agentctl/src/commands/apply.ts';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as template from '#agentctl/src/template.ts';
+import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/utils/util.ts';
-import { AGENT_UID, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { companion, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
@@ -347,30 +347,37 @@ describe('Template', () => {
     expect(existsSync(template.statePath(cfg))).toBe(false);
   });
 
-  test('results are recorded for status and the hub', async () => {
+  test('results are recorded once, for status and the hub', async () => {
     write(`${src}/src/main.ts`, 'console.log("theirs");\n');
     agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
     await runUpdate();
-    const mirror = `${cfg.data}/companions/helper/template.json`;
-    for (const path of [template.statePath(cfg), mirror]) {
-      const raw = readFileSync(path, 'utf8');
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      expect(raw).toBe(JSON.stringify(parsed, null, 2));
-    }
-    const state = JSON.parse(readFileSync(template.statePath(cfg), 'utf8')) as Record<string, template.Result>;
+    const raw = readFileSync(template.statePath(cfg), 'utf8');
+    const state = JSON.parse(raw) as Record<string, template.Result>;
+    expect(raw).toBe(JSON.stringify(state, null, 2));
     expect(state['helper']?.result).toBe('conflict');
-    expect((JSON.parse(readFileSync(mirror, 'utf8')) as template.Result).result).toBe('conflict');
-    if (process.getuid?.() === 0) expect(statSync(mirror).uid).toBe(AGENT_UID);
+    expect(existsSync(`${cfg.data}/companions/helper/template.json`)).toBe(false);
     expect(template.summary(cfg).some((line) => line.startsWith('helper: template conflict'))).toBe(true);
   });
 
-  test('template.json is never written through a symlink', async () => {
+  test("an earlier record in state/ and a companion's copy are folded into the one record", () => {
+    const old = `${cfg.data}/state/companions-template.json`;
+    const copy = `${cfg.data}/companions/helper/template.json`;
+    write(old, '{"helper": {"result": "merged", "template_from": "a", "template_to": "b", "detail": ""}}\n');
+    write(copy, '{"result": "merged"}\n');
+    template.foldRecords(cfg);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(copy)).toBe(false);
+    expect(JSON.parse(readFileSync(template.statePath(cfg), 'utf8'))).toHaveProperty('helper.result', 'merged');
+  });
+
+  test("a companion's folder that is a symlink loses nothing through it", async () => {
     // the companion's data folder is the agent's to change: root never follows a link planted there
     const elsewhere = `${tmp}/elsewhere`;
     replaceFile(`${cfg.data}/companions/helper`, elsewhere);
     symlinkSync(elsewhere, `${cfg.data}/companions/helper`);
+    write(`${elsewhere}/template.json`, '{}\n');
     await runUpdate();
-    expect(existsSync(`${elsewhere}/template.json`)).toBe(false);
+    expect(existsSync(`${elsewhere}/template.json`)).toBe(true);
   });
 
   test('a checkout reached through a link higher up is refused', async () => {

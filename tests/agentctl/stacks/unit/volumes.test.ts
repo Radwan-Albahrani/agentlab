@@ -4,10 +4,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'b
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/commands/apply.ts';
 import * as config from '#agentctl/src/utils/config.ts';
-import * as hostagent from '#agentctl/src/hostagent.ts';
+import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, problems, quiet, raw, tempDir } from '../../support/helpers.ts';
 
 beforeAll(() => {

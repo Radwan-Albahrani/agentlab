@@ -278,7 +278,7 @@ async function companionTemplate(plan: Plan): Promise<void> {
   if (isDir(join(REPO, 'dist', 'companion-template'))) return;
   await plan.do('build the companion template (dist/companion-template)', [
     process.execPath,
-    join(REPO, 'apps', 'agentctl', 'src', 'prebuild.ts'),
+    join(REPO, 'apps', 'agentctl', 'src', 'features', 'companions', 'utils', 'prebuild.ts'),
   ]);
 }
 

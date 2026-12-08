@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/commands/apply.ts';
-import * as companions from '#agentctl/src/companions.ts';
+import * as companions from '#agentctl/src/commands/companions.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
@@ -13,7 +13,7 @@ import * as privileges from '#agentctl/src/commands/privileges.ts';
 import * as status from '#agentctl/src/commands/status.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let tmp: string;

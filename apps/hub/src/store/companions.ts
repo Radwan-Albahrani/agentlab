@@ -20,7 +20,7 @@ import { CompanionConfig } from '../db/config.ts';
 import type { ChannelSettings, Settings } from './channel-settings.ts';
 import { CompanionDb, type Board, type EventRow, type Json, type Task } from '../db/companion.ts';
 import { now, text } from '../shapes.ts';
-import { readJson, readObject, Refusal } from './files.ts';
+import { asObject, readJson, readObject, Refusal } from './files.ts';
 import type { Secrets } from './secrets.ts';
 
 export const LOG_TAIL = 200_000; // bytes
@@ -94,6 +94,7 @@ export class Companions {
   private readonly secrets: Secrets;
 
   private readonly channelSettings: ChannelSettings;
+  private readonly rendered: string;
 
   constructor(
     root: string,
@@ -101,7 +102,9 @@ export class Companions {
     agentsDir: string,
     secrets: Secrets,
     channelSettings: ChannelSettings,
+    rendered: string,
   ) {
+    this.rendered = rendered;
     this.root = root;
     this.cluster = cluster;
     this.agentsDir = agentsDir;
@@ -141,9 +144,9 @@ export class Companions {
     return readObject(join(agentDir(c, this.agentsDir, agent), 'workspace', '.companion', name, 'status.json'));
   }
 
-  // The last template update agentctl applied (template.json), or {}.
+  // The last template update agentctl applied (its one record, companions-template.json, by companion), or {}.
   templateUpdate(name: string): TemplateUpdate {
-    const r = readObject(join(this.folder(name), 'template.json'));
+    const r = asObject(readObject(join(this.rendered, 'companions-template.json'))[name]);
     if (!Object.keys(r).length) return {};
     const s = (k: string): string => (typeof r[k] === 'string' ? r[k] : '');
     return { state: s('result'), detail: s('detail'), from: s('template_from'), to: s('template_to'), at: s('at') };

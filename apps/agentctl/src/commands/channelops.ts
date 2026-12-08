@@ -7,12 +7,12 @@ import { channels as api, CHANNELS_PORT, ChannelId, collision, triggerProblem } 
 import { ChannelLabel } from '@agentlab/core/host';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { dirname, join } from 'node:path';
-import * as apply from './commands/apply.ts';
-import { channels, deploy } from './features/stacks/index.ts';
+import * as apply from './apply.ts';
+import { channels, deploy } from '../features/stacks/index.ts';
 import { archive } from './companions.ts';
-import * as config from './utils/config.ts';
-import type { Cluster } from './utils/config.ts';
-import { Failed, needRoot, Plan, readText, run, say, warn } from './utils/util.ts';
+import * as config from '../utils/config.ts';
+import type { Cluster } from '../utils/config.ts';
+import { Failed, needRoot, Plan, readText, run, say, warn } from '../utils/util.ts';
 
 // The person's channels service as the host reaches it (its address on their channels network), or '' when it is down.
 export function serviceBase(cfg: Cluster, who: string): string {

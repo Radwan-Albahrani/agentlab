@@ -8,9 +8,9 @@ import type { AgentCfg, Cluster } from '../utils/config.ts';
 import { convert, disks } from '../features/storage/index.ts';
 import { deploy, queues, DOCKET_STACK } from '../features/stacks/index.ts';
 import { deps } from '../features/deps/index.ts';
-import * as hostagent from '../hostagent.ts';
+import { hostagent } from '../features/host-agent/index.ts';
 import * as privileges from './privileges.ts';
-import * as template from '../template.ts';
+import { template } from '../features/companions/index.ts';
 import * as update from './update.ts';
 import { isObject, isRoot, loadObject, Needs, run, say, type Json } from '../utils/util.ts';
 

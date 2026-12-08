@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/commands/apply.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
-import * as cloudflare from '#agentctl/src/cloudflare.ts';
+import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
@@ -12,7 +12,7 @@ import * as tomledit from '#agentctl/src/utils/tomledit.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import * as yaml from '#agentctl/src/utils/yaml.ts';
 import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
 

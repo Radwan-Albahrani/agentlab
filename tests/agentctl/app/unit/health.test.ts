@@ -7,7 +7,7 @@ import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as doctor from '#agentctl/src/commands/doctor.ts';
 import * as health from '#agentctl/src/features/stacks/utils/health.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as template from '#agentctl/src/template.ts';
+import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import { at, companion, quiet, resolve, tempDir } from '../../support/helpers.ts';

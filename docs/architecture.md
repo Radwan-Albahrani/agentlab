@@ -148,7 +148,7 @@ never touches Tailscale's settings; links (pairing, Open T3, Files, the browser 
 
 `[host_agent] enabled = true` (opt-in; auth.mode `tailscale` or `none`) adds one more agent for the admins that
 runs as root on the host itself, outside the containers, so it can work on the cluster and the machine. `apply`
-(`apps/agentctl/src/hostagent.ts`) installs Claude Code, Codex, T3, TeamClaude and mcp-remote with the vendors' installers
+(`apps/agentctl/src/features/host-agent/utils/hostagent.ts`) installs Claude Code, Codex, T3, TeamClaude and mcp-remote with the vendors' installers
 into its own HOME, `<data>/hostagent/home` (root-only), and runs the agent image's own processes under a supervisord
 of its own, started by the systemd unit `agentlab-host-agent.service` (enabled, so it is back after every reboot
 without a login):
@@ -407,8 +407,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   root, and a checkout or `.git` that is a symlink is skipped. A checkout still on the Python companion (no
   `package.json`) takes the TypeScript template whole in one merge commit (the TypeScript tree, the Python history
   kept), restarts on it and is never rolled back; when it had changes of its own, its agent gets a T3 chat asking it to
-  port them (`git diff` of the checkout's own commits). Results: `<data>/state/companions-template.json`,
-  `<data>/companions/<name>/template.json` (the hub's `templateUpdate`), `update.json`, `agentctl status`.
+  port them (`git diff` of the checkout's own commits). Results: the one record `<data>/rendered/companions-template.json` (agentctl's status and the hub's
+  `templateUpdate` read it), `update.json`, `agentctl status`.
 - **The companion runs that code.** `agentlab/companion` is a base image (Bun + the template's dependencies, installed
   from its `bun.lock`); the container mounts the checkout read-only at `/app`, and its launcher runs a copy of it with the
   image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its chat apps are the
@@ -1025,7 +1025,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   host's daily `deps-upgrade` moves each to its newest release 7 days old (the project's GitHub release date, Node's
   from nodejs.org; git's tag date), in the tag shape it runs (`2.0.2-stable` moves to `2.1.0-stable`, never a beta),
   once its registry has it (pinned by digest when it was); the next `update` deploys them. A stack whose pinned image
-  changed is checked after its deploy (`apps/agentctl/src/rollout.ts`): each changed service must come up (healthy,
+  changed is checked after its deploy (`apps/agentctl/src/features/updates/utils/rollout.ts`): each changed service must come up (healthy,
   with a health check) and stay up 30 s without a restart. Otherwise the new version is held
   (`<data>/state/deps/rolled-back.json`, while the pin still names it), its data folder (File Browser's database,
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
@@ -1034,7 +1034,7 @@ Two layers, both of which never cut off a running T3 turn by default:
 - **Our images** carry what they were built from (`agentlab.source`: a hash of the build arguments and of every file
   the image is built from: its Dockerfile, the workspace's install files and every member's `package.json`, the
   folders of the members it runs and those they depend on, and what else its Dockerfile copies;
-  `apps/agentctl/src/images.ts`), so `update` builds only the images a change reaches, at most two at a time, and
+  `apps/agentctl/src/features/stacks/utils/images.ts`), so `update` builds only the images a change reaches, at most two at a time, and
   deploys only their stacks; with nothing new it builds and deploys nothing. Each Dockerfile installs from the
   members' `package.json` alone, so a source change keeps the install layer cached. The agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh once a week
   (`REFRESH`, the ISO week, one of its build arguments). The agent image before is kept as `agentlab/agent:previous`
@@ -1049,7 +1049,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   - **One base, the deployed release's.** Every run starts from the release the machine runs (agentctl's `current`
     link), read as its commit has it (the dependency files the release build replaced are put back from its
     `.deps-base`), plus this install's pins and the accepted overlay (applied by the release's own
-    `apps/agentctl/src/overlay.ts`, as a release would build it). A run stays on the release it started from.
+    `apps/agentctl/src/features/updates/utils/overlay.ts`, as a release would build it). A run stays on the release it started from.
   - **Tested here, never a whole suite at once.** The candidates are applied to a scratch copy of the base and
     checked: when packages or Bun moved, `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run
 typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,

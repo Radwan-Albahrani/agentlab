@@ -14,12 +14,12 @@ import {
 import { dirname, join } from 'node:path';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { COMPACT_AFTER, writeCompactRequest } from '@agentlab/platform/storage/wsl';
-import type { Cluster } from './utils/config.ts';
-import { gib, usage } from './features/storage/index.ts';
-import { diff } from './hostagent.ts';
-import { machine, stateOf } from './utils/machine.ts';
-import { readText, REPO, run, say, sizeBytes, warn, writeIfChanged, type Plan } from './utils/util.ts';
-import * as verified from './utils/verified.ts';
+import type { Cluster } from '../../../utils/config.ts';
+import { gib, usage } from '../../storage/index.ts';
+import { diff } from '../../host-agent/index.ts';
+import { machine, stateOf } from '../../../utils/machine.ts';
+import { readText, REPO, run, say, sizeBytes, warn, writeIfChanged, type Plan } from '../../../utils/util.ts';
+import * as verified from '../../../utils/verified.ts';
 
 const WSL_VERIFIED = 'wsl-tasks';
 

@@ -3,14 +3,14 @@ import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/platform/cluster';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as agents from '#agentctl/src/agents.ts';
+import * as agents from '#agentctl/src/commands/agents.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import * as install from '#agentctl/src/install.ts';
+import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as tomledit from '#agentctl/src/utils/tomledit.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { at, BASE, EXAMPLE, ONE, PUBLIC, problems, quiet, REPO, resolve } from '../../support/helpers.ts';
 
 beforeAll(() => {

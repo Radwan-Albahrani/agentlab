@@ -1,8 +1,8 @@
 // Host checks the install steps need, run before any change (doctor shows them too).
 import { readdirSync, readFileSync } from 'node:fs';
 import { machine, release } from 'node:os';
-import type { Cluster } from './utils/config.ts';
-import { exists, run, which } from './utils/util.ts';
+import type { Cluster } from '../../../utils/config.ts';
+import { exists, run, which } from '../../../utils/util.ts';
 
 export type Problem = [id: string, message: string, fix: string];
 

@@ -6,12 +6,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as doctor from '#agentctl/src/commands/doctor.ts';
-import * as earlyoom from '#agentctl/src/earlyoom.ts';
+import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as guards from '#agentctl/src/safeguards.ts';
+import * as guards from '#agentctl/src/features/safeguards/utils/safeguards.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import * as wslhost from '#agentctl/src/wslhost.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let done: () => void = () => undefined;

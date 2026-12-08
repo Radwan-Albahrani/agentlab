@@ -9,12 +9,12 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { withAgentFolder } from './features/agents/index.ts';
-import type { Cluster, CompanionCfg } from './utils/config.ts';
-import { deploy, memberDirs, render } from './features/stacks/index.ts';
+import { withAgentFolder } from '../../agents/index.ts';
+import type { Cluster, CompanionCfg } from '../../../utils/config.ts';
+import { deploy, memberDirs, render } from '../../stacks/index.ts';
 import {
-  AGENT_UID,
   clock,
+  exists,
   Failed,
   isDir,
   isObject,
@@ -29,11 +29,11 @@ import {
   writeJson,
   type Json,
   type Plan,
-} from './utils/util.ts';
+} from '../../../utils/util.ts';
 
 export type Outcome = 'up-to-date' | 'merged' | 'conflict' | 'skipped' | 'reverted' | 'would-update';
 
-// One companion's template update, as kept in <data>/state/companions-template.json.
+// One companion's template update, as kept in <data>/rendered/companions-template.json.
 export interface Result {
   template_from: string;
   template_to: string;
@@ -110,8 +110,28 @@ function assemble(dst: string): void {
   writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: packages, imports }, null, 2)}\n`);
 }
 
+// The one record of every companion's template update; in rendered/ so the hub reads it too (read-only).
 export function statePath(cfg: Cluster): string {
-  return join(cfg.data, 'state', 'companions-template.json');
+  return join(cfg.data, 'rendered', 'companions-template.json');
+}
+
+// The record agentctl kept in state/ and the copy it wrote into each companion's folder before the hub read it from
+// rendered/: the first is moved there, the copies removed.
+export function foldRecords(cfg: Cluster): void {
+  const old = join(cfg.data, 'state', 'companions-template.json');
+  if (!exists(statePath(cfg)) && exists(old)) writeJson(statePath(cfg), loadObject(old), 2);
+  rmSync(old, { force: true });
+  const companions = join(cfg.data, 'companions');
+  for (const comp of cfg.companions) {
+    if (!isDir(join(companions, comp.name))) continue;
+    try {
+      withAgentFolder(companions, comp.name, false, (f) => {
+        f.remove('template.json');
+      });
+    } catch {
+      // its folder went away or is not a plain folder: nothing of ours to remove
+    }
+  }
 }
 
 // The agent's running container, where git runs for its checkout: the agent's git wrote the checkout and may use a
@@ -679,6 +699,7 @@ export const host = { views: VIEWS, writeTemplate, version, restart, askAgent, i
 
 export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string, Result>> {
   const results: Record<string, Result> = {};
+  if (!plan.dry) foldRecords(cfg);
   const before = plan.dry ? {} : loadObject(statePath(cfg));
   // each companion's checkout and container are its own: they merge and restart side by side
   const updated = await Promise.all(
@@ -729,18 +750,6 @@ export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string
 function save(cfg: Cluster, results: Record<string, Result>): void {
   mkdirSync(dirname(statePath(cfg)), { recursive: true });
   writeJson(statePath(cfg), results, 2);
-  const companions = join(cfg.data, 'companions');
-  for (const [name, r] of Object.entries(results)) {
-    if (!isDir(join(companions, name))) continue;
-    // the companion writes its own folder: open it without following a link planted there
-    try {
-      withAgentFolder(companions, name, false, (f) => {
-        f.write('template.json', JSON.stringify(r, null, 2), isRoot() ? AGENT_UID : (process.getuid?.() ?? AGENT_UID));
-      });
-    } catch {
-      // its folder went away meanwhile
-    }
-  }
 }
 
 // Short status lines for companions whose template isn't simply up to date.
