@@ -354,8 +354,7 @@ async function seed(jobs: Jobs): Promise<void> {
 // a fresh service: its database and queue new, then seeded unless asked for none
 async function reset(empty: boolean): Promise<void> {
   const jobs = new Jobs();
-  ctx.db = openDb('');
-  ctx.jobs = jobs;
+  Object.assign(ctx, contextFor({ ...ctx, db: openDb(''), jobs })); // the features' services hold the database
   if (!empty) await seed(jobs);
 }
 
