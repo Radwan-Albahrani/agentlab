@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NeedItem } from '@agentlab/core/hub';
 import type { Decision } from '@agentlab/core/hub-companions';
-import { inbox, samePerson, worthALook } from './inbox';
+import { inbox, inboxView, isUnread, samePerson, tabOf, worthALook } from './inbox';
 
 const need = (title: string, over: Partial<NeedItem> = {}): NeedItem => ({
   key: title,
@@ -78,4 +78,34 @@ test('a failure needs you though it waits on no one; what is worth a look comes 
   const fresh = need('commented', { count: 0, tone: 'info', since: 20 });
   expect(inbox([failed, old, fresh]).map((r) => r.need.title)).toEqual(['job failed']);
   expect(worthALook([failed, old, fresh]).map((n) => n.title)).toEqual(['commented', 'mentioned']);
+});
+
+const notice = (title: string, badge: NeedItem['badge'], read: boolean) => ({
+  need: need(title, { badge, count: 0, tone: 'info', notice: { id: 1, read } }),
+});
+
+test('Priority is decisions, waiting badges and counted or failed items; Other is what only happened', () => {
+  const badges = ['question', 'review', 'merge', 'plan', 'start', 'failed'] as const;
+  for (const b of badges) expect(tabOf(notice(b, b, false))).toBe('priority');
+  for (const b of ['mention', 'comment', 'assigned', 'done', 'canceled', 'invite'] as const)
+    expect(tabOf(notice(b, b, false))).toBe('other');
+  expect(tabOf({ need: need('disk') })).toBe('priority');
+  expect(tabOf({ need: need('fine', { count: 0, tone: 'info' }) })).toBe('other');
+  expect(tabOf({ need: need('scout'), d: decision('post', 1) })).toBe('priority');
+});
+
+test('a notice is unread till read; a decision or failure stays unread till answered or gone', () => {
+  expect(isUnread(notice('a', 'mention', false))).toBe(true);
+  expect(isUnread(notice('a', 'mention', true))).toBe(false);
+  expect(isUnread({ need: need('disk') })).toBe(true);
+  expect(isUnread({ need: need('scout'), d: decision('post', 1) })).toBe(true);
+});
+
+test('the view shows one tab, unread only unless read is shown', () => {
+  const rows = [notice('new', 'mention', false), notice('old', 'comment', true), notice('ask', 'question', true)];
+  const titles = (tab: 'priority' | 'other', read: boolean) => inboxView(rows, tab, read).map((r) => r.need.title);
+  expect(titles('other', false)).toEqual(['new']);
+  expect(titles('other', true)).toEqual(['new', 'old']);
+  expect(titles('priority', false)).toEqual([]);
+  expect(titles('priority', true)).toEqual(['ask']);
 });

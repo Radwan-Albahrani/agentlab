@@ -1,4 +1,5 @@
 import type { NeedItem } from '@agentlab/core/hub';
+import type { NeedBadge } from '@agentlab/core/inbox';
 import type { Decision } from '@agentlab/core/hub-companions';
 import { timeOfDay } from './format';
 
@@ -61,3 +62,23 @@ export const samePerson = <R extends InboxRow>(rows: R[], r: R): R[] =>
 /** What is worth a look but waits on no one (mentions, comments, done; a setup to finish), newest first. */
 export const worthALook = (needs: NeedItem[]) =>
   needs.filter((n) => !priority(n) && !n.decisions?.length).toSorted((a, b) => (b.since ?? 0) - (a.since ?? 0));
+
+/** The inbox's two tabs, as Linear's: Priority is what waits on you or failed, Other is what only happened. */
+export const INBOX_TABS = ['priority', 'other'] as const;
+export type InboxTab = (typeof INBOX_TABS)[number];
+
+// the badges of what waits on you: an answer, a review, a merge, a plan, a start, a failure
+const PRIORITY_BADGES = new Set<NeedBadge>(['question', 'review', 'plan', 'merge', 'start', 'failed']);
+
+/** The tab a row belongs in: a decision, a priority badge, or a counted or failed item without a badge (a disk, a
+ * companion down) is Priority; mentions, comments, done, assigned, canceled and invites are Other. */
+export const tabOf = ({ need, d }: InboxRow): InboxTab =>
+  d || PRIORITY_BADGES.has(need.badge) || (!need.badge && priority(need)) ? 'priority' : 'other';
+
+/** Whether a row is unread: a notice is by its own `read`, anything else (a decision, a failure, a disk) stays unread
+ * till it is answered or gone. */
+export const isUnread = ({ need }: InboxRow) => (need.notice ? !need.notice.read : true);
+
+/** The rows an inbox view shows: this tab's, and with `showRead` the read ones too. */
+export const inboxView = (rows: InboxRow[], tab: InboxTab, showRead: boolean) =>
+  rows.filter((r) => tabOf(r) === tab && (showRead || isUnread(r)));

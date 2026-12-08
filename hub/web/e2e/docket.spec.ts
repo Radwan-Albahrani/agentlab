@@ -707,7 +707,7 @@ for (const phone of [false, true]) {
     for (const width of widths) {
       await page.setViewportSize({ width, height: phone ? 844 : 900 });
       await page.goto('/');
-      await expect(page.getByRole('main').getByText("You're all caught up")).toBeVisible();
+      await expect(page.getByRole('main').getByText('No unread notifications')).toBeVisible();
       if (shots) await page.screenshot({ path: `${shots}/needs-empty-${width}-${theme}.png`, fullPage: true });
     }
     expect(errors).toEqual([]);

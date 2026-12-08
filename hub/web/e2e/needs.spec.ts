@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, menuItem, settled, toast } from './support';
+import { guard, menuItem, settled, shots, toast } from './support';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -39,12 +39,26 @@ async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => vo
   });
 }
 
-test.beforeEach(({ page }) => overviewWith(page, () => undefined));
+// every notice unread, as a hub just seeded has them: opening an issue elsewhere reads its notices for real
+test.beforeEach(({ page }) =>
+  overviewWith(page, (d) => {
+    for (const n of d.needs as Need[]) if (n.notice) n.notice.read = false;
+  }),
+);
 
 interface Need {
+  notice?: { id: number; read: boolean } | null;
   to?: string;
   decisions?: { id: string; who: string; title: string }[];
 }
+
+/** Opens the bar's ••• menu and picks an item of the inbox's own. */
+async function barMenu(page: Page, item: string) {
+  await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
+  await menuItem(page, item).click();
+}
+
+const inboxTab = (page: Page, name: 'Priority' | 'Other') => page.getByRole('radio', { name });
 
 const decisionsList = (page: Page) => page.getByRole('main').getByRole('group', { name: 'Decisions' });
 
@@ -55,7 +69,7 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   await page.goto('/');
   await settled(page);
   const main = page.getByRole('main');
-  await expect(main.getByText('10 things waiting')).toBeVisible();
+  await expect(main.getByText(/^\d+ unread$/)).toBeVisible();
   const working = main.getByRole('group', { name: 'Working now' });
   await expect(working.getByRole('link', { name: /^ENG-5 Rate-limit the public API/ })).toHaveAttribute('href', '/docket/ENG-5');
   await expect(working.getByRole('link', { name: /^admin\b/ })).toHaveAttribute('href', '/agents/admin');
@@ -83,8 +97,9 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   // a failure needs you too, with its Retry on the row
   const failed = also.getByRole('listitem').filter({ hasText: 'Start admin’s work failed' });
   await expect(failed.getByRole('button', { name: 'Retry' })).toBeVisible();
-  // each notice is its own row worth a look, unread, opening at its comment
-  const look = group(page, 'Worth a look');
+  // what only happened is under Other: each notice its own row, unread, opening at its comment
+  await inboxTab(page, 'Other').click();
+  const look = page.getByRole('main').getByRole('group', { name: 'Other' });
   const mention = look.getByRole('link', { name: /^ENG-4 Retry failed webhook deliveries/ });
   await expect(mention).toContainText('Sara mentioned you: @admin the plan looks right to me.');
   await expect(mention).toContainText('Mentioned you, unread');
@@ -123,22 +138,22 @@ test('opening a notice reads it; on a desktop its hover marks it read or unread 
   const asked = await notices(page);
   await page.goto('/');
   await settled(page);
-  const look = group(page, 'Worth a look');
+  await inboxTab(page, 'Other').click();
+  const look = page.getByRole('main').getByRole('group', { name: 'Other' });
   const row = look.getByRole('listitem').filter({ hasText: 'Sara commented' });
-  await row.hover();
-  await row.getByRole('button', { name: 'Read', exact: true }).click();
-  await expect.poll(() => asked.at(-1)).toMatchObject({ path: '/api/docket/mark-notice', body: { read: true } });
-  await expect(row).not.toContainText('unread'); // at once, before Docket answers
   await row.hover();
   await row.getByRole('button', { name: 'Dismiss' }).click();
   await expect.poll(() => asked.at(-1)?.path).toBe('/api/docket/dismiss-notice');
   await expect(look.getByRole('listitem').filter({ hasText: 'Sara commented' })).toHaveCount(0);
-  await look.getByRole('button', { name: 'Mark all read' }).click();
-  await expect.poll(() => asked.at(-1)).toEqual({ path: '/api/docket/read-inbox', body: {} });
   // the mention opens at its comment and is read on the way
   await look.getByRole('link', { name: /^ENG-4 Retry failed webhook deliveries/ }).click();
   await expect(page).toHaveURL(/\/docket\/ENG-4#comment-/);
   expect(asked.findLast((a) => a.path === '/api/docket/mark-notice')?.body).toMatchObject({ read: true });
+  await page.goBack();
+  await settled(page);
+  await inboxTab(page, 'Other').click();
+  await barMenu(page, 'Mark all as read');
+  await expect.poll(() => asked.at(-1)).toEqual({ path: '/api/docket/read-inbox', body: {} });
 });
 
 test('a notice swiped right by a finger is read (intercepted) @phone @one-theme', async ({ page }) => {
@@ -146,7 +161,11 @@ test('a notice swiped right by a finger is read (intercepted) @phone @one-theme'
   const asked = await notices(page);
   await page.goto('/');
   await settled(page);
-  const row = group(page, 'Worth a look').getByRole('link', { name: /^ENG-1 Sign in with a passkey/ });
+  await inboxTab(page, 'Other').click();
+  const row = page
+    .getByRole('main')
+    .getByRole('group', { name: 'Other' })
+    .getByRole('link', { name: /^ENG-1 Sign in with a passkey/ });
   const box = await row.boundingBox();
   if (!box) throw new Error('no row');
   const at = (x: number) => ({
@@ -181,7 +200,12 @@ test('many things, long titles and long comments stay one row each, two lines @p
   });
   await page.goto('/');
   await settled(page);
-  const rows = group(page, 'Worth a look').getByRole('link', { name: /A very long issue title/ });
+  await inboxTab(page, 'Other').click();
+  await barMenu(page, 'Show read');
+  const rows = page
+    .getByRole('main')
+    .getByRole('group', { name: 'Other' })
+    .getByRole('link', { name: /A very long issue title/ });
   await expect(rows).toHaveCount(20);
   // one title line over one line of what happened: the row is as tall as any short one
   const heights = await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().height)));
@@ -368,12 +392,83 @@ test('approve all from one person: a confirm lists what goes, then each is appro
   await expect.poll(() => asked.filter((a) => a.what === 'undo').length).toBe(2);
 });
 
-test('all caught up: nothing waiting says so @one-theme', async ({ page }) => {
+test('nothing unread shows the empty inbox; Show read brings the read rows back and the choices are kept @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   await overviewWith(page, (d) => {
     d.needs = [];
   });
   await page.goto('/');
   await settled(page);
-  await expect(page.getByRole('main').getByText("You're all caught up")).toBeVisible();
+  await expect(page.getByRole('main').getByText('No unread notifications')).toBeVisible();
 });
+
+test('the default view is unread only; a read notice leaves it, Show read brings it back, and tab and choice are kept @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  await notices(page);
+  await page.goto('/');
+  await settled(page);
+  const main = page.getByRole('main');
+  await expect(inboxTab(page, 'Priority')).toBeChecked();
+  await inboxTab(page, 'Other').click();
+  const look = page.getByRole('main').getByRole('group', { name: 'Other' });
+  const row = look.getByRole('listitem').filter({ hasText: 'Sara commented' });
+  await row.hover();
+  await row.getByRole('button', { name: 'Read', exact: true }).click();
+  await expect(row).toHaveCount(0); // read: out of the default view at once
+  await barMenu(page, 'Show read');
+  await expect(row).toContainText('Sara commented');
+  await expect(row).not.toContainText('unread');
+  // both choices survive a reload
+  await page.reload();
+  await settled(page);
+  await expect(inboxTab(page, 'Other')).toBeChecked();
+  await expect(main.getByRole('listitem').filter({ hasText: 'Sara commented' })).toHaveCount(1);
+  await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More' }).click();
+  await expect(menuItem(page, 'Hide read')).toBeVisible();
+});
+
+test('Priority holds what waits on you and Other what only happened @one-theme', async ({ page }) => {
+  await guard(page);
+  await page.goto('/');
+  await settled(page);
+  const main = page.getByRole('main');
+  await expect(decisionsList(page)).toBeVisible();
+  await expect(main.getByRole('link', { name: /mentioned you/ })).toHaveCount(0);
+  await inboxTab(page, 'Other').click();
+  await expect(decisionsList(page)).toHaveCount(0);
+  await expect(main.getByRole('link', { name: /mentioned you/ })).toBeVisible();
+});
+
+for (const phone of [false, true]) {
+  test(`the inbox unread, read and empty, ${phone ? 'on a phone at 390 and 320 @phone' : 'at 1440'}`, async ({ page }, info) => {
+    await guard(page);
+    const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+    for (const width of phone ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      await page.goto('/');
+      await settled(page);
+      for (const tab of ['Priority', 'Other'] as const) {
+        await inboxTab(page, tab).click();
+        await expect(inboxTab(page, tab)).toBeChecked();
+        if (shots) await page.screenshot({ path: `${shots}/inbox-${tab.toLowerCase()}-${width}-${theme}.png`, fullPage: true });
+      }
+      await barMenu(page, 'Show read');
+      if (shots) await page.screenshot({ path: `${shots}/inbox-other-read-${width}-${theme}.png`, fullPage: true });
+      await barMenu(page, 'Hide read');
+    }
+    await overviewWith(page, (d) => {
+      d.needs = [];
+    });
+    for (const width of phone ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      await page.goto('/');
+      await settled(page);
+      await expect(page.getByRole('main').getByText('No unread notifications')).toBeVisible();
+      if (shots) await page.screenshot({ path: `${shots}/inbox-empty-${width}-${theme}.png`, fullPage: true });
+    }
+  });
+}

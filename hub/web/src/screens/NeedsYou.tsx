@@ -6,8 +6,21 @@ import { useOpenT3 } from '../api/t3';
 import { isT3Link } from '../lib/t3';
 import type { NeedActor, NeedPost } from '@agentlab/core/inbox';
 import { Decide } from './decide';
-import { agoShort, plural, timeOfDay } from '../lib/format';
-import { askedBy, inbox, laterChoices, rowKey, samePerson, worthALook, type InboxRow } from '../lib/inbox';
+import { agoShort, timeOfDay } from '../lib/format';
+import {
+  askedBy,
+  inbox,
+  inboxView,
+  INBOX_TABS,
+  isUnread,
+  laterChoices,
+  rowKey,
+  samePerson,
+  worthALook,
+  type InboxRow,
+  type InboxTab,
+} from '../lib/inbox';
+import { usePref } from '../lib/docketPrefs';
 import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
 import {
@@ -29,6 +42,8 @@ import {
   RowMenu,
   Row,
   Screen,
+  SegmentedControl,
+  SegmentedControlItem,
   SectionHeader,
   Tiles,
   SkeletonRows,
@@ -294,24 +309,6 @@ function NeedRow({
   );
 }
 
-/** Every notice read at once, on Docket. */
-function MarkAllRead() {
-  const post = usePost();
-  return (
-    <Row
-      variant="action"
-      icon={<Icon name="check" />}
-      title="Mark all read"
-      render={press(() => {
-        post('/api/docket/read-inbox', {}).then(
-          () => say('Marked all read'),
-          (e: unknown) => sayError(e),
-        );
-      })}
-    />
-  );
-}
-
 export default function NeedsYou() {
   const overview = useOverview();
   const nav = useNav().data;
@@ -323,14 +320,27 @@ export default function NeedsYou() {
   const needs = overview.data?.needs ?? [];
   const snoozed = overview.data?.snoozed ?? {};
   const until = (r: InboxRow) => snoozed[rowKey(r)] ?? 0;
-  const all = inbox(needs).filter(
-    (r) => !r.d || (r.d.state === 'waiting' && !answered(decisions.stateOf(r.d.id))) || decisions.stateOf(r.d.id) === 'failed',
-  );
+  // what is on the table: the decisions still waiting, what waits on you, then what only happened
+  const all = [
+    ...inbox(needs).filter(
+      (r) => !r.d || (r.d.state === 'waiting' && !answered(decisions.stateOf(r.d.id))) || decisions.stateOf(r.d.id) === 'failed',
+    ),
+    ...worthALook(needs).map((need): InboxRow => ({ need })),
+  ];
+  const [kept, setTab] = usePref<InboxTab>('needs-tab', INBOX_TABS, 'priority');
+  const [readShown, setReadShown] = usePref('needs-read', ['hide', 'show'], 'hide');
+  const showRead = readShown === 'show';
+  const post = usePost();
   // a link (a push notification) opens on its decision even when it was put off
   const [params] = useSearchParams();
   const linked = params.get('decision') ?? '';
-  const rows = all.filter((r) => until(r) <= now || rowKey(r) === linked);
-  const later = all.filter((r) => !rows.includes(r));
+  const here = all.filter((r) => until(r) <= now || rowKey(r) === linked);
+  const later = all.filter((r) => !here.includes(r));
+  // a link to a decision opens on Priority, where it is
+  const tab = params.get('decision') ? 'priority' : kept;
+  const rows = inboxView(here, tab, showRead);
+  const unread = here.filter(isUnread).length;
+  const unreadNotices = here.some((r) => r.need.notice && !r.need.notice.read);
   // picked on a desktop, first on a phone
   const asks = rows
     .filter((r): r is AskRow => !!r.d)
@@ -341,7 +351,6 @@ export default function NeedsYou() {
     return same.length > 1 && same[0] === r ? same : [];
   };
   const others = rows.filter((r) => !r.d);
-  const look = worthALook(needs);
   const [picked, setPicked] = useState(linked);
   const current = asks.find((r) => rowKey(r) === picked) ?? asks[0];
 
@@ -369,17 +378,36 @@ export default function NeedsYou() {
     };
   }, [wide, asks, current, decisions]);
 
-  const waiting = rows.length;
-  const status = overview.isPending ? undefined : waiting ? (
+  const status = overview.isPending ? undefined : unread ? (
     <Status tone="warn" toned>
-      {plural(waiting, 'thing')} waiting
+      {unread} unread
     </Status>
   ) : (
     <Status tone="ok">All caught up</Status>
   );
+  const menu = [
+    {
+      label: showRead ? 'Hide read' : 'Show read',
+      icon: 'eye',
+      onSelect: () => {
+        setReadShown(showRead ? 'hide' : 'show');
+      },
+    },
+    {
+      label: 'Mark all as read',
+      icon: 'check',
+      disabled: !unreadNotices,
+      onSelect: () => {
+        post('/api/docket/read-inbox', {}).then(
+          () => say('Marked all as read'),
+          (e: unknown) => sayError(e),
+        );
+      },
+    },
+  ];
 
   return (
-    <Screen title="Needs you" status={status}>
+    <Screen title="Needs you" status={status} menu={menu}>
       {live.length > 0 && (
         <Stack gap="section" label="Working now">
           <SectionHeader title="Working now" count={live.length} />
@@ -404,12 +432,24 @@ export default function NeedsYou() {
       )}
       {overview.isPending ? (
         <SkeletonRows count={5} />
-      ) : waiting === 0 ? (
-        <EmptyState icon={<Icon name="check" />} tone="ok" title="You're all caught up">
-          What your agents and companions ask of you shows up here.
-        </EmptyState>
       ) : (
         <>
+          <SegmentedControl
+            stretch
+            aria-label="Inbox"
+            value={tab}
+            onValueChange={(v) => {
+              setTab(v === 'other' ? 'other' : 'priority');
+            }}
+          >
+            <SegmentedControlItem value="priority">Priority</SegmentedControlItem>
+            <SegmentedControlItem value="other">Other</SegmentedControlItem>
+          </SegmentedControl>
+          {rows.length === 0 && (
+            <EmptyState icon={<Icon name="inbox" />} title={showRead ? 'Nothing here' : 'No unread notifications'}>
+              What your agents and companions ask of you shows up here.
+            </EmptyState>
+          )}
           {asks.length > 0 &&
             (wide ? (
               <Stack gap="section" label="Decisions">
@@ -462,11 +502,13 @@ export default function NeedsYou() {
               </Stack>
             ))}
           {others.length > 0 && (
-            <Stack gap="section" label={asks.length ? 'Also waiting' : 'Waiting on you'}>
-              <SectionHeader title={asks.length ? 'Also waiting' : 'Waiting on you'} count={others.length} />
+            <Stack gap="section" label={tab === 'other' ? 'Other' : asks.length ? 'Also waiting' : 'Waiting on you'}>
+              {tab === 'priority' && (
+                <SectionHeader title={asks.length ? 'Also waiting' : 'Waiting on you'} count={others.length} />
+              )}
               <Group>
                 {others.map((r) => (
-                  <NeedRow key={rowKey(r)} row={r} now={now} later />
+                  <NeedRow key={rowKey(r)} row={r} now={now} later={tab === 'priority'} />
                 ))}
               </Group>
             </Stack>
@@ -481,14 +523,6 @@ export default function NeedsYou() {
             ))}
           </Group>
         </Disclosure>
-      )}
-      {look.length > 0 && (
-        <Group header="Worth a look">
-          {look.map((n) => (
-            <NeedRow key={n.key} row={{ need: n }} now={now} />
-          ))}
-          {look.some((n) => n.notice && !n.notice.read) && <MarkAllRead />}
-        </Group>
       )}
     </Screen>
   );
