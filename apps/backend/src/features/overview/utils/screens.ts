@@ -2,7 +2,7 @@
 // left out here, never sent to the browser.
 import { createHash } from 'node:crypto';
 import { agents as agentsOf, companions, displayName, isHostAgent, poolMb } from '../../../hub/cluster.ts';
-import { as, mine, mineCompanion, person, shown, shownCompanion } from '../../../hub/ctx.ts';
+import { as, mine, mineCompanion, person, shown, shownCompanion } from '../../display/index.ts';
 import {
   AGENT_STACK,
   byDomain,

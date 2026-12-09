@@ -1,7 +1,7 @@
 // The agents' screens, the hub's side: each agent's card, the All agents page and an agent's own page. Hidden or
 // out-of-scope things are left out here, never sent to the browser.
 import { ACCOUNTS, agents as agentsOf, isHostAgent, links, owner } from '../../../../hub/cluster.ts';
-import { mine, shown, type Ctx } from '../../../../hub/ctx.ts';
+import { mine, shown, type Ctx } from '../../../display/index.ts';
 import { byStack, domainOf, healthy, stackRow } from '../../../../hub/domains.ts';
 import {
   agentStates,

@@ -15,6 +15,7 @@ import {
   OidcService,
   Provider,
   SessionsController,
+  SecretsService,
   SessionsService,
   SignIn,
   TokensService,
@@ -71,7 +72,7 @@ export function layerOf(parts: Parts): Layer.Layer<SessionsService> {
   const around = Layer.mergeAll(
     ConfigService.layer(parts.config),
     TokensService.layer({ keys: parts.keys }),
-    OidcService.layer(parts.signin),
+    OidcService.layer(parts.signin).pipe(Layer.provide(SecretsService.layer(parts.signin?.secrets))),
     OnboardingClient.layer(parts.onboarding),
     PairingClient.layer(parts.pairing),
   );

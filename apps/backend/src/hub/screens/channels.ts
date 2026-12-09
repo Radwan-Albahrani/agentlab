@@ -15,7 +15,7 @@ import {
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/core/host';
 import { companions, displayName } from '../cluster.ts';
-import { mineChannel, mineCompanion, person } from '../ctx.ts';
+import { mineChannel, mineCompanion, person } from '../../features/display/index.ts';
 import type { Json } from '../routes.ts';
 import { linkPhone } from '../store/companions.ts';
 import { Refusal } from '../../utils/answer.ts';

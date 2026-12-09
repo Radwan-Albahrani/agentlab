@@ -3,7 +3,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { UnknownSetting } from './errors.ts';
 import { DisplayRepository } from './repository.ts';
-import { items, MODES, type Display, type Mode } from '../../hub/utils/display.ts';
+import { items, MODES, type Display, type Mode } from './utils/items.ts';
 
 export interface DisplayApi {
   load(): Display;

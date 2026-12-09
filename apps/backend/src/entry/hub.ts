@@ -6,7 +6,7 @@ import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queu
 import { LOCAL } from '@agentlab/platform/auth';
 import { Effect, PubSub } from 'effect';
 import { ids, owner } from '../hub/cluster.ts';
-import { as } from '../hub/ctx.ts';
+import { as } from '../features/display/index.ts';
 import { readEnv } from './hub/env.ts';
 import { makeHub } from './hub/hub.ts';
 import { migrate } from '../hub/migrate.ts';

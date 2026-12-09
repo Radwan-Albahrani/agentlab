@@ -1,19 +1,13 @@
 // <data>/secrets (/secrets), each companion's companions/<name>/, each channel's channels/<id>/, the optional extra host
 // folder, and their maps.
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import { Context, Effect, Layer } from 'effect';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { companions, displayName } from '../../../hub/cluster.ts';
-import {
-  isFile,
-  keepVersion,
-  readObject,
-  readVersion,
-  versions,
-  writeInPlace,
-  type Json,
-} from '../../../utils/files.ts';
-import { Refusal } from '../../../utils/answer.ts';
+import { companions, displayName } from '../../hub/cluster.ts';
+import { Refusal } from '../../utils/answer.ts';
+import { HubBase } from '../../utils/base.ts';
+import { isFile, keepVersion, readObject, readVersion, versions, writeInPlace, type Json } from '../../utils/files.ts';
 import { create0600, ownerOf } from './utils/owner.ts';
 import { expand } from './utils/expand.ts';
 
@@ -56,7 +50,7 @@ export interface SecretRow {
   group: string;
 }
 
-export class Secrets {
+export class SecretStore {
   readonly root: string;
   readonly extra: Extra;
   private readonly map: Readonly<Record<string, MapEntry>>;
@@ -244,5 +238,21 @@ export class Secrets {
   restore(name: string, version: string): boolean {
     const text = readVersion(this.versionsFolder(name), version);
     return this.save(name, text, !isFile(this.path(name)));
+  }
+}
+
+export interface SecretsOptions {
+  root: string; // <data>/secrets
+  map: Record<string, MapEntry>;
+  extra: Extra;
+}
+
+// The hub's secrets over the files under <data>/secrets and the optional extra folder.
+export class Secrets extends Context.Service<Secrets, SecretStore>()('hub/Secrets') {
+  static layer(options: SecretsOptions): Layer.Layer<Secrets, never, HubBase> {
+    return Layer.effect(
+      Secrets,
+      Effect.map(HubBase, ({ cluster }) => new SecretStore(options.root, options.map, options.extra, cluster)),
+    );
   }
 }

@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Ctx } from '#backend/src/hub/ctx.ts';
+import type { Ctx } from '#backend/src/features/display/index.ts';
 import { readEnv, type Env } from '#backend/src/entry/hub/env.ts';
 import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
 import type { Background, Whose } from '#backend/src/features/jobs/hub/index.ts';

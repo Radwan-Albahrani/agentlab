@@ -4,7 +4,7 @@ import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { DAY } from '@agentlab/platform/utils/time';
 import { companions } from '../cluster.ts';
-import { mineCompanion, shown, type Ctx } from '../ctx.ts';
+import { mineCompanion, shown, type Ctx } from '../../features/display/index.ts';
 import {
   TASK_KINDS,
   TASK_OUTCOMES,

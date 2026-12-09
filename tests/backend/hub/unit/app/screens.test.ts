@@ -13,7 +13,7 @@ import { displaySettings } from '#backend/src/features/display/index.ts';
 import { agent, agents } from '#backend/src/features/agents/hub/index.ts';
 import { secretNeeds } from '#backend/src/features/inbox/index.ts';
 import { notifications } from '#backend/src/features/push/index.ts';
-import { secrets } from '#backend/src/features/secrets/hub/index.ts';
+import { secrets } from '#backend/src/features/secrets/index.ts';
 import { activity, changes, nav, now, overview, search } from '#backend/src/features/overview/index.ts';
 import { askedIn, companionPage, health, outcome } from '#backend/src/hub/screens/companion.ts';
 import {

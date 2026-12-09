@@ -247,15 +247,14 @@ describe('how screens read', () => {
     expect(new Set(open)).toEqual(new Set(shell.map((p) => new RegExp(p).source)));
   });
 
-  test('only the scope, the routes and the display settings decide what is shown', () => {
+  test('only the display feature decides what is shown', () => {
     const src = 'apps/backend/src/';
-    const allowed = new Set(['hub/ctx.ts', 'hub/routes.ts', 'hub/utils/display.ts']);
     const files = importGraph(REPO)
       .reach([`${src}entry/hub.ts`])
       .filter((f) => f.startsWith(src) && f.endsWith('.ts'))
       .map((f) => f.slice(src.length));
     for (const f of files) {
-      if (allowed.has(f)) continue;
+      if (f.startsWith('features/display/')) continue;
       const code = readFileSync(join(REPO, src, f), 'utf8');
       expect([f, /\bvisible\(|\bsees(Companion|Agent)?\(|\binScope\(/.test(code)]).toEqual([f, false]);
     }

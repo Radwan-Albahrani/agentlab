@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '../../utils/base.ts';
-import type { Mode } from '../../hub/utils/display.ts';
+import type { Mode } from './utils/items.ts';
 import { display, displayState } from './schema.ts';
 
 export interface DisplayStore {

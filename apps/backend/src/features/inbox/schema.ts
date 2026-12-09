@@ -1,13 +1,13 @@
 // A person's snoozed Needs-you rows: out of their inbox until `until_ms`, still waiting (the counts keep them).
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { people } from '../../hub/utils/schema.ts';
+import { rowOwners } from '../people/index.ts';
 
 export const snoozes = sqliteTable(
   'snoozes',
   {
     email: text('email')
       .notNull()
-      .references(() => people.email, { onDelete: 'cascade' }),
+      .references(() => rowOwners.email, { onDelete: 'cascade' }),
     rowKey: text('row_key').notNull(),
     untilMs: integer('until_ms').notNull(),
   },

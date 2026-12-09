@@ -1,10 +1,10 @@
-// Ported from host/tests/test_host.py: Watch (secrets parts).
+// The host's applier: changed secret files copied, restarted or redeployed by secrets-map.json's rules.
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as secrets from '#backend/src/features/secrets/host/utils/secrets.ts';
-import { container, fakeHost, FIXTURES, write } from '../../../support/host/helpers.ts';
+import * as secrets from '#backend/src/features/secrets/utils/apply.ts';
+import { container, fakeHost, FIXTURES, write } from '../../support/host/helpers.ts';
 
 const map = secrets.readMap(join(FIXTURES, 'secrets-map.json'));
 

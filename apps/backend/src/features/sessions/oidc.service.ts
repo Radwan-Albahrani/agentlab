@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { attempt } from '../../utils/attempt.ts';
 import { getJson, HttpStatus, postForm, type Fetch, type Post } from '../../utils/http.ts';
 import { SignInError, TokenError } from './errors.ts';
-import { Secrets } from './secrets.service.ts';
+import { Secrets, SecretsService } from './secrets.service.ts';
 import { claims, emailClaim, rs256Kid, rsaKeys } from './utils/jwt.ts';
 
 export const CALLBACK = '/_agentlab/oidc/callback';
@@ -325,19 +325,25 @@ export class OidcService extends Context.Service<
     ) => Effect.Effect<string, SignInError>;
   }
 >()('agentlab/gate/sessions/OidcService') {
-  static layer(signin: SignIn | undefined): Layer.Layer<OidcService> {
+  static layer(signin: SignIn | undefined): Layer.Layer<OidcService, never, SecretsService> {
     const absent = Effect.fail(new SignInError({ why: 'HTTPS sign-in has no secrets folder' }));
-    return Layer.succeed(OidcService, {
-      ready: () => signin?.ready() ?? false,
-      live: () => signin?.live() ?? false,
-      hasKey: () => Boolean(signin?.secrets.get('key')),
-      proof: (user, admin, agent) => signin?.proof(user, admin, agent) ?? '',
-      sessionCookie: (email, host) => signin?.sessionCookie(email, host) ?? '',
-      sessionEmail: (value, host) => signin?.sessionEmail(value, host) ?? '',
-      pending: (value, host) => signin?.pending(value, host),
-      start: (team, host, next) => (signin ? attempt(SignInError, () => signin.start(team, host, next)) : absent),
-      finish: (team, host, query, pending) =>
-        signin ? attempt(SignInError, () => signin.finish(team, host, query, pending)) : absent,
-    });
+    return Layer.effect(
+      OidcService,
+      Effect.gen(function* make() {
+        const secrets = yield* SecretsService;
+        return OidcService.of({
+          ready: () => secrets.ready(),
+          live: () => secrets.ready() && secrets.live(),
+          hasKey: () => Boolean(secrets.get('key')),
+          proof: (user, admin, agent) => signin?.proof(user, admin, agent) ?? '',
+          sessionCookie: (email, host) => signin?.sessionCookie(email, host) ?? '',
+          sessionEmail: (value, host) => signin?.sessionEmail(value, host) ?? '',
+          pending: (value, host) => signin?.pending(value, host),
+          start: (team, host, next) => (signin ? attempt(SignInError, () => signin.start(team, host, next)) : absent),
+          finish: (team, host, query, pending) =>
+            signin ? attempt(SignInError, () => signin.finish(team, host, query, pending)) : absent,
+        });
+      }),
+    );
   }
 }

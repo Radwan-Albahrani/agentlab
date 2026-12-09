@@ -5,7 +5,7 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, owners, withHostAgent } from '../../hub/cluster.ts';
+import { accountsKey, accountsUrl, withHostAgent } from '../../hub/cluster.ts';
 import { CompanionConfig } from '../../features/routing-rules/index.ts';
 import type { Env } from './env.ts';
 import type { DisplayApi } from '../../features/display/index.ts';
@@ -13,7 +13,8 @@ import { cancelledRuns, T3Activity } from '../../features/chats/hub/index.ts';
 import type { InboxApi } from '../../features/inbox/index.ts';
 import type { Background } from '../../features/jobs/hub/index.ts';
 import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from '../../features/push/index.ts';
-import { Secrets, type MapEntry } from '../../features/secrets/hub/index.ts';
+import { peopleOf } from '../../features/people/index.ts';
+import type { MapEntry, SecretStore } from '../../features/secrets/index.ts';
 import { importHubFiles } from '../../hub/import.ts';
 import { featuresOf } from '../../hub/layers.ts';
 import { ChannelSettings } from '../../hub/store/channel-settings.ts';
@@ -38,7 +39,7 @@ export interface Hub {
   readonly docket: Docket;
   readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
   readonly changes: Changes; // what changed upstream, for every open tab
-  readonly secrets: Secrets;
+  readonly secrets: SecretStore;
   readonly companions: Companions;
   readonly computers: Computers; // the computers agents use through agentlab-local, and the relay's view of them
   readonly stacks: Stacks;
@@ -84,15 +85,16 @@ export function makeHub(env: Env, parts: Parts): Hub {
   importHubFiles({
     db: store.db,
     data: env.data,
-    people: () => [...owners(cluster()).keys(), ...cluster().auth.admins],
+    people: () => peopleOf(cluster()),
     log,
   });
-  const features = featuresOf({ db: store.db, now: Date.now, cluster, log });
-  const secrets = new Secrets(
-    env.secrets,
-    parts.secretsMap ?? SECRETS,
-    { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
-    cluster,
+  const features = featuresOf(
+    { db: store.db, now: Date.now, cluster, log },
+    {
+      root: env.secrets,
+      map: parts.secretsMap ?? SECRETS,
+      extra: { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
+    },
   );
   const agents = new Agents(
     (id) => accountsUrl(cluster(), env.agentUrl, id),
@@ -116,8 +118,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     docket: new Docket(env.docketUrl, parts.fetch),
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     changes: new Changes(),
-    secrets,
-    companions: new Companions(env.companions, cluster, env.agents, secrets, settings, env.rendered),
+    companions: new Companions(env.companions, cluster, env.agents, features.secrets, settings, env.rendered),
     computers: new Computers(env.data),
     stacks: new Stacks(env.rendered),
     ...features,

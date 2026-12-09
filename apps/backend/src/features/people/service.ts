@@ -6,6 +6,7 @@ import { Effect, Context, Layer } from 'effect';
 import { Docket } from '../../entry/docket/base.ts';
 import { BadHandle, HandleTaken, NotInCluster, type HandleRefused } from './errors.ts';
 import { PeopleRepository, type PersonRow } from './repository.ts';
+import { peopleOf } from './utils/cluster.ts';
 import { baseHandle, freeHandle, nameOf } from './utils/names.ts';
 
 export interface PeopleApi {
@@ -26,11 +27,7 @@ export class People extends Context.Service<People, PeopleApi>()('docket/People'
       const { cluster } = yield* Docket;
       const repo = yield* PeopleRepository;
       let synced = ''; // the people the table was last brought up to date with
-      const emailsOf = () => {
-        const c = cluster();
-        const all = [...c.agents.map((a) => a.owner), ...c.auth.admins].map((e) => e.trim().toLowerCase());
-        return [...new Set(all.filter(Boolean))].sort();
-      };
+      const emailsOf = () => peopleOf(cluster());
       const syncPeople = () => {
         const emails = emailsOf();
         const stamp = emails.join(',');

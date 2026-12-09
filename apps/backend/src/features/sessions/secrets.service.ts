@@ -1,5 +1,6 @@
 // GATE_SECRETS: the files agentctl writes (0400) for the gate, re-read when they change. The same files and format as
 // the Python gate's, so nothing moves on the upgrade.
+import { Context, Layer } from 'effect';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -43,5 +44,23 @@ export class Secrets {
 
   live(): boolean {
     return existsSync(join(this.folder, LIVE));
+  }
+}
+
+// The gate's secrets as the sessions' service sees them; without GATE_SECRETS (no `secrets`) none is set.
+export class SecretsService extends Context.Service<
+  SecretsService,
+  {
+    readonly get: (name: SecretName) => string; // '' when unset
+    readonly ready: () => boolean; // every secret is set
+    readonly live: () => boolean; // HTTPS sign-in is on
+  }
+>()('agentlab/gate/sessions/SecretsService') {
+  static layer(secrets: Secrets | undefined): Layer.Layer<SecretsService> {
+    return Layer.succeed(SecretsService, {
+      get: (name) => secrets?.get(name) ?? '',
+      ready: () => secrets?.ready() ?? false,
+      live: () => secrets?.live() ?? false,
+    });
   }
 }
