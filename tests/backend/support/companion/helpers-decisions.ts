@@ -3,8 +3,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
-import * as chat from '#backend/src/companion/chat/index.ts';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as outbox from '#backend/src/companion/outbox.ts';

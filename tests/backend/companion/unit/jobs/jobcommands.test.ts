@@ -3,7 +3,7 @@
 import { OWNER, bot, fresh, receive, slack } from '../../../support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { JobView } from '@agentlab/core/jobs';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as jobCommands from '#backend/src/companion/jobcommands.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json } from '#backend/src/companion/shapes.ts';

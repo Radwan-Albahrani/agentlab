@@ -20,7 +20,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3/db';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { ENDPOINTS, WhatsAppError } from '@agentlab/platform/chat/whatsapp/link';
 import * as fmt from '@agentlab/platform/chat/whatsapp/format';
 import {

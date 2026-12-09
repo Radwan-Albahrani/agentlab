@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { thread as threadTable } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as slackMirror from '#backend/src/companion/chat/slack-mirror.ts';
 import { COMP } from '#backend/src/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';

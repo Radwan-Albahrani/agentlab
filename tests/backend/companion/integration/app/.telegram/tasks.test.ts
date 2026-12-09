@@ -25,7 +25,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/companion/config.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as outbox from '#backend/src/companion/outbox.ts';

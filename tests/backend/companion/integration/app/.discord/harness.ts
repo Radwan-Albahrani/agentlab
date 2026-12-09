@@ -7,7 +7,7 @@ import { fresh as freshCompanion, setSettings, t3Quiet } from '../../../../suppo
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { DiscordTransport } from '@agentlab/platform/chat/discord/transport';
 import * as config from '#backend/src/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
@@ -29,7 +29,7 @@ import {
 } from '@agentlab/platform/chat/discord/fake';
 import { ROOT } from '../../../../support/companion/env.ts';
 import { claudeView } from '../../../../../support/t3-models.ts';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, got, setSettings, t3Quiet } from '../../../../support/companion/harness.ts';
 export { snapshot } from '../../../../support/companion/helpers-tasks.ts';

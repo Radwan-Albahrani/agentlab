@@ -28,7 +28,7 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
 import { cases } from '../features/cases/index.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { FILES, log, owner } from './config.ts';
 import * as errands from './errands.ts';
 import * as tasks from './tasks.ts';

@@ -9,7 +9,7 @@ import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import * as attachments from './attachments.ts';
 import { cases } from '../features/cases/index.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import * as config from './config.ts';
 import {
   AGENT,

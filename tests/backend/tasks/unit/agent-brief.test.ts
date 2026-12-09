@@ -1,7 +1,7 @@
 // What the agent is told when a task starts (prompts.ts), and what the owner's toggles on the hub change in it.
 import { bot, fresh, IDLE_RECORD, setFeatures, setSettings, slack, t3Quiet } from '../../support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as projects from '#backend/src/companion/projects.ts';
 import * as t3 from '#backend/src/companion/t3.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';

@@ -25,7 +25,8 @@ import {
   type Deps,
   type Records,
 } from '#backend/src/agent-tools/companion/command.ts';
-import { ChannelCommand, run as runChannel } from '#backend/src/agent-tools/companion/channel.ts';
+import { ChannelCommand } from '#backend/src/features/channels/cli.ts';
+import { run as runChannel } from '#backend/src/features/channels/utils/command.ts';
 import { accountsRecords } from '#backend/src/agent-tools/companion/records.ts';
 
 let home = '';

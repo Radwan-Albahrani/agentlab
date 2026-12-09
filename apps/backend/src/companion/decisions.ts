@@ -15,7 +15,7 @@ import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model
 import type { DecisionRow } from '@agentlab/platform/companion';
 import * as buttons from './buttons.ts';
 import { cases } from '../features/cases/index.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { log } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as errands from './errands.ts';

@@ -15,9 +15,8 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as asks from '#backend/src/companion/asks.ts';
-import * as chat from '#backend/src/companion/chat/index.ts';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { App } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
 import { resendWhenReady, type SocketSender } from '@agentlab/platform/chat/slack/link';
@@ -41,12 +40,12 @@ import { knowPeople } from '../../../support/companion/helpers-routing.ts';
 const SLACK_ONLY = new Set([
   'chat/slack.ts',
   'chat/slack-mirror.ts',
-  'chat/slack-ref.ts',
-  'chat/remote-slack.ts',
+  'features/channels/utils/slack-ref.ts',
+  'features/channels/utils/remote-slack.ts',
   'requests.ts',
   'errands.ts',
   'chat/adapters.ts',
-  'chat/index.ts',
+  'features/channels/utils/chat.ts',
   'main.ts',
 ]);
 const BLOCK_KIT = /['"]?type['"]?\s*:\s*['"](section|context|actions|markdown|mrkdwn|image|rich_text)['"]/;
@@ -140,7 +139,7 @@ test('shared modules never touch Slack itself', () => {
 
 // The transport methods chat/index.ts calls (its flags left out).
 function calledByChat(): Set<string> {
-  const src = companionSource('chat/index.ts');
+  const src = companionSource('features/channels/utils/chat.ts');
   const called = new Set([...src.matchAll(/\b(?:t|on\([^()]*\))\.(\w+)/g)].flatMap((m) => m[1] ?? []));
   for (const flag of called) if (/^[A-Z_]+$/.test(flag)) called.delete(flag);
   return called;

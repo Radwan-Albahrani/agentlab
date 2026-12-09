@@ -8,8 +8,7 @@ import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
 import { App } from '@slack/bolt';
 import * as config from '#backend/src/companion/config.ts';
-import * as chat from '#backend/src/companion/chat/index.ts';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import * as machine from '#backend/src/companion/machine.ts';
@@ -18,7 +17,7 @@ import { key, reload, save, state } from '#backend/src/companion/state.ts';
 import * as t3 from '#backend/src/companion/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '#backend/src/companion/shapes.ts';
 import { FakeSlack, FakeUserClient } from '@agentlab/platform/chat/slack/fake';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { claudeView } from '../../../support/t3-models.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, OWNERS } from './env.ts';

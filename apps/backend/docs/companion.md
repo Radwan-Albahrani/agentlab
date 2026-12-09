@@ -136,7 +136,7 @@ the launcher:
 
 A companion's chat apps are the channels it is attached to on its person's channels service (`entry/channels.ts`): it
 holds no chat connection or chat secret of its own. `entry/companion.ts` runs the first start's migration (`src/migrate.ts`),
-one remote transport per attached channel (`src/chat/service.ts`, behind `src/chat/index.ts`), every handler (`src/wiring.ts`), the
+one remote transport per attached channel (`src/features/channels/utils/remotes.ts`, behind `src/features/channels/utils/chat.ts`), every handler (`src/wiring.ts`), the
 queue's workers and schedules, the hub's API (`src/api.ts`), then the 1.5 s sensing pass over followed tasks. The pass
 decides; what it decides to do runs as jobs (`src/jobs.ts`):
 
@@ -334,7 +334,7 @@ Where things are:
 How to add something:
 
 - **A new command or behaviour in the chat app**: add a branch in `routing.route` (or a word check in `tasks`), do the
-  work in a module of its own through `src/chat/index.ts`, and run slow parts as a job (`defineJob` and `jobs.register`)
+  work in a module of its own through `src/features/channels/utils/chat.ts`, and run slow parts as a job (`defineJob` and `jobs.register`)
   so the app's handler returns at once.
 - **Something periodic**: a schedule in `entry/companion.ts` calling a `tick()` in your module.
 - **A new setting**: add it to `SCHEMA`; the hub shows it, and the companion re-reads it live.

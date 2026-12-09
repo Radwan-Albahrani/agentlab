@@ -2,7 +2,7 @@
 // of its own and answered at once; the jobs list is what the hub shows, retries and dismisses. Only the hub reaches it
 // (the agent's container may not open connections on that network), and only with the hub's key (HUB_KEY_FILE): the
 // other containers there (the WhatsApp bridge, the file manager) get nothing but /health. Its channels service asks
-// the companion's hooks (channel-hooks.ts) with the companion's own channels key.
+// the companion's hooks (channelHooks) with the companion's own channels key.
 import Fastify, { type FastifyInstance } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { bearerIs } from '@agentlab/platform/auth';
@@ -11,7 +11,7 @@ import { HUB_KEY_FILE, hubCompanion } from '@agentlab/core/hub-companion';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import * as asks from './asks.ts';
-import * as channelHooks from './channel-hooks.ts';
+import { channelHooks } from '../features/companions/companion/index.ts';
 import { CHANNELS_KEY, log, optionalSecret } from './config.ts';
 import * as jobs from './jobs.ts';
 

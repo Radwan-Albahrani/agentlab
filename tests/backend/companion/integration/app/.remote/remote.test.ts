@@ -8,9 +8,7 @@ import '../../../../support/companion/env.ts';
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
 import type { Directory, Inbound, Lookup, LookupCall, Policy, Query, Send, Sent } from '@agentlab/core/channels';
-import * as chat from '#backend/src/companion/chat/index.ts';
-import * as channels from '#backend/src/companion/chat/service.ts';
-import { slackOrNull } from '#backend/src/companion/chat/slack-ref.ts';
+import { chat, remotes as channels, slackOrNull } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/companion/config.ts';
 
 const OWNER_SLACK = 'U_OWNER';
