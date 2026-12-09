@@ -89,7 +89,6 @@ export function bunVersionOf(root: string): string {
 
 // Where the run's base is: the deployed release's tree with the accepted overlay applied.
 export const baseTree = (env: DepsEnv): string => join(env.dir, 'base');
-const dataOf = (env: DepsEnv): string => dirname(dirname(env.dir)); // env.dir is <data>/state/deps
 
 // The commit a release was built from: its folder is named for it (agentctl's <commit>-<overlay>[-partial]).
 export function releaseCommit(release: string): string {
@@ -236,7 +235,7 @@ export async function fetchBun(host: Host, env: DepsEnv, version: string): Promi
 }
 
 // Where the sandbox sees the scratch copy, the Bun it runs and the Valkey its queue tests start: bound there, as the
-// data folder they live in is blanked out of the sandbox.
+// sandbox has a / of its own, without the data folder they live in.
 export const SANDBOX_SCRATCH = '/run/deps-check';
 export const SANDBOX_BUN = '/run/deps-bun';
 export const SANDBOX_VALKEY = '/run/deps-valkey';
@@ -272,11 +271,42 @@ const START_QUEUE =
   `--pidfile /tmp/deps-valkey.pid --daemonize yes >/dev/null && ` +
   `for _ in $(seq 50); do [ -S ${SANDBOX_QUEUE} ] && break; sleep 0.1; done; exec "$0" "$@"`;
 
-// What the tests ask of root, as CI runs them: chown and chmod files of any owner, read and write root-only ones.
-const SANDBOX_CAPS =
-  'CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL';
+// What the tests ask of root, as CI runs them: chown and chmod files of any owner, read and write root-only ones. Each
+// is needed: without CAP_CHOWN, CAP_FOWNER or CAP_DAC_OVERRIDE a third of the folders fail.
+const SANDBOX_CAPS = 'CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE';
 
-// What a sandbox shuts out beyond the network, the files and the capabilities.
+// The only host folders a sandbox has (the rest of / is an empty folder, so nothing of the data folder, /opt, /mnt,
+// /var or /run is there): the system, read-only.
+const SANDBOX_SYSTEM = ['/usr', '/bin', '/sbin', '/lib', '/lib64'];
+
+// And of /etc only what programs need to run (users, name lookups, certificates, the dynamic linker, git's and the
+// time zone's files), never the rest: a systemd `InaccessiblePaths` over a secret does not hold against root's
+// CAP_DAC_OVERRIDE, so what the sandbox must not read is not put there. `-`: missing on a host is fine.
+const SANDBOX_ETC = [
+  'passwd',
+  'group',
+  'nsswitch.conf',
+  'hosts',
+  'resolv.conf',
+  'localtime',
+  'timezone',
+  'os-release',
+  'protocols',
+  'services',
+  'shells',
+  'mime.types',
+  'alternatives',
+  'ld.so.cache',
+  'ld.so.conf',
+  'ld.so.conf.d',
+  'ca-certificates.conf',
+  'ssl/certs',
+  'gitconfig',
+];
+
+// What else a sandbox shuts out: privileges, the kernel, other processes, devices, personalities, namespaces, system
+// calls beyond a service's, and sockets but the loopback and unix ones the tests use. (RestrictSUIDSGID stays off: the
+// file tests make setgid folders.)
 const SANDBOX_HARDENING = [
   'NoNewPrivileges=yes',
   'ProtectKernelTunables=yes',
@@ -286,15 +316,27 @@ const SANDBOX_HARDENING = [
   'ProtectProc=invisible',
   'ProcSubset=pid',
   'PrivateDevices=yes',
+  'LockPersonality=yes',
+  'RestrictNamespaces=yes',
+  'SystemCallFilter=@system-service',
+  'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
 ];
 
+// The empty folder a sandbox takes as its /, made when it is missing.
+export function sandboxRoot(env: DepsEnv): string {
+  const root = join(env.dir, 'sandbox-root');
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+
 // A check in a sandbox: root as in CI (the tests chown to the agent's uid and write root-only files, which a user of
-// its own can't), but with no network, no write outside the scratch copy, nothing of the data folder (`data`: secrets,
-// state, the agents) in sight, only the capabilities the tests need and a memory cap. `bun` (on PATH too, for the
-// scripts that call it) and `cwd` (relative to the scratch copy) as the sandbox sees them; with `valkey` (a
-// valkey-server), a Valkey of its own for the tests that need one.
+// its own can't), but in a / of its own (`root`, an empty folder) holding only the read-only system, the scratch copy,
+// Bun and Valkey, with no network, no write outside the scratch copy, only the capabilities the tests need and a
+// memory cap. Root there reads all of what it has, so the data folder, secrets, state and the Docker and systemd
+// sockets are what it must not have. `bun` (on PATH too, for the scripts that call it) and `cwd` (relative to the
+// scratch copy) as the sandbox sees them; with `valkey` (a valkey-server), a Valkey of its own for the tests that need one.
 export function sandboxed(
-  data: string,
+  root: string,
   scratch: string,
   bun: string,
   cwd: string,
@@ -319,7 +361,11 @@ export function sandboxed(
     '-p',
     'PrivateTmp=yes',
     '-p',
-    `TemporaryFileSystem=${data}:ro`, // the scratch copy and Bun are bound back below
+    `RootDirectory=${root}`,
+    ...SANDBOX_SYSTEM.flatMap((p) => ['-p', `BindReadOnlyPaths=${p}`]),
+    '-p',
+    'TemporaryFileSystem=/etc:ro',
+    ...SANDBOX_ETC.flatMap((p) => ['-p', `BindReadOnlyPaths=-/etc/${p}`]),
     '-p',
     `CapabilityBoundingSet=${SANDBOX_CAPS}`,
     ...SANDBOX_HARDENING.flatMap((p) => ['-p', p]),
@@ -425,7 +471,7 @@ async function runTests(
     env.step?.(`${doing} ${folder} (${i + 1} of ${folders.length})`);
     // `./`: Bun reads a bare name as a filter, so `scripts` would also run another app's tests
     const ran = await host.run(
-      sandboxed(dataOf(env), tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey),
+      sandboxed(sandboxRoot(env), tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey),
       { cwd: tree, timeoutMs: 960_000 },
     );
     jobs.push({ name: testName(folder), ok: ran.code === 0 });
@@ -504,7 +550,7 @@ export async function tryOut(
   const install = await host.run(capped([bun, 'install']), { cwd: scratch, timeoutMs: (INSTALL_S + 60) * 1000 });
   if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
   if (set.some(checked)) {
-    const typed = await host.run(sandboxed(dataOf(env), scratch, bun, '.', ['run', 'typecheck']), {
+    const typed = await host.run(sandboxed(sandboxRoot(env), scratch, bun, '.', ['run', 'typecheck']), {
       cwd: scratch,
       timeoutMs: 960_000,
     });

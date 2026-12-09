@@ -50,8 +50,9 @@ pctx and rtk-oss) moved to the newest version published at least 7 days ago (Dri
 `@agentlab/platform/releases`; stable releases only, in the tag's variant), in a scratch copy of the deployed release with the
 accepted overlay, and tested on this machine: when packages or Bun moved, the install (with network, a scope in
 `agentlab.slice` capped at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, root as
-in CI, since the tests chown and write root-only files, but with the data folder blanked out, only the capabilities
-that needs, a read-only system, the same cap, 15 min); then the tests the change can affect (the copy's own
+in CI, since the tests chown and write root-only files, but in a `/` of its own holding only the read-only system, the
+scratch copy, Bun and Valkey, with only `CAP_CHOWN`, `CAP_FOWNER` and `CAP_DAC_OVERRIDE`, a system call filter, the
+same cap, 15 min); then the tests the change can affect (the copy's own
 `scripts/ci/affected.ts --deps-dirs`), one app or package per sandboxed unit (the same cap, 15 min each; a Valkey of its
 own for the queue tests). A red test runs again on the set and on the base alone before it holds anything back
 (`src/features/deps/utils/attribute.ts`); red on the base too, or green again, is recorded as a flake and the set is taken. Nothing

@@ -536,8 +536,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
   what the chat read.
-- **Triage, the looks into claims and the fix run on the strongest model**: each of those turns in the watch's own chat
-  sets the strongest configured model first (the first current model of the default provider in T3's model manifest),
+- **Triage, the looks into claims and the fix run on the standard tier's model**: each of those turns in the watch's own chat
+  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
   and the watch keeps which model ran each step for its card.
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
   confirm when its checks read only connectors the owner allowed for the repository before and its release signal is
@@ -1138,11 +1138,23 @@ Two layers, both of which never cut off a running T3 turn by default:
     `apps/agentctl/src/features/updates/utils/overlay.ts`, as a release would build it). A run stays on the release it started from.
   - **Tested here, never a whole suite at once.** The candidates are applied to a scratch copy of the base and
     checked: when packages or Bun moved, `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run
-typecheck` (a sandboxed unit without network, root as in CI but with the data folder blanked out and only the
-    capabilities the tests need, the same cap, 15 min; a failure lists the code it points at,
+typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,
     `path:line message`); then the tests the change can affect, one app or package per sandboxed unit (the same cap,
     15 min each; a full `bun test` once grew to 28 GB and took the homelab down). Tests that run on a real Valkey get
     one of their own inside their unit (the host's `valkey-server`, on a socket in the unit's private `/tmp`).
+  - **The sandbox is root, as CI is, in a `/` of its own.** The tests chown to the agent's uid and write root-only
+    files, which a unit user of its own can't (they failed on this machine without any upgrade). Upgraded third-party
+    code runs there, and its output reaches the hub card and logs, so what root could read is what the sandbox has: a
+    `RootDirectory` that is an empty folder with only the system (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`,
+    read-only), the few files of `/etc` programs need (users, name lookups, certificates, the linker, git's and the time
+    zone's), the scratch copy, Bun and Valkey bound into it. The data folder, secrets, the agents, `/opt`, `/mnt` (the
+    Windows drives), `/var` and `/run` (the Docker and systemd sockets) are not there. The rest of `/etc` is left out
+    rather than made inaccessible: systemd's `InaccessiblePaths` does not hold against root's `CAP_DAC_OVERRIDE`.
+    Capabilities are cut to `CAP_CHOWN`, `CAP_FOWNER` and `CAP_DAC_OVERRIDE`, the ones the failing folders fail without
+    (each checked by dropping it), with no new privileges, a `@system-service` system call filter, no namespaces, no
+    network but the unit's own loopback and Unix sockets, hidden processes and kernel settings. The trade-off: root
+    reads all of `/usr` and the listed `/etc` files, so nothing secret may be left in them; `RestrictSUIDSGID` stays
+    off because the file tests make setgid folders.
   - **Only what the change can affect.** The copy's own `scripts/ci/affected.ts --deps-dirs <base> <copy>` reads its
     dependency files against the base's, with the same rules CI applies to a pull request and the files that
     otherwise reach everything read key by key. A new Bun, a lock moved with no manifest, or anything but a version

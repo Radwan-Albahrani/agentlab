@@ -69,7 +69,7 @@ const WRITE_TOOL = { name: 'resolve_issue', inputSchema: ARGS, annotations: { de
 
 const HAIKU = 'claude-haiku-4-5'; // T3's quick model: the check chats
 const SONNET = 'claude-sonnet-4-5'; // the agent's default: what a chat runs on unless set
-const OPUS = 'claude-opus-4-5'; // the strongest configured model: triage, the looks and the fix
+const STANDARD = 'claude-sonnet-4-5'; // the standard tier's model: triage, the looks and the fix
 
 const CLAIM = {
   id: 'retry',
@@ -112,11 +112,11 @@ interface FakeT3 {
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
   stopped: string[];
-  order: string[]; // what the watch's own chat was told, in order: "strongest" (its model set), "send"
+  order: string[]; // what the watch's own chat was told, in order: "standard" (its model set), "send"
   answer: unknown;
   requests: Pending[];
   holds: boolean; // T3 takes the runtime mode back to approval-required when asked
-  noDefault: boolean; // T3 shows no default model to take the strongest from
+  noDefault: boolean; // T3 shows no default model to take the standard model from
   onAsk: () => void;
 }
 
@@ -207,10 +207,10 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
       t3.live.delete(thread);
       return Promise.resolve();
     },
-    strongest: (thread) => {
+    standard: (thread) => {
       if (t3.noDefault) return Promise.reject(new Error('T3 has no default model'));
-      t3.order.push('strongest');
-      t3.models.set(thread, OPUS);
+      t3.order.push('standard');
+      t3.models.set(thread, STANDARD);
       return Promise.resolve();
     },
     model: (thread) => Promise.resolve(t3.models.get(thread) ?? SONNET),
@@ -758,11 +758,37 @@ describe('the checks', () => {
       count: 2,
       missed: 0,
       note: '',
+      every: 900,
+      runs: [900, 1800].map((after) => ({
+        at: releasedAt + after,
+        state: 'done',
+        why: '',
+        working: 1,
+        notWorking: 0,
+        unclear: 0,
+        broke: 0,
+      })),
     });
     expect(view.next.check).toBe(1_800_000_300);
     // past two hours after release, hourly
     await checked(id, {}, 120);
     expect(rig.jobs.every.get(`check-${id}`)).toBe(60 * 60_000);
+  });
+
+  test('the view tells each check, what it said of the claims and what broke or why it came back with nothing, and triage’s call on a hit', async () => {
+    const id = await released();
+    await checked(id, { ...verdict('unclear'), broke: [BROKE] });
+    rig.t3.requests = [{ requestId: 'r1', kind: 'command', tool: 'Bash' }];
+    await checked(id);
+    triage(id, [(store.hitsOf(rig.d, id)[0] as store.HitRow).id, 'noise', 'A batch job.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    const view = await viewOf(rig.d, row(id));
+    expect(view.checks.runs.map((r) => [r.state, r.why, r.working, r.notWorking, r.unclear, r.broke])).toEqual([
+      ['done', '', 0, 0, 1, 1],
+      ['missed', 'it asked for Bash, and checks only read', 0, 0, 0, 0],
+    ]);
+    expect(view.hits.map((h) => [h.fix?.state, h.fix?.verdict])).toEqual([['dismissed', 'noise']]);
+    expect(view.log.at(-1)).toMatchObject({ by: 'triage' });
   });
 
   test('a check chat runs in an empty folder of its watch, never the repository’s checkout and its .claude', async () => {
@@ -1296,17 +1322,17 @@ describe('the checks', () => {
   });
 });
 
-describe('triage, the looks and the fix run on the strongest model', () => {
-  test('each turn after a check found something sets the strongest model first, and says which ran it', async () => {
+describe('triage, the looks and the fix run on the standard tier', () => {
+  test('each turn after a check found something sets the standard model first, and says which ran it', async () => {
     const { id, hit } = await triagedOurs();
-    expect(rig.t3.order.slice(-2)).toEqual(['strongest', 'send']);
-    expect(store.hitRow(rig.d, hit)?.models).toEqual({ triage: OPUS, fix: '' });
+    expect(rig.t3.order.slice(-2)).toEqual(['standard', 'send']);
+    expect(store.hitRow(rig.d, hit)?.models).toEqual({ triage: STANDARD, fix: '' });
     rig.t3.models.set('thread-1', SONNET); // the owner went back to the default in T3 meanwhile
     await fixOpened(id, hit);
-    expect(rig.t3.order.slice(-2)).toEqual(['strongest', 'send']);
+    expect(rig.t3.order.slice(-2)).toEqual(['standard', 'send']);
     const view = await viewOf(rig.d, row(id));
     expect([view.hits[0]?.models, view.checks.model, view.models.explore]).toEqual([
-      { triage: OPUS, fix: OPUS },
+      { triage: STANDARD, fix: STANDARD },
       HAIKU,
       SONNET,
     ]);
@@ -1321,7 +1347,7 @@ describe('triage, the looks and the fix run on the strongest model', () => {
     expect(rig.sent.length).toBe(sent);
   });
 
-  test('a claim not confirmed by the end is looked into on the strongest model; the verdict is partly', async () => {
+  test('a claim not confirmed by the end is looked into on the standard tier; the verdict is partly', async () => {
     const id = await released();
     await checked(id, verdict('unclear', 'p95 hardly moved: 420 ms → 415 ms'));
     atTheCap(id);
@@ -1345,7 +1371,7 @@ describe('triage, the looks and the fix run on the strongest model', () => {
     ]);
     await engine.investigate(rig.d, { watchId: id, claimId: `${id}/retry` }, noop);
     expect(rig.sent.at(-1)).toContain(`The checks looked at it this way: ${CLAIM.how}`);
-    expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['strongest', 'send'], OPUS]);
+    expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['standard', 'send'], STANDARD]);
     expect(claim(id)?.context.report).toBe('The retry never runs: the flag is off.\nFollow-up: Turn the flag on.');
     expect(notices().at(-1)?.[1]).toBe(
       `#123 "stops the payment timeouts": looked into it. Details on the hub: ${HUB_LINK}`,
@@ -1567,15 +1593,15 @@ describe('the fix', () => {
     expect((await viewOf(rig.d, row(id))).verdict).toBe('failed');
   });
 
-  test('the fix PR must be the one asked for: in the watched repository, the owner’s, new, and a draft', async () => {
+  test('the watch’s own fix PR must be the owner’s, new, and a draft, and is marked ready for review, not adopted', async () => {
     const { id, hit } = await triagedOurs();
     rig.gh['api user'] = 'sara-gh';
     const pr = { repo: 'acme/api', number: 131 };
-    rig.gh['pr view 131'] = prJson({ author: { login: 'someone-else' }, isDraft: true, createdAt: iso(rig.ctx.clock) });
+    rig.gh['pr view 131'] = prJson({ author: { login: 'sara-gh' }, isDraft: true, createdAt: iso(rig.ctx.clock) });
+    expect(await engine.fixRefused(rig.d, row(id), pr, rig.ctx.clock)).toEqual({ head: 'h123', adopted: null });
     expect(await engine.fixRefused(rig.d, row(id), { repo: 'other/repo', number: 131 }, rig.ctx.clock)).toEqual({
       why: 'the fix is in other/repo, not acme/api',
     });
-    expect(await engine.fixRefused(rig.d, row(id), pr, rig.ctx.clock)).toEqual({ why: '#131 is not the owner’s PR' });
     rig.gh['pr view 131'] = prJson({ author: { login: 'sara-gh' }, isDraft: false, createdAt: iso(rig.ctx.clock) });
     expect(await engine.fixRefused(rig.d, row(id), pr, rig.ctx.clock)).toEqual({ why: '#131 is not a draft' });
     rig.gh['pr view 131'] = prJson({
@@ -1835,6 +1861,357 @@ describe('the fix', () => {
     rig.gh['pr view 131'] = prJson({ state: 'MERGED', url: 'https://github.com/acme/api/pull/131' });
     await engine.release(rig.d, { watchId: id });
     expect([state(id), store.hitRow(rig.d, hit)?.fixState]).toEqual(['watching', 'merged']);
+  });
+});
+
+// A colleague's open PR #144 (ready, not the owner's) that already fixes the issue.
+const COLLEAGUE = 144;
+const colleaguePr = (o: Record<string, unknown> = {}) =>
+  prJson({
+    title: 'fix: guard the retry key',
+    url: `https://github.com/acme/api/pull/${COLLEAGUE}`,
+    author: { login: 'yosef-gh' },
+    headRefOid: 'h144',
+    createdAt: iso(rig.ctx.clock - 3600),
+    ...o,
+  });
+const CHANGED_SINCE = 'This changed since you saw it: look at it again before you say yes.';
+const REVIEWED = { verdict: 'approve', findings: 'It guards the key on every retry and breaks nothing else.' };
+
+// What a chat app and the hub were shown of the colleague's PR, and everything the watch ran on GitHub about it.
+const onColleague = () => rig.asked.filter((a) => a.includes(String(COLLEAGUE)) && !a.startsWith('pr view'));
+
+// An issue that broke, triaged as this PR's; its fix chat then hands over `{ adopt: 144 }`: the watch has adopted it.
+const ADOPT = { adopt: COLLEAGUE };
+async function adopted(handover: unknown = ADOPT): Promise<{ id: string; hit: string }> {
+  const id = await released();
+  await checked(id, { ...verdict('working'), broke: [BROKE] });
+  const hit = (store.hitsOf(rig.d, id).find((h) => !h.claim) as store.HitRow).id;
+  triage(id, [hit, 'ours', 'The retry drops the idempotency key.']);
+  await engine.wake(rig.d, { watchId: id }, noop);
+  rig.gh['api user'] = 'sara-gh';
+  rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr();
+  rig.handOver((file) => [file, handover]);
+  await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+  return { id, hit };
+}
+
+// The watch's chat reviews the adopted PR at its head: its verdict, nothing posted anywhere.
+async function reviewedAdopted(id: string, hit: string, review: unknown = REVIEWED): Promise<void> {
+  rig.handOver((file) => [file, review]);
+  await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+}
+
+describe('a colleague’s fix the watch adopts', () => {
+  test('the fix prompt asks to look for an open PR first and to hand over { adopt } instead of a duplicate', async () => {
+    const { id, hit } = await triagedOurs();
+    await fixOpened(id, hit);
+    expect(rig.sent.at(-1)).toContain('First look for an open pull request in acme/api that already fixes it');
+    expect(rig.sent.at(-1)).toContain('{"adopt": <that PR\'s number>}');
+    expect(rig.sent.at(-1)).toContain('post nothing on it');
+  });
+
+  test('an open PR of a colleague is verified, adopted and reviewed with nothing posted on it; the owner is offered the Merge pinned to its commit', async () => {
+    rig.d.hasBot = () => true; // a companion that would post a review is never handed it
+    const { id, hit } = await adopted();
+    const fix = store.hitRow(rig.d, hit)?.fixContext;
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState, fix?.sha, fix?.adopted]).toEqual([
+      'fixing',
+      'pr_open',
+      'h144',
+      { by: 'yosef-gh', title: 'fix: guard the retry key' },
+    ]);
+    expect([fix?.pr?.number, fix?.pr?.url, row(id).context.fixes]).toEqual([
+      COLLEAGUE,
+      `https://github.com/acme/api/pull/${COLLEAGUE}`,
+      LIMITS.fixes,
+    ]);
+    expect(job('watch-fix')?.id).toBe(`adopt-${hit.replace(/[^\w.-]/g, '-')}-h144`);
+    expect(notices().at(-1)?.[1]).toBe(
+      `yosef-gh already opened a fix for #123: https://github.com/acme/api/pull/${COLLEAGUE}. Reviewing it instead of drafting another; nothing is posted on it.`,
+    );
+    await reviewedAdopted(id, hit);
+    expect(rig.sent.at(-1)).toContain('Review commit h144');
+    expect(rig.sent.at(-1)).toContain('post nothing on the pull request');
+    const after = store.hitRow(rig.d, hit);
+    expect([after?.fixState, after?.fixContext?.review, after?.fixContext?.findings]).toEqual([
+      'waiting_owner',
+      'approve',
+      REVIEWED.findings,
+    ]);
+    // nothing on the colleague's PR: no ready, comment, review or label, and no companion review handed over
+    expect([onColleague(), rig.d.db.select().from(handovers).all().length]).toEqual([[], 0]);
+    expect(notices().at(-1)).toEqual([
+      'fix',
+      `yosef-gh's fix for #123 is ready: https://github.com/acme/api/pull/${COLLEAGUE} (review: approved). It fixes: what broke. Merge it?`,
+      ['merge', 'decline'],
+    ]);
+    expect(store.waitingNotices(rig.d).at(-1)?.buttons[0]).toEqual({
+      action: 'merge',
+      label: 'Merge',
+      hit,
+      seen: 'h144',
+    });
+    // the hub shows who, the PR, and the state
+    const view = (await viewOf(rig.d, row(id))).hits.find((h) => h.id === hit)?.fix;
+    expect([view?.state, view?.adopted?.by, view?.pr?.number, view?.findings, view?.sha]).toEqual([
+      'waiting_owner',
+      'yosef-gh',
+      COLLEAGUE,
+      REVIEWED.findings,
+      'h144',
+    ]);
+    // the signed Merge, 6 s Undo, then GitHub merges only the reviewed commit
+    const merge = { id, action: 'merge' as const, hit, by: 'the owner', approval: signed(id, 'merge', hit) };
+    expect(await engine.act(rig.d, merge)).toBe(`Merging #${COLLEAGUE} in 6 s.`);
+    expect(job('watch-merge')?.delayMs).toBe(6000);
+    rig.gh[`pr merge ${COLLEAGUE}`] = '';
+    await engine.merge(rig.d, { watchId: id, hitId: hit });
+    expect(rig.asked.find((a) => a.startsWith('pr merge'))).toBe(
+      `pr merge ${COLLEAGUE} -R acme/api --squash --match-head-commit h144`,
+    );
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState]).toEqual(['watching', 'merged']);
+  });
+
+  test('a hand-over naming someone else’s PR as its own fix is adopted the same way', async () => {
+    const { hit } = await adopted({ pr: { repo: 'acme/api', number: COLLEAGUE, url: 'https://evil.test/144' } });
+    const fix = store.hitRow(rig.d, hit)?.fixContext;
+    expect([store.hitRow(rig.d, hit)?.fixState, fix?.adopted?.by, fix?.pr?.url]).toEqual([
+      'pr_open',
+      'yosef-gh',
+      `https://github.com/acme/api/pull/${COLLEAGUE}`,
+    ]);
+  });
+
+  test('a head that moves is reviewed again: the old Merge is refused, the new commit is offered', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit);
+    const old = signed(id, 'merge', hit);
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ headRefOid: 'h145' });
+    await engine.release(rig.d, { watchId: id }); // the poll sees the new commit
+    const fix = store.hitRow(rig.d, hit)?.fixContext;
+    expect([store.hitRow(rig.d, hit)?.fixState, fix?.sha, fix?.review, fix?.findings]).toEqual([
+      'pr_open',
+      'h145',
+      '',
+      '',
+    ]);
+    expect(job('watch-fix')?.id).toBe(`adopt-${hit.replace(/[^\w.-]/g, '-')}-h145`);
+    expect(await refused(engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: old }))).toBe(
+      CHANGED_SINCE,
+    );
+    await reviewedAdopted(id, hit);
+    expect(rig.sent.at(-1)).toContain('Review commit h145');
+    expect([store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.sha]).toEqual([
+      'waiting_owner',
+      'h145',
+    ]);
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: signed(id, 'merge', hit) });
+    rig.gh[`pr merge ${COLLEAGUE}`] = '';
+    await engine.merge(rig.d, { watchId: id, hitId: hit });
+    expect(rig.asked.find((a) => a.startsWith('pr merge'))).toContain('--match-head-commit h145');
+  });
+
+  test('a head that moved while it was reviewed discards that review, and one GitHub refuses a pinned merge for is reviewed again', async () => {
+    const { id, hit } = await adopted();
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ headRefOid: 'h145' });
+    await reviewedAdopted(id, hit); // its verdict is for h144
+    expect([store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.sha]).toEqual([
+      'pr_open',
+      'h145',
+    ]);
+    await reviewedAdopted(id, hit);
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: signed(id, 'merge', hit) });
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ headRefOid: 'h146' });
+    rig.d.gh = ((gh) => (args: string[]) =>
+      args[0] === 'pr' && args[1] === 'merge'
+        ? Promise.resolve({ code: 1, out: 'Head branch was modified. Review and try the merge again.' })
+        : gh(args))(rig.d.gh);
+    await engine.merge(rig.d, { watchId: id, hitId: hit });
+    expect([store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.sha]).toEqual([
+      'pr_open',
+      'h146',
+    ]);
+    expect(notices().at(-1)?.[1]).toContain('Reviewing the new commit.');
+  });
+
+  test('a changes verdict shows the findings on the hub and offers no Merge; the owner may still merge it on GitHub', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit, { verdict: 'changes', findings: 'The null case still throws on the second retry.' });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('changes_asked');
+    expect(notices().at(-1)).toEqual([
+      'fix',
+      `The review of yosef-gh's fix for #123 asks for changes: https://github.com/acme/api/pull/${COLLEAGUE}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub. Details on the hub: ${HUB_LINK}`,
+      [],
+    ]);
+    const view = (await viewOf(rig.d, row(id))).hits.find((h) => h.id === hit)?.fix;
+    expect([view?.state, view?.review, view?.findings]).toEqual([
+      'changes_asked',
+      'changes',
+      'The null case still throws on the second retry.',
+    ]);
+    expect([engine.asksOf(rig.d), onColleague()]).toEqual([0, []]);
+    const approval = signed(id, 'merge', hit);
+    expect(await refused(engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval }))).toContain(
+      'not waiting for you',
+    );
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED', mergeCommit: { oid: 'm144' } });
+    await engine.release(rig.d, { watchId: id });
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState]).toEqual(['watching', 'merged']);
+  });
+
+  test('merged on GitHub by someone else, it is followed to production and the checks confirm the issue stopped', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit);
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED', mergeCommit: { oid: 'm144' } });
+    rig.gh['compare/m144...d1'] = 'behind';
+    await engine.release(rig.d, { watchId: id }); // merged on GitHub, not yet in a deploy
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState, row(id).log.at(-1)?.what]).toEqual([
+      'watching',
+      'merged',
+      `merged the fix https://github.com/acme/api/pull/${COLLEAGUE} on GitHub`,
+    ]);
+    // production deploys it: the same release detection as for the watched PR
+    rig.ctx.clock += 600;
+    rig.gh['deployments?environment=production'] = JSON.stringify([
+      { id: 10, sha: 'd2' },
+      { id: 9, sha: 'd1' },
+    ]);
+    rig.gh['deployments/10/statuses'] = JSON.stringify([{ state: 'success', created_at: iso(rig.ctx.clock) }]);
+    rig.gh['compare/m144...d2'] = 'ahead';
+    rig.gh['compare/m1...d2'] = 'ahead';
+    await engine.release(rig.d, { watchId: id });
+    const live = store.hitRow(rig.d, hit);
+    expect([live?.fixState, live?.fixContext?.releasedAt]).toEqual(['released', rig.ctx.clock]);
+    expect(notices().at(-1)?.[1]).toBe(
+      `The fix for #123, https://github.com/acme/api/pull/${COLLEAGUE}, is in production. The checks look for its issue to stop.`,
+    );
+    // the issue stays open while a check after the release still sees it, or couldn't read everything
+    await checked(id, { ...verdict('working'), broke: [BROKE] });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('released');
+    await checked(id, { ...verdict('working'), blocked: [{ server: 'logs', reason: 'signin' }] });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('released');
+    // known issues are named to the check, so it reports one it still sees under the same title
+    await checked(id, { ...verdict('working') });
+    expect(rig.t3.asked.at(-1)?.message).toContain('> Card declines');
+    const done = store.hitRow(rig.d, hit);
+    expect([done?.fixState, notices().at(-1)?.[1]]).toEqual([
+      'confirmed',
+      `The issue #123 caused stopped after https://github.com/acme/api/pull/${COLLEAGUE} reached production: the fix works.`,
+    ]);
+    // the end: nothing new broke any more, and the claim is confirmed too
+    atTheCap(id);
+    await engine.end(rig.d, { watchId: id });
+    expect([state(id), (await viewOf(rig.d, row(id))).verdict]).toEqual(['done', 'verified']);
+    expect(row(id).summary).toContain(
+      `fixed by https://github.com/acme/api/pull/${COLLEAGUE}, and it stopped in production`,
+    );
+  });
+
+  test('a check that began before the fix reached production confirms nothing', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit);
+    store.moveFixRow(rig.d, hit, { type: 'merged' }); // by GitHub meanwhile
+    store.moveFixRow(rig.d, hit, { type: 'released', at: rig.ctx.clock + 3600 });
+    await checked(id, { ...verdict('working') }, 15);
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('released');
+    await checked(id, { ...verdict('working') }, 60);
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('confirmed');
+  });
+
+  test('the window extends while an issue still waits on an adopted PR that has not shipped', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit);
+    await checked(id, { ...verdict('working'), broke: [BROKE] }); // the claim is confirmed: only the PR is unsure
+    expect(claim(id)?.state).toBe('confirmed');
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED', mergeCommit: { oid: 'm144' } });
+    rig.gh['compare/m144...d1'] = 'behind';
+    await engine.release(rig.d, { watchId: id });
+    const ends = row(id).context.endsAt;
+    rig.ctx.clock = ends;
+    await engine.end(rig.d, { watchId: id });
+    expect([state(id), row(id).context.endsAt - ends]).toEqual(['watching', 2 * 3600]);
+    expect(notices().at(-1)?.[1]).toContain('still unsure about "the fix in #144"');
+    // at the cap it ends as before: the issue was not seen fixed, so the watch did not work
+    atTheCap(id);
+    await engine.end(rig.d, { watchId: id });
+    expect([state(id), (await viewOf(rig.d, row(id))).verdict]).toEqual(['done', 'failed']);
+    expect(row(id).summary).toContain(`https://github.com/acme/api/pull/${COLLEAGUE} is merged, not in production yet`);
+  });
+
+  test('a PR that is closed, merged, a draft, missing or the watched one fails the fix in plain words', async () => {
+    const { id } = await triagedOurs();
+    const refusedFor = (number = COLLEAGUE) =>
+      engine.fixRefused(rig.d, row(id), { repo: 'acme/api', number }, rig.ctx.clock, true);
+    rig.gh['api user'] = 'sara-gh';
+    expect(await refusedFor()).toEqual({ why: `GitHub did not show acme/api#${COLLEAGUE}` });
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'CLOSED' });
+    expect(await refusedFor()).toEqual({ why: `#${COLLEAGUE} was closed without merging` });
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED' });
+    expect(await refusedFor()).toEqual({ why: `#${COLLEAGUE} is already merged` });
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ isDraft: true });
+    expect(await refusedFor()).toEqual({ why: `#${COLLEAGUE} is still a draft, so it can’t be merged yet` });
+    expect(await refusedFor(123)).toEqual({ why: '#123 is the PR being watched' });
+    expect(
+      await engine.fixRefused(rig.d, row(id), { repo: 'other/repo', number: COLLEAGUE }, rig.ctx.clock, true),
+    ).toEqual({
+      why: 'the fix is in other/repo, not acme/api',
+    });
+  });
+
+  test('a hand-over naming a closed PR fails the fix, tells the owner, and frees the watch', async () => {
+    const id = await released();
+    await checked(id, { broke: [BROKE] });
+    const hit = (store.hitsOf(rig.d, id)[0] as store.HitRow).id;
+    triage(id, [hit, 'ours', 'The retry drops the key.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'CLOSED' });
+    rig.handOver((file) => [file, { adopt: COLLEAGUE }]);
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    const fix = store.hitRow(rig.d, hit)?.fixContext;
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState, fix?.why]).toEqual([
+      'watching',
+      'failed',
+      `the hand-over named a PR it may not use: #${COLLEAGUE} was closed without merging`,
+    ]);
+    expect(onColleague()).toEqual([]);
+  });
+
+  test('a forged Merge approval merges nothing: not at the tap, and not written into the fix', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit);
+    const forged = sign(CHATS_KEY, { id, action: 'merge', hit, seen: 'h144' });
+    expect(await refused(engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: forged }))).toContain(
+      'Do that on the hub',
+    );
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('waiting_owner');
+    // a genuine one for another commit is refused too
+    const older = sign(HUB_KEY, { id, action: 'merge', hit, seen: 'h143' });
+    expect(await refused(engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: older }))).toBe(
+      CHANGED_SINCE,
+    );
+    // one the chats signed, written into the fix after the tap: the job reads it again and refuses it
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: signed(id, 'merge', hit) });
+    const fix = store.hitRow(rig.d, hit)?.fixContext as FixContext;
+    rig.d.db
+      .update(watchHits)
+      .set({ fixContext: { ...fix, approval: forged } })
+      .where(eq(watchHits.id, hit))
+      .run();
+    rig.gh[`pr merge ${COLLEAGUE}`] = '';
+    await engine.merge(rig.d, { watchId: id, hitId: hit });
+    expect([rig.asked.some((a) => a.startsWith('pr merge')), store.hitRow(rig.d, hit)?.fixState]).toEqual([
+      false,
+      'waiting_owner',
+    ]);
+  });
+
+  test('the watch ended while the adopted PR was reviewed: the Merge card is taken back like any fix’s', async () => {
+    const { id, hit } = await adopted();
+    await reviewedAdopted(id, hit);
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    expect([store.hitRow(rig.d, hit)?.fixState, engine.asksOf(rig.d)]).toEqual(['dismissed', 0]);
   });
 });
 
