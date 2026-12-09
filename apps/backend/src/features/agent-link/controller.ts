@@ -4,17 +4,17 @@ import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
-import type { Mcp } from '../../docket/mcp/server.ts';
 import { ownerOf } from '../boards/index.ts';
+import type { DocketMcpApi } from '../docket-mcp/index.ts';
 import { split } from '../issues/index.ts';
 import { mentionReport } from '../mentions/docket/index.ts';
 import { report } from '../runs/docket/index.ts';
 
 export class AgentLinkController {
   private readonly ctx: Ctx;
-  private readonly mcp: Mcp;
+  private readonly mcp: DocketMcpApi;
 
-  constructor(ctx: Ctx, mcp: Mcp) {
+  constructor(ctx: Ctx, mcp: DocketMcpApi) {
     this.ctx = ctx;
     this.mcp = mcp;
   }

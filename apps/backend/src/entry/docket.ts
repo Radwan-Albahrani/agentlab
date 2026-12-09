@@ -14,9 +14,8 @@ import { readEnv, trustOf } from './docket/env.ts';
 import { FileStore } from '../features/files/index.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';
 import { AgentLinks } from '../features/agent-link/index.ts';
-import { LinearSyncService, sdkLinear } from '../features/linear-sync/index.ts';
-import { Mcp } from '../docket/mcp/server.ts';
-import { contextOf, featuresOf } from '../docket/services.ts';
+import { sdkLinear } from '../features/linear/index.ts';
+import { contextOf, featuresOf, mcpOf, viewsOf } from '../docket/services.ts';
 import { followRuns, scheduleQueued } from '../features/runs/docket/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
@@ -46,7 +45,7 @@ async function main(): Promise<void> {
   const runtime = ManagedRuntime.make(Layer.mergeAll(ChangesFeed.layer(db.$client), featuresOf(base)));
   const feed = await runtime.runPromise(Effect.service(ChangesFeed));
   const ctx = await runtime.runPromise(contextOf);
-  const mcp = new Mcp(ctx);
+  const mcp = mcpOf(ctx);
   const linkLayer = AgentLinks.layer(ctx, mcp, {
     secrets: env.secrets,
     onLive: (agent) => {
@@ -57,7 +56,8 @@ async function main(): Promise<void> {
   });
   const links = Effect.runSync(Effect.service(AgentLinks).pipe(Effect.provide(linkLayer)));
   const linear = { secrets: env.secrets, api: sdkLinear };
-  const sync = new LinearSyncService(ctx, linear);
+  const files = new FileStore(env.files);
+  const sync = viewsOf(ctx, files, linear).linear;
   const worker = startWorker(conn, ctx, workers(ctx, links, sync, env.hub));
   const recovered = await recoverStalled(queue);
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
@@ -69,7 +69,6 @@ async function main(): Promise<void> {
   }, CLUSTER_CHECK_MS);
   const runsFollowed = runtime.runFork(followRuns(ctx));
   await Effect.runPromise(scheduleQueued(ctx));
-  const files = new FileStore(env.files);
   const hubHost = new URL(env.hub).hostname;
   const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false), linear, files }, links, {
     api: feed,

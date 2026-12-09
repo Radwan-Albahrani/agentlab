@@ -387,7 +387,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   puts it on a channel, and `companion remove` drops the record (and the bot).
 - **Docket's MCP server decides each chat's tools.** The Docket service serves the board's operations as tools
   (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge, archive, delete or
-  stop; `apps/backend/src/docket/mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
+  stop; `apps/backend/src/features/docket-mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
   each message to the Accounts app on `127.0.0.1:8793` with the agent's key (`~/.config/agent/docket-mcp-key`, 0600;
   another agent's key is refused) and the chat's T3 thread (`T3CODE_THREAD_ID`, which T3 sets in every chat's
   environment); the Accounts app sends it on over its Docket link, saying which companion the chat speaks for. Docket grants a thread to a companion as it starts

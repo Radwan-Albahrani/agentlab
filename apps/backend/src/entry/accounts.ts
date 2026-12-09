@@ -12,13 +12,15 @@ import { agentEnv, pathsOf } from './accounts/env.ts';
 import { t3Access } from './accounts/t3.ts';
 import { MIGRATIONS, openDatabase } from '../utils/database.ts';
 import { realShell } from '../utils/shell.ts';
-import { ensureKey, listenRelay, register, relayServer } from '../accounts/docket/relay.ts';
+import { ensureKey, RelayController, register } from '../features/docket-mcp/index.ts';
 import type { AppFeatures } from '../accounts/layers.ts';
 import { migrate } from '../accounts/migrate.ts';
 import { FLOWS, Logins, tmuxSessions } from '../features/sign-ins/index.ts';
 import { Effect } from 'effect';
 import { toMs } from '@agentlab/platform/utils/time';
 import { PORT } from '@agentlab/core/accounts';
+import { RELAY_PORT } from '@agentlab/core/mcp';
+import Fastify from 'fastify';
 import { server } from '../accounts/server.ts';
 
 function realCtx(): Ctx {
@@ -88,7 +90,9 @@ async function accounts(ctx: Ctx): Promise<void> {
     records.botMade(ctx, name);
   });
   const channels = new ChannelsMcp(tools);
-  await listenRelay(relayServer(ctx, agent.features.chats, agent.link, channels));
+  const relay = Fastify();
+  new RelayController(ctx, agent.features.chats, agent.link, channels).register(relay);
+  await relay.listen({ host: '127.0.0.1', port: RELAY_PORT });
   const app = await server(agent);
   await app.listen({ host: ctx.env.bind, port: PORT });
   ctx.log.info(`accounts on ${ctx.env.bind}:${PORT}`);

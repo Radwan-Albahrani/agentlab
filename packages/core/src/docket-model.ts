@@ -59,7 +59,7 @@ export const Relation = z.enum(RELATIONS);
 export const REACTIONS = ['👍', '👎', '❤️', '🎉', '😄', '😕', '👀', '🚀'] as const;
 
 // The Docket MCP server's grants; a person turns them on per companion and for their agent's own chats, and each turns
-// on the MCP tools named after Linear's (apps/docket/src/mcp/tools.ts). Merging, archiving, deleting and stopping are
+// on the MCP tools named after Linear's (apps/backend/src/features/docket-mcp). Merging, archiving, deleting and stopping are
 // never tools.
 export const READ_TOOLS = ['search_issues', 'get_issue', 'board_info'] as const;
 export const TOOLS = [

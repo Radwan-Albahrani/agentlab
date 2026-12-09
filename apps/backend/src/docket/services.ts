@@ -5,9 +5,10 @@ import { Docket, type DocketBase } from '../entry/docket/base.ts';
 import { BoardsService } from '../features/boards/index.ts';
 import { CommentsService, commentsOf } from '../features/comments/index.ts';
 import { CompanionViewService } from '../features/companions/index.ts';
+import { DocketMcpService, type DocketMcpApi } from '../features/docket-mcp/index.ts';
 import { FilesRepository, FilesService, type FileStore } from '../features/files/index.ts';
 import { BoardReadService, IssueReadService, IssuesService, keepKeys, moveOrphaned } from '../features/issues/index.ts';
-import type { LinearDeps } from '../features/linear-sync/index.ts';
+import { LinearAccess, LinearService, type LinearDeps } from '../features/linear/index.ts';
 import { MentionsRepository, askCompanion, mentionsOf } from '../features/mentions/docket/index.ts';
 import { People } from '../features/people/index.ts';
 import {
@@ -94,14 +95,26 @@ export const contextOf: Effect.Effect<Ctx, never, Services> = Effect.gen(functio
 // The Ctx as a service, for the features that work with every part of the service.
 export const ctxLayer = Layer.effect(DocketCtx, contextOf);
 
-// The services that read the Ctx whole (the board and issue views) or keep files, made over it for one app's routes.
+// The services that read the Ctx whole (the board and issue views), keep files or sync with Linear, made over it.
 export function viewsOf(ctx: Ctx, store: FileStore, linear: LinearDeps) {
   const layer = Layer.mergeAll(
     BoardReadService.layer,
     IssueReadService.layer,
     FilesService.layer(linear).pipe(Layer.provide(FilesRepository.layer(store))),
+    LinearService.layer.pipe(Layer.provide(Layer.succeed(LinearAccess, linear))),
   ).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(DocketCtx, ctx), Layer.succeed(Docket, ctx))));
   return Effect.runSync(
-    Effect.all({ boards: BoardReadService, issues: IssueReadService, files: FilesService }).pipe(Effect.provide(layer)),
+    Effect.all({
+      boards: BoardReadService,
+      issues: IssueReadService,
+      files: FilesService,
+      linear: LinearService,
+    }).pipe(Effect.provide(layer)),
   );
+}
+
+// Docket's MCP server for the agents' chats, over the Ctx; its sessions live as long as the service made here.
+export function mcpOf(ctx: Ctx): DocketMcpApi {
+  const layer = DocketMcpService.layer.pipe(Layer.provide(Layer.succeed(DocketCtx, ctx)));
+  return Effect.runSync(Effect.service(DocketMcpService).pipe(Effect.provide(layer)));
 }

@@ -1,3 +1,3 @@
-import { main } from '../../agent-tools/docket-mcp.ts';
+import { DOCKET, main } from '../../utils/stdio-relay.ts';
 
-await main();
+await main(DOCKET);

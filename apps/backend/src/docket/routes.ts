@@ -12,14 +12,14 @@ import { viewerOf } from '../entry/docket/viewer.ts';
 import { retrying } from '../features/agent-link/index.ts';
 import { agentsOf, BoardsController, canRead, deleteBoard, need, type PersonWho } from '../features/boards/index.ts';
 import { CommentsController } from '../features/comments/index.ts';
+import { catalogue } from '../features/docket-mcp/index.ts';
 import { FilesController, type FileStore } from '../features/files/index.ts';
 import { acted, dropAgentsOf, IssuesController, issueFor } from '../features/issues/index.ts';
-import { LinearSyncController, LinearSyncService, dropKey, type LinearDeps } from '../features/linear-sync/index.ts';
+import { LinearController, dropKey, type LinearDeps } from '../features/linear/index.ts';
 import { PeopleController } from '../features/people/index.ts';
 import { pickUp, resumesOf, RunsController } from '../features/runs/docket/index.ts';
 import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
-import { catalogue } from './mcp/tools.ts';
 import { viewsOf } from './services.ts';
 
 export interface RouteDeps {
@@ -58,7 +58,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     dropAgents: (who, board, email) => dropAgentsOf(ctx, who, board, email),
   }).register(app);
   new PeopleController(ctx.people, (req) => viewerOf(ctx, deps, req)).register(app);
-  new LinearSyncController(new LinearSyncService(ctx, deps.linear), viewer).register(app);
+  new LinearController(views.linear, viewer).register(app);
 
   new FilesController(views.files, viewer).register(app);
   new IssuesController(ctx, views.issues, viewer).register(app);

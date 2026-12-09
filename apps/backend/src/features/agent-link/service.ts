@@ -4,7 +4,7 @@ import { CallError } from '@agentlab/core';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import type { Ctx } from '../../entry/docket/ctx.ts';
-import type { Mcp } from '../../docket/mcp/server.ts';
+import type { DocketMcpApi } from '../docket-mcp/index.ts';
 import { AgentLinkController } from './controller.ts';
 import { Dialer, type AgentClient, type LinkDeps, type LinkOptions } from './link.client.ts';
 
@@ -18,7 +18,7 @@ export interface LinksApi {
 }
 
 export class AgentLinks extends Context.Service<AgentLinks, LinksApi>()('agentlab/agent-link/AgentLinks') {
-  static layer(ctx: Ctx, mcp: Mcp, opts: LinkOptions): Layer.Layer<AgentLinks> {
+  static layer(ctx: Ctx, mcp: DocketMcpApi, opts: LinkOptions): Layer.Layer<AgentLinks> {
     return Layer.effect(
       AgentLinks,
       Effect.sync(() => {
