@@ -8,7 +8,7 @@ import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import { cases } from '../features/cases/index.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { COMP, log } from './config.ts';
 import * as decisions from './decisions.ts';
 import * as jobs from './jobs.ts';

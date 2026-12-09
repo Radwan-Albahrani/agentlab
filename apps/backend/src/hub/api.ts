@@ -31,7 +31,7 @@ import {
 } from './screens/companion.ts';
 import { cleanup, config, configs, manage, services, storage } from './screens/system.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
-import { channelAct, channelAdd, channelsPage } from './screens/channels.ts';
+import { channelAct, channelAdd, channelsPage } from '../features/channels/index.ts';
 import type { View } from './screens/common.ts';
 import { int } from '../utils/query.ts';
 

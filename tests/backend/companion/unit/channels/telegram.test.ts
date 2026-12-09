@@ -27,7 +27,7 @@ import {
   priv,
   user,
 } from '@agentlab/platform/chat/telegram/fake';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 const OWNER = String(OWNER_ID);
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);

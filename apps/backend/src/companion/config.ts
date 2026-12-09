@@ -13,6 +13,7 @@ import type { ChannelSetting } from '@agentlab/core/channels';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
+import { chat } from '../features/channels/index.ts';
 import { SettingsService } from '../features/companions/companion/index.ts';
 import { provide, useService } from './runtime.ts';
 
@@ -475,3 +476,42 @@ export function slackForGithub(login: string | null | undefined): string {
 export function workTools(): string {
   return optionalSecret('work-tools.md');
 }
+
+// The companion lives in its chat apps (channels' chat) on what is set above; each function is called through its binding.
+chat.configure({
+  ID,
+  NAME,
+  log,
+  SECRET,
+  FILES,
+  AGENT_FILES,
+  COMP,
+  GUEST_HOLD,
+  CHANNELS,
+  CHANNELS_URL,
+  CHANNELS_KEY,
+  CHANNELS_QUEUE_KEY,
+  SPOOL,
+  KEYS,
+  FEATURES,
+  keyFor: (c) => keyFor(c),
+  appOfKey: (key) => appOfKey(key),
+  ownerIn: (app) => ownerIn(app),
+  learnOwner: (app, uid) => {
+    learnOwner(app, uid);
+  },
+  home: () => home(),
+  paused: () => paused(),
+  useSettings: (list) => {
+    useSettings(list);
+  },
+  useSetting: (channel, isHome, isPaused) => {
+    useSetting(channel, isHome, isPaused);
+  },
+  feature: (app, key) => feature(app, key),
+  dryRun: () => dryRun(),
+  accessList: () => accessList(),
+  hasAccess: (user) => hasAccess(user),
+  giveAccess: (user, on) => giveAccess(user, on),
+  replaceChannel: (old, next) => replaceChannel(old, next),
+});

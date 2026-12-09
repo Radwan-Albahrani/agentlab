@@ -3,7 +3,7 @@
 import { initWideEvents } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from '../accounts/agent.ts';
-import { botMade, ChannelsMcp, ChannelTools, fileAsk } from '../accounts/channels-mcp.ts';
+import { botMade, ChannelsMcp, ChannelTools, fileAsk } from '../features/channels/index.ts';
 import { clearIndexQueue, indexLoop, scheduleNightly } from '../features/code-index/index.ts';
 import { codemode } from '../features/connectors/index.ts';
 import { realCtx, type Ctx } from './accounts/ctx.ts';

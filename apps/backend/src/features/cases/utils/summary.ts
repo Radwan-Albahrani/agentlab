@@ -2,7 +2,7 @@
 // asked, what was done, where it stands and what waits on the owner, from the thread itself; every case also gets a
 // title from its opening (rewritten with each summary). Both show on the hub's case and on the case head.
 import type { LineRow } from '@agentlab/platform/companion';
-import * as chat from '../../../companion/chat/index.ts';
+import { chat } from '../../channels/index.ts';
 import { NAME, log } from '../../../companion/config.ts';
 import { later } from '../../../companion/later.ts';
 import * as machine from '../../../companion/machine.ts';

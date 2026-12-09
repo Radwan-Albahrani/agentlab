@@ -7,7 +7,7 @@ import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import * as buttons from './buttons.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { ID, log } from './config.ts';
 import * as t3 from './t3.ts';
 import { errorText } from '@agentlab/platform/utils/text';

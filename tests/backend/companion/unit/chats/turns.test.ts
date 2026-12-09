@@ -2,7 +2,7 @@ import { bot, fresh, got, IDLE_RECORD, setSettings, slack, t3Quiet } from '../..
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { epoch, stamp } from '@agentlab/t3/db';
 import { RESTART_CUT_S } from '@agentlab/t3/ended';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as asks from '#backend/src/companion/asks.ts';
 import { AGENT_DOWN_LIMIT, COMP, RESUME_GRACE } from '#backend/src/companion/config.ts';
 import * as errands from '#backend/src/companion/errands.ts';

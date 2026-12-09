@@ -9,7 +9,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
 import type { WhatsappLink } from '@agentlab/platform/companion';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '#backend/src/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
@@ -22,7 +22,7 @@ import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsa
 import { signature } from '@agentlab/platform/chat/whatsapp/format';
 import { snapshot } from '../../../../support/companion/helpers-tasks.ts';
 import { ROOT } from '../../../../support/companion/env.ts';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export { agentSends } from '../../../../support/companion/helpers-decisions.ts';
 export { snapshot } from '../../../../support/companion/helpers-tasks.ts';

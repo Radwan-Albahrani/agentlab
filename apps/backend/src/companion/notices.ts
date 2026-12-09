@@ -3,7 +3,7 @@
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
 import * as policy from '@agentlab/core/policy';
 import { cases } from '../features/cases/index.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import * as config from './config.ts';
 import { COMP, NAME, hasAccess, isOwner, log } from './config.ts';
 import * as machine from './machine.ts';

@@ -5,7 +5,7 @@
 import type { Client } from '@agentlab/core';
 import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/jobs';
 import { jobsApi } from '@agentlab/platform/queue';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import * as jobs from './jobs.ts';
 import * as t3 from './t3.ts';
 import { say } from '@agentlab/platform/chat/when';

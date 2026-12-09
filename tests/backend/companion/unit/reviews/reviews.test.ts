@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CardRow } from '@agentlab/platform/companion';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/companion/config.ts';
 import { FILES } from '#backend/src/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';

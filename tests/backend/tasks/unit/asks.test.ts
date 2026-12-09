@@ -18,7 +18,7 @@ import { events, polls as pollsTable } from '@agentlab/platform/companion';
 import type { HubAsk } from '@agentlab/core/hub-companion';
 import { eq } from 'drizzle-orm';
 import * as asks from '#backend/src/companion/asks.ts';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP } from '#backend/src/companion/config.ts';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import { settled } from '#backend/src/companion/later.ts';

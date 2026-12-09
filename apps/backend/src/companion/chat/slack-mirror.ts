@@ -9,8 +9,7 @@ import type { Attachment, Json, Task } from '../shapes.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';
-import * as chat from './index.ts';
-import { slack } from './slack-ref.ts';
+import { chat, slack } from '../../features/channels/index.ts';
 
 export const SKIPPED = ['channel_join', 'channel_leave', 'group_join', 'group_leave']; // Slack's notices, not words
 export const ACTING = ['actions', 'input']; // buttons and inputs belong to the original: a copy can't act for it

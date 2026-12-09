@@ -1,7 +1,7 @@
 // Every task says who started it, how, and who approved it: the hub's audit (publish.card).
 import { fresh, receive, ROUTE, setSettings, slack, t3Quiet, taskAt } from '../../support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as errands from '#backend/src/companion/errands.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
 import * as projects from '#backend/src/companion/projects.ts';

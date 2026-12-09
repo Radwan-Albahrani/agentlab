@@ -17,7 +17,7 @@ import {
   tg,
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { LIMITS } from '@agentlab/platform/chat/telegram/transport';
 import { NAME } from '#backend/src/companion/config.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';

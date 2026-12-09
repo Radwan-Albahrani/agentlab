@@ -4,7 +4,7 @@
 // one is told so. The card is the ask's case (see cases.ts): while it is pending the owner's replies under it go to the
 // colleague; once taken on they are the owner talking to the companion, privately.
 import * as buttons from './buttons.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { COMP, dryRun, isOwner, log } from './config.ts';
 import { ASK } from './fsm.ts';
 import { later } from './later.ts';

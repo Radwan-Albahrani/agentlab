@@ -20,7 +20,7 @@ import {
   FakeStore,
   apiError,
 } from '@agentlab/platform/chat/discord/fake';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 // A promise's failure as text ('' when it didn't fail).
 async function failure(p: Promise<unknown>): Promise<string> {

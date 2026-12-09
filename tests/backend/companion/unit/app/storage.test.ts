@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { decisions as decisionsTable, ledgerItems, store, tasks as taskTable } from '@agentlab/platform/companion';
 import { eq, gt, like } from 'drizzle-orm';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/companion/config.ts';
 import { COMP, FILES } from '#backend/src/companion/config.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';

@@ -1,7 +1,7 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
 import { cases } from '../features/cases/index.ts';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { dryRun, feature, isOwner, requestsChannel, setting } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as inbox from './inbox.ts';

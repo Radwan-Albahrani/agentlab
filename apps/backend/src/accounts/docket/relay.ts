@@ -9,7 +9,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { RELAY_PORT, THREAD_HEADER, UNREACHABLE } from '@agentlab/core/mcp';
 import { readText, writeSecret } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import type { ChannelsMcp } from '../channels-mcp.ts';
+import type { ChannelsMcp } from '../../features/channels/index.ts';
 import type { Ctx } from '../../entry/accounts/ctx.ts';
 import * as companions from '../companions.ts';
 import { writeText } from '../../utils/files.ts';

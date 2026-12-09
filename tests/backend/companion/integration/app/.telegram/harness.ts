@@ -7,7 +7,7 @@ import { fresh as freshCompanion, setSettings, t3Quiet } from '../../../../suppo
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
 import * as config from '#backend/src/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
@@ -20,7 +20,7 @@ import * as t3 from '#backend/src/companion/t3.ts';
 import { FakeStore, FakeTelegram, group, message } from '@agentlab/platform/chat/telegram/fake';
 import { ROOT } from '../../../../support/companion/env.ts';
 import { claudeView } from '../../../../../support/t3-models.ts';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export {
   COMPANION_DIR,

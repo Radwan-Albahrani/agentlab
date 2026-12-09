@@ -8,7 +8,7 @@
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
 import * as attachments from '../../../companion/attachments.ts';
-import * as chat from '../../../companion/chat/index.ts';
+import { chat } from '../../channels/index.ts';
 import { COMP, NAME, log } from '../../../companion/config.ts';
 import { ATTACHMENT } from '../../../companion/fsm.ts';
 import * as ledger from '../../../companion/ledger.ts';

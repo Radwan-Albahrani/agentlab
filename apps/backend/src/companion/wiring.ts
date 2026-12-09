@@ -1,7 +1,6 @@
 // Every chat app listener and button handler, registered once the transports are in (main.ts at start; the tests'
 // harness once per process): a handler registered before chat.use() would reach no app.
-import * as chat from './chat/index.ts';
-import { slackOrNull } from './chat/slack-ref.ts';
+import { chat, slackOrNull } from '../features/channels/index.ts';
 import * as drafts from './drafts.ts';
 import * as errands from './errands.ts';
 import * as inbox from './inbox.ts';

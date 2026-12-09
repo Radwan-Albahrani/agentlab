@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { noConfig } from '@agentlab/platform/companion';
 import * as attachments from '#backend/src/companion/attachments.ts';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/companion/config.ts';
 import { COMP } from '#backend/src/companion/config.ts';
 import * as gate from '#backend/src/companion/gate.ts';

@@ -3,7 +3,7 @@
 // decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
 import type { CardRow, ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
 import * as decisions from './decisions.ts';
 import { TasksRepository } from '../features/tasks/index.ts';

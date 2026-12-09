@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import * as asks from '#backend/src/companion/asks.ts';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/companion/config.ts';
 import * as drafts from '#backend/src/companion/drafts.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';

@@ -17,7 +17,7 @@ import { statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentDir, APPS, app, apps, companions, displayName } from '../cluster.ts';
 import { CompanionConfig } from '../../features/routing-rules/index.ts';
-import type { ChannelSettings, Settings } from './channel-settings.ts';
+import type { ChannelSettings, Settings } from '../../features/channels/index.ts';
 import { CompanionDb, type Board, type EventRow, type Json, type Task } from '../db/companion.ts';
 import { now, text } from '../../utils/shapes.ts';
 import { Refusal } from '../../utils/answer.ts';

@@ -9,7 +9,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
-import * as chat from '#backend/src/companion/chat/index.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '#backend/src/companion/config.ts';
@@ -20,7 +20,7 @@ import * as t3 from '#backend/src/companion/t3.ts';
 import { ROOT } from '../../../../support/companion/env.ts';
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { FakeStore, FakeTelegram, OWNER_ID, user } from '@agentlab/platform/chat/telegram/fake';
-import { channelContext } from '#backend/src/companion/chat/context.ts';
+import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export { COMPANION_DIR, OWNER as SLACK_OWNER, bot, setSettings, slack } from '../../../../support/companion/harness.ts';
 export { agentSends } from '../../../../support/companion/helpers-decisions.ts';

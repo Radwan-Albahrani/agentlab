@@ -17,7 +17,7 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { useSlack } from '#backend/src/companion/chat/slack-ref.ts';
+import { useSlack } from '#backend/src/features/channels/index.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';
 import * as machine from '#backend/src/companion/machine.ts';

@@ -7,8 +7,7 @@ import { initWideEvents } from '@agentlab/platform/log';
 import { connection, defineJob, handle, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
-import * as chat from '../companion/chat/index.ts';
-import * as channels from '../companion/chat/service.ts';
+import { chat, remotes as channels } from '../features/channels/index.ts';
 import {
   AGENT,
   API_PORT,

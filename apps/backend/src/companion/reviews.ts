@@ -25,7 +25,7 @@ import { errorText, plural } from '@agentlab/platform/utils/text';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import * as config from './config.ts';
 import { COMP, FILES, NAME, POLL, log } from './config.ts';
 import { REVIEW, REVIEW_ENDS, STACK, type ReviewState } from './fsm.ts';

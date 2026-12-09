@@ -4,7 +4,7 @@
 // Incoming: fetched() downloads the files on a message in a colleague's thread: ready, or held when the app wouldn't
 // give them; the case's copy of the message then carries them to the owner: sent or failed.
 import { basename } from 'node:path';
-import * as chat from './chat/index.ts';
+import { chat } from '../features/channels/index.ts';
 import { log } from './config.ts';
 import { ATTACHMENT } from './fsm.ts';
 import * as gate from './gate.ts';

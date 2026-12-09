@@ -1,15 +1,18 @@
 // What the channels tests share: an in-memory channels.db made the way the service makes it, and the repositories an
 // actor works with, built over it.
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, type Context } from 'effect';
 import type { Channel } from '@agentlab/core/channels';
 import {
+  ChannelsController,
   ChannelsRepository,
+  ChannelsRuntime,
+  ChannelsService,
   ConversationsService,
   PoliciesRepository,
   StoreRepository,
   type ActorDeps,
   type Runtime,
-} from '#backend/src/features/channels/channels/index.ts';
+} from '#backend/src/features/channels/index.ts';
 import { openChannels } from '#backend/src/entry/channels/db.ts';
 import { Database, type Db } from '#backend/src/utils/database.ts';
 
@@ -47,6 +50,22 @@ export function reposOf(db: Db): Repos {
 
 export function depsOf(db: Db, runtime: Runtime): ActorDeps {
   return { ...runtime, ...reposOf(db) };
+}
+
+export interface Features {
+  service: Context.Service.Shape<typeof ChannelsService>;
+  controller: Context.Service.Shape<typeof ChannelsController>;
+}
+
+// The service and its controller over channels.db and the runtime, as main builds them.
+export function featuresOf(db: Db, runtime: Runtime): Features {
+  const services = Effect.gen(function* services() {
+    return { service: yield* ChannelsService, controller: yield* ChannelsController };
+  });
+  const layer = Layer.mergeAll(ChannelsService.layer, ChannelsController.layer).pipe(
+    Layer.provide(Layer.mergeAll(Database.layer(db), Layer.succeed(ChannelsRuntime, runtime))),
+  );
+  return Effect.runSync(services.pipe(Effect.provide(layer)));
 }
 
 // The rows a channel's threads, policies and settings hang on (what the service writes when it applies the channel).
