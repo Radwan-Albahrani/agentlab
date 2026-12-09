@@ -11,7 +11,7 @@ import {
   type LedgerInsert,
   type ReviewInsert,
 } from '@agentlab/platform/companion';
-import { COMP } from './config.ts';
+import { COMP } from '../entry/companion/config.ts';
 import { TasksRepository, type TasksBatch } from '../features/tasks/index.ts';
 import { useService } from './runtime.ts';
 import { State, Task, type Line, type Review, type Route } from './shapes.ts';

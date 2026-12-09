@@ -2,7 +2,7 @@
 import { hubUrls } from '@agentlab/platform/cluster';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { GrantOffer } from '@agentlab/core/docket';
-import type { CompanionsApi } from '../../features/companions/docket/index.ts';
+import type { CompanionViewApi } from '../../features/companions/index.ts';
 import type { MentionsStore } from '../../features/mentions/docket/index.ts';
 import type { PeopleApi } from '../../features/people/index.ts';
 import type { RunsApi } from '../../features/runs/docket/index.ts';
@@ -10,7 +10,7 @@ import type { DocketBase } from './base.ts';
 
 export interface Ctx extends DocketBase {
   people: PeopleApi;
-  companions: CompanionsApi;
+  companions: CompanionViewApi;
   runs: RunsApi;
   mentions: MentionsStore;
 }

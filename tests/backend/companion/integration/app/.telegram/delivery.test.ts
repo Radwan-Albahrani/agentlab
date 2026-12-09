@@ -18,7 +18,7 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as asks from '#backend/src/companion/asks.ts';
+import * as asks from '#backend/src/entry/companion/asks.ts';
 import * as drafts from '#backend/src/companion/drafts.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';

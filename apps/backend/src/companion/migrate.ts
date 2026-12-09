@@ -3,8 +3,8 @@
 // no step. Each step runs once (a meta row), after a copy of companion.db in <data>/.pre-ts/<step>/, and is written
 // to be safe to run again should it stop half way (every job it queues has a deterministic id).
 import { join } from 'node:path';
-import { COMP, DATA, log } from './config.ts';
-import * as asks from './asks.ts';
+import { COMP, DATA, log } from '../entry/companion/config.ts';
+import * as asks from '../entry/companion/asks.ts';
 import * as outbox from './outbox.ts';
 import * as reviews from './reviews.ts';
 import * as tasks from './tasks.ts';

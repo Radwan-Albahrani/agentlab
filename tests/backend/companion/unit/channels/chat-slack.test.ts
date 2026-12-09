@@ -14,7 +14,7 @@ import { companionFiles, companionSource } from '../../../support/companion/sour
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as asks from '#backend/src/companion/asks.ts';
+import * as asks from '#backend/src/entry/companion/asks.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { App } from '@slack/bolt';
@@ -28,7 +28,7 @@ import * as drafts from '#backend/src/companion/drafts.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import * as prompts from '#backend/src/companion/prompts.ts';
-import * as publish from '#backend/src/companion/publish.ts';
+import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json, Message, Task } from '#backend/src/companion/shapes.ts';

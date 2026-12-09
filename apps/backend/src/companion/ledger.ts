@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import * as attachments from './attachments.ts';
-import { FILES, log } from './config.ts';
+import { FILES, log } from '../entry/companion/config.ts';
 import { IllegalStateError, Machine } from './fsm.ts';
 import { later } from './later.ts';
 import type { Item, ItemData, Task } from './shapes.ts';

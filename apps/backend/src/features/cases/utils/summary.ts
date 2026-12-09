@@ -3,7 +3,7 @@
 // title from its opening (rewritten with each summary). Both show on the hub's case and on the case head.
 import type { LineRow } from '@agentlab/platform/companion';
 import { chat } from '../../channels/index.ts';
-import { NAME, log } from '../../../companion/config.ts';
+import { NAME, log } from '../../../entry/companion/config.ts';
 import { later } from '../../../companion/later.ts';
 import * as machine from '../../../companion/machine.ts';
 import * as prompts from '../../../companion/prompts.ts';

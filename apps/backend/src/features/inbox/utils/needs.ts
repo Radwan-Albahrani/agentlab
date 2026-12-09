@@ -15,7 +15,7 @@ import type { DecisionRow } from '@agentlab/platform/companion';
 import { healthy, stackLabel, uptime } from '../../../hub/domains.ts';
 import { epoch, link, now, post, type Button, type PostButton } from '../../../utils/shapes.ts';
 import type { Reregister } from '../../push/index.ts';
-import type { Companion } from '../../../hub/store/companions.ts';
+import type { Companion } from '../../companions/index.ts';
 import type { DocketNeeds } from '../../../hub/upstream/docket.ts';
 import type { Snapshot } from '../../../utils/host-client.ts';
 import { watcherAlive } from '../../../utils/host-client.ts';

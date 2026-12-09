@@ -35,7 +35,7 @@ process.env['COMPANION_NAME'] ||= 'Leafy';
 // Each channel's owner, as its directory tells the companion (WhatsApp's is whoever links it).
 if (ownChannels) {
   const [config, { qualify }] = await Promise.all([
-    import('#backend/src/companion/config.ts'),
+    import('#backend/src/entry/companion/config.ts'),
     import('@agentlab/core/chat-apps'),
   ]);
   for (const [app, id] of Object.entries(OWNERS))

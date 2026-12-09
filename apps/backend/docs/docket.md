@@ -25,7 +25,7 @@ Linear team: its first pull, the whole team, its progress followed by whoever im
 it), `linear-repair` (every linked issue read again, its progress on the board) and `linear-resync` (a second scheduler
 per board, every 6 hours: it queues the board's `linear-repair`, never beside one already there). A call whose last
 try failed shows
-on its issue (`jobs/calls.ts`: a start waits for its agent, a stop shows stuck, the answer is asked again, the mention
+on its issue (`features/agent-link/utils/calls.ts`: a start waits for its agent, a stop shows stuck, the answer is asked again, the mention
 failed in its thread), and only the agent's owner sends it again from the hub, which puts the request back in line.
 
 A run is its agent's alone to move. `run_view` keeps it as the agent last reported it (one row per run, written only by

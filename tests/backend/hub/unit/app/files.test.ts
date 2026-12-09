@@ -158,16 +158,17 @@ describe('first start over the Python hub', () => {
     expect(rowsOf(db, 'select count(*) from __drizzle_migrations')).toEqual([[1]]);
     expect([statSync(db).ino, statSync(db).mode & 0o777]).toEqual([inode, 0o640]); // the companion reads this file
 
-    const config = t.hub.companions.config('scout');
-    const legacy: unknown[][] = config.legacySettings()?.map((r) => [r.app, r.home, r.paused]) ?? [];
+    const config = t.hub.rules;
+    const dir = t.hub.companions.folder('scout');
+    const legacy: unknown[][] = config.legacySettings(dir)?.map((r) => [r.app, r.home, r.paused]) ?? [];
     expect(legacy).toEqual(rowsOf(db, 'select app, home, paused from channel_settings order by app')); // the service takes these over
-    const routing = config.routing(['slack', 'telegram']);
+    const routing = config.routing(dir, ['slack', 'telegram']);
     expect(routing.rules.map((r) => [r.id, r.note, r.action])).toEqual([
       ['a1b2c3d4', 'team posts', { do: 'post', channel: 'C0TEAM' }],
     ]);
     expect(routing.notices.approval).toBe('home');
-    expect(config.instructions(['slack', 'telegram'])['companion']).toBe('Answer in English.');
-    expect(config.features()).toEqual({ slack: { errands: true } });
+    expect(config.instructions(dir, ['slack', 'telegram'])['companion']).toBe('Answer in English.');
+    expect(config.features(dir)).toEqual({ slack: { errands: true } });
 
     const record = readFileSync(migrationsFile(t.env), 'utf8');
     expect(migrate(t.env)).toEqual([]); // a second start does nothing

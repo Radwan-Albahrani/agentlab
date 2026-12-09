@@ -7,7 +7,7 @@ import { agentState, type AgentState } from '../../../hub/domains.ts';
 import type { Hub } from '../../../entry/hub/hub.ts';
 import type { Asking, FailedJobs } from '../../inbox/index.ts';
 import { peopleDisks, type Disk } from '../../../hub/utils/disks.ts';
-import type { Companion } from '../../../hub/store/companions.ts';
+import type { Companion } from '../../companions/index.ts';
 import type { Docket, DocketNeeds } from '../../../hub/upstream/docket.ts';
 import type { Snapshot } from '../../../utils/host-client.ts';
 import type { Summary } from '../client.ts';

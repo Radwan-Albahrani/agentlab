@@ -11,7 +11,7 @@ import { actorName, log } from '../../../../docket/history.ts';
 import { addNotice } from '../../../../docket/inbox.ts';
 import type { DispatchData } from '../../../../docket/jobs/defs.ts';
 import { insertComment, type CommentRow } from '../../../../docket/thread.ts';
-import { brief } from '../../../../docket/utils/brief.ts';
+import { brief } from '../../../runs/docket/index.ts';
 import type { MentionRow } from '../repository.ts';
 
 type MentionReport = z.output<(typeof toDocket)['mention']['input']>;

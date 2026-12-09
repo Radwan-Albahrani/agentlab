@@ -4,7 +4,7 @@ import { agent, freshWa, gowa, inTheirChat, onlyTask, say } from './harness.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
-import { AGENT_FILES, FILES } from '#backend/src/companion/config.ts';
+import { AGENT_FILES, FILES } from '#backend/src/entry/companion/config.ts';
 import { SEE } from '#backend/src/companion/prompts.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { FRIEND, OWNER, PNG } from '@agentlab/platform/chat/whatsapp/fake';

@@ -3,7 +3,7 @@
 import { bot, fresh, t3Quiet } from '../../../support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as machine from '#backend/src/companion/machine.ts';
-import * as publish from '#backend/src/companion/publish.ts';
+import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as t3 from '#backend/src/companion/t3.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { aTask, snapshot } from '../../../support/companion/helpers-tasks.ts';

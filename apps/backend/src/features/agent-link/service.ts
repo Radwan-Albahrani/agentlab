@@ -2,50 +2,51 @@
 // live link's client; with none, they fail as unreachable and their job tries again.
 import { CallError } from '@agentlab/core';
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import { Context, Effect, Layer } from 'effect';
 import type { Ctx } from '../../entry/docket/ctx.ts';
 import type { Mcp } from '../../docket/mcp/server.ts';
 import { AgentLinkController } from './controller.ts';
 import { Dialer, type AgentClient, type LinkDeps, type LinkOptions } from './link.client.ts';
 
-export class Links {
-  readonly ctx: Ctx;
-  readonly mcp: Mcp;
-  readonly opts: LinkOptions;
-  private readonly dialers = new Map<string, Dialer>();
-  private readonly deps: LinkDeps;
+export interface LinksApi {
+  // dials every agent of the cluster; a removed agent's link closes, a changed one's is dialled again
+  readonly sync: (cluster: ClusterJson) => void;
+  // the live link's client; none: the call fails as unreachable, so its job tries again
+  readonly clientOf: (agent: string) => AgentClient;
+  readonly states: () => Record<string, string>;
+  readonly stop: () => void;
+}
 
-  constructor(ctx: Ctx, mcp: Mcp, opts: LinkOptions) {
-    this.ctx = ctx;
-    this.mcp = mcp;
-    this.opts = opts;
-    this.deps = { ctx, opts, serve: (agent) => new AgentLinkController(ctx, mcp).handlers(agent) };
-  }
-
-  // Dials every agent of the cluster; a removed agent's link closes, a changed one's is dialled again.
-  sync(cluster: ClusterJson): void {
-    const want = new Map(cluster.agents.map((a) => [a.id, a]));
-    for (const [id, d] of this.dialers) {
-      if (!want.has(id)) {
-        d.stop();
-        this.dialers.delete(id);
-      }
-    }
-    for (const [id, agent] of want) if (!this.dialers.has(id)) this.dialers.set(id, new Dialer(this.deps, agent));
-  }
-
-  // The live link's client; none: the call fails as unreachable, so its job tries again.
-  clientOf(agent: string): AgentClient {
-    const client = this.dialers.get(agent)?.client;
-    if (!client) throw new CallError(0, `${agent} is not reachable`, '');
-    return client;
-  }
-
-  states(): Record<string, string> {
-    return Object.fromEntries([...this.dialers].map(([id, d]) => [id, d.state]));
-  }
-
-  stop(): void {
-    for (const d of this.dialers.values()) d.stop();
-    this.dialers.clear();
+export class AgentLinks extends Context.Service<AgentLinks, LinksApi>()('agentlab/agent-link/AgentLinks') {
+  static layer(ctx: Ctx, mcp: Mcp, opts: LinkOptions): Layer.Layer<AgentLinks> {
+    return Layer.effect(
+      AgentLinks,
+      Effect.sync(() => {
+        const dialers = new Map<string, Dialer>();
+        const deps: LinkDeps = { ctx, opts, serve: (agent) => new AgentLinkController(ctx, mcp).handlers(agent) };
+        return AgentLinks.of({
+          sync: (cluster) => {
+            const want = new Map(cluster.agents.map((a) => [a.id, a]));
+            for (const [id, d] of dialers) {
+              if (!want.has(id)) {
+                d.stop();
+                dialers.delete(id);
+              }
+            }
+            for (const [id, agent] of want) if (!dialers.has(id)) dialers.set(id, new Dialer(deps, agent));
+          },
+          clientOf: (agent) => {
+            const client = dialers.get(agent)?.client;
+            if (!client) throw new CallError(0, `${agent} is not reachable`, '');
+            return client;
+          },
+          states: () => Object.fromEntries([...dialers].map(([id, d]) => [id, d.state])),
+          stop: () => {
+            for (const d of dialers.values()) d.stop();
+            dialers.clear();
+          },
+        });
+      }),
+    );
   }
 }

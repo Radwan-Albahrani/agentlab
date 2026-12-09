@@ -3,7 +3,7 @@
 import { cases } from '../features/cases/index.ts';
 import { chat } from '../features/channels/index.ts';
 import type { OnAction } from '@agentlab/platform/chat';
-import { isOwner, log } from './config.ts';
+import { isOwner, log } from '../entry/companion/config.ts';
 import type { Action, Item, Task } from './shapes.ts';
 import { keyOf, state, taskIn } from './state.ts';
 

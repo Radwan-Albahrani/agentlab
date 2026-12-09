@@ -1,0 +1,259 @@
+// What a companion publishes (its folder in <data>/companions: heartbeat, companion.db, settings) and what the hub
+// writes for it (settings.json, config.db), as one view per companion.
+import { adapter } from '@agentlab/core/chat-apps';
+import { companions, displayName, type ClusterJson } from '@agentlab/platform/cluster';
+import {
+  dumps,
+  normalise,
+  type ChannelData,
+  type Field,
+  type Heartbeat,
+  type RunnerStatus,
+} from '@agentlab/platform/companion';
+import { writeFileAtomic } from '@agentlab/platform/files';
+import { asRecord } from '@agentlab/platform/utils/json';
+import { Context, Effect, Layer } from 'effect';
+import { join } from 'node:path';
+import { Refusal } from '../../utils/answer.ts';
+import { readJson, readObject } from '../../utils/files.ts';
+import { agentDir, APPS, app, apps } from '../agents/index.ts';
+import type { ChannelSettings, Settings } from '../channels/index.ts';
+import { RoutingRulesService } from '../routing-rules/index.ts';
+import type { SecretStore } from '../secrets/index.ts';
+import { CompanionReader } from './reader.repository.ts';
+import type { Board, CompanionDb } from './utils/companion-db.ts';
+import { tail } from './utils/log.ts';
+import {
+  checked,
+  stateOf,
+  withoutWorkspaceModes,
+  WORKSPACE_CHOICES,
+  type AppLink,
+  type Companion,
+  type Setting,
+  type State,
+  type TemplateUpdate,
+} from './utils/view.ts';
+
+export interface HubCompanionsOptions {
+  root: string; // <data>/companions
+  cluster: () => ClusterJson;
+  agentsDir: string;
+  secrets: SecretStore;
+  channelSettings: ChannelSettings;
+  rendered: string; // agentctl's rendered folder
+}
+
+export interface HubCompanionsApi {
+  readonly root: string;
+  // which of its apps the owner made home, and which they turned off (the channels service's, as last asked)
+  readonly settingsOf: (name: string) => Settings;
+  readonly folder: (name: string) => string;
+  readonly db: (name: string) => CompanionDb;
+  readonly apps: (name: string) => string[];
+  readonly heartbeat: (name: string) => Heartbeat;
+  // the launcher's status.json in the agent's workspace (state, last error), or {}
+  readonly status: (name: string) => RunnerStatus;
+  // the last template update agentctl applied (its one record, companions-template.json, by companion), or {}
+  readonly templateUpdate: (name: string) => TemplateUpdate;
+  // every app it runs on (agentctl's list), each in its channel state
+  readonly appLinks: (
+    name: string,
+    heartbeat: Heartbeat,
+    runner: RunnerStatus,
+    rows: Map<string, ChannelData>,
+  ) => AppLink[];
+  // what the companion's files say; list screens read it without `detail`: its tasks without their ledger items and
+  // conversation, the bulk of the database
+  readonly companion: (name: string, detail?: boolean) => Companion;
+  readonly url: (name: string) => string;
+  // [(field, current value)] from settings-schema.json and settings.json, without what its chat apps can't do
+  readonly settings: (name: string) => Setting[];
+  // validates against the schema and writes settings.json; the field
+  readonly setSetting: (name: string, key: string, value: unknown) => Field;
+  // adds one person to a people setting, or takes them off, in the file as it is now
+  readonly setPerson: (name: string, key: string, person: string, on: boolean) => Field;
+  // [{id, name, member}] the companion offers for asks, or undefined when it takes no asks
+  readonly channels: (name: string) => Heartbeat['channels'];
+  // (end of the companion's log, mtime); ('', 0) before it ever ran
+  readonly logTail: (name: string) => { text: string; at: number };
+  // sets one of the companion's own secrets (created when missing); false if unchanged
+  readonly saveSecret: (name: string, file: string, value: string) => boolean;
+  // gives one WhatsApp person access, or takes it back, in the one `access` setting
+  readonly setWhatsappAccess: (name: string, person: string, on: boolean) => void;
+}
+
+export class HubCompanions extends Context.Service<HubCompanions, HubCompanionsApi>()(
+  'agentlab/companions/HubCompanions',
+) {
+  static layer(opts: HubCompanionsOptions): Layer.Layer<HubCompanions, never, RoutingRulesService | CompanionReader> {
+    return Layer.effect(
+      HubCompanions,
+      Effect.gen(function* make() {
+        const rules = yield* RoutingRulesService;
+        const reader = yield* CompanionReader;
+        const { root, cluster, agentsDir, secrets, channelSettings, rendered } = opts;
+        const folder = (name: string): string => join(root, name);
+        const appsOf = (name: string): string[] => apps(cluster(), name);
+        const settingsOf = (name: string): Settings => channelSettings.read(name, appsOf(name));
+        const heartbeat = (name: string): Heartbeat => readObject(join(folder(name), 'heartbeat.json'));
+        const workspaceOf = (name: string): string => {
+          const c = cluster();
+          return join(agentDir(c, agentsDir, companions(c).get(name) ?? ''), 'workspace', '.companion', name);
+        };
+        const status = (name: string): RunnerStatus => readObject(join(workspaceOf(name), 'status.json'));
+        const url = (name: string): string => `/agents/${companions(cluster()).get(name) ?? ''}/${name}`;
+
+        const templateUpdate = (name: string): TemplateUpdate => {
+          const r = asRecord(readObject(join(rendered, 'companions-template.json'))[name]);
+          if (!Object.keys(r).length) return {};
+          const s = (k: string): string => (typeof r[k] === 'string' ? r[k] : '');
+          return {
+            state: s('result'),
+            detail: s('detail'),
+            from: s('template_from'),
+            to: s('template_to'),
+            at: s('at'),
+          };
+        };
+
+        // paused when the owner turned it off (before the restart lands too), else the companion's own row while it
+        // runs; else what the secrets, runner and heartbeat say
+        const appLinks = (name: string, hb: Heartbeat, runner: RunnerStatus, rows: Map<string, ChannelData>) => {
+          const conns = hb.connections ?? {};
+          const running = stateOf(hb) !== 'offline' && runner.state !== 'not configured';
+          const chosen = settingsOf(name);
+          const features = rules.features(folder(name));
+          return appsOf(name).map((a) => {
+            const row = rows.get(a);
+            const fields = row?.features ?? [];
+            const link: AppLink = {
+              id: a,
+              name: APPS[a] ?? a,
+              connected: conns[a] ?? null,
+              state: 'connecting',
+              detail: '',
+              since: null,
+              link: '',
+              home: a === chosen.home,
+              paused: chosen.paused.includes(a),
+              features: fields.map((f) => ({ ...f, value: normalise(f, features[a]?.[f.key] ?? f.default)[0] })),
+            };
+            const missing = secrets.missingRequired(name, a);
+            if (link.paused) {
+              link.state = 'paused';
+              link.since = row?.state === 'paused' ? row.since : null;
+            } else if (running && row) {
+              link.state = row.state;
+              link.detail = row.detail;
+              link.since = row.since;
+              link.link = row.link;
+            } else if (missing.length) {
+              link.state = 'needs_setup';
+              link.detail = `missing ${missing.join(', ')}`;
+            } else if (!running) {
+              link.state = 'down';
+              link.detail = runner.error || 'the companion is not running';
+              link.since = hb.at ?? null;
+            } else if (conns[a] !== undefined) {
+              link.state = conns[a] ? 'live' : 'down';
+            }
+            return link;
+          });
+        };
+
+        const companion = (name: string, detail = false): Companion => {
+          const c = cluster();
+          const hb = heartbeat(name);
+          const board: Board = reader.open(folder(name)).board(detail);
+          const runner = status(name);
+          const state: State = runner.state === 'not configured' ? 'unconfigured' : stateOf(hb);
+          const owner = companions(c).get(name);
+          return {
+            name,
+            app: app(c, name),
+            app_name: APPS[app(c, name)] ?? '',
+            apps: appLinks(name, hb, runner, board.channels),
+            profile: owner ?? String(hb.agent ?? ''),
+            display: displayName(c, name),
+            url: url(name),
+            problem: runner.error ?? '',
+            heartbeat: hb,
+            state,
+            tasks: board.tasks,
+            task_count: board.taskCount,
+            asks: board.decisions.filter((d) => !d.task).length,
+            decisions: board.decisions,
+            events: board.events,
+            polls: board.polls,
+            pulls: board.pulls,
+            template_update: templateUpdate(name),
+          };
+        };
+
+        const settings = (name: string): Setting[] => {
+          const raw: unknown = readJson(join(folder(name), 'settings-schema.json'), []);
+          let schema = (Array.isArray(raw) ? raw : []) as Field[];
+          const current = readObject(join(folder(name), 'settings.json'));
+          if (!appsOf(name).some((a) => adapter(a).workspace)) {
+            // with a workspace app among its apps, its owner-acting modes work there
+            schema = schema.map(withoutWorkspaceModes);
+            schema = schema.filter((f) => !(Object.hasOwn(WORKSPACE_CHOICES, f.key) && (f.options ?? []).length < 2));
+          }
+          return schema.map((f) => [f, Object.hasOwn(current, f.key) ? current[f.key] : f.default]);
+        };
+
+        const setSetting = (name: string, key: string, value: unknown): Field => {
+          if (!companions(cluster()).has(name)) throw new Refusal('Unknown companion.');
+          const field = settings(name).find(([f]) => f.key === key)?.[0];
+          if (!field) throw new Refusal('Unknown setting.');
+          const path = join(folder(name), 'settings.json');
+          const current = readObject(path);
+          current[key] = checked(field, value, APPS[app(cluster(), name)] ?? 'Slack');
+          writeFileAtomic(path, dumps(current));
+          return field;
+        };
+
+        // the companion changes it too (the owner's "/allow" on WhatsApp), so a page shown before brings no one back and
+        // drops no one it didn't show
+        const setPerson = (name: string, key: string, person: string, on: boolean): Field => {
+          const stored = readObject(join(folder(name), 'settings.json'))[key];
+          const people: unknown[] = Array.isArray(stored) ? stored.filter((p: unknown) => p !== person) : [];
+          return setSetting(name, key, on ? [...people, person] : people);
+        };
+
+        return HubCompanions.of({
+          root,
+          settingsOf,
+          folder,
+          db: (name) => reader.open(folder(name)),
+          apps: appsOf,
+          heartbeat,
+          status,
+          templateUpdate,
+          appLinks,
+          companion,
+          url,
+          settings,
+          setSetting,
+          setPerson,
+          channels: (name) => heartbeat(name).channels,
+          logTail: (name) => tail(join(workspaceOf(name), 'logs', 'companion.log')),
+          saveSecret: (name, file, value) => {
+            const path = `companions/${name}/${file}`;
+            if (!Object.hasOwn(secrets.secretsMap(), path)) throw new Refusal('Not one of its secrets.');
+            const exists = secrets.all().some((s) => s.name === path);
+            return secrets.save(path, value, !exists);
+          },
+          setWhatsappAccess: (name, person, on) => {
+            if (!appsOf(name).some((a) => adapter(a).byNumber))
+              throw new Refusal(`${displayName(cluster(), name)} is not on WhatsApp.`);
+            if (!person.endsWith('@s.whatsapp.net') && !person.endsWith('@lid'))
+              throw new Refusal('That is not a WhatsApp person.');
+            setPerson(name, 'access', person, on);
+          },
+        });
+      }),
+    );
+  }
+}

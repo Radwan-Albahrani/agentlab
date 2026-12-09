@@ -5,13 +5,13 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { decisions as decisionsTable, ledgerItems, store, tasks as taskTable } from '@agentlab/platform/companion';
 import { eq, gt, like } from 'drizzle-orm';
 import { chat } from '#backend/src/features/channels/index.ts';
-import * as config from '#backend/src/companion/config.ts';
-import { COMP, FILES } from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
+import { COMP, FILES } from '#backend/src/entry/companion/config.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as projects from '#backend/src/companion/projects.ts';
 import * as prompts from '#backend/src/companion/prompts.ts';
-import * as publish from '#backend/src/companion/publish.ts';
+import * as publish from '#backend/src/entry/companion/publish.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
 import * as state from '#backend/src/companion/state.ts';
 

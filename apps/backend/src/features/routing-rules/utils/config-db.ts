@@ -1,5 +1,5 @@
 // A companion's config.db brought to the current schema, with the copies kept before the hub first changes it.
-import type { Database } from 'bun:sqlite';
+import { Database } from 'bun:sqlite';
 import { CONFIG_MIGRATIONS, routingRules } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
@@ -18,6 +18,42 @@ export function renumber(db: SQLiteBunDatabase, ids: string[]): void {
   ids.forEach((id, n) => {
     db.update(routingRules).set({ position: n }).where(eq(routingRules.id, id)).run();
   });
+}
+
+// config.db read-only; `fallback` when it isn't there yet (nothing set) or can't be read now. Kept in SQLite's rollback
+// journal (not WAL): a WAL file made by the hub (root) can't be opened read-only by the companion.
+export function reading<T>(path: string, fallback: T, read: (db: SQLiteBunDatabase, tables: Set<string>) => T): T {
+  if (!existsSync(path)) return fallback;
+  let client: Database | undefined;
+  try {
+    client = new Database(path, { readonly: true });
+    client.run('pragma busy_timeout = 3000');
+    return read(drizzle({ client }), tablesOf(client));
+  } catch {
+    return fallback;
+  } finally {
+    client?.close();
+  }
+}
+
+// config.db for writing: made (or brought to the current schema, a copy of the Python hub's file kept first), the
+// write one transaction.
+export function writing<T>(dir: string, write: (db: SQLiteBunDatabase) => T): T {
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, 'config.db');
+  const existed = existsSync(path);
+  const client = new Database(path, { create: true });
+  try {
+    const db = upgraded(client, existed, dir);
+    let out: { value: T } | undefined;
+    db.transaction((tx) => {
+      out = { value: write(tx) };
+    });
+    if (!out) throw new Error('config.db: the write did not run');
+    return out.value;
+  } finally {
+    client.close();
+  }
 }
 
 // A config.db brought to the current schema, a Python hub's file copied first.

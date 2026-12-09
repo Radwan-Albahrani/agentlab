@@ -2,7 +2,7 @@
 // "@bot done" closes one, a renamed T3 chat renames its topic, a reply chain's root keeps its chain.
 import { agent, api, body, feed, fresh, joinGroup, say, setFeatures, sent, snapshot, topicOf, tg } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import { state } from '#backend/src/companion/state.ts';
 import * as t3 from '#backend/src/companion/t3.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';

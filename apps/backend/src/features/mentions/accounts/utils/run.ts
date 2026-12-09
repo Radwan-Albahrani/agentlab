@@ -14,7 +14,7 @@ import type { z } from 'zod';
 import type { Companion } from '@agentlab/core/accounts';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
-import * as companions from '../../../../accounts/companions.ts';
+import { records as companions } from '../../../companions/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';

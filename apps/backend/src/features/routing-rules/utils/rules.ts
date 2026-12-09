@@ -6,15 +6,14 @@ import { displayName } from '@agentlab/platform/cluster';
 import { APPS, apps, type View } from '../../agents/index.ts';
 import type { Ctx } from '../../display/index.ts';
 import type { Hub } from '../../../entry/hub/hub.ts';
-import { Refusal } from '../../../utils/answer.ts';
+import { answered, Refusal } from '../../../utils/answer.ts';
 import { text as str } from '../../../utils/shapes.ts';
 import type { Json } from '../../../hub/routes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.
 export function companionRouting(v: View, name: string): Json {
   const list = apps(v.ctx.cluster, name);
-  const config = v.hub.companions.config(name);
-  const r = config.routing(list);
+  const r = v.hub.rules.routing(v.hub.companions.folder(name), list);
   return {
     notices: r.notices,
     rules: r.rules,
@@ -41,8 +40,7 @@ export function companionRoutingTry(v: View, name: string, b: Json): Json {
     project: typeof b['project'] === 'string' ? b['project'] : '',
     text: typeof b['text'] === 'string' ? b['text'] : '',
   };
-  const config = v.hub.companions.config(name);
-  const r = config.routing(list);
+  const r = v.hub.rules.routing(v.hub.companions.folder(name), list);
   let rules = r.rules;
   const draftRaw = b['rule'];
   if (typeof draftRaw === 'object' && draftRaw !== null && !Array.isArray(draftRaw)) {
@@ -72,39 +70,47 @@ export function companionRoutingTry(v: View, name: string, b: Json): Json {
 }
 
 // What the owner chose, saved: each answers the toast text. The companion follows within seconds.
-export function setNotice(h: Hub, ctx: Ctx, name: string, b: Json): string {
+export async function setNotice(h: Hub, ctx: Ctx, name: string, b: Json): Promise<string> {
   const nice = displayName(ctx.cluster, name);
   const kind = str(b['kind']);
   const dest = str(b['dest']);
-  h.companions.config(name).setNotice(apps(ctx.cluster, name), nice, kind, dest, ctx.viewer.email);
+  const set = h.rules.setNotice(h.companions.folder(name), apps(ctx.cluster, name), nice, kind, dest, ctx.viewer.email);
+  await answered('hub.routing.set-notice', set);
   const where = dest === 'origin' ? 'where the work started' : dest === 'home' ? 'its home' : (APPS[dest] ?? dest);
   return `Saved: ${kind} notices go to ${where}. ${nice} follows it within seconds.`;
 }
 
-export function saveRule(h: Hub, ctx: Ctx, name: string, b: Json): string {
+export async function saveRule(h: Hub, ctx: Ctx, name: string, b: Json): Promise<string> {
   const isNew = !b['id'];
-  h.companions.config(name).saveRule(apps(ctx.cluster, name), b, ctx.viewer.email);
+  const save = h.rules.saveRule(h.companions.folder(name), apps(ctx.cluster, name), b, ctx.viewer.email);
+  await answered('hub.routing.save-rule', save);
   return `Rule ${isNew ? 'added' : 'saved'}. ${displayName(ctx.cluster, name)} follows it within seconds.`;
 }
 
-export function deleteRule(h: Hub, name: string, b: Json): string {
-  h.companions.config(name).deleteRule(str(b['id']));
+export async function deleteRule(h: Hub, name: string, b: Json): Promise<string> {
+  await answered('hub.routing.delete-rule', h.rules.deleteRule(h.companions.folder(name), str(b['id'])));
   return 'Rule deleted.';
 }
 
-export function moveRule(h: Hub, name: string, b: Json): string {
-  h.companions.config(name).moveRule(str(b['id']), b['up'] ? -1 : 1);
+export async function moveRule(h: Hub, name: string, b: Json): Promise<string> {
+  await answered('hub.routing.move-rule', h.rules.moveRule(h.companions.folder(name), str(b['id']), b['up'] ? -1 : 1));
   return 'Moved.';
 }
 
-export function setInstructions(h: Hub, ctx: Ctx, name: string, b: Json): string {
+export async function setInstructions(h: Hub, ctx: Ctx, name: string, b: Json): Promise<string> {
   const nice = displayName(ctx.cluster, name);
-  h.companions
-    .config(name)
-    .setInstructions(apps(ctx.cluster, name), nice, str(b['scope']), str(b['text']), ctx.viewer.email);
+  const set = h.rules.setInstructions(
+    h.companions.folder(name),
+    apps(ctx.cluster, name),
+    nice,
+    str(b['scope']),
+    str(b['text']),
+    ctx.viewer.email,
+  );
+  await answered('hub.routing.set-instructions', set);
   return `Saved. ${nice} follows them from its next new conversation.`;
 }
 
 export function instructionsOf(h: Hub, name: string): Json {
-  return { instructions: h.companions.config(name).instructions(h.companions.apps(name)) };
+  return { instructions: h.rules.instructions(h.companions.folder(name), h.companions.apps(name)) };
 }

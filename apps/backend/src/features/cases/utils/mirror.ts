@@ -9,7 +9,7 @@ import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
 import * as attachments from '../../../companion/attachments.ts';
 import { chat } from '../../channels/index.ts';
-import { COMP, NAME, isOwner, log } from '../../../companion/config.ts';
+import { COMP, NAME, isOwner, log } from '../../../entry/companion/config.ts';
 import { ATTACHMENT, COPY, type CopyState } from '../../../companion/fsm.ts';
 import { later, whenReachable } from '../../../companion/later.ts';
 import * as machine from '../../../companion/machine.ts';

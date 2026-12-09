@@ -10,7 +10,7 @@ import { z } from 'zod';
 import * as attachments from './attachments.ts';
 import { cases } from '../features/cases/index.ts';
 import { chat } from '../features/channels/index.ts';
-import * as config from './config.ts';
+import * as config from '../entry/companion/config.ts';
 import {
   AGENT,
   AGENT_DOWN_LIMIT,
@@ -24,7 +24,7 @@ import {
   isOwner,
   log,
   slackForGithub,
-} from './config.ts';
+} from '../entry/companion/config.ts';
 import { RETRY } from './fsm.ts';
 import * as jobs from './jobs.ts';
 import { later } from './later.ts';

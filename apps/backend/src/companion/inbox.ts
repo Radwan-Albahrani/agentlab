@@ -5,7 +5,7 @@
 // colleague; once taken on they are the owner talking to the companion, privately.
 import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
-import { COMP, dryRun, isOwner, log } from './config.ts';
+import { COMP, dryRun, isOwner, log } from '../entry/companion/config.ts';
 import { ASK } from './fsm.ts';
 import { later } from './later.ts';
 import * as machine from './machine.ts';

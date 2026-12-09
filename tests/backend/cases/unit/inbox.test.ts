@@ -10,7 +10,7 @@ import {
   slack,
 } from '../../support/companion/harness.ts';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { NAME } from '#backend/src/companion/config.ts';
+import { NAME } from '#backend/src/entry/companion/config.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as machine from '#backend/src/companion/machine.ts';

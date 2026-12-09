@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { companionPage, companionSecrets } from '#backend/src/hub/screens/companion.ts';
+import { companionPage, companionSecrets } from '#backend/src/features/companions/utils/screens.ts';
 import { COMPANION, OTHER } from '../../../support/hub/fixtures.ts';
 import { get, post, proved, testHub, viewAs, type Answer, type TestHub } from '../../../support/hub/harness.ts';
 

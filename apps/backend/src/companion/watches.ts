@@ -8,7 +8,7 @@ import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watc
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
-import { ID, log } from './config.ts';
+import { ID, log } from '../entry/companion/config.ts';
 import * as t3 from './t3.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 

@@ -7,7 +7,6 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { homedir } from 'node:os';
 import { ModelsView, TIERS, type Resolved, type Tier } from '@agentlab/core/models';
 import { dirname, join } from 'node:path';
-import { names } from '../../../agent-tools/companion/live.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 import { readSettings, SETTINGS } from './settings.ts';
 
@@ -264,14 +263,15 @@ function androidAvailable(): boolean {
   }
 }
 
-export function main(argv: readonly string[]): number {
+// companions: the names of this agent's live companion bots, for the notes.
+export function main(argv: readonly string[], companions: () => string[]): number {
   const [command, ...rest] = argv;
   if (command === 'codex' && rest.length === 2) {
     writeCodex(rest[0] ?? '', rest[1] ?? '');
     return 0;
   }
   if (command === 'notes' && rest.length === 1) {
-    writeNotes(rest[0] ?? '', homedir(), { android: androidAvailable(), companions: names() });
+    writeNotes(rest[0] ?? '', homedir(), { android: androidAvailable(), companions: companions() });
     return 0;
   }
   if (command === 'rtk' && rest.length === 0) {

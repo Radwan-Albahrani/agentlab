@@ -19,7 +19,7 @@ import {
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
-import { NAME } from '#backend/src/companion/config.ts';
+import { NAME } from '#backend/src/entry/companion/config.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';

@@ -3,7 +3,7 @@
 // (jobs.ts).
 import * as background from '@agentlab/platform/chat/later';
 import { ChannelAway, CHANNEL_CONNECT_S } from '../features/channels/index.ts';
-import { log } from './config.ts';
+import { log } from '../entry/companion/config.ts';
 import { touched } from './flush.ts';
 import * as t3 from './t3.ts';
 

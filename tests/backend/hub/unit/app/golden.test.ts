@@ -8,7 +8,7 @@ import { beforeAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { companionCases, companionPage } from '#backend/src/hub/screens/companion.ts';
+import { companionCases, companionPage } from '#backend/src/features/companions/utils/screens.ts';
 import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from '../../../support/hub/fixtures.ts';

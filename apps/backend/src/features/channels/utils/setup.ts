@@ -4,20 +4,11 @@ import { randomBytes } from 'node:crypto';
 import { adapter, isChatApp, sharable } from '@agentlab/core/chat-apps';
 import { SECRETS } from '@agentlab/platform/cluster';
 import { z } from 'zod';
-import * as companions from '../../../accounts/companions.ts';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
 
 export const READ_WAIT_MS = 30_000;
 export const CHANGE_WAIT_MS = 300_000; // agentctl changes the cluster and applies the stacks it touches
 export const ANSWER_MS = CHANGE_WAIT_MS + 30_000;
 export const WAIT_LIVE_MAX_S = 110; // under the relay's own timeout; call it again to wait longer
-
-// After a channel gave companion `name` its bot on the host: its record (by handle) names that bot, as `companion`
-// does, so the bridge finds the record by its container.
-export function botMade(ctx: Ctx, name: string): void {
-  const p = companions.find(ctx, name) ?? companions.ofContainer(ctx, name);
-  if (p && !p.container) companions.save(ctx, { id: p.id, container: name });
-}
 
 // --- what the host answers a list with (apps/host/src/watch/channel-reads.ts) ---------------------------------------
 

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { ClusterChannel } from '@agentlab/platform/cluster';
 import type { ChannelStatus, Directory } from '@agentlab/core/channels';
 import { newRequestId } from '@agentlab/platform/requests';
-import { intake } from '#backend/src/features/companions/host/utils/requests.ts';
+import { intake } from '#backend/src/features/companions/utils/requests.ts';
 import type { Reach } from '#backend/src/features/channels/utils/reads.ts';
 import { fakeHost, type Fake } from '../../support/host/helpers.ts';
 

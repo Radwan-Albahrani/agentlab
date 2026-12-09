@@ -2,7 +2,7 @@ import { fresh } from '../../../support/companion/harness.ts';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
-import { COMP } from '#backend/src/companion/config.ts';
+import { COMP } from '#backend/src/entry/companion/config.ts';
 import { STEPS, backupDir, migrate, type Step } from '#backend/src/companion/migrate.ts';
 
 let n = 0;

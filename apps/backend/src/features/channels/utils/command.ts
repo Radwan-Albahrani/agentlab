@@ -3,7 +3,7 @@
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { COMPANION_NAME } from '@agentlab/core/names';
 import { ChannelId, triggerProblem } from '@agentlab/core/channels';
-import { Exit } from '../../../agent-tools/companion/command.ts';
+import { Exit } from '../../../utils/exit.ts';
 import type { ChannelCommand } from '../cli.ts';
 
 export const USAGE = `channel: your owner's chat-app connections (channels), run by their channels service, and which of your

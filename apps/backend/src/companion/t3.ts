@@ -16,7 +16,7 @@ import {
 } from '@agentlab/core/bridge';
 import { say } from '@agentlab/platform/chat/when';
 import { epoch } from '@agentlab/platform/utils/time';
-import { AGENT_RESTART_S, BRIDGE, ID, log, secret } from './config.ts';
+import { AGENT_RESTART_S, BRIDGE, ID, log, secret } from '../entry/companion/config.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export type { Snapshot };

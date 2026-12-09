@@ -4,8 +4,8 @@ import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:t
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import * as config from '#backend/src/companion/config.ts';
-import { AGENT_FILES, NAME, log } from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
+import { AGENT_FILES, NAME, log } from '#backend/src/entry/companion/config.ts';
 import * as fmt from '@agentlab/platform/chat/telegram/format';
 import { TelegramError } from '@agentlab/platform/chat/telegram/link';
 import { RICH_LIMIT, RICH_MAX, CAPTION_LIMIT, TelegramTransport } from '@agentlab/platform/chat/telegram/transport';

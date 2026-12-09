@@ -10,7 +10,7 @@ import { issueById, issuesWhere, newId, saveIssue } from '../../../../docket/db/
 import { comments, history, issues, links, relations, type RequestPayload } from '../../../../docket/db/schema.ts';
 import { log } from '../../../../docket/history.ts';
 import { addNotice } from '../../../../docket/inbox.ts';
-import { brief } from '../../../../docket/utils/brief.ts';
+import { brief } from './brief.ts';
 import { projectsOf, statusById, statusesOf } from '../../../boards/index.ts';
 import type { RequestRow } from '../repository.ts';
 import { askStart, unapprovedBy } from './approval.ts';

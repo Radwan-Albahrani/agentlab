@@ -7,7 +7,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountsKey, accountsUrl, Agents } from '../../features/agents/index.ts';
 import { ChannelsApi, ChannelSettings } from '../../features/channels/index.ts';
-import { CompanionConfig } from '../../features/routing-rules/index.ts';
+import {
+  CompanionApi,
+  CompanionReader,
+  HubCompanions,
+  type HubCompanionsApi,
+} from '../../features/companions/index.ts';
+import {
+  RoutingRulesRepository,
+  RoutingRulesService,
+  type RoutingRulesApi,
+} from '../../features/routing-rules/index.ts';
 import type { Env } from './env.ts';
 import type { DisplayApi } from '../../features/display/index.ts';
 import { cancelledRuns, T3Activity } from '../../features/chats/hub/index.ts';
@@ -18,12 +28,11 @@ import { peopleOf } from '../../features/people/index.ts';
 import type { MapEntry, SecretStore } from '../../features/secrets/index.ts';
 import { importHubFiles } from '../../hub/import.ts';
 import { featuresOf } from '../../hub/layers.ts';
-import { Companions } from '../../hub/store/companions.ts';
 import { Computers } from '../../hub/store/computers.ts';
 import { Stacks } from '../../hub/store/stacks.ts';
-import { CompanionApi } from '../../hub/upstream/asks.ts';
 import { Changes } from '../../hub/upstream/changes.ts';
 import { Docket } from '../../hub/upstream/docket.ts';
+import { Effect, Layer } from 'effect';
 import { Host } from '../../utils/host-client.ts';
 import { MIGRATIONS, openDatabase } from '../../utils/database.ts';
 
@@ -38,7 +47,8 @@ export interface Hub {
   readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
   readonly changes: Changes; // what changed upstream, for every open tab
   readonly secrets: SecretStore;
-  readonly companions: Companions;
+  readonly companions: HubCompanionsApi;
+  readonly rules: RoutingRulesApi; // what the owner set for each companion's notices, routing and instructions: config.db
   readonly computers: Computers; // the computers agents use through agentlab-local, and the relay's view of them
   readonly stacks: Stacks;
   readonly display: DisplayApi;
@@ -100,11 +110,25 @@ export function makeHub(env: Env, parts: Parts): Hub {
     parts.fetch,
   );
   const channels = new ChannelsApi(env.secrets, parts.fetch);
-  const settings = new ChannelSettings(
-    channels,
-    cluster,
-    (name) => new CompanionConfig(join(env.companions, name)),
-    log,
+  const rules = Effect.runSync(
+    Effect.service(RoutingRulesService).pipe(
+      Effect.provide(RoutingRulesService.layer.pipe(Layer.provide(RoutingRulesRepository.layer))),
+    ),
+  );
+  const settings = new ChannelSettings(channels, cluster, rules, (name) => join(env.companions, name), log);
+  const companions = Effect.runSync(
+    Effect.service(HubCompanions).pipe(
+      Effect.provide(
+        HubCompanions.layer({
+          root: env.companions,
+          cluster,
+          agentsDir: env.agents,
+          secrets: features.secrets,
+          channelSettings: settings,
+          rendered: env.rendered,
+        }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(RoutingRulesService, rules), CompanionReader.layer))),
+      ),
+    ),
   );
   return {
     env,
@@ -116,7 +140,8 @@ export function makeHub(env: Env, parts: Parts): Hub {
     docket: new Docket(env.docketUrl, parts.fetch),
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     changes: new Changes(),
-    companions: new Companions(env.companions, cluster, env.agents, features.secrets, settings, env.rendered),
+    companions,
+    rules,
     computers: new Computers(env.data),
     stacks: new Stacks(env.rendered),
     ...features,

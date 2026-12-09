@@ -7,7 +7,7 @@ import * as attachments from './attachments.ts';
 import * as buttons from './buttons.ts';
 import { cases } from '../features/cases/index.ts';
 import { chat, slack } from '../features/channels/index.ts';
-import { COMP, NAME, dryRun, log, ownerIn } from './config.ts';
+import { COMP, NAME, dryRun, log, ownerIn } from '../entry/companion/config.ts';
 import * as gate from './gate.ts';
 import { later } from './later.ts';
 import * as ledger from './ledger.ts';

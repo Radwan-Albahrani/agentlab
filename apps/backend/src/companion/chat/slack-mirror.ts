@@ -2,7 +2,7 @@
 // exactly, its own blocks (rich text keeps every bit of formatting), attachments and files, under a head line with the
 // author's picture, where it was said (a link to it) and when. Everything here reads the Slack message itself
 // (ThreadMessage.native).
-import { NAME, log } from '../config.ts';
+import { NAME, log } from '../../entry/companion/config.ts';
 import { ATTACHMENT } from '../fsm.ts';
 import { mirror } from '../../features/cases/index.ts';
 import type { Attachment, Json, Task } from '../shapes.ts';

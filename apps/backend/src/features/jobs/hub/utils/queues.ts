@@ -20,7 +20,7 @@ import {
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { HubAsk, type AskBox } from '../../../../hub/upstream/asks.ts';
+import { HubAsk, type AskBox } from '../../../companions/index.ts';
 import { ASKS } from '../../../../utils/queue.ts';
 import {
   barkJob,

@@ -4,7 +4,7 @@
 import { Layer, ManagedRuntime } from 'effect';
 import { AlertsService } from '../features/alerts/host/index.ts';
 import { CleanupService } from '../features/cleanup/host/index.ts';
-import { CompanionsService } from '../features/companions/host/index.ts';
+import { RequestsService } from '../features/companions/index.ts';
 import { DepsService } from '../features/deps/index.ts';
 import { EventsRepository, EventsService } from '../features/events/index.ts';
 import { JobsService, type Queues } from '../features/jobs/host/index.ts';
@@ -17,7 +17,7 @@ import { HostContext, type Host } from '../entry/host/context.ts';
 export type HostServices =
   | AlertsService
   | CleanupService
-  | CompanionsService
+  | RequestsService
   | DepsService
   | EventsService
   | SecretsApplier
@@ -31,7 +31,7 @@ function hostLayer(host: Host): Layer.Layer<HostServices> {
   return Layer.mergeAll(
     AlertsService.layer,
     CleanupService.layer,
-    CompanionsService.layer,
+    RequestsService.layer,
     DepsService.layer,
     SecretsApplier.layer,
     StacksService.layer,

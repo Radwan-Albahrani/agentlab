@@ -1,7 +1,7 @@
 // What the companion keeps and shows is written when its work changed it, not on a timer: every piece of background
 // work and every job ends with `touched`, and the writer set by main saves the tasks and publishes the hub's rows once
 // for all the changes of that moment.
-import { log } from './config.ts';
+import { log } from '../entry/companion/config.ts';
 
 const SETTLE_MS = 50; // changes this close together are written once
 

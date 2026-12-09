@@ -21,6 +21,7 @@ export {
   undo,
   waitsOn,
 } from './utils/owner.ts';
+export { brief } from './utils/brief.ts';
 export { report } from './utils/report.ts';
 export { requestMissed as callMissed, requestSent as callSent } from './utils/requests.ts';
 export type { RunRow } from './utils/rows.ts';

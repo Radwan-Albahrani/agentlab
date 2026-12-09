@@ -22,7 +22,7 @@ import {
   log,
   mode,
   owner,
-} from '../companion/config.ts';
+} from './companion/config.ts';
 import * as decisions from '../companion/decisions.ts';
 import * as drafts from '../companion/drafts.ts';
 import { writeWith } from '../companion/flush.ts';
@@ -34,7 +34,7 @@ import { migrate } from '../companion/migrate.ts';
 import { mirror } from '../features/cases/index.ts';
 import * as outbox from '../companion/outbox.ts';
 import { polls } from '../features/posts/index.ts';
-import * as publish from '../companion/publish.ts';
+import * as publish from './companion/publish.ts';
 import * as requests from '../companion/requests.ts';
 import * as reviews from '../companion/reviews.ts';
 import { save, state } from '../companion/state.ts';
@@ -201,7 +201,7 @@ export async function run(): Promise<void> {
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   await schedule();
-  const api = (await import('../companion/api.ts')).build();
+  const api = (await import('./companion/api.ts')).build();
   await api.listen({ host: '0.0.0.0', port: API_PORT });
   void guarded('case conversations', () => mirror.backfill());
   writeWith(write);

@@ -13,7 +13,7 @@ import {
   listensOn,
   newId,
 } from '#backend/src/features/channels/utils/screens.ts';
-import { companionPage } from '#backend/src/hub/screens/companion.ts';
+import { companionPage } from '#backend/src/features/companions/utils/screens.ts';
 import {
   editCluster,
   post,

@@ -1,0 +1,112 @@
+// What a companion's owner chose for its notices, rules and instructions, kept in its config.db: checked as the
+// companion checks them, written by the hub alone, and a folder with none reads as the defaults without making one.
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect, Layer } from 'effect';
+import {
+  Refused,
+  RoutingRulesRepository,
+  RoutingRulesService,
+  type RoutingRulesApi,
+} from '#backend/src/features/routing-rules/index.ts';
+
+const base = mkdtempSync(join(tmpdir(), 'routing-rules-'));
+const APPS = ['slack', 'telegram'];
+let dir = '';
+let rules: RoutingRulesApi;
+let counter = 0;
+
+beforeEach(() => {
+  dir = join(base, `scout-${counter++}`);
+  mkdirSync(dir);
+  rules = Effect.runSync(
+    Effect.service(RoutingRulesService).pipe(
+      Effect.provide(RoutingRulesService.layer.pipe(Layer.provide(RoutingRulesRepository.layer))),
+    ),
+  );
+});
+
+afterAll(() => {
+  rmSync(base, { recursive: true, force: true });
+});
+
+const refusal = async (work: Effect.Effect<unknown, Refused>): Promise<string> => {
+  const error = await Effect.runPromise(Effect.flip(work));
+  expect(error).toBeInstanceOf(Refused);
+  return error.message;
+};
+
+const review = { match: { work: ['review'], came_in_on: 'slack' }, action: { do: 'notify', to: 'telegram' } };
+
+describe('the notices', () => {
+  test('read as where the work started until the owner chooses, and reading makes no config.db', () => {
+    expect(new Set(Object.values(rules.routing(dir, APPS).notices))).toEqual(new Set(['origin']));
+    expect(existsSync(join(dir, 'config.db'))).toBe(false);
+  });
+
+  test('go where the owner sends them, and a place the companion is not on is refused', async () => {
+    await Effect.runPromise(rules.setNotice(dir, APPS, 'Scout', 'approval', 'telegram', 'local'));
+    expect(rules.routing(dir, APPS).notices['approval']).toBe('telegram');
+    expect(await refusal(rules.setNotice(dir, APPS, 'Scout', 'approval', 'whatsapp', 'local'))).toBe(
+      'Scout is not on that app.',
+    );
+    expect(await refusal(rules.setNotice(dir, APPS, 'Scout', 'digest', 'home', 'local'))).toBe(
+      'That is not a kind of notice.',
+    );
+    expect(rules.routing(dir, ['slack']).notices['approval']).toBe('origin'); // telegram taken off: back to origin
+  });
+});
+
+describe('the rules', () => {
+  test('are added in order, replaced by their id, moved and deleted', async () => {
+    const first = await Effect.runPromise(rules.saveRule(dir, APPS, { ...review, note: 'Reviews' }, 'local'));
+    const second = await Effect.runPromise(
+      rules.saveRule(dir, APPS, { match: {}, action: { do: 'approval' } }, 'local'),
+    );
+    expect(rules.routing(dir, APPS).rules.map((r) => r.id)).toEqual([first, second]);
+    await Effect.runPromise(rules.saveRule(dir, APPS, { ...review, id: first, enabled: false }, 'local'));
+    expect(rules.routing(dir, APPS).rules.map((r) => [r.id, r.enabled])).toEqual([
+      [first, false],
+      [second, true],
+    ]);
+    await Effect.runPromise(rules.moveRule(dir, second, -1));
+    expect(rules.routing(dir, APPS).rules.map((r) => r.id)).toEqual([second, first]);
+    expect(await refusal(rules.moveRule(dir, 'gone', 1))).toBe('That rule is gone.');
+    await Effect.runPromise(rules.deleteRule(dir, second));
+    expect(rules.routing(dir, APPS).rules.map((r) => [r.id, r.position])).toEqual([[first, 0]]);
+  });
+
+  test('are refused as the companion would leave them out', async () => {
+    expect(
+      await refusal(
+        rules.saveRule(dir, APPS, { match: { came_in_on: 'whatsapp' }, action: { do: 'approval' } }, 'local'),
+      ),
+    ).toContain('does not run');
+    expect(await refusal(rules.saveRule(dir, APPS, { match: {}, action: { do: 'shout' } }, 'local'))).toContain(
+      'then must be',
+    );
+    expect(rules.routing(dir, APPS).rules).toEqual([]);
+  });
+});
+
+describe('the instructions and features', () => {
+  test("are the companion's and each app's, and too long a text is refused", async () => {
+    expect(rules.instructions(dir, APPS)).toEqual({ companion: '', slack: '', telegram: '' });
+    await Effect.runPromise(rules.setInstructions(dir, APPS, 'Scout', 'companion', ' Be brief. ', 'local'));
+    await Effect.runPromise(rules.setInstructions(dir, APPS, 'Scout', 'telegram', 'Answer in German.', 'local'));
+    expect(rules.instructions(dir, APPS)).toEqual({ companion: 'Be brief.', slack: '', telegram: 'Answer in German.' });
+    expect(await refusal(rules.setInstructions(dir, APPS, 'Scout', 'whatsapp', 'x', 'local'))).toContain(
+      'not on that app',
+    );
+    expect(await refusal(rules.setInstructions(dir, APPS, 'Scout', 'slack', 'x'.repeat(4001), 'local'))).toContain(
+      '4000',
+    );
+  });
+
+  test('a feature is kept for its app', () => {
+    rules.setFeature(dir, 'slack', 'errands', true, 'local');
+    expect(rules.features(dir)).toEqual({ slack: { errands: true } });
+  });
+});
