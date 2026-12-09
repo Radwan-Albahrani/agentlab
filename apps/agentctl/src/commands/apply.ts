@@ -4,17 +4,7 @@ import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { AGENT_HOME, within } from '@agentlab/platform/cluster';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
-import {
-  chmodSync,
-  chownSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-} from 'node:fs';
+import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentDir, NotAFolder, refused, withAgentFolder } from '../features/agents/index.ts';
 import { builder, channels, deploy, health, images, queueFolders, render } from '../features/stacks/index.ts';
@@ -643,63 +633,6 @@ export async function firewall(changed: string[], plan: Plan): Promise<void> {
   }
 }
 
-export const HOST_SERVICES = ['agentlab-watch.service', 'agentlab-throttle.service'];
-
-// When the host programs' code last changed: the newest source of apps/backend (every deploy target's code, which a
-// development checkout can't tell from the host's own) and the packages it runs on.
-export function codeChangedAt(folders: string[] = [join(REPO, 'apps', 'backend'), join(REPO, 'packages')]): number {
-  let newest = 0;
-  const walk = (dir: string): void => {
-    let names: string[];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      if (n === 'node_modules' || n === 'test' || n.endsWith('.test.ts')) continue;
-      const p = join(dir, n);
-      const st = statSync(p);
-      if (st.isDirectory()) walk(p);
-      else if (n.endsWith('.ts')) newest = Math.max(newest, st.mtimeMs / 1000);
-    }
-  };
-  for (const f of folders) walk(f);
-  return newest;
-}
-
-// When the unit last started (epoch), or null when it isn't running.
-export function startedAt(unit: string): number | null {
-  if (run(['systemctl', 'is-active', '-q', unit], { check: false })[0] !== 0) return null;
-  const [rc, out] = run(['systemctl', 'show', '--timestamp=unix', '-p', 'ActiveEnterTimestamp', '--value', unit], {
-    check: false,
-  });
-  return rc === 0 && out.trim().startsWith('@') ? Number(out.trim().slice(1)) : null;
-}
-
-// When the launcher switched `current` to the release this code runs from (git archive gives every file the commit's
-// time, so file times can't tell a switch); null when this isn't the current release, e.g. a development checkout.
-export function releaseSwitchedAt(release: string = install.RELEASE, repo: string = REPO): number | null {
-  try {
-    if (realpathSync(release) !== realpathSync(repo)) return null;
-    return lstatSync(release).mtimeMs / 1000;
-  } catch {
-    return null;
-  }
-}
-
-// Restart the watcher/throttle if they started before their code last changed.
-export async function hostServices(
-  plan: Plan,
-  changed: number = releaseSwitchedAt() ?? codeChangedAt(),
-): Promise<void> {
-  for (const unit of HOST_SERVICES) {
-    const since = startedAt(unit);
-    if (since !== null && since < changed)
-      await plan.do(`restart ${unit} onto its new code`, ['systemctl', 'restart', unit]);
-  }
-}
-
 // The next HTTPS step; a known gap (the sign-in app deleted by hand) is a warning, HTTPS stays and apply carries on.
 export async function finishHttps(cfg: Cluster, plan: Plan): Promise<void> {
   try {
@@ -771,7 +704,6 @@ export async function apply(
   await timed('units', () => {
     install.units(cfg, configPath, plan);
   });
-  await timed('host services', () => hostServices(plan));
   const intoPool = await timed('pool folders', () => poolfolders.ensure(cfg, plan, configPath));
   await timed('builder', () => builder.ensure(cfg, plan));
   await timed('host agent', () => hostagent.settle(cfg, plan, intoPool.has('host-agent')));

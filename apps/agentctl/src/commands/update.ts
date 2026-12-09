@@ -622,7 +622,10 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
     reloaded = await steps.run(
       'reload',
       () => reload.reload(cfg, plan, opts.sleep),
-      (r) => (r.restarted.length ? `${r.restarted.join(', ')} restarted in place` : 'no service needed a restart'),
+      (r) => {
+        const moved = [...r.restarted, ...r.host.map((u) => u.replace(/^agentlab-|\.service$/g, ''))];
+        return moved.length ? `${moved.join(', ')} restarted in place` : 'no service needed a restart';
+      },
     );
     // the companions come after the services they reach (the channels service, the hub), so none starts while one restarts
     templates = await template.updateAll(cfg, plan);
@@ -666,7 +669,11 @@ async function updateSteps(cfg: Cluster, configPath: string, opts: UpdateOptions
   const dependencies = deps.read(cfg);
   steps.mark('dependencies', deps.line(dependencies), !dependencies.held.length);
   const rolledOut =
-    built.length > 0 || deploy.DEPLOYED.size > 0 || reloaded.restarted.length > 0 || waited.updated.length > 0;
+    built.length > 0 ||
+    deploy.DEPLOYED.size > 0 ||
+    reloaded.restarted.length > 0 ||
+    reloaded.host.length > 0 ||
+    waited.updated.length > 0;
   const out = record(cfg, {
     scheduled,
     result,

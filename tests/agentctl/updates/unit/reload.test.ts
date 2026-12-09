@@ -6,7 +6,8 @@ import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts';
 import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
 import * as util from '#agentctl/src/utils/util.ts';
-import { Failed, Plan } from '#agentctl/src/utils/util.ts';
+import { Failed, Plan, REPO } from '#agentctl/src/utils/util.ts';
+import { importedFiles } from '@agentlab/platform/imports';
 import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
 
 let dir = '';
@@ -30,6 +31,9 @@ function release(name: string, edits: Record<string, string> = {}, layout: numbe
     [`${ENTRY}/docket.ts`]: `import '../docket/store.ts';\ndocket();`,
     'apps/backend/src/docket/store.ts': 'store();',
     [`${ENTRY}/channels.ts`]: 'channels();',
+    [`${ENTRY}/host.ts`]: `import '../features/jobs/worker.ts';\nhost();`,
+    'apps/backend/src/features/jobs/worker.ts': `new Worker(new URL('../deps/upgrade.ts', import.meta.url));`,
+    'apps/backend/src/features/deps/upgrade.ts': 'upgrade();',
     ...edits,
   };
   for (const [rel, text] of Object.entries(files)) {
@@ -45,10 +49,13 @@ function switchTo(name: string): void {
 }
 
 // The host as reload reads it: running containers per stack service, their health, and the restarts asked of Docker.
-function docker(opts: { unhealthy?: string[]; down?: string[]; unmounted?: string[]; running?: string[] } = {}): {
+function docker(
+  opts: { unhealthy?: string[]; down?: string[]; unmounted?: string[]; running?: string[]; stopped?: boolean } = {},
+): {
   restarted: string[][];
+  systemctl: string[][];
 } {
-  const calls = { restarted: [] as string[][] };
+  const calls = { restarted: [] as string[][], systemctl: [] as string[][] };
   const state = JSON.stringify({ Running: true, Restarting: false, StartedAt: 't', Health: { Status: 'healthy' } });
   spyOn(deploy, 'containers').mockImplementation((_cfg, stack, service) =>
     opts.down?.includes(`${stack}/${service}`) ? [] : [`c-${stack}-${service ?? ''}`],
@@ -63,6 +70,10 @@ function docker(opts: { unhealthy?: string[]; down?: string[]; unmounted?: strin
           : `${n} RUNNING pid 9, uptime 0:00:10`,
       );
       return [0, lines.join('\n')];
+    }
+    if (cmd[0] === 'systemctl') {
+      calls.systemctl.push(cmd);
+      return [opts.stopped && cmd[1] === 'is-active' ? 3 : 0, ''];
     }
     if (cmd[1] === 'exec') return [0, ''];
     if (cmd[1] !== 'inspect') return [0, ''];
@@ -124,6 +135,26 @@ describe('the key of a unit', () => {
     expect(key('f', 'docket')).toBe(key('a', 'docket'));
   });
 
+  test('the host units move with every file the host entry reaches, the worker and the program it starts included', () => {
+    release('a');
+    release('b', {
+      'apps/backend/src/features/jobs/worker.ts': `new Worker(new URL('../deps/upgrade.ts', import.meta.url));//`,
+    });
+    release('c', { 'apps/backend/src/features/deps/upgrade.ts': 'upgrade(2);' });
+    release('d', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
+    const key = (name: string): string =>
+      reload.codeKey(join(dir, name), { id: 'host', entry: `${ENTRY}/host.ts`, reads: [] });
+    expect(key('b')).not.toBe(key('a'));
+    expect(key('c')).not.toBe(key('a'));
+    expect(key('d')).toBe(key('a'));
+  });
+
+  test("the host entry's real files include the worker and the upgrade the watcher runs", () => {
+    const files = importedFiles(REPO, ['apps/backend/src/entry/host.ts']);
+    expect(files).toContain('apps/backend/src/features/jobs/host/utils/worker.ts');
+    expect(files).toContain('apps/backend/src/features/deps/utils/upgrade.ts');
+  });
+
   test("the services are the gate, the hub, Docket and each person's channels service", () => {
     expect(reload.units(cfg()).map((u) => u.id)).toEqual(['gate', 'hub', 'docket']);
     const c = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
@@ -151,6 +182,40 @@ describe('reload', () => {
     expect(out.containers).toEqual(['c-agentlab-core-hub']);
     expect(reload.recorded(c)['hub']?.release).toBe('b');
     expect(reload.recorded(c)['gate']?.release).toBe('a');
+  });
+
+  test('a change to the watcher worker, or to the program it starts, restarts the host units; no other change does', async () => {
+    const restarts = (calls: { systemctl: string[][] }): string[] =>
+      calls.systemctl.filter((c) => c[1] === 'restart').map((c) => c.at(-1) ?? '');
+    const worker = 'apps/backend/src/features/jobs/worker.ts';
+    const upgrade = 'apps/backend/src/features/deps/upgrade.ts';
+    const c = cfg();
+    const step = async (name: string, edits: Record<string, string>): Promise<string[]> => {
+      mock.restore();
+      spyOn(util.clock, 'now').mockImplementation(() => now);
+      release(name, edits);
+      switchTo(name);
+      const calls = docker();
+      await reload.reload(c, new Plan(false), sleep, dir);
+      return restarts(calls);
+    };
+    const units = ['agentlab-watch.service', 'agentlab-throttle.service'];
+    expect(await step('a', {})).toEqual(units); // none recorded yet: the units may run an older release
+    expect(await step('b', { 'README.md': 'docs' })).toEqual([]);
+    expect(await step('c', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` })).toEqual([]);
+    expect(await step('d', { [worker]: `new Worker(new URL('../deps/upgrade.ts', import.meta.url));//` })).toEqual(
+      units,
+    );
+    expect(await step('e', { [upgrade]: 'upgrade(2);' })).toEqual(units);
+    expect(reload.recorded(c)['host']?.release).toBe('e');
+  });
+
+  test('a host unit that is not running is not started by a reload', async () => {
+    release('a');
+    switchTo('a');
+    const calls = docker({ stopped: true });
+    await reload.reload(cfg(), new Plan(false), sleep, dir);
+    expect(calls.systemctl.filter((c) => c[1] === 'restart')).toEqual([]);
   });
 
   test('a release nothing of which a service runs changes restarts nothing', async () => {
@@ -221,7 +286,7 @@ describe('reload', () => {
     switchTo('old');
     const calls = docker();
     const out = await reload.reload(cfg(), new Plan(false), sleep, dir);
-    expect(out).toEqual({ restarted: [], recorded: [], containers: [] });
+    expect(out).toEqual({ host: [], restarted: [], recorded: [], containers: [] });
     expect(calls.restarted).toEqual([]);
   });
 
