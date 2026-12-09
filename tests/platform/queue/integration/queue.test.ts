@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { jobs } from '@agentlab/core/jobs';
 import { useContracts } from '../../../../packages/platform/src/rpc/fastify.ts';
 import { client } from '@agentlab/core';
-import type { Job, Queue, Worker } from 'bullmq';
+import { UnrecoverableError, type Job, type Queue, type Worker } from 'bullmq';
 import Fastify from 'fastify';
 import { z } from 'zod';
 import { serveJobs } from '../../../../packages/platform/src/queue/fastify.ts';
@@ -438,5 +438,32 @@ describe.skipIf(!socket)('on a real queue', () => {
     );
     await stopWorkers([worker]);
     expect(await recoverStalled(queue)).toEqual([]);
+  }, 30_000);
+
+  test('a job that stalls out again after a retry is retried again, as many times as it has attempts', async () => {
+    const { name, queue } = fresh();
+    const gone = defineJob({ queue: name, name: 'gone', schema: z.object({}), title: () => 'Gone' });
+    const worker = workerOf(
+      name,
+      [
+        handle(gone, () => {
+          throw new UnrecoverableError(STALLED); // as BullMQ fails a job that stalled too often: no retry of its own
+        }),
+      ],
+      connection(socket),
+    );
+    open.push(worker);
+    const job = must(await add(queue, gone, {}, { attempts: 3 }));
+    const failed = () =>
+      until(
+        () => job.getState(),
+        (s) => s === 'failed',
+      );
+    for (let again = 1; again <= 3; again++) {
+      await failed();
+      expect(await recoverStalled(queue)).toEqual([job.id ?? '']); // a restart a long run lived through, again
+    }
+    await failed();
+    expect(await recoverStalled(queue)).toEqual([]); // 3 attempts, 3 retries: a run that always fails stays failed
   }, 30_000);
 });
