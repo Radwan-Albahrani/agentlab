@@ -38,7 +38,7 @@ import {
   relations,
   subscribers,
 } from '#backend/src/features/issues/index.ts';
-import { runView } from '#backend/src/features/runs/docket/index.ts';
+import { runView } from '#backend/src/features/runs/index.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/docket/helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);

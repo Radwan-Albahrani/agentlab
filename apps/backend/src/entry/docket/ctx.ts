@@ -7,7 +7,7 @@ import type { BoardsApi } from '../../features/boards/index.ts';
 import type { CommentsApi, commentsOf } from '../../features/comments/index.ts';
 import type { CompanionViewApi } from '../../features/companions/index.ts';
 import type { IssuesApi, keepKeys, moveOrphaned } from '../../features/issues/index.ts';
-import type { askCompanion, MentionsStore, mentionsOf } from '../../features/mentions/docket/index.ts';
+import type { askCompanion, MentionViewStore, mentionsOf } from '../../features/mentions/index.ts';
 import type { PeopleApi } from '../../features/people/index.ts';
 import type {
   archived,
@@ -20,7 +20,7 @@ import type {
   resumeOf,
   runOf,
   runsOf,
-  RunsApi,
+  RunViewsApi,
   slotsAhead,
   startWhy,
   stopRun,
@@ -28,7 +28,7 @@ import type {
   unblocked,
   waitingOnAll,
   waitsOn,
-} from '../../features/runs/docket/index.ts';
+} from '../../features/runs/index.ts';
 import type { addNotice, followers, tellClosed } from '../../docket/inbox.ts';
 import type { DocketBase } from './base.ts';
 
@@ -69,8 +69,8 @@ export interface Ctx extends DocketBase {
   boards: BoardsApi;
   issues: IssuesApi;
   comments: CommentsApi;
-  runs: RunsApi;
-  mentions: MentionsStore;
+  runs: RunViewsApi;
+  mentions: MentionViewStore;
 }
 
 // The Ctx as a service, for the features that work with every part of the service (files, the board and issue reads).

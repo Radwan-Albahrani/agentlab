@@ -15,7 +15,7 @@ import {
 } from '#backend/src/features/boards/index.ts';
 import { comment, react } from '#backend/src/features/comments/index.ts';
 import { addLink, createIssue, editIssue, historyOf, moveIssue, relate } from '#backend/src/features/issues/index.ts';
-import { runOf } from '#backend/src/features/runs/docket/index.ts';
+import { runOf } from '#backend/src/features/runs/index.ts';
 import { connected, boardOf } from '../../support/docket/linear-fake.ts';
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '../../support/docket/helpers.ts';
 

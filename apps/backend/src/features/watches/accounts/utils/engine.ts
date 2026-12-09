@@ -26,7 +26,7 @@ import type { Chats } from '../../../chats/index.ts';
 import { pulls, records, viewed } from '../../../github/index.ts';
 import { handoverOver, moveHandover } from '../../../reviews/index.ts';
 import type { Workspace } from '../../../workspace/index.ts';
-import { going, pause } from '../../../../accounts/utils/stopping.ts';
+import { going, pause } from '../../../../utils/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs } from './cadence.ts';
 import { APPROVAL_REQUIRED, type Pending, type WatchChats } from './chats.ts';

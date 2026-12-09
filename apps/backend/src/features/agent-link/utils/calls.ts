@@ -2,8 +2,8 @@
 // other call is a run's.
 import type { Ctx } from '../../../entry/docket/ctx.ts';
 import type { DispatchData } from '../../../docket/jobs/defs.ts';
-import { mentionRetrying, mentionUnreached } from '../../mentions/docket/index.ts';
-import { retrying as runRetrying, unreached as runUnreached } from '../../runs/docket/index.ts';
+import { mentionRetrying, mentionUnreached } from '../../mentions/index.ts';
+import { retrying as runRetrying, unreached as runUnreached } from '../../runs/index.ts';
 
 export async function unreached(ctx: Ctx, d: DispatchData, why: string): Promise<void> {
   if (d.call === 'runMention') await mentionUnreached(ctx, d, why);

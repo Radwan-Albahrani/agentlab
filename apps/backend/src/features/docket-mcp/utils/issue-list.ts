@@ -3,7 +3,7 @@ import { priorityRank } from '@agentlab/core/docket-model';
 import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
 import { assignedTo, boardOf, type AgentWho } from '../../boards/index.ts';
 import { identifier, type IssueRow } from '../../issues/index.ts';
-import { closed, waitingOn } from '../../runs/docket/index.ts';
+import { closed, waitingOn } from '../../runs/index.ts';
 import { cursorOf, num, priorityOf, str, type Args } from './args.ts';
 import { issueOf, visible } from './scope.ts';
 import { brief, tidy } from './view.ts';

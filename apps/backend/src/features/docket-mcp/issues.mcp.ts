@@ -16,7 +16,7 @@ import {
   removeLink,
   unrelate,
 } from '../issues/index.ts';
-import { closed, isRunning, runOf } from '../runs/docket/index.ts';
+import { closed, isRunning, runOf } from '../runs/index.ts';
 import { FIELDS, FILTERS, ISSUE, num, str } from './utils/args.ts';
 import { fieldsOf, newIssue } from './utils/issue-fields.ts';
 import { listIssues } from './utils/issue-list.ts';

@@ -73,6 +73,7 @@ export {
 } from './utils/issues.ts';
 export { keepKeys, moveOrphaned } from './utils/board-changes.ts';
 export { identifier } from './utils/identifier.ts';
+export { issueBrief } from './utils/brief.ts';
 export { takeNumber } from './utils/number.ts';
 export { moveIssues, type MoveOutcome } from './utils/move.ts';
 export { positionBefore } from './utils/positions.ts';

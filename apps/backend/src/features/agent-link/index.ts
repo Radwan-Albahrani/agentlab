@@ -8,4 +8,3 @@ export { AGENT_CALLS, type AgentClient, type LinkOptions } from './link.client.t
 export { backoffMs, linkMachine, MAX_BACKOFF_MS, type LinkEvent } from './machine.ts';
 export { AgentLinks, type LinksApi } from './service.ts';
 export { retrying, unreached } from './utils/calls.ts';
-export { keyMatches } from './utils/key.ts';

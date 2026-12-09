@@ -12,7 +12,7 @@ import { toMs } from '@agentlab/platform/utils/time';
 import type { Model } from '@agentlab/t3';
 import type { Features } from '../../../accounts/layers.ts';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { keyMatches } from '../../agent-link/index.ts';
+import { keyMatches } from '../../../utils/key.ts';
 import { records as companions } from '../../companions/index.ts';
 import type { Run } from '../runtime.controller.ts';
 import { bridgeFailure } from './answer.ts';
