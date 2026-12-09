@@ -245,10 +245,12 @@ export function fixPrompt(o: {
 ${o.also.map((a) => `- "${a.title}": ${a.summary}${a.url ? ` (${a.url})` : ''}`).join('\n')}\n`
     : '';
   return `Your triage says ${watch.repo}#${watch.number} caused this: ${o.summary}
-${together}First look for an open pull request in ${watch.repo} that already fixes ${o.also.length ? 'them' : 'it'} (a colleague may
-have opened one): search the open PRs by the error's text, by the files involved and by the issue's key, and read the
-candidates' diffs. If one really fixes ${o.also.length ? 'all of them' : 'it'}, don't draft a duplicate: write ${o.handover} as
-{"adopt": <that PR's number>} and end your turn. Change nothing on it and post nothing on it.
+${together}First look for a pull request in ${watch.repo} that already fixes ${o.also.length ? 'them' : 'it'}: an open one (a colleague may
+have opened one) or one already merged (the owner or a colleague may have fixed it minutes ago). Search the open PRs and
+the recent merges on the default branch by the error's text, by the files involved and by the issue's key, and read the
+candidates' diffs. If one really fixes ${o.also.length ? 'all of them' : 'it'}, merged or not, don't draft a duplicate: write ${o.handover} as
+{"adopt": <that PR's number>} and end your turn. An already merged PR counts: it is followed to production. Change
+nothing on it and post nothing on it.
 Otherwise fix ${o.also.length ? 'them' : 'it'} now, through the normal flow:
 - Do the work in a child thread T3 gives its own worktree (delegate_task with isolation "worktree"), off the default
   branch of ${watch.repo}; it pushes a branch.
@@ -376,6 +378,8 @@ export const say = {
     `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : 'what broke'}. Merge it?`,
   adopting: (w: WatchRow, by: string, fixUrl: string) =>
     `${chatText(by, 40)} already opened a fix for ${pr(w)}: ${fixUrl}. Reviewing it instead of drafting another; nothing is posted on it.`,
+  adoptedMerged: (w: WatchRow, by: string, fixUrl: string) =>
+    `${chatText(by, 40)}'s fix for ${pr(w)} is already merged: ${fixUrl}. Following it to production.`,
   adoptedChanges: (w: WatchRow, by: string, fixUrl: string, hub: string) =>
     `The review of ${chatText(by, 40)}'s fix for ${pr(w)} asks for changes: ${fixUrl}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub.${onHub(hub)}`,
   adoptedLive: (w: WatchRow, fixUrl: string) =>

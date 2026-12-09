@@ -18,6 +18,7 @@ const EVENTS: FixEvent[] = [
   { type: 'covered', by: 'w1/broke/a', summary: 'the same retry bug' },
   { type: 'pr_opened', pr: PR, sha: 'f00d' },
   { type: 'adopted', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry' },
+  { type: 'adopted_merged', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry', mergedBy: 'sara-gh' },
   { type: 'moved', sha: 'feed' },
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
@@ -41,7 +42,7 @@ const STOP = { stopped: 'dismissed' } as const;
 // released, confirmed) is refused here
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
-  ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', failed: 'failed', ...STOP }],
+  ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', adopted_merged: 'merged', failed: 'failed', ...STOP }],
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', ...STOP }],
@@ -108,6 +109,21 @@ describe('the fix machine', () => {
       1_800_000_000,
     ]);
     expect(fixState(moveFix(adopted, { type: 'confirmed' }))).toBe('confirmed');
+  });
+
+  test('a PR already merged when it is adopted skips the review and the offer, and goes on to production', () => {
+    const merged = [
+      { type: 'verdict', verdict: 'ours', summary: 'x' },
+      EVENTS.find((e) => e.type === 'adopted_merged'),
+    ].reduce((s, e) => moveFix(s, e as FixEvent), freshFix());
+    expect([fixState(merged), merged.context.adopted, merged.context.sha, merged.context.by]).toEqual([
+      'merged',
+      { by: 'yosef-gh', title: 'fix: guard the retry' },
+      'c0de',
+      'sara-gh',
+    ]);
+    const released = moveFix(merged, { type: 'released', at: 1_800_000_000 });
+    expect(fixState(moveFix(released, { type: 'confirmed' }))).toBe('confirmed');
   });
 
   test('a changes verdict on an adopted PR is not offered for Merge; a moved head clears the review', () => {

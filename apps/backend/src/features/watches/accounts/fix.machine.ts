@@ -9,7 +9,8 @@
 // set): the chat reviews it without posting anything on it, a changes verdict asks nothing of the owner but to read the
 // findings (changes_asked; they may merge it on GitHub), a head that moves is reviewed again (moved), and once it is
 // merged, by the owner's Merge or on GitHub, it goes on to released (in production) and confirmed (a check after its
-// release no longer saw the issue). Pure; the hit's row keeps the snapshot.
+// release no longer saw the issue). A PR that fixes it and is already merged, a colleague's or the owner's own, is
+// adopted straight into merged (adopted_merged) and followed the same way. Pure; the hit's row keeps the snapshot.
 import type { FixState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
@@ -47,6 +48,7 @@ export type FixEvent =
   | { type: 'covered'; by: string; summary: string } // ours too, but the fix PR of the hit `by` fixes it together
   | { type: 'pr_opened'; pr: FixPr; sha: string }
   | { type: 'adopted'; pr: FixPr; sha: string; by: string; title: string } // an open PR of someone else fixes it
+  | { type: 'adopted_merged'; pr: FixPr; sha: string; by: string; title: string; mergedBy: string } // a PR that fixes it is already merged
   | { type: 'moved'; sha: string } // an adopted PR's head moved: it is reviewed again
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; url: string; sha: string; findings?: string } // sha: the commit the review saw
   | { type: 'review_skipped'; why: string } // no companion could review it: the owner reads it themselves
@@ -83,7 +85,7 @@ export const fixMachine = setup({
     ),
     pr: assign(({ event }) => (event.type === 'pr_opened' ? { pr: event.pr, sha: event.sha } : {})),
     adopt: assign(({ event }) =>
-      event.type === 'adopted'
+      event.type === 'adopted' || event.type === 'adopted_merged'
         ? { pr: event.pr, sha: event.sha, adopted: { by: event.by.slice(0, 100), title: event.title.slice(0, 300) } }
         : {},
     ),
@@ -108,7 +110,9 @@ export const fixMachine = setup({
         ? { by: event.by, approval: event.approval }
         : event.type === 'decline'
           ? { by: event.by }
-          : {},
+          : event.type === 'adopted_merged'
+            ? { by: event.mergedBy }
+            : {},
     ),
     why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500) } : {})),
   },
@@ -146,6 +150,7 @@ export const fixMachine = setup({
       on: {
         pr_opened: { target: 'pr_open', actions: 'pr' },
         adopted: { target: 'pr_open', actions: 'adopt' },
+        adopted_merged: { target: 'merged', actions: ['adopt', 'by'] }, // in already: no review, no Merge offer
         failed: { target: 'failed', actions: 'why' },
         ...STOPPED,
       },

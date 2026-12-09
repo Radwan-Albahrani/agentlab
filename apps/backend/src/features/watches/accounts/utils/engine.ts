@@ -1286,23 +1286,27 @@ async function ownerLogin(gh: Gh): Promise<string> {
 // The fix PR the chat handed over is the one it was asked for: in the watched repository, and either the owner's own
 // draft opened since the fix started (decision 8), or, when it was handed over as `adopt` or is someone else's, a PR
 // that is open and ready to merge, which the watch adopts (decision 18: `adopted` says by whom); else why not (a
-// hand-over can name any PR).
+// hand-over can name any PR). One already merged, the owner's or a colleague's, is the best case: it is adopted as
+// merged (`mergedBy` says by whom) and followed to production.
 export async function fixRefused(
   d: WatchDeps,
   w: store.WatchRow,
   pr: { repo: string; number: number },
   since: number,
   adopt = false,
-): Promise<{ why: string } | { head: string; adopted: Adopted | null }> {
+): Promise<{ why: string } | { head: string; adopted: Adopted | null; mergedBy?: string }> {
   if (pr.repo !== w.repo) return { why: `the fix is in ${pr.repo}, not ${w.repo}` };
   const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
   if (!info) return { why: `GitHub did not show ${pr.repo}#${pr.number}` };
   const login = await ownerLogin(d.gh);
   if (!login) return { why: `#${pr.number} is not the owner’s PR` };
   if (!info.head) return { why: `GitHub showed no head commit for #${pr.number}` }; // a merge is always pinned to one
+  if (info.state === 'MERGED') {
+    if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
+    return { head: info.head, adopted: { by: info.author, title: info.title }, mergedBy: info.mergedBy || 'someone' };
+  }
   if (adopt || info.author !== login) {
     if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
-    if (info.state === 'MERGED') return { why: `#${pr.number} is already merged` };
     if (info.state === 'CLOSED') return { why: `#${pr.number} was closed without merging` };
     if (info.draft) return { why: `#${pr.number} is still a draft, so it can’t be merged yet` };
     return { head: info.head, adopted: { by: info.author, title: info.title } };
@@ -1366,6 +1370,24 @@ export async function fix(
       return;
     }
     const pr = { repo: named.repo, number: named.number, url: prLink(named) };
+    if (checked.adopted && checked.mergedBy) {
+      store.moveFixRow(d, hit.id, {
+        type: 'adopted_merged',
+        pr,
+        sha: checked.head,
+        mergedBy: checked.mergedBy,
+        ...checked.adopted,
+      });
+      store.moveIf(d, w.id, { type: 'fix_over' });
+      store.log(
+        d,
+        w.id,
+        'the agent',
+        `adopted ${checked.adopted.by}'s fix #${pr.number}, already merged: following it to production`,
+      );
+      store.notify(d, w.id, 'fix', prompts.say.adoptedMerged(w, checked.adopted.by, pr.url));
+      return;
+    }
     if (checked.adopted) {
       store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: checked.head, ...checked.adopted });
       store.log(d, w.id, 'the agent', `adopted ${checked.adopted.by}'s fix ${pr.url}`);
