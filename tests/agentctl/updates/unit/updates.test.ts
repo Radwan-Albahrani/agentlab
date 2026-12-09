@@ -1002,7 +1002,7 @@ describe('HostServices', () => {
         if (cmd[0] !== 'systemctl') return [1, ''];
         return [0, cmd[1] === 'show' ? '@1' : ''];
       });
-      spyOn(images, 'present').mockReturnValue(true);
+      spyOn(images, 'absent').mockReturnValue([]);
       spyOn(storagegc.host, 'df').mockReturnValue(null);
       try {
         await apply.apply(config.load(path), path, true, null, false, only && new Set(only), false, inPlace);
