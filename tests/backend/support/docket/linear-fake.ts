@@ -2,9 +2,11 @@
 // issues with their relations, links, comments and history, and a board connected to it.
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
+import { Effect, Layer } from 'effect';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Docket, type DocketBase } from '#backend/src/entry/docket/base.ts';
 import type { LinearPerson } from '#backend/src/features/boards/index.ts';
 import { issueLinear, type LinearRef } from '#backend/src/features/issues/index.ts';
 import type {
@@ -15,9 +17,10 @@ import type {
   LinearStateRow,
   LinearTeam,
   LinearUploadTarget,
-} from '#backend/src/features/linear-sync/linear.client.ts';
-import type { LinearDeps } from '#backend/src/features/linear-sync/utils/deps.ts';
-import { importStates, setKey, setSettings } from '#backend/src/features/linear-sync/utils/settings.ts';
+} from '#backend/src/features/linear/linear.client.ts';
+import { LinearRepository, type LinearStore } from '#backend/src/features/linear/repository.ts';
+import type { LinearEnv } from '#backend/src/features/linear/utils/deps.ts';
+import { importStates, setKey, setSettings } from '#backend/src/features/linear/utils/settings.ts';
 import { SARA, person, teamBoard, world, type World } from './helpers.ts';
 
 export const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
@@ -256,12 +259,22 @@ export class FakeLinear implements LinearApi {
   }
 }
 
-export async function setup(key = 'ENG'): Promise<{ w: World; linear: FakeLinear; deps: LinearDeps; board: string }> {
+// The Linear feature's rows, over a service's database.
+export function storeOf(base: DocketBase): LinearStore {
+  return Effect.runSync(
+    Effect.service(LinearRepository).pipe(
+      Effect.provide(LinearRepository.layer.pipe(Layer.provide(Layer.succeed(Docket, base)))),
+    ),
+  );
+}
+
+export async function setup(key = 'ENG'): Promise<{ w: World; linear: FakeLinear; deps: LinearEnv; board: string }> {
   const w = world();
   w.clock.now = Date.parse('2026-12-02T00:00:00Z');
   const board = await teamBoard(w, key);
   const linear = new FakeLinear();
-  const deps: LinearDeps = {
+  const deps: LinearEnv = {
+    store: storeOf(w.ctx),
     secrets: mkdtempSync(join(tmpdir(), 'docket-secrets-')),
     api: (apiKey) => {
       linear.keys.push(apiKey);

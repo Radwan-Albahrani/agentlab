@@ -10,10 +10,11 @@ import { botMade } from '#backend/src/features/companions/utils/records.ts';
 import { newChannelId } from '#backend/src/features/channels/utils/setup.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { Effect } from 'effect';
+import Fastify from 'fastify';
 import { chats } from '#backend/src/accounts/db/index.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
 import { DocketLink } from '#backend/src/features/agent-link/agent.client.ts';
-import { ensureKey, relayServer } from '#backend/src/accounts/docket/relay.ts';
+import { ensureKey, RelayController } from '#backend/src/features/docket-mcp/index.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
 
@@ -346,12 +347,13 @@ test("only the agent's own chats get the channels tools, with this agent's key",
   );
   const key = ensureKey(ctx);
   const host = new FakeHost();
-  const app = relayServer(
+  const app = Fastify();
+  new RelayController(
     ctx,
     owners,
     new DocketLink(ctx, () => Promise.resolve()),
     new ChannelsMcp(new ChannelTools(host.ask)),
-  );
+  ).register(app);
   const call = (thread: string, auth = key) =>
     app.inject({
       method: 'POST',

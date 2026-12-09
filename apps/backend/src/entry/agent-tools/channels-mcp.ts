@@ -1,3 +1,3 @@
-import { CHANNELS, main, relay } from '../../agent-tools/docket-mcp.ts';
+import { CHANNELS, main } from '../../utils/stdio-relay.ts';
 
-await main(undefined, undefined, undefined, (line, thread) => relay(line, thread, CHANNELS));
+await main(CHANNELS);

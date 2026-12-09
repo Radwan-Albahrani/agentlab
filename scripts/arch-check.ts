@@ -34,7 +34,7 @@ export const ENTRIES: Record<string, string[]> = {
   hub: words(
     'people display secrets agents companions channels chats pairing routing-rules inbox push alerts overview jobs stacks storage cleanup deploys computers',
   ),
-  docket: words('people boards issues comments files linear-sync agent-link runs mentions companions inbox docket-mcp'),
+  docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
     'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github',
   ),
@@ -42,7 +42,7 @@ export const ENTRIES: Record<string, string[]> = {
   channels: words('channels'),
   gate: words('sessions pairing'),
   host: words('alerts channels cleanup companions deps jobs deploys secrets stacks storage throttle'),
-  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions docket-mcp'),
+  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions'),
 };
 
 const SERVICE_FILE = /^(?:[\w-]+\.)?service\.ts$/;

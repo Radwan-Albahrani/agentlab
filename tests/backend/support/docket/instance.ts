@@ -16,9 +16,10 @@ import type { JobInfo } from '#backend/src/entry/docket/base.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
 import { FileStore } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
-import type { LinearApi, LinearTeam } from '#backend/src/features/linear-sync/linear.client.ts';
-import { runImport } from '#backend/src/features/linear-sync/utils/settings.ts';
+import type { LinearApi, LinearTeam } from '#backend/src/features/linear/linear.client.ts';
+import { runImport } from '#backend/src/features/linear/utils/settings.ts';
 import { report, runView } from '#backend/src/features/runs/docket/index.ts';
+import { storeOf } from './linear-fake.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 const ADMIN = 'admin@example.com';
@@ -502,7 +503,8 @@ app.post('/test/import', async (req) => {
   const board = jobs.imports.at(-1)?.board;
   const b = req.body as { state: JobView['state']; done?: number; total?: number; reason?: string };
   if (!jobs.importView || !board) return { ok: false };
-  if (b.state === 'completed') await runImport(ctx, linear, board, true, () => Promise.resolve());
+  if (b.state === 'completed')
+    await runImport(ctx, { ...linear, store: storeOf(ctx) }, board, true, () => Promise.resolve());
   jobs.importView = {
     ...jobs.importView,
     state: b.state,

@@ -34,7 +34,7 @@ import {
 } from '#backend/src/features/runs/docket/index.ts';
 import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
 import { AgentLinkController } from '#backend/src/features/agent-link/index.ts';
-import { Mcp } from '#backend/src/docket/mcp/server.ts';
+import { mcpOf } from '#backend/src/docket/services.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../../support/docket/helpers.ts';
 
 const OMARS = { kind: 'agent', agent: 'omar' } as const;
@@ -537,7 +537,7 @@ describe('stopping a run', () => {
     await say(w, issue.id, 'planning');
     w.tick();
     await stop(w.ctx, person(OMAR), w.ctx.issues.get(issue.id));
-    const link = new AgentLinkController(w.ctx, new Mcp(w.ctx)).handlers('omar');
+    const link = new AgentLinkController(w.ctx, mcpOf(w.ctx)).handlers('omar');
     const overLink = (stage: Stage, state: Halt) => {
       w.tick();
       return link.report({

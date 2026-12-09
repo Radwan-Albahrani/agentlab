@@ -24,7 +24,7 @@ import {
   linearResync,
   linearSync,
   RESYNC_PATTERN,
-} from '../../features/linear-sync/index.ts';
+} from '../../features/linear/index.ts';
 import {
   DEFS,
   dispatch,

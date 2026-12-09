@@ -11,7 +11,7 @@ import { buildApp } from '#backend/src/docket/app.ts';
 import { createBoard, setMember } from '#backend/src/features/boards/index.ts';
 import { FileStore, safeName, sniff } from '#backend/src/features/files/index.ts';
 import { createIssue, issues, linksOf, saveLink } from '#backend/src/features/issues/index.ts';
-import type { LinearDeps } from '#backend/src/features/linear-sync/utils/deps.ts';
+import type { LinearDeps } from '#backend/src/features/linear/utils/deps.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/docket/helpers.ts';
 import { boardOf, connected } from '../../support/docket/linear-fake.ts';
 

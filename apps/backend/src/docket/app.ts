@@ -9,7 +9,7 @@ import { unreadOf } from './inbox.ts';
 import type { DispatchData } from './jobs/defs.ts';
 import type { Workers } from '../entry/docket/queue.ts';
 import { unreached, type LinksApi } from '../features/agent-link/index.ts';
-import type { LinearSyncService } from '../features/linear-sync/index.ts';
+import type { LinearOps } from '../features/linear/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from '../features/issues/index.ts';
 import { callMissed, callSent, mergeOkRan, stuckRan } from '../features/runs/docket/index.ts';
@@ -53,7 +53,7 @@ export async function callAgent(ctx: Ctx, links: LinksApi, d: DispatchData): Pro
   }
 }
 
-export function workers(ctx: Ctx, links: LinksApi, sync: LinearSyncService, hub: string): Workers {
+export function workers(ctx: Ctx, links: LinksApi, sync: LinearOps, hub: string): Workers {
   return {
     call: async (d) => {
       await callAgent(ctx, links, d);

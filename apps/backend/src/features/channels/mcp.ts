@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { ADAPTERS, isChatApp } from '@agentlab/core/chat-apps';
 import { triggerProblem } from '@agentlab/core/channels';
 import { newRequestId, Result, RESULTS_DIR, writeRequest, type ChannelRequest } from '@agentlab/platform/requests';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { CallToolResult, JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { SessionTransport, type Message } from '../../utils/mcp-transport.ts';
 import {
   accountOf,
   ANSWER_MS,
@@ -272,58 +272,12 @@ export class ChannelTools {
 
 // --- the MCP server over the relay -------------------------------------------------------------------------------
 
-type Message = Record<string, unknown>;
-
-// The SDK's transport for one session: a message in, the answer to it out.
-class Relay implements Transport {
-  onmessage?: (message: JSONRPCMessage) => void;
-  onclose?: () => void;
-  onerror?: (error: Error) => void;
-  private readonly waiting = new Map<string, (message: JSONRPCMessage | null) => void>();
-
-  start(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  close(): Promise<void> {
-    this.onclose?.();
-    return Promise.resolve();
-  }
-
-  send(message: JSONRPCMessage): Promise<void> {
-    const m = message as Message;
-    if (('result' in m || 'error' in m) && 'id' in m) {
-      const id = JSON.stringify(m['id']);
-      this.waiting.get(id)?.(message);
-      this.waiting.delete(id);
-    }
-    return Promise.resolve();
-  }
-
-  // One message; its answer, or null for a notification (or no answer in time).
-  handle(message: Message): Promise<JSONRPCMessage | null> {
-    if (!('id' in message) || message['id'] === null || !('method' in message)) {
-      this.onmessage?.(message as JSONRPCMessage);
-      return Promise.resolve(null);
-    }
-    const id = JSON.stringify(message['id']);
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.waiting.delete(id);
-        resolve(null);
-      }, ANSWER_MS);
-      this.waiting.set(id, (answer) => {
-        clearTimeout(timer);
-        resolve(answer);
-      });
-      this.onmessage?.(message as JSONRPCMessage);
-    });
-  }
-}
+// No answer in time is no answer (the chat asks again), not an error.
+const silent = (): null => null;
 
 // One session per chat (thread), newest kept past the cap.
 export class ChannelsMcp {
-  private readonly sessions = new Map<string, Relay>();
+  private readonly sessions = new Map<string, SessionTransport>();
   private readonly tools: ChannelTools;
 
   constructor(tools: ChannelTools) {
@@ -334,7 +288,7 @@ export class ChannelsMcp {
     let relay = this.sessions.get(thread);
     if (relay) this.sessions.delete(thread);
     else {
-      relay = new Relay();
+      relay = new SessionTransport(ANSWER_MS, silent);
       await server(this.tools).connect(relay);
     }
     this.sessions.set(thread, relay);

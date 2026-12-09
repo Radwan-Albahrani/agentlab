@@ -104,12 +104,12 @@ test('a workspace package that is not installed here counts by its whole folder,
 test("in this repo a command reaches its own files and the packages' files it imports, not its neighbours'", () => {
   const src = 'apps/backend/src';
   const docket = importedFiles(REPO, [`${src}/entry/agent-tools/docket-mcp.ts`]);
-  expect(docket).toContain(`${src}/agent-tools/docket-mcp.ts`);
+  expect(docket).toContain(`${src}/utils/stdio-relay.ts`);
   expect(docket).not.toContain(`${src}/agent-tools/worker.ts`);
   expect(docket.some((f) => f.startsWith('node_modules/'))).toBe(false);
   const worker = importedFiles(REPO, [`${src}/entry/agent-tools/agent-worker.ts`]);
   expect(worker).toContain(`${src}/agent-tools/worker.ts`);
-  expect(worker).not.toContain(`${src}/agent-tools/docket-mcp.ts`);
+  expect(worker).not.toContain(`${src}/utils/stdio-relay.ts`);
 });
 
 test('a file left out is not entered, and nothing only it reaches comes in', () => {

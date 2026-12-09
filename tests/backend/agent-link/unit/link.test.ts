@@ -12,7 +12,7 @@ import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
 import { AgentLinks, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
-import { Mcp } from '#backend/src/docket/mcp/server.ts';
+import { mcpOf } from '#backend/src/docket/services.ts';
 import { world } from '../../support/docket/helpers.ts';
 
 interface Socket {
@@ -112,7 +112,7 @@ function linked(keys: Record<string, string>, agents: Record<string, FakeAgent>)
   mkdirSync(join(secrets, 'links'));
   for (const [agent, key] of Object.entries(keys)) writeFileSync(join(secrets, 'links', `${agent}.key`), `${key}\n`);
   const live: string[] = [];
-  const layer = AgentLinks.layer(w.ctx, new Mcp(w.ctx), {
+  const layer = AgentLinks.layer(w.ctx, mcpOf(w.ctx), {
     secrets,
     url: (a) => agents[a.id]?.url ?? 'ws://127.0.0.1:9/none',
     onLive: (agent) => live.push(agent),
