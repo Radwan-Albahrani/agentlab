@@ -7,7 +7,7 @@ import { importGraph } from '../../../../packages/platform/src/imports.ts';
 const REPO = join(import.meta.dir, '..', '..', '..', '..');
 const SRC = 'apps/backend/src';
 const OWN = 'companion/';
-// The channels and companions features' files for the other targets (their indexes re-export them, the companion never
+// The channels, companions and chats features' files for the other targets (their indexes re-export them, the companion never
 // calls them).
 const OTHER_TARGETS = [
   'client.ts',
@@ -38,11 +38,26 @@ const COMPANIONS_OTHER = [
   'utils/screens.ts',
   'utils/view.ts',
 ].map((f) => `${SRC}/features/companions/${f}`);
+const CHATS_OTHER = [
+  'schema.ts',
+  'repository.ts',
+  'service.ts',
+  'activity.service.ts',
+  'runtime.service.ts',
+  'runtime.controller.ts',
+  'bridge.controller.ts',
+  'utils/answer.ts',
+  'utils/bridge.ts',
+  'utils/chats.ts',
+  'utils/pause.ts',
+  'utils/pending.ts',
+  'utils/triage.ts',
+].map((f) => `${SRC}/features/chats/${f}`);
 
 // The names of the companion's source files, sorted.
 export function companionFiles(): string[] {
   return importGraph(REPO)
-    .reach([`${SRC}/entry/companion.ts`], [...OTHER_TARGETS, ...COMPANIONS_OTHER])
+    .reach([`${SRC}/entry/companion.ts`], [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER])
     .filter((f) => f.startsWith(`${SRC}/`) && f.endsWith('.ts'))
     .map((f) => f.slice(SRC.length + 1))
     .map((n) => (n === 'entry/companion.ts' ? 'main.ts' : n.startsWith(OWN) ? n.slice(OWN.length) : n))

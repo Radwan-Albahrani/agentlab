@@ -230,7 +230,7 @@ describe('an agent that restarts', () => {
 test('every call the companion makes to the agent goes through t3.agentClient, the one agent-up state', () => {
   const bypasses: string[] = [];
   for (const file of companionFiles()) {
-    if (['t3.ts', 'entry/companion/config.ts', 'main.ts'].includes(file)) continue; // the state itself, the address, the start-up line
+    if (['features/chats/utils/bridge-client.ts', 'entry/companion/config.ts', 'main.ts'].includes(file)) continue; // the state itself, the address, the start-up line
     const text = companionSource(file);
     if (/\bBRIDGE\b/.test(text)) bypasses.push(`${file} reads the agent's address`);
     if (/\bclient\(/.test(text)) bypasses.push(`${file} builds a client of its own`);
