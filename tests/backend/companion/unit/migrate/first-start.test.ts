@@ -8,18 +8,23 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, sta
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
-import { CompanionStore, tasks as tasksTable } from '@agentlab/platform/companion';
-import { isNotNull } from 'drizzle-orm';
+import { CompanionStore } from '@agentlab/platform/companion';
+import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
-import * as jobs from '#backend/src/companion/jobs.ts';
-import { settled } from '#backend/src/companion/later.ts';
 import { STEPS, backupDir, migrate } from '#backend/src/companion/migrate.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
-import type { Json } from '#backend/src/companion/shapes.ts';
-import * as state from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
+import {
+  jobs,
+  schema,
+  settled,
+  store as state,
+  tasking as tasks,
+  type Json,
+} from '#backend/src/features/tasks/index.ts';
+
+const tasksTable = schema.tasks;
 
 const PYTHON = join(REPO, 'tests', 'backend', 'support', 'companion', 'fixtures', 'python');
 
@@ -51,7 +56,7 @@ test('the Python companion.db opens with its rows kept, its task records folded 
     const folded = comp.db
       .select({ id: tasksTable.id, title: tasksTable.title })
       .from(tasksTable)
-      .where(isNotNull(tasksTable.record))
+      .where(eq(tasksTable.followed, true))
       .orderBy(tasksTable.id)
       .all();
     expect(folded).toEqual(
@@ -77,8 +82,8 @@ test('the first start carries everything in flight into jobs, once, and the comp
   COMP.storePut(rows);
   storedTasks(records as Record<string, Json>);
   cpSync(join(PYTHON, 'asks'), join(COMPANION_DIR, 'asks'), { recursive: true });
-  rmSync(join(outbox.OUTBOX, 'C_TECH-3001'), { recursive: true, force: true });
-  cpSync(join(PYTHON, 'outbox'), outbox.OUTBOX, { recursive: true });
+  rmSync(join(outbox.outboxFolder(), 'C_TECH-3001'), { recursive: true, force: true });
+  cpSync(join(PYTHON, 'outbox'), outbox.outboxFolder(), { recursive: true });
   const asked: string[] = [];
   spyOn(cases, 'ask').mockImplementation((_t, text) => {
     asked.push(text);
@@ -98,7 +103,7 @@ test('the first start carries everything in flight into jobs, once, and the comp
     expect(asked).toEqual(['send it now']); // the owner's message to the case, after the colleague's turn
     expect(state.state.tasks['D_OWNER:50.1']?.queue ?? []).toEqual([]);
     expect('review_queue' in COMP.storeAll()).toBe(false);
-    expect(existsSync(join(outbox.OUTBOX, 'C_TECH-3001', 'send.json'))).toBe(false);
+    expect(existsSync(join(outbox.outboxFolder(), 'C_TECH-3001', 'send.json'))).toBe(false);
     expect(readdirSync(join(COMPANION_DIR, 'asks')).filter((n) => n.endsWith('.json'))).toEqual([]);
     for (const step of STEPS) {
       expect(COMP.done(step.name)).toBe(true);
@@ -110,7 +115,7 @@ test('the first start carries everything in flight into jobs, once, and the comp
     const kept = COMP.storeAll();
     expect(kept['tg:meta']).toEqual({ offset: 7 });
     expect(kept['wa:sent']).toEqual(['3EB0A1']);
-    expect(JSON.parse(readFileSync(join(outbox.OUTBOX, 'C_TECH-3001', 'receipts.json'), 'utf8'))).toBeArray();
+    expect(JSON.parse(readFileSync(join(outbox.outboxFolder(), 'C_TECH-3001', 'receipts.json'), 'utf8'))).toBeArray();
   } finally {
     COMP.storeDelete(Object.keys(rows));
     state.state.tasks = {};

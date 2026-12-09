@@ -84,7 +84,7 @@ test('an older companion.db folds into v2 once, keeping every task, item, decisi
         copied_total: null,
       },
     ]);
-    expect(all(client, 'select id from tasks where record is null')).toEqual([{ id: 'C_OLD:1.1' }]);
+    expect(all(client, 'select id from tasks where followed = 0')).toEqual([{ id: 'C_OLD:1.1' }]);
     // the record's own ledger, and the published one of the task whose record is gone
     expect(all(client, 'select task_id, seq, kind, state, at_ms from ledger_items order by task_id, seq')).toEqual([
       { task_id: 'C_OLD:1.1', seq: 1, kind: 'in', state: 'received', at_ms: 1764583200500 },

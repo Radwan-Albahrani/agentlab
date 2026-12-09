@@ -18,15 +18,21 @@ import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as routing from '#backend/src/companion/routing.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
-import type { Json, Message, Place, Task, TurnBy } from '#backend/src/companion/shapes.ts';
-import { newTask } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  ledger,
+  machine,
+  newTask,
+  settled,
+  tasking as tasks,
+  type Json,
+  type Message,
+  type Place,
+  type Task,
+  type TurnBy,
+} from '#backend/src/features/tasks/index.ts';
 import { agentSends, receipts } from '../../support/companion/helpers-decisions.ts';
 import { knowPeople } from '../../support/companion/helpers-routing.ts';
 import { aSnapshot } from '../../support/companion/helpers-tasks.ts';

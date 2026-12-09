@@ -27,14 +27,20 @@ import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import * as drafts from '#backend/src/companion/drafts.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as notices from '#backend/src/companion/notices.ts';
+import { notices } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import type { Action, Json, Task } from '#backend/src/companion/shapes.ts';
-import { key, keyOf, state } from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  key,
+  keyOf,
+  ledger,
+  settled,
+  state,
+  tasking as tasks,
+  type Action,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '@agentlab/platform/chat/whatsapp/fake';
 import { group, message, user } from '@agentlab/platform/chat/telegram/fake';
 

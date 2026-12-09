@@ -2,7 +2,7 @@
 // that is no longer wanted leaves it.
 import { prUrl } from '@agentlab/core/pull-rules';
 import { chat } from '../../channels/index.ts';
-import type { Asker, Origin, ReviewEntry } from '../../../companion/shapes.ts';
+import type { Asker, Origin, ReviewEntry } from './shapes.ts';
 import { REVIEW } from '../review.machine.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';

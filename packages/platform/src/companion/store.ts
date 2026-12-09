@@ -6,10 +6,11 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../files/index.ts';
-import { asc, eq, getTableColumns, getTableName, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { moveToColumns } from './columns.ts';
 import { fold } from './fold.ts';
 import { COMPANION_MIGRATIONS } from './migrations.ts';
 import {
@@ -24,14 +25,11 @@ import {
   pulls,
   routingRules,
   store,
-  tasks,
-  thread,
   type ChannelData,
   type ConfigSnapshot,
   type Field,
   type Heartbeat,
   type Json,
-  type LineRow,
   type PollRow,
   type PullRow,
   type WhatsappLink,
@@ -64,8 +62,8 @@ function now(): number {
   return Date.now() / 1000;
 }
 
-// companion.db opened read-write in WAL mode with its foreign keys on, its schema migrated and its v1 rows folded into
-// v2 (a backup taken first when anything is to change).
+// companion.db opened read-write in WAL mode with its foreign keys on, its schema migrated, its v1 rows folded into v2 and
+// their JSON moved into columns (a backup taken first when anything is to change).
 export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $client: Database }; client: Database } {
   const fresh = !existsSync(path);
   const client = new Database(path, { create: true });
@@ -83,6 +81,7 @@ export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $clie
     const db = drizzle({ client });
     migrate(db, COMPANION_MIGRATIONS);
     fold(client, dirname(path));
+    moveToColumns(client);
     return { db, client };
   } catch (error) {
     client.close();
@@ -124,7 +123,7 @@ function addLateColumns(client: Database): void {
 
 type Writer = SQLiteBunDatabase | Parameters<Parameters<SQLiteBunDatabase['transaction']>[0]>[0];
 
-const COMPANION_TABLES: SQLiteTable[] = [events, thread, channels, polls, pulls, store, meta];
+const COMPANION_TABLES: SQLiteTable[] = [events, channels, polls, pulls, store, meta];
 
 function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): void {
   if (!rows.length) return;
@@ -225,36 +224,6 @@ export class CompanionStore {
     if (this.written.get(key) === text) return false;
     this.written.set(key, text);
     return true;
-  }
-
-  // Upsert changed thread messages of the cases. `whole`: these rows are that case's whole conversation, so its other
-  // stored rows are gone and removed.
-  lines(rows: readonly LineRow[], whole?: string): void {
-    const changed = this.changed('line:', rows);
-    const at = now();
-    this.db.transaction((tx) => {
-      if (changed.length) {
-        upsert(
-          tx,
-          thread,
-          ['id'],
-          changed.map(([r]) => ({ ...r, updated: at })),
-        );
-      }
-      if (whole !== undefined) {
-        const keep = new Set(rows.map((r) => r.id));
-        const stale = tx
-          .select({ id: thread.id })
-          .from(thread)
-          .where(eq(thread.task, whole))
-          .all()
-          .map((r) => r.id)
-          .filter((id) => !keep.has(id));
-        if (stale.length) tx.delete(thread).where(inArray(thread.id, stale)).run();
-        for (const id of stale) this.written.delete(`line:${id}`);
-      }
-    });
-    this.remember('line:', changed);
   }
 
   polls(rows: readonly PollRow[]): void {
@@ -443,13 +412,10 @@ export function companionThreads(path: string): string[] {
       }[];
       return rows.map((r) => r.thread);
     }
-    return drizzle({ client })
-      .selectDistinct({ thread: tasks.threadId })
-      .from(tasks)
-      .where(ne(tasks.threadId, ''))
-      .orderBy(asc(tasks.threadId))
-      .all()
-      .map((r) => r.thread);
+    const rows = client
+      .query("select distinct thread_id from tasks where thread_id != '' order by thread_id")
+      .all() as { thread_id: string }[];
+    return rows.map((r) => r.thread_id);
   } finally {
     client.close();
   }

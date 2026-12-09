@@ -10,8 +10,7 @@ import * as fmt from '@agentlab/platform/chat/telegram/format';
 import { TelegramError } from '@agentlab/platform/chat/telegram/link';
 import { RICH_LIMIT, RICH_MAX, CAPTION_LIMIT, TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
 import { cap } from '@agentlab/platform/chat/text';
-import { settled } from '#backend/src/companion/later.ts';
-import type { Action, Json, Message } from '#backend/src/companion/shapes.ts';
+import { settled, type Action, type Json, type Message } from '#backend/src/features/tasks/index.ts';
 import * as text from '@agentlab/platform/chat/text';
 import {
   BOT_ID,

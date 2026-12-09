@@ -3,18 +3,16 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { decisions as decisionsTable } from '@agentlab/platform/companion';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
 import * as errands from '#backend/src/companion/errands.ts';
-import * as gate from '#backend/src/companion/gate.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { keyOf } from '#backend/src/companion/state.ts';
-import type { Json } from '#backend/src/companion/shapes.ts';
+import { gate } from '#backend/src/features/outbox/index.ts';
+import { keyOf, ledger, schema, settled, type Json } from '#backend/src/features/tasks/index.ts';
 import { agentSends, errand, receipts, toAlex } from '../../support/companion/helpers-decisions.ts';
+
+const decisionsTable = schema.decisions;
 
 beforeEach(async () => {
   mock.restore();

@@ -163,9 +163,196 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value JSON NOT NULL, version INTEGE
   updated_ms INTEGER NOT NULL, by TEXT NOT NULL DEFAULT '');
 `;
 
+// v3: the JSON of tasks (their record), ledger_items (data) and thread (data) as columns of their own, and tasks.followed
+// for a task the companion keeps a record of. columns.ts moves the rows over and drops the JSON columns once it read them
+// back (COLUMNS_STEP).
+const V3 = `
+ALTER TABLE tasks ADD COLUMN followed INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_thread" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_title" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "route" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "channel" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "thread_ts" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "outbox" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "trigger_ts" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "line" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "start" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "burst_start" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "seen" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "step_from" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "asked" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "prs" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "workers_said" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "last_status" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "last_status_at" REAL;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "quiet_since" REAL;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "options" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_key" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "moved" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "audit" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_party" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "case" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "turn" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_phase" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "phases" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "items_rev" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "question" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "paused" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "retry" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "preview" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "seen_ts" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "latest" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "ended" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "closed" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "poll" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "queue" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "down_since" REAL;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_source" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "source_ch" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "source_im" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "source_thread" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "mirror" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "owner_dm" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "own_summary" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "headline" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "model" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "escalated" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "stop_cause" TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "pause_closed" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "by" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "to" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "label" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "text" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "files" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "private" INTEGER;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "first" INTEGER;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "ts" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "card" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "ref" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "side" INTEGER;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "attachments" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "after" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "action" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "md" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "post" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "where" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "msgs" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "reply" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "details" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "question" INTEGER;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "poll" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "raw_to" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "change" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "note" TEXT;
+--> statement-breakpoint
+ALTER TABLE ledger_items ADD COLUMN "history" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "ts" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "who" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "kind" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "avatar" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "app" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "where" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "text" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "files" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "state" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "link" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "side" TEXT;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "markup" TEXT;
+
+`;
+
 export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
   { name: '0001_v2', timestamp: Date.UTC(2026, 11, 8), sql: V2 },
+  { name: '0002_columns', timestamp: Date.UTC(2026, 11, 9), sql: V3 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home and paused are the channels

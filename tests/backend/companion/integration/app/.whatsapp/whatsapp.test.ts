@@ -32,14 +32,10 @@ import {
   WhatsappTransport,
 } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '#backend/src/entry/companion/config.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as notices from '#backend/src/companion/notices.ts';
+import { notices } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import { state } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { ledger, machine, settled, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say as when } from '@agentlab/platform/chat/when';
 import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/platform/chat/whatsapp/fake';
 

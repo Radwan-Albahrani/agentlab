@@ -12,15 +12,19 @@ import {
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { NAME } from '#backend/src/entry/companion/config.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { key, state } from '#backend/src/companion/state.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  key,
+  machine,
+  settled,
+  state,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { agentSends, knowName } from '../../support/companion/helpers-decisions.ts';
 
 const ALEX = { kind: 'colleague', user: 'U_ALEX' } as const;

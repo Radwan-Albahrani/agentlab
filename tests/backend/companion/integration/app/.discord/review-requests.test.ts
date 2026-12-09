@@ -17,10 +17,9 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as config from '#backend/src/entry/companion/config.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
+import { state, type Json, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { FakeGitHub, REPO } from '../../../../support/companion/fakes/github.ts';
 import { BOT_ID, FRIEND, STRANGER, apiError, user } from '@agentlab/platform/chat/discord/fake';
@@ -67,7 +66,7 @@ function heldPrs(): number[] {
 }
 
 async function handIn(task: Task, review: Json): Promise<void> {
-  writeFileSync(join(outbox.OUTBOX, task.outbox, 'review.json'), JSON.stringify(review));
+  writeFileSync(join(outbox.outboxFolder(), task.outbox, 'review.json'), JSON.stringify(review));
   await outbox.tick(task);
   await q.poll();
 }

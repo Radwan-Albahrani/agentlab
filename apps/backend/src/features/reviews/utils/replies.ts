@@ -1,6 +1,6 @@
 // A reply in a review's thread: which of the thread's reviews it is for, and how it reaches it.
 import { chat } from '../../channels/index.ts';
-import type { Json, Task } from '../../../companion/shapes.ts';
+import type { Json, Task } from '../../tasks/index.ts';
 import { machine, reviewOf, state, tasks } from './host.ts';
 import { LEADING_REF, PR_REF } from './read.ts';
 

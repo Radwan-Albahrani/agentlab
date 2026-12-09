@@ -6,8 +6,8 @@ import type { Client } from '@agentlab/core';
 import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/jobs';
 import { jobsApi } from '@agentlab/platform/queue';
 import { chat } from '../features/channels/index.ts';
-import * as jobs from './jobs.ts';
 import { bridgeClient as t3 } from '../features/chats/index.ts';
+import { jobs } from '../features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 

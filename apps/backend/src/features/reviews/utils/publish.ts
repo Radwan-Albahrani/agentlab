@@ -7,7 +7,7 @@ import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '../../channels/index.ts';
 import { GitHubError, type GitHub } from '../../github/index.ts';
-import type { Json, Task } from '../../../companion/shapes.ts';
+import type { Json, Task } from '../../tasks/index.ts';
 import { askers, entryOfTask } from './batch.ts';
 import { finish, rerunOf } from './finish.ts';
 import { config, COMP, later, keyOf, reviewOf, save } from './host.ts';

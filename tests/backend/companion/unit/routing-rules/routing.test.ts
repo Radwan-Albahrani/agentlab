@@ -2,10 +2,14 @@ import { OWNER, bot, fresh, receive, setSettings, slack, user } from '../../../s
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Json, Task, ThreadMessage } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import {
+  state,
+  tasking as tasks,
+  type Json,
+  type Task,
+  type ThreadMessage,
+} from '#backend/src/features/tasks/index.ts';
 import { withoutMention } from '@agentlab/platform/chat/text';
 import { knowPeople } from '../../../support/companion/helpers-routing.ts';
 

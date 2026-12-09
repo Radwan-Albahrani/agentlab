@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
-import { owns } from '#backend/src/features/chats/index.ts';
+import { owns, useCompanions } from '#backend/src/features/chats/index.ts';
 import { chats, waits } from '#backend/src/accounts/db/index.ts';
 import { featuresOf } from '#backend/src/accounts/layers.ts';
 import * as migrate from '#backend/src/accounts/migrate.ts';
@@ -18,7 +18,11 @@ const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;
 const closers: (() => Promise<void> | void)[] = [];
 
+beforeEach(() => {
+  useCompanions(companions);
+});
 afterAll(async () => {
+  useCompanions(undefined);
   for (const close of closers.toReversed()) await close();
 });
 

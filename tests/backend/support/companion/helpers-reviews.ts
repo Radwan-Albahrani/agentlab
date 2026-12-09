@@ -5,11 +5,8 @@ import { spyOn } from 'bun:test';
 import type { JobDef } from '@agentlab/platform/queue';
 import type { JobsOptions } from 'bullmq';
 import * as config from '#backend/src/entry/companion/config.ts';
-import * as jobs from '#backend/src/companion/jobs.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import { reviewJob, reviewing as reviews } from '#backend/src/features/reviews/index.ts';
-import { reviewOf, state } from '#backend/src/companion/state.ts';
+import { jobs, machine, reviewOf, settled, state } from '#backend/src/features/tasks/index.ts';
 
 export interface Held {
   def: JobDef;

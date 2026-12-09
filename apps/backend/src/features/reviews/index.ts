@@ -16,6 +16,7 @@ export { ReviewsService, type Answer } from './service.ts';
 export { RunReviews, RunStages } from './runs.service.ts';
 export { brief as reviewBrief, size as sizeReview, type BriefOptions } from './utils/plan.ts';
 export { reviewFromRow, reviewRow, type ReviewInsert, type ReviewRow } from './utils/rows.ts';
+export * from './utils/shapes.ts';
 export * as reviewing from './utils/api.ts';
 export * as handing from './utils/handovers.ts';
 export { startReviews } from './utils/start.ts';

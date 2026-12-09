@@ -5,12 +5,17 @@
 import { chat, slack } from '../features/channels/index.ts';
 import { COMP, REQ_SETTLE, dryRun, log, mode, ownerIn } from '../entry/companion/config.ts';
 import * as errands from './errands.ts';
-import * as tasks from './tasks.ts';
-import { later } from './later.ts';
-import * as prompts from './prompts.ts';
 import { reviewing as reviews } from '../features/reviews/index.ts';
-import type { Json, Request, ThreadMessage } from './shapes.ts';
-import { save, state } from './state.ts';
+import {
+  later,
+  prompts,
+  save,
+  state,
+  tasking as tasks,
+  type Json,
+  type Request,
+  type ThreadMessage,
+} from '../features/tasks/index.ts';
 import { bridgeClient as t3 } from '../features/chats/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';

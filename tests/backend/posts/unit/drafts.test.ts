@@ -3,10 +3,8 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as drafts from '#backend/src/companion/drafts.ts';
-import * as prompts from '#backend/src/companion/prompts.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Draft, Json } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import '../../support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';

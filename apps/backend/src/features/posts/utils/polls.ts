@@ -1,13 +1,22 @@
 // Public button polls the companion runs in a channel; state.polls[id].votes: user -> chosen option indexes.
 import { randomBytes } from 'node:crypto';
 import type { PollRow } from '@agentlab/platform/companion';
-import * as buttons from '../../../companion/buttons.ts';
 import { chat } from '../../channels/index.ts';
 import { COMP, log } from '../../../entry/companion/config.ts';
-import { POLL } from '../../../companion/fsm.ts';
-import type { Action, Button, Json, Poll, PollSpec, Post, Task } from '../../../companion/shapes.ts';
-import { save, state } from '../../../companion/state.ts';
-import { isoMinutes } from '../../../companion/prompts.ts';
+import {
+  POLL,
+  buttons,
+  isoMinutes,
+  save,
+  state,
+  type Action,
+  type Button,
+  type Json,
+  type Poll,
+  type PollSpec,
+  type Post,
+  type Task,
+} from '../../tasks/index.ts';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 

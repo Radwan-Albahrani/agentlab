@@ -4,14 +4,9 @@
 import { Database } from 'bun:sqlite';
 import {
   channels,
-  decisions,
   events,
-  ledgerItems,
   polls,
   pulls,
-  shownItem,
-  tasks,
-  thread,
   type ChannelData,
   type DecisionRow,
   type TaskStatus,
@@ -21,11 +16,14 @@ import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync } from 'node:fs';
+import { LINES_SHOWN, itemsOf, linesOf, schema } from '../../tasks/index.ts';
 
+export { LINES_SHOWN };
 export const TASKS_SHOWN = 300;
 export const EVENTS_SHOWN = 600;
 export const POLLS_SHOWN = 20;
-export const LINES_SHOWN = 400;
+
+const { decisions, ledgerItems, tasks, thread } = schema;
 
 export type Json = Record<string, unknown>;
 
@@ -186,13 +184,13 @@ export class CompanionDb {
 
   // One read of the database; `fallback` when there is none or it can't be read now (the companion holds a lock past
   // the timeout, or it was made by a companion older than the hub).
-  read<T>(fallback: T, read: (db: Db, client: Database) => T): T {
+  read<T>(fallback: T, read: (db: Db) => T): T {
     if (!existsSync(this.path)) return fallback;
     let client: Database | undefined;
     try {
       client = new Database(this.path, { readonly: true });
       client.run('pragma busy_timeout = 3000');
-      return read(drizzle({ client }), client);
+      return read(drizzle({ client }));
     } catch {
       return fallback;
     } finally {
@@ -202,8 +200,8 @@ export class CompanionDb {
 
   // Everything list screens need (with `detail`, each task's ledger and conversation too).
   board(detail: boolean): Board {
-    return this.read(EMPTY, (db, client) => ({
-      tasks: readTasks(db, client, detail, undefined, TASKS_SHOWN, 0),
+    return this.read(EMPTY, (db) => ({
+      tasks: readTasks(db, detail, undefined, TASKS_SHOWN, 0),
       events: readEvents(db),
       polls: readPolls(db),
       pulls: readPulls(db),
@@ -226,23 +224,23 @@ export class CompanionDb {
 
   // The newest tasks whose title or asker holds every word (any case), without their ledger: the hub's search.
   find(words: string, limit: number): Task[] {
-    return this.read([], (db, client) => {
+    return this.read([], (db) => {
       const text = sql`lower(${tasks.title} || ' ' || coalesce(${tasks.requester}, ''))`;
       const parts = words.split(/\s+/).filter(Boolean);
       const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
-      return readTasks(db, client, false, match, limit, 0);
+      return readTasks(db, false, match, limit, 0);
     });
   }
 
   // A page of cases and every filter's count, read with COUNT queries (never every task).
   cases(show: CaseShow, limit: number): CasePage {
     const none: CasePage = { counts: { you: 0, open: 0, all: 0 }, cases: [], total: 0 };
-    return this.read(none, (db, client) => {
+    return this.read(none, (db) => {
       const counts = { you: 0, open: 0, all: 0 };
       for (const f of ['you', 'open', 'all'] as const) {
         counts[f] = db.select({ n: count() }).from(tasks).where(caseWhere(f)).get()?.n ?? 0;
       }
-      const page = limit > 0 ? readTasks(db, client, true, caseWhere(show), Math.min(limit, 500), 0) : [];
+      const page = limit > 0 ? readTasks(db, true, caseWhere(show), Math.min(limit, 500), 0) : [];
       // each case's open and needs-you, by the filters' own SQL
       const flags = new Map(
         db
@@ -268,8 +266,8 @@ export class CompanionDb {
 
   // One task with its ledger and conversation, and the polls the companion page reads; undefined when there is none.
   task(id: string): [Task, Json[]] | undefined {
-    return this.read(undefined, (db, client): [Task, Json[]] | undefined => {
-      const [found] = readTasks(db, client, true, eq(tasks.id, id), 1, 0);
+    return this.read(undefined, (db): [Task, Json[]] | undefined => {
+      const [found] = readTasks(db, true, eq(tasks.id, id), 1, 0);
       return found ? [found, readPolls(db)] : undefined;
     });
   }
@@ -287,7 +285,7 @@ export class CompanionDb {
       total: 0,
       page: 0,
     };
-    return this.read(none, (db, client) => {
+    return this.read(none, (db) => {
       const asker = sql<string>`coalesce(${tasks.requester}, '')`;
       const byKind = kind === 'all' ? [] : [eq(tasks.kind, kind)];
       const byOutcome = outcome === 'any' ? [] : [inArray(tasks.status, OUTCOME[outcome])];
@@ -327,7 +325,7 @@ export class CompanionDb {
       const at = limit > 0 ? Math.max(0, Math.min(page, Math.floor((total - 1) / limit))) : 0;
       const filters = [...byKind, ...byOutcome, ...byWho];
       const found =
-        limit > 0 ? readTasks(db, client, false, filters.length ? and(...filters) : undefined, limit, at * limit) : [];
+        limit > 0 ? readTasks(db, false, filters.length ? and(...filters) : undefined, limit, at * limit) : [];
       return { counts, tasks: found, total, page: at };
     });
   }
@@ -388,20 +386,13 @@ function escapeLike(text: string): string {
 
 // The newest cards (those `where` picks, after the newest `offset`); with `ledger`, each with its ledger items and its
 // case's conversation (one query each for all of them).
-function readTasks(
-  db: Db,
-  client: Database,
-  ledger: boolean,
-  where: SQL | undefined,
-  limit: number,
-  offset: number,
-): Task[] {
+function readTasks(db: Db, ledger: boolean, where: SQL | undefined, limit: number, offset: number): Task[] {
   const q = db.select(CARD).from(tasks).$dynamic();
   const filtered = where ? q.where(where) : q;
   const rows = filtered.orderBy(desc(tasks.createdMs), desc(tasks.id)).limit(limit).offset(offset).all();
   const ids = rows.map((r) => r.id);
-  const ledgers = ledger ? readItems(db, ids) : new Map<string, Json[]>();
-  const lines = ledger ? readLines(client, ids) : new Map<string, Json[]>();
+  const ledgers = ledger ? itemsOf(db, ids) : new Map<string, Json[]>();
+  const lines = ledger ? linesOf(db, ids) : new Map<string, Json[]>();
   return rows.map((r) => ({
     ...cardOf(r),
     items: ledgers.get(r.id) ?? [],
@@ -440,43 +431,6 @@ function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Tas
     copied: fraction(r.copiedN, r.copiedTotal),
     clearing: fraction(r.clearingN, r.clearingTotal),
   };
-}
-
-// {task id: its ledger items as the hub may show them, oldest first}: every message in and out and what waits on
-// the owner.
-function readItems(db: Db, taskIds: string[]): Map<string, Json[]> {
-  const out = new Map<string, Json[]>();
-  if (!taskIds.length) return out;
-  const rows = db
-    .select()
-    .from(ledgerItems)
-    .where(inArray(ledgerItems.taskId, taskIds))
-    .orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq))
-    .all();
-  for (const it of rows) {
-    const mine = out.get(it.taskId) ?? [];
-    mine.push({ ...shownItem(it.data), seq: it.seq, kind: it.kind, state: it.state, at: it.atMs / 1000 });
-    out.set(it.taskId, mine);
-  }
-  return out;
-}
-
-// {task id: its case's thread as it stands in the chat app, oldest first}: the newest LINES_SHOWN of each.
-function readLines(client: Database, taskIds: string[]): Map<string, Json[]> {
-  const out = new Map<string, Json[]>();
-  if (!taskIds.length) return out;
-  const marks = taskIds.map(() => '?').join(', ');
-  const rows = client
-    .query(
-      `select task, at, data from (select task, at, data, row_number() over (partition by task order by at desc) as newest
-       from thread where task in (${marks})) where newest <= ${LINES_SHOWN} order by task, at`,
-    )
-    .all(...taskIds) as { task: string; at: number; data: string | null }[];
-  for (const r of rows) {
-    const data = r.data ? (JSON.parse(r.data) as Json) : {};
-    out.set(r.task, [...(out.get(r.task) ?? []), { ...data, at: r.at }]);
-  }
-  return out;
 }
 
 function readEvents(db: Db): EventRow[] {

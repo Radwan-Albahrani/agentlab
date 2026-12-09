@@ -1,9 +1,7 @@
 // conftest.py's helpers the task and outbox suites use: the decisions and routing helpers wrote them already, so the
 // lead merges one copy into the harness; this file only names them and adds the turn suites' own.
 import { stamp } from '@agentlab/t3/db';
-import * as machine from '#backend/src/companion/machine.ts';
-import type { Outcome, Task } from '#backend/src/companion/shapes.ts';
-import { key, state } from '#backend/src/companion/state.ts';
+import { key, machine, state, type Outcome, type Task } from '#backend/src/features/tasks/index.ts';
 import type { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { OWNER, ROUTE } from './harness.ts';
 

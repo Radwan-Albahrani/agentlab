@@ -59,6 +59,7 @@ class World implements Chats {
       ),
       chats: this,
       owners: this.owners,
+      companions,
       pausedUntil: () => Promise.resolve(this.paused),
       report: (id, state, extra) => {
         this.reports.push({ id, state, extra });

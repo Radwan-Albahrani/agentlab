@@ -1,6 +1,5 @@
 // What the hub derives and how it reads companions (hub/tests/test_hub.py HubReads, but the golden screens, which are
 // golden.test.ts): pulls' outcomes, the case filters, long threads, one read per companion, and the routes' display keys.
-import { ledgerItems, tasks, thread } from '@agentlab/platform/companion';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +11,7 @@ import { emptyCompanionDb } from '../../../support/hub/companion-db.ts';
 import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { companionCases, outcome, type Outcome } from '#backend/src/features/companions/utils/screens.ts';
 import { agent, agents } from '#backend/src/features/agents/index.ts';
+import { schema } from '#backend/src/features/tasks/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import type { Companion } from '#backend/src/features/companions/utils/view.ts';
 import { COMPANION, iso, NOW, OTHER } from '../../../support/hub/fixtures.ts';
@@ -25,6 +25,8 @@ import {
   viewAs,
   type TestHub,
 } from '../../../support/hub/harness.ts';
+
+const { ledgerItems, tasks, thread } = schema;
 
 type Json = Record<string, unknown>;
 type Card = typeof tasks.$inferInsert;
@@ -113,7 +115,6 @@ describe('what the hub derives', () => {
           state: 'awaiting_owner',
           atMs: NOW * 1000,
           updatedMs: NOW * 1000,
-          data: {},
         },
       ],
     });
@@ -140,7 +141,7 @@ describe('what the hub derives', () => {
     const newer = Array.from({ length: TASKS_SHOWN }, (_, i) => card(`n${i}`, NOW - i));
     companionDb('window', {
       tasks: [card('old', NOW - 4000), ...newer],
-      lines: [{ id: 'old|1.1', task: 'old', at: NOW - 5000, data: { ts: '1.1', text: 'hi' } as never }],
+      lines: [{ id: 'old|1.1', task: 'old', at: NOW - 5000, ts: '1.1', text: 'hi' }],
     });
     await act('window', 'remirror', { task: 'old' }); // the Cases tab pages past the companion page's newest cards
     expect(t.background.asks).toEqual([['window', { type: 'remirror', task: 'old' }]]);
@@ -167,7 +168,7 @@ describe('what the hub derives', () => {
       id: `long|${i}`,
       task: 'long',
       at: NOW - 1000 + i,
-      data: { ts: String(i) } as never,
+      ts: String(i),
     }));
     companionDb('threads', { tasks: [card('long', NOW)], lines });
     const [only] = t.hub.companions.db('threads').cases('all', 25).cases;

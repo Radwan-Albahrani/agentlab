@@ -1,0 +1,216 @@
+// What a turn shows in the chat: the agent's questions and final reply, a case's reply posted by the owner's rules, and
+// the thinking line's working and closing words.
+import * as policy from '@agentlab/core/policy';
+import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
+import { pyStr as str } from '@agentlab/platform/utils/json';
+import { errorText } from '@agentlab/platform/utils/text';
+import { epoch } from '@agentlab/platform/utils/time';
+import { chat } from '../../channels/index.ts';
+import type { bridgeClient as t3 } from '../../chats/index.ts';
+import * as attachments from './attachments.ts';
+import { now } from './clock.ts';
+import { answerPlace } from './follow-up.ts';
+import { COMP, cases, config, log, notices, posts } from './host.ts';
+import * as ledger from './ledger.ts';
+import * as machine from './lifecycle.ts';
+import { isReview, postLine, THINKING } from './lines.ts';
+import type { Item, Json, Task } from './shapes.ts';
+import { key, keyOf, reviewOf, save } from './state.ts';
+
+export function questionText(item: Json): [string, Record<string, string>] {
+  const out: string[] = [];
+  const opts: Record<string, string> = {};
+  let n = 0;
+  const questions = Array.isArray(item['questions']) ? (item['questions'] as Json[]) : [];
+  for (const qq of questions) {
+    const header = qq['header'];
+    const head = header === 'Question' ? '' : str(header);
+    out.push(head ? `**${head}:** ${str(qq['question'])}` : str(qq['question']));
+    const options = Array.isArray(qq['options']) ? (qq['options'] as Json[]) : [];
+    for (const o of options) {
+      n += 1;
+      const label = str(o['label']);
+      const desc = str(o['description']);
+      opts[String(n)] = label;
+      out.push(`${n}️⃣ **${label}**` + (desc && desc !== label ? ` — ${desc}` : ''));
+    }
+  }
+  return [out.join('\n\n') || 'The agent is waiting for your answer.', opts];
+}
+
+// Text of the live 'thinking' line.
+export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
+  const elapsed = at - epoch(task.burst_start);
+  const running = s.workers.filter(([, , r]) => r).length;
+  const bits = elapsed >= 60 ? [mins(elapsed)] : [];
+  if (running) bits.push(`${running} worker${running > 1 ? 's' : ''} running`);
+  const step = (task.step_from || '') < task.seen ? firstSentence(task.latest ?? '') : '';
+  return `:seedling: ${step || 'thinking…'}` + (bits.length ? `  ·  ${bits.join(' · ')}` : '');
+}
+
+// Close the thinking line where the turn showed its progress.
+export async function closeLine(task: Task, end: string): Promise<void> {
+  const shown = task.line;
+  if (shown) {
+    const elapsed = now() - shown.since;
+    const n = task.workers_said || 0;
+    const bits = [
+      'Picked this up',
+      elapsed >= 60 ? `worked ${mins(elapsed)}` : '',
+      n ? `${n} worker${n > 1 ? 's' : ''}` : '',
+      end,
+    ];
+    const line = `:seedling: ${bits.filter(Boolean).join(' · ')}`;
+    await chat.endLine(shown.ch, shown.ts, noEmoji(line), line, ledger.pending(task).length > 0, machine.inT3(task));
+  }
+  task.line = null;
+}
+
+function sentToColleague(task: Task): boolean {
+  return ledger
+    .turnItems(task)
+    .some((i) => i.kind === 'message' && i.to === 'colleague' && i.state === 'sent' && !i.side);
+}
+
+const ENDS: Readonly<Record<string, string>> = { failed: "that didn't work", stopped: 'stopped' };
+
+// The agent's final message (or question) of the turn, where machine.finalGoesTo says, as a new message (chat apps
+// notify on new messages, not edits), recorded in the ledger. The thinking line closes after it is out, so it never
+// says done before the answer is there.
+export async function reply(
+  task: Task,
+  md: string,
+  note: string | null = null,
+  outcome = 'answered below',
+): Promise<void> {
+  const dest = machine.finalGoesTo(task);
+  let spot: [string, string | null];
+  if (dest === 'case' && !machine.ownersTurn(task)) {
+    // a colleague's turn: they have what the agent sent them
+    const told = sentToColleague(task);
+    if (!told && outcome === 'failed') {
+      await chat.post(task.channel, task.thread_ts, "That didn't work", {
+        md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.`,
+      });
+    }
+    await closeLine(task, told ? 'replied ↓' : (ENDS[outcome] ?? 'done'));
+    spot = await cases.ownerPlace(task);
+    const nothing = told
+      ? ''
+      : `\n_Nothing was sent to ${cases.who(task)} this turn. ` +
+        `${chat.replyHere(spot[0], 'Reply here')} to tell ${config.NAME} what to send._`;
+    await cases.note(
+      task,
+      `**${config.NAME} → you:**\n${clip(md, 2900)}${nothing}`,
+      `${config.NAME} to you about ${cases.who(task)}`,
+    );
+  } else {
+    const r = reviewOf(task);
+    if (isReview(task)) md = `:mag: **[${r.id ?? ''}](${r.url ?? ''})**\n${md}`; // reviews of a batch share its thread
+    spot = answerPlace(task);
+    await chat.post(spot[0], spot[1], firstSentence(noEmoji(md), 300) || 'Reply', { md, note });
+    await closeLine(task, `${outcome} ↓`);
+  }
+  const asked = outcome === 'asked you' || outcome === 'needs approval';
+  const kind: policy.NoticeKind = asked ? 'question' : outcome === 'failed' ? 'failed' : 'finished';
+  await notices.point(kind, task, spot, `${config.NAME}: ${firstSentence(task.title || 'your task', 80)} · ${outcome}`);
+  ledger.add(task, 'final', 'sent', {
+    to: dest,
+    label: dest === 'case' ? 'you' : '',
+    text: clip(md, 2900),
+    question: asked,
+  });
+  if (kind === 'finished' && outcome !== 'stopped') await postByRule(task, md);
+}
+
+// A guest mention's conversation moves to a new thread in the asker's private chat with the bot: the message opens it,
+// the reply to the mention says so, and the task (same T3 chat, same turn) lives on in the new thread.
+export async function moveToPrivate(task: Task, it: Item): Promise<void> {
+  const oldChannel = task.channel;
+  const oldKey = keyOf(task);
+  const who = machine.party(task).user;
+  const text = it.text ?? '';
+  let dm: string;
+  try {
+    dm = await chat.openDm(who);
+  } catch (error) {
+    ledger.move(task, it, 'refused', errorText(error).slice(0, 300));
+    return;
+  }
+  const [thread, ts] = await chat.startThread(dm, task.title, firstSentence(noEmoji(text), 200) || 'Continued', {
+    md: text || null,
+  });
+  if (!thread || !ts) {
+    ledger.move(task, it, 'failed', chat.lastError() || `${chat.APP()} didn't open the thread`);
+    return;
+  }
+  if (attachments.ready(it).length) await attachments.upload(it, [[dm, thread]]);
+  await closeLine(task, 'continued in private');
+  await chat.turnEnded(oldChannel, task.trigger_ts, `↪️ ${chat.name(who)}: continued in private.`, 'answered');
+  chat.guestClosed(oldChannel); // a later mention there starts a task of its own
+  // the task keeps its key (jobs, cards and polls that name it stay valid); taskIn finds it by its new thread
+  Object.assign(task, { key: oldKey, moved: true, channel: dm, thread_ts: thread, trigger_ts: ts });
+  task.line = await postLine(dm, thread, THINKING);
+  save();
+  ledger.move(task, it, 'sent', '', { where: 'in a new private thread', msgs: [[dm, ts]] });
+  log.info('moved', oldKey, '->', key(dm, thread));
+  COMP.event('sent', `Moved to a private thread with ${chat.name(who)}`, {
+    task: keyOf(task),
+    to: chat.name(who),
+    detail: text,
+  });
+}
+
+// A post rule that matches this work: the turn's result is offered to its channel too, as a ledger message the owner
+// previews like any post elsewhere (posts.offer).
+async function postByRule(task: Task, md: string): Promise<void> {
+  const rule = policy.first(notices.event(task), notices.rules(), 'post');
+  if (!rule) return;
+  const channel = rule.action.channel ?? '';
+  if (!chat.KEYS.includes(chat.keyOf(channel))) {
+    log.info('post rule left out: no app for', channel); // its app was taken off since
+    return;
+  }
+  const it = ledger.add(task, 'message', null, {
+    to: 'channel',
+    label: chat.channelRef(channel),
+    text: clip(md, 2900),
+    files: [],
+  });
+  await posts.offer(task, it);
+}
+
+export function howToAnswer(task: Task, opts: Record<string, string>): string {
+  const ch = task.channel;
+  const dm = chat.isDm(ch);
+  const any = Object.keys(opts).length > 0;
+  let how: string;
+  if (chat.repliesOnly(ch)) {
+    how = 'Reply to this message ' + (any ? 'with a number or in your own words.' : 'to answer.');
+  } else if (any) {
+    how = dm ? 'Reply with a number or in your own words.' : 'Tag me with a number or your own words.';
+  } else {
+    how = dm ? 'Reply in this thread.' : 'Tag me in this thread to answer.';
+  }
+  const r = reviewOf(task);
+  return how + (isReview(task) ? ` If other reviews here ask too, start with #${r.number ?? ''}.` : '');
+}
+
+// The turn ended on a question answered by a plain message: post it with its numbered options, if any.
+export async function askByMessage(task: Task, final: string, items: Json[], foot: string): Promise<void> {
+  const opts: Record<string, string> = {};
+  for (const item of items) Object.assign(opts, questionText(item)[1]);
+  task.options = opts;
+  const listed = Object.entries(opts)
+    .map(([n, label]) => `${n}️⃣ **${label}**`)
+    .join('\n');
+  const md = (final || 'The agent is waiting for your answer.') + (listed ? `\n\n${listed}` : '');
+  await reply(task, md, [howToAnswer(task, opts), foot].filter(Boolean).join(' · '), 'asked you');
+}
+
+function clip(md: string, limit: number): string {
+  if (md.length <= limit) return md;
+  const cut = md.slice(0, limit);
+  const nl = cut.lastIndexOf('\n');
+  return `${nl >= 0 ? cut.slice(0, nl) : cut}\n…`;
+}

@@ -25,6 +25,7 @@ export { Runtime, type RuntimeApi } from './runtime.service.ts';
 export { RuntimeController, type Run } from './runtime.controller.ts';
 export { BridgeController } from './bridge.controller.ts';
 export { companionOf, owns, type BridgeDeps } from './utils/bridge.ts';
+export { useCompanions } from './utils/companions.ts';
 export { answerOf } from './utils/answer.ts';
 export * as bridgeClient from './utils/bridge-client.ts';
 export { realChats, type Chats, type ChatRuns, type Sent, type Tree, type Turn } from './utils/chats.ts';

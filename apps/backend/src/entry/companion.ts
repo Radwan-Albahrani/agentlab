@@ -23,24 +23,27 @@ import {
   mode,
   owner,
 } from './companion/config.ts';
-import * as decisions from '../companion/decisions.ts';
 import * as drafts from '../companion/drafts.ts';
-import { writeWith } from '../companion/flush.ts';
-import * as jobs from '../companion/jobs.ts';
-import { guarded } from '../companion/later.ts';
-import * as machine from '../companion/machine.ts';
 import { migrate } from '../companion/migrate.ts';
 import { mirror } from '../features/cases/index.ts';
-import * as outbox from '../companion/outbox.ts';
+import { outbox } from '../features/outbox/index.ts';
 import { polls } from '../features/posts/index.ts';
 import * as publish from './companion/publish.ts';
 import * as requests from '../companion/requests.ts';
 import { handing as handovers, reviewing as reviews } from '../features/reviews/index.ts';
-import { save, state } from '../companion/state.ts';
 import { bridgeClient as t3 } from '../features/chats/index.ts';
-import * as tasks from '../companion/tasks.ts';
+import {
+  decisions,
+  guarded,
+  jobs,
+  machine,
+  save,
+  state,
+  tasking as tasks,
+  writeWith,
+} from '../features/tasks/index.ts';
 import * as watches from '../companion/watches.ts';
-import { useReviews, wire } from '../companion/wiring.ts';
+import { useHosts, useReviews, wire } from '../companion/wiring.ts';
 
 // One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.
@@ -147,8 +150,10 @@ export const SCHEDULES = {
 } as const;
 type Schedule = keyof typeof SCHEDULES;
 
+const POLL_QUEUE = 'poll'; // the periodic schedulers
+
 export const scheduled = defineJob({
-  queue: jobs.QUEUES.poll,
+  queue: POLL_QUEUE,
   name: 'scheduled',
   schema: z.object({ step: z.enum(Object.keys(SCHEDULES) as [Schedule, ...Schedule[]]) }),
   title: (d) => SCHEDULES[d.step].title,
@@ -157,7 +162,7 @@ export const scheduled = defineJob({
 jobs.register(handle(scheduled, async ({ step }) => SCHEDULES[step].run()));
 
 async function schedule(): Promise<void> {
-  const q = jobs.queue(jobs.QUEUES.poll);
+  const q = jobs.queue(POLL_QUEUE);
   for (const [step, s] of Object.entries(SCHEDULES)) {
     await q.upsertJobScheduler(
       `every-${step}`,
@@ -177,7 +182,8 @@ async function checkSetup(): Promise<void> {
 }
 
 export async function run(): Promise<void> {
-  for (const d of [DATA, FILES, drafts.DRAFTS, outbox.OUTBOX]) mkdirSync(d, { recursive: true });
+  useHosts(); // before the folders and the migration: both reach for the tasks and the outbox
+  for (const d of [DATA, FILES, drafts.DRAFTS, outbox.outboxFolder()]) mkdirSync(d, { recursive: true });
   jobs.useQueues(connection());
   await channels.learnSettings(); // which channel is home and which are off, before they plug in
   channels.plug(); // before the migration: what it carries over speaks through them

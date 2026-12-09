@@ -20,18 +20,22 @@ import { eq } from 'drizzle-orm';
 import * as asks from '#backend/src/entry/companion/asks.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
-import * as jobs from '#backend/src/companion/jobs.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import type { Json, Poll, Task } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  jobs,
+  ledger,
+  machine,
+  settled,
+  state,
+  tasking as tasks,
+  type Json,
+  type Poll,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { agentSends, receipts } from '../../support/companion/helpers-decisions.ts';
 import { knowPeople, pythonAsk } from '../../support/companion/helpers-routing.ts';
@@ -72,7 +76,7 @@ async function started(text: string, channel: string, review: boolean): Promise<
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
   const task = got(all[0], 'task');
-  const box = join(outbox.OUTBOX, task.outbox);
+  const box = join(outbox.outboxFolder(), task.outbox);
   mkdirSync(box, { recursive: true });
   return [task, box, told[0] ?? ''];
 }
@@ -355,7 +359,7 @@ async function tagged(): Promise<[Task, string, string]> {
   await tasks.start('C_RANDOM', '70.1', '70.2', '<@BCOMPANION> make a poll ends at 2pm');
   await settled();
   const task = taskAt('C_RANDOM', '70.1');
-  const box = join(outbox.OUTBOX, task.outbox);
+  const box = join(outbox.outboxFolder(), task.outbox);
   mkdirSync(box, { recursive: true });
   return [task, box, told[0] ?? ''];
 }

@@ -11,10 +11,9 @@ import { z } from 'zod';
 import { chat, ChannelAway, CHANNEL_CONNECT_S, Connecting, useSlack } from '#backend/src/features/channels/index.ts';
 import { Service, ServiceLink } from '#backend/src/features/channels/utils/link.ts';
 import { AGENT_RESTART_S, log } from '#backend/src/entry/companion/config.ts';
-import { away, guarded, later, settled, whenReachable } from '#backend/src/companion/later.ts';
 import { Pass } from '#backend/src/entry/companion.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import type { Json } from '#backend/src/companion/shapes.ts';
+import { away, guarded, later, settled, whenReachable, type Json } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 
 beforeEach(async () => {

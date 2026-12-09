@@ -8,7 +8,7 @@ import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '../../channels/index.ts';
 import { bridgeClient as t3, projects } from '../../chats/index.ts';
 import { GitHubError } from '../../github/index.ts';
-import type { Review, ReviewEntry } from '../../../companion/shapes.ts';
+import type { Review, ReviewEntry } from './shapes.ts';
 import { REVIEW } from '../review.machine.ts';
 import { askers, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';

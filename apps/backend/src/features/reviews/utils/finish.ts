@@ -7,7 +7,8 @@ import { say } from '@agentlab/platform/chat/when';
 import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '../../channels/index.ts';
 import { bridgeClient as t3 } from '../../chats/index.ts';
-import type { Asker, Outcome, ReviewBatch, ReviewEntry, Task } from '../../../companion/shapes.ts';
+import type { Outcome, Task } from '../../tasks/index.ts';
+import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { batchJob } from '../jobs.ts';
 import { REVIEW, type ReviewState } from '../review.machine.ts';
 import {

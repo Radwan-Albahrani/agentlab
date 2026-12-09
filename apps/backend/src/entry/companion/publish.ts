@@ -1,21 +1,28 @@
 // Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, each chat app's connection, task cards
 // (what changed with more than their task; a task's own change writes its card with it, state.save), polls,
 // decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
-import type { CardRow, ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
+import type { ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
 import { chat } from '../../features/channels/index.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
-import * as decisions from '../../companion/decisions.ts';
-import { TasksRepository } from '../../features/tasks/index.ts';
-import { CHANNEL, POLL } from '../../companion/fsm.ts';
-import * as ledger from '../../companion/ledger.ts';
-import * as machine from '../../companion/machine.ts';
+import {
+  CHANNEL,
+  POLL,
+  TasksService,
+  decisions,
+  ledger,
+  machine,
+  reviewOf,
+  showWith,
+  state,
+  writeCards,
+  type CardRow,
+  type Task,
+} from '../../features/tasks/index.ts';
 import { mirror } from '../../features/cases/index.ts';
 import { polls } from '../../features/posts/index.ts';
 import { reviewing as reviews } from '../../features/reviews/index.ts';
 import { useService } from '../../companion/runtime.ts';
-import type { Task } from '../../companion/shapes.ts';
-import { reviewOf, showWith, state, writeCards } from '../../companion/state.ts';
 import { bridgeClient as t3 } from '../../features/chats/index.ts';
 
 export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down
@@ -152,7 +159,7 @@ async function publish(): Promise<void> {
   COMP.polls(pollCards);
   const decided = JSON.stringify(decisionRows);
   if (decided !== lastDecisions) {
-    useService(TasksRepository, (r) => r.decisions(decisionRows));
+    useService(TasksService, (r) => r.decisions(decisionRows));
     lastDecisions = decided;
   }
   COMP.pulls(pulls);

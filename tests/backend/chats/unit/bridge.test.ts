@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
-import { BridgeController, companionOf, releaseWorktrees } from '#backend/src/features/chats/index.ts';
+import { BridgeController, companionOf, releaseWorktrees, useCompanions } from '#backend/src/features/chats/index.ts';
 import { release } from '#backend/src/entry/accounts/queue.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
@@ -20,7 +20,11 @@ import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
 import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '../../../support/t3-models.ts';
 
 const stops: (() => void)[] = [];
+beforeEach(() => {
+  useCompanions(companions);
+});
 afterEach(() => {
+  useCompanions(undefined);
   resetTiers();
   for (const stop of stops.splice(0)) stop();
 });

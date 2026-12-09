@@ -12,14 +12,19 @@ import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { GUEST } from '@agentlab/platform/chat/telegram/machines';
-import * as jobs from '#backend/src/companion/jobs.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { keyOf, state, taskIn } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
+import {
+  jobs,
+  keyOf,
+  ledger,
+  machine,
+  state,
+  taskIn,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '@agentlab/platform/chat/telegram/fake';
 
 beforeEach(async () => {

@@ -20,10 +20,8 @@ import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as asks from '#backend/src/entry/companion/asks.ts';
 import * as drafts from '#backend/src/companion/drafts.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
-import type { Item, Json, Poll, Task } from '#backend/src/companion/shapes.ts';
-import { keyOf, state } from '#backend/src/companion/state.ts';
+import { keyOf, ledger, state, type Item, type Json, type Poll, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { apiError, callback, group, message, priv, user } from '@agentlab/platform/chat/telegram/fake';
 

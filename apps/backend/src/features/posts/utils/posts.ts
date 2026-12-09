@@ -1,18 +1,23 @@
 // Ledger messages for a channel or people (with a poll, maybe) and edits of messages sent before: previewed for the
 // owner unless they go to the task's own channel or review is off. Each preview card belongs to one ledger item.
 import { isRecord } from '@agentlab/core/json';
-import * as attachments from '../../../companion/attachments.ts';
-import * as buttons from '../../../companion/buttons.ts';
 import { cases } from '../../cases/index.ts';
 import { chat } from '../../channels/index.ts';
 import { COMP, NAME, log } from '../../../entry/companion/config.ts';
-import * as gate from '../../../companion/gate.ts';
-import * as ledger from '../../../companion/ledger.ts';
-import * as machine from '../../../companion/machine.ts';
-import * as notices from '../../../companion/notices.ts';
+import { gate, notices } from '../../outbox/index.ts';
 import * as polls from './polls.ts';
-import type { Item, Json, PollSpec, Post, Task } from '../../../companion/shapes.ts';
-import { keyOf } from '../../../companion/state.ts';
+import {
+  attachments,
+  buttons,
+  keyOf,
+  ledger,
+  machine,
+  type Item,
+  type Json,
+  type PollSpec,
+  type Post,
+  type Task,
+} from '../../tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

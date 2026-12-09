@@ -3,9 +3,8 @@
 // author's picture, where it was said (a link to it) and when. Everything here reads the Slack message itself
 // (ThreadMessage.native).
 import { NAME, log } from '../../entry/companion/config.ts';
-import { ATTACHMENT } from '../fsm.ts';
 import { mirror } from '../../features/cases/index.ts';
-import type { Attachment, Json, Task } from '../shapes.ts';
+import { ATTACHMENT, type Attachment, type Json, type Task } from '../../features/tasks/index.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';

@@ -1,15 +1,14 @@
 // The reviews feature's two tables, each in the database of the process that keeps it: runs.db's handovers (a pull request
 // handed to the owner's companion to review, kept by the agent's Accounts) and companion.db's reviews (the pull request
 // a review task reviews and what it published, kept by the companion). Both are made by their database's migrations.
-import { tasks, type Json } from '@agentlab/platform/companion/tables';
+import type { Json } from '@agentlab/platform/companion/tables';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { HANDOVER_STATES } from './handover.machine.ts';
 
-// The pull request a review task reviews and what it published: one per review task.
+// The pull request a review task reviews and what it published: one per review task (its task's row, which it goes with,
+// is in the migration's foreign key).
 export const reviews = sqliteTable('reviews', {
-  taskId: text('task_id')
-    .primaryKey()
-    .references(() => tasks.id, { onDelete: 'cascade' }),
+  taskId: text('task_id').primaryKey(),
   reviewId: text('review_id'),
   repo: text('repo'),
   number: integer('number'),

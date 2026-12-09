@@ -5,8 +5,8 @@ import { nextTry, reasonText, stateOf } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
-import type { Origin, ReviewBatch, ReviewEntry } from '../../../companion/shapes.ts';
-import { batchJob, BatchData, reviewJob, ReviewData } from '../jobs.ts';
+import type { Origin, ReviewBatch, ReviewEntry } from './shapes.ts';
+import { batchJob, BatchData, reviewJob, ReviewData, REVIEWS_QUEUE } from '../jobs.ts';
 import { REVIEW } from '../review.machine.ts';
 import { batch, run } from './batch.ts';
 import { jobs, log } from './host.ts';
@@ -28,7 +28,7 @@ export function onQueue(): boolean {
 }
 
 export function reviewsQueue(): Queue {
-  return jobs.queue(jobs.QUEUES.reviews);
+  return jobs.queue(REVIEWS_QUEUE);
 }
 
 // A review job's state, read from the queue (inline, in tests: from the runs so far, waiting until it ran).

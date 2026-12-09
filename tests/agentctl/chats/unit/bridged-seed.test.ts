@@ -1,5 +1,5 @@
 // The chats each companion started through the bridge before the agent's Accounts app kept them, handed to it once.
-import { openCompanionDb, tasks } from '@agentlab/platform/companion';
+import { openCompanionDb } from '@agentlab/platform/companion';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/commands/apply.ts';
@@ -32,13 +32,12 @@ const seedOf = (i: number): string => `${home(i)}/.agentlab/${apply.BRIDGED_SEED
 // A companion.db as the companion keeps it: one row per task, '' while its chat hasn't started.
 function companionDb(name: string, threads: string[], first = 0): void {
   mkdirSync(`${tmp}/companions/${name}`, { recursive: true });
-  const { db, client } = openCompanionDb(`${tmp}/companions/${name}/companion.db`);
+  const { client } = openCompanionDb(`${tmp}/companions/${name}/companion.db`);
   try {
     threads.forEach((thread, i) =>
-      db
-        .insert(tasks)
-        .values({ id: `task-${first + i}`, threadId: thread, createdMs: 0, updatedMs: 0 })
-        .run(),
+      client
+        .query('insert into tasks (id, thread_id, created_ms, updated_ms) values (?, ?, 0, 0)')
+        .run(`task-${first + i}`, thread),
     );
   } finally {
     client.close();

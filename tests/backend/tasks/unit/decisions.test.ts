@@ -12,25 +12,32 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as decisions from '#backend/src/companion/decisions.ts';
 import * as drafts from '#backend/src/companion/drafts.ts';
 import * as errands from '#backend/src/companion/errands.ts';
-import { TasksRepository } from '#backend/src/features/tasks/repository.ts';
 import { useService } from '#backend/src/companion/runtime.ts';
-import { DECISION, IllegalStateError } from '#backend/src/companion/fsm.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
-import * as routing from '#backend/src/companion/routing.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
 import type { DecisionRow } from '@agentlab/platform/companion';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { key, keyOf, newTask, state } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  DECISION,
+  IllegalStateError,
+  TasksService,
+  decisions,
+  key,
+  keyOf,
+  ledger,
+  machine,
+  newTask,
+  settled,
+  state,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { agentSends, errand, toAlex, type Errand } from '../../support/companion/helpers-decisions.ts';
 
 const APPROVAL = { type: 'approval', action: 'Give Alex access', details: 'To the invoices folder.', reply: 'Done' };
@@ -110,7 +117,7 @@ test("the hub's answers outlive a restart, and one the restart cut short fails s
   await answer(row.id, true);
   const cut = { ...row, id: 'ask|C0REQ:9.1', kind: 'request', state: 'deciding', task: '' } as const;
   try {
-    useService(TasksRepository, (r) => r.decisions([...decisions.rows(), cut]));
+    useService(TasksService, (r) => r.decisions([...decisions.rows(), cut]));
     decisions.reset(); // the restart
     decisions.restore();
     expect(only(task)).toMatchObject({ state: 'approved', result: 'Approve: done.' });
@@ -119,7 +126,7 @@ test("the hub's answers outlive a restart, and one the restart cut short fails s
       result: expect.stringContaining('restarted') as string,
     });
   } finally {
-    useService(TasksRepository, (r) => r.decisions([]));
+    useService(TasksService, (r) => r.decisions([]));
   }
 });
 
@@ -244,7 +251,7 @@ function ownTask(): Task {
     party: machine.partyOf(),
   });
   machine.beginTurn(t, 'owner', 'thread');
-  mkdirSync(join(outbox.OUTBOX, t.outbox), { recursive: true });
+  mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
   return t;
 }
 

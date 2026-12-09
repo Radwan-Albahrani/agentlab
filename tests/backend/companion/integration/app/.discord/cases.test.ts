@@ -20,11 +20,8 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { NAME } from '#backend/src/entry/companion/config.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
-import type { Task } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
+import { ledger, machine, state, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { BOT_ID, FRIEND, apiError } from '@agentlab/platform/chat/discord/fake';
 

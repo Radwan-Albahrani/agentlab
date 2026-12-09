@@ -15,21 +15,25 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { thread as threadTable } from '@agentlab/platform/companion';
+import { LINE_FIELDS, fromColumns, type LineData } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as slackMirror from '#backend/src/companion/chat/slack-mirror.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { keyOf } from '#backend/src/companion/state.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  keyOf,
+  machine,
+  schema,
+  settled,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { agentSends } from '../../support/companion/helpers-decisions.ts';
 import { knowPeople } from '../../support/companion/helpers-routing.ts';
 import { slackError } from '@agentlab/platform/chat/slack/fake';
@@ -125,9 +129,10 @@ function inThread(ts: string): Json {
 function hubLines(task: Task) {
   return COMP.db
     .select()
-    .from(threadTable)
-    .where(eq(threadTable.task, keyOf(task)))
-    .all();
+    .from(schema.thread)
+    .where(eq(schema.thread.task, keyOf(task)))
+    .all()
+    .map((r) => ({ ...r, data: fromColumns(LINE_FIELDS, r) as unknown as LineData }));
 }
 
 test('the case opens with a copy of the first message: who, where and when', async () => {

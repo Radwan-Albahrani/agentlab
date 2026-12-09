@@ -9,9 +9,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 
 import type { Message } from '@agentlab/platform/chat';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
 import * as requests from '#backend/src/companion/requests.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { useHosts } from '#backend/src/companion/wiring.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import { settled, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import type { Directory, Inbound, Lookup, LookupCall, Policy, Query, Send, Sent } from '@agentlab/core/channels';
 import { chat, remotes as channels, slackOrNull } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
@@ -182,6 +182,7 @@ describe("the owner's tag in a DM it is not in", () => {
   let started: Parameters<typeof tasks.start>[] = [];
 
   beforeEach(() => {
+    useHosts();
     requests.known.clear();
     started = [];
     SLACK_LINK.sends.length = 0;

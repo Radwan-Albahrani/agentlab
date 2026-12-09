@@ -5,8 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
 import { AGENT_FILES, FILES } from '#backend/src/entry/companion/config.ts';
-import { SEE } from '#backend/src/companion/prompts.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { prompts, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { FRIEND, OWNER, PNG } from '@agentlab/platform/chat/whatsapp/fake';
 
 beforeEach(freshWa);
@@ -64,7 +63,7 @@ test("the owner's reply to a colleague's photo gets the photo, once, as the mess
     'Alex (the message the new message replies to):\n    attached: image_20261205_000023.jpg (photo)',
   );
   expect(prompt).toContain(`- ${AGENT_FILES}/${folder}/image_20261205_000023.jpg`);
-  expect(prompt).toContain(SEE);
+  expect(prompt).toContain(prompts.SEE);
   const lines = prompt.split('\n');
   const replied = lines.findIndex((l) => l.includes('replies to'));
   expect(lines[replied + 2]).toContain('Sam: /leafy can you see this?'); // just before the call

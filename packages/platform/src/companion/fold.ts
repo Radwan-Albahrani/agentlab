@@ -8,9 +8,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DECISION_KINDS, DECISION_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
 import { isRecord } from '@agentlab/core/json';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { ledgerRow } from './rows.ts';
-import { ledgerItems } from './tables.ts';
+import { ledgerRow, type LedgerRow } from './rows.ts';
 
 export const FOLD_STEP = 'v2-fold';
 
@@ -136,6 +134,20 @@ function insert(client: Database, table: string, row: Row): void {
     .run(...(cols.map((c) => row[c]) as never[]));
 }
 
+// The item in the ledger_items table as 0001_v2 made it: its fields but the row's own in one JSON column.
+function insertItem(client: Database, row: LedgerRow): void {
+  insert(client, 'ledger_items', {
+    id: row.id,
+    task_id: row.taskId,
+    seq: row.seq,
+    kind: row.kind,
+    state: row.state,
+    at_ms: row.atMs,
+    updated_ms: row.updatedMs,
+    data: JSON.stringify(row.data),
+  });
+}
+
 function count(client: Database, table: string): number {
   return (client.query(`select count(*) as n from ${table}`).get() as { n: number }).n;
 }
@@ -154,7 +166,6 @@ function settingsOf(dir: string): [Row, number] {
 // Moves companion.db's v1 rows into v2 once (recorded in meta as FOLD_STEP); null when it was done before.
 export function fold(client: Database, dir: string, now = Date.now()): Folded | null {
   if (client.query('select 1 from meta where key = ?').get(FOLD_STEP)) return null;
-  const db = drizzle({ client });
   const run = client.transaction((): Folded => {
     const records = new Map<string, Row>();
     for (const r of client.query("select key, value from store where key like 'task:%'").all() as Row[]) {
@@ -179,7 +190,7 @@ export function fold(client: Database, dir: string, now = Date.now()): Folded | 
         for (const item of Array.isArray(record['items']) ? (record['items'] as unknown[]) : []) {
           const row = isRecord(item) ? ledgerRow(id, item, now) : undefined;
           if (!row) continue;
-          db.insert(ledgerItems).values(row).run();
+          insertItem(client, row);
           items += 1;
         }
         if (isRecord(record['review'])) {
@@ -193,9 +204,7 @@ export function fold(client: Database, dir: string, now = Date.now()): Folded | 
         const row = ledgerRow(id, { id: p['seq'], kind: p['kind'], state: p['state'], at: p['at'] }, now);
         if (!row) continue;
         const updatedMs = ms(p['updated']) ?? row.atMs;
-        db.insert(ledgerItems)
-          .values({ ...row, updatedMs, data: isRecord(data) ? data : {} })
-          .run();
+        insertItem(client, { ...row, updatedMs, data: isRecord(data) ? data : {} });
         items += 1;
       }
     }

@@ -3,21 +3,31 @@
 // Errands themselves are Slack-only (chat.actsAsOwner: the owner's user token finds them; start, closeHead and
 // sendToRequester use the Slack transport, slack-ref.ts). The owner's cards here (approvals, replies, credentials)
 // serve every task with a colleague, on any chat app, through chat.
-import * as attachments from './attachments.ts';
-import * as buttons from './buttons.ts';
 import { cases } from '../features/cases/index.ts';
 import { chat, slack } from '../features/channels/index.ts';
 import { COMP, NAME, dryRun, log, ownerIn } from '../entry/companion/config.ts';
-import * as gate from './gate.ts';
-import { later } from './later.ts';
-import * as ledger from './ledger.ts';
-import * as machine from './machine.ts';
-import * as notices from './notices.ts';
+import { gate, notices } from '../features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '../features/chats/index.ts';
-import * as prompts from './prompts.ts';
-import type { Button, Item, Json, Outcome, Request, Route, Task } from './shapes.ts';
-import { key, keyOf, newTask, save } from './state.ts';
-import * as tasks from './tasks.ts';
+import {
+  attachments,
+  buttons,
+  key,
+  keyOf,
+  later,
+  ledger,
+  machine,
+  newTask,
+  prompts,
+  save,
+  tasking as tasks,
+  type Button,
+  type Item,
+  type Json,
+  type Outcome,
+  type Request,
+  type Route,
+  type Task,
+} from '../features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

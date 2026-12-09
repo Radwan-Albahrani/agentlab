@@ -1,10 +1,13 @@
 // Databases for the hub's tests and throwaway instance, made as their owners make them: a companion.db with the Python
 // companion's schema.
 import { Database } from 'bun:sqlite';
-import { ledgerItems, openCompanionDb, tasks, thread } from '@agentlab/platform/companion';
+import { openCompanionDb } from '@agentlab/platform/companion';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { schema } from '#backend/src/features/tasks/index.ts';
+
+const { ledgerItems, tasks, thread } = schema;
 
 // An open database and its Drizzle handle; close() when done.
 export interface Opened {
@@ -56,13 +59,13 @@ export function addBusyTasks(path: string, n: number, now: number, iso: (at: num
               state: 'received',
               atMs: (now + s) * 1000,
               updatedMs: (now + s) * 1000,
-              data: { text: said },
+              text: said,
             })
             .run();
         }
         for (let s = 0; s < 10; s++) {
           tx.insert(thread)
-            .values({ id: `${id}|${s}`, task: id, at: now + s, data: { text: said } as never })
+            .values({ id: `${id}|${s}`, task: id, at: now + s, text: said })
             .run();
         }
       });

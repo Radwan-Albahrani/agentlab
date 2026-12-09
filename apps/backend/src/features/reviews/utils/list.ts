@@ -1,10 +1,10 @@
 // The open pull requests as the hub lists them: re-read from GitHub through the App, each with its latest review; who can work
 // on their repositories and which private ones the App sees (the hub's pickers); the monthly prune of old QA screenshots.
-import type { CardRow, Detail, GithubBeat, PullReview, PullRow, RunPos } from '@agentlab/platform/companion';
+import type { Detail, GithubBeat, PullReview, PullRow, RunPos } from '@agentlab/platform/companion';
 import * as triage from '@agentlab/platform/review/triage';
 import { errorText } from '@agentlab/platform/utils/text';
 import { GitHubError, type GitHub } from '../../github/index.ts';
-import type { Task } from '../../../companion/shapes.ts';
+import type { CardRow, Task } from '../../tasks/index.ts';
 import { REVIEW } from '../review.machine.ts';
 import { run, verdictOf } from './batch.ts';
 import { config, COMP, github, log, machine, reviewOf, save, state } from './host.ts';
