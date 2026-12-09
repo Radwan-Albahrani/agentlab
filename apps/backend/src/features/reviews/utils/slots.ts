@@ -1,0 +1,90 @@
+// "Reviews at a time": the reviews queue's concurrency, and the review chats held over it until a slot is free.
+import type { Queue } from 'bullmq';
+import { bridgeClient as t3 } from '../../chats/index.ts';
+import type { Task } from '../../../companion/shapes.ts';
+import { config, COMP, keyOf, log, machine, reviewOf, save, state } from './host.ts';
+import { onQueue, reviewsQueue } from './queue.ts';
+import { SLOT_NUDGE } from './prompts.ts';
+
+const RESUME_GRACE = 120; // seconds a "continue" to a held review may take before it is told again
+
+let slots = { queue: null as Queue | null, n: 0 };
+
+// "Reviews at a time": the reviews queue's global concurrency, set again whenever the hub's setting changed.
+export async function useSlots(): Promise<void> {
+  const want = config.reviewSlots();
+  if (!onQueue() || (want === slots.n && reviewsQueue() === slots.queue)) return;
+  await reviewsQueue().setGlobalConcurrency(want);
+  slots = { queue: reviewsQueue(), n: want };
+  log.info(`reviews at a time: ${want}`);
+}
+
+export function slotHeld(t: Task): boolean {
+  return machine.paused(t)?.why === 'slot';
+}
+
+function byAge(a: Task, b: Task): number {
+  return (a.turn?.at ?? 0) - (b.turn?.at ?? 0);
+}
+
+// The review chats working now, oldest first, whatever started them: running (a usage-limit or sign-in wait included,
+// T3 or the companion wakes it there), not one waiting on an answer, not one held over the cap unless just told to go on.
+export function working(at = Date.now() / 1000): Task[] {
+  return Object.values(state.tasks)
+    .filter((t) => reviewOf(t).id && machine.running(t) && !machine.asking(t))
+    .filter((t) => !slotHeld(t) || at - (machine.paused(t)?.told ?? 0) < RESUME_GRACE)
+    .sort(byAge);
+}
+
+// The review chats held over the cap and not told to go on yet, oldest first.
+export function held(at = Date.now() / 1000): Task[] {
+  return Object.values(state.tasks)
+    .filter((t) => reviewOf(t).id && machine.running(t) && slotHeld(t))
+    .filter((t) => at - (machine.paused(t)?.told ?? 0) >= RESUME_GRACE)
+    .sort(byAge);
+}
+
+// A running review chat beyond "Reviews at a time" is stopped with its helpers and held (paused 'slot').
+async function holdOver(t: Task, at: number): Promise<void> {
+  let helpers: string[] = [];
+  try {
+    helpers = (await t3.snapshot(t.thread, t.seen)).workers.filter(([, , busy]) => busy).map(([id]) => id);
+  } catch {
+    return; // T3 can't be read now: held on a later pass, never stopped half
+  }
+  t.stop_cause = 'agentlab'; // the interrupt this causes is no restart's cut
+  const res = await t3.stop(t.thread);
+  if (!res.ok) {
+    delete t.stop_cause;
+    log.warn('holding a review over reviews at a time:', t.thread, t3.replyText(res).slice(0, 200));
+    return;
+  }
+  for (const id of helpers) await t3.stop(id);
+  machine.pause(t, at, null, null, 'slot');
+  log.info('review held over reviews at a time:', reviewOf(t).id);
+  COMP.event('paused', `Held for a free slot: ${reviewOf(t).id}`, {
+    task: keyOf(t),
+    detail: `more reviews were working than ${config.reviewSlots()} at a time; it carries on when one ends`,
+  });
+}
+
+// "Reviews at a time", whatever let a chat past it (a limit's resume, a restart, a job that lost its slot, a lowered
+// setting): the working count is the one owner. The newest chats over the cap are held, and free slots go to held
+// reviews oldest first, ahead of any review not started yet.
+export async function keepSlots(): Promise<void> {
+  const cap = config.reviewSlots();
+  const at = Date.now() / 1000;
+  for (const t of working(at).slice(cap)) if (!machine.paused(t)) await holdOver(t, at); // a limit's wait works nothing
+  for (const t of held(at)) {
+    if (working(at).length >= cap) break;
+    const p = machine.paused(t);
+    if (!p) continue;
+    p.told = at;
+    const res = await t3.send(t.thread, SLOT_NUDGE);
+    if (!res.ok) {
+      delete p.told;
+      log.warn('telling a held review to go on:', t.thread, t3.replyText(res).slice(0, 200));
+    }
+  }
+  save();
+}

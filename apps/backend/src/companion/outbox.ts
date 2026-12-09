@@ -18,7 +18,7 @@
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
 //   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
-// review.json is a PR review's own hand-over (reviews.ts).
+// review.json is a PR review's own hand-over (features/reviews).
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { replaceFile } from '@agentlab/platform/files/safe';
@@ -37,7 +37,7 @@ import * as jobs from './jobs.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './machine.ts';
 import { polls, posts } from '../features/posts/index.ts';
-import * as reviews from './reviews.ts';
+import { reviewing as reviews } from '../features/reviews/index.ts';
 import type { Item, ItemData, Json, Task } from './shapes.ts';
 import { keyOf, reviewOf, state, taskChat, taskName } from './state.ts';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
@@ -320,7 +320,7 @@ async function message(task: Task, it: Item): Promise<void> {
 
 // First start after the Python companion: a send.json it had not taken yet is taken now (its items become deliver
 // jobs), and an item it recorded but stopped before acting on (still "received", not one waiting for the turn's end)
-// goes as a deliver job. A review.json it had moved aside was handed over already: reviews.ts resumes that, never this.
+// goes as a deliver job. A review.json it had moved aside was handed over already: features/reviews resumes that, never this.
 // Idempotent by job id. -> the deliver job ids queued for recorded items.
 export async function migrateUnsent(): Promise<string[]> {
   const queued: string[] = [];

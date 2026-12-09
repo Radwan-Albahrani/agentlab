@@ -14,8 +14,8 @@ import { PairingController } from '../features/pairing/index.ts';
 import { SignInsController, SignInsService } from '../features/sign-ins/index.ts';
 import { MentionHost, MentionsService, type MentionDeps } from '../features/mentions/accounts/index.ts';
 import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '../features/models/index.ts';
-import { ReviewsService } from '../features/reviews/index.ts';
-import { liveLayer, RunReviews, RunsService, type PipelineDeps } from '../features/runs/accounts/index.ts';
+import { ReviewsService, RunReviews } from '../features/reviews/index.ts';
+import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '../features/runs/accounts/index.ts';
 import { WaitsController, WaitsService } from '../features/waits/index.ts';
 import { WorkspaceHost, WorkspaceService } from '../features/workspace/index.ts';
 import type { Shell } from '../utils/shell.ts';
@@ -68,7 +68,7 @@ export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: M
     WaitsService.layer,
     WaitsController.layer,
     ReviewsService.layer,
-    RunReviews.layer,
+    RunReviews.layer.pipe(Layer.provide(runStagesLayer)),
     modelsLayer,
   ).pipe(
     Layer.provide(

@@ -235,7 +235,12 @@ export const SCHEMA: Field[] = [
 ];
 
 export const COMP = new CompanionStore({ name: ID, agent: AGENT, dir: DATA, schema: SCHEMA });
-provide({ db: COMP.db, dir: DATA, schema: SCHEMA });
+provide({
+  db: COMP.db,
+  dir: DATA,
+  schema: SCHEMA,
+  github: { appId: () => optionalSecret('github-app-id.txt'), appKey: () => optionalSecret('github-app-key.pem') },
+});
 export const log = logger(`companion-${ID}`);
 bridgeClient.configure({ base: BRIDGE, id: ID, key: () => secret('agent-key.txt'), log, restartS: AGENT_RESTART_S });
 projects.configure({ name: NAME, defaultProject: () => defaultProject() });

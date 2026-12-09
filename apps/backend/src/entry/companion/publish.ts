@@ -12,7 +12,7 @@ import * as ledger from '../../companion/ledger.ts';
 import * as machine from '../../companion/machine.ts';
 import { mirror } from '../../features/cases/index.ts';
 import { polls } from '../../features/posts/index.ts';
-import * as reviews from '../../companion/reviews.ts';
+import { reviewing as reviews } from '../../features/reviews/index.ts';
 import { useService } from '../../companion/runtime.ts';
 import type { Task } from '../../companion/shapes.ts';
 import { reviewOf, showWith, state, writeCards } from '../../companion/state.ts';

@@ -2,16 +2,9 @@
 // companion.db's tasks table (its record, and its card for the hub), its ledger items and review rows of their own;
 // the rest one JSON document per key in the store. The transports of old kept their own rows there (Telegram tg:*),
 // which this leaves alone.
-import {
-  itemFromRow,
-  ledgerRow,
-  reviewFromRow,
-  reviewRow,
-  type CardRow,
-  type LedgerInsert,
-  type ReviewInsert,
-} from '@agentlab/platform/companion';
+import { itemFromRow, ledgerRow, type CardRow, type LedgerInsert } from '@agentlab/platform/companion';
 import { COMP } from '../entry/companion/config.ts';
+import { reviewFromRow, reviewRow, type ReviewInsert } from '../features/reviews/index.ts';
 import { TasksRepository, type TasksBatch } from '../features/tasks/index.ts';
 import { useService } from './runtime.ts';
 import { State, Task, type Line, type Review, type Route } from './shapes.ts';

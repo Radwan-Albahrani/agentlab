@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { DECISION_KINDS, DECISION_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
 import { isRecord } from '@agentlab/core/json';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { ledgerRow, reviewRow } from './rows.ts';
-import { ledgerItems, reviews as reviewsTable } from './tables.ts';
+import { ledgerRow } from './rows.ts';
+import { ledgerItems } from './tables.ts';
 
 export const FOLD_STEP = 'v2-fold';
 
@@ -100,6 +100,32 @@ function taskRow(id: string, card: Row | undefined, record: Row | undefined, now
   };
 }
 
+// The task's review as its row (the reviews feature owns the table; this is the shape the fold wrote it in): each field
+// the record has, the rest null.
+function reviewOf(taskId: string, review: Row): Row {
+  const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  const int = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+  const blob = (v: unknown): string | null => (typeof v === 'object' && v !== null ? JSON.stringify(v) : null);
+  return {
+    task_id: taskId,
+    review_id: str(review['id']),
+    repo: str(review['repo']),
+    number: int(review['number']),
+    url: str(review['url']),
+    head: str(review['head']),
+    installation: int(review['installation']),
+    rereview: str(review['rereview']),
+    author: str(review['author']),
+    title: str(review['title']),
+    asked_by: Array.isArray(review['asked_by']) ? JSON.stringify(review['asked_by']) : null,
+    published: str(review['published']),
+    summary: str(review['summary']),
+    plan: blob(review['plan']),
+    counts: blob(review['counts']),
+    detail: blob(review['detail']),
+  };
+}
+
 // The record's fields that live in tables of their own.
 const PARTS = new Set(['items', 'review']);
 
@@ -157,7 +183,7 @@ export function fold(client: Database, dir: string, now = Date.now()): Folded | 
           items += 1;
         }
         if (isRecord(record['review'])) {
-          db.insert(reviewsTable).values(reviewRow(id, record['review'])).run();
+          insert(client, 'reviews', reviewOf(id, record['review']));
           reviews += 1;
         }
         continue;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { lead } from '#backend/src/companion/reviewer/prompt.ts';
-import type { Facts } from '#backend/src/companion/reviewer/pulls.ts';
-import { closing } from '#backend/src/companion/reviewer/report.ts';
+import { lead } from '#backend/src/features/reviews/utils/prompts.ts';
+import type { Facts } from '#backend/src/features/reviews/utils/pulls.ts';
+import { closing } from '#backend/src/features/reviews/utils/report.ts';
 import {
   SIZES,
   choose,

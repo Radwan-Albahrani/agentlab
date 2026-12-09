@@ -24,7 +24,7 @@ import * as ledger from '#backend/src/companion/ledger.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as outbox from '#backend/src/companion/outbox.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as reviews from '#backend/src/companion/reviews.ts';
+import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
