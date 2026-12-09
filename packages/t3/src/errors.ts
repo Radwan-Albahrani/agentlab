@@ -36,7 +36,7 @@ export const T3Errors = defineErrorCatalog('t3', {
   },
 });
 
-type Entry = Exclude<keyof typeof T3Errors, '_prefix' | '_codes'>;
+type Entry = Exclude<keyof typeof T3Errors, '_prefix' | '_codes' | 'is'>;
 
 function explained(entry: Entry, why: string): EvlogError {
   return T3Errors[entry]({ why: `${T3Errors[entry].why}: ${why}` });
