@@ -5,8 +5,9 @@
 //
 //   mapping (the exploration writes the PR's claims and what to watch for) -> validating (code checks a check can follow
 //   them) -> armed (PR open) -> waiting_release (merged) -> watching (in production, checks running) -> hit (a claim
-//   not working or something new broke: a wake triages it) -> fixing (the fix PR) -> watching ... -> done when the
-//   window is over. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
+//   not working or something new broke: one wake triages everything waiting) -> fixing (the fix PR) -> watching ...
+//   -> done when the window is over. A hit that comes while the watch is not watching waits in its row; the next
+//   `hit` (sent once it is watching again) wakes for all of them, or counts them as reported when no wake is left. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
 //   error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
@@ -38,7 +39,7 @@ export interface WatchContext {
   wakes: number;
   fixes: number;
   repairs: number;
-  reported: number; // hits past the wake cap: reported with no model
+  reported: number; // hits seen with no wake left: reported with no model
   windowOver: boolean; // the window ended while a wake or fix ran
   rollbackAt: number; // production runs a deploy without the PR since then; 0 when it runs the PR
   resumedAt: number; // epoch s the watch last left needs_you, 0 if never; missed checks before it are not counted
@@ -237,7 +238,6 @@ export const watchMachine = setup({
     hit: {
       on: {
         triaged: [{ guard: 'fixesLeft', target: 'fixing', actions: 'fixed' }, { target: 'watching' }],
-        hit: { actions: 'reported' }, // another signature while this one is triaged: counted, no second wake
         window_over: { guard: 'windowEnded', actions: 'windowOver' },
         extend: { guard: 'inWindow', actions: 'extend' },
         rolled_back: { actions: 'rolledBack' }, // its checks pause; it goes to paused_rollback once triaged
@@ -248,7 +248,6 @@ export const watchMachine = setup({
     fixing: {
       on: {
         fix_over: { target: 'watching' },
-        hit: { actions: 'reported' },
         window_over: [
           {
             guard: 'fixWaitOver',

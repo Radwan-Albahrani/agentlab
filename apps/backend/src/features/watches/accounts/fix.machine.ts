@@ -2,7 +2,8 @@
 // model, writes the fix in its own worktree) -> pr_open (a draft PR as the owner) -> reviewed (the companion's review as
 // its GitHub App, or the agent's own) -> waiting_owner (one card: Merge / Not now) -> merging (6 s for an Undo) ->
 // merge_running (GitHub merges it; no Undo) -> merged. Triage may end
-// it at once (dismissed: noise or not this PR); the owner may decline; failed says why. Nothing merges without the
+// it at once (dismissed: noise or not this PR, or an issue of this PR that another issue's fix PR covers: coveredBy);
+// the owner may decline; failed says why. Nothing merges without the
 // owner's tap, and the merge runs as the owner. Pure; the hit's row keeps the snapshot.
 import type { FixState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
@@ -25,10 +26,12 @@ export interface FixContext {
   why: string; // why it failed, or the last merge refusal
   by: string; // who merged or declined
   approval: string; // the owner's signed Merge (approval.ts), read again before GitHub is asked to merge
+  coveredBy: string; // the hit whose fix PR also fixes this one, '' when it has its own
 }
 
 export type FixEvent =
   | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string }
+  | { type: 'covered'; by: string; summary: string } // ours too, but the fix PR of the hit `by` fixes it together
   | { type: 'pr_opened'; pr: FixPr; sha: string }
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; url: string; sha: string } // sha: the commit the review saw
   | { type: 'review_skipped'; why: string } // no companion could review it: the owner reads it themselves
@@ -52,6 +55,11 @@ export const fixMachine = setup({
     verdict: assign(({ event }) =>
       event.type === 'verdict' ? { verdict: event.verdict, summary: event.summary.slice(0, 2000) } : {},
     ),
+    covered: assign(({ event }) =>
+      event.type === 'covered'
+        ? { verdict: 'ours' as const, summary: event.summary.slice(0, 2000), coveredBy: event.by }
+        : {},
+    ),
     pr: assign(({ event }) => (event.type === 'pr_opened' ? { pr: event.pr, sha: event.sha } : {})),
     reviewed: assign(({ event }) =>
       event.type === 'reviewed'
@@ -72,7 +80,18 @@ export const fixMachine = setup({
 }).createMachine({
   id: 'fix',
   initial: 'triage',
-  context: { verdict: '', summary: '', pr: null, sha: '', review: '', reviewUrl: '', why: '', by: '', approval: '' },
+  context: {
+    verdict: '',
+    summary: '',
+    pr: null,
+    sha: '',
+    review: '',
+    reviewUrl: '',
+    why: '',
+    by: '',
+    approval: '',
+    coveredBy: '',
+  },
   states: {
     triage: {
       on: {
@@ -80,6 +99,7 @@ export const fixMachine = setup({
           { guard: 'ours', target: 'drafting', actions: 'verdict' },
           { target: 'dismissed', actions: 'verdict' },
         ],
+        covered: { target: 'dismissed', actions: 'covered' },
         failed: { target: 'failed', actions: 'why' },
         ...STOPPED,
       },
@@ -132,7 +152,8 @@ export function freshFix(): FixSnapshot {
 }
 
 export function restoreFix(state: FixState, context: FixContext): FixSnapshot {
-  return fixMachine.resolveState({ value: state, context });
+  // rows saved before coveredBy existed lack it
+  return fixMachine.resolveState({ value: state, context: { ...context, coveredBy: context.coveredBy || '' } });
 }
 
 export function fixState(snapshot: FixSnapshot): FixState {

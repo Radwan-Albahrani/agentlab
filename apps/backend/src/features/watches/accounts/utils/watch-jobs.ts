@@ -57,7 +57,7 @@ export const check = defineJob({
 export const wake = defineJob({
   queue: WATCH,
   name: 'watch-wake',
-  schema: HitStep,
+  schema: Step,
   title: (d) => `Triage what a check found on ${short(d.watchId)}`,
   options: { ...opts, attempts: 2 },
 });

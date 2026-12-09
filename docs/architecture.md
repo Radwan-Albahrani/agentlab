@@ -520,6 +520,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   at low effort, primed with fixed words only. Each turn names the window since the last check, each claim with how to
   see it and what the last check said, and what to watch for; T3 holds its answer to a schema (`spec.ts CheckOut`): per
   claim working, not working or unclear with why and evidence links, what new broke, and a connector it couldn't reach.
+  A check judges production only (the release that carries the PR and later, no preview or staging environment, no
+  commit-hash release) and says which filter it used.
   Two working in a row confirm a claim, one not working fails it (and wakes triage), three unclear in a row make it
   can't be checked; three checks in a row that don't come back hold the watch on the owner. A check chat is settled for
   a fresh one after 12 checks, a day, or a compaction, so one is visible at a time. Evidence links are kept only on
@@ -564,8 +566,10 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   GitHub deployment, a workflow run, a release, a tag (newest by commit date), or a connected tool's deploys, counted
   from the oldest deploy whose commit contains the PR's merge commit. It is not polled while the plan waits for the
   owner. A newer deploy without it is a rollback and pauses the watch; GitHub not answering the compare is no rollback.
-- **Triage starts only on a hit**, in the watch's own T3 thread: it triages from evidence quoted as data, and "ours"
-  starts one draft fix PR through the normal flow, reviewed by a companion's GitHub App when there is one (the
+- **Triage starts only on a hit**, in the watch's own T3 thread: one wake looks at every issue waiting (one turn, one
+  verdict per issue) from evidence quoted as data; an issue that comes while a triage or fix runs waits for the next
+  wake, so none is left untriaged while wakes are left (past the cap it is only reported). "Ours" issues share one
+  draft fix PR (one fix per watch), started through the normal flow, reviewed by a companion's GitHub App when there is one (the
   `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
   started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
   of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
