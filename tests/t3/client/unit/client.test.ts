@@ -327,4 +327,26 @@ describe('release', () => {
     expect(await run(t3.release('t1'))).toBe('no worktrees left');
     expect(ran).toEqual([]);
   });
+
+  test('a chat T3 no longer knows has nothing to drop, and T3 being down is no reason to ask it', async () => {
+    expect(await run(t3.release('deleted-chat'))).toBe('no worktrees left');
+    expect(ran).toEqual([]); // the worktrees are read from its database, never asked of the server
+  });
+
+  test('a database that cannot be read fails the try as unreachable, so the job tries again', async () => {
+    const unreadable = join(dir, 'unreadable.sqlite');
+    mkdirSync(unreadable); // there, but not a database file
+    const broken = client({
+      home: dir,
+      userdata: join(dir, 'userdata'),
+      db: unreadable,
+      workspace: dir,
+      mcp: mcp.url,
+      exec: () => Promise.resolve(ok({})),
+      state: dir,
+      url: 'http://127.0.0.1:1',
+      supervisor: join(dir, 'supervisord.conf'),
+    });
+    expect((await fails(broken.release('t1')))._tag).toBe('T3Unreachable');
+  });
 });
