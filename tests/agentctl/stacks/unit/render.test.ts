@@ -211,6 +211,8 @@ describe('Rendering', () => {
     const [workspace, home] = conf.split('name: home');
     expect(home).toContain('- folderPath: /\n            viewable: true');
     expect(workspace).not.toContain('folderPath');
+    // no storage bars: File Browser can't show what the agent has stored on disk, only indexed or pool-wide sizes
+    expect(conf).toContain('frontend:\n  disableUsedPercentage: true');
   });
 
   test("the file manager's config hash redeploys it only when the config changes", () => {

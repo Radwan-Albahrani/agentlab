@@ -613,12 +613,15 @@ export function filesConfigHash(text: string): string {
 
 // config.yaml for every agent's File Browser. The home is browsable but never indexed: it holds the agent's nested
 // Docker data and package caches, and re-indexing them kept the shared disk busy for every agent on the host.
+// No storage bars: File Browser can only show the indexed size or the whole pool's used space, never what the agent
+// has stored on disk (the hub's Storage page does).
 export function filesConfig(): string {
   const rules = ['node_modules', '.git', '.next', 'dist', '.turbo'].map((n) => ({ folderName: n }));
   const homeRules = [{ folderPath: '/', viewable: true }, ...rules];
   return dump(
     {
       http: { port: 80, baseURL: FILES_BASE, trustProxyHeaders: true },
+      frontend: { disableUsedPercentage: true },
       server: {
         sources: [
           { path: '/workspace', name: 'workspace', config: { defaultEnabled: true, rules } },
