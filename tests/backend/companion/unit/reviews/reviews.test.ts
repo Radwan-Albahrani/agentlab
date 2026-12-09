@@ -538,6 +538,51 @@ describe('asking in a chat', () => {
     expect(asked.length).toBeGreaterThan(0);
   });
 
+  test('sizing waits out an agent restart and asks the same rung again, so the quick rung still sizes it', async () => {
+    const sure =
+      '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": true}';
+    const asked: (string | undefined)[] = [];
+    let away = 2;
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
+      asked.push(model);
+      if (away-- > 0) return Promise.resolve({ ok: false, text: '', error: 'the agent is restarting', away: true });
+      return Promise.resolve({ ok: true, text: sure, error: '' });
+    });
+    const back = spyOn(t3, 'agentBack').mockResolvedValue(true);
+    const empty = { title: '', body: '', files: [], changed: 0 } as never;
+    expect((await reviews.size(empty))?.sized).toBe('quick');
+    expect(asked).toEqual(['quick', 'quick', 'quick']);
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  test('a rung that fails with the agent up goes to the next rung, and a ladder that all fail ends in none', async () => {
+    const asked: (string | undefined)[] = [];
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
+      asked.push(model);
+      return Promise.resolve({ ok: false, text: '', error: 'no model', away: false });
+    });
+    const back = spyOn(t3, 'agentBack').mockResolvedValue(true);
+    const empty = { title: '', body: '', files: [], changed: 0 } as never;
+    expect((await reviews.size(empty))?.sized).toBe('none');
+    expect(asked).toEqual(['quick', 'standard', 'deep']);
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  test('an agent that stays away past the restart allowance sends the rung on, as before', async () => {
+    const asked: (string | undefined)[] = [];
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
+      asked.push(model);
+      return Promise.resolve({ ok: false, text: '', error: 'the agent is restarting', away: true });
+    });
+    spyOn(t3, 'agentBack').mockResolvedValue(false);
+    const empty = { title: '', body: '', files: [], changed: 0 } as never;
+    expect((await reviews.size(empty))?.sized).toBe('none');
+    expect(asked).toEqual(['quick', 'standard', 'deep']);
+  });
+
   test('a bare pr link is a review', async () => {
     expect(await reviews.fromSlack('C1', '52.1', '52.1', `<@BCOMPANION> <https://github.com/${REPO}/pull/5922>`)).toBe(
       true,

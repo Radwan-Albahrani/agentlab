@@ -1726,7 +1726,20 @@ async function wrapUp(b: ReviewBatch): Promise<void> {
   await chat.post(b.channel ?? '', b.thread ?? null, `All ${prs.length} reviews done`, { md });
 }
 
-const askRung: triage.Ask = (prompt, rung) => triage.askRung(t3.triage, prompt, rung);
+// A rung that failed because the agent is restarting waits for it and asks the same rung again (a restart never sends the
+// review down the ladder to the deep tier); a rung that failed with the agent up gives way to the next.
+const askRung: triage.Ask = async (prompt, rung) => {
+  for (;;) {
+    const seen = { away: false };
+    const call: triage.Call = async (p, tier, effort) => {
+      const got = await t3.triage(p, tier, effort);
+      seen.away = got.away === true;
+      return got;
+    };
+    const text = await triage.askRung(call, prompt, rung);
+    if (text !== null || !seen.away || !(await t3.agentBack())) return text;
+  }
+};
 
 // The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan), or the one
 // tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
