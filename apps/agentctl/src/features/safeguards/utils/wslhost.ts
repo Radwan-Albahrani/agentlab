@@ -210,7 +210,8 @@ export function scripts(cfg: Cluster, name: string): Script[] {
     `$Distro = ${quote(name)}\n$Dir = ${quote(WINDOWS_DATA)}\n`;
   const boot =
     `$Vhds = ${list(cfg.wsl.vhds)}\n$Mounts = ${list(cfg.wsl.mounts)}\n` +
-    `$DiskSize = ${String(diskCap(cfg).bytes)}\n$CompactAt = ${quote(cfg.wsl.compact_time)}\n`;
+    `$DiskSize = ${String(diskCap(cfg).bytes)}\n$DiskFixed = ${cfg.wsl.disk_type === 'fixed' ? '$true' : '$false'}\n` +
+    `$CompactAt = ${quote(cfg.wsl.compact_time)}\n`;
   const watchdog = `$TaskPath = ${quote(TASK_PATH)}\n$BootTask = ${quote(BOOT_TASK)}\n$Limit = ${String(WATCHDOG_LIMIT)}\n`;
   const make = (file: string, settings: string): Script => ({
     name: file,
@@ -518,7 +519,7 @@ export function watchdogEvents(text: string | undefined): WatchdogEvent[] {
 // After a cleanup that freed at least COMPACT_AFTER: trim, then ask the boot task to compact the distro's disk at
 // [wsl] compact_time, so Windows gets the space back. -> whether it asked.
 export function requestCompaction(cfg: Cluster, freed: number, what: string): boolean {
-  if (freed < COMPACT_AFTER || !cfg.wsl_autostart || !isWsl()) return false;
+  if (freed < COMPACT_AFTER || !cfg.wsl_autostart || cfg.wsl.disk_type === 'fixed' || !isWsl()) return false;
   host.trim();
   return writeCompactRequest(freed, what, linuxPath(COMPACT_REQUEST), true);
 }

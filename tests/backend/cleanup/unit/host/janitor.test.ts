@@ -175,6 +175,14 @@ test('a cleanup that freed under 10 GiB asks for no WSL disk compaction and trim
   expect(fake.calls).toEqual([]);
 });
 
+test('a fixed WSL disk is never asked to compact, however much a cleanup freed', async () => {
+  const fake = fakeHost();
+  fake.cfg.wsl_autostart = true;
+  fake.cfg.wsl_disk_type = 'fixed';
+  expect(await janitor.askCompaction(fake.host, 50 * 2 ** 30)).toBe('');
+  expect(fake.calls).toEqual([]);
+});
+
 test("the cleanup reports on the hub's event feed in the same shape", async () => {
   const { host } = fakeHost();
   const result = await janitor.janitor(host, false, {

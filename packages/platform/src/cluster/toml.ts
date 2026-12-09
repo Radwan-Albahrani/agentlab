@@ -62,7 +62,11 @@ export interface WslCfg {
   retire_files: string[]; // hand-made scripts kept as <name>.retired (a retired task's -File script goes too)
   compact_time: string; // HH:MM: when the boot task may compact that disk (weekly, or once agentctl asks)
   disk_headroom: string; // the distro's disk is capped at [storage] budget plus this (the OS, the host's own Docker)
+  disk_type: WslDiskType; // 'fixed': the distro's disk is a fixed-size VHDX at that cap, never resized or compacted
 }
+
+export const WSL_DISK_TYPES = ['dynamic', 'fixed'] as const;
+export type WslDiskType = (typeof WSL_DISK_TYPES)[number];
 
 // T3 Code with Claude Code and Codex as root on the host, for admins (agentctl's hostagent.ts).
 export interface HostAgentCfg {
@@ -263,6 +267,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     retire_files: [],
     compact_time: 'auto', // an hour before the earlier of [backups] time and [updates] time
     disk_headroom: '20G',
+    disk_type: 'dynamic',
   },
 };
 const SECTIONS = new Set([
@@ -972,6 +977,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     deploy: c['deploy'] as ClusterJson['deploy'],
     isolation: c['isolation'] as ClusterJson['isolation'],
     wsl_autostart: c['wsl_autostart'] as boolean,
+    wsl_disk_type: wsl.disk_type,
     auth: {
       mode,
       ingress: a['ingress'] as Ingress,
@@ -1109,7 +1115,15 @@ function wslSection(given: unknown, problems: string[], quiet: string[]): WslCfg
     retire_files: list('retire_files', WINDOWS_PATH, "'D:\\homelab\\scripts\\boot-check.sh'"),
     compact_time: wslCompactTime(w['compact_time'], quiet, problems),
     disk_headroom: size(w['disk_headroom'], '[wsl] disk_headroom', problems),
+    disk_type: wslDiskType(w['disk_type'], problems),
   };
+}
+
+function wslDiskType(value: unknown, problems: string[]): WslDiskType {
+  const v = str(value);
+  if ((WSL_DISK_TYPES as readonly string[]).includes(v)) return v as WslDiskType;
+  problems.push(`[wsl] disk_type must be one of ${WSL_DISK_TYPES.join(', ')}`);
+  return 'dynamic';
 }
 
 export const AGENT_HOME = '/home/agent'; // the agent user's home in the image

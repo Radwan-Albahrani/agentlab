@@ -449,9 +449,10 @@ export async function trim(
 }
 
 // On WSL, after a run that freed COMPACT_AFTER or more: trim the system disk, then ask the Windows boot task to compact
-// it at [wsl] compact_time, so Windows gets the space back. -> a report line, '' when it did not ask.
+// it at [wsl] compact_time, so Windows gets the space back (never a fixed disk). -> a report line, '' when it did not ask.
 export async function askCompaction(host: Host, freed: number): Promise<string> {
-  if (freed < COMPACT_AFTER || !host.cluster().wsl_autostart || !onWsl()) return '';
+  const cfg = host.cluster();
+  if (freed < COMPACT_AFTER || !cfg.wsl_autostart || cfg.wsl_disk_type === 'fixed' || !onWsl()) return '';
   await host.run(['fstrim', '/'], { timeoutMs: 1_800_000 });
   return writeCompactRequest(freed, 'the cleanup') ? 'asked for a WSL disk compaction' : '';
 }

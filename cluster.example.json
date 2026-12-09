@@ -6,6 +6,7 @@
   "deploy": "compose",
   "isolation": "sysbox",
   "wsl_autostart": true,
+  "wsl_disk_type": "dynamic",
   "auth": {
     "mode": "cloudflare-access",
     "ingress": "cloudflared",

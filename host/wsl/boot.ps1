@@ -8,6 +8,8 @@
 # Weekly, or once agentctl asks (compact.request), it compacts that disk in the half hour from $CompactAt: fstrim,
 # wsl --shutdown, wsl --manage --compact, then starts it all again. The task stays running throughout, so the watchdog
 # sees a stopped distro and leaves it alone. Each compaction's result is one JSON line in compact.last.
+# A fixed-size disk ($DiskFixed, [wsl] disk_type = "fixed", or a VHDX whose blocks are all allocated) is never resized
+# or compacted: a resize would make it dynamic again or fail, and a compaction frees nothing.
 # To keep WSL down on purpose (to compact or copy its disk), disable this task first, then stop it:
 #   Disable-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot (the watchdog leaves a disabled one alone)
 # Log: boot.log in $Dir; boot.up there holds the time the distro's keepalive last started (gone while it is down).
@@ -33,40 +35,60 @@ function Get-DistroDisk {
     return Join-Path ($key.BasePath -replace '^\\\\\?\\', '') $file
 }
 
-# A VHDX's virtual size in bytes, from its metadata region (Get-VHD needs Hyper-V); 0 when it isn't a VHDX.
-function Get-VirtualSize($path) {
+# A VHDX's virtual size in bytes and whether it is fixed (its blocks all allocated), from its metadata region (Get-VHD
+# needs Hyper-V); Size 0 when it isn't a VHDX.
+function Get-VhdxInfo($path) {
+    $info = @{ Size = [uint64]0; Fixed = $false }
     $f = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
     try {
         $r = New-Object IO.BinaryReader($f)
         $f.Position = 192KB
-        if ([Text.Encoding]::ASCII.GetString($r.ReadBytes(4)) -ne 'regi') { return 0 }
+        if ([Text.Encoding]::ASCII.GetString($r.ReadBytes(4)) -ne 'regi') { return $info }
         $null = $r.ReadUInt32(); $n = $r.ReadUInt32(); $null = $r.ReadUInt32()
         $base = 0
         for ($i = 0; $i -lt $n; $i++) {
             $id = New-Object Guid (, $r.ReadBytes(16)); $at = $r.ReadUInt64(); $null = $r.ReadUInt64()
             if ($id -eq [guid]'8B7CA206-4790-4B9A-B8FE-575F050F886E') { $base = $at }
         }
-        if (-not $base) { return 0 }
+        if (-not $base) { return $info }
         $f.Position = $base
-        if ([Text.Encoding]::ASCII.GetString($r.ReadBytes(8)) -ne 'metadata') { return 0 }
+        if ([Text.Encoding]::ASCII.GetString($r.ReadBytes(8)) -ne 'metadata') { return $info }
         $null = $r.ReadUInt16(); $n = $r.ReadUInt16(); $f.Position = $base + 32
+        $items = @{}
         for ($i = 0; $i -lt $n; $i++) {
             $id = New-Object Guid (, $r.ReadBytes(16)); $at = $r.ReadUInt32(); $null = $r.ReadUInt32(); $null = $r.ReadUInt64()
-            if ($id -eq [guid]'2FA54224-CD1B-4876-B211-5DBED83BF4B8') { $f.Position = $base + $at; return $r.ReadUInt64() }
+            $items["$id"] = $at
         }
-        return 0
+        $sizeAt = $items['2fa54224-cd1b-4876-b211-5dbed83bf4b8'] # Virtual Disk Size
+        if ($sizeAt) { $f.Position = $base + $sizeAt; $info.Size = $r.ReadUInt64() }
+        $paramsAt = $items['caa16737-fa36-4d43-b3b6-33f0aa44e76b'] # File Parameters: block size, then flags
+        if ($paramsAt) { $f.Position = $base + $paramsAt + 4; $info.Fixed = ($r.ReadUInt32() -band 1) -eq 1 }
+        return $info
     }
     finally { $f.Close() }
 }
 
+# Whether the distro's disk is fixed-size: $DiskFixed, or its VHDX says so (read while the distro is stopped).
+function Test-FixedDisk {
+    if ($DiskFixed) { return $true }
+    $vhdx = Get-DistroDisk
+    if (-not $vhdx -or -not (Test-Path $vhdx)) { return $false }
+    try { return (Get-VhdxInfo $vhdx).Fixed } catch { return $false }
+}
+
 # Cap the distro's disk at $DiskSize while it is stopped. agentctl never asks for less than what ext4 holds plus room
-# (it writes 0 instead); here a cap below the bytes the disk's file takes on Windows is refused too.
-function Set-DiskSize {
+# (it writes 0 instead); here a cap below the bytes the disk's file takes on Windows is refused too, and so is any
+# resize of a fixed disk.
+function Set-DiskSize($fixed) {
     if (-not $DiskSize) { return }
     $vhdx = Get-DistroDisk
     if (-not $vhdx -or -not (Test-Path $vhdx)) { Log "disk size: no disk registered for $Distro"; return }
-    try { $size = Get-VirtualSize $vhdx } catch { Log "disk size: could not read ${vhdx}: $($_.Exception.Message)"; return }
+    try { $size = (Get-VhdxInfo $vhdx).Size } catch { Log "disk size: could not read ${vhdx}: $($_.Exception.Message)"; return }
     if (-not $size -or $size -eq $DiskSize) { return }
+    if ($fixed) {
+        Log ("disk size: {0} is a fixed {1:N0} GiB disk, left alone (the cap is {2:N0} GiB; a fixed disk changes size only by rebuilding it)" -f $vhdx, ($size / 1GB), ($DiskSize / 1GB))
+        return
+    }
     $file = (Get-Item $vhdx).Length
     if ($DiskSize -lt $size -and $DiskSize -lt $file) {
         Log ("disk size: not shrinking {0} to {1:N0} GiB: its file takes {2:N1} GiB; it waits for the next compaction (from {3})" -f $vhdx, ($DiskSize / 1GB), ($file / 1GB), $CompactAt)
@@ -98,11 +120,18 @@ function Start-Distro {
 }
 
 # Why the disk is compacted now ('' when it isn't): in the half hour from $CompactAt, at most once a day, when
-# agentctl asked or the last try is a week old.
-function Get-CompactDue {
+# agentctl asked or the last try is a week old. Never a fixed disk: a request for one is dropped.
+function Get-CompactDue($fixed) {
     $now = Get-Date
     $from = [datetime]::ParseExact($CompactAt, 'HH:mm', $null)
     if ($now -lt $from -or $now -ge $from.AddMinutes(30)) { return '' }
+    if ($fixed) {
+        if (Test-Path $compactAsked) {
+            Log "compaction skipped, the disk is fixed: $("$(Get-Content $compactAsked -Raw)".Trim())"
+            Remove-Item $compactAsked -Force -ErrorAction SilentlyContinue
+        }
+        return ''
+    }
     $last = if (Test-Path $compactLast) { (Get-Item $compactLast).LastWriteTime } else { [datetime]::MinValue }
     if (($now - $last).TotalHours -lt 20) { return '' }
     if (Test-Path $compactAsked) { return "asked: $("$(Get-Content $compactAsked -Raw)".Trim())" }
@@ -144,7 +173,8 @@ Log "=== boot task started for $Distro (Windows booted $((Get-CimInstance Win32_
 $wait = 15
 while ($true) {
     $started = Get-Date
-    Set-DiskSize
+    $fixed = Test-FixedDisk
+    Set-DiskSize $fixed
     $compacted = $false
     if (Start-Distro) {
         Log 'keepalive started'
@@ -154,7 +184,7 @@ while ($true) {
             -WindowStyle Hidden -PassThru
         $null = $keepalive.Handle # so its exit code is kept
         while (-not $keepalive.WaitForExit(60000)) {
-            $why = Get-CompactDue
+            $why = Get-CompactDue $fixed
             if ($why -and (Compress-DistroDisk $why $keepalive)) { $compacted = $true; break }
         }
         Remove-Item $up -Force -ErrorAction SilentlyContinue

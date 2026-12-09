@@ -286,11 +286,27 @@ export function wslTasks(cfg: Cluster, c: Checks): void {
 }
 
 // On WSL: the distro's whole disk capped at [storage] budget + [wsl] disk_headroom, and the boot task's last
-// compaction of it.
+// compaction of it (a fixed disk is never resized or compacted).
 export function wslDisk(cfg: Cluster, c: Checks): void {
   const disk = wslhost.host.rootDisk();
   const cap = wslhost.diskCap(cfg);
   const log = `its log: ${wslhost.WINDOWS_DATA}\\boot.log`;
+  if (cfg.wsl.disk_type === 'fixed') {
+    if (disk) {
+      const now = `WSL disk: a fixed ${diskimages.gib(disk.size)}, ${diskimages.gib(disk.used)} used`;
+      c.add(
+        'wsl-disk',
+        disk.size === cap.bytes,
+        disk.size === cap.bytes
+          ? now
+          : `${now}; [storage] budget + [wsl] disk_headroom says ${diskimages.gib(cap.bytes)}`,
+        'a fixed disk is never resized: set [wsl] disk_headroom so the budget plus it matches the disk, or rebuild the disk',
+        'warning',
+      );
+    }
+    c.add('wsl-compact', true, 'WSL disk is fixed-size, so it is never compacted', '', 'warning');
+    return;
+  }
   if (disk) {
     const now = `WSL disk: ${diskimages.gib(disk.size)}, ${diskimages.gib(disk.used)} used`;
     c.add(
