@@ -1,7 +1,7 @@
 // The watch routes: a companion starts watches as itself, takes only its own notices and relays only the owner's
 // buttons on its own watches; a confirm, merge or undo goes through only with the owner's signed approval, wherever the
 // request comes from (the published port included); the needs count.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,12 +9,18 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/approval';
+import { watchOwner } from '@agentlab/core/watch';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#backend/src/accounts/db/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx } from '../../../../support/accounts/agent.ts';
 import type { WatchDeps } from '#backend/src/features/watches/accounts/utils/engine.ts';
-import { freshFix, moveFix, type FixEvent } from '#backend/src/features/watches/accounts/fix.machine.ts';
+import {
+  freshFix,
+  moveFix,
+  type FixContext,
+  type FixEvent,
+} from '#backend/src/features/watches/accounts/fix.machine.ts';
 import { planSeen } from '#backend/src/features/watches/accounts/utils/spec.ts';
 import { serveWatchBridge, serveWatchOwner } from '#backend/src/features/watches/accounts/utils/routes.ts';
 import * as store from '#backend/src/features/watches/accounts/utils/store.ts';
@@ -334,5 +340,53 @@ describe('the needs count', () => {
     fixAt('w-other', ['verdict', 'pr_opened', 'review_skipped', 'offered']);
     const r = await app.inject({ method: 'GET', url: '/api/watches/needs' });
     expect(r.json()).toEqual({ asks: 2 });
+  });
+});
+
+describe('the watch list', () => {
+  // a fix saved before coveredBy, adopted, findings and releasedAt existed
+  const oldShape = (): FixContext => {
+    const { coveredBy: _c, adopted: _a, findings: _f, releasedAt: _r, ...old } = freshFix().context;
+    return old as FixContext;
+  };
+
+  test('a hit row saved with an old fix context is read complete and the list still answers', async () => {
+    d.db
+      .insert(watchHits)
+      .values({
+        id: 'w-mine/h',
+        watchId: 'w-mine',
+        title: 'x',
+        first: 1,
+        last: 1,
+        fixState: 'triage',
+        fixContext: oldShape(),
+      })
+      .run();
+    expect(store.hitRow(d, 'w-mine/h')?.fixContext).toMatchObject({
+      coveredBy: '',
+      adopted: null,
+      findings: '',
+      releasedAt: 0,
+    });
+    expect(store.hitsOf(d, 'w-mine')[0]?.fixContext?.adopted).toBeNull();
+    const r = await app.inject({ method: 'GET', url: '/api/watches' });
+    expect(r.statusCode).toBe(200);
+    expect(watchOwner.list.output.safeParse(r.json()).success).toBe(true);
+    expect(
+      r
+        .json<{ watches: { id: string }[] }>()
+        .watches.map((w) => w.id)
+        .sort(),
+    ).toEqual(['w-mine', 'w-other']);
+  });
+
+  test('a watch whose view breaks the contract is logged with its issues and left out, the others answer', async () => {
+    const logged = spyOn(d.ctx.log, 'error');
+    d.db.update(watches).set({ number: 1.5 }).where(eq(watches.id, 'w-other')).run();
+    const r = await app.inject({ method: 'GET', url: '/api/watches' });
+    expect(r.statusCode).toBe(200);
+    expect(r.json<{ watches: { id: string }[] }>().watches.map((w) => w.id)).toEqual(['w-mine']);
+    expect(String(logged.mock.calls[0]?.[0])).toMatch(/w-other.*number/);
   });
 });
