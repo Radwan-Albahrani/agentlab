@@ -8,7 +8,7 @@ import * as config from '#backend/src/entry/companion/config.ts';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as machine from '#backend/src/companion/machine.ts';
-import * as reviews from '#backend/src/companion/reviews.ts';
+import { reviewJob, reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { reviewOf, state } from '#backend/src/companion/state.ts';
 
 export interface Held {
@@ -31,7 +31,7 @@ export function holdReviews(): ReviewQueue {
   const real = jobs.enqueue;
   const held: Held[] = [];
   spyOn(jobs, 'enqueue').mockImplementation((def, data, opts) => {
-    if (def.name !== reviews.reviewJob.name) return real(def, data, opts);
+    if (def.name !== reviewJob.name) return real(def, data, opts);
     const o = opts ?? {};
     if (!held.some((h) => h.opts.jobId === o.jobId)) held.push({ def, data, opts: o });
     return Promise.resolve(o.jobId ?? '');

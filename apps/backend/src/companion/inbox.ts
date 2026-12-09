@@ -11,7 +11,7 @@ import { later } from './later.ts';
 import * as machine from './machine.ts';
 import * as notices from './notices.ts';
 import * as requests from './requests.ts';
-import * as reviews from './reviews.ts';
+import { reviewing as reviews } from '../features/reviews/index.ts';
 import type { Ask, Button, Message } from './shapes.ts';
 import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';

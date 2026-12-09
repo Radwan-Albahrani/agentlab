@@ -1,13 +1,12 @@
 // The owner's agent hands a Docket card's PR to the companion and gets its verdict back (tests/test_docket_reviews.py).
-import { fresh } from '../../../support/companion/harness.ts';
+import { fresh } from '../../support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { Handover } from '@agentlab/core/bridge';
 import { titleOf } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/t3/db';
-import * as handovers from '#backend/src/companion/handovers.ts';
+import { handing as handovers, handoverJob, reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import * as machine from '#backend/src/companion/machine.ts';
-import * as reviews from '#backend/src/companion/reviews.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
@@ -101,10 +100,8 @@ test('a handed pr is reviewed and its verdict handed back', async () => {
 });
 
 test("a hand-over's job says what it is and links its PR", () => {
-  expect(titleOf([handovers.handoverJob], { name: 'handover', data: item('card-1') })).toBe(
-    'Review acme/app#12 for Docket',
-  );
-  expect(handovers.handoverJob.link?.(item('card-1'))).toEqual({
+  expect(titleOf([handoverJob], { name: 'handover', data: item('card-1') })).toBe('Review acme/app#12 for Docket');
+  expect(handoverJob.link?.(item('card-1'))).toEqual({
     label: 'acme/app#12',
     href: 'https://github.com/acme/app/pull/12',
   });

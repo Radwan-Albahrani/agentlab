@@ -25,7 +25,7 @@ import {
   type T3Refused,
   type T3Unreachable,
 } from '../errors.ts';
-import { pulls } from '../../../../accounts/utils/github.ts';
+import { pulls } from '../../../github/index.ts';
 import { prState } from './pr.ts';
 import { handled, set } from './log.ts';
 import { toMs } from '@agentlab/platform/utils/time';

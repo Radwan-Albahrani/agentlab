@@ -10,7 +10,7 @@ import {
   setSettings,
   slack,
   taskAt,
-} from '../../../support/companion/harness.ts';
+} from '../../support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,21 +24,22 @@ import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.
 import * as prompts from '#backend/src/companion/prompts.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import * as reviews from '#backend/src/companion/reviews.ts';
-import * as github from '#backend/src/companion/reviewer/github.ts';
-import { GitHubError } from '#backend/src/companion/reviewer/github.ts';
-import * as pulls from '#backend/src/companion/reviewer/pulls.ts';
-import * as report from '#backend/src/companion/reviewer/report.ts';
+import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
+import { NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
+import * as github from '#backend/src/features/github/index.ts';
+import { GitHubError } from '#backend/src/features/github/index.ts';
+import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
+import * as report from '#backend/src/features/reviews/utils/report.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json, ReviewEntry, Task } from '#backend/src/companion/shapes.ts';
 import { keyOf, newTask, reload, reviewOf, save, state } from '#backend/src/companion/state.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { FakeGitHub, PATCH, REPO } from '../../../support/companion/fakes/github.ts';
-import { claudeView } from '../../../../support/t3-models.ts';
-import { agentSends } from '../../../support/companion/helpers-decisions.ts';
-import { holdReviews, type ReviewQueue } from '../../../support/companion/helpers-reviews.ts';
-import { aSnapshot } from '../../../support/companion/helpers-tasks.ts';
+import { FakeGitHub, PATCH, REPO } from '../../support/companion/fakes/github.ts';
+import { claudeView } from '../../../support/t3-models.ts';
+import { agentSends } from '../../support/companion/helpers-decisions.ts';
+import { holdReviews, type ReviewQueue } from '../../support/companion/helpers-reviews.ts';
+import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
 
 type Told = [project: string, title: string, message: string];
 let gh: FakeGitHub;
@@ -193,8 +194,8 @@ describe('the PR list', () => {
     expect(rows.map((r) => r.number)).toEqual([5923, 5922]);
     expect([rows[1]?.ci, rows[0]?.ci]).toEqual(['passing', 'failing']);
     expect(rows[0]?.labels).toEqual([{ name: 'lane:green', color: '0e8a16' }]);
-    expect(reviews.status.ready).toBe(true);
-    expect(reviews.status.accounts).toEqual(['example-org']);
+    expect(reviews.heartbeat().ready).toBe(true);
+    expect(reviews.heartbeat().accounts).toEqual(['example-org']);
   });
 
   test('each row carries its newest review', async () => {
@@ -393,8 +394,8 @@ describe('starting a review', () => {
     expect(message).toContain('t3_thread_organize');
     expect(message).toContain('"settle"');
     expect(message.indexOf('review.json LAST')).toBeLessThan(message.indexOf('"settle"'));
-    expect(reviews.NUDGE).toContain('t3_thread_organize');
-    expect(reviews.NUDGE).toContain('"settle"');
+    expect(NUDGE).toContain('t3_thread_organize');
+    expect(NUDGE).toContain('"settle"');
   });
 });
 

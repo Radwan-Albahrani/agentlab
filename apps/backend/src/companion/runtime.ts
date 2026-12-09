@@ -3,15 +3,17 @@
 import type { Field } from '@agentlab/platform/companion';
 import { Effect, Layer, ManagedRuntime, type Context } from 'effect';
 import { SettingsRepository, SettingsService } from '../features/companions/index.ts';
+import { GithubSecrets, GithubService } from '../features/github/index.ts';
 import { TasksRepository } from '../features/tasks/index.ts';
 import { Database, type Db } from '../utils/database.ts';
 
-type Services = SettingsService | TasksRepository;
+type Services = GithubService | SettingsService | TasksRepository;
 
 export interface RuntimeOptions {
   db: Db; // companion.db, opened and migrated
   dir: string; // the companion's data folder
   schema: readonly Field[];
+  github: { appId: () => string; appKey: () => string }; // the GitHub App's two secrets
 }
 
 let options: RuntimeOptions | undefined;
@@ -26,6 +28,7 @@ function appLayer(opts: RuntimeOptions): Layer.Layer<Services> {
   return Layer.mergeAll(
     SettingsService.layer({ dir: opts.dir, schema: opts.schema }).pipe(Layer.provide(SettingsRepository.layer)),
     TasksRepository.layer,
+    GithubService.layer.pipe(Layer.provide(Layer.succeed(GithubSecrets, opts.github))),
   ).pipe(Layer.provide(Database.layer(opts.db)));
 }
 

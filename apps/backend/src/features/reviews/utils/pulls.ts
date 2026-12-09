@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
-import { GitHubError, type GitHub } from './github.ts';
+import { GitHubError, type GitHub } from '../../github/index.ts';
 import type { Inline } from './report.ts';
 
 const LIST = `query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {

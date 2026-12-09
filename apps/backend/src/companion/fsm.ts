@@ -11,9 +11,6 @@ export type DraftState = 'pending' | 'posted' | 'revising' | 'editing' | 'discar
 export type AskState = 'pending' | 'approved' | 'declined';
 export type PollState = 'open' | 'closed';
 export type RetryState = 'idle' | 'waiting' | 'sent';
-export type ReviewState =
-  'queued' | 'reviewing' | 'waiting' | 'paused' | 'asked' | 'approved' | 'changes' | 'failed' | 'stopped';
-export type StackState = 'reviewing' | 'done' | 'stopped';
 export type CopyState = 'copied' | 'edited' | 'deleted' | 'failed';
 
 // A product-update draft, by its folder: pending (previewed), posted, revising (a chat rewrites the posted update),
@@ -50,24 +47,6 @@ export const CHANNEL = new Machine<ChannelState>('channel', {
 
 // An ask in the requests channel: the owner approves or declines it once.
 export const ASK = new Machine<AskState>('ask', { pending: ['approved', 'declined'], approved: [], declined: [] });
-
-// A pull request in a review batch, as its card line shows it. queued: its review job waits (the job says for what);
-// reviewing: its chat is running; waiting: the chat asked the owner; paused: a usage limit; asked: the run ended on a
-// question; approved | changes: published; failed; stopped. asked, failed and stopped reopen when the chat runs again,
-// or end otherwise after all; a published review publishes again when re-run.
-const LIVE: ReviewState[] = ['reviewing', 'waiting', 'paused'];
-export const REVIEW_ENDS: ReviewState[] = ['approved', 'changes', 'failed', 'stopped', 'asked'];
-const REOPENS: ReviewState[] = [...LIVE, 'asked', 'failed', 'stopped'];
-const reviewMoves = {
-  queued: ['reviewing', 'failed', 'stopped'], // stopped: a Docket hand-over withdrawn before its review started
-  approved: ['approved', 'changes'],
-  changes: ['approved', 'changes'],
-} as Record<ReviewState, ReviewState[]>;
-for (const s of REOPENS) reviewMoves[s] = [...LIVE, ...REVIEW_ENDS].filter((x) => x !== s);
-export const REVIEW = new Machine<ReviewState>('review', reviewMoves);
-
-// A GitHub stack under review, one PR at a time, bottom up.
-export const STACK = new Machine<StackState>('stack', { reviewing: ['done', 'stopped'], done: [], stopped: [] });
 
 // A file the agent attached to a message: the gate decides the first state, the message's fate the last.
 export const ATTACHMENT = new Machine<FileState>('attachment', {

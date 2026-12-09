@@ -130,28 +130,6 @@ export const decisions = sqliteTable(
   (t) => [index('decisions_state').on(t.state, t.atMs)],
 );
 
-// The pull request a review task reviews and what it published: one per review task.
-export const reviews = sqliteTable('reviews', {
-  taskId: text('task_id')
-    .primaryKey()
-    .references(() => tasks.id, { onDelete: 'cascade' }),
-  reviewId: text('review_id'),
-  repo: text('repo'),
-  number: integer('number'),
-  url: text('url'),
-  head: text('head'),
-  installation: integer('installation'),
-  rereview: text('rereview'),
-  author: text('author'),
-  title: text('title'),
-  askedBy: text('asked_by', { mode: 'json' }).$type<string[]>(),
-  published: text('published'),
-  summary: text('summary'),
-  plan: text('plan', { mode: 'json' }).$type<Json>(),
-  counts: text('counts', { mode: 'json' }).$type<Json>(),
-  detail: text('detail', { mode: 'json' }).$type<Json>(),
-});
-
 // One chat app of the companion and its connection: replaced when changed.
 export const channels = sqliteTable('channels', {
   app: text('app').primaryKey(),

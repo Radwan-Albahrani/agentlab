@@ -77,7 +77,7 @@ function isReview(task: Task): boolean {
   return Object.keys(reviewOf(task)).length > 0;
 }
 
-// No progress or final message in the chat app: a PR review (its progress shows on the batch card, reviews.ts, so its
+// No progress or final message in the chat app: a PR review (its progress shows on the batch card, features/reviews, so its
 // thread gets only questions), or a turn the owner started in T3 (machine.inT3: not even questions).
 export function quiet(task: Task): boolean {
   return isReview(task) || machine.inT3(task);
@@ -1384,7 +1384,7 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   let outcome: Outcome;
   if (status === 'failed') {
     outcome = 'failed';
-    if (!quiet(task)) await reply(task, `:x: **That failed.**\n\n${final}`, foot, 'failed'); // a review's: reviews.ts
+    if (!quiet(task)) await reply(task, `:x: **That failed.**\n\n${final}`, foot, 'failed'); // a review's: features/reviews
   } else if (status === 'cancelled' || status === 'interrupted') {
     // restarting() has held a restart's cut: what reaches here was stopped (by its owner in T3)
     outcome = 'stopped';

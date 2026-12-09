@@ -23,7 +23,7 @@ import { connectors } from '../../../connectors/index.ts';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../../../../accounts/db/index.ts';
 import type { Chats } from '../../../chats/index.ts';
-import { pulls, records, viewed } from '../../../../accounts/utils/github.ts';
+import { pulls, records, viewed } from '../../../github/index.ts';
 import { handoverOver, moveHandover } from '../../../reviews/index.ts';
 import type { Workspace } from '../../../workspace/index.ts';
 import { going, pause } from '../../../../accounts/utils/stopping.ts';

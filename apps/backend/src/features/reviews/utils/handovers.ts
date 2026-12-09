@@ -3,37 +3,18 @@
 // App, then hands the verdict back (t3.handBack: done with approve | changes, its summary and link). Without a GitHub
 // App, or when the review ends without publishing, it answers refused and the agent reviews in its own chat. Only
 // reviews are handed over: a companion never merges as its App; merges run as the owner, in their own agent.
-import { prUrl } from '@agentlab/core/pull-rules';
-import { defineJob, handle } from '@agentlab/platform/queue';
+import { handle } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, type Job } from 'bullmq';
-import { z } from 'zod';
-import { log } from '../entry/companion/config.ts';
-import * as jobs from './jobs.ts';
-import * as machine from './machine.ts';
-import * as reviews from './reviews.ts';
-import { reviewOf } from './state.ts';
-import { bridgeClient as t3 } from '../features/chats/index.ts';
-import * as tasks from './tasks.ts';
+import { bridgeClient as t3 } from '../../chats/index.ts';
+import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '../jobs.ts';
+import { request } from './ask.ts';
+import { queued } from './batch.ts';
+import { jobs, log, machine, reviewOf, tasks } from './host.ts';
+import { unqueue } from './join.ts';
+import { headOf, latest } from './lookup.ts';
 
 export const FOLLOW_EVERY = 15; // seconds between looks at a handed-over review that is still going
-
-const Handover = z.object({
-  id: z.string(),
-  kind: z.enum(['review']),
-  repo: z.string(),
-  number: z.number().int(),
-  asked: z.string().optional(), // when its review was asked for (a re-run of the job follows it, never asks again)
-});
-type Handover = z.output<typeof Handover>;
-
-export const handoverJob = defineJob({
-  queue: jobs.QUEUES.handovers,
-  name: 'handover',
-  schema: Handover,
-  title: (d) => `Review ${d.repo}#${d.number} for Docket`,
-  link: (d) => ({ label: `${d.repo}#${d.number}`, href: prUrl(d) }),
-});
 
 // The job id of a hand-over: its own id, without ':'.
 export function jobIdOf(id: string): string {
@@ -51,19 +32,19 @@ export async function tick(): Promise<void> {
 
 // The review of a hand-over the run withdrew: dropped while it waits to start (with the job that follows it), stopped
 // while it runs (its follow job then sees it stopped and ends).
-export async function withdrawn(item: Handover): Promise<void> {
+export async function withdrawn(item: HandoverData): Promise<void> {
   const pr = `${item.repo}#${item.number}`;
-  if (await reviews.unqueue(pr, 'Withdrawn: the Docket run no longer wants it')) {
+  if (await unqueue(pr, 'Withdrawn: the Docket run no longer wants it')) {
     if (!jobs.queues().length) return;
     await jobs
-      .queue(jobs.QUEUES.handovers)
+      .queue(HANDOVERS_QUEUE)
       .remove(jobIdOf(item.id))
       .catch((error: unknown) => {
         log.warn('docket hand-over job not removed:', item.id, String(error));
       });
     return;
   }
-  const [, task] = reviews.latest(pr);
+  const [, task] = latest(pr);
   if (!task || !machine.running(task)) return;
   const why = await tasks.stopByOwner(task);
   if (why) log.warn('docket review not stopped:', item.id, why);
@@ -71,12 +52,12 @@ export async function withdrawn(item: Handover): Promise<void> {
 
 // A hand-over of a head the companion already reviewed and published: that review's verdict is handed back, and no
 // new review starts. (The owner asking for one in chat or on the hub still gets it.)
-export async function reviewedBefore(item: Handover): Promise<boolean> {
+export async function reviewedBefore(item: HandoverData): Promise<boolean> {
   const pr = `${item.repo}#${item.number}`;
-  const [, task] = reviews.latest(pr);
-  if (!task || reviews.queued(pr) || machine.running(task)) return false;
+  const [, task] = latest(pr);
+  if (!task || queued(pr) || machine.running(task)) return false;
   const r = reviewOf(task);
-  if (!r.published || r.published !== (await reviews.headOf(item.repo, item.number))) return false;
+  if (!r.published || r.published !== (await headOf(item.repo, item.number))) return false;
   log.info('docket hand-over of an unchanged head, its review kept:', item.id, r.published);
   await t3.handBack({ id: item.id, state: 'done', ...verdictOf(r), head: r.published });
   return true;
@@ -89,20 +70,20 @@ function verdictOf(r: ReturnType<typeof reviewOf>) {
 }
 
 // Ask for the review; -> when it was asked (the review to wait for starts then or later), or the problem.
-export async function take(item: Handover): Promise<{ asked: string } | { problem: string }> {
+export async function take(item: HandoverData): Promise<{ asked: string } | { problem: string }> {
   const asked = stamp();
-  const problem = await reviews.request(item.repo, item.number);
+  const problem = await request(item.repo, item.number);
   if (!problem) return { asked };
   if (!problem.includes('already being reviewed')) return { problem };
-  const [, running] = reviews.latest(`${item.repo}#${item.number}`);
+  const [, running] = latest(`${item.repo}#${item.number}`);
   return { asked: running && machine.running(running) ? running.start : asked }; // that review counts
 }
 
 // Hand the review's verdict back once it ended; false while it is queued or running, or only an older one ended.
-export async function follow(item: Handover, asked: string): Promise<boolean> {
+export async function follow(item: HandoverData, asked: string): Promise<boolean> {
   const pr = `${item.repo}#${item.number}`;
-  const [, task] = reviews.latest(pr);
-  if (!task || reviews.queued(pr) || machine.running(task) || task.start < asked) return false;
+  const [, task] = latest(pr);
+  if (!task || queued(pr) || machine.running(task) || task.start < asked) return false;
   const r = reviewOf(task);
   if (!r.published && machine.outcome(task) === 'stopped') {
     await t3.handBack({ id: item.id, state: 'withdrawn', problem: 'the owner stopped the review' });
@@ -117,7 +98,7 @@ export async function follow(item: Handover, asked: string): Promise<boolean> {
   return true;
 }
 
-async function run(data: Handover, job: Job): Promise<void> {
+async function run(data: HandoverData, job: Job): Promise<void> {
   let asked = data.asked;
   if (!asked) {
     // a companion that never gets here leaves it to the agent after a few minutes; one the run withdrew meanwhile
@@ -144,4 +125,4 @@ async function run(data: Handover, job: Job): Promise<void> {
   }
 }
 
-jobs.register(handle(handoverJob, run));
+export const handoverHandler = handle(handoverJob, run);

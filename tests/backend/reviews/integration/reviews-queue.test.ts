@@ -1,17 +1,18 @@
 // The reviews queue on a real Valkey (AGENTLAB_TEST_QUEUE): a start T3 refuses retries and ends failed with its reason,
 // "Reviews at a time" holds across the queue, a batch's job runs after its reviews, and a review run again after its
 // worker died continues the chat it opened, a restart never fails its job, and a usage-limit pause keeps its slot.
-import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '../../../support/companion/harness.ts';
+import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '../../support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Job, type Worker } from 'bullmq';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import * as reviews from '#backend/src/companion/reviews.ts';
+import { reviewJob, reviewing as reviews } from '#backend/src/features/reviews/index.ts';
+import { SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import type { ReviewEntry, Task } from '#backend/src/companion/shapes.ts';
 import { reviewOf, state } from '#backend/src/companion/state.ts';
-import { FakeGitHub, REPO } from '../../../support/companion/fakes/github.ts';
+import { FakeGitHub, REPO } from '../../support/companion/fakes/github.ts';
 
 const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];
 const FAST = { attempts: 3, backoff: { type: 'fixed', delay: 50 } }; // the default backoff waits 15 s and more
@@ -19,7 +20,7 @@ const FAST = { attempts: 3, backoff: { type: 'fixed', delay: 50 } }; // the defa
 let workers: Worker[] = [];
 let run = 0;
 let told: string[];
-const saved = { ...reviews.reviewJob.options };
+const saved = { ...reviewJob.options };
 
 async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
   const end = Date.now() + ms;
@@ -65,7 +66,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
       told.push(requestId);
       return Promise.resolve([`T_${requestId}`, '']);
     });
-    Object.assign(reviews.reviewJob.options, FAST);
+    Object.assign(reviewJob.options, FAST);
     jobs.useQueues(connection(SOCKET), `-reviews-${process.pid}-${++run}`);
     workers = jobs.startWorkers({ reviews: 8 });
   });
@@ -74,9 +75,8 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     for (const w of workers) await w.close(true); // a review job holds its slot until the review ends
     for (const q of jobs.queues()) await q.obliterate({ force: true });
     await jobs.closeQueues();
-    for (const k of Object.keys(reviews.reviewJob.options))
-      delete (reviews.reviewJob.options as Record<string, unknown>)[k];
-    Object.assign(reviews.reviewJob.options, saved);
+    for (const k of Object.keys(reviewJob.options)) delete (reviewJob.options as Record<string, unknown>)[k];
+    Object.assign(reviewJob.options, saved);
     mock.restore();
   });
 
@@ -266,7 +266,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(sent).toEqual([]); // no slot is free
     await endReview(5922);
     await until('the oldest held told to go on', () => sent.length === 1);
-    expect(sent[0]?.[1]).toBe(reviews.SLOT_NUDGE);
+    expect(sent[0]?.[1]).toBe(SLOT_NUDGE);
     expect(sent[0]?.[0]).toBe(`T_${told[4]}`); // 5926 first
     await reviews.tick();
     expect(sent).toHaveLength(1); // 5927 waits: 5926 holds the freed slot

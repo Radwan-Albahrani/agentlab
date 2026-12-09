@@ -8,7 +8,7 @@ import * as errands from './errands.ts';
 import * as tasks from './tasks.ts';
 import { later } from './later.ts';
 import * as prompts from './prompts.ts';
-import * as reviews from './reviews.ts';
+import { reviewing as reviews } from '../features/reviews/index.ts';
 import type { Json, Request, ThreadMessage } from './shapes.ts';
 import { save, state } from './state.ts';
 import { bridgeClient as t3 } from '../features/chats/index.ts';

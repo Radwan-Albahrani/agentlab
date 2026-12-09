@@ -26,7 +26,6 @@ import {
 import * as decisions from '../companion/decisions.ts';
 import * as drafts from '../companion/drafts.ts';
 import { writeWith } from '../companion/flush.ts';
-import * as handovers from '../companion/handovers.ts';
 import * as jobs from '../companion/jobs.ts';
 import { guarded } from '../companion/later.ts';
 import * as machine from '../companion/machine.ts';
@@ -36,12 +35,12 @@ import * as outbox from '../companion/outbox.ts';
 import { polls } from '../features/posts/index.ts';
 import * as publish from './companion/publish.ts';
 import * as requests from '../companion/requests.ts';
-import * as reviews from '../companion/reviews.ts';
+import { handing as handovers, reviewing as reviews } from '../features/reviews/index.ts';
 import { save, state } from '../companion/state.ts';
 import { bridgeClient as t3 } from '../features/chats/index.ts';
 import * as tasks from '../companion/tasks.ts';
 import * as watches from '../companion/watches.ts';
-import { wire } from '../companion/wiring.ts';
+import { useReviews, wire } from '../companion/wiring.ts';
 
 // One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.
@@ -182,6 +181,7 @@ export async function run(): Promise<void> {
   jobs.useQueues(connection());
   await channels.learnSettings(); // which channel is home and which are off, before they plug in
   channels.plug(); // before the migration: what it carries over speaks through them
+  useReviews(); // before the migration: it carries over the Python companion's queued reviews
   await migrate();
   decisions.restore();
   machine.prepareAll(Object.values(state.tasks));

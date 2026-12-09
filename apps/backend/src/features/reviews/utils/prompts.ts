@@ -1,4 +1,4 @@
-// The brief for the lead chat of a pull request review.
+// What the companion says to a review's chats: the brief of its lead chat, and the two reminders it may send it.
 import type { Facts } from './pulls.ts';
 import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
 import type { Plan } from '@agentlab/platform/review/triage';
@@ -167,3 +167,20 @@ export function prMd(f: Facts): string {
       : '')
   );
 }
+
+// The one reminder: sent to a review chat whose turn ended (not stopped, asked or failed; its helpers all done) without
+// handing over review.json.
+export const NUDGE =
+  'Your turn ended without handing the review over, so nothing is on the pull request yet. A summary in this chat is' +
+  ' not a hand-over: only {box}/review.json is. No helper of yours is still running, so collect what they reported' +
+  ' and finish the steps your brief lists (qa.md when QA ran), then write {box}/review.json. A clean review is still' +
+  ' handed over: "findings": [] when nothing clears the bar, and the companion records it as approved. The companion' +
+  ' posts it through its GitHub App; never post, comment or approve on GitHub yourself. Then settle this chat' +
+  ' (t3_thread_organize, action "settle") and end with the one-line summary.';
+
+// Sent to a review chat held over "Reviews at a time" once a slot is free.
+export const SLOT_NUDGE =
+  'Continue: this review was held because more reviews were working than "Reviews at a time" allows, and a slot is ' +
+  'free now. Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) were ' +
+  'stopped only to make room. Pick up exactly where you left off. Before anything else, check each helper you ' +
+  'started and start again, with the same brief, any whose run was stopped.';

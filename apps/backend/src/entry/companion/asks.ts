@@ -18,7 +18,7 @@ import { polls } from '../../features/posts/index.ts';
 import { bridgeClient as t3, projects } from '../../features/chats/index.ts';
 import * as prompts from '../../companion/prompts.ts';
 import * as publish from './publish.ts';
-import * as reviews from '../../companion/reviews.ts';
+import { reviewing as reviews } from '../../features/reviews/index.ts';
 import { key, newTask, state, taskChat, taskName } from '../../companion/state.ts';
 import * as tasks from '../../companion/tasks.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';

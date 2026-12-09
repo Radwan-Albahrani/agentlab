@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { checksOf, pulls } from '#backend/src/accounts/utils/github.ts';
+import { checksOf, pulls } from '#backend/src/features/github/index.ts';
 
 test("gh's checks as one: a failure of any kind wins, then anything not passed yet", () => {
   expect(checksOf([])).toBe('');

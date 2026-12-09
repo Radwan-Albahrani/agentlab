@@ -10,7 +10,6 @@ export {
   type RunSummary,
 } from './repository.ts';
 export { RunsService } from './service.ts';
-export { RunReviews } from './reviews.service.ts';
 export { DocketErrors, NotWaiting, RunMissing, type DocketError } from './errors.ts';
 export {
   Deps,
@@ -28,3 +27,4 @@ export {
 export { stageOf, type PipelineEvent, type PipelineSnapshot } from './machine.ts';
 export { resumeToOf, stopOf } from './utils/over.ts';
 export { CI_WAITS, HALT_RETRY_S, PICKUP_S, type Dispatch, type Facts, type PipelineDeps } from './utils/pipeline.ts';
+export { runStagesLayer } from './utils/stages.ts';

@@ -6,7 +6,7 @@ import {
   type GitHub,
   type Installation,
   type Repo,
-} from '#backend/src/companion/reviewer/github.ts';
+} from '#backend/src/features/github/index.ts';
 
 export const REPO = 'example-org/app';
 export const PATCH = '@@ -10,3 +10,6 @@ def f():\n a\n+b\n+c\n+d\n e\n f\n';

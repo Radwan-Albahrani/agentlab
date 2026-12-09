@@ -1,6 +1,31 @@
-// runs.db's handovers: a pull request handed to the owner's companion to review.
+// The reviews feature's two tables, each in the database of the process that keeps it: runs.db's handovers (a pull request
+// handed to the owner's companion to review, kept by the agent's Accounts) and companion.db's reviews (the pull request
+// a review task reviews and what it published, kept by the companion). Both are made by their database's migrations.
+import { tasks, type Json } from '@agentlab/platform/companion/tables';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { HANDOVER_STATES } from './handover.machine.ts';
+
+// The pull request a review task reviews and what it published: one per review task.
+export const reviews = sqliteTable('reviews', {
+  taskId: text('task_id')
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  reviewId: text('review_id'),
+  repo: text('repo'),
+  number: integer('number'),
+  url: text('url'),
+  head: text('head'),
+  installation: integer('installation'),
+  rereview: text('rereview'),
+  author: text('author'),
+  title: text('title'),
+  askedBy: text('asked_by', { mode: 'json' }).$type<string[]>(),
+  published: text('published'),
+  summary: text('summary'),
+  plan: text('plan', { mode: 'json' }).$type<Json>(),
+  counts: text('counts', { mode: 'json' }).$type<Json>(),
+  detail: text('detail', { mode: 'json' }).$type<Json>(),
+});
 
 // A pull request handed to the owner's companion to review as its GitHub App (bridge handovers/handBack).
 export const handovers = sqliteTable(
