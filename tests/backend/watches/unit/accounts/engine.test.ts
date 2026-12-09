@@ -1,9 +1,9 @@
-// A watch driven step by step: the real runs.db, the real MCP client against a fake connector (a local process
-// speaking MCP over stdio, its tools set by each test), chats that hand over what the test says, check chats whose
-// turns ask for what the test says and answer it, GitHub as a function, and the queue as a recorder.
+// A watch driven step by step: the real runs.db, a fake connector (in this process, its tools set by each test), chats
+// that hand over what the test says, check chats whose turns ask for what the test says and answer it, GitHub as a
+// function, and the queue as a recorder.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -28,39 +28,48 @@ import {
 import * as engine from '#backend/src/features/watches/accounts/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/accounts/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/accounts/fix.machine.ts';
-import { isReadTool, McpPool, readTools, TIMES } from '#backend/src/features/watches/accounts/utils/mcp-pool.ts';
+import {
+  isReadTool,
+  McpError,
+  readTools,
+  type Mcp,
+  type Tool,
+} from '#backend/src/features/watches/accounts/utils/mcp-pool.ts';
 import * as prompts from '#backend/src/features/watches/accounts/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/accounts/utils/spec.ts';
 import * as store from '#backend/src/features/watches/accounts/utils/store.ts';
 import { viewOf } from '#backend/src/features/watches/accounts/utils/view.ts';
 import { FIX_WAIT_S, LIMITS } from '#backend/src/features/watches/accounts/watch.machine.ts';
 
-const FAKE = `
-const state = () => JSON.parse(require('node:fs').readFileSync(process.env.FAKE_STATE, 'utf8'));
-let buffered = '';
-const first = state();
-if (first.auth) { process.stderr.write('Please authorize this client by visiting: https://auth.example.com/authorize?x\\n'); for await (const _ of Bun.stdin.stream()) {} process.exit(0); }
-for await (const chunk of Bun.stdin.stream()) {
-  buffered += new TextDecoder().decode(chunk);
-  let nl;
-  while ((nl = buffered.indexOf('\\n')) !== -1) {
-    const msg = JSON.parse(buffered.slice(0, nl));
-    buffered = buffered.slice(nl + 1);
-    if (msg.id === undefined) continue;
-    const p = msg.params ?? {};
-    const s = state();
-    let r = {};
-    if (msg.method === 'initialize') r = { protocolVersion: p.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1' } };
-    else if (msg.method === 'tools/list') r = { tools: s.tools };
-    else if (msg.method === 'tools/call') {
-      require('node:fs').appendFileSync(process.env.FAKE_STATE + '.calls', JSON.stringify(p) + '\\n');
-      const a = s.answers[p.name] ?? { isError: true, text: 'no such tool' };
-      r = { isError: Boolean(a.isError), content: [{ type: 'text', text: a.text }] };
-    }
-    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: r }) + '\\n');
-  }
+// The fake connector, in this process so no test waits on a child's start: its tools and answers are set by each test.
+interface FakeState {
+  tools: Tool[];
+  answers: Record<string, { text: string; isError?: boolean }>;
+  auth?: boolean; // it asks for a sign-in
 }
-`;
+
+function fakeMcp(): { mcp: Mcp; set: (state: FakeState) => void; calls: { name: string }[] } {
+  let state: FakeState = { tools: [], answers: {} };
+  const calls: { name: string }[] = [];
+  const signIn = (server: string) => new McpError('auth', `${server} needs a new sign-in`);
+  const mcp: Mcp = {
+    tools: (server) => (state.auth ? Promise.reject(signIn(server)) : Promise.resolve(state.tools)),
+    call: (server, name) => {
+      if (state.auth) return Promise.reject(signIn(server));
+      calls.push({ name });
+      const a = state.answers[name] ?? { isError: true, text: 'no such tool' };
+      return Promise.resolve({ isError: Boolean(a.isError), content: [{ type: 'text', text: a.text }] });
+    },
+    close: () => Promise.resolve(),
+  };
+  return {
+    mcp,
+    set: (next) => {
+      state = next;
+    },
+    calls,
+  };
+}
 
 const ARGS = { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] };
 const LOG_TOOL = { name: 'query_logs', inputSchema: ARGS, annotations: { readOnlyHint: true } };
@@ -117,6 +126,7 @@ interface FakeT3 {
   requests: Pending[];
   holds: boolean; // T3 takes the runtime mode back to approval-required when asked
   noDefault: boolean; // T3 shows no default model to take the standard model from
+  down: boolean; // T3's server is not running (a deploy restarts it): a check can't be asked
   onAsk: () => void;
 }
 
@@ -131,12 +141,12 @@ interface Rig {
   t3: FakeT3;
   sent: string[];
   handOver: (text: (file: string) => [string, unknown] | undefined) => void;
-  tools: (extra?: Record<string, unknown>) => void;
+  tools: (extra?: Partial<FakeState>) => void;
   calls: () => { name: string }[];
   gh: Record<string, string>;
   asked: string[];
   stopping: AbortController;
-  close: () => Promise<void>;
+  close: () => void;
 }
 
 let rig: Rig;
@@ -157,6 +167,7 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
     requests: [],
     holds: true,
     noDefault: false,
+    down: false,
     onAsk: () => undefined,
   };
   const runs = new Map<string, { thread: string; status: string; output: unknown; waiting: Pending[] }>();
@@ -175,6 +186,11 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
       return Promise.resolve();
     },
     ask: (thread, message) => {
+      if (t3.down) {
+        return Promise.resolve({
+          error: 'ask a check: No running T3 Code server uses /home/agent/.t3. Start T3 Code, then retry.',
+        });
+      }
       const runId = `run-${t3.asked.length + 1}`;
       t3.asked.push({ thread, message, runId });
       t3.live.add(thread);
@@ -236,15 +252,12 @@ function setup(): Rig {
     ctx.paths.mcpStore,
     JSON.stringify({ logs: { url: 'https://mcp.logs.example.com/mcp', header: 'Bearer t' } }),
   );
-  const statePath = join(dir, 'fake.json');
-  const script = join(dir, 'fake.ts');
-  writeFileSync(script, FAKE);
+  const connector = fakeMcp();
   const tools: Rig['tools'] = (extra = {}) => {
     const answers = { query_logs: { text: '[]' }, run_query: { text: '[]' } };
-    writeFileSync(statePath, JSON.stringify({ tools: [LOG_TOOL, PLAIN_TOOL, WRITE_TOOL], answers, ...extra }));
+    connector.set({ tools: [LOG_TOOL, PLAIN_TOOL, WRITE_TOOL], answers, ...extra });
   };
   tools();
-  const mcp = new McpPool(() => ({ command: [process.execPath, script], env: { FAKE_STATE: statePath } }));
   const { db, close } = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
   const sent: string[] = [];
@@ -285,7 +298,7 @@ function setup(): Rig {
     db,
     chats,
     t3: fake.chats,
-    mcp,
+    mcp: connector.mcp,
     gh: (args) => {
       const line = args.join(' ');
       asked.push(line);
@@ -329,23 +342,12 @@ function setup(): Rig {
       next = fn;
     },
     tools,
-    calls: () => {
-      try {
-        return readFileSync(`${statePath}.calls`, 'utf8')
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .map((l) => JSON.parse(l) as { name: string });
-      } catch {
-        return [];
-      }
-    },
+    calls: () => [...connector.calls],
     gh,
     asked,
     stopping,
-    close: async () => {
+    close: () => {
       stopping.abort();
-      await mcp.close();
       close();
     },
   };
@@ -377,8 +379,8 @@ beforeEach(() => {
   rig.gh['pr diff 123'] = '+ log.error({ event: "payment_failed" })';
 });
 
-afterEach(async () => {
-  await rig.close();
+afterEach(() => {
+  rig.close();
 });
 
 const job = (name: string) => rig.jobs.added.findLast((j) => j.name === name);
@@ -513,18 +515,11 @@ async function fixOpened(id: string, hit: string): Promise<void> {
 
 // The logs connector's sign-in lost: a check says it needs one, and the connector asks for a sign-in when looked at.
 async function signinLost(id: string): Promise<void> {
-  TIMES.connectMs = 150;
-  try {
-    await rig.d.mcp.close();
-    rig.tools({ auth: true });
-    await checked(id, { blocked: [{ server: 'logs', reason: 'signin' }] });
-  } finally {
-    TIMES.connectMs = 30_000;
-  }
+  rig.tools({ auth: true });
+  await checked(id, { blocked: [{ server: 'logs', reason: 'signin' }] });
 }
 
 async function signedIn(): Promise<void> {
-  await rig.d.mcp.close();
   rig.tools();
   expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok');
 }
@@ -641,7 +636,6 @@ describe('a PR watch', () => {
     const id = await mapped({ ...PLAN, release: signal });
     await allow(id);
     rig.tools({ tools: [LOG_TOOL, { ...PLAIN_TOOL, annotations: { destructiveHint: true } }] });
-    await rig.d.mcp.close(); // the server's tools listed again
     deployed();
     await engine.release(rig.d, { watchId: id });
     expect([
@@ -1192,6 +1186,35 @@ describe('the checks', () => {
     expect(notices().at(-1)?.[1]).toBe(
       `#123's watch stopped on an error. Retry it from the hub. Details on the hub: ${HUB_LINK}`,
     );
+  });
+
+  test('a check asked while T3’s server is down is no miss: it waits a minute and runs again, and past 10 waits it is missed', async () => {
+    const id = await released();
+    rig.t3.down = true;
+    const data = { watchId: id } as { watchId: string; t3Down?: number };
+    const checkpoint: engine.Checkpoint = (patch) => {
+      Object.assign(data, patch);
+      return Promise.resolve();
+    };
+    rig.t3.answer = { claims: [], broke: [], blocked: [] };
+    for (let n = 1; n <= engine.T3_DOWN_MAX; n++) {
+      rig.ctx.clock += 900;
+      const later = await engine.check(rig.d, data, checkpoint).catch((e: unknown) => e);
+      expect([later instanceof engine.Later && later.untilMs, data.t3Down, store.checksOf(rig.d, id)]).toEqual([
+        (rig.ctx.clock + engine.T3_DOWN_WAIT_S) * 1000,
+        n,
+        [],
+      ]);
+    }
+    rig.t3.down = false;
+    rig.ctx.clock += 60;
+    await engine.check(rig.d, data, checkpoint); // T3 is back: the same check runs
+    expect([state(id), store.checksOf(rig.d, id).map((r) => r.state)]).toEqual(['watching', ['done']]);
+
+    rig.t3.down = true;
+    rig.ctx.clock += 900;
+    await engine.check(rig.d, { watchId: id, t3Down: engine.T3_DOWN_MAX }, noop); // waited long enough: a miss as before
+    expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done', 'missed']);
   });
 
   describe('the missed streak starts over when the owner takes the watch off hold', () => {

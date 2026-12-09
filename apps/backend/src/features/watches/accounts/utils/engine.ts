@@ -870,7 +870,7 @@ async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): P
 // check chat; its answer moves the claims, adds what broke, and holds the watch on a connector it couldn't reach.
 export async function check(
   d: WatchDeps,
-  data: { watchId: string; checkId?: string | undefined },
+  data: { watchId: string; checkId?: string | undefined; t3Down?: number | undefined },
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
@@ -897,6 +897,7 @@ export async function check(
     }
     const chat = await checkChat(d, w);
     if ('error' in chat) {
+      await whenT3Returns(d, id, chat.error, data.t3Down, checkpoint);
       store.patchCheck(d, id, { state: 'missed', why: chat.error });
       await missed(d, w.id, chat.error);
       return;
@@ -910,6 +911,7 @@ export async function check(
     const sent = await d.t3.ask(chat.thread, prompt, checkSchema());
     if ('error' in sent) {
       await d.t3.settle(chat.thread).catch(() => undefined);
+      await whenT3Returns(d, id, sent.error, data.t3Down, checkpoint);
       store.patchCheck(d, id, { state: 'missed', why: sent.error });
       await missed(d, w.id, sent.error);
       return;
@@ -937,6 +939,27 @@ export async function check(
     why: unread.length ? `it couldn’t read: ${unread.join('; ')}`.slice(0, 500) : '',
   });
   await judged(d, w.id, came.out, { at: row.at, whole: unread.length === 0 });
+}
+
+// T3 has no running server while a deploy restarts it: that is no check that failed, so none is missed.
+const T3_DOWN = /No running T3 Code server/i;
+export const T3_DOWN_WAIT_S = 60;
+export const T3_DOWN_MAX = 10; // minutes of waiting, after which the check counts as missed
+
+// T3 not running: the slot's check is dropped and the job goes back to the queue for a minute (up to T3_DOWN_MAX
+// times); any other error, or the last wait over, returns for the caller to record the miss.
+async function whenT3Returns(
+  d: WatchDeps,
+  checkId: string,
+  error: string,
+  tried: number | undefined,
+  checkpoint: Checkpoint,
+): Promise<void> {
+  const n = tried ?? 0;
+  if (!T3_DOWN.test(error) || n >= T3_DOWN_MAX) return;
+  d.db.delete(watchChecks).where(eq(watchChecks.id, checkId)).run();
+  await checkpoint({ t3Down: n + 1 });
+  throw new Later((d.ctx.now() + T3_DOWN_WAIT_S) * 1000);
 }
 
 // A running watch whose connector lists a read tool the owner's Allow didn't name (an Allow from before the tools were
