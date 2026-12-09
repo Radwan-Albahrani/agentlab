@@ -131,6 +131,18 @@ export async function agentUp(fresh = false): Promise<boolean> {
   return ok;
 }
 
+const AWAY_LOOK_MS = 2_000; // between looks at an agent that is away
+
+// Hold while the agent is away for a restart until it answers again: false when it is still gone after AGENT_RESTART_S
+// (an outage, not a restart).
+export async function agentBack(): Promise<boolean> {
+  while (!(await agentUp(true))) {
+    if (awaySince !== null && seconds() - awaySince >= AGENT_RESTART_S) return false;
+    await Bun.sleep(AWAY_LOOK_MS);
+  }
+  return true;
+}
+
 const UNREACHABLE = /unreachable|ECONNREFUSED|ConnectionRefused|Unable to connect|fetch failed|timed? ?out|socket/i;
 
 // Whether `error` is only the agent being away for the length of a restart: nothing to warn about, the next pass tries
@@ -228,18 +240,18 @@ export async function escalate(thread: string): Promise<Reply> {
 }
 
 // One model call on the agent's own provider: on the owner's triage tier unless a tier is asked for (a larger prompt
-// for the standard and deep ones); '' when it failed.
+// for the standard and deep ones); '' when it failed, `away` when it failed only because the agent is restarting.
 export async function triage(
   prompt: string,
   model?: Tier,
   effort?: Effort,
-): Promise<{ ok: boolean; text: string; error: string }> {
+): Promise<{ ok: boolean; text: string; error: string; away?: boolean }> {
   try {
     const message = prompt.slice(0, !model || model === 'quick' ? 20_000 : MAX_TRIAGE);
     const { text } = await api().triage({ message, model, ...(effort ? { effort } : {}) });
     return { ok: true, text, error: '' };
   } catch (error) {
-    return { ok: false, text: '', error: why(error) };
+    return { ok: false, text: '', error: why(error), away: error instanceof AgentAway };
   }
 }
 

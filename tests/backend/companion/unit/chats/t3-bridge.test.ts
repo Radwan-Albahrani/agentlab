@@ -1,6 +1,6 @@
 // The companion's T3 is the agent's Accounts bridge alone: what it sends and what it reads of its chats (t3.ts).
 import { fresh, IDLE_RECORD } from '../../../support/companion/harness.ts';
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { LIMITED, readKey, type Snapshot } from '@agentlab/core/bridge';
 import * as t3 from '#backend/src/companion/t3.ts';
 import { aSnapshot } from '../../../support/companion/helpers-tasks.ts';
@@ -127,4 +127,20 @@ test('the pass waits on the agent for a change in the chats it follows, and says
   agent({ '/api/t3/wait': { changed: true } });
   expect(await t3.waitChange([['T1', 'since']], 3)).toBe(true);
   expect(calls).toEqual([{ path: '/api/t3/wait', key: 'key', body: { chats: [['T1', 'since']], waitS: 3 } }]);
+});
+
+test('a triage call that fails while the agent is restarting says so, and the agent is waited for until it answers', async () => {
+  let health = 0;
+  const fetcher: Fetch = (input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    if (url.pathname === '/health') {
+      return Promise.resolve(new Response(null, { status: ++health > 2 ? 200 : 503 }));
+    }
+    return Promise.reject(new TypeError('fetch failed'));
+  };
+  t3.useFetch(fetcher as typeof fetch);
+  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  expect(await t3.triage('size it', 'quick')).toMatchObject({ ok: false, away: true });
+  expect(await t3.agentBack()).toBe(true);
+  expect(health).toBe(3);
 });
