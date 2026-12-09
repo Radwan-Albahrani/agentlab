@@ -450,6 +450,12 @@ async function checked(id: string, out: Out = {}, minutes = 15): Promise<void> {
   await engine.check(rig.d, { watchId: id }, noop);
 }
 
+// The window's end at its cap, 24 h after release, where a claim still unsure no longer extends it.
+function atTheCap(id: string): void {
+  store.move(rig.d, id, { type: 'extend', endsAt: row(id).context.releasedAt + 24 * 3600 });
+  rig.ctx.clock = row(id).context.endsAt;
+}
+
 const BROKE = {
   title: 'Card declines',
   why: 'card_declined errors since 14:05, none before',
@@ -1017,7 +1023,7 @@ describe('triage, the looks and the fix run on the strongest model', () => {
   test('a claim not confirmed by the end is looked into on the strongest model; the verdict is partly', async () => {
     const id = await released();
     await checked(id, verdict('unclear', 'p95 hardly moved: 420 ms → 415 ms'));
-    rig.ctx.clock = row(id).context.endsAt;
+    atTheCap(id);
     await engine.end(rig.d, { watchId: id });
     const c = claim(id);
     expect([state(id), c?.state, c?.context.detail]).toEqual([
@@ -1028,8 +1034,8 @@ describe('triage, the looks and the fix run on the strongest model', () => {
     const view = await viewOf(rig.d, row(id));
     expect([view.verdict, view.claims[0]?.verdict, view.claims[0]?.how]).toEqual(['partly', 'unclear', CLAIM.how]);
     expect([row(id).summary, notices().at(-1)?.[1]]).toEqual([
-      '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 4 h after release.',
-      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 4 h after release. Details on the hub: ${HUB_LINK}`,
+      '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 24 h after release.',
+      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 24 h after release. Details on the hub: ${HUB_LINK}`,
     ]);
     expect(job('watch-investigate')?.data).toEqual({ watchId: id, claimId: `${id}/retry` });
     rig.handOver((file) => [
@@ -1106,7 +1112,7 @@ describe('the fix', () => {
       'pr merge 131 -R acme/api --squash --match-head-commit h131',
     );
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'merged']);
-    rig.ctx.clock = row(id).context.endsAt;
+    atTheCap(id);
     await engine.end(rig.d, { watchId: id });
     expect([state(id), rig.jobs.every.has(`check-${id}`), rig.t3.settled.at(-1)]).toEqual(['done', false, 'check-1']);
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
@@ -1170,7 +1176,8 @@ describe('the fix', () => {
     // a held fix: the window ends, checks stop, only GitHub is followed
     expect(store.move(rig.d, id, { type: 'hit' })).toBe('hit');
     store.move(rig.d, id, { type: 'triaged', verdict: 'ours' });
-    rig.ctx.clock = row(id).context.endsAt + 1;
+    atTheCap(id);
+    rig.ctx.clock += 1;
     await engine.end(rig.d, { watchId: id });
     expect([
       state(id),
@@ -1183,7 +1190,8 @@ describe('the fix', () => {
   test('a watch held on the owner when its window ends is done, not held for ever', async () => {
     const id = await released();
     store.move(rig.d, id, { type: 'failed', detail: 'a bug' });
-    rig.ctx.clock = row(id).context.endsAt + 60;
+    atTheCap(id);
+    rig.ctx.clock += 60;
     await engine.release(rig.d, { watchId: id }); // any step after the end reaches it
     expect(state(id)).toBe('done');
   });
@@ -1492,6 +1500,94 @@ describe('notices and the owner’s controls', () => {
     ]);
     expect(await refused(engine.act(rig.d, { id, action: 'stop', by: 'the owner' }))).toContain('already over');
   });
+
+  const ended = async (id: string) => {
+    rig.ctx.clock = row(id).context.endsAt;
+    await engine.end(rig.d, { watchId: id });
+  };
+  const unsureNotices = () => notices().filter((n) => n[1].includes('still unsure'));
+  const extendedLogs = (id: string) => row(id).log.filter((l) => l.by === 'agentlab' && l.what.startsWith('extended'));
+
+  test('a window that ends with a claim still unsure extends itself by 2 h, each time, and says so', async () => {
+    const id = await released();
+    const { endsAt } = row(id).context;
+    await ended(id);
+    expect([state(id), row(id).context.endsAt, row(id).context.windowOver]).toEqual([
+      'watching',
+      endsAt + 2 * 3600,
+      false,
+    ]);
+    expect(row(id).log.at(-1)).toEqual({
+      at: endsAt,
+      by: 'agentlab',
+      what: 'extended it by 2 h: still unsure about "stops the payment timeouts"',
+    });
+    expect(job('watch-end')).toMatchObject({ id: `end-${id}-${endsAt + 2 * 3600}`, delayMs: 2 * 3600 * 1000 });
+    expect(unsureNotices().map((n) => n[0])).toEqual(['released']);
+    expect(unsureNotices()[0]?.[1]).toMatch(
+      /^#123: still unsure about "stops the payment timeouts", watching 2 h longer \(until .+\)\.$/,
+    );
+    await ended(id); // still unsure at the new end: again
+    expect([state(id), row(id).context.endsAt, extendedLogs(id).length]).toEqual(['watching', endsAt + 4 * 3600, 2]);
+    await checked(id, verdict('working'));
+    await checked(id, verdict('working'));
+    await ended(id); // sure by now: the window ends as it was set
+    expect([state(id), claim(id)?.state, row(id).context.endsAt]).toEqual(['done', 'confirmed', endsAt + 4 * 3600]);
+    expect(extendedLogs(id).length).toBe(2);
+  });
+
+  test('the extensions stop at 24 h after release: the last is shorter, and the claim still unsure is not confirmed', async () => {
+    const id = await released();
+    const { releasedAt } = row(id).context;
+    await engine.act(rig.d, { id, action: 'extend', hours: 1, by: 'the owner' });
+    const ends: number[] = [];
+    while (state(id) === 'watching') {
+      await ended(id);
+      ends.push(row(id).context.endsAt);
+    }
+    expect(Math.max(...ends)).toBe(releasedAt + 24 * 3600);
+    expect(extendedLogs(id).map((l) => l.what.slice(0, 23))).toEqual([
+      ...Array.from({ length: 9 }, () => 'extended it by 2 h: sti'),
+      'extended it by 1 h: sti',
+    ]);
+    expect(unsureNotices()).toHaveLength(10);
+    expect([state(id), claim(id)?.state, job('watch-investigate')?.data]).toEqual([
+      'done',
+      'not_confirmed',
+      { watchId: id, claimId: `${id}/retry` },
+    ]);
+  });
+
+  test.each([
+    [
+      'confirmed',
+      async (id: string) => {
+        await checked(id, verdict('working'));
+        await checked(id, verdict('working'));
+      },
+      'done',
+    ],
+    [
+      'not observable',
+      async (id: string) => {
+        for (const v of ['unclear', 'working', 'unclear', 'unclear', 'unclear']) await checked(id, verdict(v));
+      },
+      'done',
+    ],
+    ['failing', (id: string) => checked(id, verdict('not_working', 'still 40')), 'hit'],
+  ] as [string, (id: string) => Promise<void>, 'done' | 'hit'][])(
+    'a %s claim never extends the window: it ends',
+    async (_, checks, after) => {
+      const id = await released();
+      const { endsAt } = row(id).context;
+      await checks(id);
+      expect(claim(id)?.state).not.toBe('watching');
+      await ended(id);
+      expect(state(id)).toBe(after);
+      expect([row(id).context.endsAt, extendedLogs(id), unsureNotices()]).toEqual([endsAt, [], []]);
+      if (after === 'hit') expect(row(id).context.windowOver).toBe(true);
+    },
+  );
 });
 
 describe('the owner’s approval is of what they saw, and read again where it is used', () => {
