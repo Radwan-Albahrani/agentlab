@@ -4,7 +4,7 @@ One image for every agent (`agentlab/agent`). `agentctl apply` runs one containe
 [docs/architecture.md](../docs/architecture.md) for how it is wired into the cluster.
 
 Build: `agentctl images build agent`, or by hand from the repo root with the Valkey from `host/valkey` and the pins in
-`versions.json` (Node base, git, ttyd, pctx): `mapfile -t args < <(image/build-args)`, then
+`versions.json` (Node base, git, ttyd, pctx): `args=(); while IFS= read -r a; do args+=("$a"); done < <(image/build-args)`, then
 `docker build "${args[@]}" -f image/Dockerfile .`. Our programs are TypeScript
 on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun` is for its CLIs): the Accounts app
 ([`accounts`](../apps/backend/docs/accounts.md)) from `/opt/agentlab/app`, and each command a bundle in

@@ -25,6 +25,7 @@ if [ -z "${CI:-}" ]; then  # not on CI: every check is capped and stopped when i
   export CHECK_MEMORY=${CHECK_MEMORY:-3g}
   LIMIT_S=${LIMIT_S:-900}
 fi
+# an array that may be empty expands as ${a[@]+"${a[@]}"}: under `set -u`, bash 3.2 (macOS) calls an empty one unbound
 POOL=()  # on an agentlab host the checks' containers share the agents' memory pool (builds run in BuildKit, outside it),
 # each capped with no swap: a check never takes the serving host
 [ -d /sys/fs/cgroup/agentlab.slice ] &&
@@ -65,9 +66,9 @@ shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellchec
     done
 }
 part_shell() {
-  local files
-  mapfile -t files < <(shell_scripts)
-  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
+  local files=() f
+  while IFS= read -r f; do files+=("$f"); done < <(shell_scripts)
+  docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
     'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
 part_hub() { "$REPO/apps/web/test.sh" check; }
@@ -129,8 +130,8 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
     args+=(--memory "$CHECK_MEMORY" --memory-swap "$CHECK_MEMORY" --cpu-shares 205)
   fi
   cache_volume agentlab-check-ts-cache
-  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
-    -e BUN_INSTALL_CACHE_DIR=/cache "${args[@]}" "$image" bash -c "
+  docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
+    -e BUN_INSTALL_CACHE_DIR=/cache ${args[@]+"${args[@]}"} "$image" bash -c "
       set -eo pipefail
       mkdir /work
       tar -C /repo --exclude=./.git --exclude=node_modules --exclude=./dist -cf - . | tar -C /work -xf -
@@ -139,7 +140,7 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
 }
 part_types() {
   if [ -n "${FIX:-}" ]; then  # Bun's own formatter needs no installed packages
-    docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format \
+    docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format \
       >/dev/null || return 1
   fi
   in_ts -- '
@@ -153,7 +154,8 @@ part_types() {
 }
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" targets
-  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^(tests/[^/[:space:]]+(/[^/[:space:]]+)?/?|tests/[^[:space:]]+\.test\.ts)$ ]] ||
+  local scope='^(tests/[^/[:space:]]+(/[^/[:space:]]+)?/?|tests/[^[:space:]]+\.test\.ts)$'  # in a variable: bash 3.2 parses it
+  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ $scope ]] ||
     [ ! -e "$REPO/$TESTS" ]; }; then
     on_ci "the full test suite" "TESTS=<one app's, package's or feature's tests, or a test file> scripts/check.sh tests"
     return
@@ -162,7 +164,7 @@ part_tests() {
   # shellcheck disable=SC2064  # the name is fixed now; each part runs in a subshell of its own, so this trap is its own
   trap "docker rm -f '$run' >/dev/null 2>&1; docker volume rm '$run' >/dev/null 2>&1" EXIT
   docker volume create --label agentlab.check=1 "$run" >/dev/null
-  docker run "${POOL[@]}" -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
+  docker run ${POOL[@]+"${POOL[@]}"} -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
   # shellcheck disable=SC2016  # expanded in the container; a test that builds a whole hub takes seconds under load
   # (a setDefaultTimeout in a shared helper only reaches the first file that imports it). Each folder in a process of

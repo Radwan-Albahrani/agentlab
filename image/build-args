@@ -1,6 +1,7 @@
 #!/bin/bash
 # The agent image's build arguments from versions.json, one per line, for building it by hand or in CI as agentctl
-# does: mapfile -t args < <(image/build-args); docker build "${args[@]}" -f image/Dockerfile .
+# does: args=(); while IFS= read -r a; do args+=("$a"); done < <(image/build-args)
+# and docker build "${args[@]}" -f image/Dockerfile .
 # (VALKEY_IMAGE names the agentlab/valkey:<version> host/valkey builds; its version is printed by `image/build-args valkey`.)
 set -euo pipefail
 versions="$(cd "$(dirname "$0")/.." && pwd)/versions.json"
