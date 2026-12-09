@@ -17,7 +17,7 @@ import { stubClient } from '@agentlab/t3/testing';
 import { effects, runs } from '#backend/src/accounts/db/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, type TestCtx } from './agent.ts';
-import type { Chats } from '#backend/src/accounts/utils/chats.ts';
+import type { Chats } from '#backend/src/features/chats/index.ts';
 import type { Lane, ReportInput } from '#backend/src/features/runs/accounts/utils/owed.ts';
 import {
   folder,

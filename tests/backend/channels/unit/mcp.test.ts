@@ -11,7 +11,7 @@ import { newChannelId } from '#backend/src/features/channels/utils/setup.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { Effect } from 'effect';
 import { chats } from '#backend/src/accounts/db/index.ts';
-import { ChatsService } from '#backend/src/features/chats/accounts/index.ts';
+import { ChatsService } from '#backend/src/features/chats/index.ts';
 import { DocketLink } from '#backend/src/features/agent-link/agent.client.ts';
 import { ensureKey, relayServer } from '#backend/src/accounts/docket/relay.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';

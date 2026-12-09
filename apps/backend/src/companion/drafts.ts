@@ -8,11 +8,10 @@ import { chat } from '../features/channels/index.ts';
 import { AGENT_FILES, COMP, FILES, NAME, log, owner, publishChannel } from '../entry/companion/config.ts';
 import { DRAFT } from './fsm.ts';
 import * as notices from './notices.ts';
-import * as projects from './projects.ts';
+import { bridgeClient as t3, projects } from '../features/chats/index.ts';
 import * as prompts from './prompts.ts';
 import type { Button, Draft, Json } from './shapes.ts';
 import { save, state } from './state.ts';
-import * as t3 from './t3.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 

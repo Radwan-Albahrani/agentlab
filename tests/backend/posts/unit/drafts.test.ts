@@ -9,7 +9,7 @@ import type { Draft, Json } from '#backend/src/companion/shapes.ts';
 import { state } from '#backend/src/companion/state.ts';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import '../../support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 
 const KEY = '2026-11-01';
 const POSTED_TS = (Date.now() / 1000 + 50).toFixed(6); // after the uploads below, before any ready.json is stamped

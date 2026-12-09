@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { defineJob } from '@agentlab/platform/queue';
 import { AGENT } from '../../utils/queue.ts';
+import { SCAN_MS } from './utils/delay.ts';
 
 export const MAX_TRIES = 5; // a "continue" T3 refused is tried again each minute, then given up
 
@@ -18,7 +19,7 @@ export const resume = defineJob({
   }),
   title: (d) => (d.title ? `Continue “${d.title}” after its usage limit` : 'Continue a chat after its usage limit'),
   link: (d) => ({ label: 'T3 chat', thread: d.thread }),
-  options: { attempts: MAX_TRIES, backoff: { type: 'fixed', delay: 60_000 }, removeOnComplete: { age: 3 * 86400 } },
+  options: { attempts: MAX_TRIES, backoff: { type: 'fixed', delay: SCAN_MS }, removeOnComplete: { age: 3 * 86400 } },
 });
 
 export const jobId = (run: string): string => `resume-${run.replaceAll(':', '_')}`;

@@ -5,13 +5,13 @@ their fix. Some checks need root to see (the secrets, the firewall): `sudo agent
 
 ## Someone can't get in
 
-| What they see | Usually |
-|---|---|
-| Cloudflare, tinyauth or Tailscale turns them away | they're not an owner or admin in the config, or `apply` hasn't run since they were added; on a tailnet, its access controls |
-| "Not available" from agentlab | they signed in with a different account than the one that owns the agent (check spelling and alias domains); on Cloudflare, `doctor` shows whether the Access application still matches |
-| "No agent yet" | they may sign in but own no agent: `agentctl agent add` |
-| Onboarding every time | they haven't finished it: one AI sign-in, then Finish, in their dashboard |
-| The desktop or phone app won't connect | on Cloudflare or tinyauth `pair_domain` isn't set, or its DNS record is missing (`cloudflare setup` adds it); or the pairing link expired and needs a new one |
+| What they see                                     | Usually                                                                                                                                                                                 |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare, tinyauth or Tailscale turns them away | they're not an owner or admin in the config, or `apply` hasn't run since they were added; on a tailnet, its access controls                                                             |
+| "Not available" from agentlab                     | they signed in with a different account than the one that owns the agent (check spelling and alias domains); on Cloudflare, `doctor` shows whether the Access application still matches |
+| "No agent yet"                                    | they may sign in but own no agent: `agentctl agent add`                                                                                                                                 |
+| Onboarding every time                             | they haven't finished it: one AI sign-in, then Finish, in their dashboard                                                                                                               |
+| The desktop or phone app won't connect            | on Cloudflare or tinyauth `pair_domain` isn't set, or its DNS record is missing (`cloudflare setup` adds it); or the pairing link expired and needs a new one                           |
 
 The gate logs every refusal with its reason: `docker logs` on the gate container.
 
@@ -90,7 +90,7 @@ Windows has to start the distro first, so `apply` registers two Windows tasks, w
   opened as administrator. Otherwise they start when you sign in to Windows, and `doctor` says which.
 - To keep WSL down on purpose (to compact or copy its disk), disable the boot task, then stop it (the watchdog
   restarts a stopped one, never a disabled one): `Disable-ScheduledTask -TaskPath '\agentlab\' -TaskName
-  agentlab-boot; Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot`. After:
+agentlab-boot; Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot`. After:
   `Enable-ScheduledTask ...; Start-ScheduledTask ...` with the same names.
 - Your own boot or watchdog tasks: list them in `[wsl] retire_tasks` and `apply` replaces them (see
   `cluster.example.toml`); `agentctl wsl remove` takes agentlab's tasks away again.

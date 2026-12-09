@@ -32,7 +32,7 @@ import * as ledger from './ledger.ts';
 import * as machine from './machine.ts';
 import * as notices from './notices.ts';
 import { polls, posts } from '../features/posts/index.ts';
-import * as projects from './projects.ts';
+import { bridgeClient as t3, projects } from '../features/chats/index.ts';
 import * as prompts from './prompts.ts';
 import {
   PLACES,
@@ -49,7 +49,6 @@ import {
   type TurnBy,
 } from './shapes.ts';
 import { key, keyOf, newTask, reviewOf, save, state, taskChat, taskName } from './state.ts';
-import * as t3 from './t3.ts';
 import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

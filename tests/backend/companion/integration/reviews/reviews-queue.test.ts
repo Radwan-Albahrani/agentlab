@@ -7,11 +7,10 @@ import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Job, type Worker } from 'bullmq';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import * as machine from '#backend/src/companion/machine.ts';
-import * as projects from '#backend/src/companion/projects.ts';
+import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import * as reviews from '#backend/src/companion/reviews.ts';
 import type { ReviewEntry, Task } from '#backend/src/companion/shapes.ts';
 import { reviewOf, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
 import { FakeGitHub, REPO } from '../../../support/companion/fakes/github.ts';
 
 const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];

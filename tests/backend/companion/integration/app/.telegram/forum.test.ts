@@ -4,7 +4,7 @@ import { agent, api, body, feed, fresh, joinGroup, say, setFeatures, sent, snaps
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { BOT_ID, apiError, group, message, user } from '@agentlab/platform/chat/telegram/fake';
 

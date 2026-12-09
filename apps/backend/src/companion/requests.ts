@@ -11,7 +11,7 @@ import * as prompts from './prompts.ts';
 import * as reviews from './reviews.ts';
 import type { Json, Request, ThreadMessage } from './shapes.ts';
 import { save, state } from './state.ts';
-import * as t3 from './t3.ts';
+import { bridgeClient as t3 } from '../features/chats/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';

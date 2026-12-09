@@ -22,7 +22,6 @@ import {
 } from '#backend/src/features/waits/index.ts';
 import { featuresOf, type WaitsShape } from '#backend/src/accounts/layers.ts';
 import { AGENT } from '#backend/src/utils/queue.ts';
-import { t3Of } from '#backend/src/accounts/t3.ts';
 import { dig, testCtx, until, type TestCtx } from '../../../support/accounts/agent.ts';
 import { writeMessages, writeRuns, writeThreads } from '../../../support/accounts/t3-fixture.ts';
 
@@ -53,7 +52,7 @@ class World {
 
 function t3With(ctx: TestCtx, w: World): T3Client {
   return {
-    ...t3Of(ctx),
+    ...ctx.t3.client(),
     limited: Effect.suspend(() => (w.stopped ? Effect.succeed(w.stopped) : Effect.fail(T3Unreachable.of('down')))),
     settledRuns: (runs) =>
       Effect.suspend(() => {
@@ -90,7 +89,7 @@ describe('the nudge', () => {
     const ctx = testCtx({ workspace: '/root/work' });
     const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
-    const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
+    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client());
     expect(await run(waits.sayContinue('T1'))).toEqual({ ok: true, detail: '' });
     const [sent] = ctx.sh.execs;
     expect(sent?.argv).toEqual(['t3', 'thread', 'send', '--json', 'T1', '-']);
@@ -115,7 +114,7 @@ describe('the nudge', () => {
     writeMessages(ctx.paths.t3Db, []);
     const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
-    const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
+    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client());
     expect(await run(waits.settledNow(['r1', 'r2']))).toEqual({ r1: 'deleted' });
     expect(await run(waits.settledNow([]))).toEqual({});
   });
@@ -126,7 +125,7 @@ describe('the nudge', () => {
     writeFileSync(ctx.paths.t3Db, 'not a database');
     const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
-    const { waits } = featuresOf(db, {} as Queue, t3Of(ctx));
+    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client());
     expect(await run(waits.settledNow(['r1']))).toBeUndefined();
   });
 

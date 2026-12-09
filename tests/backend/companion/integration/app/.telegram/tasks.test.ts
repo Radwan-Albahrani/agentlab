@@ -29,12 +29,11 @@ import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as outbox from '#backend/src/companion/outbox.ts';
-import * as projects from '#backend/src/companion/projects.ts';
+import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
 import { state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { apiError, group, message, priv, user } from '@agentlab/platform/chat/telegram/fake';
 

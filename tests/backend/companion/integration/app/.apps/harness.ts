@@ -16,7 +16,7 @@ import * as config from '#backend/src/entry/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json } from '#backend/src/companion/shapes.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { ROOT } from '../../../../support/companion/env.ts';
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { FakeStore, FakeTelegram, OWNER_ID, user } from '@agentlab/platform/chat/telegram/fake';

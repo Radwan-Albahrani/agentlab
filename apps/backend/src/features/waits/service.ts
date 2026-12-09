@@ -30,7 +30,8 @@ import { AgentQueue } from '../../utils/queue.ts';
 import { jobId, MAX_TRIES, resume } from './jobs.ts';
 import { WaitsRepository } from './repository.ts';
 import { LISTED, nudgedSaid, nudgeOf, SETTLED, timesOf } from './utils/nudge.ts';
-import { dueMsOf, settledIn, stoppedIn, type Stopped } from './utils/stopped.ts';
+import { dueMsOf } from './utils/delay.ts';
+import { settledIn, stoppedIn, type Stopped } from './utils/stopped.ts';
 
 // What a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures and redo their
 // work alone.

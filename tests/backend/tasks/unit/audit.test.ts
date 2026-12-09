@@ -4,11 +4,10 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as errands from '#backend/src/companion/errands.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
-import * as projects from '#backend/src/companion/projects.ts';
+import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import { key, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 
 beforeEach(async () => {

@@ -49,13 +49,13 @@ pull request title is the commit message: write it in the same format.
 Each agentlab host moves the workspace's packages, Bun and Valkey itself: a daily job takes versions at least 7 days
 old, runs the checks on them and keeps only what passes (`apps/backend/src/features/deps`). Dependabot opens grouped weekly updates
 for Actions, the web app's bun packages and the Docker base images. Its
-automatic *security* fix pull requests for the web app fail: they run as npm and can't rewrite `bun.lock`. When an
+automatic _security_ fix pull requests for the web app fail: they run as npm and can't rewrite `bun.lock`. When an
 alert names a web package, bump it in `apps/web/package.json`, run `bun install` at the root to update `bun.lock`, and
 check with `apps/web/test.sh all`; or wait for the weekly bun update.
 
 ## Code style
 
-- Clean, readable, not over-engineered. Comments say *why*, not what; module headers say why the mechanism exists.
+- Clean, readable, not over-engineered. Comments say _why_, not what; module headers say why the mechanism exists.
 - TypeScript on Bun, one workspace (`apps/`, `packages/`): Fastify and Zod for every API (its contract in
   `packages/core`), Drizzle on `bun:sqlite`, XState for real state machines, BullMQ through `@agentlab/platform/queue` for
   every job. `bun run verify` (`bun check` types, `oxlint --type-aware` lint with warnings denied, `bun fmt` format,

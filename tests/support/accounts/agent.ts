@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Logger } from '@agentlab/platform/log';
 import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
 import { agentEnv, pathsOf, type AgentEnv } from '#backend/src/entry/accounts/env.ts';
+import { t3Access } from '#backend/src/entry/accounts/t3.ts';
 import { Logins, type Sessions } from '#backend/src/features/sign-ins/utils/logins.ts';
 import type { Exec, ExecOptions, Ran, Shell } from '#backend/src/utils/shell.ts';
 
@@ -80,16 +81,18 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
   };
   const paths = { ...pathsOf(home, base.codexHome), ghWired: join(home, 'gh-post-done'), flash: join(home, 'flash') };
   const sessions = new FakeSessions();
-  return {
+  const ctx: TestCtx = {
     env: base,
     paths,
     sh: new FakeShell(),
     sessions,
     logins: new Logins(sessions),
     log: quiet,
+    t3: t3Access(() => ctx),
     now: () => Date.now() / 1000,
     fetch: () => Promise.reject(new Error('no network in tests')),
   };
+  return ctx;
 }
 
 export const LATE = Symbol('late');

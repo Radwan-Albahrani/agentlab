@@ -9,6 +9,7 @@ import { clearIndexQueue, indexLoop, scheduleNightly } from '../features/code-in
 import { codemode } from '../features/connectors/index.ts';
 import type { Ctx } from './accounts/ctx.ts';
 import { agentEnv, pathsOf } from './accounts/env.ts';
+import { t3Access } from './accounts/t3.ts';
 import { MIGRATIONS, openDatabase } from '../utils/database.ts';
 import { realShell } from '../utils/shell.ts';
 import { ensureKey, listenRelay, register, relayServer } from '../accounts/docket/relay.ts';
@@ -22,15 +23,17 @@ import { server } from '../accounts/server.ts';
 
 function realCtx(): Ctx {
   const env = agentEnv();
-  return {
+  const ctx: Ctx = {
     env,
     paths: pathsOf(env.home, env.codexHome),
     sh: realShell,
     logins: new Logins(tmuxSessions(realShell)),
     log: logger('accounts'),
+    t3: t3Access(() => ctx),
     now: () => Date.now() / 1000,
     fetch,
   };
+  return ctx;
 }
 
 // Each rewrites Codex's config, so one after the other.

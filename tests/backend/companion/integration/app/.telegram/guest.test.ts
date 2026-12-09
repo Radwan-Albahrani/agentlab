@@ -18,7 +18,7 @@ import * as machine from '#backend/src/companion/machine.ts';
 import * as outbox from '#backend/src/companion/outbox.ts';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
 import { keyOf, state, taskIn } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '@agentlab/platform/chat/telegram/fake';
 

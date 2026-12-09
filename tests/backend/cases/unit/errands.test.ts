@@ -11,7 +11,7 @@ import * as gate from '#backend/src/companion/gate.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { keyOf } from '#backend/src/companion/state.ts';
 import type { Json } from '#backend/src/companion/shapes.ts';
 import { agentSends, errand, receipts, toAlex } from '../../support/companion/helpers-decisions.ts';

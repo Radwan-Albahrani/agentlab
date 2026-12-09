@@ -9,7 +9,7 @@ import * as jobs from '#backend/src/companion/jobs.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as reviews from '#backend/src/companion/reviews.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 
 type Item = Awaited<ReturnType<typeof t3.handovers>>[number];

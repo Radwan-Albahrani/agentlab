@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { expect } from 'bun:test';
 import type { T3Client } from '@agentlab/t3';
 import { Effect } from 'effect';
-import { t3Of } from '#backend/src/accounts/t3.ts';
 import { folder } from '#backend/src/features/runs/accounts/utils/pipeline.ts';
 import { decide, startRun } from '#backend/src/features/runs/accounts/utils/owner.ts';
 import { liveT3 } from '#backend/src/features/runs/accounts/layer.ts';
@@ -25,7 +24,7 @@ export async function closeAll(): Promise<void> {
 export async function world(lagMs = 0): Promise<{ w: World; sim: T3Sim }> {
   const w = await World.open();
   const sim = new T3Sim(w);
-  w.useT3(liveT3(counted(w, t3Of(w.ctx), lagMs)));
+  w.useT3(liveT3(counted(w, w.ctx.t3.client(), lagMs)));
   w.ioMs = 1;
   opened.push({ w, sim });
   return { w, sim };

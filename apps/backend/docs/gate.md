@@ -91,7 +91,7 @@ only), the HTTPS sign-in is an XState machine (`machine.ts`).
 | `src/features/sessions/oidc.service.ts`      | the HTTPS sign-in (code flow + PKCE, state, nonce), its cookies; `secrets.service.ts`    |
 | `src/features/sessions/onboarding.client.ts` | onboarding state: done kept, not done for 10 s, unreachable counts as done               |
 | `src/features/sessions/page.ts`              | the picker, denied and sign-in-failed pages                                              |
-| `src/features/pairing/client.ts`             | "Open T3": the agent's Accounts app signs a browser in to T3 (`accounts.browserSession`) |
+| `src/features/pairing/gate.client.ts`        | "Open T3": the agent's Accounts app signs a browser in to T3 (`accounts.browserSession`) |
 
 Two modes beyond the signed-in domains are off until the cluster turns them on: `hook` (site `hook` on `hooks_domain`:
 no person, `X-Agentlab-Hook: github|linear|local` and a proof naming it, 404 for anything else; `local` is the hub's

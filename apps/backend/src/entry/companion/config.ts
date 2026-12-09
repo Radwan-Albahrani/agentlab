@@ -14,6 +14,7 @@ import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { z } from 'zod';
 import { chat } from '../../features/channels/index.ts';
+import { bridgeClient, projects } from '../../features/chats/index.ts';
 import { SettingsService } from '../../features/companions/index.ts';
 import { provide, useService } from '../../companion/runtime.ts';
 
@@ -236,6 +237,8 @@ export const SCHEMA: Field[] = [
 export const COMP = new CompanionStore({ name: ID, agent: AGENT, dir: DATA, schema: SCHEMA });
 provide({ db: COMP.db, dir: DATA, schema: SCHEMA });
 export const log = logger(`companion-${ID}`);
+bridgeClient.configure({ base: BRIDGE, id: ID, key: () => secret('agent-key.txt'), log, restartS: AGENT_RESTART_S });
+projects.configure({ name: NAME, defaultProject: () => defaultProject() });
 
 // A setting's value as the settings rule reads it (else its default).
 export function setting(key: string): unknown {

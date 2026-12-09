@@ -4,7 +4,8 @@
 import { APPROVAL_REQUIRED, type Pending } from '@agentlab/t3';
 import { Effect } from 'effect';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
-import { t3, t3Of } from '../../../../accounts/t3.ts';
+
+const t3 = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(work);
 
 export type { Pending };
 export { APPROVAL_REQUIRED };
@@ -26,36 +27,37 @@ export interface WatchChats {
 }
 
 export function realWatchChats(ctx: Ctx): WatchChats {
+  const client = () => ctx.t3.client(); // per call: a test that moves T3 is followed
   return {
     open: (project, title, primer) =>
       t3(
-        t3Of(ctx)
+        client()
           .startCheck(project, title, primer)
           .pipe(Effect.catch((e) => Effect.succeed({ error: e.why }))),
       ),
-    mode: (thread) => t3(t3Of(ctx).mode(thread)),
-    hold: (thread) => t3(t3Of(ctx).setMode(thread, APPROVAL_REQUIRED)),
+    mode: (thread) => t3(client().mode(thread)),
+    hold: (thread) => t3(client().setMode(thread, APPROVAL_REQUIRED)),
     ask: (thread, message, schema) =>
       t3(
-        t3Of(ctx)
+        client()
           .ask(thread, message, schema)
           .pipe(
             Effect.map((runId) => ({ runId })),
             Effect.catch((e) => Effect.succeed({ error: e.why })),
           ),
       ),
-    status: (runId) => t3(t3Of(ctx).runStatus(runId)),
-    pending: (thread) => t3(t3Of(ctx).pending(thread)),
-    respond: (thread, requestId, decision) => t3(t3Of(ctx).respond(thread, requestId, decision)),
-    output: (runId) => t3(t3Of(ctx).submitted(runId)),
-    compacted: (thread) => t3(t3Of(ctx).compacted(thread)),
-    settle: (thread) => t3(t3Of(ctx).settle(thread)),
+    status: (runId) => t3(client().runStatus(runId)),
+    pending: (thread) => t3(client().pending(thread)),
+    respond: (thread, requestId, decision) => t3(client().respond(thread, requestId, decision)),
+    output: (runId) => t3(client().submitted(runId)),
+    compacted: (thread) => t3(client().compacted(thread)),
+    settle: (thread) => t3(client().settle(thread)),
     strongest: async (thread) => {
-      const client = t3Of(ctx);
-      const resolved = await t3(client.tiers);
+      const t3Client = client();
+      const resolved = await t3(t3Client.tiers);
       if (!resolved) throw new Error('T3 reports no model');
-      await t3(client.configure(thread, { instanceId: resolved.instance, model: resolved.tiers.deep.model }));
+      await t3(t3Client.configure(thread, { instanceId: resolved.instance, model: resolved.tiers.deep.model }));
     },
-    model: (thread) => t3(t3Of(ctx).model(thread)),
+    model: (thread) => t3(client().model(thread)),
   };
 }

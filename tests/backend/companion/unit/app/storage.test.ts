@@ -9,7 +9,7 @@ import * as config from '#backend/src/entry/companion/config.ts';
 import { COMP, FILES } from '#backend/src/entry/companion/config.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';
 import * as machine from '#backend/src/companion/machine.ts';
-import * as projects from '#backend/src/companion/projects.ts';
+import { projects } from '#backend/src/features/chats/index.ts';
 import * as prompts from '#backend/src/companion/prompts.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';

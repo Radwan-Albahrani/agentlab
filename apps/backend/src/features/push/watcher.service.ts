@@ -3,7 +3,7 @@
 // queue, which delivers it.
 import type { Watched, WorkerRun } from '@agentlab/core/runtime';
 import { epoch } from '@agentlab/platform/utils/time';
-import { describeApproval, describeQuestion, requestItem, type T3Activity } from '../chats/hub/index.ts';
+import type { T3ActivityApi } from '../chats/index.ts';
 import type { Ping } from './bark.client.ts';
 import { ping } from './utils/bark.ts';
 import type { SentApi } from './sent.service.ts';
@@ -89,14 +89,14 @@ export class Watcher {
   readonly status = new Map<string, string>(); // agent -> 'watching' or what went wrong
   readonly jobs = new Map<string, Map<string, Job>>(); // agent -> {thread: job running or settling}
   private readonly hour = new Map<string, number[]>(); // person -> their pings in the last hour
-  private readonly t3: T3Activity;
+  private readonly t3: T3ActivityApi;
   private readonly settings: PushApi;
   private readonly sent: SentApi; // each agent's watermarks and each chat's last ping, kept across restarts
   private readonly owner: (agent: string) => string; // their phone alone hears about the agent
   private readonly deliver: (p: Ping) => Promise<unknown>;
 
   constructor(
-    t3: T3Activity,
+    t3: T3ActivityApi,
     settings: PushApi,
     sent: SentApi,
     owner: (agent: string) => string,
@@ -191,8 +191,7 @@ export class Watcher {
     for (const r of w.requests) {
       if ((r.created ?? '') > reqMark) reqMark = r.created ?? '';
       if (r.status !== 'pending') continue;
-      const item = requestItem(w.items[r.tid] ?? [], r.rqid);
-      const [head, detail] = r.kind === 'user_input' ? describeQuestion(item) : describeApproval(item);
+      const [head, detail] = this.t3.describe(w.items[r.tid] ?? [], r.rqid, r.kind);
       events.push({
         tid: r.tid,
         kind: r.kind === 'user_input' ? 'question' : 'approval',

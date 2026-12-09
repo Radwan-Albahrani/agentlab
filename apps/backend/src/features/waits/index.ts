@@ -13,6 +13,7 @@ export {
 } from './service.ts';
 export { WaitsController } from './controller.ts';
 export { jobId, MAX_TRIES, resume } from './jobs.ts';
-export { postpone, SCAN_MS } from './utils/postpone.ts';
-export { dueMsOf, type Stopped } from './utils/stopped.ts';
+export { dueMsOf, SCAN_MS } from './utils/delay.ts';
+export { postpone } from './utils/postpone.ts';
+export type { Stopped } from './utils/stopped.ts';
 export { SETTLED } from './utils/nudge.ts';

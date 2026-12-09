@@ -16,7 +16,7 @@ import * as reviews from '../../companion/reviews.ts';
 import { useService } from '../../companion/runtime.ts';
 import type { Task } from '../../companion/shapes.ts';
 import { reviewOf, showWith, state, writeCards } from '../../companion/state.ts';
-import * as t3 from '../../companion/t3.ts';
+import { bridgeClient as t3 } from '../../features/chats/index.ts';
 
 export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down
 

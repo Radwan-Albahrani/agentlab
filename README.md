@@ -45,7 +45,7 @@
 
 **Easiest:** give Claude Code or Codex access to the machine and say:
 
-> *Set up agentlab from https://github.com/Radwan-Albahrani/agentlab using its skill.*
+> _Set up agentlab from https://github.com/Radwan-Albahrani/agentlab using its skill._
 
 **Yourself:**
 

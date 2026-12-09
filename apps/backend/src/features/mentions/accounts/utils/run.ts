@@ -19,8 +19,8 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import type { mentionRun } from '../../../../entry/accounts/queue.ts';
-import { seen, type Chats } from '../../../../accounts/utils/chats.ts';
-import type { ChatsService } from '../../../chats/accounts/index.ts';
+import { seen } from '../../../../utils/chat-runs.ts';
+import type { Chats, ChatsService } from '../../../chats/index.ts';
 import { going, pause } from '../../../../accounts/utils/stopping.ts';
 import {
   freshMention,

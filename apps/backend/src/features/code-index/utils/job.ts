@@ -34,7 +34,6 @@ import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { writeText } from '../../../utils/files.ts';
 import { codeIndex, codeIndexNightly } from '../jobs.ts';
-import { t3Userdata } from '../../../accounts/t3.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
@@ -160,7 +159,7 @@ export interface Project {
 // The agent's T3 projects, by their folder, with when a chat turn last ended in each.
 export function projects(ctx: Ctx): Project[] {
   if (!existsSync(ctx.paths.t3Db)) return [];
-  const rows = readNow({ userdata: t3Userdata(ctx), db: ctx.paths.t3Db }, 'its projects', projectsEnded);
+  const rows = readNow({ userdata: ctx.t3.userdata(), db: ctx.paths.t3Db }, 'its projects', projectsEnded);
   return rows.flatMap((r) =>
     r.root && isAbsolute(r.root) ? [{ repo: resolve(r.root), turnEnded: r.ended ? epoch(r.ended) : 0 }] : [],
   );

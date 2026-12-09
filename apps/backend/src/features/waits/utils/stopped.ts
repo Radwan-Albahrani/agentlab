@@ -1,9 +1,5 @@
-// What T3 says of the chats a usage limit stopped, and when each one's "continue" is due.
+// What T3 says of the chats a usage limit stopped.
 import { z } from 'zod';
-import { toMs } from '@agentlab/platform/utils/time';
-
-export const AFTER_RESET_MS = 60_000; // a minute's leeway: the pool's minutes are rounded
-export const UNKNOWN_MS = 3_600_000; // nothing says when it resets: an hour after the stop
 
 // One chat a usage limit stopped, as T3's `limited` read lists it (epoch seconds).
 export interface Stopped {
@@ -34,9 +30,4 @@ export function stoppedIn(said: unknown): Stopped[] | undefined {
 export function settledIn(said: unknown): Record<string, string> | undefined {
   const parsed = z.record(z.string(), z.string()).safeParse(said);
   return parsed.success ? parsed.data : undefined;
-}
-
-// A minute after the limit resets, or an hour and a minute after the stop when nothing says when (ms).
-export function dueMsOf(s: Stopped): number {
-  return (s.resets_at === null ? toMs(s.stopped) + UNKNOWN_MS : toMs(s.resets_at)) + AFTER_RESET_MS;
 }

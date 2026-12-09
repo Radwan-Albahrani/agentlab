@@ -1,9 +1,8 @@
-// How a route answers: the hub tells a refusal as the person's own (a Refusal), Docket by the status of its tag, and a
-// T3 failure by what its caller can do about it.
+// How a route answers: the hub tells a refusal as the person's own (a Refusal), and Docket by the status of its tag.
 import { CallError } from '@agentlab/core';
 import { expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { answered, answeredWith, answerOf, Refusal } from '#backend/src/utils/answer.ts';
+import { answered, answeredWith, Refusal } from '#backend/src/utils/answer.ts';
 
 class NotFound {
   readonly _tag = 'NotFound';
@@ -30,14 +29,4 @@ test('Docket gets the status of the failure tag', async () => {
   );
   expect(out).toBeInstanceOf(CallError);
   expect(out).toMatchObject({ status: 409, message: 'that handle is taken' });
-});
-
-test('a T3 failure is a 409 when T3 refused, 502 when unreachable and 504 when it timed out', () => {
-  expect(answerOf({ _tag: 'T3Refused', why: 'no such chat' })).toMatchObject({ status: 409, message: 'no such chat' });
-  expect(answerOf({ _tag: 'T3Unreachable', why: 'connection refused' })).toMatchObject({ status: 502 });
-  expect(answerOf({ _tag: 'T3Unreachable', why: 'the call to t3 timed out' })).toMatchObject({
-    status: 504,
-    message: 't3 timed out',
-  });
-  expect(answerOf({ _tag: 'T3Refused', why: 'x'.repeat(1000) }).message).toHaveLength(400);
 });

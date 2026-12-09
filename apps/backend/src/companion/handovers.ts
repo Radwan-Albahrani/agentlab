@@ -13,7 +13,7 @@ import * as jobs from './jobs.ts';
 import * as machine from './machine.ts';
 import * as reviews from './reviews.ts';
 import { reviewOf } from './state.ts';
-import * as t3 from './t3.ts';
+import { bridgeClient as t3 } from '../features/chats/index.ts';
 import * as tasks from './tasks.ts';
 
 export const FOLLOW_EVERY = 15; // seconds between looks at a handed-over review that is still going
