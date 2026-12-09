@@ -724,6 +724,8 @@ export async function apply(
   inPlace = true, // false: the caller restarts the services onto the current release, then the companions' (update's steps)
 ): Promise<Applied> {
   const plan = new Plan(dry);
+  // a host with no release (a checkout run in development) has nothing to restart in place
+  const reloads = only === null && inPlace && reload.currentRelease() !== null;
   const slow: [string, number][] = [];
   const timed = async <T>(phase: string, fn: () => T | Promise<T>): Promise<T> => {
     const began = clock.monotonic();
@@ -771,7 +773,8 @@ export async function apply(
   await timed('units', () => {
     install.units(cfg, configPath, plan);
   });
-  await timed('host services', () => hostServices(plan));
+  // a reload (this apply's own, or update's) restarts the host units by their code key; otherwise by file times
+  if (inPlace && !reloads) await timed('host services', () => hostServices(plan));
   const intoPool = await timed('pool folders', () => poolfolders.ensure(cfg, plan, configPath));
   await timed('builder', () => builder.ensure(cfg, plan));
   await timed('host agent', () => hostagent.settle(cfg, plan, intoPool.has('host-agent')));
@@ -809,8 +812,7 @@ export async function apply(
   await timed('revive', () => deploy.revive(cfg, plan, only ?? undefined));
   await timed('connect', () => deploy.connect(cfg, plan));
   await timed('isolate', () => deploy.isolate(cfg, plan));
-  // a host with no release (a checkout run in development) has nothing to restart in place
-  if (only === null && inPlace && reload.currentRelease()) await timed('reload', () => reload.reload(cfg, plan));
+  if (reloads) await timed('reload', () => reload.reload(cfg, plan));
   let templates: Record<string, template.Result> = {};
   if (only === null) {
     await timed('cloudflare people', () => cloudflare.syncPeople(cfg, plan));

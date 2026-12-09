@@ -60,6 +60,11 @@ export function units(cfg: Cluster): Unit[] {
   ];
 }
 
+// The host's own programs, systemd units that run from `current` (the queue runs the host's Valkey, not our code): the
+// watcher and the throttle both run the host entry, so one key stands for both, recorded in code.json as `host`.
+export const HOST_UNITS = ['agentlab-watch.service', 'agentlab-throttle.service'];
+const HOST: Runs = { id: 'host', entry: release.entry('host'), reads: [] };
+
 export interface Started {
   key: string;
   release: string; // the release folder it started from
@@ -194,7 +199,28 @@ export async function restart(cfg: Cluster, unit: Unit, sleep: Sleep = clock.sle
   return await ready(cfg, unit, sleep);
 }
 
+// The host units that run now whose code moved since they started (what code.json recorded; none recorded counts as
+// moved), restarted in place; each restart waits for systemd to say the unit started. Records the key; the units that
+// are not running start on the current release whenever they start, so they are only recorded.
+export async function reloadHost(cfg: Cluster, plan: Plan, dir: string): Promise<string[]> {
+  const key = codeKey(dir, HOST);
+  if (recorded(cfg)[HOST.id]?.key === key) return [];
+  const restarted: string[] = [];
+  for (const unit of HOST_UNITS) {
+    if (runCommand(['systemctl', 'is-active', '-q', unit], { check: false })[0] !== 0) continue;
+    await plan.do(`restart ${unit} onto its new code`, ['systemctl', 'restart', unit]);
+    restarted.push(unit);
+  }
+  if (!plan.dry) {
+    const now = recorded(cfg);
+    now[HOST.id] = { key, release: basename(dir) };
+    writeJson(recordPath(cfg), now, 2);
+  }
+  return restarted;
+}
+
 export interface Reloaded {
+  host: string[]; // the host units restarted (the watcher, the throttle)
   restarted: string[]; // the units restarted, healthy
   recorded: string[]; // the units that started on this release already
   containers: string[]; // the containers of those restarted, which have shown they stay up
@@ -209,13 +235,14 @@ export async function reload(
   sleep: Sleep = clock.sleep,
   releases: string = release.DIR,
 ): Promise<Reloaded> {
-  const out: Reloaded = { restarted: [], recorded: [], containers: [] };
+  const out: Reloaded = { host: [], restarted: [], recorded: [], containers: [] };
   const current = currentRelease(join(releases, 'current'));
   if (!current) throw new Failed(`${join(releases, 'current')} is not there: the launcher builds the release first`);
   if (!release.mounted(current.dir)) {
     say(`  release ${current.name} was built before releases were mounted: nothing to restart in place`);
     return out;
   }
+  out.host = await reloadHost(cfg, plan, current.dir); // before `known` is read: it rewrites code.json
   const known = recorded(cfg);
   const todo = needs(cfg, current.dir, known);
   const going = todo.filter((t) => t.action === 'restart');
