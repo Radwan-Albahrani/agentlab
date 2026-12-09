@@ -174,6 +174,21 @@ export function markReported(s: Store, id: string): void {
   s.db.update(watchHits).set({ woken: true }).where(eq(watchHits.id, id)).run();
 }
 
+// A colleague's PR taken as the fix that isn't confirmed or ended yet: its issue stays open until a check after the
+// PR's release no longer sees it, so the window may not end while one is.
+const ADOPTED_OPEN = new Set<FixState | null>([
+  'pr_open',
+  'waiting_owner',
+  'changes_asked',
+  'merging',
+  'merge_running',
+  'merged',
+  'released',
+]);
+export function adoptedOpen(row: HitRow): boolean {
+  return Boolean(row.fixContext?.adopted) && ADOPTED_OPEN.has(row.fixState);
+}
+
 // The hit whose fix a hit shows: its own, or the fix PR that covers it with others.
 export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
   const by = hit.fixContext?.coveredBy;
