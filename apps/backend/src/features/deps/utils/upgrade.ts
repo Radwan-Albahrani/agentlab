@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { flakeWords } from '@agentlab/core/host';
 import { writeJsonAtomic } from '@agentlab/platform/files';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { firstError } from '@agentlab/platform/releases';
@@ -234,7 +235,7 @@ export async function fetchBun(host: Host, env: DepsEnv, version: string): Promi
 }
 
 // Where the sandbox sees the scratch copy, the Bun it runs and the Valkey its queue tests start: bound there, as the
-// dynamic user can't pass through the root-only state folder they live in.
+// sandbox has a / of its own, without the data folder they live in.
 export const SANDBOX_SCRATCH = '/run/deps-check';
 export const SANDBOX_BUN = '/run/deps-bun';
 export const SANDBOX_VALKEY = '/run/deps-valkey';
@@ -270,10 +271,78 @@ const START_QUEUE =
   `--pidfile /tmp/deps-valkey.pid --daemonize yes >/dev/null && ` +
   `for _ in $(seq 50); do [ -S ${SANDBOX_QUEUE} ] && break; sleep 0.1; done; exec "$0" "$@"`;
 
-// A check in a sandbox: no network, no write outside the scratch copy, a user of its own, a memory cap. `bun` (on
-// PATH too, for the scripts that call it) and `cwd` (relative to the scratch copy) as the sandbox sees them; with
-// `valkey` (a valkey-server), a Valkey of its own for the tests that need one.
-export function sandboxed(scratch: string, bun: string, cwd: string, args: readonly string[], valkey = ''): string[] {
+// What the tests ask of root, as CI runs them: chown and chmod files of any owner, read and write root-only ones. Each
+// is needed: without CAP_CHOWN, CAP_FOWNER or CAP_DAC_OVERRIDE a third of the folders fail.
+const SANDBOX_CAPS = 'CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE';
+
+// The only host folders a sandbox has (the rest of / is an empty folder, so nothing of the data folder, /opt, /mnt,
+// /var or /run is there): the system, read-only.
+const SANDBOX_SYSTEM = ['/usr', '/bin', '/sbin', '/lib', '/lib64'];
+
+// And of /etc only what programs need to run (users, name lookups, certificates, the dynamic linker, git's and the
+// time zone's files), never the rest: a systemd `InaccessiblePaths` over a secret does not hold against root's
+// CAP_DAC_OVERRIDE, so what the sandbox must not read is not put there. `-`: missing on a host is fine.
+const SANDBOX_ETC = [
+  'passwd',
+  'group',
+  'nsswitch.conf',
+  'hosts',
+  'resolv.conf',
+  'localtime',
+  'timezone',
+  'os-release',
+  'protocols',
+  'services',
+  'shells',
+  'mime.types',
+  'alternatives',
+  'ld.so.cache',
+  'ld.so.conf',
+  'ld.so.conf.d',
+  'ca-certificates.conf',
+  'ssl/certs',
+  'gitconfig',
+];
+
+// What else a sandbox shuts out: privileges, the kernel, other processes, devices, personalities, namespaces, system
+// calls beyond a service's, and sockets but the loopback and unix ones the tests use. (RestrictSUIDSGID stays off: the
+// file tests make setgid folders.)
+const SANDBOX_HARDENING = [
+  'NoNewPrivileges=yes',
+  'ProtectKernelTunables=yes',
+  'ProtectKernelModules=yes',
+  'ProtectKernelLogs=yes',
+  'ProtectControlGroups=yes',
+  'ProtectProc=invisible',
+  'ProcSubset=pid',
+  'PrivateDevices=yes',
+  'LockPersonality=yes',
+  'RestrictNamespaces=yes',
+  'SystemCallFilter=@system-service',
+  'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
+];
+
+// The empty folder a sandbox takes as its /, made when it is missing.
+export function sandboxRoot(env: DepsEnv): string {
+  const root = join(env.dir, 'sandbox-root');
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+
+// A check in a sandbox: root as in CI (the tests chown to the agent's uid and write root-only files, which a user of
+// its own can't), but in a / of its own (`root`, an empty folder) holding only the read-only system, the scratch copy,
+// Bun and Valkey, with no network, no write outside the scratch copy, only the capabilities the tests need and a
+// memory cap. Root there reads all of what it has, so the data folder, secrets, state and the Docker and systemd
+// sockets are what it must not have. `bun` (on PATH too, for the scripts that call it) and `cwd` (relative to the
+// scratch copy) as the sandbox sees them; with `valkey` (a valkey-server), a Valkey of its own for the tests that need one.
+export function sandboxed(
+  root: string,
+  scratch: string,
+  bun: string,
+  cwd: string,
+  args: readonly string[],
+  valkey = '',
+): string[] {
   const queue = valkey
     ? ['-p', `BindReadOnlyPaths=${dirname(valkey)}:${SANDBOX_VALKEY}`, '-E', `AGENTLAB_TEST_QUEUE=${SANDBOX_QUEUE}`]
     : [];
@@ -284,10 +353,6 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
     '--pipe',
     '--collect',
     '-p',
-    'DynamicUser=yes',
-    '-p',
-    'UMask=0000', // each check runs as another user, and the next one writes where it wrote
-    '-p',
     'PrivateNetwork=yes',
     '-p',
     'ProtectSystem=strict',
@@ -295,6 +360,15 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
     'ProtectHome=yes',
     '-p',
     'PrivateTmp=yes',
+    '-p',
+    `RootDirectory=${root}`,
+    ...SANDBOX_SYSTEM.flatMap((p) => ['-p', `BindReadOnlyPaths=${p}`]),
+    '-p',
+    'TemporaryFileSystem=/etc:ro',
+    ...SANDBOX_ETC.flatMap((p) => ['-p', `BindReadOnlyPaths=-/etc/${p}`]),
+    '-p',
+    `CapabilityBoundingSet=${SANDBOX_CAPS}`,
+    ...SANDBOX_HARDENING.flatMap((p) => ['-p', p]),
     ...SANDBOX_LIMITS.flatMap((p) => ['-p', p]),
     '-p',
     `BindPaths=${scratch}:${SANDBOX_SCRATCH}`,
@@ -396,10 +470,10 @@ async function runTests(
   for (const [i, folder] of folders.entries()) {
     env.step?.(`${doing} ${folder} (${i + 1} of ${folders.length})`);
     // `./`: Bun reads a bare name as a filter, so `scripts` would also run another app's tests
-    const ran = await host.run(sandboxed(tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey), {
-      cwd: tree,
-      timeoutMs: 960_000,
-    });
+    const ran = await host.run(
+      sandboxed(sandboxRoot(env), tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey),
+      { cwd: tree, timeoutMs: 960_000 },
+    );
     jobs.push({ name: testName(folder), ok: ran.code === 0 });
     if (ran.code !== 0) logs.push(`${testName(folder)}:\n${whyFailed(ran.out) || why(ran)}`);
   }
@@ -418,7 +492,6 @@ async function installBase(host: Host, env: DepsEnv): Promise<string | undefined
     rmSync(join(base, 'node_modules'), { recursive: true, force: true });
     return why(ran);
   }
-  await host.run(['chmod', '-R', 'a+rwX', base]);
   return undefined;
 }
 
@@ -476,9 +549,8 @@ export async function tryOut(
     return { ok: true, verdict: { upgrade: [], log: '', flakes: [], baseRed: [] } };
   const install = await host.run(capped([bun, 'install']), { cwd: scratch, timeoutMs: (INSTALL_S + 60) * 1000 });
   if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
-  await host.run(['chmod', '-R', 'a+rwX', scratch]); // the sandbox's user is none of ours
   if (set.some(checked)) {
-    const typed = await host.run(sandboxed(scratch, bun, '.', ['run', 'typecheck']), {
+    const typed = await host.run(sandboxed(sandboxRoot(env), scratch, bun, '.', ['run', 'typecheck']), {
       cwd: scratch,
       timeoutMs: 960_000,
     });
@@ -771,8 +843,7 @@ async function advance(host: Host, env: DepsEnv, from: RunSnapshot): Promise<Adv
         if (verdict.upgrade.length)
           step(`${verdict.upgrade.join(', ')} failed with the upgrade twice and passed without it`);
         else if (verdict.flakes.length) {
-          const said = verdict.flakes.map((f) => `${f.job} (${f.kind === 'base' ? 'red without it too' : 'flaky'})`);
-          step(`Not the upgrade's: ${said.join(', ')}`);
+          step(`Not the upgrade's: ${flakeWords(verdict.flakes).join('; ')}`);
         }
         if (!verdict.upgrade.length) copyDepFiles(join(env.dir, 'scratch'), join(env.dir, 'passing'));
         send({ type: 'checked', verdict });
@@ -813,9 +884,7 @@ export function depsTitle(report: Report): string {
 export function depsDetail(report: Report, notes: readonly string[] = []): string {
   const words = named(report.upgraded);
   const holds = report.held.map((h) => `${h.name} ${h.to} (${h.check})`).join(', ');
-  const flakes = report.flakes
-    .map((f) => `${f.job} ${f.kind === 'base' ? 'fails here without the upgrade too' : 'is flaky'}`)
-    .join(', ');
+  const flakes = flakeWords(report.flakes).join('; ');
   const later = named(report.deferred);
   return [
     words && `${words}, tested on this machine`,

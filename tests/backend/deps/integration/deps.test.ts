@@ -302,10 +302,13 @@ function release(commit = COMMIT): string {
 }
 
 test('the typecheck runs capped in the agents’ pool, unable to reach the network, stopped when it runs long', () => {
-  const argv = sandboxed('/data/state/deps/scratch', '/data/state/deps/bun/1.4.6/bun-linux-x64/bun', '.', [
-    'run',
-    'typecheck',
-  ]);
+  const argv = sandboxed(
+    '/data/state/deps/sandbox-root',
+    '/data/state/deps/scratch',
+    '/data/state/deps/bun/1.4.6/bun-linux-x64/bun',
+    '.',
+    ['run', 'typecheck'],
+  );
   const props = argv.flatMap((a, i) => (argv[i - 1] === '-p' ? [a] : []));
   for (const p of [
     'Slice=agentlab.slice',
@@ -313,14 +316,23 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
     'MemorySwapMax=0',
     'RuntimeMaxSec=900',
     'CPUWeight=20',
-    'DynamicUser=yes',
     'PrivateNetwork=yes',
+    'ProtectSystem=strict',
+    'RootDirectory=/data/state/deps/sandbox-root',
+    'NoNewPrivileges=yes',
+    'SystemCallFilter=@system-service',
+    'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
     'BindPaths=/data/state/deps/scratch:/run/deps-check',
     'BindReadOnlyPaths=/data/state/deps/bun/1.4.6/bun-linux-x64:/run/deps-bun',
     'WorkingDirectory=/run/deps-check',
   ]) {
     expect(props).toContain(p);
   }
+  // root, as the tests run in CI (they chown to the agent's uid): no unit user, only the capabilities that needs
+  expect(props.some((p) => p.startsWith('DynamicUser') || p.startsWith('User='))).toBe(false);
+  expect(props.find((p) => p.startsWith('CapabilityBoundingSet='))).toBe(
+    'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE',
+  );
   expect(argv).toContain('PATH=/run/deps-bun:/usr/local/bin:/usr/bin:/bin');
   expect(argv.slice(-4)).toEqual(['/usr/bin/env', '/run/deps-bun/bun', 'run', 'typecheck']);
   expect(argv).not.toContain('--quiet'); // systemd says how a unit that printed nothing ended
@@ -342,8 +354,58 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
   ]);
 });
 
+test('a sandbox is root in a / of its own: only the system, the scratch copy, Bun and Valkey, never the data folder, secrets or sockets', () => {
+  const root = '/data/state/deps/sandbox-root';
+  const argv = sandboxed(
+    root,
+    '/data/state/deps/scratch',
+    '/opt/agentlab/bun/1.4.5/bun',
+    '.',
+    ['test'],
+    '/opt/agentlab/valkey/valkey-server',
+  );
+  const props = argv.flatMap((a, i) => (argv[i - 1] === '-p' ? [a] : []));
+  const value = (name: string): string[] =>
+    props.filter((p) => p.startsWith(`${name}=`)).map((p) => p.slice(name.length + 1));
+  expect(value('RootDirectory')).toEqual([root]);
+  // what it has of the host: the system read-only, a few files of /etc, and what is bound for it
+  const binds = [...value('BindReadOnlyPaths'), ...value('BindPaths')].map((b) => b.split(':')[0] ?? '');
+  const seen = (path: string): boolean => binds.some((b) => b.replace(/^-/, '') === path || path.startsWith(`${b}/`));
+  for (const path of [
+    '/usr/bin/git',
+    '/etc/passwd',
+    '/etc/ssl/certs',
+    '/data/state/deps/scratch',
+    '/opt/agentlab/bun/1.4.5',
+  ])
+    expect(seen(path)).toBe(true);
+  // never the data folder, secrets, the agents, the Windows drives, the sockets, or anything of /etc not listed
+  for (const path of [
+    '/data',
+    '/opt/homelab',
+    '/mnt',
+    '/var',
+    '/run/docker.sock',
+    '/run/systemd/private',
+    '/etc/shadow',
+    '/etc/gshadow',
+    '/etc/ssh',
+    '/etc/sudoers',
+    '/etc/sudoers.d',
+    '/etc/agentlab',
+  ])
+    expect(seen(path)).toBe(false);
+  expect(binds).not.toContain('/etc'); // a /etc of its own, empty but for them
+  expect(props).toContain('TemporaryFileSystem=/etc:ro');
+  // and nothing it does is writable but its scratch copy and private /tmp
+  expect(props).toContain('ProtectSystem=strict');
+  expect(props).toContain('ProtectHome=yes');
+  expect(props).toContain('PrivateTmp=yes');
+  expect(props).toContain('PrivateNetwork=yes');
+});
+
 test('a test run on a real Valkey gets one of its own inside its sandbox, on a socket in its own /tmp', () => {
-  const argv = sandboxed('/s', '/b/bun', '.', ['test', 'apps/host'], '/opt/agentlab/valkey/valkey-server');
+  const argv = sandboxed('/d', '/s', '/b/bun', '.', ['test', 'apps/host'], '/opt/agentlab/valkey/valkey-server');
   const props = argv.flatMap((a, i) => (argv[i - 1] === '-p' ? [a] : []));
   expect(props).toContain('BindReadOnlyPaths=/opt/agentlab/valkey:/run/deps-valkey');
   expect(props).toContain('PrivateNetwork=yes');
@@ -352,7 +414,7 @@ test('a test run on a real Valkey gets one of its own inside its sandbox, on a s
   expect(program.slice(0, 3)).toEqual(['/usr/bin/env', 'sh', '-c']);
   expect(program[3]).toStartWith('/run/deps-valkey/valkey-server --port 0 --unixsocket /tmp/deps-queue.sock');
   expect(program.slice(-3)).toEqual(['/run/deps-bun/bun', 'test', 'apps/host']);
-  expect(sandboxed('/s', '/b/bun', '.', ['test', 'apps/host'])).not.toContain('sh');
+  expect(sandboxed('/d', '/s', '/b/bun', '.', ['test', 'apps/host'])).not.toContain('sh');
 });
 
 test('pinned versions across the workspace, the highest where two differ; links and the web app are not ours to move', () => {
@@ -659,7 +721,7 @@ describe('the upgrade, checked on this machine', () => {
     });
     const events = fake.host.events.list(['deps']);
     expect(events[0]).toMatchObject({ title: '3 dependencies upgraded, 1 flaky check to fix', ok: true });
-    expect(events[0]?.detail).toContain('tests (tests/arch) fails here without the upgrade too');
+    expect(events[0]?.detail).toContain('tests (tests/arch) fails on this machine without the upgrade too');
   });
 
   test('a test already red on the base this run is the base’s at once, never run again on both', async () => {

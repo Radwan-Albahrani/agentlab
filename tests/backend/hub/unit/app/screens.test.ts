@@ -652,20 +652,25 @@ describe('needs', () => {
       at,
       state: 'done',
       upgraded: [{ name: 'bark', to: 'finab/bark-server:v2.4.0' }],
-      flakes: [{ job: 'tests (apps/hub)', kind: 'base' }],
+      flakes: [
+        { job: 'tests (apps/hub)', kind: 'base' },
+        { job: 'tests (tests/agentctl/agents)', kind: 'base' },
+        { job: 'tests (tests/agentctl/app)', kind: 'base' },
+        { job: 'tests (tests/platform/files)', kind: 'base' },
+      ],
     };
     const needs = ((await overview(local())) as { needs: Json[] }).needs.filter((n) =>
       /^(Dependencies|Update held back)/.test(String(n['title'])),
     );
     expect(needs.map((n) => [n['title'], n['tone']])).toEqual([
       ['Update held back: traefik v3.4.0', 'warn'],
-      ['Dependencies: 2 updates held back, 1 flaky check to fix', 'info'],
+      ['Dependencies: 2 updates held back, 4 flaky checks to fix', 'info'],
     ]);
     expect(needs[1]?.['detail']).toBe(
       'zod 4.7.0: A test failed: zod broke the queue tests. gowa v9.12.0: A test failed: the render. ' +
         'Tried again at the next dependency run (in 14 hours) once agentlab is updated or a newer version is out. ' +
-        "Tested on this machine. Not the upgrades' fault, so they were taken; fix these: tests (apps/hub) fails on " +
-        'this machine without the upgrade too.',
+        "Tested on this machine. Not the upgrades' fault, so they were taken; fix these: 4 checks fail on this " +
+        'machine without the upgrade too: tests (apps/hub); tests (tests/agentctl/{agents, app}); tests (tests/platform/files).',
     );
     expect(needs[1]?.['to']).toBe('/jobs');
     t.up.hostHeld = [];

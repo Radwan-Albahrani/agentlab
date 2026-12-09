@@ -213,6 +213,35 @@ export const DepsRun = z.object({
 });
 export type DepsRun = z.infer<typeof DepsRun>;
 
+// Failed checks named briefly: the tests of one folder together ("tests (tests/agentctl/{agents, app})"), any other
+// check as it is.
+function jobsWords(jobs: readonly string[]): string {
+  const folders = new Map<string, string[]>();
+  const others: string[] = [];
+  for (const job of jobs) {
+    const [, folder, name] = /^tests \((.+)\/([^/]+)\)$/.exec(job) ?? [];
+    if (!folder || !name) others.push(job);
+    else folders.set(folder, [...(folders.get(folder) ?? []), name]);
+  }
+  const grouped = [...folders].map(([folder, names]) =>
+    names.length === 1 ? `tests (${folder}/${names[0]})` : `tests (${folder}/{${names.join(', ')}})`,
+  );
+  return [...others, ...grouped].join('; ');
+}
+
+// What the failures a run found were, one sentence per cause so many checks with one cause say it once.
+export function flakeWords(flakes: readonly DepsRun['flakes'][number][]): string[] {
+  const causes = [
+    { kind: 'base', one: 'fails', many: 'fail', said: 'on this machine without the upgrade too' },
+    { kind: 'flaky', one: 'failed once', many: 'failed once', said: 'and passed when run again' },
+  ] as const;
+  return causes.flatMap(({ kind, one, many, said }) => {
+    const jobs = flakes.filter((f) => f.kind === kind).map((f) => f.job);
+    if (jobs.length <= 1) return jobs.map((job) => `${job} ${one} ${said}`);
+    return [`${jobs.length} checks ${many} ${said}: ${jobsWords(jobs)}`];
+  });
+}
+
 export const SCHEDULES = ['janitor', 'backup', 'update', 'deps-upgrade'] as const;
 export const Schedule = z.object({
   name: z.enum(SCHEDULES),

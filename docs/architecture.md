@@ -1142,6 +1142,19 @@ typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure li
     `path:line message`); then the tests the change can affect, one app or package per sandboxed unit (the same cap,
     15 min each; a full `bun test` once grew to 28 GB and took the homelab down). Tests that run on a real Valkey get
     one of their own inside their unit (the host's `valkey-server`, on a socket in the unit's private `/tmp`).
+  - **The sandbox is root, as CI is, in a `/` of its own.** The tests chown to the agent's uid and write root-only
+    files, which a unit user of its own can't (they failed on this machine without any upgrade). Upgraded third-party
+    code runs there, and its output reaches the hub card and logs, so what root could read is what the sandbox has: a
+    `RootDirectory` that is an empty folder with only the system (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`,
+    read-only), the few files of `/etc` programs need (users, name lookups, certificates, the linker, git's and the time
+    zone's), the scratch copy, Bun and Valkey bound into it. The data folder, secrets, the agents, `/opt`, `/mnt` (the
+    Windows drives), `/var` and `/run` (the Docker and systemd sockets) are not there. The rest of `/etc` is left out
+    rather than made inaccessible: systemd's `InaccessiblePaths` does not hold against root's `CAP_DAC_OVERRIDE`.
+    Capabilities are cut to `CAP_CHOWN`, `CAP_FOWNER` and `CAP_DAC_OVERRIDE`, the ones the failing folders fail without
+    (each checked by dropping it), with no new privileges, a `@system-service` system call filter, no namespaces, no
+    network but the unit's own loopback and Unix sockets, hidden processes and kernel settings. The trade-off: root
+    reads all of `/usr` and the listed `/etc` files, so nothing secret may be left in them; `RestrictSUIDSGID` stays
+    off because the file tests make setgid folders.
   - **Only what the change can affect.** The copy's own `scripts/ci/affected.ts --deps-dirs <base> <copy>` reads its
     dependency files against the base's, with the same rules CI applies to a pull request and the files that
     otherwise reach everything read key by key. A new Bun, a lock moved with no manifest, or anything but a version

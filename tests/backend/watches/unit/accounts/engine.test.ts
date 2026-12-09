@@ -225,7 +225,7 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
 function setup(): Rig {
   const dir = mkdtempSync(join(tmpdir(), 'watch-'));
   dirs.push(dir);
-  const base = testCtx({ hubDomain: 'hub.example.com' });
+  const base = testCtx({ hubDomain: 'hub.example.com', workspace: join(dir, 'workspace') });
   dirs.push(base.env.home);
   const ctx = Object.assign(base, { clock: 1_800_000_000 });
   ctx.now = () => ctx.clock;
