@@ -10,6 +10,7 @@ import {
   isSubagent,
   isWorker,
   newestOwnerChat,
+  outsideChecks,
   Request,
   Run,
   stamp,
@@ -37,7 +38,8 @@ export const NO_CHATS: Chats = {
   failedChats: [],
 };
 
-export function activity(db: T3, at = Date.now() / 1000): Chats {
+// `checks`: the root of the "Watch checks" project; its chats' requests are agentlab's to answer, not waiting on the owner.
+export function activity(db: T3, checks: string, at = Date.now() / 1000): Chats {
   const cutoff = stamp(at - RECENT_S);
   const worker = sql<number>`${isWorker()}`;
   let running = 0;
@@ -57,7 +59,7 @@ export function activity(db: T3, at = Date.now() / 1000): Chats {
     .select({ n: countDistinct(Request.threadId) })
     .from(Request)
     .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt)))
+    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), outsideChecks(checks)))
     .get();
   const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
   const done = db
@@ -70,7 +72,7 @@ export function activity(db: T3, at = Date.now() / 1000): Chats {
   const since = sinceFailing(db, failed);
   return {
     newest: newestOwnerChat(db),
-    chats: activeChats(db),
+    chats: activeChats(db, checks),
     running,
     background,
     waiting: waiting?.n ?? 0,
@@ -83,7 +85,7 @@ export function activity(db: T3, at = Date.now() / 1000): Chats {
 }
 
 // The chats working or waiting on an answer, newest first; a subagent is part of its lead's.
-function activeChats(db: T3): RunningChat[] {
+function activeChats(db: T3, checks: string): RunningChat[] {
   const worker = sql<number>`${isWorker()}`;
   const running = db
     .select({ thread: Thread.threadId, title: Thread.title, since: sql<string>`max(${Run.requestedAt})`, worker })
@@ -96,7 +98,7 @@ function activeChats(db: T3): RunningChat[] {
     .select({ thread: Thread.threadId, title: Thread.title, since: sql<string>`min(${Request.createdAt})`, worker })
     .from(Request)
     .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), not(isSubagent())))
+    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), not(isSubagent()), outsideChecks(checks)))
     .groupBy(Thread.threadId)
     .all();
   const waiting = new Set(asking.map((c) => c.thread));

@@ -2,13 +2,14 @@
 // the agent's Accounts app (contracts' `runtime.watch`).
 import type { WatchAsk, Watched, WorkerRun } from '@agentlab/core/runtime';
 import { and, asc, desc, eq, gt, gte, inArray, like, notInArray, sql } from 'drizzle-orm';
-import { epoch, field, isOpen, isWorker, textOf, type T3 } from './index.ts';
+import { epoch, field, isOpen, isWorker, outsideChecks, textOf, type T3 } from './index.ts';
 import { fromRun } from './limits.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 
 export type Json = Record<string, unknown>;
 
-export function watch(db: T3, ask: WatchAsk): Watched {
+// `checks`: the root of the "Watch checks" project; the chats in it are agentlab's own and never read here.
+export function watch(db: T3, ask: WatchAsk, checks: string): Watched {
   const none = { runs: [], requests: [], texts: {}, running: [], workers: [], items: {} };
   if (!ask.mark) {
     const runs = db
@@ -36,7 +37,7 @@ export function watch(db: T3, ask: WatchAsk): Watched {
     .from(Run)
     .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
     .leftJoin(Project, eq(Project.projectId, Thread.projectId))
-    .where(gt(Run.completedAt, ask.mark.runs))
+    .where(and(gt(Run.completedAt, ask.mark.runs), outsideChecks(checks)))
     .orderBy(asc(Run.completedAt))
     .all()
     .map((r) => ({ ...r, worker: Boolean(r.worker) }));
@@ -53,7 +54,7 @@ export function watch(db: T3, ask: WatchAsk): Watched {
     .from(Request)
     .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
     .leftJoin(Project, eq(Project.projectId, Thread.projectId))
-    .where(gt(Request.createdAt, ask.mark.requests))
+    .where(and(gt(Request.createdAt, ask.mark.requests), outsideChecks(checks)))
     .orderBy(asc(Request.createdAt))
     .all();
   const judged = runs.filter((r) => !r.worker && r.status !== 'cancelled');

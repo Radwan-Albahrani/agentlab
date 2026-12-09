@@ -4,7 +4,7 @@
 // makes one: reads need T3's userdata folder and database, actions its CLI, RPC and supervisord.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { newestOwnerChat, readT3, type T3 as Db } from './db/index.ts';
+import { checksRoot, newestOwnerChat, readT3, type T3 as Db } from './db/index.ts';
 import {
   childrenOf,
   hasRunGoing,
@@ -538,10 +538,13 @@ export function client(c: Config): T3Client {
     live: op(
       'live',
       {},
-      Effect.map(ifDb('its chats', activity, NO_CHATS), (chats) => ({
-        environment: environmentId(c.userdata),
-        ...chats,
-      })),
+      Effect.map(
+        ifDb('its chats', (db) => activity(db, checksRoot(c.state)), NO_CHATS),
+        (chats) => ({
+          environment: environmentId(c.userdata),
+          ...chats,
+        }),
+      ),
       'onError',
     ),
     busy: op('busy', {}, ifDb('its runs', busy, false), 'onError'),
@@ -584,7 +587,7 @@ export function client(c: Config): T3Client {
       op(
         'watched',
         {},
-        read('a ping poll', (db) => watch(db, ask)),
+        read('a ping poll', (db) => watch(db, ask, checksRoot(c.state))),
         'onError',
       ),
     selection: { default: () => defaultSelection(c.userdata) },

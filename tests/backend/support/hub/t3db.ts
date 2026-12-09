@@ -6,6 +6,9 @@ import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+// The root of the "Watch checks" project, as the fake Accounts app tells its reads (a real one's is `<state>/checks`).
+export const CHECKS = '/state/checks';
+
 // T3's own DDL for the tables the reads use (more columns than they use), as T3 makes them.
 const T3_DDL = `
 create table projection_projects (project_id text primary key, title text, workspace_root text, deleted_at text);
